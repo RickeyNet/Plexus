@@ -137,8 +137,8 @@
 - `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
 - `source_status.py`: Status-only reads of the topology sources.
 - `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
+- `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").
 - `sync.py`: Sync framework API: connections, jobs, runs (with per-object entries), dry runs and runs now.
 - `synthetic_probes.py`: Synthetic probes: the API, the scheduler and the alerts (docs/service-monitoring.md).
 - `syslog_rules.py`: Syslog alert rules API: ``/api/monitoring/syslog-rules``, and the SNMP trap rules: ``/api/monitoring/trap-rules`` (the built-in ones with t…
 - `templates.py`: templates.py -- Template CRUD routes.
-- `tls_certificates.py`: Certificate inventory: the API, the scheduler and the alerts (docs/certificate-monitoring.md).

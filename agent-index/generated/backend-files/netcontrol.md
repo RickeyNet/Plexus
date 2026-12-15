@@ -41,6 +41,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `device_categories.py`: Device categories: the role a host plays on the map (``hosts.device_category``).
 - `device_model.py`: Device model for hosts: the constants and rules, with no I/O.
 - `device_restart.py`: A device restart told from its polled uptime.
+- `device_state.py`: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.

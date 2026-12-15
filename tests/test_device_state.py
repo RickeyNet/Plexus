@@ -1,0 +1,442 @@
+"""What a state capture sends to each platform, how the answers are read, and
+how two states are compared and judged. Every output is invented."""
+
+from __future__ import annotations
+
+import pytest
+from netcontrol import device_state as ds
+from netcontrol.drivers import get_driver, registered_device_types
+from netcontrol.drivers.show_commands import STATE_READS
+
+CLI_TYPES = [t for t in registered_device_types() if get_driver(t).show_commands.allowed]
+REFUSED = "% Invalid input detected at '^' marker."
+
+IOS = {
+    "show ip route summary": "IP routing table name is default\nTotal           3           1           0    288\n",
+    "show ip route": """Codes: L - local, C - connected, S - static, O - OSPF
+Gateway of last resort is 192.0.2.1 to network 0.0.0.0
+
+S*    0.0.0.0/0 [1/0] via 192.0.2.1
+      192.0.2.0/24 is variably subnetted, 2 subnets, 2 masks
+C        192.0.2.0/24 is directly connected, Vlan10
+L        192.0.2.2/32 is directly connected, Vlan10
+O     198.51.100.0/24 [110/20] via 192.0.2.9, 3d02h, Vlan10
+""",
+    "show ip route vrf *": """Routing Table: BLUE
+S        203.0.113.0/24 [1/0] via 192.0.2.77
+""",
+    "show bgp all summary": """For address family: IPv4 Unicast
+BGP router identifier 192.0.2.2, local AS number 65001
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+192.0.2.9       4        65002   10021   10018      412    0    0 6d22h          34
+192.0.2.10      4        65003       0       0        1    0    0 never    Idle (Admin)
+2001:DB8::9     4        65002      10      10        4    0    0 00:10:11        0
+
+For address family: VPNv4 Unicast
+*192.0.2.9      4        65002   10021   10018      412    0    0 01:00:00 Active
+""",
+    "show ip ospf neighbor": """Neighbor ID     Pri   State           Dead Time   Address         Interface
+198.51.100.1      1   FULL/BDR        00:00:35    192.0.2.9       Vlan10
+198.51.100.2      1   2WAY/DROTHER    00:00:31    192.0.2.8       Vlan10
+198.51.100.3      1   EXSTART/DR      00:00:31    192.0.2.7       Vlan10
+""",
+    "show isis neighbors": """System Id      Type Interface   IP Address      State Holdtime Circuit Id
+core-1         L2   Gi0/1       192.0.2.6       UP    24       core-1.01
+""",
+    "show ip eigrp neighbors": """EIGRP-IPv4 Neighbors for AS(100)
+H   Address                 Interface              Hold Uptime   SRTT   RTO  Q  Seq
+0   192.0.2.5               Gi0/2                    12 01:02:03    1   100  0  5
+""",
+    "show interfaces description": """Interface                      Status         Protocol Description
+Vl10                           up             up       users up down
+Gi0/1                          up             up
+Gi0/2                          down           down     spare
+Gi0/3                          admin down     down
+Vi2                            up             up
+""",
+    "show mac address-table": """          Mac Address Table
+ All    0100.0ccc.cccc    STATIC      CPU
+  10    0200.0000.0001    DYNAMIC     Gi0/1
+  10    0200.0000.0002    DYNAMIC     Gi0/1
+Total Mac Addresses for this criterion: 3
+""",
+    "show ip arp": """Protocol  Address          Age (min)  Hardware Addr   Type   Interface
+Internet  192.0.2.1               5   0200.0000.0001  ARPA   Vlan10
+Internet  192.0.2.44              0   Incomplete      ARPA
+""",
+}
+
+
+def _read(answers: dict[str, str]) -> dict[str, tuple[str, str]]:
+    return {command: (text, "") for command, text in answers.items()}
+
+
+def _state(**change) -> dict:
+    """The state of the IOS device, with some answers changed."""
+    return ds.parse_state("cisco_xe", {**_read(IOS), **change.get("answers", {})})
+
+
+# ── What is sent ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("device_type", CLI_TYPES)
+def test_every_platform_reads_its_state_with_allowed_commands(device_type):
+    allowed = get_driver(device_type).show_commands
+    assert allowed.state["interfaces"] and allowed.state["arp"]
+    assert set(allowed.state) <= set(STATE_READS)
+    commands = (*ds.first_commands(device_type), *ds.route_commands(device_type, {}))
+    assert all(allowed.allows(command) for command in commands), commands
+    assert get_driver(device_type).route_table_commands().table in commands
+
+
+def test_a_device_without_a_command_line_is_sent_nothing():
+    assert ds.first_commands("apc_ups") == () and ds.first_commands(None) == ()
+
+
+def test_a_large_route_table_is_not_printed():
+    big = {"show ip route summary": ("Total           700000      200000      0   288", "")}
+    assert ds.route_commands("cisco_xe", big) == ()
+    only_size = {k: v for k, v in _read(IOS).items() if not k.startswith("show ip route")} | big
+    routes = ds.parse_state("cisco_xe", only_size)["routes"]
+    assert (routes["status"], routes["count"], routes["items"]) == ("ok", 900000, None)
+    small = {"show ip route summary": ("Total           3     1      0   288", "")}
+    assert ds.route_commands("cisco_xe", small) == ("show ip route", "show ip route vrf *")
+
+
+# ── Reading ──────────────────────────────────────────────────────────────────
+
+
+def test_an_ios_device():
+    state = _state()
+    assert {area: read["status"] for area, read in state.items()} == dict.fromkeys(ds.AREAS, "ok")
+    assert state["routes"]["items"] == {
+        "0.0.0.0/0": "Static route via 192.0.2.1",
+        "192.0.2.0/24": "Connected via Vlan10",
+        "192.0.2.2/32": "Local address via Vlan10",
+        "198.51.100.0/24": "OSPF via 192.0.2.9",
+        "203.0.113.0/24 (BLUE)": "Static route via 192.0.2.77",
+    }
+    assert state["neighbors"]["items"] == {
+        "BGP 192.0.2.9": "Established",
+        "BGP 192.0.2.10": "Idle",
+        "BGP 2001:db8::9": "Established",
+        "BGP 192.0.2.9 (VPNv4 Unicast)": "Active",
+        "OSPF 198.51.100.1 / 192.0.2.9": "Full",
+        "OSPF 198.51.100.2 / 192.0.2.8": "2-Way",
+        "OSPF 198.51.100.3 / 192.0.2.7": "Exstart",
+        "IS-IS core-1 L2 Gi0/1 192.0.2.6": "Up",
+        "EIGRP 192.0.2.5 on Gi0/2": "Up",
+    }
+    # A dial-in session's interface comes and goes: left out.
+    assert state["interfaces"]["items"] == {"Vl10": "up", "Gi0/1": "up", "Gi0/2": "down", "Gi0/3": "disabled"}
+    assert (state["mac"]["count"], state["mac"]["items"]) == (2, None)
+    assert state["arp"]["count"] == 1
+
+
+def test_an_ipv6_peer_on_two_lines():
+    text = "2001:DB8:0:1::9\n                4        65002      10      10        4    0    0 00:10:11        7\n"
+    assert ds._bgp(text) == {"BGP 2001:db8:0:1::9": "Established"}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Junos
+        (
+            "Groups: 1 Peers: 3 Down peers: 1\n"
+            "Peer         AS      InPkt     OutPkt    OutQ   Flaps Last Up/Dwn State|#Active/Received/Accepted/Damped...\n"
+            "192.0.2.1   65001    100        100       0       0    1d 2:03:04 Establ\n  inet.0: 3/4/4/0\n"
+            "192.0.2.2   65001    100        100       0       0    2:03:04 3/4/4/0              0/0/0/0\n"
+            "192.0.2.3   65001      0          0       0       2    5:01 Connect\n",
+            {"BGP 192.0.2.1": "Established", "BGP 192.0.2.2": "Established", "BGP 192.0.2.3": "Connect"},
+        ),
+        # EOS, with a description column and a VRF
+        (
+            "BGP summary information for VRF default\nRouter identifier 192.0.2.9, local AS number 65001\n"
+            "  Description  Neighbor V AS  MsgRcvd MsgSent InQ OutQ Up/Down State  PfxRcd PfxAcc\n"
+            "  Active-core  192.0.2.1 4 65002 10 10 0 0 2d03h Estab  3 3\n"
+            "BGP summary information for VRF BLUE\n"
+            "               192.0.2.1 4 65002 10 10 0 0 2d03h Connect\n",
+            {"BGP 192.0.2.1": "Established", "BGP 192.0.2.1 (BLUE)": "Connect"},
+        ),
+        # AOS-CX
+        (
+            "VRF : default\nBGP Summary\n-----------\n"
+            " Local AS               : 65001        BGP Router Identifier  : 192.0.2.9\n\n"
+            "Address-family : IPv4 Unicast\n-----------------------------\n"
+            " Neighbor   Remote-AS MsgRcvd MsgSent   Up/Down Time State        AdminStatus\n"
+            " 192.0.2.1  65002     100     101       01h:02m:03s  Established   Up\n",
+            {"BGP 192.0.2.1": "Established"},
+        ),
+        # PAN-OS
+        (
+            "  router id:      192.0.2.9\n  peer CORE-1:   AS 65002, Established, IP 192.0.2.1\n"
+            "  peer CORE-2:   AS 65003, Active, IP 192.0.2.2\n",
+            {"BGP 192.0.2.1": "Established", "BGP 192.0.2.2": "Active"},
+        ),
+        ("% BGP not active\n", {}),
+    ],
+)
+def test_bgp_summaries_of_the_other_platforms(text, expected):
+    assert ds._bgp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Address          Interface       State           ID               Pri  Dead\n"
+            "192.0.2.1        ge-0/0/0.0      Full            198.51.100.1     128    33\n",
+            {"OSPF 192.0.2.1 / 198.51.100.1": "Full"},
+        ),
+        (
+            "  virtual router:          default\n  neighbor address:        192.0.2.1\n"
+            "  local address binding:   0.0.0.0\n  status:                  full\n  neighbor router ID:      198.51.100.1\n",
+            {"OSPF 192.0.2.1": "Full"},
+        ),
+        (
+            "198.51.100.1 1 default 1 FULL/DR 00:00:35 192.0.2.1 Ethernet1\n"
+            "198.51.100.2 1 Full/ - 00:00:35 192.0.2.2 port1\n",
+            {"OSPF 198.51.100.1 / 192.0.2.1": "Full", "OSPF 198.51.100.2 / 192.0.2.2": "Full"},
+        ),
+    ],
+)
+def test_ospf_tables_of_the_other_platforms(text, expected):
+    assert ds._ospf(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("device_type", "text", "expected"),
+    [
+        (
+            "cisco_nxos",
+            "Port          Name               Status    Vlan      Duplex  Speed   Type\n"
+            "mgmt0         --                 connected routed    full    1000    --\n"
+            "Eth1/1        up to core 10      connected trunk     full    10G     10Gbase-SR\n"
+            "Eth1/2        --                 disabled  1         auto    auto    10Gbase-SR\n"
+            "Eth1/3        --                 xcvrAbsen 1         full    10G     --\n",
+            {"mgmt0": "up", "Eth1/1": "up", "Eth1/2": "disabled", "Eth1/3": "down"},
+        ),
+        (
+            "cisco_xr",
+            "Interface          Status      Protocol    Description\n"
+            "Gi0/0/0/0          up          up          core\nGi0/0/0/1          admin-down  admin-down\n",
+            {"Gi0/0/0/0": "up", "Gi0/0/0/1": "disabled"},
+        ),
+        (
+            "cisco_asa",
+            "Interface                  IP-Address      OK? Method Status                Protocol\n"
+            "GigabitEthernet0/0         192.0.2.1       YES CONFIG up                    up\n"
+            "GigabitEthernet0/1         unassigned      YES unset  administratively down down\n",
+            {"GigabitEthernet0/0": "up", "GigabitEthernet0/1": "disabled"},
+        ),
+        (
+            "arista_eos",
+            "Interface   Status         Protocol           Description\n"
+            "Et1         up             up                 core\nEt2         down           lowerlayerdown\n"
+            "Et3         admin down     down\n",
+            {"Et1": "up", "Et2": "down", "Et3": "disabled"},
+        ),
+        (
+            "juniper_junos",
+            "Interface               Admin Link Proto    Local                 Remote\n"
+            "ge-0/0/0                up    up\nge-0/0/0.0              up    up   inet     192.0.2.1/24\n"
+            "                                   inet6    2001:db8::1/64\nge-0/0/1                down  down\n",
+            {"ge-0/0/0": "up", "ge-0/0/0.0": "up", "ge-0/0/1": "down"},
+        ),
+        (
+            "fortinet",
+            "== [onboard]\n\t==[port1]\n\t\tmode: static\n\t\tip: 192.0.2.1 255.255.255.0\n\t\tstatus: up\n"
+            "\t\tspeed: 1000Mbps (Duplex: full)\n\t==[port2]\n\t\tstatus: down\n",
+            {"port1": "up", "port2": "down"},
+        ),
+        (
+            "paloalto_panos",
+            "total configured hardware interfaces: 2\n\nname      id    speed/duplex/state        mac address\n"
+            "ethernet1/1   16    1000/full/up              02:00:00:00:00:01\n"
+            "ethernet1/2   17    ukn/ukn/down(autoneg)     02:00:00:00:00:02\n"
+            "loopback      3     [n/a]/[n/a]/up            02:00:00:00:00:03\n\n"
+            "name                id    vsys zone             forwarding               tag    address\n"
+            "ethernet1/1         16    1    trust            vr:default               0      192.0.2.1/24\n",
+            {"ethernet1/1": "up", "ethernet1/2": "down", "loopback": "up"},
+        ),
+        (
+            "aruba_aoscx",
+            "Port      Native  Mode   Type     Enabled Status  Reason             Speed   Description\n"
+            "1/1/1     1       access 1GbT     yes     up                         1000    --\n"
+            "1/1/2     1       access 1GbT     yes     down    Waiting for link   --      --\n"
+            "1/1/3     --      routed 1GbT     no      down    Administratively down --   --\n",
+            {"1/1/1": "up", "1/1/2": "down", "1/1/3": "disabled"},
+        ),
+        (
+            "aruba_osswitch",
+            "  Port         Type       | Alert     Enabled Status Mode       Mode Ctrl\n"
+            "  ------------ ---------- + --------- ------- ------ ---------- ---- ----\n"
+            "  1            100/1000T  | No        Yes     Up     1000FDx    MDI  off\n"
+            "  2            100/1000T  | No        No      Down   1000FDx    Auto off\n",
+            {"1": "up", "2": "disabled"},
+        ),
+        (
+            "netgear_prosafe",
+            "                 Admin     Physical   Physical   Link   Link    LACP   Actor\n"
+            "Intf      Type   Mode      Mode       Status     Status Trap    Mode   Timeout\n"
+            "0/1              Enable    Auto       1000 Full  Up     Enable  Enable long\n"
+            "0/2              Enable    Auto                  Down   Enable  Enable long\n"
+            "0/3              Disable   Auto                  Down   Enable  Enable long\n",
+            {"0/1": "up", "0/2": "down", "0/3": "disabled"},
+        ),
+    ],
+)
+def test_interfaces_of_the_other_platforms(device_type, text, expected):
+    (command,) = get_driver(device_type).show_commands.state["interfaces"]
+    assert ds.parse_state(device_type, {command: (text, "")})["interfaces"]["items"] == expected
+
+
+def test_pan_os_routes():
+    text = """flags: A:active, ?:loose, C:connect, H:host, S:static, ~:internal, R:rip, O:ospf, B:bgp,
+VIRTUAL ROUTER: default (id 1)
+  ==========
+destination        nexthop         metric flags      age   interface          next-AS
+0.0.0.0/0          192.0.2.1       10     A S              ethernet1/1
+192.0.2.0/24       192.0.2.2       0      A C              ethernet1/1
+192.0.2.2/32       0.0.0.0         0      A H
+198.51.100.0/24    192.0.2.9              A B        1234  ethernet1/1        65002
+198.51.100.0/24    192.0.2.8       20     Oi         99    ethernet1/1
+VIRTUAL ROUTER: lab (id 2)
+203.0.113.0/24     192.0.2.7       20     A Oi       99    ethernet1/2
+total routes shown: 6
+"""
+    items = ds.parse_state("paloalto_panos", {"show routing route": (text, "")})["routes"]["items"]
+    assert items["0.0.0.0/0"] == "Static route via 192.0.2.1"
+    assert items["198.51.100.0/24"] == "BGP via 192.0.2.9"
+    assert items["203.0.113.0/24 (lab)"] == "OSPF via 192.0.2.7"
+    assert len(items) == 5
+
+
+@pytest.mark.parametrize("mac", ["0200.0000.0001", "02:00:00:00:00:01", "02-00-00-00-00-01", "020000-000001"])
+def test_mac_addresses_in_every_spelling(mac):
+    text = f"VLAN  MAC\n10  {mac}  dynamic  1\n"
+    assert ds.parse_state("aruba_osswitch", {"show mac-address": (text, "")})["mac"]["count"] == 1
+
+
+def test_what_was_not_read_is_told_apart():
+    state = _state(
+        answers={
+            "show ip route": ("", "ReadTimeout"),
+            "show ip ospf neighbor": (REFUSED, ""),
+            "show interfaces description": ("", ""),
+            "show mac address-table": (REFUSED, ""),
+            "show ip arp": ("", "OSError"),
+        }
+    )
+    assert (state["routes"]["status"], state["routes"]["error"]) == (
+        "failed",
+        "The device did not finish answering in time",
+    )
+    # OSPF is not running: no neighbors of it, the others are read.
+    assert state["neighbors"]["status"] == "ok"
+    assert not any(name.startswith("OSPF") for name in state["neighbors"]["items"])
+    assert state["interfaces"]["status"] == "failed"
+    assert state["mac"]["status"] == "absent"
+    assert state["arp"]["error"] == "Not read (OSError)"
+    assert ds.parse_state("cisco_asa", {})["mac"]["status"] == "absent"
+
+
+# ── Comparing and judging ────────────────────────────────────────────────────
+
+
+def _rows(before: dict, after: dict) -> dict[str, dict]:
+    return {row["area"]: row for row in ds.compare_states(before, after)}
+
+
+def test_nothing_changed_but_timers_and_counters():
+    later = IOS["show ip route"].replace("3d02h", "3d03h").replace("[110/20]", "[110/30]")
+    summary = IOS["show bgp all summary"].replace("6d22h          34", "6d23h          35")
+    after = _state(answers={"show ip route": (later, ""), "show bgp all summary": (summary, "")})
+    rows = ds.compare_states(_state(), after)
+    assert {row["result"] for row in rows} == {"same"}
+    assert ds.judge(rows, ds.StateRule()) == []
+
+
+def test_losses_fail_and_gains_do_not():
+    after = _state(
+        answers={
+            "show ip route": (IOS["show ip route"].replace("S*    0.0.0.0/0 [1/0] via 192.0.2.1\n", ""), ""),
+            "show ip ospf neighbor": ("198.51.100.1 1 INIT/DROTHER 00:00:35 192.0.2.9 Vlan10\n", ""),
+            "show interfaces description": (
+                "Vl10  up  up\nGi0/1  down  down\nGi0/2  up  up\nGi0/3  admin down  down\nGi0/4  up  up\n",
+                "",
+            ),
+        }
+    )
+    rows = _rows(_state(), after)
+    assert rows["routes"]["items"] == [
+        {"item": "0.0.0.0/0", "before": "Static route via 192.0.2.1", "after": None, "worse": True}
+    ]
+    assert rows["routes"]["default_route_lost"] is True
+    assert [(c["item"], c["after"], c["worse"]) for c in rows["neighbors"]["items"]] == [
+        ("OSPF 198.51.100.1 / 192.0.2.9", "Init", True),
+        ("OSPF 198.51.100.2 / 192.0.2.8", None, True),
+        # It was not up before the change either.
+        ("OSPF 198.51.100.3 / 192.0.2.7", None, False),
+    ]
+    assert (rows["interfaces"]["total"], rows["interfaces"]["lost"]) == (3, 1)
+    assert ds.judge(list(rows.values()), ds.StateRule()) == [
+        "The default route is lost",
+        "Routing neighbors lost (2, limit 0): OSPF 198.51.100.1 / 192.0.2.9, OSPF 198.51.100.2 / 192.0.2.8",
+        "Interfaces down (1, limit 0): Gi0/1",
+    ]
+    loose = ds.StateRule(neighbors_lost=2, interfaces_down=None, routes_lost_pct=100)
+    # The default route fails whatever the share of routes allowed.
+    assert ds.judge(list(rows.values()), loose) == ["The default route is lost"]
+    assert ds.judge(list(rows.values()), ds.StateRule(neighbors_lost=2, interfaces_down=1, routes_lost_pct=None)) == []
+
+
+def _counted(**counts) -> dict:
+    return {area: {"status": "ok", "error": "", "count": n, "items": None} for area, n in counts.items()}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "fails"),
+    [(100, 50, False), (100, 49, True), (100, 140, False), (9, 0, False), (10, 0, True)],
+)
+def test_the_mac_table_is_judged_by_its_size(before, after, fails):
+    rows = ds.compare_states(_counted(mac=before), _counted(mac=after))
+    reasons = ds.judge(rows, ds.StateRule())
+    assert reasons == ([f"MAC addresses lost ({before - after} of {before}, limit 50%)"] if fails else [])
+
+
+def test_routes_are_judged_by_share():
+    def table(names):
+        return {"routes": {"status": "ok", "error": "", "count": len(names), "items": dict.fromkeys(names, "x")}}
+
+    names = [f"198.51.100.{n}/32" for n in range(20)]
+    assert ds.judge(ds.compare_states(table(names), table(names[:18])), ds.StateRule()) == []
+    (reason,) = ds.judge(ds.compare_states(table(names), table(names[:10])), ds.StateRule())
+    assert reason.startswith("Routes lost (10 of 20, limit 10%): 198.51.100.10/32, ") and reason.endswith("and 7 more")
+
+
+def test_an_area_not_read_after_the_change_fails_and_one_not_read_before_is_not_judged():
+    unread = _state(answers={"show ip arp": ("", "ReadTimeout")})
+    rows = _rows(_state(), unread)
+    assert rows["arp"]["result"] == "unread"
+    assert ds.judge(list(rows.values()), ds.StateRule()) == [
+        "ARP entries could not be read after the change (The device did not finish answering in time)"
+    ]
+    assert ds.judge(list(rows.values()), ds.StateRule(arp_drop_pct=None)) == []
+    rows = _rows(unread, _state())
+    assert rows["arp"]["result"] == "not_compared" and ds.judge(list(rows.values()), ds.StateRule()) == []
+    # No session at all after the change.
+    assert len(ds.judge(ds.compare_states(_state(), {}), ds.StateRule())) == len(ds.AREAS)
+
+
+def test_a_long_list_of_differences_is_cut_with_its_totals_kept():
+    before = {"interfaces": {"status": "ok", "error": "", "count": 500, "items": {f"p{n}": "up" for n in range(500)}}}
+    after = {"interfaces": {"status": "ok", "error": "", "count": 500, "items": {f"p{n}": "down" for n in range(500)}}}
+    row = _rows(before, after)["interfaces"]
+    assert (row["total"], row["lost"], len(row["items"])) == (500, 500, ds.MAX_LISTED)
+
+
+def test_a_stored_rule_falls_back_to_the_defaults():
+    assert ds.stored_rule("") == ds.stored_rule(None) == ds.stored_rule("not json") == ds.StateRule()
+    assert ds.stored_rule('{"enabled": false}').enabled is False

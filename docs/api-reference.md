@@ -451,6 +451,19 @@ queue never starts. A job row carries `approval_status` (`not_required`,
 or a denial), `approved_at` (UTC ISO 8601) and `approval_comment`. See
 [jobs.md](jobs.md#approvals).
 
+### State captures
+
+Routes, routing neighbors, interface states and MAC and ARP counts of devices, around a deployment or on demand. See [deployments.md](deployments.md#state-before-and-after).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/state-captures` | `deployments`. State captures with a device the caller may read, newest first (`limit` 1 to 200, default 50; `offset`). Each: `id`, `name`, `group_id`, `group_name`, `deployment_id`, `deployment_name`, `phase` (`before`, `after`, empty on demand), `created_by`, `created_at`, `finished_at`, `status` and `hosts_*` as a command run. Those of a deployment only for its creator and admins |
+| POST   | `/api/state-captures` | `deployments.write`, audited. `{host_ids \| group_id, credential_id?, name?}`. `202` with `{id, status, hosts, skipped}`; errors as for a command run |
+| GET    | `/api/state-captures/{id}` | The capture with `hosts`: `host_id`, `hostname`, `device_type`, `status`, `error`, `areas` (`routes`, `neighbors`, `interfaces`, `mac`, `arp`: `status`, `error`, `count`) |
+| GET    | `/api/state-captures/{id}/hosts/{host_id}` | One device with its whole `state`: the `items` of each area |
+| GET    | `/api/state-captures/{id}/compare/{other_id}` | `{before, after, hosts: [{host_id, hostname, before_error, after_error, areas}]}`; each area: `result` (`same`, `changed`, `unread`, `not_compared`), `before`, `after`, `total`, `lost`, `default_route_lost`, `items` (the first 200: `item`, `before`, `after`, `worse`) |
+| GET    | `/api/deployments/{id}/state` | Creator or admin. `{state_checks, before, after, hosts}`: the captures around the latest run and the comparison as above, with `reasons` per device: why it breaks the deployment's limits |
+
 ### Command runs
 Read-only show commands on inventory devices. See [command-runner.md](command-runner.md).
 

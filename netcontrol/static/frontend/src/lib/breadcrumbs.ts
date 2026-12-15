@@ -41,6 +41,7 @@ const LABELS: Record<string, string> = {
   '/configuration': 'Configuration',
   '/change-management': 'Changes · Risk Analysis',
   '/change-management/deployments': 'Changes · Deployments',
+  '/change-management/state': 'Changes · State Captures',
   '/change-management/maintenance': 'Changes · Maintenance',
   '/reports': 'Reports',
   '/assignments': 'Delegator · Assignments',

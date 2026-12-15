@@ -434,30 +434,43 @@ async def upsert_interface_stat(
 
 _UPSERT_INTERFACE_STAT_SQL = """
     INSERT INTO interface_stats
-       (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, polled_at)
-       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+       (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, polled_at, counter_source)
+       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)
        ON CONFLICT(host_id, if_index)
        DO UPDATE SET
            if_name = excluded.if_name,
            if_speed_mbps = CASE WHEN excluded.if_speed_mbps > 0
                                 THEN excluded.if_speed_mbps
                                 ELSE interface_stats.if_speed_mbps END,
-           prev_in_octets = interface_stats.in_octets,
-           prev_out_octets = interface_stats.out_octets,
-           prev_polled_at = interface_stats.polled_at,
+           prev_in_octets = CASE WHEN excluded.counter_source = interface_stats.counter_source
+                                 THEN interface_stats.in_octets END,
+           prev_out_octets = CASE WHEN excluded.counter_source = interface_stats.counter_source
+                                  THEN interface_stats.out_octets END,
+           prev_polled_at = CASE WHEN excluded.counter_source = interface_stats.counter_source
+                                 THEN interface_stats.polled_at END,
            in_octets = excluded.in_octets,
            out_octets = excluded.out_octets,
-           polled_at = excluded.polled_at
+           polled_at = excluded.polled_at,
+           counter_source = excluded.counter_source
 """
 
 
 async def upsert_interface_stats_batch(rows: list[tuple]) -> int:
-    """Batch upsert interface counters for one or more interfaces."""
+    """Batch upsert interface counters for one or more interfaces, shifting
+    the stored counters to ``prev_*``.
+
+    A row is ``(host_id, if_index, if_name, if_speed_mbps, in_octets,
+    out_octets)`` and optionally ``polled_at`` (when the counters were read,
+    as database time text; now when None) and ``counter_source`` (who read
+    them: ``metrics_engine.POLL_COUNTER_SOURCE`` or a topology source). A
+    write from another source than the stored one starts a new baseline
+    (``prev_*`` NULL): two writers' counters are never subtracted."""
     if not rows:
         return 0
+    params = [(*row, None, "") if len(row) == 6 else tuple(row) for row in rows]
     db = await _dbcore.get_db()
     try:
-        await db.executemany(_UPSERT_INTERFACE_STAT_SQL, rows)
+        await db.executemany(_UPSERT_INTERFACE_STAT_SQL, params)
         await db.commit()
         return len(rows)
     finally:
@@ -3451,6 +3464,7 @@ async def create_deployment(
     host_ids: str = "[]",
     description: str = "",
     created_by: str = "",
+    state_checks: str = "",
 ) -> int:
     db = await _dbcore.get_db()
     try:
@@ -3458,8 +3472,8 @@ async def create_deployment(
             """INSERT INTO deployments
                (name, description, group_id, credential_id, change_type,
                 proposed_commands, template_id, risk_analysis_id, host_ids,
-                created_by, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                created_by, state_checks, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
             (
                 name,
                 description,
@@ -3471,6 +3485,7 @@ async def create_deployment(
                 risk_analysis_id,
                 host_ids,
                 created_by,
+                state_checks,
             ),
         )
         await db.commit()

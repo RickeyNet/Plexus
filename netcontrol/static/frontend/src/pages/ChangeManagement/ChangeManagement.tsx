@@ -8,16 +8,18 @@ import { usePathTab } from '@/lib/usePathTab';
 import { Deployments } from '@/pages/Deployments/Deployments';
 import { MaintenanceWindows } from '@/pages/MaintenanceWindows/MaintenanceWindows';
 import { RiskAnalysis } from '@/pages/RiskAnalysis/RiskAnalysis';
+import { StateCapturesTab } from '@/pages/StateCaptures/StateCapturesTab';
 
 import { ChangeLogTab } from './ChangeLogTab';
 
-type Tab = 'risk' | 'deployments' | 'maintenance' | 'changelog';
+type Tab = 'risk' | 'deployments' | 'state' | 'maintenance' | 'changelog';
 
-// Maintenance windows ride on the deployments feature key. The change log
+// State captures and maintenance windows ride on the deployments feature key. The change log
 // shows the object types of every feature the user holds (the API filters).
 const TABS: { key: Tab; label: string; feature: string | string[] }[] = [
   { key: 'risk', label: 'Risk Analysis', feature: 'risk-analysis' },
   { key: 'deployments', label: 'Deployments', feature: 'deployments' },
+  { key: 'state', label: 'State Captures', feature: 'deployments' },
   { key: 'maintenance', label: 'Maintenance', feature: 'deployments' },
   { key: 'changelog', label: 'Change Log', feature: CHANGE_LOG_FEATURES },
 ];
@@ -60,6 +62,17 @@ export function ChangeManagement() {
             text="Push changes to devices in phases with built-in pause points. Track per-device outcome, roll back affected hosts on failure, and keep an audit trail of every step."
           />
           <Deployments />
+        </>
+      )}
+      {tab === 'state' && (
+        <>
+          <PageHelp
+            guide="Deployments#state-before-and-after"
+            pageKey="change-management.state"
+            title="State Before and After a Change"
+            text="Record the routes, routing neighbors, interface states and MAC and ARP counts of your devices, then compare two captures to see what a change took away. Deployments take their own."
+          />
+          <StateCapturesTab />
         </>
       )}
       {tab === 'maintenance' && <MaintenanceWindows />}

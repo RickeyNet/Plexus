@@ -61,6 +61,7 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 - `GET /api/deployments/job/{job_id}/status` → `get_deployment_job_status` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/summary` → `get_deployment_summary_endpoint` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/{deployment_id}/correlation` → `get_deployment_correlation` · deps: `require_auth`, `require_feature_method('deployments')`
+- `GET /api/deployments/{deployment_id}/state` → `get_deployment_state` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/{deployment_id}` → `get_deployment_detail` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments` → `list_deployments` · deps: `require_auth`, `require_feature_method('deployments')`
 - `POST /api/deployments/intended-remediation` → `create_intended_remediation_deployments` · deps: `require_auth`, `require_feature_method('deployments')`

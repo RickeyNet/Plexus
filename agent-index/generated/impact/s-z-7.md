@@ -2,7 +2,68 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 7 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `vendor_alerts`
+
+- Created in: 0132_add_vendor_alerts
+- Queries (10):
+  - `routes/db/monitoring.py`: `_entity_alerts_condition`
+  - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
+- Callers (10):
+  - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
+  - `netcontrol/routes/cloud_alert_feeds.py:dropped_scopes` uses `list_open_vendor_alert_keys`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_vendor_alerts`
+  - `netcontrol/routes/topology_availability.py:_vendor_alert_already_raised` uses `vendor_alert_covers_entity`
+  - `netcontrol/routes/vendor_alerts.py:ingest` uses `apply_vendor_alert_events`, `set_vendor_alert_raised`
+  - `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` uses `count_vendor_alerts`, `list_vendor_alert_sources`, `list_vendor_alerts` · `GET /api/monitoring/vendor-alerts` ← `api/vendorAlerts.ts:useVendorAlerts` (used by `pages/Monitoring/VendorAlertsPanel.tsx`)
+  - `netcontrol/routes/vendor_alerts.py:mute_covered` uses `list_vendor_alerts`, `set_vendor_alert_raised`
+  - `netcontrol/routes/vendor_alerts.py:resolve_absent` uses `list_open_vendor_alert_keys`
+  - `netcontrol/routes/vendor_alerts.py:resolve_cleared` uses `list_vendor_alerts`
+  - `netcontrol/routes/vendor_alerts.py:resolve_orphaned` uses `list_open_vendor_alert_keys`
+- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_cloud_alerts.py`, `tests/test_hot_handler_json_path.py`
+
+## `vendor_oid_registry`
+
+- Created in: base schema
+- Queries (4):
+  - `routes/db/metrics.py`: `delete_vendor_oid`, `get_vendor_oid_entries`, `get_vendor_oid_for_host`, `upsert_vendor_oid`
+- Callers (4):
+  - `netcontrol/routes/metrics_engine.py:_resolve_oids_uncached` uses `get_vendor_oid_for_host`
+  - `netcontrol/routes/metrics_engine.py:vendor_oids_create` uses `upsert_vendor_oid` · `POST /api/metrics/vendor-oids`
+  - `netcontrol/routes/metrics_engine.py:vendor_oids_delete` uses `delete_vendor_oid` · `DELETE /api/metrics/vendor-oids/{entry_id}`
+  - `netcontrol/routes/metrics_engine.py:vendor_oids_list` uses `get_vendor_oid_entries` · `GET /api/metrics/vendor-oids`
+- Candidate tests: `tests/test_batch_b_authz.py`, `tests/test_aruba_drivers.py`, `tests/test_perf_batch.py`
+
+## `virtual_machines`
+
+- Created in: 0100_add_virtualization
+- Queries (11):
+  - `routes/db/virtualization.py` (11): `create_virtual_machine`, `delete_virtual_machine`, `find_cluster_by_cloud_key` (+8)
+- Callers (20 in 3 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/virtualization.py` (18): `_catalog_counts`, `_claim`, `_cloud_cluster` (+15)
+- Routes (7): `GET /api/virtualization/clusters`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/hosts/{host_id}/clusters`, `GET /api/virtualization/virtual-machines`, `POST /api/virtualization/virtual-machines`, `DELETE /api/virtualization/virtual-machines/{vm_id}` (+1)
+- Requested by (6): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useClusters`, `api/virtualization.ts:useDeleteVirtualMachine`, `api/virtualization.ts:useHostClusters`, `api/virtualization.ts:useSaveVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`
+
+## `vlan_definitions`
+
+- Created in: 0042_add_audit_report_tables
+- Queries (7):
+  - `routes/db/network_objects.py`: `_vlan_counts`, `ensure_vlans_for_host`, `get_host_vlans_for_hosts`, `get_vlan_detail`
+  - `routes/db/topology.py`: `delete_vlan_definitions_except`, `get_vlan_definitions_for_host`, `upsert_vlan_definition`
+- Callers (8):
+  - `netcontrol/graphql_api/context.py:GraphQLContext._load_host_vlans` uses `get_host_vlans_for_hosts`
+  - `netcontrol/integrations/meraki/enrich.py:collected_sections` uses `get_vlan_definitions_for_host`
+  - `netcontrol/mcp/tools/topology.py:get_interfaces` uses `get_vlan_definitions_for_host`
+  - `netcontrol/routes/audit.py:VlanConsistencyRule.evaluate` uses `get_vlan_definitions_for_host`
+  - `netcontrol/routes/audit.py:list_host_vlans` uses `get_vlan_definitions_for_host` · `GET /api/hosts/{host_id}/vlans` ← `api/host-details.ts:useHostVlans` (used by `pages/Topology/HostDataTabs.tsx`)
+  - `netcontrol/routes/inventory_collection.py:_store_vlans` uses `delete_vlan_definitions_except`, `ensure_vlans_for_host`, `upsert_vlan_definition`
+  - `netcontrol/routes/mac_tracking.py:_collect_interface_inventory` uses `ensure_vlans_for_host`, `upsert_vlan_definition`
+  - `netcontrol/routes/network_objects.py:get_vlan` uses `get_vlan_detail` · `GET /api/ipam/vlans/{vlan_id}` ← `api/networkObjects.ts:useVlan` (used by `pages/Ipam/VlansTab.tsx`)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_inventory_collection.py`, `tests/test_meraki_topology.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`
 
 ## `vlan_groups`
 
@@ -113,69 +174,3 @@ Tables from s to z (part 7 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/webhooks.py:redeliver` uses `last_webhook_delivery_attempt`
   - `netcontrol/routes/webhooks.py:redeliver_api` uses `get_webhook_delivery` · `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` ← `api/webhooks.ts:useRedeliverWebhook` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
 - Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
-
-## `webhooks`
-
-- Created in: 0092_add_webhooks
-- Queries (5):
-  - `routes/db/webhooks.py`: `create_webhook`, `delete_webhook`, `get_webhook`, `list_webhooks`, `update_webhook`
-- Callers (6):
-  - `netcontrol/routes/webhooks.py:_must_get` uses `get_webhook`
-  - `netcontrol/routes/webhooks.py:create_webhook_api` uses `create_webhook` · `POST /api/admin/webhooks` ← `api/webhooks.ts:useCreateWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
-  - `netcontrol/routes/webhooks.py:delete_webhook_api` uses `delete_webhook` · `DELETE /api/admin/webhooks/{webhook_id}` ← `api/webhooks.ts:useDeleteWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
-  - `netcontrol/routes/webhooks.py:list_webhooks_api` uses `list_webhooks` · `GET /api/admin/webhooks` ← `api/webhooks.ts:useWebhooks` (used by `pages/Settings/WebhooksTab.tsx`)
-  - `netcontrol/routes/webhooks.py:reload_webhooks` uses `list_webhooks`
-  - `netcontrol/routes/webhooks.py:update_webhook_api` uses `update_webhook` · `PUT /api/admin/webhooks/{webhook_id}` ← `api/webhooks.ts:useUpdateWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
-- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
-
-## `wireless_ap_samples`
-
-- Created in: base schema, 0162_wireless_monitoring
-- Queries (3):
-  - `routes/db/wireless.py`: `apply_wireless_read`, `list_wireless_ap_samples`, `purge_wireless_data`
-- Callers (4):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
-  - `netcontrol/routes/wireless.py:wireless_ap_history` uses `list_wireless_ap_samples` · `GET /api/monitoring/wireless/access-points/{ap_id}/history` ← `api/wireless.ts:useAccessPointHistory` (used by `pages/Monitoring/AccessPointHistoryModal.tsx`)
-  - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`
-  - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`
-- Candidate tests: `tests/test_wireless_health.py`
-
-## `wireless_ap_transitions`
-
-- Created in: base schema, 0162_wireless_monitoring
-- Queries (3):
-  - `routes/db/wireless.py`: `apply_wireless_read`, `list_wireless_ap_transitions`, `purge_wireless_data`
-- Callers (4):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
-  - `netcontrol/routes/wireless.py:wireless_ap_history` uses `list_wireless_ap_transitions` · `GET /api/monitoring/wireless/access-points/{ap_id}/history` ← `api/wireless.ts:useAccessPointHistory` (used by `pages/Monitoring/AccessPointHistoryModal.tsx`)
-  - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`
-  - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`
-- Candidate tests: `tests/test_wireless_health.py`
-
-## `wireless_aps`
-
-- Created in: base schema, 0162_wireless_monitoring
-- Queries (5):
-  - `routes/db/wireless.py`: `apply_wireless_read`, `delete_wireless_ap`, `get_wireless_ap`, `list_wireless_aps`, `purge_wireless_data`
-- Callers (8):
-  - `netcontrol/routes/monitoring.py:_alert_subject_filter` uses `get_wireless_ap`
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
-  - `netcontrol/routes/wireless.py:_require_ap` uses `get_wireless_ap`
-  - `netcontrol/routes/wireless.py:wireless_ap_forget` uses `delete_wireless_ap` · `DELETE /api/monitoring/wireless/access-points/{ap_id}` ← `api/wireless.ts:useForgetAccessPoint` (used by `pages/Monitoring/AccessPointTable.tsx`)
-  - `netcontrol/routes/wireless.py:wireless_host_access_points` uses `list_wireless_aps` · `GET /api/monitoring/wireless/hosts/{host_id}/access-points` ← `api/wireless.ts:useHostAccessPoints` (used by `pages/Monitoring/WirelessApsPanel.tsx`)
-  - `netcontrol/routes/wireless.py:wireless_overview` uses `list_wireless_aps` · `GET /api/monitoring/wireless` ← `api/wireless.ts:useWireless` (used by `pages/Monitoring/WirelessTab.tsx`)
-  - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`, `list_wireless_aps`
-  - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`, `list_wireless_aps`
-- Candidate tests: `tests/test_wireless_health.py`, `tests/test_alert_subject_filter.py`
-
-## `wireless_controllers`
-
-- Created in: base schema, 0162_wireless_monitoring
-- Queries (3):
-  - `routes/db/wireless.py`: `get_wireless_controller`, `list_wireless_controllers`, `save_wireless_controller`
-- Callers (4):
-  - `netcontrol/routes/wireless.py:wireless_host_access_points` uses `get_wireless_controller` · `GET /api/monitoring/wireless/hosts/{host_id}/access-points` ← `api/wireless.ts:useHostAccessPoints` (used by `pages/Monitoring/WirelessApsPanel.tsx`)
-  - `netcontrol/routes/wireless.py:wireless_overview` uses `list_wireless_controllers` · `GET /api/monitoring/wireless` ← `api/wireless.ts:useWireless` (used by `pages/Monitoring/WirelessTab.tsx`)
-  - `netcontrol/wireless_health.py:_read_and_store` uses `save_wireless_controller`
-  - `netcontrol/wireless_health.py:collect_in_poll` uses `get_wireless_controller`
-- Candidate tests: `tests/test_wireless_health.py`

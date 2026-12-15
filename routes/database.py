@@ -38,6 +38,8 @@ Tables:
     deployments            - deployment orchestration records with rollback support
     deployment_checkpoints - pre/post deployment validation checks
     deployment_snapshots   - per-host config snapshots captured before/after deployment
+    state_captures    - running state of devices before and after a deployment or on demand, with
+                        state_capture_hosts (what each device held; migration 0218)
     monitoring_polls       - periodic device health poll snapshots (CPU/mem/interfaces/VPN/routes)
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
@@ -955,11 +957,42 @@ CREATE TABLE IF NOT EXISTS deployments (
     approved_by           TEXT    DEFAULT '',
     approved_at           TEXT,
     approval_comment      TEXT    DEFAULT '',
+    state_checks    TEXT    NOT NULL DEFAULT '',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     started_at      TEXT,
     finished_at     TEXT
 );
+
+CREATE TABLE IF NOT EXISTS state_captures (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
+    deployment_id   INTEGER REFERENCES deployments(id) ON DELETE CASCADE,
+    phase           TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'running',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_state_captures_deployment ON state_captures (deployment_id);
+
+CREATE TABLE IF NOT EXISTS state_capture_hosts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    capture_id      INTEGER NOT NULL REFERENCES state_captures(id) ON DELETE CASCADE,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    hostname        TEXT    NOT NULL DEFAULT '',
+    ip_address      TEXT    NOT NULL DEFAULT '',
+    device_type     TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'queued',
+    error           TEXT    NOT NULL DEFAULT '',
+    summary_json    TEXT    NOT NULL DEFAULT '{}',
+    state_json      TEXT    NOT NULL DEFAULT '{}',
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_capture ON state_capture_hosts (capture_id);
+CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_host ON state_capture_hosts (host_id);
 
 CREATE TABLE IF NOT EXISTS maintenance_windows (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4721,6 +4754,7 @@ from routes.db.services import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.source_status import *  # noqa: E402,F403
+from routes.db.state_captures import *  # noqa: E402,F403
 from routes.db.synthetic_probes import *  # noqa: E402,F403
 from routes.db.syslog_rules import *  # noqa: E402,F403
 from routes.db.tls_certificates import *  # noqa: E402,F403

@@ -11,14 +11,14 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/app-and-auth.md` | 12.9 | [backend-app-and-auth](backend-app-and-auth.md) |
 | `agent-index/backend/database.md` | 10.4 | [backend-database](backend-database.md) |
 | `agent-index/backend/integrations.md` | 13.2 | [backend-integrations](backend-integrations.md) |
-| `agent-index/backend/jobs-and-playbooks.md` | 18.7 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
+| `agent-index/backend/jobs-and-playbooks.md` | 19.1 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
 | `agent-index/backend/monitoring.md` | 20.0 | [backend-monitoring](backend-monitoring.md) |
 | `agent-index/backend/other-subsystems.md` | 16.5 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
 | `agent-index/frontend/monitoring-ux.md` | 19.9 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
 | `agent-index/frontend/overview.md` | 17.8 | [frontend-overview](frontend-overview.md) |
 | `agent-index/frontend/shared-ui.md` | 18.7 | [frontend-shared-ui](frontend-shared-ui.md) |
-| `agent-index/known-issues.md` | 9.4 | [known-issues](known-issues.md) |
+| `agent-index/known-issues.md` | 9.8 | [known-issues](known-issues.md) |
 | `agent-index/operations.md` | 17.7 | [operations](operations.md) |
 | `agent-index/testing-and-ci.md` | 19.2 | [testing-and-ci](testing-and-ci.md) |
 | `AGENTS.md` | 10.9 | [agents](agents.md) |

@@ -4,6 +4,17 @@
 
 Tables from d to h (part 2 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `dhcp_pool_samples`
+
+- Created in: base schema, 0163_dhcp_pools
+- Queries (3):
+  - `routes/db/dhcp_pools.py`: `list_dhcp_pool_samples`, `purge_dhcp_pool_samples`, `save_dhcp_pools`
+- Callers (3):
+  - `netcontrol/dhcp_pools.py:apply_pools` uses `save_dhcp_pools`
+  - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `list_dhcp_pool_samples` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_dhcp_pool_samples`
+- Candidate tests: `tests/test_dhcp_pools.py`
+
 ## `dhcp_pools`
 
 - Created in: base schema, 0163_dhcp_pools
@@ -52,6 +63,19 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Routes (5): `GET /api/dhcp/servers`, `POST /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}`, `PATCH /api/dhcp/servers/{server_id}`
 - Requested by (4): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
 - Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+3)
+
+## `discovery_crawl_finds`
+
+- Created in: base schema, 0213_discovery_crawl
+- Queries (5):
+  - `routes/db/discovery_crawl.py`: `get_discovery_crawl_finds`, `list_discovery_crawl_finds`, `prune_discovery_crawl_finds`, `set_discovery_crawl_find_status`, `upsert_discovery_crawl_finds`
+- Callers (5):
+  - `netcontrol/discovery_crawl.py:run_crawl` uses `prune_discovery_crawl_finds`, `upsert_discovery_crawl_finds`
+  - `netcontrol/routes/discovery_crawl.py:_require_finds` uses `get_discovery_crawl_finds`
+  - `netcontrol/routes/discovery_crawl.py:_set_status` uses `set_discovery_crawl_find_status`
+  - `netcontrol/routes/discovery_crawl.py:add_finds` uses `set_discovery_crawl_find_status` · `POST /api/admin/discovery-crawl/finds/add` ← `api/discoveryCrawl.ts:useAddCrawlFinds` (used by `pages/Settings/DiscoveryCrawlSection.tsx`), `api/discoveryCrawl.ts:useSetCrawlFindsStatus` (used by `pages/Settings/DiscoveryCrawlSection.tsx`)
+  - `netcontrol/routes/discovery_crawl.py:list_finds` uses `list_discovery_crawl_finds` · `GET /api/admin/discovery-crawl/finds` ← `api/discoveryCrawl.ts:useCrawlFinds` (used by `pages/Settings/DiscoveryCrawlSection.tsx`)
+- Candidate tests: `tests/test_discovery_crawl.py`
 
 ## `dynamic_groups`
 
@@ -125,64 +149,28 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Callers: none
 - Candidate tests: `tests/test_federation.py`
 
-## `flow_exporters`
+## `flow_alert_rules`
 
-- Created in: base schema, 0036_add_flow_exporters
-- Queries (4):
-  - `routes/db/flows.py`: `list_flow_exporters`, `relink_flow_exporters`, `update_flow_exporter_host_id`, `upsert_flow_exporter`
-- Callers (6):
-  - `netcontrol/mcp/tools/traffic.py:get_top_talkers` uses `list_flow_exporters`
-  - `netcontrol/routes/flow_collector.py:_flush_exporter_stats` uses `upsert_flow_exporter`
-  - `netcontrol/routes/flow_collector.py:api_flow_exporters` uses `list_flow_exporters` · `GET /api/flows/exporters` ← `api/networkTools.ts:useFlowExporters` (used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`)
-  - `netcontrol/routes/flow_collector.py:on_host_changed` uses `update_flow_exporter_host_id`
-  - `netcontrol/routes/flow_collector.py:sync_exporter_hosts` uses `relink_flow_exporters`
-  - `netcontrol/routes/opnsense_netflow.py:_exporter_rows` uses `list_flow_exporters`
-- Candidate tests: `tests/test_flow_collector.py`, `tests/test_opnsense_netflow.py`
+- Created in: base schema, 0211_flow_depth
+- Queries (6):
+  - `routes/db/flows.py`: `create_flow_alert_rule`, `delete_flow_alert_rule`, `get_flow_alert_rule`, `list_flow_alert_rules`, `record_flow_alert_rule_value`, `update_flow_alert_rule`
+- Callers (5):
+  - `netcontrol/routes/flow_collector.py:api_create_flow_alert_rule` uses `create_flow_alert_rule`, `get_flow_alert_rule` · `POST /api/admin/flows/alert-rules` ← `api/networkTools.ts:useCreateFlowAlertRule` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_delete_flow_alert_rule` uses `delete_flow_alert_rule` · `DELETE /api/admin/flows/alert-rules/{rule_id}` ← `api/networkTools.ts:useDeleteFlowAlertRule` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_list_flow_alert_rules` uses `list_flow_alert_rules` · `GET /api/flows/alert-rules` ← `api/networkTools.ts:useFlowAlertRules` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_update_flow_alert_rule` uses `get_flow_alert_rule`, `update_flow_alert_rule` · `PUT /api/admin/flows/alert-rules/{rule_id}`
+  - `netcontrol/routes/flow_collector.py:evaluate_flow_alert_rules` uses `list_flow_alert_rules`, `record_flow_alert_rule_value`
+- Candidate tests: `tests/test_flow_depth.py`
 
-## `flow_interface_names`
+## `flow_app_definitions`
 
-- Created in: 0121_add_flow_interface_names
-- Queries (2):
-  - `routes/db/flows.py`: `get_flow_interface_names`, `replace_flow_interface_names`
-- Callers (1):
-  - `netcontrol/routes/opnsense_netflow.py:_store` uses `replace_flow_interface_names`
-- Candidate tests: `tests/test_opnsense_netflow.py`
-
-## `flow_records`
-
-- Created in: base schema
-- Queries (3):
-  - `routes/db/flows.py`: `_flow_aggregates`, `cleanup_old_flow_records`, `create_flow_records_batch`
-- Callers (7):
-  - `netcontrol/app.py:_cloud_flow_sync_loop` uses `cleanup_old_flow_records`
-  - `netcontrol/routes/cloud_flow_pullers.py:pull_aws_flow_logs` uses `create_flow_records_batch`
-  - `netcontrol/routes/cloud_flow_pullers.py:pull_azure_flow_logs` uses `create_flow_records_batch`
-  - `netcontrol/routes/cloud_flow_pullers.py:pull_gcp_flow_logs` uses `create_flow_records_batch`
-  - `netcontrol/routes/cloud_visibility.py:ingest_cloud_flow_logs_api` uses `create_flow_records_batch` · `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`
-  - `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol._flush_buffer` uses `create_flow_records_batch`
-  - `netcontrol/routes/flow_collector.py:flow_aggregation_cycle` uses `cleanup_old_flow_records`
-- Candidate tests: `tests/test_flow_collector.py`, `tests/test_flow_summary_reads.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_opnsense_netflow.py`, `tests/test_sample_timestamptz.py`
-
-## `flow_summaries`
-
-- Created in: base schema
-- Queries (1):
-  - `routes/db/flows.py`: `cleanup_old_flow_summaries`
-- Callers (1):
-  - `netcontrol/routes/flow_collector.py:flow_aggregation_cycle` uses `cleanup_old_flow_summaries`
-- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_flow_summary_reads.py`
-
-## `front_ports`
-
-- Created in: 0102_add_dcim
-- Queries (11):
-  - `routes/db/dcim.py` (9): `_check_rear_port`, `_delete`, `_merged` (+6)
-  - `routes/db/dcim_cables.py`: `_load_graph`, `get_host_dcim_summary`
-- Callers (38 in 4 files):
-  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
-  - `netcontrol/routes/dcim.py` (9): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+6)
-  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_delete`, `_next_prefix_target` (+19)
-- Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+16)
-- Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+- Created in: base schema, 0211_flow_depth
+- Queries (6):
+  - `routes/db/flows.py`: `_app_key_expr`, `create_flow_app_definition`, `delete_flow_app_definition`, `get_flow_app_definitions`, `list_flow_app_definitions`, `update_flow_app_definition`
+- Callers (5):
+  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_app_definitions`
+  - `netcontrol/routes/flow_collector.py:api_create_app_definition` uses `create_flow_app_definition` · `POST /api/admin/flows/applications/definitions` ← `api/networkTools.ts:useCreateFlowAppDefinition` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_delete_app_definition` uses `delete_flow_app_definition` · `DELETE /api/admin/flows/applications/definitions/{def_id}` ← `api/networkTools.ts:useDeleteFlowAppDefinition` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_list_app_definitions` uses `list_flow_app_definitions` · `GET /api/flows/applications/definitions` ← `api/networkTools.ts:useFlowAppDefinitions` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_update_app_definition` uses `update_flow_app_definition` · `PUT /api/admin/flows/applications/definitions/{def_id}`
+- Candidate tests: `tests/test_flow_depth.py`

@@ -66,6 +66,11 @@ TOPICS: tuple[str, ...] = (
     "isis",
 )
 
+# What a state capture reads (``netcontrol/device_state.py``), beside the
+# route table (``Driver.route_table_commands``). A platform leaves out what
+# it does not have: a firewall no MAC table.
+STATE_READS: tuple[str, ...] = ("bgp", "ospf", "isis", "eigrp", "interfaces", "mac", "arp")
+
 # One word of a command. Letters, digits and what names, addresses, prefixes
 # and interfaces are written with; never ``| > < ; & ? ! " ' ` $ \``, a
 # control character or a leading dash.
@@ -79,11 +84,13 @@ class ShowCommands:
     ``topics``: topic (``TOPICS``) -> the commands that show it, run for an
     alert (``netcontrol/alert_commands.py``). A topic command may name the
     alert's interface: ``{interface}`` (the command is left out when the
-    alert is about none) or ``{interface?}`` (only the word is)."""
+    alert is about none) or ``{interface?}`` (only the word is).
+    ``state``: what a state capture reads (``STATE_READS``) -> its commands."""
 
     allowed: tuple[str, ...] = ()
     sets: dict[str, tuple[str, ...]] = field(default_factory=dict)
     topics: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    state: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def allows(self, command: str) -> bool:
         """Whether ``command`` is on this platform's allow list."""
@@ -155,6 +162,7 @@ _IOS_ALLOWED = (
     "show ip ospf neighbor",
     "show ip ospf interface",
     "show ip eigrp neighbors",
+    "show isis neighbors",
     "show ip bgp",
     "show bgp",
     "show ip vrf",
@@ -222,7 +230,17 @@ _IOS_TOPICS = {
     "sessions": ("show ip nat statistics",),
 }
 
-CISCO_IOS = ShowCommands(_IOS_ALLOWED, {**_IOS_SETS, "environment": ("show environment",)}, _IOS_TOPICS)
+_IOS_STATE: dict[str, tuple[str, ...]] = {
+    "bgp": ("show bgp all summary",),
+    "ospf": ("show ip ospf neighbor",),
+    "isis": ("show isis neighbors",),
+    "eigrp": ("show ip eigrp neighbors",),
+    "interfaces": ("show interfaces description",),
+    "mac": ("show mac address-table",),
+    "arp": ("show ip arp",),
+}
+
+CISCO_IOS = ShowCommands(_IOS_ALLOWED, {**_IOS_SETS, "environment": ("show environment",)}, _IOS_TOPICS, _IOS_STATE)
 
 CISCO_XE = ShowCommands(
     (*_IOS_ALLOWED, "show platform", "show module", "show install summary", "show stackwise-virtual"),
@@ -236,6 +254,7 @@ CISCO_XE = ShowCommands(
         "environment": ("show environment all",),
         "modules": ("show platform", "show module"),
     },
+    _IOS_STATE,
 )
 
 CISCO_NXOS = ShowCommands(
@@ -258,6 +277,7 @@ CISCO_NXOS = ShowCommands(
         "show ip ospf neighbors",
         "show ip ospf interface",
         "show ip eigrp neighbors",
+        "show isis adjacency",
         "show ip bgp",
         "show bgp",
         "show vrf",
@@ -314,6 +334,15 @@ CISCO_NXOS = ShowCommands(
         "gateway": ("show hsrp brief", "show vrrp"),
         "ntp": ("show ntp peer-status",),
     },
+    {
+        "bgp": ("show ip bgp summary vrf all",),
+        "ospf": ("show ip ospf neighbors vrf all",),
+        "isis": ("show isis adjacency vrf all",),
+        "eigrp": ("show ip eigrp neighbors vrf all",),
+        "interfaces": ("show interface status",),
+        "mac": ("show mac address-table",),
+        "arp": ("show ip arp vrf all",),
+    },
 )
 
 CISCO_XR = ShowCommands(
@@ -332,6 +361,7 @@ CISCO_XR = ShowCommands(
         "show route",
         "show arp",
         "show ospf neighbor",
+        "show ospf vrf all neighbor",
         "show ospf interface",
         "show isis neighbors",
         "show isis adjacency",
@@ -378,6 +408,13 @@ CISCO_XR = ShowCommands(
         "redundancy": ("show redundancy",),
         "gateway": ("show hsrp brief", "show vrrp brief"),
         "ntp": ("show ntp status", "show ntp associations"),
+    },
+    {
+        "bgp": ("show bgp all all summary", "show bgp vrf all summary"),
+        "ospf": ("show ospf neighbor", "show ospf vrf all neighbor"),
+        "isis": ("show isis adjacency",),
+        "interfaces": ("show interfaces description",),
+        "arp": ("show arp vrf all",),
     },
 )
 
@@ -437,6 +474,13 @@ CISCO_ASA = ShowCommands(
         "redundancy": ("show failover",),
         "ntp": ("show ntp status", "show ntp associations"),
         "sessions": ("show conn count", "show threat-detection rate"),
+    },
+    {
+        "bgp": ("show bgp summary",),
+        "ospf": ("show ospf neighbor",),
+        "eigrp": ("show eigrp neighbors",),
+        "interfaces": ("show interface ip brief",),
+        "arp": ("show arp",),
     },
 )
 
@@ -508,6 +552,14 @@ ARISTA_EOS = ShowCommands(
         "redundancy": ("show mlag",),
         "gateway": ("show vrrp brief", "show ip virtual-router"),
         "ntp": ("show ntp status", "show ntp associations"),
+    },
+    {
+        "bgp": ("show ip bgp summary vrf all",),
+        "ospf": ("show ip ospf neighbor",),
+        "isis": ("show isis neighbors",),
+        "interfaces": ("show interfaces description",),
+        "mac": ("show mac address-table",),
+        "arp": ("show ip arp vrf all",),
     },
 )
 
@@ -586,6 +638,14 @@ JUNIPER_JUNOS = ShowCommands(
         "ntp": ("show ntp status", "show ntp associations"),
         "sessions": ("show security flow session summary",),
     },
+    {
+        "bgp": ("show bgp summary",),
+        "ospf": ("show ospf neighbor",),
+        "isis": ("show isis adjacency",),
+        "interfaces": ("show interfaces terse",),
+        "mac": ("show ethernet-switching table",),
+        "arp": ("show arp no-resolve",),
+    },
 )
 
 FORTINET_FORTIOS = ShowCommands(
@@ -633,6 +693,12 @@ FORTINET_FORTIOS = ShowCommands(
         "redundancy": ("get system ha status",),
         "modules": ("get hardware status",),
         "sessions": ("get system session status",),
+    },
+    {
+        "bgp": ("get router info bgp summary",),
+        "ospf": ("get router info ospf neighbor",),
+        "interfaces": ("get system interface physical",),
+        "arp": ("get system arp",),
     },
 )
 
@@ -689,6 +755,12 @@ PALOALTO_PANOS = ShowCommands(
         "redundancy": ("show high-availability state",),
         "ntp": ("show ntp",),
         "sessions": ("show session info",),
+    },
+    {
+        "bgp": ("show routing protocol bgp summary",),
+        "ospf": ("show routing protocol ospf neighbor",),
+        "interfaces": ("show interface all",),
+        "arp": ("show arp all",),
     },
 )
 
@@ -755,6 +827,13 @@ ARUBA_AOSCX = ShowCommands(
         "poe": ("show power-over-ethernet",),
         "qos": ("show interface {interface} queues",),
     },
+    {
+        "bgp": ("show bgp all-vrfs all summary",),
+        "ospf": ("show ip ospf neighbors all-vrfs",),
+        "interfaces": ("show interface brief",),
+        "mac": ("show mac-address-table",),
+        "arp": ("show arp all-vrfs",),
+    },
 )
 
 ARUBA_OSSWITCH = ShowCommands(
@@ -807,6 +886,12 @@ ARUBA_OSSWITCH = ShowCommands(
         "redundancy": ("show stacking",),
         "gateway": ("show vrrp",),
         "poe": ("show power-over-ethernet brief",),
+    },
+    {
+        "ospf": ("show ip ospf neighbor",),
+        "interfaces": ("show interfaces brief",),
+        "mac": ("show mac-address",),
+        "arp": ("show arp",),
     },
 )
 
@@ -861,5 +946,11 @@ NETGEAR = ShowCommands(
         "modules": ("show switch",),
         "redundancy": ("show switch",),
         "poe": ("show poe",),
+    },
+    {
+        "ospf": ("show ip ospf neighbor",),
+        "interfaces": ("show port all",),
+        "mac": ("show mac-addr-table",),
+        "arp": ("show arp",),
     },
 )

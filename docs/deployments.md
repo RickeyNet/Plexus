@@ -36,6 +36,7 @@ Before you start you need:
    | **Template (optional)** | Take the commands from a template. |
    | **Linked Risk Analysis (optional)** | An approved [risk analysis](risk-analysis.md) of this change. |
    | **Proposed Commands** | One command per line. Leave empty when you chose a template. |
+   | **State checks** | Whether the state of the devices is captured before and after the change, and the most a device may lose. See [State before and after](#state-before-and-after). |
 
 3. Click **Create Deployment**. The deployment is created with status
    `planning` and its details open. Nothing is sent to devices yet.
@@ -94,6 +95,7 @@ The run has these steps:
 | Step | What happens | If it fails |
 |---|---|---|
 | Pre-check | Plexus reads each host's configuration and saves it as the pre-deployment snapshot. It also records the host's recent CPU, memory, packet loss and response time. | The deployment stops before any change and ends `failed`. |
+| State capture | Plexus reads each host's routes, routing neighbors, interface states and MAC and ARP tables. See [State before and after](#state-before-and-after). | The deployment goes on; that host is not compared afterwards. |
 | Execute | Plexus sends the commands to each host in configuration mode and saves the configuration on the device. | The host is counted as failed; the others go on. |
 | Post-check | Plexus reads each host's configuration again and compares it with the pre-deployment snapshot. The check passes whether or not lines changed; "no config diff detected" means the commands may already have been present. | The check is marked failed. The deployment status does not change. |
 
@@ -105,6 +107,9 @@ The deployment ends `completed` when every host took the commands, or
 After a `completed` run, Plexus waits 60 seconds and then checks each host
 again:
 
+- **State:** the host's state is captured again and compared with the
+  capture before the change. A loss past the deployment's limits fails the
+  check. See [State before and after](#state-before-and-after).
 - **Drift check:** the host's newest drift snapshot is compared with its
   baseline (see [Configuration backups and
   drift](config-backups-and-drift.md)). A host with no baseline passes.
@@ -117,6 +122,85 @@ again:
 
 The deployment ends `verified` when every check passes, or
 `verification_failed` when any check fails or shows a concern.
+
+## State before and after
+
+A change can be accepted by every device and still break the network: a
+neighbor that does not come back, a port that stays down, half of the
+routes gone. Plexus therefore captures the state of each device just before
+the commands are sent and again in the verification, and compares the two.
+
+One capture is one SSH session per device with read-only commands:
+
+| State | Compared by |
+|---|---|
+| **Routes** | Each prefix (per VRF or virtual router) with its protocol and next hop. Metrics and ages are ignored. |
+| **Routing neighbors** | Each BGP, OSPF, IS-IS and EIGRP neighbor and its state. |
+| **Interfaces** | Each interface: up, down or disabled. |
+| **MAC addresses** | The number of entries. |
+| **ARP entries** | The number of entries. |
+
+### The limits
+
+The verification fails when a device loses more than its deployment allows.
+Set the limits under **State checks** when you create the deployment, and
+leave a field empty to not check it:
+
+| Limit | Default | Counts |
+|---|---|---|
+| **Routing neighbors lost** | 0 | Neighbors that were up before and are not up after. |
+| **Interfaces gone down** | 0 | Interfaces that were up before and are not up after. |
+| **Routes lost (%)** | 10 | Share of the routes that are gone. A lost default route always fails, unless the field is empty. |
+| **MAC addresses lost (%)** | 50 | How far the number of entries fell. Judged only from 10 entries before the change. |
+| **ARP entries lost (%)** | 50 | As for MAC addresses. |
+
+- New routes, neighbors or interfaces, and a route with another next hop,
+  are shown as a difference and never fail the check.
+- A device, or a part of its state, that was read before the change and
+  cannot be read after it fails the check. One that could not be read
+  before is not judged.
+- Clear **Capture routes, neighbors, interfaces, MAC and ARP before and
+  after** to run a deployment without captures.
+
+### See the difference
+
+**Details** of a deployment shows **State Before and After**: the limits,
+and for each device what changed, with the reasons it failed first. The
+checkpoints `state_capture_<host>` and `state_compare_<host>` hold the same
+result.
+
+A deployment that ends `failed` is not verified, so it has no capture after
+it. Take one by hand, as below, and compare it with the one before.
+
+### Capture on demand
+
+For a change made by hand, use **Change Management > State Captures**:
+
+1. Click **+ Capture State**, choose the devices (up to 500) and the
+   credential, and give the capture a name.
+2. Make the change.
+3. Capture the same devices again.
+4. Select both captures and click **Compare Captures**.
+
+A capture shows how many entries each device held and what could not be
+read. The captures of deployments are in the list too, for an admin and the
+deployment's creator. Nothing is judged here: the limits belong to a
+deployment.
+
+### What is read, and what is not
+
+- Every device type Plexus signs in to with a command line is read, with
+  the commands of its platform. A table that a platform does not have or
+  Plexus has no command for shows `-` (the MAC table of Cisco ASA, FortiOS,
+  PAN-OS and IOS-XR, for example).
+- A routing table of more than 10,000 routes is compared by its size alone.
+- The first 200 differences of each kind are listed; the totals count all.
+- ARP is the global table on Cisco IOS and IOS-XE, and so are EIGRP
+  neighbors. BGP neighbors are the IPv4 ones on NX-OS and EOS. OSPFv3
+  neighbors are not read.
+- Dial-in and other interfaces created per session are left out.
+- A device that only a [remote poller](remote-pollers.md) can reach is not
+  read.
 
 ## Roll back
 
@@ -178,7 +262,8 @@ checkpoints and the audit events around it.
   of the most recent run; the post-check compares with the snapshot of the
   first run.
 - **Delete** is offered for `planning`, `completed`, `failed` and
-  `rolled-back` deployments. It also deletes the checkpoints and snapshots.
+  `rolled-back` deployments. It also deletes the checkpoints, snapshots
+  and state captures.
   An active deployment cannot be deleted.
 - Deleting the inventory group or the credential deletes the deployment.
 - Commands: at most 10,000 lines of up to 4,000 characters each.
@@ -217,8 +302,11 @@ checkpoints and the audit events around it.
 | Open details or correlation, execute, roll back, delete | `deployments`, and be the creator or an admin |
 | Request the approval gate | `deployments` |
 | Approve or reject | Admin, and not the creator |
+| See state captures and compare two | `deployments`; only the devices in groups you may read, and a deployment's captures only as its creator or an admin |
+| Capture state on demand | **Modify** on Deployments (`deployments.write`), write access to every device, and a credential you may use |
 
-Users limited to selected inventory groups cannot use deployments. See
+Users limited to selected inventory groups cannot use deployments; they can
+capture the state of their own devices. See
 [Object permissions](object-permissions.md). Every action is written to the
 [audit log](audit-log.md) under the `deployments` category.
 
@@ -234,6 +322,7 @@ GET    /api/deployments/summary
 POST   /api/deployments
 GET    /api/deployments/{id}
 GET    /api/deployments/{id}/correlation
+GET    /api/deployments/{id}/state
 POST   /api/deployments/{id}/execute
 POST   /api/deployments/{id}/request-approval
 POST   /api/deployments/{id}/approve          {"comment": ""}
@@ -242,6 +331,11 @@ POST   /api/deployments/{id}/rollback
 DELETE /api/deployments/{id}
 GET    /api/deployments/job/{job_id}/status
 WS     /ws/deployment/{job_id}
+GET    /api/state-captures[?limit=&offset=]
+POST   /api/state-captures                    {"host_ids" or "group_id", "credential_id", "name"}
+GET    /api/state-captures/{id}
+GET    /api/state-captures/{id}/hosts/{host_id}
+GET    /api/state-captures/{id}/compare/{later_id}
 ```
 
 Create a deployment for two hosts of a group:
@@ -260,6 +354,16 @@ POST /api/deployments
 
 ```json
 { "id": 17, "status": "planning", "requires_approval": false, "approval_status": "not_required" }
+```
+
+The limits of the state checks go in `state_checks`; left out, the defaults
+above apply, and `null` turns one off:
+
+```json
+"state_checks": {
+  "enabled": true, "neighbors_lost": 0, "interfaces_down": 2,
+  "routes_lost_pct": 10, "mac_drop_pct": null, "arp_drop_pct": 50
+}
 ```
 
 Execute it:

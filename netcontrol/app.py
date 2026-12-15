@@ -428,6 +428,7 @@ from netcontrol.routes.snmp import (
 )
 from netcontrol.routes.software import _software_refresh_loop, router as software_router
 from netcontrol.routes.source_import import router as source_import_router
+from netcontrol.routes.state_captures import router as state_captures_router
 from netcontrol.routes.sync import admin_router as sync_admin_router, router as sync_router
 from netcontrol.routes.synthetic_probes import (
     admin_router as synthetic_probes_admin_router,
@@ -1330,6 +1331,9 @@ async def _cleanup_expired_jobs() -> int:
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
         LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
+    captures = await db.delete_expired_state_captures(retention_days)
+    if captures:
+        LOGGER.info("Deleted %s expired state capture(s) older than %s day(s)", captures, retention_days)
     return deleted
 
 
@@ -3228,6 +3232,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("deployments"))],
 )
 app.include_router(deployments_ws_router)  # WebSocket - handles its own auth
+# State captures: reading needs deployments, taking one deployments.write.
+app.include_router(
+    state_captures_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("deployments"))],
+)
 # Maintenance windows (gating layer for deployments) -- shares the
 # deployments feature key for reads, but mutations require deployments.write
 # (or admin). A window can suppress the deployment time-gate, so opening or

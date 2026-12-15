@@ -18,6 +18,7 @@ Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, object
 - `test_device_model_api.py`: Device model API (``netcontrol.routes.device_model``) and what it adds to the inventory endpoints: host device values, inline display objec…
 - `test_device_model_db.py`: Device model storage (``routes.db.device_model``), the hooks in the inventory and geolocation modules, and the migration 0085 backfill.
 - `test_device_model_validation.py`: Device model rules (``netcontrol.device_model``), no database.
+- `test_device_state.py`: What a state capture sends to each platform, how the answers are read, and how two states are compared and judged.
 - `test_dhcp.py`: Tests for DHCP scope/lease integration (Phase F).
 - `test_dhcp_pools.py`: DHCP pool utilization monitoring (netcontrol/dhcp_pools.py).
 - `test_dynamic_groups.py`: Dynamic groups (saved host filters): filter validation, every criterion, the RE2 refusal, object scope on members and preview, CRUD permiss…

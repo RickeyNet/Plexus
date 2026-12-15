@@ -4,6 +4,33 @@
 
 Tables from s to z (part 3 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `stp_port_states`
+
+- Created in: base schema, 0006_add_stp_topology_tables
+- Queries (4):
+  - `routes/db/reporting.py`: `generate_network_documentation_report_data`
+  - `routes/db/topology.py`: `delete_stp_port_states_for_host`, `get_stp_port_states`, `upsert_stp_port_state`
+- Callers (6):
+  - `netcontrol/mcp/tools/topology.py:get_interfaces` uses `get_stp_port_states`
+  - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_network_documentation_report_data`
+  - `netcontrol/routes/reporting.py:export_network_documentation_csv` uses `generate_network_documentation_report_data` · `GET /api/reports/export/network_documentation`
+  - `netcontrol/routes/reporting.py:export_network_documentation_pdf` uses `generate_network_documentation_report_data` · `GET /api/reports/export/network_documentation.pdf` ← `pages/Reports/GenerateReportTab.tsx:ResultBlock`
+  - `netcontrol/routes/topology.py:_run_stp_discovery_once` uses `delete_stp_port_states_for_host`, `get_stp_port_states`, `upsert_stp_port_state`
+  - `netcontrol/routes/topology.py:get_topology_stp_state` uses `get_stp_port_states` · `GET /api/topology/stp` ← `api/topology.ts:fetchTopologyStpState` (used by `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_topology_stp.py`, `tests/test_db_error_responses.py`, `tests/test_reporting_network_docs.py`
+
+## `stp_root_policies`
+
+- Created in: base schema, 0007_add_stp_root_policies
+- Queries (4):
+  - `routes/db/topology.py`: `delete_stp_root_policy`, `get_stp_root_policies`, `get_stp_root_policy`, `upsert_stp_root_policy`
+- Callers (4):
+  - `netcontrol/routes/topology.py:_run_stp_discovery_once` uses `get_stp_root_policies`
+  - `netcontrol/routes/topology.py:admin_delete_topology_stp_root_policy` uses `delete_stp_root_policy` · `DELETE /api/admin/topology-stp-root-policies/{policy_id}` ← `api/settings.ts:useDeleteStpRootPolicy` (used by `pages/Settings/DiscoveryTab.tsx`)
+  - `netcontrol/routes/topology.py:admin_get_topology_stp_root_policies` uses `get_stp_root_policies` · `GET /api/admin/topology-stp-root-policies` ← `api/settings.ts:useStpRootPolicies` (used by `pages/Settings/DiscoveryTab.tsx`)
+  - `netcontrol/routes/topology.py:admin_upsert_topology_stp_root_policy` uses `get_stp_root_policy`, `upsert_stp_root_policy` · `PUT /api/admin/topology-stp-root-policies` ← `api/settings.ts:useUpsertStpRootPolicy` (used by `pages/Settings/DiscoveryTab.tsx`)
+- Candidate tests: `tests/test_topology_stp.py`
+
 ## `stp_topology_events`
 
 - Created in: base schema, 0006_add_stp_topology_tables
@@ -136,43 +163,3 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 - Routes (5): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/probes`, `POST /api/monitoring/probes`, `DELETE /api/monitoring/probes/{probe_id}`, `PUT /api/monitoring/probes/{probe_id}`
 - Requested by (5): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreateProbe`, `api/serviceMonitoring.ts:useDeleteProbe`, `api/serviceMonitoring.ts:useProbes`, `api/serviceMonitoring.ts:useUpdateProbe`
 - Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py` (+2)
-
-## `syslog_alert_rules`
-
-- Created in: 0119_add_syslog_alert_rules
-- Queries (6):
-  - `routes/db/syslog_rules.py`: `create_syslog_alert_rule`, `delete_syslog_alert_rule`, `get_syslog_alert_rule`, `list_syslog_alert_rules`, `set_syslog_builtin_override`, `update_syslog_alert_rule`
-- Callers (9):
-  - `netcontrol/routes/syslog_rules.py:create_syslog_rule` uses `create_syslog_alert_rule` · `POST /api/monitoring/syslog-rules` ← `api/syslogRules.ts:useCreateSyslogRule`
-  - `netcontrol/routes/syslog_rules.py:create_trap_rule` uses `create_syslog_alert_rule` · `POST /api/monitoring/trap-rules` ← `api/syslogRules.ts:useCreateTrapRule`
-  - `netcontrol/routes/syslog_rules.py:delete_syslog_rule` uses `delete_syslog_alert_rule` · `DELETE /api/monitoring/syslog-rules/{rule_id}` ← `api/syslogRules.ts:useDeleteSyslogRule`
-  - `netcontrol/routes/syslog_rules.py:delete_trap_rule` uses `delete_syslog_alert_rule` · `DELETE /api/monitoring/trap-rules/{rule_id}` ← `api/syslogRules.ts:useDeleteTrapRule`
-  - `netcontrol/routes/syslog_rules.py:patch_builtin_syslog_rule` uses `set_syslog_builtin_override` · `PATCH /api/monitoring/syslog-rules/builtin/{key}` ← `api/syslogRules.ts:usePatchBuiltinSyslogRule`
-  - `netcontrol/routes/syslog_rules.py:patch_builtin_trap_rule` uses `set_syslog_builtin_override` · `PATCH /api/monitoring/trap-rules/builtin/{key}` ← `api/syslogRules.ts:usePatchBuiltinTrapRule`
-  - `netcontrol/routes/syslog_rules.py:update_syslog_rule` uses `get_syslog_alert_rule`, `update_syslog_alert_rule` · `PUT /api/monitoring/syslog-rules/{rule_id}` ← `api/syslogRules.ts:useUpdateSyslogRule`
-  - `netcontrol/routes/syslog_rules.py:update_trap_rule` uses `get_syslog_alert_rule`, `update_syslog_alert_rule` · `PUT /api/monitoring/trap-rules/{rule_id}` ← `api/syslogRules.ts:useUpdateTrapRule`
-  - `netcontrol/syslog_rules.py:rule_rows` uses `list_syslog_alert_rules`
-- Candidate tests: `tests/test_trap_custom_rules.py`, `tests/test_syslog_rules.py`, `tests/test_syslog_activity.py`, `tests/test_snmp_traps.py`
-
-## `tag_assignments`
-
-- Created in: 0083_add_custom_fields_and_tags
-- Queries (8):
-  - `routes/db/custom_fields.py`: `bulk_update_tags`, `delete_tag`, `find_object_keys`, `get_object_data_bulk`, `list_tags`, `purge_object_data`, `set_object_data`
-  - `routes/db/monitoring.py`: `_scope_hosts`
-- Callers (14):
-  - `netcontrol/bulk_import.py:Adapter.apply_custom` uses `set_object_data`
-  - `netcontrol/bulk_import.py:Adapter.load_custom` uses `get_object_data_bulk`, `list_tags`
-  - `netcontrol/data_validation.py:custom_values` uses `get_object_data_bulk`
-  - `netcontrol/dynamic_groups.py:_custom_field_keys` uses `find_object_keys`
-  - `netcontrol/dynamic_groups.py:_tagged_keys` uses `find_object_keys`, `list_tags`
-  - `netcontrol/dynamic_groups.py:validate_filter` uses `list_tags`
-  - `netcontrol/graphql_api/context.py:GraphQLContext.tagged_keys` uses `find_object_keys`
-  - `netcontrol/routes/custom_fields.py:_save_object` uses `list_tags`, `set_object_data`
-  - `netcontrol/routes/custom_fields.py:attach_custom_data` uses `get_object_data_bulk`
-  - `netcontrol/routes/custom_fields.py:bulk_tag_hosts` uses `bulk_update_tags` · `POST /api/hosts/bulk-tags` ← `api/customData.ts:useBulkTagHosts`
-  - `netcontrol/routes/custom_fields.py:delete_tag` uses `delete_tag` · `DELETE /api/tags/{tag_id}` ← `api/customData.ts:useDeleteTag`
-  - `netcontrol/routes/custom_fields.py:list_tags` uses `list_tags` · `GET /api/tags` ← `api/customData.ts:useTags`
-  - `netcontrol/routes/custom_fields.py:matching_keys` uses `find_object_keys`
-  - `netcontrol/routes/custom_fields.py:object_custom_data_bulk` uses `get_object_data_bulk`
-- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_custom_fields_api.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_model_api.py`, `tests/test_object_scope_api.py`, `tests/test_alert_lifecycle.py` (+7)

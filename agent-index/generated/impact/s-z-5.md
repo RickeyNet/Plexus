@@ -4,6 +4,46 @@
 
 Tables from s to z (part 5 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `tool_history`
+
+- Created in: 0107_add_tool_history
+- Queries (4):
+  - `routes/db/tool_history.py`: `clear_tool_history`, `delete_tool_history`, `list_tool_history`, `record_tool_history`
+- Callers (4):
+  - `netcontrol/routes/tool_history.py:clear_tool_history` uses `clear_tool_history` · `DELETE /api/topology/history/{kind}` ← `api/toolHistory.ts:useDeleteToolHistory` (used by `pages/Topology/HistoryMenu.tsx`)
+  - `netcontrol/routes/tool_history.py:delete_tool_history` uses `delete_tool_history` · `DELETE /api/topology/history/{kind}/{entry_id}` ← `api/toolHistory.ts:useDeleteToolHistory` (used by `pages/Topology/HistoryMenu.tsx`)
+  - `netcontrol/routes/tool_history.py:list_tool_history` uses `list_tool_history` · `GET /api/topology/history/{kind}` ← `api/toolHistory.ts:useToolHistory` (used by `pages/Topology/HistoryMenu.tsx`)
+  - `netcontrol/routes/tool_history.py:record_tool_history` uses `record_tool_history` · `POST /api/topology/history/{kind}` ← `api/toolHistory.ts:useRecordToolHistory` (used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_tool_history.py`
+
+## `topology_availability_transitions`
+
+- Created in: 0075_add_topology_availability_tables
+- Queries (4):
+  - `routes/db/topology_availability.py`: `_window_history`, `apply_topology_entity_states`, `get_topology_transitions`, `purge_topology_availability`
+- Callers (4):
+  - `netcontrol/mcp/tools/monitoring.py:list_outages` uses `get_topology_transitions`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_availability`
+  - `netcontrol/routes/monitoring.py:topology_availability_transitions_api` uses `get_topology_transitions` · `GET /api/availability/topology/transitions` ← `api/monitoring.ts:useTopologyAvailabilityTransitions` (used by `pages/Monitoring/TopologyEntityDetail.tsx`)
+  - `netcontrol/routes/topology_availability.py:record_snapshot_states` uses `apply_topology_entity_states`
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+5)
+
+## `topology_changes`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/metrics.py`: `get_topology_changes_in_range`
+  - `routes/db/topology.py`: `acknowledge_topology_changes`, `delete_old_topology_changes`, `get_topology_changes`, `get_topology_changes_count`, `insert_topology_change`
+- Callers (7):
+  - `netcontrol/mcp/tools/topology.py:list_topology_changes` uses `get_topology_changes`
+  - `netcontrol/routes/metrics_engine.py:_create_correlated_error_event` uses `get_topology_changes_in_range`
+  - `netcontrol/routes/topology.py:_change_count` uses `get_topology_changes_count`
+  - `netcontrol/routes/topology.py:_record_topology_changes` uses `insert_topology_change`
+  - `netcontrol/routes/topology.py:_scoped_changes` uses `get_topology_changes`
+  - `netcontrol/routes/topology.py:acknowledge_topology_changes` uses `acknowledge_topology_changes` · `POST /api/topology/changes/acknowledge` ← `api/topology.ts:useAcknowledgeTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`)
+  - `netcontrol/routes/topology.py:get_topology_changes` uses `get_topology_changes` · `GET /api/topology/changes` ← `api/topology.ts:fetchTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`, `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_topology.py`
+
 ## `topology_entity_metric_daily`
 
 - Created in: 0091_add_topology_entity_metrics_and_sla
@@ -132,34 +172,3 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology_traffic.py:record_collection_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
   - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
 - Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+23)
-
-## `trap_syslog_events`
-
-- Created in: base schema
-- Queries (10):
-  - `routes/db/metrics.py` (7): `count_trap_syslog_events`, `create_trap_syslog_event`, `create_trap_syslog_events_batch` (+4)
-  - `routes/db/syslog_rules.py`: `get_event_with_host`, `get_stored_trap_event`, `list_syslog_messages_since`
-- Callers (13 in 7 files):
-  - `netcontrol/routes/cloud_visibility.py`: `ingest_cloud_flow_logs_api`, `ingest_cloud_traffic_metrics_api`
-  - `netcontrol/routes/event_viewer.py`: `event_volume`
-  - `netcontrol/routes/metrics_engine.py` (5): `_create_correlated_error_event`, `_flush_trap_syslog_batch`, `run_retention_cleanup` (+2)
-  - `netcontrol/routes/syslog_rules.py`: `try_trap_rules`
-  - `netcontrol/syslog_activity.py`: `analyze`
-  - `netcontrol/syslog_rules.py`: `_restore_config_changes`, `_restore_counters`
-  - `netcontrol/trap_rules.py`: `_restore_counters`
-- Routes (6): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/{event_id}`, `POST /api/monitoring/trap-rules/test`
-- Requested by (5): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
-- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+6)
-
-## `upgrade_campaigns`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/baselines.py` (5): `create_upgrade_campaign`, `delete_upgrade_campaign`, `get_all_upgrade_campaigns` (+2)
-  - `routes/db/credentials.py`: `credential_usage`
-- Callers (16 in 2 files):
-  - `netcontrol/routes/credentials.py`: `_usage_report`
-  - `netcontrol/routes/upgrades.py` (15): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+12)
-- Routes (8): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+2)
-- Requested by (7): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign` (+1)
-- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_apc_ups_upgrade_api.py` (+10)

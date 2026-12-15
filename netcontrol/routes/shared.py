@@ -1234,22 +1234,30 @@ def _read_show_commands(
     commands: tuple[str, ...],
     *,
     read_timeout: float = 30,
+    then: Callable[[dict[str, tuple[str, str]]], tuple[str, ...]] | None = None,
     **session_options,
 ) -> dict[str, tuple[str, str]]:
     """Blocking: one SSH session, every show command, best-effort per
     command. Returns ``{command: (output, error type)}``; the error type is
     ``""`` for a command that was read, and one bad command does not lose the
-    rest. A failed login raises. ``session_options`` (``autodetect``,
-    ``enable_optional``, ``conn_timeout`` ...) go to
+    rest. ``then`` names more commands to send on the same session from what
+    the first ones answered. A failed login raises. ``session_options``
+    (``autodetect``, ``enable_optional``, ``conn_timeout`` ...) go to
     :func:`_open_netmiko_session`. Run it off the event loop."""
     conn, _resolved = _open_netmiko_session(host, credentials, **session_options)
     outputs: dict[str, tuple[str, str]] = {}
-    try:
-        for command in commands:
+
+    def send(batch: tuple[str, ...]) -> None:
+        for command in batch:
             try:
                 outputs[command] = (str(conn.send_command(command, read_timeout=read_timeout)), "")
             except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
                 outputs[command] = ("", type(exc).__name__)
+
+    try:
+        send(commands)
+        if then is not None:
+            send(then(outputs))
     finally:
         try:
             conn.disconnect()

@@ -76,3 +76,11 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `POST /api/rest-pollers/{poller_id}/test` → `test_rest_poller_api` (admin_router) · deps: `require_admin`
 - `POST /api/rest-pollers` → `create_rest_poller_api` (admin_router) · deps: `require_admin`
 - `PUT /api/rest-pollers/{poller_id}` → `update_rest_poller_api` (admin_router) · deps: `require_admin`
+
+## netcontrol/routes/state_captures.py
+
+- `GET /api/state-captures/{capture_id}/compare/{other_id}` → `compare_captures` · deps: `require_auth`, `require_feature_method('deployments')`
+- `GET /api/state-captures/{capture_id}/hosts/{host_id}` → `get_capture_host` · deps: `require_auth`, `require_feature_method('deployments')`
+- `GET /api/state-captures/{capture_id}` → `get_capture` · deps: `require_auth`, `require_feature_method('deployments')`
+- `GET /api/state-captures` → `list_captures` · deps: `require_auth`, `require_feature_method('deployments')`
+- `POST /api/state-captures` → `start_capture` · deps: `require_auth`, `require_feature_method('deployments')`

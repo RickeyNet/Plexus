@@ -2,7 +2,31 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 2 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 2 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `snmp_mib_objects`
+
+- Created in: base schema, 0212_custom_pollers
+- Queries (3):
+  - `routes/db/metrics.py`: `get_snmp_mib_objects`, `save_snmp_mib`, `search_snmp_mib_objects`
+- Callers (3):
+  - `netcontrol/routes/reporting.py:search_snmp_mib_objects` uses `search_snmp_mib_objects` · `GET /api/snmp-mibs/objects` ← `api/monitoring.ts:useSnmpMibObjects` (used by `pages/Monitoring/OidProfileModal.tsx`)
+  - `netcontrol/routes/reporting.py:upload_snmp_mib` uses `save_snmp_mib` · `POST /api/snmp-mibs` ← `api/monitoring.ts:useUploadSnmpMib` (used by `pages/Monitoring/MibsPanel.tsx`)
+  - `netcontrol/snmp_mibs.py:_build` uses `get_snmp_mib_objects`
+- Candidate tests: `tests/test_oid_profile_poll.py`
+
+## `snmp_mibs`
+
+- Created in: base schema, 0212_custom_pollers
+- Queries (5):
+  - `routes/db/metrics.py`: `delete_snmp_mib`, `get_snmp_mib_objects`, `list_snmp_mibs`, `save_snmp_mib`, `search_snmp_mib_objects`
+- Callers (5):
+  - `netcontrol/routes/reporting.py:delete_snmp_mib` uses `delete_snmp_mib` · `DELETE /api/snmp-mibs/{mib_id}` ← `api/monitoring.ts:useDeleteSnmpMib` (used by `pages/Monitoring/MibsPanel.tsx`)
+  - `netcontrol/routes/reporting.py:list_snmp_mibs` uses `list_snmp_mibs` · `GET /api/snmp-mibs` ← `api/monitoring.ts:useSnmpMibs` (used by `pages/Monitoring/MibsPanel.tsx`)
+  - `netcontrol/routes/reporting.py:search_snmp_mib_objects` uses `search_snmp_mib_objects` · `GET /api/snmp-mibs/objects` ← `api/monitoring.ts:useSnmpMibObjects` (used by `pages/Monitoring/OidProfileModal.tsx`)
+  - `netcontrol/routes/reporting.py:upload_snmp_mib` uses `save_snmp_mib` · `POST /api/snmp-mibs` ← `api/monitoring.ts:useUploadSnmpMib` (used by `pages/Monitoring/MibsPanel.tsx`)
+  - `netcontrol/snmp_mibs.py:_build` uses `get_snmp_mib_objects`
+- Candidate tests: `tests/test_oid_profile_poll.py`
 
 ## `snmpv3_replay_state`
 
@@ -119,57 +143,32 @@ Tables from s to z (part 2 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/source_status.py:_record` uses `record_source_status_read`
 - Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+21)
 
-## `stp_port_states`
+## `state_capture_hosts`
 
-- Created in: base schema, 0006_add_stp_topology_tables
-- Queries (4):
-  - `routes/db/reporting.py`: `generate_network_documentation_report_data`
-  - `routes/db/topology.py`: `delete_stp_port_states_for_host`, `get_stp_port_states`, `upsert_stp_port_state`
+- Created in: base schema, 0218_state_captures
+- Queries (6):
+  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`
+- Callers (8):
+  - `netcontrol/routes/deployments.py:_verify_state` uses `get_state_capture_states`
+  - `netcontrol/routes/deployments.py:get_deployment_state` uses `get_state_capture_states` · `GET /api/deployments/{deployment_id}/state` ← `api/stateCaptures.ts:useDeploymentState` (used by `pages/Deployments/DeploymentStateSection.tsx`)
+  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
+  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`, `get_state_capture_states`
+  - `netcontrol/routes/state_captures.py:compare_captures` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/compare/{other_id}` ← `api/stateCaptures.ts:useCompareStateCaptures` (used by `pages/StateCaptures/StateCaptureView.tsx`)
+  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`, `finish_state_capture_host`
+  - `netcontrol/routes/state_captures.py:get_capture_host` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/hosts/{host_id}`
+  - `netcontrol/routes/state_captures.py:start_capture` uses `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
+- Candidate tests: `tests/test_state_captures.py`
+
+## `state_captures`
+
+- Created in: base schema, 0218_state_captures
+- Queries (7):
+  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `finish_state_capture`, `get_state_capture`, `touch_state_capture`
 - Callers (6):
-  - `netcontrol/mcp/tools/topology.py:get_interfaces` uses `get_stp_port_states`
-  - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_network_documentation_report_data`
-  - `netcontrol/routes/reporting.py:export_network_documentation_csv` uses `generate_network_documentation_report_data` · `GET /api/reports/export/network_documentation`
-  - `netcontrol/routes/reporting.py:export_network_documentation_pdf` uses `generate_network_documentation_report_data` · `GET /api/reports/export/network_documentation.pdf` ← `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-  - `netcontrol/routes/topology.py:_run_stp_discovery_once` uses `delete_stp_port_states_for_host`, `get_stp_port_states`, `upsert_stp_port_state`
-  - `netcontrol/routes/topology.py:get_topology_stp_state` uses `get_stp_port_states` · `GET /api/topology/stp` ← `api/topology.ts:fetchTopologyStpState` (used by `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_topology_stp.py`, `tests/test_db_error_responses.py`, `tests/test_reporting_network_docs.py`
-
-## `stp_root_policies`
-
-- Created in: base schema, 0007_add_stp_root_policies
-- Queries (4):
-  - `routes/db/topology.py`: `delete_stp_root_policy`, `get_stp_root_policies`, `get_stp_root_policy`, `upsert_stp_root_policy`
-- Callers (4):
-  - `netcontrol/routes/topology.py:_run_stp_discovery_once` uses `get_stp_root_policies`
-  - `netcontrol/routes/topology.py:admin_delete_topology_stp_root_policy` uses `delete_stp_root_policy` · `DELETE /api/admin/topology-stp-root-policies/{policy_id}` ← `api/settings.ts:useDeleteStpRootPolicy` (used by `pages/Settings/DiscoveryTab.tsx`)
-  - `netcontrol/routes/topology.py:admin_get_topology_stp_root_policies` uses `get_stp_root_policies` · `GET /api/admin/topology-stp-root-policies` ← `api/settings.ts:useStpRootPolicies` (used by `pages/Settings/DiscoveryTab.tsx`)
-  - `netcontrol/routes/topology.py:admin_upsert_topology_stp_root_policy` uses `get_stp_root_policy`, `upsert_stp_root_policy` · `PUT /api/admin/topology-stp-root-policies` ← `api/settings.ts:useUpsertStpRootPolicy` (used by `pages/Settings/DiscoveryTab.tsx`)
-- Candidate tests: `tests/test_topology_stp.py`
-
-## `stp_topology_events`
-
-- Created in: base schema, 0006_add_stp_topology_tables
-- Queries (5):
-  - `routes/db/topology.py`: `acknowledge_stp_topology_events`, `count_recent_stp_topology_events`, `get_stp_topology_events`, `get_stp_topology_events_count`, `insert_stp_topology_event`
-- Callers (7):
-  - `netcontrol/layer2_health.py:_record_event` uses `insert_stp_topology_event`
-  - `netcontrol/mcp/tools/topology.py:list_topology_changes` uses `get_stp_topology_events`
-  - `netcontrol/routes/topology.py:_record_stp_events_for_host` uses `count_recent_stp_topology_events`, `insert_stp_topology_event`
-  - `netcontrol/routes/topology.py:_run_stp_discovery_once` uses `get_stp_topology_events_count`
-  - `netcontrol/routes/topology.py:acknowledge_topology_stp_events` uses `acknowledge_stp_topology_events` · `POST /api/topology/stp/events/acknowledge` ← `api/topology.ts:useAcknowledgeStpEvents` (used by `pages/Topology/StpEventsModal.tsx`)
-  - `netcontrol/routes/topology.py:get_topology_stp_events` uses `get_stp_topology_events`, `get_stp_topology_events_count` · `GET /api/topology/stp/events` ← `api/topology.ts:fetchTopologyStpEvents` (used by `pages/Topology/StpEventsModal.tsx`, `pages/Topology/Topology.tsx`)
-  - `netcontrol/routes/topology.py:get_topology_stp_state` uses `get_stp_topology_events_count` · `GET /api/topology/stp` ← `api/topology.ts:fetchTopologyStpState` (used by `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_topology_stp.py`, `tests/test_db_error_responses.py`, `tests/test_layer2_health.py`
-
-## `support_contract_hosts`
-
-- Created in: 0103_add_hardware_lifecycle
-- Queries (5):
-  - `routes/db/hardware_lifecycle.py`: `_set_contract_hosts`, `_with_hosts`, `get_support_contract`, `list_support_contracts`, `support_contracts_by_host`
-- Callers (5):
-  - `netcontrol/graphql_api/context.py:(module)` uses `list_support_contracts`
-  - `netcontrol/routes/hardware_lifecycle.py:_require_contract` uses `get_support_contract`
-  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `support_contracts_by_host`
-  - `netcontrol/routes/hardware_lifecycle.py:host_lifecycle` uses `list_support_contracts` · `GET /api/lifecycle/hosts/{host_id}` ← `api/lifecycle.ts:useHostLifecycle` (used by `pages/Software/DeviceLifecycle.tsx`)
-  - `netcontrol/routes/hardware_lifecycle.py:list_contracts` uses `list_support_contracts` · `GET /api/lifecycle/contracts` ← `api/lifecycle.ts:useSupportContracts` (used by `pages/Software/LifecycleTab.tsx`)
-- Candidate tests: `tests/test_object_scope_features.py`
+  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
+  - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
+  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
+  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`
+  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
+  - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
+- Candidate tests: `tests/test_state_captures.py`

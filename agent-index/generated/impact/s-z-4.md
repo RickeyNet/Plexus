@@ -2,7 +2,67 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 4 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 4 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `syslog_alert_rules`
+
+- Created in: 0119_add_syslog_alert_rules
+- Queries (6):
+  - `routes/db/syslog_rules.py`: `create_syslog_alert_rule`, `delete_syslog_alert_rule`, `get_syslog_alert_rule`, `list_syslog_alert_rules`, `set_syslog_builtin_override`, `update_syslog_alert_rule`
+- Callers (9):
+  - `netcontrol/routes/syslog_rules.py:create_syslog_rule` uses `create_syslog_alert_rule` · `POST /api/monitoring/syslog-rules` ← `api/syslogRules.ts:useCreateSyslogRule`
+  - `netcontrol/routes/syslog_rules.py:create_trap_rule` uses `create_syslog_alert_rule` · `POST /api/monitoring/trap-rules` ← `api/syslogRules.ts:useCreateTrapRule`
+  - `netcontrol/routes/syslog_rules.py:delete_syslog_rule` uses `delete_syslog_alert_rule` · `DELETE /api/monitoring/syslog-rules/{rule_id}` ← `api/syslogRules.ts:useDeleteSyslogRule`
+  - `netcontrol/routes/syslog_rules.py:delete_trap_rule` uses `delete_syslog_alert_rule` · `DELETE /api/monitoring/trap-rules/{rule_id}` ← `api/syslogRules.ts:useDeleteTrapRule`
+  - `netcontrol/routes/syslog_rules.py:patch_builtin_syslog_rule` uses `set_syslog_builtin_override` · `PATCH /api/monitoring/syslog-rules/builtin/{key}` ← `api/syslogRules.ts:usePatchBuiltinSyslogRule`
+  - `netcontrol/routes/syslog_rules.py:patch_builtin_trap_rule` uses `set_syslog_builtin_override` · `PATCH /api/monitoring/trap-rules/builtin/{key}` ← `api/syslogRules.ts:usePatchBuiltinTrapRule`
+  - `netcontrol/routes/syslog_rules.py:update_syslog_rule` uses `get_syslog_alert_rule`, `update_syslog_alert_rule` · `PUT /api/monitoring/syslog-rules/{rule_id}` ← `api/syslogRules.ts:useUpdateSyslogRule`
+  - `netcontrol/routes/syslog_rules.py:update_trap_rule` uses `get_syslog_alert_rule`, `update_syslog_alert_rule` · `PUT /api/monitoring/trap-rules/{rule_id}` ← `api/syslogRules.ts:useUpdateTrapRule`
+  - `netcontrol/syslog_rules.py:rule_rows` uses `list_syslog_alert_rules`
+- Candidate tests: `tests/test_trap_custom_rules.py`, `tests/test_syslog_rules.py`, `tests/test_syslog_activity.py`, `tests/test_snmp_traps.py`
+
+## `tag_assignments`
+
+- Created in: 0083_add_custom_fields_and_tags
+- Queries (8):
+  - `routes/db/custom_fields.py`: `bulk_update_tags`, `delete_tag`, `find_object_keys`, `get_object_data_bulk`, `list_tags`, `purge_object_data`, `set_object_data`
+  - `routes/db/monitoring.py`: `_scope_hosts`
+- Callers (14):
+  - `netcontrol/bulk_import.py:Adapter.apply_custom` uses `set_object_data`
+  - `netcontrol/bulk_import.py:Adapter.load_custom` uses `get_object_data_bulk`, `list_tags`
+  - `netcontrol/data_validation.py:custom_values` uses `get_object_data_bulk`
+  - `netcontrol/dynamic_groups.py:_custom_field_keys` uses `find_object_keys`
+  - `netcontrol/dynamic_groups.py:_tagged_keys` uses `find_object_keys`, `list_tags`
+  - `netcontrol/dynamic_groups.py:validate_filter` uses `list_tags`
+  - `netcontrol/graphql_api/context.py:GraphQLContext.tagged_keys` uses `find_object_keys`
+  - `netcontrol/routes/custom_fields.py:_save_object` uses `list_tags`, `set_object_data`
+  - `netcontrol/routes/custom_fields.py:attach_custom_data` uses `get_object_data_bulk`
+  - `netcontrol/routes/custom_fields.py:bulk_tag_hosts` uses `bulk_update_tags` · `POST /api/hosts/bulk-tags` ← `api/customData.ts:useBulkTagHosts`
+  - `netcontrol/routes/custom_fields.py:delete_tag` uses `delete_tag` · `DELETE /api/tags/{tag_id}` ← `api/customData.ts:useDeleteTag`
+  - `netcontrol/routes/custom_fields.py:list_tags` uses `list_tags` · `GET /api/tags` ← `api/customData.ts:useTags`
+  - `netcontrol/routes/custom_fields.py:matching_keys` uses `find_object_keys`
+  - `netcontrol/routes/custom_fields.py:object_custom_data_bulk` uses `get_object_data_bulk`
+- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_custom_fields_api.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_model_api.py`, `tests/test_object_scope_api.py`, `tests/test_alert_lifecycle.py` (+7)
+
+## `tags`
+
+- Created in: 0083_add_custom_fields_and_tags
+- Queries (11):
+  - `routes/db/custom_fields.py` (8): `_check_ids`, `create_tag`, `delete_tag` (+5)
+  - `routes/db/monitoring.py`: `get_alert_rule`, `get_alert_rules`
+  - `routes/db/playbooks.py`: `_decode_playbook_json`
+- Callers (27 in 8 files):
+  - `netcontrol/bulk_import.py`: `Adapter.load_custom`, `ImportContext.tag_ids`
+  - `netcontrol/data_validation.py`: `custom_values`
+  - `netcontrol/dynamic_groups.py`: `_custom_field_keys`, `_tagged_keys`, `validate_filter`
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext.tagged_keys`
+  - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
+  - `netcontrol/routes/custom_fields.py` (9): `_save_object`, `_tag_or_404`, `attach_custom_data` (+6)
+  - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
+  - `netcontrol/routes/remote_pollers.py`: `_store_results`
+- Routes (9): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}`, `GET /api/monitoring/rules/{rule_id}`, `PUT /api/monitoring/rules/{rule_id}`, `GET /api/tags` (+3)
+- Requested by (8): `api/customData.ts:useCreateTag`, `api/customData.ts:useDeleteTag`, `api/customData.ts:useTags`, `api/customData.ts:useUpdateTag`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules` (+2)
+- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_escalation_policies.py`, `tests/test_alert_lifecycle.py`, `tests/test_bulk_import.py` (+13)
 
 ## `templates`
 
@@ -21,7 +81,7 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
   - `routes/seed.py`: `seed`
 - Routes (12): `POST /api/deployments`, `GET /api/git-sources`, `DELETE /api/git-sources/{source_id}`, `GET /api/git-sources/{source_id}`, `PUT /api/git-sources/{source_id}`, `GET /api/git-sources/{source_id}/objects` (+6)
 - Requested by (11): `api/deployments.ts:useCreateDeployment`, `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/jobs.ts:useCreateTemplate`, `api/jobs.ts:useDeleteTemplate` (+5)
-- Candidate tests: `tests/test_builtin_templates.py`, `tests/test_git_sources.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_secret_reference_authoring.py`, `tests/test_job_template_pin.py`, `tests/test_template_resolution.py` (+15)
+- Candidate tests: `tests/test_builtin_templates.py`, `tests/test_git_sources.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_secret_reference_authoring.py`, `tests/test_job_template_pin.py`, `tests/test_template_resolution.py` (+16)
 
 ## `tenant_groups`
 
@@ -93,7 +153,7 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
   - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
-- Candidate tests: `tests/test_cert_inventory.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_retention_latest_rows.py`
 
 ## `tls_certificates`
 
@@ -112,58 +172,4 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/tls_certificates.py:list_certificates` uses `list_tls_certificates` · `GET /api/monitoring/certificates` ← `api/certificates.ts:useCertificates`
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `delete_scanned_certificates_except`, `get_tls_certificate`, `mark_certificate_missing`, `upsert_scanned_certificate`
   - `netcontrol/routes/tls_certificates.py:update_manual` uses `get_tls_certificate`, `set_tls_certificate_alert_state`, `update_manual_certificate` · `PUT /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useSaveManualCertificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`
-
-## `tool_history`
-
-- Created in: 0107_add_tool_history
-- Queries (4):
-  - `routes/db/tool_history.py`: `clear_tool_history`, `delete_tool_history`, `list_tool_history`, `record_tool_history`
-- Callers (4):
-  - `netcontrol/routes/tool_history.py:clear_tool_history` uses `clear_tool_history` · `DELETE /api/topology/history/{kind}` ← `api/toolHistory.ts:useDeleteToolHistory` (used by `pages/Topology/HistoryMenu.tsx`)
-  - `netcontrol/routes/tool_history.py:delete_tool_history` uses `delete_tool_history` · `DELETE /api/topology/history/{kind}/{entry_id}` ← `api/toolHistory.ts:useDeleteToolHistory` (used by `pages/Topology/HistoryMenu.tsx`)
-  - `netcontrol/routes/tool_history.py:list_tool_history` uses `list_tool_history` · `GET /api/topology/history/{kind}` ← `api/toolHistory.ts:useToolHistory` (used by `pages/Topology/HistoryMenu.tsx`)
-  - `netcontrol/routes/tool_history.py:record_tool_history` uses `record_tool_history` · `POST /api/topology/history/{kind}` ← `api/toolHistory.ts:useRecordToolHistory` (used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_tool_history.py`
-
-## `topology_availability_transitions`
-
-- Created in: 0075_add_topology_availability_tables
-- Queries (4):
-  - `routes/db/topology_availability.py`: `_window_history`, `apply_topology_entity_states`, `get_topology_transitions`, `purge_topology_availability`
-- Callers (4):
-  - `netcontrol/mcp/tools/monitoring.py:list_outages` uses `get_topology_transitions`
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_availability`
-  - `netcontrol/routes/monitoring.py:topology_availability_transitions_api` uses `get_topology_transitions` · `GET /api/availability/topology/transitions` ← `api/monitoring.ts:useTopologyAvailabilityTransitions` (used by `pages/Monitoring/TopologyEntityDetail.tsx`)
-  - `netcontrol/routes/topology_availability.py:record_snapshot_states` uses `apply_topology_entity_states`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+5)
-
-## `topology_changes`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/metrics.py`: `get_topology_changes_in_range`
-  - `routes/db/topology.py`: `acknowledge_topology_changes`, `delete_old_topology_changes`, `get_topology_changes`, `get_topology_changes_count`, `insert_topology_change`
-- Callers (7):
-  - `netcontrol/mcp/tools/topology.py:list_topology_changes` uses `get_topology_changes`
-  - `netcontrol/routes/metrics_engine.py:_create_correlated_error_event` uses `get_topology_changes_in_range`
-  - `netcontrol/routes/topology.py:_change_count` uses `get_topology_changes_count`
-  - `netcontrol/routes/topology.py:_record_topology_changes` uses `insert_topology_change`
-  - `netcontrol/routes/topology.py:_scoped_changes` uses `get_topology_changes`
-  - `netcontrol/routes/topology.py:acknowledge_topology_changes` uses `acknowledge_topology_changes` · `POST /api/topology/changes/acknowledge` ← `api/topology.ts:useAcknowledgeTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`)
-  - `netcontrol/routes/topology.py:get_topology_changes` uses `get_topology_changes` · `GET /api/topology/changes` ← `api/topology.ts:fetchTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`, `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_topology.py`
-
-## `topology_entity_metric_daily`
-
-- Created in: 0091_add_topology_entity_metrics_and_sla
-- Queries (4):
-  - `routes/db/topology_availability.py`: `get_topology_entity_metric_history`, `get_topology_entity_metric_values`, `purge_topology_entity_metrics`, `record_topology_entity_metrics`
-- Callers (6):
-  - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_entity_metric_values`
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
-  - `netcontrol/routes/monitoring.py:topology_availability_metrics_api` uses `get_topology_entity_metric_history` · `GET /api/availability/topology/metrics` ← `api/monitoring.ts:useTopologyEntityMetrics` (used by `pages/Monitoring/TopologyEntityMeasurements.tsx`)
-  - `netcontrol/routes/topology_availability.py:_record_metrics` uses `record_topology_entity_metrics`
-  - `netcontrol/routes/topology_sla.py:evaluate_topology_sla_targets` uses `get_topology_entity_metric_values`
-  - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `record_topology_entity_metrics`
-- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_alert_lifecycle.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`, `tests/test_retention_latest_rows.py`

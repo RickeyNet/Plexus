@@ -4,6 +4,37 @@
 
 Tables from s to z (part 6 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `trap_syslog_events`
+
+- Created in: base schema
+- Queries (10):
+  - `routes/db/metrics.py` (7): `count_trap_syslog_events`, `create_trap_syslog_event`, `create_trap_syslog_events_batch` (+4)
+  - `routes/db/syslog_rules.py`: `get_event_with_host`, `get_stored_trap_event`, `list_syslog_messages_since`
+- Callers (13 in 7 files):
+  - `netcontrol/routes/cloud_visibility.py`: `ingest_cloud_flow_logs_api`, `ingest_cloud_traffic_metrics_api`
+  - `netcontrol/routes/event_viewer.py`: `event_volume`
+  - `netcontrol/routes/metrics_engine.py` (5): `_create_correlated_error_event`, `_flush_trap_syslog_batch`, `run_retention_cleanup` (+2)
+  - `netcontrol/routes/syslog_rules.py`: `try_trap_rules`
+  - `netcontrol/syslog_activity.py`: `analyze`
+  - `netcontrol/syslog_rules.py`: `_restore_config_changes`, `_restore_counters`
+  - `netcontrol/trap_rules.py`: `_restore_counters`
+- Routes (6): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/{event_id}`, `POST /api/monitoring/trap-rules/test`
+- Requested by (5): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
+- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+6)
+
+## `upgrade_campaigns`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/baselines.py` (5): `create_upgrade_campaign`, `delete_upgrade_campaign`, `get_all_upgrade_campaigns` (+2)
+  - `routes/db/credentials.py`: `credential_usage`
+- Callers (16 in 2 files):
+  - `netcontrol/routes/credentials.py`: `_usage_report`
+  - `netcontrol/routes/upgrades.py` (15): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+12)
+- Routes (8): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+2)
+- Requested by (7): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign` (+1)
+- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_apc_ups_upgrade_api.py` (+10)
+
 ## `upgrade_devices`
 
 - Created in: base schema
@@ -100,7 +131,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - (+16 files)
 - Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
 - Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+90)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+91)
 
 ## `validation_rules`
 
@@ -126,47 +157,3 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/vendor_alerts.py:poll_source` uses `claim_vendor_alert_feed`, `release_vendor_alert_feed`
   - `netcontrol/routes/vendor_alerts.py:settings_payload` uses `list_vendor_alert_feeds`
 - Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`
-
-## `vendor_alerts`
-
-- Created in: 0132_add_vendor_alerts
-- Queries (10):
-  - `routes/db/monitoring.py`: `_entity_alerts_condition`
-  - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
-- Callers (10):
-  - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
-  - `netcontrol/routes/cloud_alert_feeds.py:dropped_scopes` uses `list_open_vendor_alert_keys`
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_vendor_alerts`
-  - `netcontrol/routes/topology_availability.py:_vendor_alert_already_raised` uses `vendor_alert_covers_entity`
-  - `netcontrol/routes/vendor_alerts.py:ingest` uses `apply_vendor_alert_events`, `set_vendor_alert_raised`
-  - `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` uses `count_vendor_alerts`, `list_vendor_alert_sources`, `list_vendor_alerts` · `GET /api/monitoring/vendor-alerts` ← `api/vendorAlerts.ts:useVendorAlerts` (used by `pages/Monitoring/VendorAlertsPanel.tsx`)
-  - `netcontrol/routes/vendor_alerts.py:mute_covered` uses `list_vendor_alerts`, `set_vendor_alert_raised`
-  - `netcontrol/routes/vendor_alerts.py:resolve_absent` uses `list_open_vendor_alert_keys`
-  - `netcontrol/routes/vendor_alerts.py:resolve_cleared` uses `list_vendor_alerts`
-  - `netcontrol/routes/vendor_alerts.py:resolve_orphaned` uses `list_open_vendor_alert_keys`
-- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_cloud_alerts.py`, `tests/test_hot_handler_json_path.py`
-
-## `vendor_oid_registry`
-
-- Created in: base schema
-- Queries (4):
-  - `routes/db/metrics.py`: `delete_vendor_oid`, `get_vendor_oid_entries`, `get_vendor_oid_for_host`, `upsert_vendor_oid`
-- Callers (4):
-  - `netcontrol/routes/metrics_engine.py:_resolve_oids_uncached` uses `get_vendor_oid_for_host`
-  - `netcontrol/routes/metrics_engine.py:vendor_oids_create` uses `upsert_vendor_oid` · `POST /api/metrics/vendor-oids`
-  - `netcontrol/routes/metrics_engine.py:vendor_oids_delete` uses `delete_vendor_oid` · `DELETE /api/metrics/vendor-oids/{entry_id}`
-  - `netcontrol/routes/metrics_engine.py:vendor_oids_list` uses `get_vendor_oid_entries` · `GET /api/metrics/vendor-oids`
-- Candidate tests: `tests/test_batch_b_authz.py`, `tests/test_aruba_drivers.py`, `tests/test_perf_batch.py`
-
-## `virtual_machines`
-
-- Created in: 0100_add_virtualization
-- Queries (11):
-  - `routes/db/virtualization.py` (11): `create_virtual_machine`, `delete_virtual_machine`, `find_cluster_by_cloud_key` (+8)
-- Callers (20 in 3 files):
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
-  - `netcontrol/routes/virtualization.py` (18): `_catalog_counts`, `_claim`, `_cloud_cluster` (+15)
-- Routes (7): `GET /api/virtualization/clusters`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/hosts/{host_id}/clusters`, `GET /api/virtualization/virtual-machines`, `POST /api/virtualization/virtual-machines`, `DELETE /api/virtualization/virtual-machines/{vm_id}` (+1)
-- Requested by (6): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useClusters`, `api/virtualization.ts:useDeleteVirtualMachine`, `api/virtualization.ts:useHostClusters`, `api/virtualization.ts:useSaveVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
-- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`

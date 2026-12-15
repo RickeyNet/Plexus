@@ -162,6 +162,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `_software_refresh_loop`: Refresh the tracked set on the configured interval, sync Cisco PSIRT and run the NVD / CISA KEV enr… · started: `netcontrol/app.py:lifespan` · sleeps: `INITIAL_REFRESH_DELAY`, `interval`
 
+## netcontrol/routes/state_captures.py
+
+- `_heartbeat` · started: `netcontrol/routes/state_captures.py:execute_capture` · sleeps: `db.COMMAND_RUN_HEARTBEAT_SECONDS`
+
 ## netcontrol/routes/synthetic_probes.py
 
 - `probe_scheduler_loop`: Background loop: run the due probes while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS + random.uniform(0, 0.5)`, `30`

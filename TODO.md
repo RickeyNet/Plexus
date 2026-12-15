@@ -1556,12 +1556,36 @@ not queued (each needs a choice first).
   `Jobs.tsx`, `LaunchJobModal.tsx`, `breadcrumbs.ts`, `pageLoaders.ts`,
   `severity.ts`, and the docs, guides and skills that name them. Left: a run
   cannot be cancelled, and devices behind a remote poller are not reached.*
-- [ ] **MP-52 [M]: Before and after a change** - a deployment is verified by
+- [x] **MP-52 [M]: Before and after a change** - a deployment is verified by
   config drift, CPU, memory, loss and round-trip time only
   (`netcontrol/routes/deployments.py`). Needs MP-51. **Finish:** a state
   capture (routes, routing neighbors, interface states, MAC and ARP counts)
   before and after a deployment and on demand, the difference shown on the
   deployment and failing its verification by a set rule.
+  *Done 2026-12-15: a deployment reads its devices just before the push and
+  again in its verification; **State Before and After** in its details shows
+  the difference, and a loss past its limits (`deployments.state_checks`,
+  **State checks** in New Deployment) ends it `verification_failed`. On
+  demand and any two compared: Change Management > State Captures,
+  `/api/state-captures`. Commands per driver: `ShowCommands.state`
+  (migration 0218). Files: new `netcontrol/device_state.py`,
+  `netcontrol/routes/state_captures.py`, `routes/db/state_captures.py`,
+  `routes/migrations/0218_state_captures.py`, `tests/test_device_state.py`,
+  `tests/test_state_captures.py`, frontend `src/api/stateCaptures.ts`,
+  `src/pages/StateCaptures/` and
+  `src/pages/Deployments/DeploymentStateSection.tsx`, the journey
+  `state-captures.md` (verify-plexus); changed
+  `netcontrol/routes/deployments.py`, `command_runs.py` and `shared.py`,
+  `netcontrol/drivers/show_commands.py`, `netcontrol/app.py`,
+  `netcontrol/object_scope.py`, `routes/database.py`,
+  `routes/db/topology.py`, `tests/test_deployment_credentials_reach_device_login.py`,
+  frontend `deployments.ts`, `DeploymentDetailModal.tsx`,
+  `NewDeploymentModal.tsx`, `ChangeManagement.tsx`, `breadcrumbs.ts`, and the
+  docs and guides that name them. Left: a deployment that ends `failed` has
+  no capture after it (compare one taken by hand); no OSPFv3 neighbors, no
+  IOS-XR MAC table, ARP and EIGRP of the global table only on IOS; devices
+  behind a remote poller are not reached; the parsers were checked against
+  written sample output, not against real devices.*
 - [ ] **MP-53 [L]: Checks of running state** - compliance rules read config
   text only. Needs MP-51. **Finish:** a check that runs a show command or
   reads polled state and compares it with an expected value (neighbor count,

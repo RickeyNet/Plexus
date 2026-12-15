@@ -10,7 +10,8 @@ Guide: `agent-index/backend/jobs-and-playbooks.md`. Steps: the
   `__init__.py`.
 - `show_commands` is the command runner's allow list (`show_commands.py`): read
   only, no command that prints a configuration or enters another mode. Its
-  `topics` are the commands run for an alert, each on that list. A driver
+  `topics` are the commands run for an alert and its `state` those of a state
+  capture (parsed in `netcontrol/device_state.py`), each on that list. A driver
   without one is skipped by the runner.
 - A new device type also appears in other lists (inventory type inference,
   SNMP detection, the Ansible map, health modules, path trace, frontend

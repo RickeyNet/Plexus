@@ -53,13 +53,15 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (3):
   - `routes/db/topology.py`: `create_deployment_checkpoint`, `get_deployment_checkpoints`, `update_deployment_checkpoint`
-- Callers (5):
+- Callers (7):
+  - `netcontrol/routes/deployments.py:_capture_state_before` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:_run_deployment_job` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:_run_post_deployment_verification` uses `create_deployment_checkpoint`, `get_deployment_checkpoints`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:_run_rollback_job` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
+  - `netcontrol/routes/deployments.py:_verify_state` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_deployment_checkpoints` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_detail` uses `get_deployment_checkpoints` · `GET /api/deployments/{deployment_id}` ← `api/deployments.ts:useDeployment` (used by `pages/Deployments/DeploymentDetailModal.tsx`)
-- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_correlation_windows.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py`, `tests/test_personal_credential_deferred_targets.py` (+1)
+- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_correlation_windows.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py`, `tests/test_personal_credential_deferred_targets.py` (+2)
 
 ## `deployment_snapshots`
 
@@ -70,24 +72,25 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/deployments.py:_run_deployment_job` uses `create_deployment_snapshot`, `get_deployment_snapshots`
   - `netcontrol/routes/deployments.py:_run_rollback_job` uses `get_deployment_snapshots`
   - `netcontrol/routes/deployments.py:get_deployment_detail` uses `get_deployment_snapshots` · `GET /api/deployments/{deployment_id}` ← `api/deployments.ts:useDeployment` (used by `pages/Deployments/DeploymentDetailModal.tsx`)
-- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py`, `tests/test_personal_credential_deferred_targets.py`, `tests/test_shared_credential_campaign_targets.py`
+- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py`, `tests/test_personal_credential_deferred_targets.py`, `tests/test_shared_credential_campaign_targets.py` (+1)
 
 ## `deployments`
 
 - Created in: base schema
-- Queries (11):
+- Queries (12):
   - `routes/db/credentials.py`: `_usage_sources`
   - `routes/db/maintenance.py`: `set_deployment_approval`
   - `routes/db/metrics.py`: `get_annotations_in_range`, `get_deployments_for_host_in_range`
+  - `routes/db/state_captures.py`: `_captures`
   - `routes/db/topology.py` (7): `claim_deployment_for_execute`, `create_deployment`, `delete_deployment` (+4)
-- Callers (17 in 4 files):
+- Callers (18 in 4 files):
   - `netcontrol/routes/dashboards.py`: `get_annotations_api`
-  - `netcontrol/routes/deployments.py` (14): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+11)
+  - `netcontrol/routes/deployments.py` (15): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+12)
   - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
 - Routes (11): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}`, `POST /api/deployments/{deployment_id}/approve` (+5)
 - Requested by (9): `api/dashboard.ts:useAnnotations`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment`, `api/deployments.ts:useDeploymentSummary`, `api/deployments.ts:useDeployments` (+3)
-- Candidate tests: `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py`, `tests/test_deployment_approval.py` (+13)
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+14)
 
 ## `device_component_templates`
 
@@ -158,14 +161,3 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/lease_feed.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `replace_dhcp_server_snapshot`
 - Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+4)
-
-## `dhcp_pool_samples`
-
-- Created in: base schema, 0163_dhcp_pools
-- Queries (3):
-  - `routes/db/dhcp_pools.py`: `list_dhcp_pool_samples`, `purge_dhcp_pool_samples`, `save_dhcp_pools`
-- Callers (3):
-  - `netcontrol/dhcp_pools.py:apply_pools` uses `save_dhcp_pools`
-  - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `list_dhcp_pool_samples` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_dhcp_pool_samples`
-- Candidate tests: `tests/test_dhcp_pools.py`

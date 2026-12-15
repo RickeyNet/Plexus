@@ -79,6 +79,7 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `DeploymentCorrelationModal.tsx`: exports DeploymentCorrelationModal
 - `DeploymentDetailModal.tsx`: exports DeploymentDetailModal
 - `DeploymentJobStreamModal.tsx`: exports DeploymentJobStreamModal
+- `DeploymentStateSection.tsx`: What the devices held before and after the deployment, and what it lost.
 - `Deployments.tsx`: exports Deployments
 - `NewDeploymentModal.tsx`: exports NewDeploymentModal
 - `helpers.ts`: exports commandCount, filterDeployments, canExecute, isApprovalBlocking, canRollback, canDelete, executeConfirmOptions, rollbackConfirmOptions, deploymentIdFromSearch, DeploymentRowAction (+5)

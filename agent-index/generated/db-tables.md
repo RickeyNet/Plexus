@@ -80,7 +80,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `data_source_profiles`: created in base schema; used by db/graphs
 - `deployment_checkpoints`: created in base schema; used by db/topology
 - `deployment_snapshots`: created in base schema; used by db/topology
-- `deployments`: created in base schema; used by db/maintenance, db/metrics, db/topology
+- `deployments`: created in base schema; used by db/maintenance, db/metrics, db/state_captures, db/topology
 - `device_component_templates`: created in 0110_add_ipam_and_device_model_gaps; used by db/component_templates
 - `device_roles`: created in 0085_add_device_model; used by db/device_model, db/virtualization
 - `device_types`: created in 0085_add_device_model; used by db/component_templates, db/dcim, db/device_model, db/hardware_lifecycle
@@ -150,7 +150,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `interface_ts_rollups`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_tier_coverage`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
 - `interface_ts_tiers`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
-- `inventory_groups`: created in base schema; used by db/command_runs, db/credentials, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/software, db/tls_certificates, db/topology, db/vendor_status
+- `inventory_groups`: created in base schema; used by db/command_runs, db/credentials, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/software, db/state_captures, db/tls_certificates, db/topology, db/vendor_status
 - `ipam_allocations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam
 - `ipam_ip_history`: created in base schema, 0027_add_ipam_history; used by db/ipam
 - `ipam_namespaces`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects
@@ -265,6 +265,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `software_version_history`: created in 0067_add_software_tables; used by db/software
 - `software_versions`: created in 0067_add_software_tables; used by db/software
 - `source_status_reads`: created in 0168_source_status_reads; used by db/source_status, db/topology_availability
+- `state_capture_hosts`: created in base schema, 0218_state_captures; used by db/state_captures
+- `state_captures`: created in base schema, 0218_state_captures; used by db/state_captures
 - `stp_port_states`: created in base schema, 0006_add_stp_topology_tables; used by db/reporting, db/topology
 - `stp_root_policies`: created in base schema, 0007_add_stp_root_policies; used by db/topology
 - `stp_topology_events`: created in base schema, 0006_add_stp_topology_tables; used by db/topology

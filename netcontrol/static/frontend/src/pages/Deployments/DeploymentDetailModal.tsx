@@ -23,6 +23,7 @@ import { changeTypeLabel } from '@/lib/changeTypes';
 import { formatBackendDateTime, formatBackendTime } from '@/lib/datetime';
 import { statusLabel } from '@/lib/severity';
 
+import { DeploymentStateSection } from './DeploymentStateSection';
 import {
   canExecute,
   canRollback,
@@ -326,6 +327,8 @@ function DetailBody({ deployment }: { deployment: DeploymentDetail }) {
             </div>
           )}
         </details>
+
+        <DeploymentStateSection deployment={deployment} />
 
         <CheckpointSection title="Pre-Deployment Checkpoints" checks={preChecks} label="pre-deployment" />
         <CheckpointSection title="Post-Deployment Checkpoints" checks={postChecks} label="post-deployment" />

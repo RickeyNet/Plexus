@@ -124,8 +124,8 @@ def test_execute_signs_in_with_the_stored_password(env):
     assert _wait(r.json()["job_id"]) == "completed"
 
     _assert_logins_used_the_stored_password()
-    # Pre-check capture, push, post-check capture.
-    assert len(_FakeConnection.logins) == 3
+    # Pre-check capture, state capture, push, post-check capture.
+    assert len(_FakeConnection.logins) == 4
     assert asyncio.run(db.get_deployment(dep))["status"] == "completed"
 
 

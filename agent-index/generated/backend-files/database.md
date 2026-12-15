@@ -101,6 +101,7 @@
 - `software.py`: Software version tracking persistence helpers.
 - `software_eol.py`: Software end-of-life entries: the end-of-life date of a release series.
 - `source_status.py`: Status reads of the topology sources (migration 0168).
+- `state_captures.py`: State captures (migration 0218): what devices held at one moment, taken before and after a deployment or on demand (``netcontrol/routes/sta…
 - `sync.py`: Sync framework storage: connections, jobs, runs and run entries.
 - `synthetic_probes.py`: Synthetic probes: storage only (what a check does is ``netcontrol.synthetic_probes``; the scheduler, alerts and API are ``netcontrol.routes…
 - `syslog_rules.py`: Syslog alert rules: storage only.

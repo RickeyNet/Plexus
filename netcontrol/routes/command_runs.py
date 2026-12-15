@@ -128,21 +128,23 @@ def _typed_commands(commands: list[str]) -> list[str]:
     return list(dict.fromkeys(tidy))
 
 
-async def _readable(request: Request) -> frozenset[int] | None:
+async def readable_groups(request: Request) -> frozenset[int] | None:
     """The caller's readable inventory groups; ``None``: no limit."""
     return (await group_filter(request)).get("group_ids")
 
 
-async def _target_hosts(request: Request, body: CommandRunCreate) -> list[dict]:
-    if body.group_id is not None:
-        if body.host_ids:
+async def target_hosts(request: Request, *, host_ids: list[int], group_id: int | None) -> list[dict]:
+    """The hosts a run or a state capture is asked for, each one the caller
+    may change; 400 without exactly one of the two."""
+    if group_id is not None:
+        if host_ids:
             raise HTTPException(400, "Choose devices or an inventory group, not both")
-        await require_group(request, body.group_id, write=True, not_found="Inventory group not found")
-        hosts = await db.get_hosts_for_group(body.group_id)
+        await require_group(request, group_id, write=True, not_found="Inventory group not found")
+        hosts = await db.get_hosts_for_group(group_id)
         if not hosts:
             raise HTTPException(400, "No devices in this inventory group")
-    elif body.host_ids:
-        hosts = await require_hosts(request, body.host_ids, write=True)
+    elif host_ids:
+        hosts = await require_hosts(request, host_ids, write=True)
         if not hosts:
             raise HTTPException(404, "Host not found")
     else:
@@ -152,7 +154,7 @@ async def _target_hosts(request: Request, body: CommandRunCreate) -> list[dict]:
     return hosts
 
 
-def _failure_text(exc: BaseException) -> str:
+def failure_text(exc: BaseException) -> str:
     """Why no session opened, safe to show: the kind of error, never its text."""
     kind = type(exc).__name__
     lowered = kind.lower()
@@ -194,7 +196,7 @@ async def _read_host(host: dict, credential: dict, commands: list[str], refused:
         )
     except Exception as exc:  # noqa: BLE001 - one device must not end the run
         LOGGER.warning("command run: host %s not read: %s", host.get("id"), type(exc).__name__)
-        return "failed", _failure_text(exc), outputs
+        return "failed", failure_text(exc), outputs
     read = []
     for command in commands:
         text, error = answers.get(command, ("", "NotRead"))
@@ -304,7 +306,7 @@ async def get_catalog() -> dict:
 @scoped("list")
 async def list_runs(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> list[dict]:
     """Newest first, counting only the devices the caller may read."""
-    runs = await db.list_command_runs(limit=limit, offset=offset, group_ids=await _readable(request))
+    runs = await db.list_command_runs(limit=limit, offset=offset, group_ids=await readable_groups(request))
     return [await _named(request, run) for run in runs]
 
 
@@ -328,7 +330,7 @@ async def start_run(body: CommandRunCreate, request: Request) -> dict:
     if not sets and not commands:
         raise HTTPException(400, "Choose a command set or type at least one command")
 
-    hosts = await _target_hosts(request, body)
+    hosts = await target_hosts(request, host_ids=body.host_ids, group_id=body.group_id)
     plans = {int(h["id"]): plan_host(h.get("device_type") or "", sets, commands) for h in hosts}
     refused = [command for command in commands if all(command in plan[1] for plan in plans.values())]
     if refused:
@@ -371,7 +373,7 @@ async def start_run(body: CommandRunCreate, request: Request) -> dict:
 
 
 async def _require_run(request: Request, run_id: int) -> dict:
-    run = await db.get_command_run(run_id, group_ids=await _readable(request))
+    run = await db.get_command_run(run_id, group_ids=await readable_groups(request))
     if run is None:
         raise HTTPException(404, RUN_NOT_FOUND)
     return await _named(request, run)
@@ -388,7 +390,7 @@ async def get_run(run_id: int, request: Request) -> dict:
 @scoped("run")
 async def get_run_host(run_id: int, run_host_id: int, request: Request) -> dict:
     """What one device answered, command by command."""
-    host = await db.get_command_run_host(run_id, run_host_id=run_host_id, group_ids=await _readable(request))
+    host = await db.get_command_run_host(run_id, run_host_id=run_host_id, group_ids=await readable_groups(request))
     if host is None:
         raise HTTPException(404, RUN_HOST_NOT_FOUND)
     outputs = [
@@ -425,7 +427,7 @@ def compare_results(base: list[dict], other: list[dict]) -> list[dict]:
 async def compare_runs(run_id: int, other_id: int, request: Request) -> dict:
     """What differs from run ``run_id`` to run ``other_id``, without text."""
     base, other = await _require_run(request, run_id), await _require_run(request, other_id)
-    readable = await _readable(request)
+    readable = await readable_groups(request)
     rows = compare_results(
         await db.get_command_run_results(run_id, group_ids=readable),
         await db.get_command_run_results(other_id, group_ids=readable),
@@ -440,7 +442,7 @@ async def compare_runs(run_id: int, other_id: int, request: Request) -> dict:
 async def compare_run_host(run_id: int, other_id: int, host_id: int, request: Request) -> dict:
     """The differences of one inventory device between two runs: a unified
     diff per command whose output changed."""
-    readable = await _readable(request)
+    readable = await readable_groups(request)
     base = await db.get_command_run_host(run_id, host_id=host_id, group_ids=readable)
     other = await db.get_command_run_host(other_id, host_id=host_id, group_ids=readable)
     if base is None or other is None:
