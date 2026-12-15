@@ -22,10 +22,25 @@ A poller's results are processed as a central poll's
 ``remote_poller_protocol.clean_result`` rebuilt each one. A poller can
 write polls only for its own hosts (those it polls now, after failover, and
 its assigned hosts that failed over: a late post after a gap); results for
-any other host are refused, counted and logged. Of several results of one host in a POST only the
-newest is stored, and one older than ``STALE_AFTER_INTERVALS`` of the
-host's poll intervals is dropped: the stored series (rates, availability
-transitions) are timed by central's clock when they are stored.
+any other host are refused, counted and logged. Every result of a host
+in a POST is stored, oldest first, under its read time (the results the
+agent buffered while central was unreachable fill the gap: rates,
+availability transitions and metric samples are timed by the poller's
+reads); only the newest is evaluated for alerts. A result older than
+``STALE_AFTER_INTERVALS`` of the host's poll intervals, or not newer than
+the host's newest stored poll, is dropped (``stale``). The host down
+evaluation runs at most once per poll interval
+(``monitoring.evaluate_host_reachability_if_due``).
+
+Probes and path tests (migration 0215): the work lists the enabled ones a
+poller runs now (``remote_pollers.CheckPlan``: its own, and those of the
+pollers it is the active backup of), an application probe with its
+credential. Their results are stored through ``synthetic_probes.record_check``
+and ``path_tests.record_run``, as central checks; one for a check the
+poller does not run (nor is assigned), or not newer than the check's last
+stored one, is refused and counted. Relayed syslog messages, SNMP traps and
+flow exports are taken only from the addresses of the poller's hosts
+(``_relay_sources``) and handled as central's UDP receivers handle theirs.
 """
 
 from __future__ import annotations
@@ -34,6 +49,7 @@ import json
 import os
 import secrets
 import time
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import routes.database as db
@@ -43,13 +59,19 @@ from pydantic import BaseModel, Field
 
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
-from netcontrol import remote_pollers
+from netcontrol import custom_oids, path_tests as path_engine, remote_pollers, synthetic_probes as probe_engine
+from netcontrol.listener_sources import canonical_address
 from netcontrol.managed_targets import split_by_confirmation
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
 from netcontrol.object_scope import require_group, require_host, scope_exempt, scoped
 from netcontrol.remote_poller_protocol import (
     ALLOW_HTTP_ENV,
+    FLOW_TYPES,
+    MAX_BUFFER_PER_HOST,
+    MAX_CHECK_RESULTS_PER_BATCH,
     MAX_CLOCK_AHEAD_SECONDS,
+    MAX_EVENTS_PER_BATCH,
+    MAX_FLOW_RECORDS_PER_BATCH,
     MAX_RESULTS_BODY_BYTES,
     MAX_RESULTS_PER_BATCH,
     PROTOCOL_VERSION,
@@ -59,13 +81,24 @@ from netcontrol.remote_poller_protocol import (
     WORK_PATH,
     InvalidResult,
     clean_agent_report,
+    clean_event,
+    clean_flow_record,
+    clean_probe_result,
     clean_result,
+    clean_trace,
     clean_version,
     extra_result_keys,
+    read_time,
     truthy,
     work_settings,
 )
-from netcontrol.routes.metrics_engine import resolve_oids_for_device
+from netcontrol.routes import (
+    flow_collector,
+    metrics_engine,
+    path_tests as path_routes,
+    synthetic_probes as probe_routes,
+)
+from netcontrol.routes.metrics_engine import _parse_db_time, poll_read_time, resolve_oids_for_device
 from netcontrol.routes.shared import (
     _audit,
     _corr_id,
@@ -75,6 +108,7 @@ from netcontrol.routes.shared import (
     read_bounded_body,
 )
 from netcontrol.routes.snmp import _resolve_snmp_secrets
+from netcontrol.service_status import parse_utc
 from netcontrol.telemetry import configure_logging, redact_value
 
 router = APIRouter()
@@ -85,8 +119,9 @@ LOGGER = configure_logging("plexus.remote_pollers")
 NAME_MAX = 100
 DESCRIPTION_MAX = 500
 # A result older than this many poll intervals of its host (at least
-# STALE_MIN_SECONDS) is not stored.
-STALE_AFTER_INTERVALS = 2
+# STALE_MIN_SECONDS) is not stored: room for every result an agent buffers
+# per host (``MAX_BUFFER_PER_HOST``), and one interval of delivery.
+STALE_AFTER_INTERVALS = MAX_BUFFER_PER_HOST + 1
 STALE_MIN_SECONDS = 600.0
 # The SNMP settings a poller receives (enable_inferred_topology and the
 # like are central's).
@@ -549,8 +584,23 @@ async def poller_work(request: Request) -> JSONResponse:
                     host.get(monitoring._EFFECTIVE_INTERVAL_KEY) or settings["interval_seconds"]
                 ),
                 "snmp": snmp,
+                # The custom OID entries that apply to the host (netcontrol/custom_oids.py).
+                "custom_oids": [
+                    entry.as_dict()
+                    for entry in (
+                        await custom_oids.entries_for_host(
+                            device_type,
+                            str((oid_maps.get(device_type) or {}).get("vendor") or ""),
+                            int(host["id"]),
+                            host.get("group_id") if isinstance(host.get("group_id"), int) else None,
+                        )
+                        if snmp_cfg.get("enabled") and device_type != "icmp_only"
+                        else []
+                    )
+                ],
             }
         )
+    probes, tests = await _work_checks(poller["id"]) if settings.get("enabled") else ([], [])
     body = {
         "protocol": PROTOCOL_VERSION,
         "poller": {"id": poller["id"], "name": poller["name"]},
@@ -558,9 +608,54 @@ async def poller_work(request: Request) -> JSONResponse:
         "oid_maps": oid_maps,
         "hosts": hosts,
         "poll_now": poll_now,
+        "probes": probes,
+        "path_tests": tests,
         "server_time": time.time(),
     }
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+async def _work_checks(poller_id: int) -> tuple[list[dict], list[dict]]:
+    """The enabled probes and path tests this poller runs now, with what a
+    check needs (an application probe: its credential in clear)."""
+    runs = (await remote_pollers.check_plan()).run_by(poller_id)
+    if not runs:
+        return [], []
+    probes: list[dict] = []
+    for probe in await db.list_synthetic_probes(enabled_only=True):
+        if probe.get("poller_id") not in runs:
+            continue
+        entry = {
+            "id": int(probe["id"]),
+            "name": str(probe.get("name") or ""),
+            "probe_type": probe["probe_type"],
+            "target": probe["target"],
+            "port": probe.get("port"),
+            "interval_seconds": int(probe["interval_seconds"]),
+            "timeout_seconds": int(probe["timeout_seconds"]),
+            "options": probe.get("options") or {},
+        }
+        if probe["probe_type"] == "app":
+            try:
+                entry["credential"] = probe_engine.probe_credential(probe)
+            except RuntimeError:
+                # Not decryptable here: the check reports it down at the site.
+                entry["credential"] = ""
+        probes.append(entry)
+    tests = [
+        {
+            "id": int(test["id"]),
+            "name": str(test.get("name") or ""),
+            "target": test["target"],
+            "protocol": test["protocol"],
+            "port": test.get("port"),
+            "max_hops": int(test["max_hops"]),
+            "interval_seconds": int(test["interval_seconds"]),
+        }
+        for test in await db.list_path_tests()
+        if test.get("enabled") and test.get("poller_id") in runs
+    ]
+    return probes, tests
 
 
 def _stale_after(host: dict) -> float:
@@ -587,16 +682,33 @@ async def poller_results(request: Request) -> JSONResponse:
     entries = payload.get("results") or []
     if len(entries) > MAX_RESULTS_PER_BATCH:
         raise _refuse(413, "too_many_results", f"Send at most {MAX_RESULTS_PER_BATCH} results per request")
+    extras = {key: payload.get(key) or [] for key in ("probe_results", "path_runs", "events", "flows")}
+    if any(not isinstance(value, list) for value in extras.values()):
+        raise _refuse(400, "bad_request", "probe_results, path_runs, events and flows must be lists")
+    if len(extras["probe_results"]) + len(extras["path_runs"]) > MAX_CHECK_RESULTS_PER_BATCH:
+        raise _refuse(413, "too_many_results", f"Send at most {MAX_CHECK_RESULTS_PER_BATCH} check results per request")
+    if len(extras["events"]) > MAX_EVENTS_PER_BATCH:
+        raise _refuse(413, "too_many_events", f"Send at most {MAX_EVENTS_PER_BATCH} events per request")
+    flow_count = sum(len(f.get("records") or []) if isinstance(f, dict) else 0 for f in extras["flows"])
+    if flow_count > MAX_FLOW_RECORDS_PER_BATCH:
+        raise _refuse(413, "too_many_flows", f"Send at most {MAX_FLOW_RECORDS_PER_BATCH} flow records per request")
     report = clean_agent_report(payload.get("agent"))
     outcome = await _store_results(poller, entries)
+    if extras["probe_results"] or extras["path_runs"]:
+        outcome.update(await _store_checks(poller, extras["probe_results"], extras["path_runs"]))
+    if extras["events"] or extras["flows"]:
+        outcome.update(await _store_relayed(poller, extras["events"], extras["flows"]))
     counts = {**report["counts"], **{f"central_{k}": v for k, v in outcome.items()}}
     await _check_in(request, poller, counts=counts, error=report["errors"][0] if report["errors"] else "")
     return JSONResponse(outcome)
 
 
 async def _store_results(poller: dict, entries: list) -> dict[str, int]:
-    """Check each entry and store the newest valid result of each of the
-    poller's hosts as a central poll. Returns the counts."""
+    """Check each entry and store every valid result of the poller's hosts
+    as a central poll, oldest first, under its read time: the results an
+    agent buffered while central was unreachable fill the gap (rates and
+    availability worked out from the poller's times). Only the newest result
+    of a host is evaluated for alerts. Returns the counts."""
     counts = {
         "accepted": 0,
         "rejected": 0,
@@ -610,7 +722,7 @@ async def _store_results(poller: dict, entries: list) -> dict[str, int]:
         return counts
     mine = {int(h["id"]): h for h, _cred, _cfg in await _poller_targets(poller["id"], own_failed_over=True)}
     now = time.time()
-    newest: dict[int, tuple[float, Any]] = {}
+    readings: dict[int, dict[float, Any]] = {}
     rejected: list[int] = []
     for entry in entries:
         host_id = entry.get("host_id") if isinstance(entry, dict) else None
@@ -628,12 +740,11 @@ async def _store_results(poller: dict, entries: list) -> dict[str, int]:
             counts["rejected"] += 1
             rejected.append(host_id)
             continue
-        previous = newest.get(host_id)
-        if previous is not None:
+        host_readings = readings.setdefault(host_id, {})
+        if float(polled_at) in host_readings:
+            # The same poll sent twice in one request: the later copy is kept.
             counts["superseded"] += 1
-            if previous[0] >= polled_at:
-                continue
-        newest[host_id] = (float(polled_at), entry.get("result"))
+        host_readings[float(polled_at)] = entry.get("result")
     if rejected:
         LOGGER.warning(
             "remote poller %s sent results for %d host(s) it does not poll: %s",
@@ -641,42 +752,248 @@ async def _store_results(poller: dict, entries: list) -> dict[str, int]:
             len(rejected),
             ", ".join(str(h) for h in sorted(set(rejected))[:10]),
         )
-    if not newest:
+    if not readings:
         return counts
     if not state.MONITORING_CONFIG.get("enabled"):
-        counts["stale"] += len(newest)
+        counts["stale"] += sum(len(r) for r in readings.values())
         return counts
     alert_rules = await db.get_alert_rules(enabled_only=True)
     suppressions = await db.get_active_alert_suppressions()
     extra = extra_result_keys()
-    for host_id, (polled_at, raw_result) in sorted(newest.items()):
+    stored_until = {
+        host_id: parsed.timestamp()
+        for host_id, (polled_at, _status) in (await db.get_last_poll_states(readings)).items()
+        if (parsed := _parse_db_time(polled_at)) is not None
+    }
+    for host_id, host_readings in sorted(readings.items()):
         host = mine[host_id]
-        if now - polled_at > _stale_after(host):
-            counts["stale"] += 1
-            continue
-        try:
-            result, dropped = clean_result(host_id, raw_result, extra)
-        except InvalidResult as exc:
-            counts["invalid"] += 1
-            LOGGER.warning("remote poller %s: result for host %s refused: %s", poller["name"], host_id, exc)
-            continue
-        counts["dropped_keys"] += dropped
-        try:
-            counts["alerts_created"] += await monitoring._process_poll_result(
-                host, result, alert_rules, suppressions=suppressions
-            )
-            counts["accepted"] += 1
-        except Exception as exc:  # one host's persistence must not abort the batch
-            counts["invalid"] += 1
-            LOGGER.warning(
-                "remote poller %s: storing the result for host %s failed: %s",
-                poller["name"],
-                host_id,
-                redact_value(str(exc)),
-            )
+        batch: list[tuple[float, dict]] = []
+        for polled_at, raw_result in host_readings.items():
+            if now - polled_at > _stale_after(host):
+                counts["stale"] += 1
+                continue
+            try:
+                result, dropped = clean_result(host_id, raw_result, extra)
+            except InvalidResult as exc:
+                counts["invalid"] += 1
+                LOGGER.warning("remote poller %s: result for host %s refused: %s", poller["name"], host_id, exc)
+                continue
+            counts["dropped_keys"] += dropped
+            # A result from a poller without ``read_at``: its counters were
+            # read at the entry's poll time.
+            result.setdefault("read_at", read_time(polled_at, now))
+            read_at = poll_read_time(result).timestamp()
+            if read_at <= stored_until.get(host_id, float("-inf")):
+                # Not newer than the host's newest stored poll (sent again
+                # after a lost answer, or polled centrally since during a
+                # failover): it cannot be put before it.
+                counts["stale"] += 1
+                continue
+            batch.append((read_at, result))
+        batch.sort(key=lambda item: item[0])
+        for index, (_read_at, result) in enumerate(batch):
+            try:
+                counts["alerts_created"] += await monitoring._process_poll_result(
+                    host,
+                    result,
+                    alert_rules,
+                    suppressions=suppressions,
+                    backfill=True,
+                    evaluate=index == len(batch) - 1,
+                )
+                counts["accepted"] += 1
+            except Exception as exc:  # one host's persistence must not abort the batch
+                counts["invalid"] += 1
+                LOGGER.warning(
+                    "remote poller %s: storing the result for host %s failed: %s",
+                    poller["name"],
+                    host_id,
+                    redact_value(str(exc)),
+                )
     if counts["accepted"]:
+        # Over the whole fleet: at most once per poll interval (the
+        # scheduled sweep runs it every interval too), not once per batch.
         try:
-            counts["alerts_created"] += await monitoring._evaluate_host_reachability(suppressions)
+            counts["alerts_created"] += await monitoring.evaluate_host_reachability_if_due(suppressions)
         except Exception as exc:
             LOGGER.warning("remote poller %s: host down evaluation failed: %s", poller["name"], redact_value(str(exc)))
+    return counts
+
+
+# ── Probes, path tests and relayed events ────────────────────────────────────
+
+
+def _check_stale(last: datetime | None, at: datetime, interval: float, now: float) -> bool:
+    """A check result central cannot store: older than
+    ``STALE_AFTER_INTERVALS`` intervals of its check (at least
+    ``STALE_MIN_SECONDS``), or not newer than its last stored one."""
+    if now - at.timestamp() > max(STALE_MIN_SECONDS, STALE_AFTER_INTERVALS * interval):
+        return True
+    # Whole seconds: a stored path test time is kept to the second.
+    return last is not None and at.replace(microsecond=0) <= last.replace(microsecond=0)
+
+
+def _entry_time(raw: Any, now: float) -> datetime | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw > now + MAX_CLOCK_AHEAD_SECONDS:
+        return None
+    try:
+        return datetime.fromtimestamp(float(raw), UTC)
+    except ValueError, OverflowError, OSError:
+        return None
+
+
+async def _store_checks(poller: dict, probe_entries: list, path_entries: list) -> dict[str, int]:
+    """Store the probe checks and traceroutes of a poller as central's own,
+    oldest first. A check this poller does not run now and is not assigned
+    is refused (``checks_rejected``); one out of shape is ``checks_invalid``;
+    one too old or not newer than the last stored one ``checks_stale``."""
+    counts = {"checks_accepted": 0, "checks_rejected": 0, "checks_invalid": 0, "checks_stale": 0}
+    if not state.MONITORING_CONFIG.get("enabled"):
+        counts["checks_stale"] = len(probe_entries) + len(path_entries)
+        return counts
+    runs = (await remote_pollers.check_plan()).run_by(poller["id"]) | {int(poller["id"])}
+    now = time.time()
+    probes = {int(p["id"]): p for p in await db.list_synthetic_probes(enabled_only=True)}
+    for entry in sorted(
+        (e for e in probe_entries if isinstance(e, dict)), key=lambda e: _number_or_zero(e.get("checked_at"))
+    ):
+        probe_id = entry.get("probe_id")
+        probe = probes.get(probe_id) if isinstance(probe_id, int) else None
+        if probe is None or probe.get("poller_id") not in runs:
+            counts["checks_rejected"] += 1
+            continue
+        checked_at = _entry_time(entry.get("checked_at"), now)
+        try:
+            if checked_at is None:
+                raise InvalidResult("checked_at must be a time")
+            result = clean_probe_result(entry.get("result"), app=probe["probe_type"] == "app")
+        except InvalidResult as exc:
+            counts["checks_invalid"] += 1
+            LOGGER.warning("remote poller %s: probe %s result refused: %s", poller["name"], probe["id"], exc)
+            continue
+        last = parse_utc(probe.get("last_checked_at"))
+        if _check_stale(last, checked_at, float(probe["interval_seconds"]), now):
+            counts["checks_stale"] += 1
+            continue
+        try:
+            await probe_routes.record_check(probe, result, checked_at)
+            counts["checks_accepted"] += 1
+            # The next result of this probe in the batch compares with this one.
+            probe = await db.get_synthetic_probe(int(probe["id"])) or probe
+            probes[int(probe["id"])] = probe
+        except Exception as exc:  # noqa: BLE001 - one check must not abort the batch
+            counts["checks_invalid"] += 1
+            LOGGER.warning(
+                "remote poller %s: storing probe %s failed: %s", poller["name"], probe["id"], redact_value(str(exc))
+            )
+    tests = {int(t["id"]): t for t in await db.list_path_tests() if t.get("enabled")}
+    for entry in sorted(
+        (e for e in path_entries if isinstance(e, dict)), key=lambda e: _number_or_zero(e.get("started_at"))
+    ):
+        test_id = entry.get("test_id")
+        test = tests.get(test_id) if isinstance(test_id, int) else None
+        if test is None or test.get("poller_id") not in runs:
+            counts["checks_rejected"] += 1
+            continue
+        started = _entry_time(entry.get("started_at"), now)
+        try:
+            if started is None:
+                raise InvalidResult("started_at must be a time")
+            hops, reached, error = clean_trace(entry)
+        except InvalidResult as exc:
+            counts["checks_invalid"] += 1
+            LOGGER.warning("remote poller %s: path test %s run refused: %s", poller["name"], test["id"], exc)
+            continue
+        if _check_stale(parse_utc(test.get("last_run_at")), started, float(test["interval_seconds"]), now):
+            counts["checks_stale"] += 1
+            continue
+        try:
+            await path_routes.record_run(test, started, path_engine.TraceResult(hops, reached, error))
+            counts["checks_accepted"] += 1
+            test = await db.get_path_test(int(test["id"])) or test
+            tests[int(test["id"])] = test
+        except Exception as exc:  # noqa: BLE001 - one run must not abort the batch
+            counts["checks_invalid"] += 1
+            LOGGER.warning(
+                "remote poller %s: storing path test %s failed: %s", poller["name"], test["id"], redact_value(str(exc))
+            )
+    return counts
+
+
+def _number_or_zero(value: Any) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+async def _relay_sources(poller_id: int) -> dict[str, int]:
+    """``{address: host id}`` of the hosts this poller polls (and its own
+    failed-over ones): the only sources it may relay events and flows of."""
+    sources: dict[str, int] = {}
+    for host, _cred, _cfg in await _poller_targets(poller_id, own_failed_over=True):
+        address = canonical_address(str(host.get("ip_address") or ""))
+        if address:
+            sources[address] = int(host["id"])
+    return sources
+
+
+async def _store_relayed(poller: dict, events: list, flows: list) -> dict[str, int]:
+    """Hand the relayed syslog messages and traps to the receivers' handling
+    and store the relayed flow records. One whose source is not one of the
+    poller's hosts is refused (``relay_rejected``); one out of shape is
+    ``relay_invalid``."""
+    counts = {"events_accepted": 0, "flows_accepted": 0, "relay_rejected": 0, "relay_invalid": 0}
+    sources = await _relay_sources(poller["id"])
+    for raw in events:
+        try:
+            kind, source, datagram = clean_event(raw)
+        except InvalidResult:
+            counts["relay_invalid"] += 1
+            continue
+        if source not in sources:
+            counts["relay_rejected"] += 1
+            continue
+        metrics_engine.ingest_relayed_event(kind, datagram, source)
+        counts["events_accepted"] += 1
+    exports: list[tuple[str, int | None, list[dict], int, int]] = []
+    for raw in flows:
+        exporter = canonical_address(str(raw.get("exporter") or "")) if isinstance(raw, dict) else ""
+        if (
+            not isinstance(raw, dict)
+            or raw.get("flow_type") not in FLOW_TYPES
+            or not isinstance(raw.get("records"), list)
+        ):
+            counts["relay_invalid"] += 1
+            continue
+        if exporter not in sources:
+            counts["relay_rejected"] += 1
+            continue
+        try:
+            records = [clean_flow_record(r, exporter, str(raw["flow_type"])) for r in raw["records"]]
+        except InvalidResult:
+            counts["relay_invalid"] += 1
+            continue
+        rate = raw.get("sampling_rate")
+        datagrams = raw.get("packets")
+        exports.append(
+            (
+                exporter,
+                sources[exporter],
+                records,
+                int(rate) if isinstance(rate, int) and not isinstance(rate, bool) and 0 <= rate < 2**31 else 0,
+                int(datagrams)
+                if isinstance(datagrams, int) and not isinstance(datagrams, bool) and 0 < datagrams < 100_000
+                else 1,
+            )
+        )
+    if exports:
+        try:
+            counts["flows_accepted"] += await flow_collector.ingest_relayed_flows(exports)
+        except Exception as exc:  # noqa: BLE001 - the poll results are stored already
+            counts["relay_invalid"] += sum(len(e[2]) for e in exports)
+            LOGGER.warning("remote poller %s: storing relayed flows failed: %s", poller["name"], redact_value(str(exc)))
+    if counts["relay_rejected"]:
+        LOGGER.warning(
+            "remote poller %s relayed %d event(s) or flow export(s) from addresses it does not poll",
+            poller["name"],
+            counts["relay_rejected"],
+        )
     return counts

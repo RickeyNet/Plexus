@@ -106,6 +106,9 @@ export interface Probe {
   has_credential?: boolean;
   /** `app` probes: the application's facts (null until a check read them). */
   app?: ProbeAppFacts | null;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
+  poller_name?: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -129,6 +132,8 @@ export interface ProbeInput {
   credential?: string;
   /** The test only: the stored probe whose credential to use when none is sent. */
   probe_id?: number;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
 }
 
 /** POST /api/monitoring/probes/test: one check, nothing stored. */
@@ -306,6 +311,9 @@ export interface PathTest {
   last_changed_at: string | null;
   /** The hops of the newest run. */
   hops: PathHop[];
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
+  poller_name?: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -323,6 +331,8 @@ export interface PathTestInput {
   alert_on_change: boolean;
   latency_warn_ms: number | null;
   failures_to_alert: number;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
 }
 
 export interface PathTestList {

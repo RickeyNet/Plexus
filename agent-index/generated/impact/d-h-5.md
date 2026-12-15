@@ -4,6 +4,64 @@
 
 Tables from d to h (part 5 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `hardware_lifecycle_alerts`
+
+- Created in: 0103_add_hardware_lifecycle
+- Queries (4):
+  - `routes/db/hardware_lifecycle.py`: `add_lifecycle_alert_state`, `delete_lifecycle_alert_states`, `list_lifecycle_alert_states`, `touch_lifecycle_alert_states`
+- Callers (1):
+  - `netcontrol/routes/hardware_lifecycle.py:run_lifecycle_check` uses `add_lifecycle_alert_state`, `delete_lifecycle_alert_states`, `list_lifecycle_alert_states`, `touch_lifecycle_alert_states`
+- Candidate tests: `tests/test_hardware_lifecycle.py`
+
+## `hardware_lifecycle_settings`
+
+- Created in: 0103_add_hardware_lifecycle
+- Queries (2):
+  - `routes/db/hardware_lifecycle.py`: `get_lifecycle_settings`, `set_lifecycle_settings`
+- Callers (3):
+  - `netcontrol/routes/hardware_lifecycle.py:lifecycle_settings` uses `get_lifecycle_settings`
+  - `netcontrol/routes/hardware_lifecycle.py:run_lifecycle_check` uses `set_lifecycle_settings`
+  - `netcontrol/routes/hardware_lifecycle.py:update_settings` uses `set_lifecycle_settings` · `PUT /api/lifecycle/settings` ← `api/lifecycle.ts:useSaveLifecycleSettings` (used by `pages/Software/LifecycleModals.tsx`)
+- Candidate tests: `tests/test_object_scope_features.py`
+
+## `hardware_notices`
+
+- Created in: 0103_add_hardware_lifecycle
+- Queries (7):
+  - `routes/db/hardware_lifecycle.py`: `create_hardware_notice`, `delete_hardware_notice`, `get_hardware_notice`, `hardware_notice_hosts`, `hardware_notice_matches`, `list_hardware_notices`, `update_hardware_notice`
+- Callers (8):
+  - `netcontrol/graphql_api/context.py:(module)` uses `hardware_notice_matches`, `list_hardware_notices`
+  - `netcontrol/routes/hardware_lifecycle.py:create_notice` uses `create_hardware_notice` · `POST /api/lifecycle/notices` ← `api/lifecycle.ts:useSaveNotice` (used by `pages/Software/LifecycleModals.tsx`)
+  - `netcontrol/routes/hardware_lifecycle.py:delete_notice` uses `delete_hardware_notice`, `get_hardware_notice` · `DELETE /api/lifecycle/notices/{notice_id}` ← `api/lifecycle.ts:useDeleteNotice` (used by `pages/Software/LifecycleTab.tsx`)
+  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `hardware_notice_matches`, `list_hardware_notices`
+  - `netcontrol/routes/hardware_lifecycle.py:get_notice` uses `get_hardware_notice`, `hardware_notice_hosts` · `GET /api/lifecycle/notices/{notice_id}` ← `api/lifecycle.ts:useHardwareNotice`
+  - `netcontrol/routes/hardware_lifecycle.py:host_lifecycle` uses `hardware_notice_matches`, `list_hardware_notices` · `GET /api/lifecycle/hosts/{host_id}` ← `api/lifecycle.ts:useHostLifecycle` (used by `pages/Software/DeviceLifecycle.tsx`)
+  - `netcontrol/routes/hardware_lifecycle.py:list_notices` uses `list_hardware_notices` · `GET /api/lifecycle/notices` ← `api/lifecycle.ts:useHardwareNotices` (used by `pages/Software/LifecycleTab.tsx`)
+  - `netcontrol/routes/hardware_lifecycle.py:update_notice` uses `get_hardware_notice`, `update_hardware_notice` · `PUT /api/lifecycle/notices/{notice_id}` ← `api/lifecycle.ts:useSaveNotice` (used by `pages/Software/LifecycleModals.tsx`)
+- Candidate tests: `tests/test_graphql_models.py`, `tests/test_object_scope_features.py`
+
+## `health_memory`
+
+- Created in: base schema, 0151_add_health_memory
+- Queries (2):
+  - `routes/db/health_memory.py`: `load_health_memory`, `save_health_memory`
+- Callers (2):
+  - `netcontrol/health_memory.py:ensure_loaded` uses `load_health_memory`, `save_health_memory`
+  - `netcontrol/health_memory.py:flush` uses `save_health_memory`
+- Candidate tests: `tests/test_health_memory.py`, `tests/test_layer2_health.py`, `tests/test_route_monitor.py`
+
+## `host_dependencies`
+
+- Created in: base schema, 0159_down_root_cause
+- Queries (4):
+  - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_host_dependency_children`, `get_host_dependency_parents`, `set_host_dependencies`
+- Callers (4):
+  - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_host_dependency_children`, `get_host_dependency_parents`
+  - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
+  - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents`, `get_host_dependency_parents`, `set_host_dependencies` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
+  - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
+- Candidate tests: `tests/test_down_root_cause.py`
+
 ## `host_graphs`
 
 - Created in: base schema
@@ -24,26 +82,31 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 ## `host_ip_aliases`
 
 - Created in: base schema, 0053_add_host_ip_aliases
-- Queries (6):
+- Queries (7):
+  - `routes/db/discovery_crawl.py`: `get_inventory_addresses`
   - `routes/db/flows.py`: `get_exporter_host_map`
-  - `routes/db/inventory.py`: `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index`, `get_ip_aliases_for_hosts`, `set_host_ip_aliases`
-- Callers (15):
-  - `netcontrol/integrations/apc/traps.py:find_ups_host` uses `find_host_by_ip`
-  - `netcontrol/integrations/meraki/enrich.py:load_inventory_index` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/listener_sources.py:refresh_inventory` uses `get_exporter_host_map`
-  - `netcontrol/mcp/tools/_hosts.py:alias_index` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/mcp/tools/inventory.py:get_host` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/neighbor_alerts.py:subjects` uses `find_hosts_by_ips`
-  - `netcontrol/routes/cato_egress_check.py:_host_of` uses `find_host_by_ip`
-  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `get_host_ip_index`, `set_host_ip_aliases`
-  - `netcontrol/routes/inventory_collection.py:_store_identity` uses `set_host_ip_aliases`
-  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/routes/metrics_engine.py:_resolve_host_id_cached` uses `find_host_by_ip`
-  - `netcontrol/routes/opnsense_netflow.py:_store` uses `set_host_ip_aliases`
-  - `netcontrol/routes/path_tests.py:_name_hops` uses `find_hosts_by_ips`
-  - `netcontrol/routes/routing.py:suggestions` uses `find_host_by_ip` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_ip_aliases_for_hosts`
-- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+5)
+  - `routes/db/inventory.py` (5): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+2)
+- Callers (17 in 17 files):
+  - `netcontrol/discovery_crawl.py`: `crawl`
+  - `netcontrol/integrations/apc/traps.py`: `find_ups_host`
+  - `netcontrol/integrations/meraki/enrich.py`: `load_inventory_index`
+  - `netcontrol/listener_sources.py`: `refresh_inventory`
+  - `netcontrol/mcp/tools/_hosts.py`: `alias_index`
+  - `netcontrol/mcp/tools/inventory.py`: `get_host`
+  - `netcontrol/neighbor_alerts.py`: `subjects`
+  - `netcontrol/routes/cato_egress_check.py`: `_host_of`
+  - `netcontrol/routes/discovery_crawl.py`: `add_finds`
+  - `netcontrol/routes/inventory.py`: `_sync_group_hosts`
+  - `netcontrol/routes/inventory_collection.py`: `_store_identity`
+  - `netcontrol/routes/meraki_topology.py`: `_inventory_forwarding`
+  - `netcontrol/routes/metrics_engine.py`: `_resolve_host_id_cached`
+  - `netcontrol/routes/opnsense_netflow.py`: `_store`
+  - `netcontrol/routes/path_tests.py`: `_name_hops`
+  - `netcontrol/routes/routing.py`: `suggestions`
+  - `netcontrol/routes/topology.py`: `_build_topology`
+- Routes (2): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`
+- Requested by (3): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`
+- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+6)
 
 ## `host_poller_assignments`
 
@@ -51,11 +114,12 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_host_poller`
-- Callers (12):
+- Callers (13):
   - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
+  - `netcontrol/remote_pollers.py:check_plan` uses `get_poller_assignment_rows`
   - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
   - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`
   - `netcontrol/routes/remote_pollers.py:_host_counts` uses `get_poller_assignment_rows`
@@ -98,7 +162,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py` (+145)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py` (+156)
 
 ## `host_template_graph_links`
 
@@ -116,52 +180,3 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
   - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`
-
-## `host_templates`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/graphs.py`: `apply_graph_templates_to_host`, `create_host_template`, `delete_host_template`, `get_host_template`, `list_host_templates`, `seed_built_in_graph_templates`, `update_host_template`
-- Callers (10):
-  - `netcontrol/app.py:lifespan` uses `seed_built_in_graph_templates`
-  - `netcontrol/routes/graph_templates.py:apply_templates_to_host_api` uses `apply_graph_templates_to_host` · `POST /api/hosts/{host_id}/apply-graph-templates`
-  - `netcontrol/routes/graph_templates.py:create_host_template_api` uses `create_host_template` · `POST /api/host-templates` ← `api/graphTemplates.ts:useCreateHostTemplate`
-  - `netcontrol/routes/graph_templates.py:delete_host_template_api` uses `delete_host_template` · `DELETE /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useDeleteHostTemplate`
-  - `netcontrol/routes/graph_templates.py:get_host_template_api` uses `get_host_template` · `GET /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useHostTemplate`
-  - `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` uses `get_host_template` · `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useLinkHostTemplateGraph`
-  - `netcontrol/routes/graph_templates.py:list_host_templates_api` uses `list_host_templates` · `GET /api/host-templates` ← `api/graphTemplates.ts:useHostTemplates`
-  - `netcontrol/routes/graph_templates.py:update_host_template_api` uses `get_host_template`, `update_host_template` · `PUT /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useUpdateHostTemplate`
-  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
-  - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
-- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`
-
-## `host_vendor_status`
-
-- Created in: 0114_add_host_vendor_status
-- Queries (3):
-  - `routes/db/vendor_status.py`: `get_host_vendor_status`, `list_host_vendor_status`, `set_host_vendor_status`
-- Callers (4):
-  - `netcontrol/host_health.py:_reads` uses `list_host_vendor_status`
-  - `netcontrol/routes/monitoring.py:_store_vendor_status` uses `set_host_vendor_status`
-  - `netcontrol/routes/monitoring.py:monitoring_vendor_status` uses `get_host_vendor_status` · `GET /api/monitoring/hosts/{host_id}/vendor-status` ← `api/deviceDetail.ts:useVendorStatus` (used by `pages/DeviceDetail/DeviceDetail.tsx`)
-  - `netcontrol/routes/software.py:collect_software_entries` uses `list_host_vendor_status`
-- Candidate tests: `tests/test_apc_ups.py`, `tests/test_host_health.py`, `tests/test_synology_nas.py`
-
-## `host_vrfs`
-
-- Created in: 0086_add_vrfs_vlans_interface_addresses
-- Queries (7):
-  - `routes/db/intended_config.py`: `get_vrfs_for_hosts`
-  - `routes/db/network_objects.py` (6): `_scoped_vrf_counts`, `get_interface_addresses_for_host`, `get_vrf` (+3)
-- Callers (17 in 8 files):
-  - `netcontrol/bulk_import.py` (4): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+1)
-  - `netcontrol/data_validation.py`: `_objects`
-  - `netcontrol/graphql_api/context.py`: `GraphQLContext.vrfs`
-  - `netcontrol/routes/intended_config.py`: `build_variables`
-  - `netcontrol/routes/ipam_model.py`: `get_vrf_route_targets`, `set_vrf_route_targets`
-  - `netcontrol/routes/network_objects.py` (6): `delete_vrf`, `get_vrf`, `host_interface_addresses` (+3)
-  - `netcontrol/routes/routing.py`: `_instance_values`
-  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_vrfs`
-- Routes (7): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}`, `PUT /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}/route-targets` (+1)
-- Requested by (6): `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVrf`, `api/networkObjects.ts:useVrfs`
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+14)

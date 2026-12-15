@@ -41,6 +41,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `device_model.py`: Device model for hosts: the constants and rules, with no I/O.
 - `device_restart.py`: A device restart told from its polled uptime.
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
+- `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
 - `environment_health.py`: Power supply, fan, temperature and optics state read by the monitoring poll.
@@ -83,6 +84,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `listener_sources.py`: Who may send to the inbound UDP listeners, and how fast.
 - `maintenance_schedule.py`: When a maintenance window or an alert suppression is in force.
 - `managed_targets.py`: Where Plexus may send a shared secret: the one rule and its helpers.
+- `measured_values.py`: IP SLA operation statistics and hardware sensor readings as time series.
 - `module_health.py`: Hardware module health read by the monitoring poll over SNMP.
 - `monitored_hosts.py`: The monitoring mode of inventory hosts put to work: which hosts are not polled, the state of a ``source`` host from its topology entity, an…
 - `monitoring_mode.py`: How an inventory host is monitored: its *monitoring mode*.
@@ -104,10 +106,13 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `qos_health.py`: QoS policy monitoring: per-class statistics of Cisco class-based QoS read by the monitoring poll over SNMP, drop alerts and per-class time…
 - `remote_poller.py`: The remote polling agent (docs/remote-pollers.md).
 - `remote_poller_protocol.py`: The remote poller API, version 1: shared names, limits and the checks of what crosses it (docs/remote-pollers.md, docs/api-reference.md).
+- `remote_poller_relay.py`: The remote poller's site listeners: syslog, SNMP traps and flow exports received at the site and relayed to central (docs/remote-pollers.md…
 - `remote_pollers.py`: Remote polling agents, central side: which hosts a remote poller polls, the scheduler's split, the poller offline alert and what the Device…
+- `rest_pollers.py`: REST pollers: user-defined polls of a JSON endpoint whose values are metrics.
 - `route_monitor.py`: Route table monitoring: the per-prefix history of each host's route table and the alerts on it (docs/monitoring.md "Route table monitoring"…
 - `routing.py`: Routing objects (the intended BGP state of devices): the limits and rules, and the comparison of intended peerings with observed BGP neighb…
 - `routing_health.py`: Routing neighbor and probe state read by the monitoring poll over SNMP.
+- `safe_expr.py`: A small arithmetic expression over one value ``x``, checked and evaluated without ``eval``.
 - `saml.py`: SAML 2.0 service provider: the protocol, with no FastAPI in it.
 - `sample_history.py`: Move the rows migration 0144 (and, for ``interface_ts``, 0200) left behind into the new sample tables.
 - `schedule_wake.py`: The wait of a background loop whose schedule an admin can change.
@@ -118,6 +123,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `server_health_agent.py`: Read-only, push-only host monitoring.
 - `service_status.py`: Services: a named set of inventory hosts, interfaces of hosts and synthetic probes with a status of its own (docs/service-monitoring.md).
 - `snmp_health.py`: State-based SNMP health checks of the monitoring poll: the shared shape.
+- `snmp_mibs.py`: Uploaded MIB modules: their objects by name, so a custom OID is picked by name (``IF-MIB::ifHCInOctets``) and a walk names what it read.
 - `snmp_trap_codec.py`: SNMPv1 / SNMPv2c trap and inform decoding: pure functions of bytes.
 - `snmpv3_engine.py`: The SNMP trap receiver's stored SNMPv3 state: its own engine (for informs) and the replay record of the engines that send it traps.
 - `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
@@ -132,6 +138,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
 - `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.
 - `telemetry.py`: Shared logging, redaction, and lightweight metrics helpers for Plexus.
+- `telemetry_receiver.py`: Streaming telemetry receiver: model-driven telemetry dialed out by devices.
 - `tls_pem.py`: TLS certificate helpers shared by the features that hold or read one.
 - `trap_rules.py` **[large: ~1k lines]**: SNMP trap alert rules: received traps acted on by the server.
 - `ubuntu_host_monitor.py`: Host-side Ubuntu collector.

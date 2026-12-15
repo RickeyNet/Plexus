@@ -70,6 +70,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `custom_field_values`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/dynamic_groups
 - `custom_fields`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
 - `custom_oid_profiles`: created in base schema; used by db/metrics
+- `custom_oid_values`: created in base schema, 0212_custom_pollers; used by db/metrics
 - `cve_enrichment`: created in 0129_add_cve_enrichment; used by db/software
 - `dashboard_panels`: created in base schema; used by db/metrics
 - `dashboards`: created in base schema; used by db/metrics
@@ -85,13 +86,18 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `dhcp_pools`: created in base schema, 0163_dhcp_pools; used by db/dhcp_pools
 - `dhcp_scopes`: created in base schema, 0024_add_dhcp_tables; used by db/ipam
 - `dhcp_servers`: created in base schema, 0024_add_dhcp_tables; used by db/dhcp_pools, db/ipam
+- `discovery_crawl_finds`: created in base schema, 0213_discovery_crawl; used by db/discovery_crawl
 - `dynamic_groups`: created in 0097_add_dynamic_groups; used by db/dynamic_groups, db/jobs
 - `escalation_policies`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
 - `event_saved_searches`: created in base schema, 0209_event_saved_searches; used by db/metrics
 - `export_templates`: created in 0112_add_export_templates; used by db/export_templates
 - `federation_peers`: created in base schema, 0014_add_federation_tables
 - `federation_snapshots`: created in base schema, 0014_add_federation_tables
+- `flow_alert_rules`: created in base schema, 0211_flow_depth; used by db/flows
+- `flow_app_definitions`: created in base schema, 0211_flow_depth; used by db/flows
+- `flow_applications`: created in base schema, 0211_flow_depth; used by db/flows
 - `flow_exporters`: created in base schema, 0036_add_flow_exporters; used by db/flows
+- `flow_hourly`: created in base schema, 0211_flow_depth; used by db/flows
 - `flow_interface_names`: created in 0121_add_flow_interface_names; used by db/flows
 - `flow_records`: created in base schema; used by db/flows
 - `flow_summaries`: created in base schema
@@ -119,7 +125,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `health_memory`: created in base schema, 0151_add_health_memory; used by db/health_memory
 - `host_dependencies`: created in base schema, 0159_down_root_cause; used by db/host_dependencies
 - `host_graphs`: created in base schema; used by db/graphs
-- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/flows, db/inventory
+- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/discovery_crawl, db/flows, db/inventory
 - `host_poller_assignments`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
 - `host_skipped_interfaces`: created in base schema, 0210_interface_choices; used by db/metrics
 - `host_statuses`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle, db/inventory
@@ -127,7 +133,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_templates`: created in base schema; used by db/graphs
 - `host_vendor_status`: created in 0114_add_host_vendor_status; used by db/vendor_status
 - `host_vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/network_objects
-- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/incidents, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
+- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/discovery_crawl, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/incidents, db/intended_config, db/interface_history, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
 - `intended_configs`: created in 0087_add_intended_configs; used by db/intended_config
 - `intended_remediation_ignores`: created in 0108_add_intended_remediation_ignores; used by db/intended_config
 - `interface_addresses`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/inventory, db/ipam, db/network_objects
@@ -186,7 +192,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
 - `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
 - `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
-- `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims
+- `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
 - `monitoring_polls`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
 - `notification_outbox`: created in base schema, 0197_notification_outbox; used by db/notification_outbox
 - `object_changes`: created in 0095_add_object_changes; used by db/object_changes
@@ -202,7 +208,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `os_cve_settings`: created in base schema, 0174_os_cve_feeds; used by db/os_cves
 - `os_cve_tests`: created in base schema, 0174_os_cve_feeds; used by db/os_cves
 - `path_test_runs`: created in base schema, 0154_path_tests; used by db/path_tests
-- `path_tests`: created in base schema, 0154_path_tests; used by db/path_tests
+- `path_tests`: created in base schema, 0154_path_tests; used by db/path_tests, db/remote_pollers
 - `playbooks`: created in base schema; used by db/credentials, db/git_sources, db/jobs, db/playbooks
 - `plugin_schema_migrations`: created in runner
 - `poll_sweeps`: created in base schema, 0196_poller_health; used by db/poller_health
@@ -219,10 +225,11 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `regions`: created in 0098_add_regions_and_tenancy; used by db/geolocation, db/ipam_model, db/organization
 - `relationship_links`: created in 0109_add_custom_data_everywhere; used by db/custom_fields
 - `relationships`: created in 0109_add_custom_data_everywhere; used by db/custom_fields
-- `remote_pollers`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
+- `remote_pollers`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/path_tests, db/remote_pollers, db/synthetic_probes
 - `report_artifacts`: created in base schema, 0010_add_report_artifacts_binary_payload; used by db/reporting
 - `report_definitions`: created in base schema; used by db/reporting
 - `report_runs`: created in base schema; used by db/reporting
+- `rest_pollers`: created in base schema, 0214_rest_pollers; used by db/metrics
 - `rirs`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `risk_analyses`: created in base schema; used by db/topology
 - `route_changes`: created in base schema, 0169_route_history; used by db/route_history
@@ -245,6 +252,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `sla_targets`: created in base schema; used by db/host_health, db/monitoring, db/topology_availability
 - `snmp_data_sources`: created in base schema; used by db/graphs
 - `snmp_local_engine`: created in 0139_add_snmp_engine_state; used by db/snmp_engine
+- `snmp_mib_objects`: created in base schema, 0212_custom_pollers; used by db/metrics
+- `snmp_mibs`: created in base schema, 0212_custom_pollers; used by db/metrics
 - `snmpv3_replay_state`: created in 0139_add_snmp_engine_state; used by db/snmp_engine
 - `software_advisories`: created in 0067_add_software_tables; used by db/software
 - `software_alerts`: created in 0067_add_software_tables; used by db/software
@@ -264,7 +273,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `sync_runs`: created in 0104_add_sync_framework; used by db/sync
 - `synthetic_probe_daily`: created in base schema, 0155_probes_and_services; used by db/synthetic_probes
 - `synthetic_probe_results`: created in base schema, 0155_probes_and_services; used by db/synthetic_probes
-- `synthetic_probes`: created in base schema, 0155_probes_and_services; used by db/monitoring, db/services, db/synthetic_probes
+- `synthetic_probes`: created in base schema, 0155_probes_and_services; used by db/monitoring, db/remote_pollers, db/services, db/synthetic_probes
 - `syslog_alert_rules`: created in 0119_add_syslog_alert_rules; used by db/syslog_rules
 - `tag_assignments`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/monitoring
 - `tags`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/monitoring

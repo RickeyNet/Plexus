@@ -222,13 +222,17 @@ async def set_remote_poller_token(poller_id: int, token_hash: str, token_prefix:
 
 async def delete_remote_poller(poller_id: int) -> bool:
     """Delete the poller and its assignments; False when it did not exist.
-    The pollers it was the backup of fail over to central again."""
+    The pollers it was the backup of fail over to central again, and the
+    probes and path tests it ran run from central."""
     db = await _dbcore.get_db()
     try:
         await db.execute(
             "UPDATE remote_pollers SET failover_policy = 'central', backup_poller_id = NULL WHERE backup_poller_id = ?",
             (int(poller_id),),
         )
+        # Its probes and path tests run from central again.
+        await db.execute("UPDATE synthetic_probes SET poller_id = NULL WHERE poller_id = ?", (int(poller_id),))
+        await db.execute("UPDATE path_tests SET poller_id = NULL WHERE poller_id = ?", (int(poller_id),))
         cursor = await db.execute("DELETE FROM remote_pollers WHERE id = ?", (int(poller_id),))
         await db.commit()
         return bool(cursor.rowcount)

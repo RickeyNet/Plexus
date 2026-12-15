@@ -42,12 +42,14 @@ from netcontrol import (
     interface_rules,
     ipsec_health,
     listener_sources,
+    measured_values,
     qos_health,
     schedule_wake,
     snmpv3_engine,
     syslog_rules,
     syslog_stream,
     syslog_tls,
+    telemetry_receiver,
     trap_rules,
 )
 from netcontrol.bounded_map import BoundedDict
@@ -891,6 +893,9 @@ async def emit_metric_samples_from_poll(poll_result: dict, *, sampled_at: str | 
     # QoS class statistics: each class's rates (labels if_name, direction,
     # policy, class, parent) and the whole-host drop metrics.
     rows.extend(qos_health.metric_sample_rows(poll_result))
+    # IP SLA operations (rtt, jitter, loss, MOS) and temperature, voltage and
+    # current sensors (labels index, name), and their whole-host rule metrics.
+    rows.extend(measured_values.metric_sample_rows(poll_result))
     # A UPS: battery, runtime, load and the output / battery state codes.
     rows.extend(ups_metric_samples(host_id, poll_result.get("ups") or {}))
     # A Synology NAS: system and disk temperatures, volume use (labels disk,
@@ -898,10 +903,12 @@ async def emit_metric_samples_from_poll(poll_result: dict, *, sampled_at: str | 
     rows.extend(synology_snmp.metric_samples(host_id, poll_result.get(synology_snmp.RESULT_KEY) or {}))
     # An OPNsense firewall read over its API: disks, temperature, state table, load.
     rows.extend(firewall_metric_samples(host_id, poll_result.get("opnsense_health") or {}))
-    # Custom OID profiles (netcontrol/custom_oids.py): each value read, already
-    # named custom_<metric_name> (a counter as its rate per second).
-    for metric, value in (poll_result.get("custom_metrics") or {}).items():
-        rows.append((host_id, metric, "{}", float(value)))
+    # Custom OID profiles (netcontrol/custom_oids.py): each number read,
+    # already named custom_<metric_name> (a counter as its rate per second),
+    # a table row's labelled {"row": <row>}.
+    from netcontrol import custom_oids  # noqa: PLC0415 - custom_oids imports this module
+
+    rows.extend(custom_oids.sample_rows(host_id, poll_result))
 
     return await db.create_metric_samples_batch(rows, sampled_at=sampled_at)
 
@@ -941,6 +948,7 @@ _DOWNSAMPLE_METRICS = [
     *ipsec_health.TRAFFIC_METRICS,
     *qos_health.CLASS_METRICS,
     *sorted(qos_health.METRICS),
+    *measured_values.SERIES_METRICS,
     *UPS_METRICS,
     *FIREWALL_METRICS,
     *synology_snmp.METRICS,
@@ -1556,6 +1564,26 @@ _SYSLOG_SEVERITY = {
     6: "info",
     7: "info",
 }
+
+
+def ingest_relayed_event(kind: str, data: bytes, source_ip: str) -> None:
+    """A syslog message or SNMP trap a remote poller received over UDP at
+    its site and relayed (docs/remote-pollers.md): counted and handled as
+    one this server's UDP receiver took from ``source_ip`` (the caller
+    checked that the source is one of the poller's hosts). An inform is not
+    answered from here: the poller answers nothing either, so its sender
+    sends it again."""
+    stats = _RECEIVER_STATS[kind]
+    stats.received += 1
+    stats.last_message_at = time.time()
+    try:
+        if kind == "trap":
+            _TrapSyslogProtocol("trap")._handle_trap(data, source_ip, None)
+        else:
+            handle_syslog_message(data, source_ip)
+    except Exception as exc:
+        stats.errors += 1
+        LOGGER.debug("metrics: relayed %s parse error from %s: %s", kind, source_ip, exc)
 
 
 def handle_syslog_message(data: bytes, source_ip: str, transport: str = "udp") -> None:
@@ -2348,6 +2376,11 @@ def stop_syslog_receiver() -> bool:
     return _stop_receiver("syslog")
 
 
+async def stop_telemetry_receiver() -> bool:
+    """Stop the streaming telemetry receiver (shutdown). True when it was running."""
+    return await telemetry_receiver.RECEIVER.stop()
+
+
 def stop_receivers() -> None:
     _stop_receiver("trap")
     _stop_receiver("syslog")
@@ -2414,6 +2447,7 @@ async def apply_event_receiver_config(new_cfg: dict) -> dict:
         if enabled and not running:
             await _start_receiver(kind, port)
     await _apply_stream_listeners(cfg)
+    await telemetry_receiver.apply_config(cfg)
     return event_receiver_snapshot()
 
 
@@ -2468,6 +2502,8 @@ def event_receiver_snapshot() -> dict:
             # Closed because the client certificate did not name the host.
             snapshot[f"{prefix}_connections_cert_refused"] = listener.cert_refused
         snapshot[f"{prefix}_error"] = listener.error
+    # Streaming telemetry (netcontrol.telemetry_receiver): its own counters.
+    snapshot.update(telemetry_receiver.RECEIVER.snapshot())
     snapshot["source_policy"] = listener_sources.CONFIG.get("policy")
     # Each kind has its own buffer and drop count; the plain keys are both.
     snapshot["trap_events_dropped"] = _trap_events_dropped_total
@@ -2646,6 +2682,133 @@ def _rollups_by_host(data: list[dict]) -> list[tuple[int | None, str, list[dict]
     return list(groups.values())
 
 
+# The history windows a capacity trend is fitted over (``range=``).
+_CAPACITY_RANGES = {
+    "30d": timedelta(days=30),
+    "90d": timedelta(days=90),
+    "180d": timedelta(days=180),
+    "365d": timedelta(days=365),
+}
+
+
+def _capacity_range(time_range: str) -> timedelta:
+    """The span of a capacity ``range=``; 400 naming the choices otherwise."""
+    delta = _CAPACITY_RANGES.get(time_range)
+    if not delta:
+        raise HTTPException(400, f"Invalid range - use one of: {', '.join(_CAPACITY_RANGES)}")
+    return delta
+
+
+async def _capacity_host_ids(request: Request, host: str, group: int | None) -> list[int] | None:
+    """The hosts of a capacity query (``host=`` ids or ``*``, narrowed by
+    ``group``), confined to what the caller may read."""
+    host_ids = None
+    if host != "*":
+        try:
+            host_ids = [int(h.strip()) for h in host.split(",") if h.strip()]
+        except ValueError:
+            raise HTTPException(400, "Invalid host parameter")
+    if group and host == "*":
+        group_hosts = await db.get_hosts_for_group(group)
+        # An empty/nonexistent group must scope to no hosts, not silently fall
+        # through to the whole fleet (downstream treats an empty list as "all").
+        host_ids = [h["id"] for h in group_hosts] or [-1]
+    return await _confine_hosts(request, host_ids)
+
+
+# An estimate further out than this (about 100 years) has no date.
+_ETA_HORIZON_DAYS = 36_500
+
+
+def interface_capacity_estimate(trend: dict, threshold: float, now: datetime) -> dict | None:
+    """One interface's capacity estimate from its fitted daily utilization
+    line (a row of ``db.interface_utilization_trends``): ``current_value``
+    (the line today), ``slope_per_day``, and when it reaches ``threshold``:
+    ``days_until`` and ``date`` (0 and today when the line is there
+    already, ``None`` past ~100 years). ``None`` for an interface whose
+    line is flat or falling and still under the threshold: it is not
+    heading for it."""
+    slope = trend.get("slope")
+    intercept = trend.get("intercept")
+    if slope is None or intercept is None:
+        return None
+    today = now.timestamp() / 86400
+    current = slope * today + intercept
+    reached = current >= threshold
+    if not reached and slope <= 0:
+        return None
+    days_until = 0.0 if reached else (threshold - current) / slope
+    dated = days_until <= _ETA_HORIZON_DAYS
+    return {
+        "host_id": trend["host_id"],
+        "hostname": trend.get("hostname") or f"host-{trend['host_id']}",
+        "if_index": trend["if_index"],
+        "if_name": trend.get("if_name") or f"ifIndex {trend['if_index']}",
+        "if_speed_mbps": trend.get("if_speed_mbps") or None,
+        "days": trend["days"],
+        "latest_value": None if trend.get("latest") is None else round(trend["latest"], 2),
+        "latest_day": trend.get("latest_day"),
+        "peak_value": None if trend.get("peak") is None else round(trend["peak"], 2),
+        "current_value": round(current, 2),
+        "slope_per_day": round(slope, 4),
+        "reached": reached,
+        "days_until": round(days_until) if dated else None,
+        "date": (now + timedelta(days=days_until)).strftime("%Y-%m-%d") if dated else None,
+    }
+
+
+@router.get("/api/metrics/interface-capacity")
+@scoped("list")
+async def interface_capacity(
+    request: Request,
+    host: str = Query(default="*", description="Host ID, comma-separated IDs, or * for all"),
+    time_range: str = Query(
+        default="90d", alias="range", description="History the trend is fitted over: 30d, 90d, 180d, 365d"
+    ),
+    group: int | None = Query(default=None, description="Filter by inventory group ID"),
+    threshold: float = Query(default=80.0, gt=0, le=1000, description="Utilization % to estimate a time-to-reach for"),
+    stat: str = Query(
+        default="p95", description="Daily utilization statistic the trend is fitted over: p95, avg or max"
+    ),
+    limit: int = Query(default=50, ge=1, le=500, description="Interfaces returned at most, soonest first"),
+) -> dict:
+    """Interface capacity estimates: a straight line through each
+    interface's daily utilization (the daily tier of the interface history,
+    95th percentile by default), and the interfaces heading for
+    ``threshold`` soonest first: those already there (``reached``), then by
+    ``days_until``. ``count`` is every interface heading for it,
+    ``truncated`` says ``limit`` cut the list, ``fitted`` is the interfaces
+    with two days or more of history."""
+    if stat not in db.UTILIZATION_TREND_STATS:
+        raise HTTPException(400, f"Invalid stat - use one of: {', '.join(db.UTILIZATION_TREND_STATS)}")
+    delta = _capacity_range(time_range)
+    host_ids = await _capacity_host_ids(request, host, group)
+    now = datetime.now(UTC)
+    trends = await db.interface_utilization_trends(
+        (now - delta).strftime("%Y-%m-%d %H:%M:%S+00"), stat=stat, host_ids=host_ids
+    )
+    estimates = [e for t in trends if (e := interface_capacity_estimate(t, threshold, now))]
+    estimates.sort(
+        key=lambda e: (
+            not e["reached"],
+            e["days_until"] if e["days_until"] is not None else float("inf"),
+            -e["current_value"],
+            e["hostname"],
+            e["if_name"],
+        )
+    )
+    return {
+        "range": time_range,
+        "stat": stat,
+        "threshold": threshold,
+        "fitted": len(trends),
+        "count": len(estimates),
+        "limit": limit,
+        "truncated": len(estimates) > limit,
+        "interfaces": estimates[:limit],
+    }
+
+
 @router.get("/api/metrics/capacity-planning")
 @scoped("list")
 async def capacity_planning(
@@ -2658,32 +2821,10 @@ async def capacity_planning(
     threshold: float = Query(default=90.0, description="Capacity threshold for ETA calculation"),
 ):
     """Long-term capacity planning with trend projection."""
+    host_ids = await _capacity_host_ids(request, host, group)
 
-    # Resolve hosts
-    host_ids = None
-    if host != "*":
-        try:
-            host_ids = [int(h.strip()) for h in host.split(",") if h.strip()]
-        except ValueError:
-            raise HTTPException(400, "Invalid host parameter")
-    if group and host == "*":
-        group_hosts = await db.get_hosts_for_group(group)
-        # An empty/nonexistent group must scope to no hosts, not silently fall
-        # through to the whole fleet (downstream treats an empty list as "all").
-        host_ids = [h["id"] for h in group_hosts] or [-1]
-    host_ids = await _confine_hosts(request, host_ids)
-
-    # Parse time range
     now = datetime.now(UTC)
-    range_map = {
-        "30d": timedelta(days=30),
-        "90d": timedelta(days=90),
-        "180d": timedelta(days=180),
-        "365d": timedelta(days=365),
-    }
-    delta = range_map.get(time_range)
-    if not delta:
-        raise HTTPException(400, f"Invalid range - use one of: {', '.join(range_map.keys())}")
+    delta = _capacity_range(time_range)
 
     start_time = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
     end_time = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -2758,13 +2899,13 @@ async def capacity_planning(
                 # A near-flat slope makes days_until astronomically large;
                 # timedelta(days=days_until) overflows (uncaught 500). Only
                 # render an ETA date inside a sane horizon (~100 years).
-                if 0 <= days_until <= 36_500:
+                if 0 <= days_until <= _ETA_HORIZON_DAYS:
                     eta_date = (now + timedelta(days=days_until)).strftime("%Y-%m-%d")
                 else:
                     eta_date = None
                 threshold_eta = {
                     "date": eta_date,
-                    "days_until": round(days_until) if days_until <= 36_500 else None,
+                    "days_until": round(days_until) if days_until <= _ETA_HORIZON_DAYS else None,
                     "current_value": round(current_val, 2),
                 }
 
@@ -3062,6 +3203,8 @@ class EventReceiverConfigRequest(BaseModel):
     syslog_tls_match_client_cert: bool | None = None
     syslog_udp_actions: bool | None = None
     trap_alerts: bool | None = None
+    telemetry_enabled: bool | None = None
+    telemetry_port: int | None = Field(default=None, ge=1, le=65535)
 
 
 def _receiver_config_error(cfg: dict) -> str:
@@ -3071,6 +3214,10 @@ def _receiver_config_error(cfg: dict) -> str:
     tcp, tls = cfg["syslog_tcp_enabled"], cfg["syslog_tls_enabled"]
     if tcp and tls and cfg["syslog_tcp_port"] == cfg["syslog_tls_port"]:
         return "The syslog TCP and TLS receivers cannot use the same TCP port."
+    if cfg["telemetry_enabled"]:
+        port = cfg["telemetry_port"]
+        if (tcp and cfg["syslog_tcp_port"] == port) or (tls and cfg["syslog_tls_port"] == port):
+            return "The streaming telemetry receiver cannot use the TCP port of a syslog receiver."
     if tls and not syslog_tls.has_certificate():
         return "Store or generate a server certificate before turning on the syslog TLS receiver."
     if cfg["syslog_tls_require_client_cert"] and not syslog_tls.has_client_ca():
@@ -3108,7 +3255,8 @@ async def _save_event_receiver_config(cfg: dict, request: Request, action: str) 
             f"syslog_tls_require_client_cert={sanitized['syslog_tls_require_client_cert']} "
             f"syslog_tls_match_client_cert={sanitized['syslog_tls_match_client_cert']} "
             f"syslog_udp_actions={sanitized['syslog_udp_actions']} "
-            f"trap_alerts={sanitized['trap_alerts']}"
+            f"trap_alerts={sanitized['trap_alerts']} "
+            f"telemetry={'on' if sanitized['telemetry_enabled'] else 'off'}:{sanitized['telemetry_port']}"
         ),
         correlation_id=_corr_id(request),
     )

@@ -4,20 +4,6 @@
 
 Tables from p to r (part 2 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
-## `rack_roles`
-
-- Created in: 0102_add_dcim
-- Queries (7):
-  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
-- Callers (36 in 4 files):
-  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
-  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
-  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
-- Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
-- Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
-
 ## `racks`
 
 - Created in: 0102_add_dcim
@@ -98,17 +84,25 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 ## `remote_pollers`
 
 - Created in: base schema, 0166_remote_pollers
-- Queries (13):
+- Queries (18):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
+  - `routes/db/path_tests.py`: `get_path_test`, `list_path_tests`
   - `routes/db/remote_pollers.py` (12): `create_remote_poller`, `delete_remote_poller`, `get_poller_assignment_rows` (+9)
-- Callers (24 in 4 files):
+  - `routes/db/synthetic_probes.py`: `claim_due_synthetic_probes`, `get_synthetic_probe`, `list_synthetic_probes`
+- Callers (41 in 10 files):
+  - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/monitored_hosts.py` (4): `apply_to_dashboard`, `backfill_source_links`, `host_context` (+1)
-  - `netcontrol/remote_pollers.py`: `poller_plan`, `split_remote_targets`
-  - `netcontrol/routes/remote_pollers.py` (17): `_authenticate`, `_check_in`, `_check_name` (+14)
+  - `netcontrol/remote_pollers.py` (4): `check_plan`, `checked_poller_id`, `poller_plan` (+1)
+  - `netcontrol/routes/path_tests.py` (4): `_get_or_404`, `_run_claimed`, `list_path_test_runs` (+1)
+  - `netcontrol/routes/remote_pollers.py` (19): `_authenticate`, `_check_in`, `_check_name` (+16)
+  - `netcontrol/routes/services.py`: `_check_members`
+  - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
   - `netcontrol/routes/source_import.py`: `_link_hosts`
-- Routes (9): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+3)
-- Requested by (8): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+2)
-- Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`
+  - `netcontrol/routes/synthetic_probes.py` (4): `_require_probe`, `_stored_probe`, `list_probes` (+1)
+  - `netcontrol/routes/tls_certificates.py`: `load_context`
+- Routes (12): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+6)
+- Requested by (11): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+5)
+- Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_poller_checks.py`, `tests/test_app_monitors.py`, `tests/test_dashboard_checks.py`, `tests/test_path_tests.py` (+3)
 
 ## `report_artifacts`
 
@@ -147,6 +141,21 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py:download_report_artifact` uses `get_report_run` · `GET /api/reports/artifacts/{artifact_id}` ← `api/reports.ts:reportArtifactUrl` (used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`)
   - `netcontrol/routes/reporting.py:list_report_runs` uses `get_report_runs` · `GET /api/reports/runs` ← `api/reports.ts:useReportRuns` (used by `pages/Reports/HistoryTab.tsx`)
 - Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_reporting_network_docs.py`, `tests/test_offloop_cpu_work.py`, `tests/test_db_error_responses.py`
+
+## `rest_pollers`
+
+- Created in: base schema, 0214_rest_pollers
+- Queries (5):
+  - `routes/db/metrics.py`: `create_rest_poller`, `delete_rest_poller`, `get_rest_poller`, `list_rest_pollers`, `update_rest_poller`
+- Callers (7):
+  - `netcontrol/rest_pollers.py:_load_pollers` uses `list_rest_pollers`
+  - `netcontrol/routes/rest_pollers.py:create_rest_poller_api` uses `create_rest_poller` · `POST /api/rest-pollers` ← `api/restPollers.ts:useCreateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
+  - `netcontrol/routes/rest_pollers.py:delete_rest_poller_api` uses `delete_rest_poller` · `DELETE /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useDeleteRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
+  - `netcontrol/routes/rest_pollers.py:get_rest_poller_api` uses `get_rest_poller` · `GET /api/rest-pollers/{poller_id}`
+  - `netcontrol/routes/rest_pollers.py:list_rest_pollers_api` uses `list_rest_pollers` · `GET /api/rest-pollers` ← `api/restPollers.ts:useRestPollers` (used by `pages/Monitoring/RestPollersPanel.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`)
+  - `netcontrol/routes/rest_pollers.py:test_rest_poller_api` uses `get_rest_poller` · `POST /api/rest-pollers/{poller_id}/test` ← `api/restPollers.ts:useTestRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
+  - `netcontrol/routes/rest_pollers.py:update_rest_poller_api` uses `get_rest_poller`, `update_rest_poller` · `PUT /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useUpdateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
+- Candidate tests: `tests/test_rest_pollers.py`
 
 ## `rirs`
 

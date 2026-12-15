@@ -61,7 +61,7 @@ auditors review every tool with credentials, and medical devices have unique net
 
 ### P2 - Scale, Depth, and Enterprise Hardening
 
-- [ ] **Distributed polling agents** - add lightweight remote poller component that can be deployed at each hospital campus/building; pollers collect SNMP/flow/syslog locally and forward metrics to the central Plexus instance via authenticated API; central instance aggregates and presents unified view. *Why: hospital campuses span multiple buildings, sometimes across a city. A single central poller can't reach devices behind WAN links reliably, and bandwidth for SNMP across WAN is wasteful.* *Partly done 2026-11-30: remote pollers poll the SNMP and ping part of the monitoring poll of the groups and hosts assigned to them and send the results to central over an authenticated HTTPS API, stored and alerted on as central polls, with a poller offline alert (`docs/remote-pollers.md`). Still open: flow (NetFlow / sFlow / IPFIX), syslog and trap collection at the poller; SSH / CLI reads from the poller (VPN sessions, route tables, DHCP pools); hardware components, custom OIDs, wireless controllers and QoS for remotely polled hosts; synthetic probes and path tests from a poller; the topology / API vendor collectors at a poller; buffered results stored at their own poll time (central keeps only the newest per host).*
+- [ ] **Distributed polling agents** - add lightweight remote poller component that can be deployed at each hospital campus/building; pollers collect SNMP/flow/syslog locally and forward metrics to the central Plexus instance via authenticated API; central instance aggregates and presents unified view. *Why: hospital campuses span multiple buildings, sometimes across a city. A single central poller can't reach devices behind WAN links reliably, and bandwidth for SNMP across WAN is wasteful.* *Partly done 2026-11-30: remote pollers poll the SNMP and ping part of the monitoring poll of the groups and hosts assigned to them and send the results to central over an authenticated HTTPS API, stored and alerted on as central polls, with a poller offline alert (`docs/remote-pollers.md`). Flow, syslog (UDP) and trap relay at the poller and probes and path tests from a poller: done 2026-12-14 (MP-12). Still open: SSH / CLI reads from the poller (VPN sessions, route tables, DHCP pools); hardware components, wireless controllers and QoS for remotely polled hosts; the topology / API vendor collectors at a poller; buffered results stored at their own poll time (central keeps only the newest per host).*
 - [ ] **HashiCorp Vault / external secrets integration** - add pluggable credential backend supporting HashiCorp Vault (KV v2), Azure Key Vault, and AWS Secrets Manager; rotate credentials on schedule; remove local Fernet-encrypted storage as default for production deployments. *Why: auditors will scrutinize how network device credentials (enable secrets, SNMP community strings) are stored. An external vault with rotation and access logging is the expected answer in regulated environments.*
 - [ ] **Service-level SLA dashboards** - add ability to define logical services (e.g., "Epic EHR network path," "PACS imaging backbone," "nurse call system") composed of multiple devices/interfaces; calculate and display service-level availability, latency, and packet loss; alert on service degradation, not just individual device failure. *Why: hospital leadership doesn't think in devices - they think in clinical services. "Is Epic reachable?" matters more than "is switch 3 in building B up?"* *Partly done 2026-11-30: services of hosts, interfaces and synthetic probes with required members and redundancy groups, a status evaluated on the server, persisted status periods, time-weighted uptime, probe latency and loss, a daily uptime series, an SLA per service and `service_down` / `service_degraded` / `sla_uptime` / `sla_latency` alerts (`docs/service-monitoring.md`). Still open: service alerts have no inventory host, so they are not on the Alerts tab (`monitoring_alerts.host_id` is NOT NULL) and send no recovery notification; latency and loss come from probe members only (not the poll's response times of host members); API-collected entities (Meraki, Cato, AWS, Azure links) cannot be members yet; no packet loss SLA target; the dashboard has no service panel.*
 - [ ] **Biomedical device profiles and safe polling defaults** - add device classification tags (IT infrastructure, biomedical, IoT, building management); ship default profiles for common medical device vendors (GE Healthcare, Philips, Siemens Healthineers, Baxter) with conservative polling intervals and limited OID sets; warn when adding biomedical devices to aggressive polling groups. *Why: biomedical devices run safety-critical firmware. Aggressive SNMP walks can cause IV pump communication drops or imaging system reboots. This is a patient-safety issue, not just an IT concern.*
@@ -363,7 +363,7 @@ not queued (each needs a choice first).
   *Why: NetBrain's A-to-B path and SolarWinds NetPath start from the
   problem, not from an empty form.* Extends: **Network path testing
   (traceroute/MTR as a service)**.
-- [ ] **MP-07 [M]: From a busy interface to who is using it** - the device
+- [x] **MP-07 [M]: From a busy interface to who is using it** - the device
   Flow tab (`pages/DeviceDetail/FlowTab.tsx`) keeps its sub-tab and interface
   in component state, so an interface utilization alert, the interface row
   detail (`?if=`) and Capacity cannot open the top talkers of that
@@ -371,13 +371,49 @@ not queued (each needs a choice first).
   them from those three. *Why: SolarWinds NPM links an interface to NTA's
   top talkers in one click.* Extends: **Interface alert follow-ups
   (2026-11-30)**.
-- [ ] **MP-08 [M]: Interface capacity estimates** - Monitoring > Capacity
+  *Done 2026-12-14: the Flow tab keeps its view, window and interface in
+  the URL (`?view=`, `?window=`, `?if=` / `?if_index=`; each Interfaces row
+  opens its talkers); `GET /api/flows/overview` takes `if_name` / `if_index`
+  (raw records only: the window is cut to them and the page says so); the
+  alert detail names its `interface`; Top talkers links on the interface
+  detail, an interface utilization / traffic alert and Capacity's Top
+  Dropping QoS Classes. Files: routes/db/flows.py,
+  netcontrol/routes/flow_collector.py, netcontrol/routes/monitoring.py,
+  netcontrol/interface_rules.py, netcontrol/routes/topology_monitoring.py,
+  src/api/networkTools.ts, src/api/monitoring.ts, src/lib/devicePath.ts,
+  src/pages/DeviceDetail/{FlowTab.tsx, flowView.ts, InterfaceDetail.tsx,
+  DeviceDetail.tsx, FlowTab.test.tsx, flowView.test.ts},
+  src/pages/Monitoring/{AlertDetail.tsx, alertDetailParts.ts,
+  QosTopDropsPanel.tsx}, tests/test_flow_summary_reads.py,
+  tests/test_host_health.py, docs/flow-collector.md, docs/monitoring.md,
+  docs/network-tools.md, agent-index/frontend/monitoring-ux.md. Left: a
+  flow alert rule of kind interface (Traffic Analysis rules) does not link
+  its interface's talkers yet.*
+- [x] **MP-08 [M]: Interface capacity estimates** - Monitoring > Capacity
   estimates CPU, memory, routes, interfaces up and tunnels per host
   (`CAPACITY_METRICS`, `pages/Monitoring/capacity.ts`); no interface's
   utilization trend or days to its threshold is estimated. *Why: link
   exhaustion is the capacity question SolarWinds' capacity forecasting
   answers first.* Extends: **Interface alert follow-ups (2026-11-30)** (no
   percentile metric per interface).
+  *Done 2026-12-14: new `GET /api/metrics/interface-capacity` fits a line
+  per interface through the daily tier's utilization (p95, avg or max) in
+  SQL (`db.interface_utilization_trends`, `regr_slope`) over the Capacity
+  history and group, and lists the interfaces it takes to a threshold
+  (default 80%) soonest first, those already over it as reached; Capacity
+  shows them in Interface Utilization Estimates with a reason line and a
+  link to the interface's detail (`?if_stat=`, `?if_threshold=`); the
+  capacity range and host parsing are shared helpers now. Files:
+  routes/db/interface_history.py, netcontrol/routes/metrics_engine.py,
+  tests/test_interface_history_tiers.py, netcontrol/static/frontend/src/
+  {api/monitoring.ts, lib/invalidateMetricQueries.ts,
+  pages/Monitoring/{capacity.ts, capacity.test.ts, CapacityTab.tsx,
+  CapacityTab.test.tsx, InterfaceCapacityPanel.tsx,
+  InterfaceCapacityPanel.test.tsx, monitoringRules.test.tsx}},
+  docs/monitoring.md, CHANGELOG.md,
+  agent-index/backend/monitoring.md, agent-index/frontend/monitoring-ux.md.
+  Left: no alert on a per-interface percentile or on an interface's
+  estimate (the extended item's percentile metric).*
 - [ ] **MP-09 [M]: Run what to check** - what to check
   (`pages/Monitoring/WhatToCheck.tsx`) is text and a tab link; nothing runs
   the read-only show commands on the device from the alert or keeps their
@@ -404,12 +440,33 @@ not queued (each needs a choice first).
   where the vendor gives them. *Why: Catalyst Center Client 360 is the
   wireless half of Assurance.* Extends: **Wireless: rogue APs, interference
   and AP map**.
-- [ ] **MP-12 [L]: Remote pollers do the rest** - a remote poller runs the
+- [x] **MP-12 [L]: Remote pollers do the rest** - a remote poller runs the
   SNMP and ping poll only (`netcontrol/remote_poller.py` has no probe, path
   test, syslog, trap or flow part); probes and path tests run from the
   central server. *Why: SolarWinds additional polling engines run every
   check from the site, so "slow from the clinic" is measured at the
   clinic.* Extends: **Distributed polling agents**.
+  *Done 2026-12-14: probes and path tests take a `poller_id` (migration
+  0215, **Run from** in their forms); the poller runs them on their interval
+  and central stores and alerts on the results as its own, with the
+  poller's failover applied (`CheckPlan`); the agent listens for its site's
+  syslog, traps and flows (`--syslog-port`, `--trap-port`, `--netflow-port`,
+  `--sflow-port`) from its hosts only and relays them (flows decoded at the
+  site). Left: syslog over TCP / TLS and streaming telemetry at a poller;
+  informs are not answered by a poller; `poller_offline` is raised only for
+  a poller with hosts. Files: `netcontrol/remote_poller.py`,
+  `netcontrol/remote_poller_relay.py` (new), `netcontrol/remote_poller_protocol.py`,
+  `netcontrol/remote_pollers.py`, `netcontrol/routes/remote_pollers.py`,
+  `netcontrol/routes/synthetic_probes.py`, `netcontrol/routes/path_tests.py`,
+  `netcontrol/routes/metrics_engine.py`, `netcontrol/routes/flow_collector.py`,
+  `routes/database.py`, `routes/db/synthetic_probes.py`, `routes/db/path_tests.py`,
+  `routes/db/remote_pollers.py`, `routes/migrations/0215_remote_checks.py` (new),
+  frontend `src/api/serviceMonitoring.ts`, `src/pages/Monitoring/RunFromField.tsx`
+  (new), `ProbeFormModal.tsx`, `PathTestFormModal.tsx`, `ProbesTab.tsx`,
+  `PathTestsTab.tsx`, `probes.ts`, `pathTests.ts` and their tests,
+  `tests/test_remote_poller_checks.py` (new), `tests/test_remote_pollers.py`,
+  `docs/remote-pollers.md`, `docs/service-monitoring.md`, `docs/path-tests.md`,
+  `docs/api-reference.md`, `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
 - [ ] **MP-13 [M]: Geographic site map** - sites store `lat` / `lng` and
   `GET /api/geo/overview` counts their devices up and down
   (`routes/db/geolocation.py`), but nothing draws them: the topology and
@@ -1234,37 +1291,176 @@ not queued (each needs a choice first).
   Left: the status poll does not run on remote pollers (their hosts keep
   full-interval down detection), and an interface change on an interface
   left out still triggers its re-poll.
-- [ ] **MP-44 [L]: Flow depth** - needs MP-15. No IPv6 flow fields, no
+- [x] **MP-44 [L]: Flow depth** - needs MP-15. No IPv6 flow fields, no
   sampling rate for NetFlow v9, no NBAR application name (element 95),
   applications named by port only, DSCP and AS stored and never shown, raw
   records only (48 hours), no flow alert. **Finish:** IPv6 and sampled flows
   decoded, application names from the exporter's options data with custom
   definitions, hourly summaries that carry the views past 30 days, DSCP and
   AS views, and a threshold alert on a talker, application or interface.
-- [ ] **MP-45 [L]: Custom pollers** - `netcontrol/custom_oids.py` reads
+  *Done 2026-12-14: NetFlow v9 / IPFIX decode IPv6 (27/28), DSCP (5/195)
+  and the application ID (95); options templates (v9 set 1, IPFIX set 3)
+  give application names (95/96/94) and sampler rates (34/305/50 with
+  48/302); records are scaled by their rate (v5 header rate too); sFlow
+  decodes IPv6 samples and the DSCP. Top Applications names by exporter,
+  custom definition (admin, protocol and port range) or port; DSCP and AS
+  tabs; hourly per-exporter top-50 summaries (`flow_hourly`, written by the
+  hourly cycle, 90-day default) serve windows past the raw retention (time
+  bar up to 30 days, API to 9600 h); flow alert rules (talker, application,
+  interface; Mbps over a window, evaluated every minute, `flow` alerts,
+  subject kind `flow` with no host). Writes to definitions and rules are
+  admin only (traffic-analysis has no write key). Migration 0211. Files:
+  netcontrol/routes/flow_collector.py, routes/db/flows.py, routes/database.py,
+  routes/migrations/0211_flow_depth.py, routes/db/monitoring.py,
+  netcontrol/alert_guidance.py, netcontrol/routes/state.py,
+  netcontrol/static/frontend/src/api/networkTools.ts, api/monitoring.ts,
+  pages/Monitoring/helpers.ts, pages/NetworkTools/TrafficAnalysis.tsx,
+  FlowDepthViews.tsx, FlowApplicationsTable.tsx, formatting.ts,
+  formatting.test.ts, pages/DeviceDetail/FlowTab.tsx, docs/flow-collector.md,
+  DATA_RETENTION.md, CHANGELOG.md, agent-index/backend/monitoring.md,
+  tests/test_flow_depth.py, tests/test_flow_summary_reads.py,
+  tests/test_flow_collector.py.*
+  Left: the MCP `get_top_talkers` tool's application rows carry the
+  application key but not the resolved name.
+- [x] **MP-45 [L]: Custom pollers** - `netcontrol/custom_oids.py` reads
   scalar numbers only. **Finish:** table OIDs with a row label, a transform
   expression (a safe evaluator, no `eval`), text and enumerated values,
   assignment by host or group, the values in the metric pickers, run by
   remote pollers too, an SNMP walk tool, and MIB upload so OIDs are picked
   by name.
-- [ ] **MP-46 [M]: Discovery crawl** - discovery scans address ranges; a
+  *Done 2026-12-14: a profile entry may be a walked table column (rows
+  named by a `label_oid` column, at most 200; a rule compares the rows'
+  `aggregate`, each row is a sample labelled `row`), carry a `transform`
+  (`netcontrol/safe_expr.py`: an `ast` whitelist of arithmetic on `x`), be
+  `enum` (number plus names) or `text` (shown on the device only); profiles
+  are assigned to hosts or groups (`host_ids_json`, `group_ids_json`);
+  remote pollers get each host's entries in their work and send
+  `custom_metrics` / `custom_values`, rebuilt by `custom_oids.clean_remote`;
+  an admin SNMP walk (`POST /api/oid-profiles/walk`) names rows from
+  uploaded MIBs; MIB upload (`netcontrol/snmp_mibs.py`, `snmp_mibs`,
+  `snmp_mib_objects`) resolves names in `oid` / `label_oid` and fills enum
+  names; the latest values per host (`custom_oid_values`) show as Custom OID
+  values on the device Overview; custom metrics are offered in the alert
+  rule, baseline rule, graph template and dashboard panel pickers, and
+  baseline rules read them; migration 0212; user guide "Custom OID
+  profiles", "MIBs and the SNMP walk". Files: netcontrol/custom_oids.py,
+  netcontrol/safe_expr.py, netcontrol/snmp_mibs.py,
+  netcontrol/remote_poller.py, netcontrol/remote_poller_protocol.py,
+  netcontrol/routes/{remote_pollers,metrics_engine,monitoring,baseline_alerting,reporting}.py,
+  routes/database.py, routes/db/metrics.py,
+  routes/migrations/0212_custom_pollers.py, frontend src/api/monitoring.ts,
+  src/pages/Monitoring/{MibsPanel,OidWalkPanel,OidProfileModal,OidProfilesTab,BaselineRulesTab}.tsx,
+  src/pages/Monitoring/{oidProfiles,useCustomMetricOptions}.ts,
+  src/pages/DeviceDetail/{CustomValuesCard,DeviceDetail}.tsx,
+  src/pages/Dashboard/PanelModal.tsx,
+  src/pages/GraphTemplates/GraphTemplateItemModal.tsx, tests
+  tests/test_oid_profile_poll.py, tests/test_safe_expr.py,
+  tests/test_snmp_mibs.py, tests/test_remote_pollers.py and the vitest files
+  oidProfiles, BaselineRulesTab, monitoringRules, DeviceDetail,
+  customPanels; docs/monitoring.md, docs/api-reference.md,
+  docs/remote-pollers.md, docs/graph-templates.md,
+  agent-index/backend/monitoring.md. Left: the walk runs from central only
+  (a host behind a remote poller may not answer it); a rule on a table
+  metric compares one aggregate, not each row; text values raise no
+  alerts; the MIB reader is a text parser (no SMI compiler), so a module
+  whose objects hang from a parent no uploaded module defines leaves those
+  objects out.*
+- [x] **MP-46 [M]: Discovery crawl** - discovery scans address ranges; a
   CDP / LLDP neighbor outside the inventory is added by hand. **Finish:** a
   crawl from seed devices with a hop limit and address bounds, its finds
   listed for review before they are added, on a schedule or on demand.
-- [ ] **MP-47 [M]: REST poller** - **Finish:** a user-defined poll of a JSON
+  *Done 2026-12-14: Settings > Discovery > Discovery crawl walks the CDP /
+  LLDP tables of seed groups or devices over SNMP out to a hop limit, inside
+  address ranges only (the seed's SNMP settings go nowhere else), with a
+  device limit, on demand or every 1 to 168 hours (claimed once across
+  servers); Crawl finds lists devices outside the inventory to add to a group
+  or dismiss (migration 0213). CDP / LLDP parsing now shared with topology
+  discovery. Files: netcontrol/discovery_crawl.py,
+  netcontrol/routes/discovery_crawl.py, routes/db/discovery_crawl.py,
+  routes/migrations/0213_discovery_crawl.py, routes/database.py,
+  netcontrol/routes/snmp.py, netcontrol/routes/state.py, netcontrol/app.py,
+  frontend src/api/discoveryCrawl.ts, src/pages/Settings/DiscoveryCrawlSection.tsx
+  (+ .test.tsx), src/pages/Settings/discoveryCrawl.ts, src/pages/Settings/DiscoveryTab.tsx,
+  tests/test_discovery_crawl.py, docs/discovery.md, docs/administration.md,
+  tools/coverage_gate.py, CHANGELOG.md, DATA_RETENTION.md.*
+- [x] **MP-47 [M]: REST poller** - **Finish:** a user-defined poll of a JSON
   endpoint (the outbound address guard, a stored secret, a path expression
   to each value) whose values are metrics for rules and charts, as a custom
-  OID's are.
-- [ ] **MP-48 [L]: Streaming telemetry** - no gNMI or model-driven telemetry
+  OID's are. *Done 2026-12-14: REST pollers (Configure > OID Profiles > REST
+  pollers; admin writes and Test, monitoring reads with the secret masked):
+  a URL with `{address}` / `{hostname}`, a secret header stored encrypted
+  (re-entry required when its destination changes), JSON paths (`$.a.b`,
+  `[n]`, one `[*]` for rows with `label_path` and `aggregate`), gauge /
+  counter / text with a transform; the central poll of each assigned device
+  fetches through `outbound_http.send_request` (guard, pinning, no redirect,
+  1 MiB, timeout) and merges the values into `custom_metrics` /
+  `custom_values` after the custom OIDs, so rules, baselines, samples,
+  charts, metric pickers and the device page's custom values take them;
+  last fetch outcome in memory. Devices on remote pollers are not read
+  (secret stays central). Files: netcontrol/rest_pollers.py,
+  netcontrol/routes/rest_pollers.py, netcontrol/app.py,
+  netcontrol/routes/monitoring.py, netcontrol/custom_oids.py,
+  routes/database.py, routes/db/metrics.py,
+  routes/migrations/0214_rest_pollers.py, frontend src/api/restPollers.ts,
+  src/pages/Monitoring/RestPollersPanel.tsx (+ .test.tsx),
+  RestPollerModal.tsx, restPollers.ts (+ .test.ts),
+  useCustomMetricOptions.ts, RulesTab.tsx (+ .test.tsx), OidProfilesTab.tsx,
+  monitoringRules.test.tsx,
+  oidProfiles.ts, tests/test_rest_pollers.py, docs/monitoring.md,
+  agent-index/backend/monitoring.md, CHANGELOG.md.*
+- [x] **MP-48 [L]: Streaming telemetry** - no gNMI or model-driven telemetry
   receiver. **Finish:** a receiver for dial-out telemetry from Cisco IOS XE
   first (interface counters, CPU, memory), its samples in the same tables as
   the poll's, off by default, behind the listener source guard, with the
   vendor parity table saying which vendors are covered; a new dependency
   updates `ci.yml` and requirements.
-- [ ] **MP-49 [M]: IP SLA and sensor values** - IP SLA is read as up or down
+  *Done 2026-12-14: a gRPC dial-out receiver (Cisco `mdt_dialout`, `grpc-tcp`,
+  key-value GPB decoded by hand, no protobuf package) reads IOS XE interface
+  counters, CPU and the Processor memory pool into `metric_samples`,
+  `interface_ts`, `interface_stats` and `interface_error_stats` through the
+  poll's own store functions (counter source `poll`, monitored interfaces
+  only); off by default (`telemetry_enabled`, port 57500), every stream
+  through the `telemetry` source guard with its own rate limit; Settings
+  receiver and Listener Sources rows; vendor table in
+  `docs/vendor-monitoring-coverage.md`; `grpcio==1.85.4` added (both locks,
+  `ci.yml` checks it installs, coverage minimum). Files:
+  netcontrol/telemetry_receiver.py, netcontrol/interface_choices.py,
+  netcontrol/listener_sources.py, netcontrol/routes/metrics_engine.py,
+  netcontrol/routes/state.py, netcontrol/routes/admin.py, netcontrol/app.py,
+  src/api/settings.ts, src/pages/Settings/eventReceivers.ts (+ .test.ts),
+  EventReceiversTab.tsx, listenerSources.ts, ListenerSourcesTab.tsx
+  (+ .test.tsx), tests/test_telemetry_receiver.py,
+  tests/test_listener_sources.py, tests/test_event_receivers_config.py,
+  requirements.txt, requirements-lock.txt, requirements-cloud-lock.txt,
+  .github/workflows/ci.yml, tools/coverage_gate.py, docker-compose.yml,
+  deploy/DEPLOYMENT.md, deploy/FIREWALL.md, docs/monitoring.md,
+  docs/administration.md, docs/vendor-monitoring-coverage.md,
+  agent-index/backend/monitoring.md, agent-index/operations.md,
+  CHANGELOG.md.*
+  Left: TLS on the telemetry stream (`grpc-tls`); compact GPB
+  (`encode-gpb`); IOS XR and NX-OS model paths; gNMI dial-in for Juniper,
+  Arista and others; tested against encoded messages built in the tests,
+  not a live IOS XE device.
+- [x] **MP-49 [M]: IP SLA and sensor values** - IP SLA is read as up or down
   (`rttMonLatestRttOperSense`); temperature, voltage and current are pass or
   fail. **Finish:** round-trip time, jitter, loss and MOS per operation and
   the sensor values as series with rules and charts on the device page.
+  *Done 2026-12-14: every SNMP poll reads each running IP SLA operation's
+  round-trip time, jitter, loss and MOS (CISCO-RTTMON-MIB latest and jitter
+  tables) and temperature, voltage and current sensors (CISCO-ENTITY-SENSOR-MIB,
+  else ENTITY-SENSOR-MIB) as labelled series, rolled up, sent by remote
+  pollers; whole-host rule metrics (`ip_sla_rtt_max_ms`, `ip_sla_jitter_max_ms`,
+  `ip_sla_loss_max_pct`, `ip_sla_mos_min`, `sensor_temperature_max_c`,
+  `sensor_voltage_min_v` / `_max_v`, `sensor_current_max_a`) in the rule form and
+  Test; Overview charts IP SLA operations and Sensors, one line per item.
+  Left: rules pick the device's worst item, not one operation or sensor; ICMP
+  jitter statistics table, Juniper and Fortinet sensor values not read.
+  Files: `netcontrol/measured_values.py`, `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/metrics_engine.py`, `netcontrol/remote_poller_protocol.py`,
+  `tests/test_measured_values.py`, frontend `src/api/deviceDetail.ts`,
+  `src/pages/DeviceDetail/{DeviceDetail.tsx,MeasuredValuesSection.tsx,measuredValues.ts,measuredValues.test.ts}`,
+  `src/pages/Monitoring/RulesTab.tsx`, `docs/monitoring.md`,
+  `docs/vendor-monitoring-coverage.md`, `agent-index/backend/monitoring.md`.*
 
 - [ ] **MP-50 [M]: Check of the alerting and collection items** - as MP-34,
   for MP-01 to MP-03, MP-05, MP-07, MP-08, MP-12 and MP-35 to MP-49.

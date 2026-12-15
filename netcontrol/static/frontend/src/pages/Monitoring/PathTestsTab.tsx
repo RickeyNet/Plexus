@@ -108,7 +108,10 @@ export function PathTestsTab() {
                     </div>
                   )}
                 </td>
-                <td><code>{t.target}</code></td>
+                <td>
+                  <code>{t.target}</code>
+                  {t.poller_id != null && <div className="text-muted" style={{ fontSize: '0.8em' }}>From {t.poller_name ?? 'a remote poller'}</div>}
+                </td>
                 <td>{t.protocol === 'udp' ? `UDP ${t.port ?? ''}`.trim() : 'ICMP'}</td>
                 <td>
                   <StatusCell status={t.status} since={t.status_since} />
@@ -121,9 +124,11 @@ export function PathTestsTab() {
                 <td>{t.enabled ? 'Yes' : 'No'}</td>
                 {isAdmin && (
                   <RowActions>
-                    <BusyButton className="btn btn-sm btn-secondary" busy={running.isPending(t.id)} busyLabel={RUN_BUSY_LABEL} onClick={() => void handleRun(t)}>
-                      Run now
-                    </BusyButton>
+                    {t.poller_id == null && (
+                      <BusyButton className="btn btn-sm btn-secondary" busy={running.isPending(t.id)} busyLabel={RUN_BUSY_LABEL} onClick={() => void handleRun(t)}>
+                        Run now
+                      </BusyButton>
+                    )}
                     <button className="btn btn-sm btn-secondary" onClick={() => setEditing(t)}>Edit</button>
                     <DeleteButton busy={deleting.isPending(t.id)} aria-label={`Delete path test ${t.name}`} onClick={() => void handleDelete(t)} />
                   </RowActions>

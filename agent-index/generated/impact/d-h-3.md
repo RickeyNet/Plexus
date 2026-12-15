@@ -4,6 +4,80 @@
 
 Tables from d to h (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `flow_exporters`
+
+- Created in: base schema, 0036_add_flow_exporters
+- Queries (4):
+  - `routes/db/flows.py`: `list_flow_exporters`, `relink_flow_exporters`, `update_flow_exporter_host_id`, `upsert_flow_exporter`
+- Callers (6):
+  - `netcontrol/mcp/tools/traffic.py:get_top_talkers` uses `list_flow_exporters`
+  - `netcontrol/routes/flow_collector.py:_flush_exporter_stats` uses `upsert_flow_exporter`
+  - `netcontrol/routes/flow_collector.py:api_flow_exporters` uses `list_flow_exporters` · `GET /api/flows/exporters` ← `api/networkTools.ts:useFlowExporters` (used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`)
+  - `netcontrol/routes/flow_collector.py:on_host_changed` uses `update_flow_exporter_host_id`
+  - `netcontrol/routes/flow_collector.py:sync_exporter_hosts` uses `relink_flow_exporters`
+  - `netcontrol/routes/opnsense_netflow.py:_exporter_rows` uses `list_flow_exporters`
+- Candidate tests: `tests/test_flow_collector.py`, `tests/test_opnsense_netflow.py`, `tests/test_remote_poller_checks.py`
+
+## `flow_hourly`
+
+- Created in: base schema, 0211_flow_depth
+- Queries (3):
+  - `routes/db/flows.py`: `_hourly_aggregates`, `cleanup_old_flow_hourly`, `summarize_flow_hours`
+- Callers (1):
+  - `netcontrol/routes/flow_collector.py:flow_aggregation_cycle` uses `cleanup_old_flow_hourly`, `summarize_flow_hours`
+- Candidate tests: `tests/test_flow_depth.py`
+
+## `flow_interface_names`
+
+- Created in: 0121_add_flow_interface_names
+- Queries (2):
+  - `routes/db/flows.py`: `get_flow_interface_names`, `replace_flow_interface_names`
+- Callers (2):
+  - `netcontrol/routes/flow_collector.py:_flow_interface` uses `get_flow_interface_names`
+  - `netcontrol/routes/opnsense_netflow.py:_store` uses `replace_flow_interface_names`
+- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_flow_summary_reads.py`
+
+## `flow_records`
+
+- Created in: base schema
+- Queries (5):
+  - `routes/db/flows.py`: `_flow_aggregates`, `cleanup_old_flow_records`, `create_flow_records_batch`, `get_flow_rule_bytes`, `summarize_flow_hours`
+- Callers (9):
+  - `netcontrol/app.py:_cloud_flow_sync_loop` uses `cleanup_old_flow_records`
+  - `netcontrol/routes/cloud_flow_pullers.py:pull_aws_flow_logs` uses `create_flow_records_batch`
+  - `netcontrol/routes/cloud_flow_pullers.py:pull_azure_flow_logs` uses `create_flow_records_batch`
+  - `netcontrol/routes/cloud_flow_pullers.py:pull_gcp_flow_logs` uses `create_flow_records_batch`
+  - `netcontrol/routes/cloud_visibility.py:ingest_cloud_flow_logs_api` uses `create_flow_records_batch` · `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`
+  - `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol._flush_buffer` uses `create_flow_records_batch`
+  - `netcontrol/routes/flow_collector.py:evaluate_flow_alert_rules` uses `get_flow_rule_bytes`
+  - `netcontrol/routes/flow_collector.py:flow_aggregation_cycle` uses `cleanup_old_flow_records`, `summarize_flow_hours`
+  - `netcontrol/routes/flow_collector.py:ingest_relayed_flows` uses `create_flow_records_batch`
+- Candidate tests: `tests/test_flow_depth.py`, `tests/test_flow_collector.py`, `tests/test_flow_summary_reads.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_opnsense_netflow.py`, `tests/test_remote_poller_checks.py` (+1)
+
+## `flow_summaries`
+
+- Created in: base schema
+- Queries (1):
+  - `routes/db/flows.py`: `cleanup_old_flow_summaries`
+- Callers (1):
+  - `netcontrol/routes/flow_collector.py:flow_aggregation_cycle` uses `cleanup_old_flow_summaries`
+- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_flow_summary_reads.py`
+
+## `front_ports`
+
+- Created in: 0102_add_dcim
+- Queries (11):
+  - `routes/db/dcim.py` (9): `_check_rear_port`, `_delete`, `_merged` (+6)
+  - `routes/db/dcim_cables.py`: `_load_graph`, `get_host_dcim_summary`
+- Callers (38 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
+  - `netcontrol/routes/dcim.py` (9): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+6)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_delete`, `_next_prefix_target` (+19)
+- Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+16)
+- Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+
 ## `geo_ap_alerts`
 
 - Created in: base schema, 0184_ap_planner_sources
@@ -102,56 +176,3 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
 - Routes (8): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}` (+2)
 - Requested by (15): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:floorPlacementsQueryOptions`, `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+9)
 - Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_body_limit.py`, `tests/test_device_model_db.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py` (+1)
-
-## `geo_sites`
-
-- Created in: base schema, 0020_add_geolocation_tables
-- Queries (39):
-  - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
-  - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
-  - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
-  - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
-  - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
-  - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
-  - (+5 files)
-- Callers (99 in 20 files):
-  - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
-  - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
-  - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
-  - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
-  - `netcontrol/routes/organization.py` (7): `create_region`, `delete_region`, `list_regions` (+4)
-  - `netcontrol/routes/device_model.py` (6): `attach_device_data`, `delete_component_template`, `get_component_template` (+3)
-  - (+14 files)
-- Routes (48): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+42)
-- Requested by (31): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+25)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_escalation_policies.py` (+31)
-
-## `git_sources`
-
-- Created in: 0093_add_git_sources
-- Queries (10):
-  - `routes/db/credentials.py`: `_usage_sources`
-  - `routes/db/git_sources.py`: `_name_taken`, `claim_git_source_attempt`, `create_git_source`, `delete_git_source`, `get_git_source`, `git_source_name_sql`, `list_git_sources`, `set_git_source_result`, `update_git_source`
-- Callers (8):
-  - `netcontrol/routes/git_sources.py:create_source` uses `create_git_source` · `POST /api/git-sources` ← `api/gitSources.ts:useCreateGitSource` (used by `pages/Settings/GitSourceModal.tsx`)
-  - `netcontrol/routes/git_sources.py:delete_source` uses `delete_git_source`, `get_git_source` · `DELETE /api/git-sources/{source_id}` ← `api/gitSources.ts:useDeleteGitSource` (used by `pages/Settings/GitSourcesTab.tsx`)
-  - `netcontrol/routes/git_sources.py:get_source` uses `get_git_source` · `GET /api/git-sources/{source_id}`
-  - `netcontrol/routes/git_sources.py:get_source_objects` uses `get_git_source` · `GET /api/git-sources/{source_id}/objects`
-  - `netcontrol/routes/git_sources.py:list_sources` uses `list_git_sources` · `GET /api/git-sources` ← `api/gitSources.ts:useGitSources` (used by `pages/Settings/GitSourcesTab.tsx`)
-  - `netcontrol/routes/git_sources.py:sync_due_sources` uses `list_git_sources`
-  - `netcontrol/routes/git_sources.py:sync_git_source` uses `claim_git_source_attempt`, `get_git_source`, `set_git_source_result`
-  - `netcontrol/routes/git_sources.py:update_source` uses `get_git_source`, `update_git_source` · `PUT /api/git-sources/{source_id}` ← `api/gitSources.ts:useUpdateGitSource` (used by `pages/Settings/GitSourceModal.tsx`)
-- Candidate tests: `tests/test_git_sources.py`, `tests/test_credential_usage.py`
-
-## `graph_template_items`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/graphs.py` (6): `create_graph_template_item`, `delete_graph_template_item`, `get_graph_template` (+3)
-- Callers (15 in 3 files):
-  - `netcontrol/app.py`: `lifespan`
-  - `netcontrol/routes/graph_export.py`: `get_graph_config`, `get_graph_embed`, `get_graph_svg_stub`
-  - `netcontrol/routes/graph_templates.py` (11): `_editable_template_item`, `create_graph_template_item_api`, `delete_graph_template_api` (+8)
-- Routes (13): `GET /api/graph-image/{host_graph_id}.svg`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}`, `POST /api/graph-templates/{template_id}/items`, `DELETE /api/graph-templates/{template_id}/items/{item_id}` (+7)
-- Requested by (7): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+1)
-- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_poll_write_volume.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`

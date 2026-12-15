@@ -2,7 +2,21 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 5 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 5 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `topology_entity_metric_daily`
+
+- Created in: 0091_add_topology_entity_metrics_and_sla
+- Queries (4):
+  - `routes/db/topology_availability.py`: `get_topology_entity_metric_history`, `get_topology_entity_metric_values`, `purge_topology_entity_metrics`, `record_topology_entity_metrics`
+- Callers (6):
+  - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_entity_metric_values`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/monitoring.py:topology_availability_metrics_api` uses `get_topology_entity_metric_history` · `GET /api/availability/topology/metrics` ← `api/monitoring.ts:useTopologyEntityMetrics` (used by `pages/Monitoring/TopologyEntityMeasurements.tsx`)
+  - `netcontrol/routes/topology_availability.py:_record_metrics` uses `record_topology_entity_metrics`
+  - `netcontrol/routes/topology_sla.py:evaluate_topology_sla_targets` uses `get_topology_entity_metric_values`
+  - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `record_topology_entity_metrics`
+- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_alert_lifecycle.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`
 
 ## `topology_entity_metrics`
 
@@ -135,7 +149,7 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
   - `netcontrol/trap_rules.py`: `_restore_counters`
 - Routes (6): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/{event_id}`, `POST /api/monitoring/trap-rules/test`
 - Requested by (5): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
-- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+5)
+- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+6)
 
 ## `upgrade_campaigns`
 
@@ -149,26 +163,3 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
 - Routes (8): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+2)
 - Requested by (7): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign` (+1)
 - Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_apc_ups_upgrade_api.py` (+10)
-
-## `upgrade_devices`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/baselines.py` (7): `add_upgrade_device`, `delete_upgrade_devices_by_campaign`, `get_all_upgrade_campaigns` (+4)
-- Callers (28 in 2 files):
-  - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
-  - `netcontrol/routes/upgrades.py` (22): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+19)
-- Routes (7): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm` (+1)
-- Requested by (7): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign`, `api/upgrades.ts:useUpgradeCampaign` (+1)
-- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+11)
-
-## `upgrade_events`
-
-- Created in: base schema
-- Queries (3):
-  - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_events`
-- Callers (3):
-  - `netcontrol/routes/upgrades.py:_upgrade_event_writer_loop` uses `add_upgrade_events`
-  - `netcontrol/routes/upgrades.py:get_campaign_events` uses `get_upgrade_events` · `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`)
-  - `netcontrol/routes/upgrades.py:upgrade_websocket` uses `get_upgrade_events` · `WS /ws/upgrades/{campaign_id}`
-- Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`

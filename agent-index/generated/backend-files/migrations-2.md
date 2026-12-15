@@ -64,3 +64,8 @@
 - `0208_alert_external_tickets.py`: Migration 0208: the tickets ticketing channels open for alerts.
 - `0209_event_saved_searches.py`: Migration 0209: saved searches of the event viewer.
 - `0210_interface_choices.py`: Migration 0210: interface polling choices and the added interface counters.
+- `0211_flow_depth.py`: Migration 0211: flow depth.
+- `0212_custom_pollers.py`: Migration 0212: custom pollers.
+- `0213_discovery_crawl.py`: Migration 0213: the discovery crawl's finds.
+- `0214_rest_pollers.py`: Migration 0214: REST pollers.
+- `0215_remote_checks.py`: Migration 0215: synthetic probes and path tests run from a remote poller.

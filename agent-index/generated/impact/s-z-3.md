@@ -2,7 +2,35 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 3 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 3 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `stp_topology_events`
+
+- Created in: base schema, 0006_add_stp_topology_tables
+- Queries (5):
+  - `routes/db/topology.py`: `acknowledge_stp_topology_events`, `count_recent_stp_topology_events`, `get_stp_topology_events`, `get_stp_topology_events_count`, `insert_stp_topology_event`
+- Callers (7):
+  - `netcontrol/layer2_health.py:_record_event` uses `insert_stp_topology_event`
+  - `netcontrol/mcp/tools/topology.py:list_topology_changes` uses `get_stp_topology_events`
+  - `netcontrol/routes/topology.py:_record_stp_events_for_host` uses `count_recent_stp_topology_events`, `insert_stp_topology_event`
+  - `netcontrol/routes/topology.py:_run_stp_discovery_once` uses `get_stp_topology_events_count`
+  - `netcontrol/routes/topology.py:acknowledge_topology_stp_events` uses `acknowledge_stp_topology_events` · `POST /api/topology/stp/events/acknowledge` ← `api/topology.ts:useAcknowledgeStpEvents` (used by `pages/Topology/StpEventsModal.tsx`)
+  - `netcontrol/routes/topology.py:get_topology_stp_events` uses `get_stp_topology_events`, `get_stp_topology_events_count` · `GET /api/topology/stp/events` ← `api/topology.ts:fetchTopologyStpEvents` (used by `pages/Topology/StpEventsModal.tsx`, `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:get_topology_stp_state` uses `get_stp_topology_events_count` · `GET /api/topology/stp` ← `api/topology.ts:fetchTopologyStpState` (used by `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_topology_stp.py`, `tests/test_db_error_responses.py`, `tests/test_layer2_health.py`
+
+## `support_contract_hosts`
+
+- Created in: 0103_add_hardware_lifecycle
+- Queries (5):
+  - `routes/db/hardware_lifecycle.py`: `_set_contract_hosts`, `_with_hosts`, `get_support_contract`, `list_support_contracts`, `support_contracts_by_host`
+- Callers (5):
+  - `netcontrol/graphql_api/context.py:(module)` uses `list_support_contracts`
+  - `netcontrol/routes/hardware_lifecycle.py:_require_contract` uses `get_support_contract`
+  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `support_contracts_by_host`
+  - `netcontrol/routes/hardware_lifecycle.py:host_lifecycle` uses `list_support_contracts` · `GET /api/lifecycle/hosts/{host_id}` ← `api/lifecycle.ts:useHostLifecycle` (used by `pages/Software/DeviceLifecycle.tsx`)
+  - `netcontrol/routes/hardware_lifecycle.py:list_contracts` uses `list_support_contracts` · `GET /api/lifecycle/contracts` ← `api/lifecycle.ts:useSupportContracts` (used by `pages/Software/LifecycleTab.tsx`)
+- Candidate tests: `tests/test_object_scope_features.py`
 
 ## `support_contracts`
 
@@ -75,7 +103,7 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
 - Callers (3):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
-  - `netcontrol/routes/synthetic_probes.py:run_probe` uses `record_synthetic_probe_check`
+  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
 - Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
 
 ## `synthetic_probe_results`
@@ -87,25 +115,27 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
   - `netcontrol/routes/synthetic_probes.py:probe_results` uses `get_synthetic_probe_results` · `GET /api/monitoring/probes/{probe_id}/results` ← `api/serviceMonitoring.ts:useProbeResults` (used by `pages/Monitoring/ProbeResultsModal.tsx`)
-  - `netcontrol/routes/synthetic_probes.py:run_probe` uses `record_synthetic_probe_check`
-- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
+  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`
 
 ## `synthetic_probes`
 
 - Created in: base schema, 0155_probes_and_services
-- Queries (13):
+- Queries (14):
   - `routes/db/monitoring.py`: `_alert_scope_condition`
+  - `routes/db/remote_pollers.py`: `delete_remote_poller`
   - `routes/db/services.py`: `_attach_members`, `get_service_member_inputs`
   - `routes/db/synthetic_probes.py` (10): `claim_due_synthetic_probes`, `count_synthetic_probes`, `create_synthetic_probe` (+7)
-- Callers (15 in 5 files):
+- Callers (18 in 6 files):
   - `netcontrol/host_health.py`: `_reads`
+  - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
   - `netcontrol/routes/services.py`: `_check_members`, `evaluate_services`
   - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
   - `netcontrol/routes/synthetic_probes.py` (9): `_check_name`, `_require_probe`, `_stored_probe` (+6)
   - `netcontrol/routes/tls_certificates.py`: `load_context`
-- Routes (4): `GET /api/monitoring/probes`, `POST /api/monitoring/probes`, `DELETE /api/monitoring/probes/{probe_id}`, `PUT /api/monitoring/probes/{probe_id}`
-- Requested by (4): `api/serviceMonitoring.ts:useCreateProbe`, `api/serviceMonitoring.ts:useDeleteProbe`, `api/serviceMonitoring.ts:useProbes`, `api/serviceMonitoring.ts:useUpdateProbe`
-- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
+- Routes (5): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/probes`, `POST /api/monitoring/probes`, `DELETE /api/monitoring/probes/{probe_id}`, `PUT /api/monitoring/probes/{probe_id}`
+- Requested by (5): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreateProbe`, `api/serviceMonitoring.ts:useDeleteProbe`, `api/serviceMonitoring.ts:useProbes`, `api/serviceMonitoring.ts:useUpdateProbe`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py` (+2)
 
 ## `syslog_alert_rules`
 
@@ -146,23 +176,3 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/custom_fields.py:matching_keys` uses `find_object_keys`
   - `netcontrol/routes/custom_fields.py:object_custom_data_bulk` uses `get_object_data_bulk`
 - Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_custom_fields_api.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_model_api.py`, `tests/test_object_scope_api.py`, `tests/test_alert_lifecycle.py` (+7)
-
-## `tags`
-
-- Created in: 0083_add_custom_fields_and_tags
-- Queries (11):
-  - `routes/db/custom_fields.py` (8): `_check_ids`, `create_tag`, `delete_tag` (+5)
-  - `routes/db/monitoring.py`: `get_alert_rule`, `get_alert_rules`
-  - `routes/db/playbooks.py`: `_decode_playbook_json`
-- Callers (27 in 8 files):
-  - `netcontrol/bulk_import.py`: `Adapter.load_custom`, `ImportContext.tag_ids`
-  - `netcontrol/data_validation.py`: `custom_values`
-  - `netcontrol/dynamic_groups.py`: `_custom_field_keys`, `_tagged_keys`, `validate_filter`
-  - `netcontrol/graphql_api/context.py`: `GraphQLContext.tagged_keys`
-  - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
-  - `netcontrol/routes/custom_fields.py` (9): `_save_object`, `_tag_or_404`, `attach_custom_data` (+6)
-  - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
-  - `netcontrol/routes/remote_pollers.py`: `_store_results`
-- Routes (9): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}`, `GET /api/monitoring/rules/{rule_id}`, `PUT /api/monitoring/rules/{rule_id}`, `GET /api/tags` (+3)
-- Requested by (8): `api/customData.ts:useCreateTag`, `api/customData.ts:useDeleteTag`, `api/customData.ts:useTags`, `api/customData.ts:useUpdateTag`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules` (+2)
-- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_escalation_policies.py`, `tests/test_alert_lifecycle.py`, `tests/test_bulk_import.py` (+13)

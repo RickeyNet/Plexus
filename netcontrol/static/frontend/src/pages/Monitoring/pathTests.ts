@@ -25,6 +25,8 @@ export interface PathTestForm {
   alert_on_change: boolean;
   latency_warn_ms: string;
   failures_to_alert: string;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id: number | null;
 }
 
 export function emptyPathTestForm(): PathTestForm {
@@ -40,6 +42,7 @@ export function emptyPathTestForm(): PathTestForm {
     alert_on_change: true,
     latency_warn_ms: '',
     failures_to_alert: '2',
+    poller_id: null,
   };
 }
 
@@ -56,6 +59,7 @@ export function pathTestFormFrom(t: PathTest): PathTestForm {
     alert_on_change: t.alert_on_change,
     latency_warn_ms: numberText(t.latency_warn_ms),
     failures_to_alert: String(t.failures_to_alert),
+    poller_id: t.poller_id ?? null,
   };
 }
 
@@ -98,6 +102,7 @@ export function pathTestFormBody(form: PathTestForm): PathTestInput {
     alert_on_change: form.alert_on_change,
     latency_warn_ms: optionalPositive(form.latency_warn_ms, '').value,
     failures_to_alert: Number(form.failures_to_alert.trim()),
+    poller_id: form.poller_id,
   };
 }
 

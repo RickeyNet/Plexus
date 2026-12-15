@@ -90,6 +90,8 @@ export interface ProbeForm {
   target: string;
   port: string;
   host_id: number | null;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id: number | null;
   enabled: boolean;
   interval_seconds: string;
   timeout_seconds: string;
@@ -124,6 +126,7 @@ export function emptyProbeForm(): ProbeForm {
     target: '',
     port: '',
     host_id: null,
+    poller_id: null,
     enabled: true,
     interval_seconds: '60',
     timeout_seconds: '5',
@@ -157,6 +160,7 @@ export function probeFormFrom(p: Probe): ProbeForm {
     target: p.target,
     port: numberText(p.port),
     host_id: p.host_id,
+    poller_id: p.poller_id ?? null,
     enabled: p.enabled,
     interval_seconds: String(p.interval_seconds),
     timeout_seconds: String(p.timeout_seconds),
@@ -299,6 +303,7 @@ function probeSettingsBody(form: ProbeForm): ProbeInput {
     target: form.target.trim(),
     port: form.probe_type === 'tcp' ? Number(form.port.trim()) : null,
     host_id: form.host_id,
+    poller_id: form.poller_id,
     enabled: form.enabled,
     interval_seconds: Number(form.interval_seconds.trim()),
     timeout_seconds: Number(form.timeout_seconds.trim()),

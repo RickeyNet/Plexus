@@ -1,10 +1,10 @@
 # Monitoring, alerting and notification
 
-Read this when you touch the inventory poll, SNMP/ICMP/SSH health reads, alert
+Read this for the inventory poll, SNMP/ICMP/SSH health reads, alert
 rules/suppressions, SLA targets and rollups, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
-For SLA or availability changes, start with the [inventory and topology SLA workflows](#inventory-and-topology-sla-workflows).
-For vendor collection setup, see [integrations.md](integrations.md). Route list and gates:
+SLA or availability: start at [SLA workflows](#inventory-and-topology-sla-workflows).
+Vendor collection: [integrations.md](integrations.md). Route list and gates:
 [../generated/api-routes/](../generated/api-routes/README.md); tables:
 [../generated/db-tables.md](../generated/db-tables.md).
 
@@ -14,25 +14,26 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 |---|---|
 | Poll loop, alert evaluation, SLA, availability, monitoring API | `netcontrol/routes/monitoring.py`: `_monitoring_poll_loop`, `_run_monitoring_poll_once`, `_poll_host_monitoring`, `_process_poll_result`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `run_sla_cycle`, `evaluate_sla_targets`, `run_retention_cleanup` |
 | Monitoring settings + defaults | `netcontrol/routes/state.py` (`MONITORING_DEFAULTS`, `EVENT_RECEIVER_DEFAULTS`, flow collector config) |
-| Storage (polls, alerts, rules, suppressions, SLA) | `routes/db/monitoring.py` (`create_monitoring_alert`, `set_alert_created_hook`, `resolve_monitoring_alerts` (every resolve goes through `_resolve_alerts_where`), `rollup_sla_metrics`) |
+| Storage (polls, alerts, rules, suppressions, SLA) | `routes/db/monitoring.py` (`create_monitoring_alert`, `set_alert_created_hook`, `resolve_monitoring_alerts` (all resolves: `_resolve_alerts_where`), `rollup_sla_metrics`) |
 | Who is polled, how often | `netcontrol/poll_schedule.py`, `netcontrol/monitoring_mode.py` (`full`/`ping`/`source`/`off`), `netcontrol/monitored_hosts.py`, `netcontrol/managed_targets.py` |
 | SNMP helpers (get/walk, engine, secrets) | `netcontrol/routes/snmp.py` (no routes), `netcontrol/snmp_health.py` (`HealthCheck`), `netcontrol/health_checks.py` (`CHECKS`, `METRICS`) |
-| Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids` (all `netcontrol/*.py`) |
+| Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids`, `measured_values` (all `netcontrol/*.py`) |
 | Vendor poll extras | `integrations/apc/snmp.py`, `integrations/synology/snmp.py`, `integrations/opnsense/health.py` (via `_VENDOR_ALERTS`, `_VENDOR_STATES`) |
-| CPU / memory from OID walks | `netcontrol/cpu_memory.py` |
+| CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
+| Custom pollers: OID profiles, MIBs, walk, REST | `netcontrol/custom_oids.py`, `safe_expr.py`, `snmp_mibs.py`, `rest_pollers.py`; routes `reporting.py`, `rest_pollers.py` |
 | Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
-| Interface history tiers, day partitions | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
+| Interface history tiers, day partitions, capacity trend (`interface_utilization_trends`) | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
 | Metric samples, rollups, vendor OID map, trap/syslog receivers | `netcontrol/routes/metrics_engine.py` (`VENDOR_OID_DEFAULTS`, `resolve_oids_for_device`, `emit_metric_samples_from_poll`, `_downsampling_loop`, `start_trap_receiver`, `handle_syslog_message`) |
 | Traps | `netcontrol/snmp_trap_codec.py`, `snmpv3_traps.py`, `snmpv3_engine.py`, `routes/db/snmp_engine.py`, `netcontrol/snmp_traps/` (OID registry per vendor, `name_trap`), `netcontrol/trap_rules.py` |
 | Event viewer | `netcontrol/routes/event_viewer.py` |
 | Syslog | `netcontrol/syslog_rules.py` (`process_syslog_batch`), `syslog_vendor_formats.py`, `syslog_stream.py` (TCP/TLS), `syslog_tls.py`, `netcontrol/routes/syslog_rules.py` (API, also trap rules) |
-| Listener allowlist / rate limit | `netcontrol/listener_sources.py` (`SourceGuard`, `GUARDS`) |
-| Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
+| Source allowlist, rates; telemetry | `netcontrol/listener_sources.py`, `telemetry_receiver.py` |
+| Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow, flow alerts), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
 | Baselines | `netcontrol/routes/baseline_alerting.py`, `routes/db/baselines.py` |
 | Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), outbox `routes/db/notification_outbox.py`, in `netcontrol/`: `chatops/notify.py`, `public_url.py` (links), `escalation_policies.py`, `alert_tickets.py` (ServiceNow, Jira, Opsgenie; inbound ack: `alert_inbound.py`) |
 | Event webhooks / SIEM | `netcontrol/routes/webhooks.py` (object changes), `netcontrol/routes/siem_forwarder.py` (audit events; alerts: `enqueue_alert`) |
 | Maintenance windows | `netcontrol/routes/maintenance_windows.py`, `routes/db/maintenance.py` |
-| Remote pollers | `netcontrol/remote_poller.py` (agent), `remote_poller_protocol.py`, `remote_pollers.py` (central split + `poller_offline`), `netcontrol/routes/remote_pollers.py` |
+| Remote pollers | `netcontrol/remote_poller.py` (agent), `remote_poller_relay.py`, `remote_poller_protocol.py`, `remote_pollers.py` (split, `CheckPlan`), `netcontrol/routes/remote_pollers.py` |
 | FDM API poll | `netcontrol/integrations/cisco_fdm/collector.py` (`fdm_poll_loop` -> `_process_poll_result`) |
 | Topology overlay of alerts | `netcontrol/routes/topology_monitoring.py`, `routes/db/topology_overlay.py` |
 | A poll that did not happen | `netcontrol/routes/monitoring.py`: `failed_poll_result`, `poll_failure_text`, `_store_failed_poll`, `_backoff_skip_text`; `netcontrol/poll_staleness.py` (`not_polled` alert, `evaluate`); `routes/db/poll_intervals.py` `get_last_poll_states` |
@@ -88,8 +89,8 @@ queued (`_trap_event_buffer`, `_syslog_event_buffer`: own caps and drop
 counts) -> batched into `trap_syslog_events` -> believed rows (source is an inventory host,
 community/USM check) -> `trap_rules.process_trap_batch` / `syslog_rules.process_syslog_batch`
 -> alerts `alert_type` `trap`/`syslog`, metric `trap_<key>`/`syslog_<key>`, plus
-config-backup/drift trigger and `monitoring_repoll`. Custom trap and syslog rules both
-live in `syslog_alert_rules`.
+config-backup/drift trigger and `monitoring_repoll`. Custom trap and syslog rules:
+`syslog_alert_rules`.
 
 ## Inventory and topology SLA workflows
 
@@ -102,18 +103,18 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 
 | Stage | Inventory hosts (poll results) | Topology entities (vendor state) |
 |---|---|---|
-| Ingest | `_process_poll_result` (`monitoring.py`) accepts central, manual and remote poll results; so does the FDM loop. | After a collection is stored, `_availability_changed` in `netcontrol/routes/meraki_topology.py` calls `record_snapshot_states` in `netcontrol/routes/topology_availability.py`. Cloud discoveries enter through `cloud_availability_changed`. `read_source` in `netcontrol/routes/source_status.py` updates already-tracked states without storing measurements or adding/removing entities. |
+| Ingest | `_process_poll_result` (`monitoring.py`): central, manual, remote and FDM poll results. | After a collection is stored, `_availability_changed` in `netcontrol/routes/meraki_topology.py` calls `record_snapshot_states` in `netcontrol/routes/topology_availability.py`. Cloud discoveries enter through `cloud_availability_changed`. `read_source` in `netcontrol/routes/source_status.py` updates already-tracked states without storing measurements or adding/removing entities. |
 | Persist | `create_monitoring_poll` writes `monitoring_polls`. `_track_availability_from_poll` writes changed host/interface states via `record_availability_transitions_batch` (`routes/db/metrics.py`). | `apply_topology_entity_states` in `routes/db/topology_availability.py` updates `topology_entity_state` and `topology_availability_transitions`; full collections also call `record_topology_entity_metrics` for reported measurements. |
 | Read the window | `get_sla_host_metrics` (`routes/db/monitoring.py`): polls plus `sla_metrics` rollups; **uptime time-weighted** from `availability_transitions` (`get_host_uptime`), as the Availability summary's, unknown time left out. | `get_topology_availability_summary`, `topology_uptime` (= `time_weighted_uptime`) in `routes/db/topology_availability.py`: **time-weighted uptime**, degraded counts as up, unknown time left out. `get_topology_entity_metric_values` reads latency, jitter and loss from available vendor samples and daily rollups. |
 | Retain | `run_retention_cleanup` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | `purge_topology_availability`: transitions keep `sla_retention_days`, entities unseen for `retention_days` go. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`. |
-| Evaluate and record | `evaluate_sla_targets` (`monitoring.py`) evaluates enabled targets without a provider, for eligible host/group members, and writes `sla_target_status` and `sla_target_status_history`. | `evaluate_topology_sla_targets` in `netcontrol/routes/topology_sla.py` evaluates enabled provider targets, optionally narrowed by source and entity type/ID. It writes `topology_sla_target_status` and `topology_sla_target_status_history`. |
+| Evaluate and record | `evaluate_sla_targets` (`monitoring.py`): enabled non-provider targets, host/group members; writes `sla_target_status` (+ history). | `evaluate_topology_sla_targets` (`netcontrol/routes/topology_sla.py`): enabled provider targets, by source/entity type/ID if given; writes `topology_sla_target_status` (+ history). |
 | Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows reach `notification_channels.on_alert_created`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless the entity is muted. `deliver_alert` (subject `entity`) raises on the matched host or none; warn to breach escalates; `met` resolves (`_resolve_met`). |
 
 **Start with these tests**, not the whole monitoring suite:
 
 | Question | Tests |
 |---|---|
-| Host rollups, alerts, retention | `tests/test_sla_evaluation.py`; host uptime: `tests/test_metrics_set_based_queries.py`; transitions: `tests/test_monitoring.py` |
+| Host rollups, alerts, retention | `tests/test_sla_evaluation.py`; host uptime: `tests/test_metrics_set_based_queries.py`, `tests/test_poll_staleness.py`; transitions: `tests/test_monitoring.py` |
 | Topology state, uptime, retention, alerting | `tests/test_topology_availability.py`; status-only: `tests/test_source_status_read.py` |
 | Notification routing, delivery | `tests/test_notification_channels.py` |
 
@@ -145,7 +146,7 @@ started and its sleep: `agent-index/generated/background-loops.md`.
 - **Waiting:** `schedule_wake.run_on_schedule` (a PUT wakes its
   `ScheduleWake`; interval and enabled read each pass); `pass_on_wake` runs
   the pass on a wake (IPAM snapshot loop).
-- **Active and standby** (`deploy/DEPLOYMENT.md`):
+- **Active and standby** (`deploy/DEPLOYMENT.md`, `tests/test_standby_server.py`):
   no leader; every process on the database runs every loop, so run-once work
   claims: `claim_scheduled_run` (`run:<name>` in `auth_settings`, gap
   `schedule_wake.claim_gap`), hosts (`claim_poll_hosts`; fake-host sweep tests
@@ -185,19 +186,19 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - A NEW alert joins its incident before its notice; pass `root_host_id` when the down host it is behind is known. An opening alert sends `event: incident` instead of its own notice.
 - A source resolve sends a recovery notice; a close that is none (mute, rule removed) passes `notify=False`. A hostless alert takes a `subject_kind`.
 - Alert `state` (open/acknowledged/resolved, 0205): `acknowledged = 0` iff open; each write sets both (`resolve_alerts_by_operator`, `expire_alert_acknowledgements`)
-- The notification hook fires only on a NEW alert row (dedup bumps, reopens within cooldown never notify), except `db.escalate_alert`: one `event: escalated` notice per escalation (new severity vs channel floor, rule's `channel_ids`, on the timeline); never UPDATE `severity` directly.
+- The notification hook fires only on a NEW alert row (no dedup bump or reopen in cooldown), except `db.escalate_alert`: one `event: escalated` notice per escalation (new severity vs channel floor, rule's `channel_ids`); never UPDATE `severity` directly.
 - A value the poll did not read raises and resolves nothing: rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.
-- The rule API (`_validate_alert_rule_fields`) refuses a `metric` `_is_rule_metric` does not know, and a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES` (400 naming the field).
-- An interface counter not read is None in `if_details`, never 0: no rate, the stored counter stays. `interface_stats.counter_source` (`poll`, `poll_32`, `topology_hc`, `topology_32`): a rate needs one source on both reads; discovery leaves a poll row under an hour old. `polled_at` is the read time. Rows not monitored leave `if_details` first (`interface_choices`).
+- The rule API (`_validate_alert_rule_fields`) refuses (400) a `metric` `_is_rule_metric` does not know, a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES`.
+- An interface counter not read is None in `if_details`, never 0: no rate, the stored counter stays. A rate needs one `interface_stats.counter_source` (`poll`, `poll_32`, `topology_hc`, `topology_32`) on both reads; discovery leaves a poll row under an hour old. `polled_at` is the read time. Rows not monitored leave `if_details` first (`interface_choices`).
 - Rule streaks (`_RULE_STREAKS`), CLI cadence: in memory; holds: `alert_rule_holds`; site/tag/type scope: `scope_host_ids`.
-- Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller are never polled centrally: not "down", never `not_polled`.
-- A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central and remote alike: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. `poll_error`: the exception type only, never its text.
-- Remote pollers do SNMP + ping only: no SSH, no API vendors.
-- Remote results are backfilled oldest first at their read time (`_process_poll_result(backfill=True)`); only the newest alerts (`evaluate`). Host down: `evaluate_host_reachability_if_due` (once an interval).
+- Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller: never polled centrally, never "down" or `not_polled`.
+- A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central or remote: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. `poll_error`: the exception type only, never its text.
+- Remote pollers: SNMP, ping, probes/path tests with their `poller_id` (central skips: `central_check_skips`), syslog/trap/flow relay; no SSH or API vendors.
+- Remote results are backfilled oldest first at read time (`_process_poll_result(backfill=True)`); only the newest alerts. Host down: `evaluate_host_reachability_if_due` (once an interval).
 - Interface walks stop at `IF_WALK_MAX_ROWS`; a cut sets `poll_error` on an `ok` poll.
-- Trap/syslog/flow receivers accept only inventory-host sources by default (`listener_sources`); a test sender must be an inventory host or in `extra_cidrs`. Rate buckets: `tracked_sources_cap`.
+- Trap/syslog/flow/telemetry listeners: inventory hosts only by default (`listener_sources`); test senders: one, or in `extra_cidrs`. Rate buckets: `tracked_sources_cap`.
 - Newest state per entity: `idx_avail_transitions_entity` (order by `id`).
 
 Related: [integrations.md](integrations.md), [other-subsystems.md](other-subsystems.md),
-[app-and-auth.md](app-and-auth.md) (background loops, feature gates),
+[app-and-auth.md](app-and-auth.md) (loops, feature gates),
 [database.md](database.md), [../operations.md](../operations.md).

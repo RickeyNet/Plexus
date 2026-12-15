@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   probes: null as unknown,
   results: null as unknown,
   testResult: undefined as unknown,
+  pollers: [] as { id: number; name: string; enabled: boolean }[],
 }));
 
 const query = (data: unknown) => ({
@@ -35,6 +36,7 @@ vi.mock('@/components/DialogProvider-context', () => ({
 }));
 vi.mock('@/lib/echart', () => ({ TimeSeriesChart: () => <div>latency-chart</div> }));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
+vi.mock('@/api/remotePollers', () => ({ usePollerChoices: () => ({ data: state.pollers }) }));
 vi.mock('@/api/inventory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/inventory')>()),
   useHostOptions: () => query([]),
@@ -115,6 +117,14 @@ describe('ProbesTab', () => {
     state.auth = { role: 'admin', feature_access: [] };
     state.probes = { probes: [] };
     state.testResult = undefined;
+    state.pollers = [];
+  });
+
+  it('names the remote poller a probe runs from and offers no Run now for it', () => {
+    state.probes = { probes: [probe({ id: 4, name: 'Clinic portal', poller_id: 3, poller_name: 'clinic-poller' })] };
+    const html = inRouter(<ProbesTab />);
+    expect(html).toContain('From clinic-poller');
+    expect(html).not.toContain('Run now');
   });
 
   it('shows the empty state with the add button for an admin', () => {
@@ -182,6 +192,17 @@ describe('ProbesTab', () => {
 });
 
 describe('ProbeFormModal', () => {
+  it('offers Run from only once a remote poller exists', () => {
+    state.pollers = [];
+    expect(renderForm(null)).not.toContain('Run from');
+    state.pollers = [{ id: 3, name: 'clinic-poller', enabled: true }];
+    const html = renderForm(probe({ poller_id: 3 }));
+    expect(html).toContain('Run from');
+    expect(html).toContain('This Plexus server');
+    expect(html).toMatch(/<option value="3" selected="">clinic-poller<\/option>/);
+    state.pollers = [];
+  });
+
   it('shows the HTTP fields with their defaults and help', () => {
     const html = renderForm(null);
     expect(html).toContain('Add probe');

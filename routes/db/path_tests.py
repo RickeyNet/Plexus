@@ -13,6 +13,9 @@ Tables (migration 0154):
   monitoring ``retention_days`` (``purge_path_test_runs``); they go with
   their test (``ON DELETE CASCADE``).
 
+Migration 0215 adds ``poller_id``: the remote poller that runs the test
+(``NULL``: central; read with the poller's name as ``poller_name``).
+
 Times are ``TIMESTAMPTZ``; they are handed out as ISO 8601 UTC text
 (``2026-11-30T10:00:00Z``).
 """
@@ -20,6 +23,7 @@ Times are ``TIMESTAMPTZ``; they are handed out as ISO 8601 UTC text
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,6 +58,7 @@ _SETTING_COLUMNS = (
     "alert_on_change",
     "latency_warn_ms",
     "failures_to_alert",
+    "poller_id",
 )
 # The state columns a run (or a path reset) writes.
 _STATE_COLUMNS = (
@@ -68,8 +73,9 @@ _BOOL_COLUMNS = ("enabled", "alert_on_change")
 _TIME_COLUMNS = ("status_since", "last_run_at", "last_changed_at", "created_at", "updated_at", "claimed_at")
 
 _SELECT = """
-    SELECT t.*, h.hostname AS hostname
+    SELECT t.*, h.hostname AS hostname, rp.name AS poller_name
     FROM path_tests t LEFT JOIN hosts h ON h.id = t.host_id
+    LEFT JOIN remote_pollers rp ON rp.id = t.poller_id
 """
 
 
@@ -236,28 +242,33 @@ async def delete_path_test(test_id: int) -> bool:
         await db.close()
 
 
-async def claim_due_path_tests(now: datetime, stale_after_seconds: int, limit: int = 50) -> list[int]:
+async def claim_due_path_tests(
+    now: datetime, stale_after_seconds: int, limit: int = 50, exclude_poller_ids: Iterable[int] = ()
+) -> list[int]:
     """Claim the enabled tests that are due (never run, or
     ``last_run_at + interval_seconds <= now``) and not claimed by a run
     still going (a claim older than ``stale_after_seconds`` is taken over):
     one statement, so two app processes never claim the same test. Returns
-    their ids, the longest waiting first."""
+    their ids, the longest waiting first. ``exclude_poller_ids``: the remote
+    pollers whose tests central does not run now."""
     stale = now - timedelta(seconds=max(1, int(stale_after_seconds)))
+    skip = sorted({int(p) for p in exclude_poller_ids})
+    skip_sql = f" AND (poller_id IS NULL OR poller_id NOT IN ({', '.join('?' for _ in skip)}))" if skip else ""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """UPDATE path_tests SET claimed_at = ?
+            f"""UPDATE path_tests SET claimed_at = ?
                WHERE id IN (
                    SELECT id FROM path_tests
                    WHERE enabled = 1
                      AND (last_run_at IS NULL
                           OR last_run_at + make_interval(secs => interval_seconds) <= ?)
-                     AND (claimed_at IS NULL OR claimed_at < ?)
+                     AND (claimed_at IS NULL OR claimed_at < ?){skip_sql}
                    ORDER BY last_run_at NULLS FIRST, id
                    LIMIT ?
                    FOR UPDATE SKIP LOCKED)
-               RETURNING id""",
-            (now, now, stale, int(limit)),
+               RETURNING id""",  # nosec B608 - placeholders only
+            (now, now, stale, *skip, int(limit)),
         )
         ids = [int(r[0]) for r in await cursor.fetchall()]
         await db.commit()

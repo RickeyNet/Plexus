@@ -38,7 +38,9 @@ describe('path test form', () => {
       alert_on_change: true,
       latency_warn_ms: null,
       failures_to_alert: 2,
+      poller_id: null,
     });
+    expect(pathTestFormBody(form({ poller_id: 3 })).poller_id).toBe(3);
   });
 
   it('sends the UDP port, 33434 by default', () => {

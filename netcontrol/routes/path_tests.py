@@ -24,6 +24,12 @@ monitoring is enabled, claims the due tests in the database (so several app
 processes never run the same test) up to the free run slots, and runs each
 in its own task: a slow test never delays the others.
 
+Remote pollers (``poller_id``, docs/remote-pollers.md): a test may run
+from a remote poller's site. The scheduler leaves it to the poller (or,
+while the poller is failed, to its failover); the poller traces and sends
+the hops, and ``record_run`` stores and evaluates them here as a run of its
+own. **Run now** of a test a poller runs answers 409.
+
 Object scope (model ``host_record``): a test with a ``host_id`` is visible
 to a scoped caller who can read that host; one with none to unrestricted
 callers only. Outside the read scope a test answers 404.
@@ -39,7 +45,7 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 
 import netcontrol.routes.state as state
-from netcontrol import path_tests as engine
+from netcontrol import path_tests as engine, remote_pollers
 from netcontrol.object_scope import filter_rows, require_row, scoped
 from netcontrol.routes.net_guard import OutboundRequestError, validate_outbound_host
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
@@ -100,6 +106,9 @@ def payload(row: dict) -> dict:
         "last_error": row.get("last_error") or "",
         "last_changed_at": row.get("last_changed_at"),
         "hops": [_hop_payload(h) for h in row.get("hops") or []],
+        # The remote poller that runs it (None: this server).
+        "poller_id": row.get("poller_id"),
+        "poller_name": row.get("poller_name") if row.get("poller_id") is not None else None,
         "created_by": row.get("created_by") or "",
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
@@ -229,6 +238,13 @@ async def run_path_test(test: dict) -> dict:
                 max_hops=int(test["max_hops"]),
             )
         )
+    return await record_run(test, started, result)
+
+
+async def record_run(test: dict, started: datetime, result: engine.TraceResult) -> dict:
+    """Store one traceroute of a test (run here, or by a remote poller):
+    the run with its hops named, the test's new state, its alerts. Returns
+    the stored run's outcome."""
     hops = await _name_hops(result.hops)
     evaluation = engine.evaluate_run(
         test, engine.state_from_row(test), engine.TraceResult(hops, result.reached, result.error)
@@ -281,7 +297,10 @@ async def run_due_path_tests(now: datetime | None = None) -> list[asyncio.Task]:
     free = engine.MAX_CONCURRENT_RUNS - len(_RUNNING)
     if free <= 0:
         return []
-    ids = await db.claim_due_path_tests(now or datetime.now(UTC), CLAIM_STALE_SECONDS, limit=free)
+    skips = await remote_pollers.central_check_skips()
+    ids = await db.claim_due_path_tests(
+        now or datetime.now(UTC), CLAIM_STALE_SECONDS, limit=free, exclude_poller_ids=skips
+    )
     started = []
     for test_id in ids:
         task = asyncio.create_task(_run_claimed(test_id), name=f"path-test-{test_id}")
@@ -317,13 +336,26 @@ def _fields(body: Any, current: dict | None = None) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
-async def _check_fields(fields: dict, exclude_id: int | None = None) -> None:
-    """400 for an unknown host or a refused target, 409 for a taken name."""
+async def _with_poller(fields: dict, body: Any, current: dict | None = None) -> dict:
+    """``fields`` with ``poller_id`` when the body sends one (a create
+    always has it): 400 for an unknown poller."""
+    if current is not None and not (isinstance(body, dict) and "poller_id" in body):
+        return fields
+    try:
+        return {**fields, "poller_id": await remote_pollers.checked_poller_id(body, current)}
+    except remote_pollers.PollerFieldError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+async def _check_fields(fields: dict, exclude_id: int | None = None, *, remote: bool = False) -> None:
+    """400 for an unknown host or a refused target, 409 for a taken name.
+    ``remote``: a remote poller runs the test, and checks the target at its
+    site (a name only the site's DNS knows is not looked up here)."""
     if fields.get("host_id") is not None and not await db.get_host(int(fields["host_id"])):
         raise HTTPException(status_code=400, detail="host_id names no inventory host")
     if "name" in fields and await db.path_test_name_taken(fields["name"], exclude_id):
         raise HTTPException(status_code=409, detail=f"A path test named '{fields['name']}' already exists")
-    if "target" in fields:
+    if "target" in fields and not remote:
         try:
             await asyncio.to_thread(_resolve_target, fields["target"])
         except OutboundRequestError as exc:
@@ -369,10 +401,10 @@ async def list_path_test_runs(request: Request, test_id: int, hours: int = 24, c
 @admin_router.post("/api/monitoring/path-tests", status_code=201)
 @scoped("admin")
 async def create_path_test(body: dict, request: Request):
-    fields = _fields(body)
+    fields = await _with_poller(_fields(body), body)
     if await db.count_path_tests() >= MAX_PATH_TESTS:
         raise HTTPException(status_code=400, detail=f"At most {MAX_PATH_TESTS} path tests can be defined")
-    await _check_fields(fields)
+    await _check_fields(fields, remote=fields.get("poller_id") is not None)
     user = _session_user(request)
     test_id = await db.create_path_test(fields, created_by=user)
     await _audit(
@@ -389,10 +421,12 @@ async def create_path_test(body: dict, request: Request):
 @scoped("admin")
 async def update_path_test(test_id: int, body: dict, request: Request):
     current = await _get_or_404(test_id)
-    fields = _fields(body, current)
-    await _check_fields(fields, exclude_id=test_id)
+    fields = await _with_poller(_fields(body, current), body, current)
+    remote = fields.get("poller_id", current.get("poller_id")) is not None
+    await _check_fields(fields, exclude_id=test_id, remote=remote)
     changed = {k: v for k, v in fields.items() if current.get(k) != v}
-    reset = any(k in changed for k in (*engine.PATH_FIELDS, "host_id"))
+    # Traced from another place: another path.
+    reset = any(k in changed for k in (*engine.PATH_FIELDS, "host_id", "poller_id"))
     disabled = changed.get("enabled") is False
     if reset or disabled:
         # A new target (or host) makes the stored path and streaks mean
@@ -437,6 +471,10 @@ async def run_path_test_now(test_id: int, request: Request):
     if not test.get("enabled"):
         # A disabled test raises nothing and keeps no path: a run would do both.
         raise HTTPException(status_code=409, detail="The path test is disabled: enable it to run it")
+    if test.get("poller_id") is not None:
+        raise HTTPException(
+            status_code=409, detail="The path test runs from a remote poller, which runs it at its interval"
+        )
     outcome = await run_path_test(test)
     await _audit(
         "monitoring",

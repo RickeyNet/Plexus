@@ -113,7 +113,10 @@ export function ProbesTab() {
               <tr key={p.id} className="row-clickable" {...clickableProps(() => detail.open(p.id), { role: null })}>
                 <td style={{ opacity: p.enabled ? 1 : INACTIVE_OPACITY }}><strong>{p.name}</strong></td>
                 <td>{probeTypeLabel(p.probe_type, p.options?.app)}</td>
-                <td style={{ wordBreak: 'break-all' }}><code>{probeTargetText(p)}</code></td>
+                <td style={{ wordBreak: 'break-all' }}>
+                  <code>{probeTargetText(p)}</code>
+                  {p.poller_id != null && <div className="text-muted" style={{ fontSize: '0.8em' }}>From {p.poller_name ?? 'a remote poller'}</div>}
+                </td>
                 <td onClick={(e) => e.stopPropagation()}>{p.host_id != null ? <DeviceLink hostId={p.host_id} name={p.hostname} /> : '-'}</td>
                 <td>
                   <StatusCell status={p.status} since={p.status_since} />
@@ -134,9 +137,11 @@ export function ProbesTab() {
                 <td>{p.enabled ? 'Yes' : 'No'}</td>
                 {isAdmin && (
                   <RowActions>
-                    <BusyButton className="btn btn-sm btn-secondary" busy={running.isPending(p.id)} busyLabel="Running…" onClick={() => void handleRun(p)}>
-                      Run now
-                    </BusyButton>
+                    {p.poller_id == null && (
+                      <BusyButton className="btn btn-sm btn-secondary" busy={running.isPending(p.id)} busyLabel="Running…" onClick={() => void handleRun(p)}>
+                        Run now
+                      </BusyButton>
+                    )}
                     <button className="btn btn-sm btn-secondary" onClick={() => setEditing(p)}>Edit</button>
                     <DeleteButton busy={deleting.isPending(p.id)} aria-label={`Delete probe ${p.name}`} onClick={() => void handleDelete(p)} />
                   </RowActions>

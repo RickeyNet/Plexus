@@ -4,6 +4,59 @@
 
 Tables from d to h (part 4 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `geo_sites`
+
+- Created in: base schema, 0020_add_geolocation_tables
+- Queries (39):
+  - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
+  - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
+  - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
+  - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
+  - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
+  - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
+  - (+5 files)
+- Callers (99 in 20 files):
+  - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
+  - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
+  - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
+  - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
+  - `netcontrol/routes/organization.py` (7): `create_region`, `delete_region`, `list_regions` (+4)
+  - `netcontrol/routes/device_model.py` (6): `attach_device_data`, `delete_component_template`, `get_component_template` (+3)
+  - (+14 files)
+- Routes (48): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+42)
+- Requested by (31): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+25)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_escalation_policies.py` (+31)
+
+## `git_sources`
+
+- Created in: 0093_add_git_sources
+- Queries (10):
+  - `routes/db/credentials.py`: `_usage_sources`
+  - `routes/db/git_sources.py`: `_name_taken`, `claim_git_source_attempt`, `create_git_source`, `delete_git_source`, `get_git_source`, `git_source_name_sql`, `list_git_sources`, `set_git_source_result`, `update_git_source`
+- Callers (8):
+  - `netcontrol/routes/git_sources.py:create_source` uses `create_git_source` · `POST /api/git-sources` ← `api/gitSources.ts:useCreateGitSource` (used by `pages/Settings/GitSourceModal.tsx`)
+  - `netcontrol/routes/git_sources.py:delete_source` uses `delete_git_source`, `get_git_source` · `DELETE /api/git-sources/{source_id}` ← `api/gitSources.ts:useDeleteGitSource` (used by `pages/Settings/GitSourcesTab.tsx`)
+  - `netcontrol/routes/git_sources.py:get_source` uses `get_git_source` · `GET /api/git-sources/{source_id}`
+  - `netcontrol/routes/git_sources.py:get_source_objects` uses `get_git_source` · `GET /api/git-sources/{source_id}/objects`
+  - `netcontrol/routes/git_sources.py:list_sources` uses `list_git_sources` · `GET /api/git-sources` ← `api/gitSources.ts:useGitSources` (used by `pages/Settings/GitSourcesTab.tsx`)
+  - `netcontrol/routes/git_sources.py:sync_due_sources` uses `list_git_sources`
+  - `netcontrol/routes/git_sources.py:sync_git_source` uses `claim_git_source_attempt`, `get_git_source`, `set_git_source_result`
+  - `netcontrol/routes/git_sources.py:update_source` uses `get_git_source`, `update_git_source` · `PUT /api/git-sources/{source_id}` ← `api/gitSources.ts:useUpdateGitSource` (used by `pages/Settings/GitSourceModal.tsx`)
+- Candidate tests: `tests/test_git_sources.py`, `tests/test_credential_usage.py`
+
+## `graph_template_items`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py` (6): `create_graph_template_item`, `delete_graph_template_item`, `get_graph_template` (+3)
+- Callers (15 in 3 files):
+  - `netcontrol/app.py`: `lifespan`
+  - `netcontrol/routes/graph_export.py`: `get_graph_config`, `get_graph_embed`, `get_graph_svg_stub`
+  - `netcontrol/routes/graph_templates.py` (11): `_editable_template_item`, `create_graph_template_item_api`, `delete_graph_template_api` (+8)
+- Routes (13): `GET /api/graph-image/{host_graph_id}.svg`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}`, `POST /api/graph-templates/{template_id}/items`, `DELETE /api/graph-templates/{template_id}/items/{item_id}` (+7)
+- Requested by (7): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+1)
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_poll_write_volume.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`
+
 ## `graph_templates`
 
 - Created in: base schema
@@ -66,11 +119,12 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
-- Callers (11):
+- Callers (12):
   - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
+  - `netcontrol/remote_pollers.py:check_plan` uses `get_poller_assignment_rows`
   - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
   - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`
   - `netcontrol/routes/remote_pollers.py:_host_counts` uses `get_poller_assignment_rows`
@@ -78,7 +132,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
-- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
+- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`, `tests/test_poll_staleness.py`
 
 ## `hardware_collection_state`
 
@@ -114,61 +168,3 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/hardware_components.py:_component_rows` uses `list_hardware_components`
   - `netcontrol/routes/hardware_components.py:_host_hardware` uses `list_host_hardware`
 - Candidate tests: `tests/test_hardware_components.py`
-
-## `hardware_lifecycle_alerts`
-
-- Created in: 0103_add_hardware_lifecycle
-- Queries (4):
-  - `routes/db/hardware_lifecycle.py`: `add_lifecycle_alert_state`, `delete_lifecycle_alert_states`, `list_lifecycle_alert_states`, `touch_lifecycle_alert_states`
-- Callers (1):
-  - `netcontrol/routes/hardware_lifecycle.py:run_lifecycle_check` uses `add_lifecycle_alert_state`, `delete_lifecycle_alert_states`, `list_lifecycle_alert_states`, `touch_lifecycle_alert_states`
-- Candidate tests: `tests/test_hardware_lifecycle.py`
-
-## `hardware_lifecycle_settings`
-
-- Created in: 0103_add_hardware_lifecycle
-- Queries (2):
-  - `routes/db/hardware_lifecycle.py`: `get_lifecycle_settings`, `set_lifecycle_settings`
-- Callers (3):
-  - `netcontrol/routes/hardware_lifecycle.py:lifecycle_settings` uses `get_lifecycle_settings`
-  - `netcontrol/routes/hardware_lifecycle.py:run_lifecycle_check` uses `set_lifecycle_settings`
-  - `netcontrol/routes/hardware_lifecycle.py:update_settings` uses `set_lifecycle_settings` · `PUT /api/lifecycle/settings` ← `api/lifecycle.ts:useSaveLifecycleSettings` (used by `pages/Software/LifecycleModals.tsx`)
-- Candidate tests: `tests/test_object_scope_features.py`
-
-## `hardware_notices`
-
-- Created in: 0103_add_hardware_lifecycle
-- Queries (7):
-  - `routes/db/hardware_lifecycle.py`: `create_hardware_notice`, `delete_hardware_notice`, `get_hardware_notice`, `hardware_notice_hosts`, `hardware_notice_matches`, `list_hardware_notices`, `update_hardware_notice`
-- Callers (8):
-  - `netcontrol/graphql_api/context.py:(module)` uses `hardware_notice_matches`, `list_hardware_notices`
-  - `netcontrol/routes/hardware_lifecycle.py:create_notice` uses `create_hardware_notice` · `POST /api/lifecycle/notices` ← `api/lifecycle.ts:useSaveNotice` (used by `pages/Software/LifecycleModals.tsx`)
-  - `netcontrol/routes/hardware_lifecycle.py:delete_notice` uses `delete_hardware_notice`, `get_hardware_notice` · `DELETE /api/lifecycle/notices/{notice_id}` ← `api/lifecycle.ts:useDeleteNotice` (used by `pages/Software/LifecycleTab.tsx`)
-  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `hardware_notice_matches`, `list_hardware_notices`
-  - `netcontrol/routes/hardware_lifecycle.py:get_notice` uses `get_hardware_notice`, `hardware_notice_hosts` · `GET /api/lifecycle/notices/{notice_id}` ← `api/lifecycle.ts:useHardwareNotice`
-  - `netcontrol/routes/hardware_lifecycle.py:host_lifecycle` uses `hardware_notice_matches`, `list_hardware_notices` · `GET /api/lifecycle/hosts/{host_id}` ← `api/lifecycle.ts:useHostLifecycle` (used by `pages/Software/DeviceLifecycle.tsx`)
-  - `netcontrol/routes/hardware_lifecycle.py:list_notices` uses `list_hardware_notices` · `GET /api/lifecycle/notices` ← `api/lifecycle.ts:useHardwareNotices` (used by `pages/Software/LifecycleTab.tsx`)
-  - `netcontrol/routes/hardware_lifecycle.py:update_notice` uses `get_hardware_notice`, `update_hardware_notice` · `PUT /api/lifecycle/notices/{notice_id}` ← `api/lifecycle.ts:useSaveNotice` (used by `pages/Software/LifecycleModals.tsx`)
-- Candidate tests: `tests/test_graphql_models.py`, `tests/test_object_scope_features.py`
-
-## `health_memory`
-
-- Created in: base schema, 0151_add_health_memory
-- Queries (2):
-  - `routes/db/health_memory.py`: `load_health_memory`, `save_health_memory`
-- Callers (2):
-  - `netcontrol/health_memory.py:ensure_loaded` uses `load_health_memory`, `save_health_memory`
-  - `netcontrol/health_memory.py:flush` uses `save_health_memory`
-- Candidate tests: `tests/test_health_memory.py`, `tests/test_layer2_health.py`, `tests/test_route_monitor.py`
-
-## `host_dependencies`
-
-- Created in: base schema, 0159_down_root_cause
-- Queries (4):
-  - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_host_dependency_children`, `get_host_dependency_parents`, `set_host_dependencies`
-- Callers (4):
-  - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_host_dependency_children`, `get_host_dependency_parents`
-  - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
-  - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents`, `get_host_dependency_parents`, `set_host_dependencies` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
-  - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
-- Candidate tests: `tests/test_down_root_cause.py`

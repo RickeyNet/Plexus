@@ -12,26 +12,21 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
 - Callers (3):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_path_test_runs`
   - `netcontrol/routes/path_tests.py:list_path_test_runs` uses `list_path_test_runs` · `GET /api/monitoring/path-tests/{test_id}/runs` ← `api/serviceMonitoring.ts:usePathTestRuns` (used by `pages/Monitoring/PathTestDetailModal.tsx`)
-  - `netcontrol/routes/path_tests.py:run_path_test` uses `record_path_test_run`
+  - `netcontrol/routes/path_tests.py:record_run` uses `record_path_test_run`
 - Candidate tests: `tests/test_path_tests.py`
 
 ## `path_tests`
 
 - Created in: base schema, 0154_path_tests
-- Queries (9):
-  - `routes/db/path_tests.py`: `claim_due_path_tests`, `count_path_tests`, `create_path_test`, `delete_path_test`, `get_path_test`, `list_path_tests`, `path_test_name_taken`, `record_path_test_run`, `update_path_test`
-- Callers (10):
-  - `netcontrol/routes/path_tests.py:_check_fields` uses `path_test_name_taken`
-  - `netcontrol/routes/path_tests.py:_get_or_404` uses `get_path_test`
-  - `netcontrol/routes/path_tests.py:_run_claimed` uses `get_path_test`
-  - `netcontrol/routes/path_tests.py:create_path_test` uses `count_path_tests`, `create_path_test` · `POST /api/monitoring/path-tests` ← `api/serviceMonitoring.ts:useCreatePathTest` (used by `pages/Monitoring/PathTestFormModal.tsx`)
-  - `netcontrol/routes/path_tests.py:delete_path_test` uses `delete_path_test` · `DELETE /api/monitoring/path-tests/{test_id}` ← `api/serviceMonitoring.ts:useDeletePathTest` (used by `pages/Monitoring/PathTestsTab.tsx`)
-  - `netcontrol/routes/path_tests.py:list_path_test_runs` uses `get_path_test` · `GET /api/monitoring/path-tests/{test_id}/runs` ← `api/serviceMonitoring.ts:usePathTestRuns` (used by `pages/Monitoring/PathTestDetailModal.tsx`)
-  - `netcontrol/routes/path_tests.py:list_path_tests` uses `list_path_tests` · `GET /api/monitoring/path-tests` ← `api/serviceMonitoring.ts:usePathTests` (used by `pages/Monitoring/PathTestsTab.tsx`)
-  - `netcontrol/routes/path_tests.py:run_due_path_tests` uses `claim_due_path_tests`
-  - `netcontrol/routes/path_tests.py:run_path_test` uses `record_path_test_run`
-  - `netcontrol/routes/path_tests.py:update_path_test` uses `update_path_test` · `PUT /api/monitoring/path-tests/{test_id}` ← `api/serviceMonitoring.ts:useUpdatePathTest` (used by `pages/Monitoring/PathTestFormModal.tsx`)
-- Candidate tests: `tests/test_path_tests.py`, `tests/test_dashboard_checks.py`
+- Queries (10):
+  - `routes/db/path_tests.py` (9): `claim_due_path_tests`, `count_path_tests`, `create_path_test` (+6)
+  - `routes/db/remote_pollers.py`: `delete_remote_poller`
+- Callers (13 in 2 files):
+  - `netcontrol/routes/path_tests.py` (10): `_check_fields`, `_get_or_404`, `_run_claimed` (+7)
+  - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
+- Routes (6): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/path-tests`, `POST /api/monitoring/path-tests`, `DELETE /api/monitoring/path-tests/{test_id}`, `PUT /api/monitoring/path-tests/{test_id}`, `GET /api/monitoring/path-tests/{test_id}/runs`
+- Requested by (6): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreatePathTest`, `api/serviceMonitoring.ts:useDeletePathTest`, `api/serviceMonitoring.ts:usePathTestRuns`, `api/serviceMonitoring.ts:usePathTests`, `api/serviceMonitoring.ts:useUpdatePathTest`
+- Candidate tests: `tests/test_path_tests.py`, `tests/test_remote_poller_checks.py`, `tests/test_dashboard_checks.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
 
 ## `playbooks`
 
@@ -71,6 +66,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/poller_health.py:record_sweep` uses `record_poll_sweep`
   - `netcontrol/poller_health.py:snapshot` uses `list_poll_sweeps`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_poll_sweeps`
+- Candidate tests: `tests/test_poller_health.py`
 
 ## `power_feeds`
 
@@ -158,6 +154,20 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
 - Candidate tests: `tests/test_qos_health.py`
 
 ## `rack_reservations`
+
+- Created in: 0102_add_dcim
+- Queries (7):
+  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
+- Callers (36 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
+  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
+- Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
+- Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+
+## `rack_roles`
 
 - Created in: 0102_add_dcim
 - Queries (7):

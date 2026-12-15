@@ -34,6 +34,7 @@ import {
   type ProbeOptionField,
 } from './probes';
 import { AppFactsPanel } from './ProbeAppFacts';
+import { RunFromField } from './RunFromField';
 import { formatLossPct, formatMs } from './serviceMonitoring';
 
 const TARGET_HELP: Record<ProbeType, { label: string; help: string; placeholder: string }> = {
@@ -269,6 +270,7 @@ export function ProbeFormModal({ probe, onClose }: { probe: Probe | null; onClos
           help="The host the probe belongs to: its alerts are raised on it. Without one they go to the notification channels only.">
           <HostSelect id={id('host')} value={form.host_id} allowNone noneLabel="None" onChange={(v) => set({ host_id: v })} />
         </Field>
+        <RunFromField id={id('poller')} what="probe" value={form.poller_id} onChange={(v) => set({ poller_id: v })} />
         <Row>
           <Cell basis="7rem">
             <Field id={id('interval')} label="Interval (s)" error={errors.interval_seconds}>

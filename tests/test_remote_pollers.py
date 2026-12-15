@@ -34,7 +34,7 @@ import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
-from netcontrol import remote_poller as rp, remote_pollers
+from netcontrol import custom_oids, remote_poller as rp, remote_pollers
 from netcontrol.remote_poller_protocol import (
     MAX_INTERFACES,
     RESULTS_PATH,
@@ -42,6 +42,7 @@ from netcontrol.remote_poller_protocol import (
     InvalidResult,
     clean_result,
 )
+from netcontrol.routes.metrics_engine import _parse_db_time
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
 import snmp_health_fakes as fakes
@@ -133,9 +134,30 @@ def test_a_result_out_of_bounds_is_refused(change):
 
 def test_health_entries_are_kept_bounded():
     state_in = {"items": [{"name": "peer " + "p" * 900, "state": "down"}], "read": True}
-    result, dropped = clean_result(5, {**_sample(5), "bgp_health": state_in, "custom_metrics": {"x": 1}})
-    assert dropped == 1  # custom OIDs are not read by a poller
+    result, dropped = clean_result(5, {**_sample(5), "bgp_health": state_in, "custom_unknown_key": {"x": 1}})
+    assert dropped == 1
     assert len(result["bgp_health"]["items"][0]["name"]) == 512
+
+
+def test_custom_oid_values_of_a_poller_are_rebuilt_or_refused():
+    raw = {
+        **_sample(5),
+        "custom_metrics": {"custom_fan_rpm": 4200},
+        "custom_values": [["custom_fan_rpm", "fan " + "f" * 300, 4200, None], ["custom_state", "", None, "ok"]],
+    }
+    result, dropped = clean_result(5, raw)
+    assert dropped == 0
+    assert result["custom_metrics"] == {"custom_fan_rpm": 4200.0}
+    assert len(result["custom_values"][0][1]) == 100 and result["custom_values"][1] == ["custom_state", "", None, "ok"]
+    for bad in (
+        {"custom_metrics": {"cpu": 1}},
+        {"custom_metrics": {"custom_x": float("nan")}},
+        {"custom_values": [["custom_x", "", "1", None]]},
+        {"custom_values": [["not_custom", "", 1, None]]},
+        {"custom_values": "x"},
+    ):
+        with pytest.raises(InvalidResult):
+            clean_result(5, {**_sample(5), **bad})
 
 
 # ── Assignment ───────────────────────────────────────────────────────────────
@@ -271,7 +293,8 @@ async def test_a_remote_poll_reads_no_database(monkeypatch):
         "memory_load": (monitoring.health_memory, "ensure_loaded", None),
         "memory_flush": (monitoring.health_memory, "flush", None),
         "hardware": (monitoring.hardware_components, "collect_in_poll", None),
-        "custom_oids": (monitoring.custom_oids, "read_for_host", {}),
+        # The profiles (a remote poll reads the entries its work gave it).
+        "custom_oids": (monitoring.custom_oids, "entries_for_host", []),
         "opnsense": (monitoring.opnsense_health_poll, "add_to_poll", None),
     }
     rows = {
@@ -296,6 +319,7 @@ async def test_a_remote_poll_reads_no_database(monkeypatch):
     remote_host = {
         **host,
         monitoring._REMOTE_OID_MAP_KEY: {"cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"},
+        monitoring.custom_oids.REMOTE_ENTRIES_KEY: [],
     }
     remote = await fakes.poll(monkeypatch, remote_host, fakes.Agent(dict(rows)))
     assert remote["cpu_percent"] == central["cpu_percent"] == 42.0
@@ -414,6 +438,7 @@ def test_work_lists_only_the_assigned_hosts_and_no_ssh_credential(api, monkeypat
             "fdm_api_enabled",
             "poll_interval_seconds",
             "snmp",
+            "custom_oids",
         }
     text = json.dumps(body)
     assert "password" not in text.replace("auth_password", "").replace("priv_password", "")
@@ -459,15 +484,17 @@ def test_results_for_a_host_not_assigned_are_refused(api, monkeypatch):  # noqa:
     assert api.get(f"/api/monitoring/polls/{ids['s1']}/history").json() == []
     assert api.get(f"/api/monitoring/polls/{ids['n1']}/history").json() == []
 
-    # Of two results of one host only the newest is stored.
+    # Two results of one host are both stored; the same poll sent twice in
+    # one request is stored once.
     two = [
         {"host_id": ids["n1"], "polled_at": now - 30, "result": _sample(ids["n1"], cpu=10.0)},
+        {"host_id": ids["n1"], "polled_at": now, "result": _sample(ids["n1"], cpu=99.0)},
         {"host_id": ids["n1"], "polled_at": now, "result": _sample(ids["n1"], cpu=20.0)},
     ]
     counts = _post_results(api, ids["token"], two).json()
-    assert counts["accepted"] == 1 and counts["superseded"] == 1
+    assert counts["accepted"] == 2 and counts["superseded"] == 1
     history = api.get(f"/api/monitoring/polls/{ids['n1']}/history").json()
-    assert [row["cpu_percent"] for row in history] == [20.0]
+    assert sorted(row["cpu_percent"] for row in history) == [10.0, 20.0]
 
     # Body and batch limits; JSON only.
     assert _poller_call(api, ids["token"], "post", RESULTS_PATH, content="[]").status_code == 415
@@ -475,7 +502,120 @@ def test_results_for_a_host_not_assigned_are_refused(api, monkeypatch):  # noqa:
     assert _post_results(api, ids["token"], too_many).status_code == 413
     listing = api.get("/api/admin/remote-pollers").json()["pollers"][0]
     assert listing["state"] == "online" and listing["host_count"] == 2
-    assert listing["last_counts"]["central_accepted"] == 1
+    assert listing["last_counts"]["central_accepted"] == 2
+
+
+async def _rows(sql: str, params: tuple) -> list[dict]:
+    conn = await db.get_db(read_only=True)
+    try:
+        cursor = await conn.execute(sql, params)
+        return db.rows_to_list(await cursor.fetchall())
+    finally:
+        await conn.close()
+
+
+def _epoch(value) -> float:
+    parsed = _parse_db_time(value) if not hasattr(value, "timestamp") else value
+    assert parsed is not None, value
+    return parsed.timestamp()
+
+
+def test_an_outage_is_backfilled_under_the_pollers_read_times(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "cpu_threshold", 90)
+    ids = _setup(api)
+    host = ids["n1"]
+    call = api._c.portal.call
+    now = time.time()
+    t0, t1, t2 = now - 900, now - 600, now - 300
+
+    def reading(cpu: float, in_octets: int) -> dict:
+        sample = _sample(host, cpu=cpu)
+        sample["if_details"] = [{**_iface(1, "up"), "in_octets": in_octets, "out_octets": in_octets}]
+        sample["if_up_count"], sample["if_down_count"] = 1, 0
+        return json.loads(json.dumps(sample))
+
+    # What the agent buffered while central was unreachable, sent newest
+    # first: a failed poll, a CPU spike, then a calm reading 300 s later
+    # whose counters grew 37,500 bytes (1,000 bit/s over the poller's interval).
+    failed = json.loads(json.dumps(monitoring.failed_poll_result(host, "Poll timed out")))
+    entries = [
+        {"host_id": host, "polled_at": t2, "result": reading(10.0, 1_037_500)},
+        {"host_id": host, "polled_at": t1, "result": reading(97.0, 1_000_000)},
+        {"host_id": host, "polled_at": t0, "result": failed},
+    ]
+    counts = _post_results(api, ids["token"], entries).json()
+    assert counts["accepted"] == 3 and counts["superseded"] == 0 and counts["stale"] == 0, counts
+
+    # Every reading is a poll row under its read time, in order.
+    polls = call(
+        _rows,
+        "SELECT id, polled_at, poll_status, cpu_percent FROM monitoring_polls WHERE host_id = ? ORDER BY id",
+        (host,),
+    )
+    assert [p["poll_status"] for p in polls] == ["error", "ok", "ok"]
+    for row, at in zip(polls, (t0, t1, t2), strict=True):
+        assert abs(_epoch(row["polled_at"]) - at) < 1, row
+
+    # Availability: down at the failed read, up at the next one, not at the POST.
+    moves = call(
+        _rows,
+        "SELECT old_state, new_state, transition_at FROM availability_transitions"
+        " WHERE host_id = ? AND entity_type = 'host' ORDER BY id",
+        (host,),
+    )
+    assert [(m["old_state"], m["new_state"]) for m in moves] == [("unknown", "down"), ("down", "up")]
+    assert abs(_epoch(moves[0]["transition_at"]) - t0) < 1 and abs(_epoch(moves[1]["transition_at"]) - t1) < 1
+
+    # Rates from the poller's interval; samples under the read times.
+    (ts,) = call(
+        _rows,
+        "SELECT in_rate_bps, sampled_at FROM interface_ts WHERE host_id = ? AND in_rate_bps IS NOT NULL",
+        (host,),
+    )
+    assert ts["in_rate_bps"] == pytest.approx(1000.0, rel=0.01) and abs(_epoch(ts["sampled_at"]) - t2) < 1
+    cpu = call(
+        _rows,
+        "SELECT value, sampled_at FROM metric_samples WHERE host_id = ? AND metric_name = 'cpu_percent' ORDER BY sampled_at",
+        (host,),
+    )
+    assert [(row["value"], round(_epoch(row["sampled_at"]))) for row in cpu] == [(97.0, round(t1)), (10.0, round(t2))]
+
+    # Only the newest reading is evaluated: the spike of 10 minutes ago raises nothing.
+    assert "cpu" not in {metric for metric, _severity, _type in _alert_shape(api, host)}
+
+    # Sent again (an answer lost on the way back): nothing is stored twice.
+    again = _post_results(api, ids["token"], entries).json()
+    assert again["accepted"] == 0 and again["stale"] == 3
+    assert len(call(_rows, "SELECT id FROM monitoring_polls WHERE host_id = ?", (host,))) == 3
+
+
+async def test_host_reachability_runs_once_per_interval_for_poller_batches(monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 300)
+    runs: list[int] = []
+
+    async def current():
+        runs.append(1)
+        return {}, {}
+
+    async def no_open(_metrics, include_held=False):
+        return []
+
+    monkeypatch.setattr(monitoring, "_current_host_reachability", current)
+    monkeypatch.setattr(db, "list_open_monitoring_alerts_by_metric", no_open)
+    monkeypatch.setattr(monitoring, "_HOST_REACHABILITY_LAST", [0.0])
+    # The first batch evaluates; the next ones within the interval do not.
+    for _batch in range(3):
+        await monitoring.evaluate_host_reachability_if_due([])
+    assert len(runs) == 1
+    # The scheduled sweep evaluates every time, and counts as the interval's run.
+    await monitoring._evaluate_host_reachability([])
+    await monitoring.evaluate_host_reachability_if_due([])
+    assert len(runs) == 2
+    # One interval later a batch evaluates again.
+    monitoring._HOST_REACHABILITY_LAST[0] -= 301
+    await monitoring.evaluate_host_reachability_if_due([])
+    assert len(runs) == 3
 
 
 def _alert_shape(client, host_id: int) -> set[tuple[str, str, str]]:
@@ -572,6 +712,7 @@ _WORK = {
             "device_type": "cisco_ios",
             "poll_interval_seconds": 60,
             "snmp": {"enabled": True, "version": "2c", "community": "invented-community"},
+            "custom_oids": [{"oid": "1.3.6.1.2.1.6.9.0", "metric_name": "tcp_estab", "label": "", "type": "gauge"}],
         },
         {
             "id": 2,
@@ -595,6 +736,7 @@ class _FakeCentral:
         self.down = False
         self.gets = 0
         self.posts: list[tuple[list[dict], dict]] = []
+        self.extras: list[dict] = []
 
     async def get_work(self) -> dict:
         self.gets += 1
@@ -602,10 +744,11 @@ class _FakeCentral:
             raise rp.CentralError("ConnectError: connection refused")
         return copy.deepcopy(self.work)
 
-    async def post_results(self, entries: list[dict], report: dict) -> dict:
+    async def post_results(self, entries: list[dict], report: dict, extras: dict | None = None) -> dict:
         if self.down:
             raise rp.CentralError("ConnectError: connection refused")
         self.posts.append((entries, report))
+        self.extras.append(extras or {})
         return {}
 
 
@@ -718,6 +861,13 @@ def test_parse_work_skips_malformed_hosts_and_marks_remote_collection():
     assert host[monitoring._EFFECTIVE_INTERVAL_KEY] == 60
     assert host[monitoring._REMOTE_OID_MAP_KEY] == {"cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"}
     assert settings["poll_concurrency"] == 4
+    # The custom OID entries central sent (none for a host without; none
+    # for entries that do not validate).
+    assert [e.metric for e in host[custom_oids.REMOTE_ENTRIES_KEY]] == ["custom_tcp_estab"]
+    assert hosts[1][0][custom_oids.REMOTE_ENTRIES_KEY] == []
+    work = copy.deepcopy(_WORK)
+    work["hosts"][0]["custom_oids"] = [{"oid": "x"}]
+    assert rp.parse_work(work)[1][0][0][custom_oids.REMOTE_ENTRIES_KEY] == []
 
 
 async def test_the_client_never_shows_the_token():

@@ -4,12 +4,12 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Monitoring, alerting and notification: line 1, 203 lines, 19.9 KB
-- Key files: line 11, 36 lines, 4.7 KB
-- Data flow: line 47, 47 lines, 3.1 KB
-- Inventory and topology SLA workflows: line 94, 26 lines, 3.9 KB
-- Retention: raw vs rollups: line 120, 14 lines, 1.0 KB
-- Background loops: line 134, 27 lines, 1.6 KB
-- Recipes: add a metric or an alert type: line 161, 4 lines, 0.1 KB
-- Reuse, don't rewrite: line 165, 15 lines, 1.5 KB
-- Gotchas: line 180, 24 lines, 3.3 KB
+- Monitoring, alerting and notification: line 1, 204 lines, 20.0 KB
+- Key files: line 11, 37 lines, 5.0 KB
+- Data flow: line 48, 47 lines, 3.1 KB
+- Inventory and topology SLA workflows: line 95, 26 lines, 3.8 KB
+- Retention: raw vs rollups: line 121, 14 lines, 1.0 KB
+- Background loops: line 135, 27 lines, 1.6 KB
+- Recipes: add a metric or an alert type: line 162, 4 lines, 0.1 KB
+- Reuse, don't rewrite: line 166, 15 lines, 1.5 KB
+- Gotchas: line 181, 24 lines, 3.3 KB

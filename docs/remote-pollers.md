@@ -5,7 +5,10 @@ campus, a building across the city) and polls the inventory hosts assigned
 to it from there: SNMP and ping, the same reads the central monitoring poll
 makes. It sends the results to the central Plexus server over HTTPS, and
 central stores and evaluates them exactly as its own polls: the same poll
-rows, alerts, availability, SLA figures and Devices tab. Use one when a
+rows, alerts, availability, SLA figures and Devices tab. It can also run
+synthetic probes and path tests from the site (so "slow from the clinic" is
+measured at the clinic), and receive the site's syslog messages, SNMP traps
+and flow exports and relay them to central. Use one when a
 site's devices are behind a WAN link that the central server reaches badly,
 or when SNMP across the WAN costs too much bandwidth.
 
@@ -19,7 +22,8 @@ the Inventory page (**Polled by**), also by admins only (see
 - **Central owns everything.** The agent has no database and keeps nothing
   about the inventory. It runs from the same code and image as Plexus
   (`python -m netcontrol.remote_poller`) and connects to central; nothing
-  connects to the agent, so it needs no inbound port.
+  connects to the agent, so it needs no inbound port (except the UDP ports
+  it listens on for the site's syslog, traps or flows, when you give them).
 - **Each cycle** the agent asks central for its work (`GET
   /api/poller/v1/work`): its hosts with their address, device type,
   effective poll interval and SNMP settings, the monitoring settings the
@@ -34,7 +38,8 @@ the Inventory page (**Polled by**), also by admins only (see
   the result (types, ranges, string and list lengths), and runs the same
   processing as a central poll: the poll row, availability transitions,
   interface rates, alert rules, baseline alerts, metrics and then the host
-  down evaluation.
+  down evaluation. Every result is stored under the time the poller read
+  it, not the time it reached central.
 - **The central scheduler** never polls a host a poller polls. A manual
   **Poll Now** (the Devices tab, the admin run-now, a re-poll after a trap)
   does not poll it either: it asks its poller to poll it at its next
@@ -61,7 +66,8 @@ agent version, its last error and how many hosts it is assigned.
 
 The agent runs from the Plexus image (the compose file builds it as
 `plexus-app:local`, or `PLEXUS_IMAGE`). It needs no database, no volume
-but the token file, and no published port. The token is read from a file,
+but the token file, and no published port (unless it listens for syslog,
+traps or flows: see [Syslog, traps and flows at the site](#syslog-traps-and-flows-at-the-site)). The token is read from a file,
 so it does not show in `docker inspect` or a process list; the container
 user is uid 1000.
 
@@ -107,7 +113,8 @@ secrets:
 
 The ping works as it does on the central server (same image, same ICMP
 settings, sent from central with the work). The agent must reach the
-devices on SNMP (UDP 161) and ICMP, and central on HTTPS.
+devices on SNMP (UDP 161) and ICMP (and the targets of the probes and path
+tests it runs), and central on HTTPS.
 
 ### Options
 
@@ -117,6 +124,10 @@ devices on SNMP (UDP 161) and ICMP, and central on HTTPS.
 | `--token-file` | `PLEXUS_POLLER_TOKEN_FILE` | file holding the token (else `PLEXUS_POLLER_TOKEN`) |
 | `--ca-bundle` | `PLEXUS_POLLER_CA_BUNDLE` | PEM file of the CA(s) to trust for central, instead of the system CAs (only these are trusted then) |
 | `--buffer-per-host` | `PLEXUS_POLLER_BUFFER_PER_HOST` | results kept per host while central is unreachable (1 to 20, default 1) |
+| `--syslog-port` | `PLEXUS_POLLER_SYSLOG_PORT` | UDP port to receive syslog on and relay it (0, the default: off). See [Syslog, traps and flows at the site](#syslog-traps-and-flows-at-the-site) |
+| `--trap-port` | `PLEXUS_POLLER_TRAP_PORT` | UDP port to receive SNMP traps on (0: off) |
+| `--netflow-port` | `PLEXUS_POLLER_NETFLOW_PORT` | UDP port to receive NetFlow v5 / v9 and IPFIX on (0: off) |
+| `--sflow-port` | `PLEXUS_POLLER_SFLOW_PORT` | UDP port to receive sFlow v5 on (0: off) |
 | `--once` | | run one cycle and exit (exit code 1 when central could not be reached) |
 
 ## Token handling and what leaves central
@@ -135,8 +146,10 @@ devices on SNMP (UDP 161) and ICMP, and central on HTTPS.
   **with their credentials** (community, SNMPv3 user and passwords, with
   `{{secret.NAME}}` references resolved on central); the monitoring
   settings the poll reads (ICMP, VPN and layer 2 switches, concurrency,
-  timeout, intervals); and the OID map of each device type. **Never an SSH
-  or CLI credential**, and nothing about any other host.
+  timeout, intervals); and the OID map of each device type. For the probes
+  and path tests it runs: their type, target, port, interval, timeout and
+  options, and for an application probe **its token or API key**. **Never
+  an SSH or CLI credential**, and nothing about any other host or check.
 - **HTTPS only.** Central answers the poller API only over HTTPS: the
   connection's own scheme, or `X-Forwarded-Proto: https` from a reverse
   proxy that `FORWARDED_ALLOW_IPS` trusts (the bundled nginx sets the
@@ -161,10 +174,12 @@ devices on SNMP (UDP 161) and ICMP, and central on HTTPS.
 | SNMP health reads: modules, power, fans, temperature, PoE, BGP / OSPF / EIGRP / IS-IS / IP SLA, HA and FHRP, Cisco IPsec tunnels, spanning tree, LACP | yes |
 | APC UPS state | yes |
 | SSH / CLI reads (VPN sessions, route tables, DHCP pools of IOS) | **no** |
-| Hardware component inventory, custom OID profiles, wireless controllers, QoS statistics | **no** (they keep their state in central's database) |
+| Custom OID profiles (single values and tables; central sends the entries of each host with the work) | yes |
+| Hardware component inventory, wireless controllers, QoS statistics | **no** (they keep their state in central's database) |
 | OPNsense API health | **no** (central holds the API key) |
-| Flow (NetFlow / sFlow / IPFIX), syslog and SNMP traps | **no**: they still go to central |
-| Synthetic probes, path tests, topology / API vendor collectors | **no**: they run on central |
+| Flow (NetFlow / sFlow / IPFIX), syslog and SNMP traps | **yes**, when the agent listens for them (relayed to central, see below); else they go to central |
+| Synthetic probes and path tests | **yes**, those that name the poller (**Run from**); the others run on central |
+| Topology / API vendor collectors | **no**: they run on central |
 
 So remote polling covers the SNMP and ping poll of every SNMP vendor the
 same way (Cisco, Juniper, Arista, Fortinet, PAN-OS, APC and the rest);
@@ -189,6 +204,78 @@ root change across the restart is not reported. Items seen up again are remember
 peers list and **Forget peer** of the device page show nothing for a
 remotely polled host (that list is the memory central holds). An IPsec peer
 known only from the configuration backup is not tracked by a poller.
+
+## Probes and path tests from a poller
+
+A synthetic probe ([Services and probes](service-monitoring.md#synthetic-probes))
+or a path test ([Path tests](path-tests.md)) can run from a poller's site:
+choose the poller under **Run from** in its form (`poller_id` in the API;
+the field shows once a poller exists). The list shows "From *poller*" under
+the target.
+
+- The poller runs each check on its interval with central's own check code
+  (HTTP, TCP, DNS, ICMP and application probes; ICMP and UDP traceroutes),
+  in tasks of their own so a slow traceroute never delays a poll, and sends
+  the results with its next results request. Central stores them and raises
+  and resolves alerts exactly as for its own checks: the same results,
+  daily rollups, statuses, path change detection, service members, SLA and
+  notices. A traceroute's hops are named after central's inventory.
+- **The target is checked at the site**: the poller's outbound address
+  check (its own `APP_SSRF_ALLOW` / `APP_SSRF_BLOCK_PRIVATE`) at every
+  check, not central's when the check is saved, so a target may be a name
+  only the site's DNS resolves.
+- **Failover.** While the poller is failed, its checks follow its
+  **Failover** setting as its hosts do: central runs them, or the backup
+  poller does, or (failover **None**) nobody: their status then stays as it
+  was last seen. They go back to the poller with its hosts. A disabled or
+  deleted poller's checks run on central.
+- **Run now** is not offered for a check a poller runs (the API answers
+  409): it runs at its interval. A probe's **Test** checks from central.
+- An application probe's token or API key goes to the poller with the work.
+  Moving such a probe to another poller, or back to central, asks for the
+  credential again.
+- Central refuses a result for a check the poller does not run (nor is
+  assigned), one older than 21 of the check's intervals and one not newer
+  than the check's last stored result (`checks_rejected`, `checks_stale`,
+  `checks_invalid` in the poller's counts). A poller keeps at most 2,000
+  results of each kind while central is unreachable (`checks_dropped`).
+
+## Syslog, traps and flows at the site
+
+Start the agent with a listener port for what the site's devices should
+send it (none by default):
+
+| Option | Receives | Relayed as |
+|---|---|---|
+| `--syslog-port 5514` | syslog over UDP | the message as received |
+| `--trap-port 10162` | SNMP v1 / v2c / v3 traps | the trap as received |
+| `--netflow-port 2055` | NetFlow v5 / v9, IPFIX | the decoded flow records |
+| `--sflow-port 6343` | sFlow v5 | the decoded flow records |
+
+Point the devices the poller polls at the poller's address. The container
+user cannot bind ports below 1024: publish the standard port onto the one
+the agent listens on (`-p 514:5514/udp -p 162:10162/udp -p 2055:2055/udp`).
+
+- **Only the poller's hosts.** A datagram is taken only from the address of
+  a host the poller polls (the same rule as central's listeners by
+  default); anything else is dropped and counted (`relay_refused_source`).
+  Central checks it again: an event or flow export whose source is not one
+  of the poller's hosts is refused (`relay_rejected`).
+- **Syslog and traps** are sent to central as they were received and handled
+  there exactly as by central's own UDP receivers: parsed, stored under
+  **Monitoring > Events**, run through the syslog and trap rules, an SNMPv3
+  trap decoded with the source host's keys. They are stored at the time
+  central receives them (about 10 seconds later, longer while central is
+  unreachable). **Informs are not answered**: send traps, not informs, to a
+  poller.
+- **Flows** are decoded at the site with the flow collector's parsers (the
+  NetFlow v9 / IPFIX templates are kept in the agent), so only the records
+  cross the WAN; central stores them as its collector's, linked to the
+  exporter's inventory host, and counts the exporter.
+- While central is unreachable the agent keeps at most 20,000 messages and
+  traps (32 MB) and 200,000 flow records; past that the newest are dropped
+  and counted (`relay_dropped`). What is kept is sent when central answers.
+- With a listener open the agent checks in at least every 10 seconds.
 
 ## When a poller is offline
 
@@ -228,7 +315,9 @@ themselves, and deleting the backup returns the poller to **Central**.
   it out until the hand-back, so the two never poll it in the same cycle.
 - **Late results are accepted.** A poller that comes back with results it
   buffered while central was unreachable may still send them for its own
-  hosts during failover (the usual newest-only and staleness rules apply).
+  hosts during failover (the staleness rules of
+  [When central is unreachable](#when-central-is-unreachable) apply: a
+  result older than the newest poll central stored for the host is dropped).
 - **No chains.** A backup's own failover setting is never followed: if the
   backup is offline, disabled or failed too, the hosts are polled centrally.
   Two pollers may back each other up.
@@ -256,11 +345,27 @@ newest `--buffer-per-host` results of each host (default 1); an older
 result pushed out is dropped and counted (`dropped` in the poller's
 counts). It tries central again after an exponential backoff (5 to 10
 seconds after the first failure, doubling up to 5 minutes, with jitter) and
-sends what it kept when central answers. Central stores only the **newest** result of each host of a
-request (`superseded` counts the others), and drops a result older than two
-of the host's poll intervals (at least 10 minutes; `stale`): the stored
-series (interface rates, availability transitions) are timed by central's
-clock when a result is stored, so an old reading cannot be put back in time.
+sends what it kept when central answers, oldest first. Central **backfills
+the gap**: it stores every result of a host, in the order the poller read
+them, each under its read time, so the poll history, availability
+transitions (an outage during the gap starts and ends when the poller saw
+it), interface rates (measured over the poller's own interval) and metric
+samples line up with the poller's clock. To backfill a gap longer than one
+poll, raise `--buffer-per-host` (up to 20 results per host).
+
+- Only the **newest** result of a host in a request is evaluated for alerts
+  (thresholds, alert rules, baselines, DHCP and QoS state): a CPU spike of
+  half an hour ago is in the history and the charts, but raises nothing
+  now. The host down evaluation then counts the stored polls as usual.
+- A result older than 21 of the host's poll intervals (the most an agent
+  buffers, plus one; at least 10 minutes) is dropped, and so is one not
+  newer than the host's newest stored poll (sent again after a lost
+  answer, or the host was polled centrally since during a failover): both
+  count as `stale`. The same poll sent twice in one request is stored once
+  (`superseded` counts the copies).
+- The host down evaluation over the whole fleet runs at most once per
+  global poll interval for the pollers' requests (the scheduled sweep runs
+  it every interval too), not once per request.
 
 ## Assignment rules
 
@@ -290,12 +395,24 @@ clock when a result is stored, so an old reading cannot be put back in time.
 - No SSH / CLI reads from a poller: the VPN session counts and route tables
   of a remotely polled host come from SNMP only (Cisco IPsec tunnels are
   read over SNMP), and route churn is not tracked for it.
-- No flow, syslog or trap collection at the poller, and no synthetic probes
-  or path tests from it.
+- No syslog over TCP or TLS at the poller (UDP only), no streaming
+  telemetry, and no inform answered by a poller.
+- The `poller_offline` alert is raised only for a poller with hosts: a
+  poller that runs probes or path tests and polls no host goes offline
+  without an alert (its checks still fail over).
+- The **Monitored by** filter and the poller list count hosts only, not
+  the probes and path tests a poller runs.
 - One poller per group or host; a failover goes to one backup poller or to
   central, never down a chain of backups.
 - The **Monitored by** filter of the Devices tab follows the assignment
   (`remote`), not a failover in progress.
+- A backfilled gap is only as long as the agent's buffer: `--buffer-per-host`
+  results per host (default 1, at most 20); older results were dropped at
+  the poller (`dropped` in its counts). Backfilled results raise no alert:
+  only the newest result of each host is evaluated.
+- A host's down alert after a poller's request can wait up to one global
+  poll interval: the host down evaluation runs once per interval, not after
+  every request.
 - The agent is not checked against a live remote site in this repository's
   tests: they use a faked HTTP client and a faked collection.
 

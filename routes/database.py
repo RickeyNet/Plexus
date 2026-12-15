@@ -18,6 +18,8 @@ Tables:
     topology_links    - discovered L2/L3 neighbor relationships between devices
     interface_stats   - SNMP interface counter snapshots for utilization calculation
     topology_changes  - detected topology differences between discovery runs
+    discovery_crawl_finds - devices the CDP / LLDP discovery crawl found outside the inventory,
+                        for review before they are added (migration 0213)
     stp_port_states   - latest spanning-tree port states per host/VLAN
     stp_topology_events - spanning-tree root/state change events
     stp_root_policies - expected STP root-bridge policy by group/VLAN
@@ -52,6 +54,8 @@ Tables:
     alert_rules            - user-defined threshold/anomaly alert rules
     alert_rule_holds       - since when a rule's condition has held on a host (migration 0202)
     alert_suppressions     - time-windowed alert suppression entries
+    rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
+                             secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     qos_snapshots          - the newest QoS class statistics read of each host (migration 0161)
@@ -177,6 +181,7 @@ _INSERT_ID_TABLES = {
     "sla_metrics",
     "availability_transitions",
     "custom_oid_profiles",
+    "snmp_mibs",
     "report_definitions",
     "report_runs",
     "report_artifacts",
@@ -257,6 +262,8 @@ _INSERT_ID_TABLES = {
     "trap_syslog_events",
     "interface_inventory",
     "vlan_definitions",
+    "flow_app_definitions",
+    "flow_alert_rules",
 }
 
 # ── SQL safety helpers ────────────────────────────────────────────────────────
@@ -617,6 +624,28 @@ CREATE TABLE IF NOT EXISTS host_skipped_interfaces (
     host_id             INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
     interfaces          TEXT    NOT NULL DEFAULT '[]',
     updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- What the discovery crawl (netcontrol/discovery_crawl.py) found: devices
+-- outside the inventory seen as CDP / LLDP neighbors, listed for review
+-- (status new, added, dismissed) before they are added (migration 0213).
+CREATE TABLE IF NOT EXISTS discovery_crawl_finds (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip_address          TEXT    NOT NULL UNIQUE,
+    hostname            TEXT    NOT NULL DEFAULT '',
+    platform            TEXT    NOT NULL DEFAULT '',
+    protocol            TEXT    NOT NULL DEFAULT '',
+    seen_from_host_id   INTEGER DEFAULT NULL,
+    seen_from_name      TEXT    NOT NULL DEFAULT '',
+    seen_from_ip        TEXT    NOT NULL DEFAULT '',
+    local_interface     TEXT    NOT NULL DEFAULT '',
+    remote_interface    TEXT    NOT NULL DEFAULT '',
+    hops                INTEGER NOT NULL DEFAULT 1,
+    snmp_answered       INTEGER NOT NULL DEFAULT 0,
+    status              TEXT    NOT NULL DEFAULT 'new',
+    added_host_id       INTEGER DEFAULT NULL,
+    first_seen          TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_seen           TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS topology_changes (
@@ -1480,7 +1509,10 @@ CREATE TABLE IF NOT EXISTS path_tests (
     claimed_at            TIMESTAMPTZ,
     created_by            TEXT    NOT NULL DEFAULT '',
     created_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    -- 0215: the remote poller that runs the test (NULL: central; no foreign
+    -- key, remote_pollers comes later in this schema: db.delete_remote_poller clears it).
+    poller_id             INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_path_tests_name ON path_tests (LOWER(name));
 CREATE INDEX IF NOT EXISTS idx_path_tests_host ON path_tests (host_id);
@@ -1621,7 +1653,9 @@ CREATE TABLE IF NOT EXISTS synthetic_probes (
     -- 0173: an application probe's encrypted credential and its last facts
     -- (netcontrol/integrations/apps, docs/app-monitoring.md).
     credential_enc        TEXT    NOT NULL DEFAULT '',
-    app_json              TEXT    NOT NULL DEFAULT ''
+    app_json              TEXT    NOT NULL DEFAULT '',
+    -- 0215: the remote poller that runs the probe (NULL: central).
+    poller_id             INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_synthetic_probes_name ON synthetic_probes (LOWER(name));
 CREATE INDEX IF NOT EXISTS idx_synthetic_probes_host ON synthetic_probes (host_id);
@@ -2114,9 +2148,67 @@ CREATE TABLE IF NOT EXISTS custom_oid_profiles (
     description     TEXT    NOT NULL DEFAULT '',
     oids_json       TEXT    NOT NULL DEFAULT '[]',
     is_default      INTEGER NOT NULL DEFAULT 0,
+    -- Assignment by host or inventory group (JSON lists of ids; [] = none).
+    host_ids_json   TEXT    NOT NULL DEFAULT '[]',
+    group_ids_json  TEXT    NOT NULL DEFAULT '[]',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Uploaded MIB modules and the objects resolved from them (netcontrol/snmp_mibs.py).
+CREATE TABLE IF NOT EXISTS snmp_mibs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    module          TEXT    NOT NULL UNIQUE,
+    filename        TEXT    NOT NULL DEFAULT '',
+    object_count    INTEGER NOT NULL DEFAULT 0,
+    unresolved      TEXT    NOT NULL DEFAULT '',
+    uploaded_by     TEXT    NOT NULL DEFAULT '',
+    uploaded_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS snmp_mib_objects (
+    mib_id          INTEGER NOT NULL REFERENCES snmp_mibs(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    oid             TEXT    NOT NULL,
+    kind            TEXT    NOT NULL DEFAULT '',
+    syntax          TEXT    NOT NULL DEFAULT '',
+    enum_json       TEXT    NOT NULL DEFAULT '{}',
+    PRIMARY KEY (mib_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_snmp_mib_objects_name ON snmp_mib_objects(name);
+CREATE INDEX IF NOT EXISTS idx_snmp_mib_objects_oid ON snmp_mib_objects(oid);
+
+-- User-defined polls of a JSON endpoint (netcontrol/rest_pollers.py); the
+-- secret header value is encrypted (secret_enc).
+CREATE TABLE IF NOT EXISTS rest_pollers (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    url             TEXT    NOT NULL,
+    auth_header     TEXT    NOT NULL DEFAULT 'Authorization',
+    secret_enc      TEXT    NOT NULL DEFAULT '',
+    verify_tls      INTEGER NOT NULL DEFAULT 1,
+    timeout_seconds INTEGER NOT NULL DEFAULT 10,
+    entries_json    TEXT    NOT NULL DEFAULT '[]',
+    host_ids_json   TEXT    NOT NULL DEFAULT '[]',
+    group_ids_json  TEXT    NOT NULL DEFAULT '[]',
+    description     TEXT    NOT NULL DEFAULT '',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The latest value of each custom OID (and table row) per host, text ones too.
+CREATE TABLE IF NOT EXISTS custom_oid_values (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    metric          TEXT    NOT NULL,
+    row_label       TEXT    NOT NULL DEFAULT '',
+    label           TEXT    NOT NULL DEFAULT '',
+    num_value       DOUBLE PRECISION DEFAULT NULL,
+    text_value      TEXT    DEFAULT NULL,
+    read_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, metric, row_label)
 );
 
 CREATE TABLE IF NOT EXISTS report_definitions (
@@ -2426,7 +2518,10 @@ CREATE TABLE IF NOT EXISTS flow_records (
     tcp_flags       INTEGER DEFAULT 0,
     start_time      TEXT    NOT NULL DEFAULT (datetime('now')),
     end_time        TEXT    NOT NULL DEFAULT (datetime('now')),
-    received_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    received_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- The exporter's application ID (IPFIX / NetFlow v9 element 95) as
+    -- '<engine>:<selector>', '' when the record carries none (migration 0211).
+    application_id  TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_flow_received ON flow_records(received_at);
 CREATE INDEX IF NOT EXISTS idx_flow_exporter ON flow_records(exporter_ip, received_at);
@@ -2459,6 +2554,73 @@ CREATE TABLE IF NOT EXISTS flow_exporters (
     UNIQUE(exporter_ip, flow_type)
 );
 CREATE INDEX IF NOT EXISTS idx_flow_exporters_host ON flow_exporters(host_id);
+
+-- Application names an exporter sent in its options data (element 95 with
+-- 96 name and 94 description), and the names users define for a protocol
+-- and port range (migration 0211).
+CREATE TABLE IF NOT EXISTS flow_applications (
+    exporter_ip     TEXT    NOT NULL,
+    application_id  TEXT    NOT NULL,
+    name            TEXT    NOT NULL DEFAULT '',
+    description     TEXT    NOT NULL DEFAULT '',
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (exporter_ip, application_id)
+);
+CREATE INDEX IF NOT EXISTS idx_flow_applications_id ON flow_applications(application_id);
+
+CREATE TABLE IF NOT EXISTS flow_app_definitions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    protocol        INTEGER NOT NULL DEFAULT 0,
+    port_low        INTEGER NOT NULL DEFAULT 0,
+    port_high       INTEGER NOT NULL DEFAULT 0,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Hourly flow summaries (migration 0211): per exporter and hour, the top
+-- groups of each view (dim), so the views reach past the raw records.
+-- key1/key2 hold addresses or the application ID, num1/num2 the port,
+-- protocol, interface index, DSCP or AS number of the view.
+CREATE TABLE IF NOT EXISTS flow_hourly (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    hour            TEXT    NOT NULL,
+    exporter_ip     TEXT    NOT NULL,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    dim             TEXT    NOT NULL,
+    key1            TEXT    NOT NULL DEFAULT '',
+    key2            TEXT    NOT NULL DEFAULT '',
+    num1            BIGINT  NOT NULL DEFAULT 0,
+    num2            BIGINT  NOT NULL DEFAULT 0,
+    bytes           BIGINT  NOT NULL DEFAULT 0,
+    packets         BIGINT  NOT NULL DEFAULT 0,
+    flows           BIGINT  NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_flow_hourly_dim_hour ON flow_hourly(dim, hour);
+CREATE INDEX IF NOT EXISTS idx_flow_hourly_hour ON flow_hourly(hour);
+
+-- Threshold alerts on flow traffic (migration 0211): a talker (address),
+-- an application (its key) or an exporter's interface over a window.
+CREATE TABLE IF NOT EXISTS flow_alert_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    kind            TEXT    NOT NULL,
+    match_value     TEXT    NOT NULL DEFAULT '',
+    match_label     TEXT    NOT NULL DEFAULT '',
+    direction       TEXT    NOT NULL DEFAULT 'any',
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    if_index        BIGINT,
+    threshold_mbps  REAL    NOT NULL,
+    window_minutes  INTEGER NOT NULL DEFAULT 5,
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    channel_ids     TEXT    NOT NULL DEFAULT '',
+    last_mbps       REAL,
+    last_evaluated_at TEXT,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 -- ── Metric Baselines (statistical learning) ──────────────────────────────
 
@@ -4456,6 +4618,7 @@ from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
+from routes.db.discovery_crawl import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.escalation_policies import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403

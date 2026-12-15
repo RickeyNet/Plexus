@@ -24,6 +24,14 @@ storage is ``routes.db.synthetic_probes``.
   TLS verification (turned off) changes unless the request sends it again
   (``secret_fields.refuse_secret_reuse``). A test may name ``probe_id`` to
   use that probe's stored credential under the same rule.
+- Remote pollers (``poller_id``, docs/remote-pollers.md): a probe may run
+  from a remote poller's site. The scheduler leaves it to the poller (or,
+  while the poller is failed, to its failover: central, a backup poller or
+  nobody); the poller's checks reach ``record_check`` through the poller
+  API and are stored and alerted on as central checks. An ``app`` probe's
+  stored credential is not reused when the probe moves to another poller
+  (or back) unless the request sends it again. **Test** always runs here;
+  **Run now** of a probe a poller runs answers 409.
 - Application facts: a check of an ``app`` probe that read a different
   version than the one before refreshes the software tracker
   (``software.refresh_after_collection``).
@@ -45,7 +53,7 @@ import routes.database as db
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 import netcontrol.routes.state as state
-from netcontrol import synthetic_probes as probes
+from netcontrol import remote_pollers, synthetic_probes as probes
 from netcontrol.integrations import apps
 from netcontrol.object_scope import ScopeModel, filter_rows, register_model, require_row, scoped
 from netcontrol.routes.net_guard import OutboundRequestError
@@ -106,6 +114,9 @@ def probe_payload(row: dict) -> dict[str, Any]:
         # ``app`` probes: whether a credential is stored (never the value)
         # and what the application reported at the last check that read it.
         "has_credential": bool(row.get("credential_enc")),
+        # The remote poller that runs it (None: this server).
+        "poller_id": row.get("poller_id"),
+        "poller_name": row.get("poller_name") if row.get("poller_id") is not None else None,
         "app": row.get("app") if row.get("probe_type") == "app" else None,
         "created_by": row.get("created_by") or "",
         "created_at": iso_z(row.get("created_at")),
@@ -180,12 +191,17 @@ async def _deliver(probe: dict, action: probes.AlertAction) -> None:
 
 
 async def run_probe(probe: dict, *, now: datetime | None = None) -> dict[str, Any] | None:
-    """Run one check of a stored probe: store the result, the day's rollup
-    and the new state in one transaction, then raise and resolve its
-    alerts. Returns the check result (None when the probe was deleted
-    meanwhile)."""
+    """Run one check of a stored probe here and record it (``record_check``).
+    Returns the check result (None when the probe was deleted meanwhile)."""
     result = await probes.run_check(probe, icmp_privileged=_icmp_privileged())
-    checked_at = now or datetime.now(UTC)
+    return await record_check(probe, result, now or datetime.now(UTC))
+
+
+async def record_check(probe: dict, result: dict[str, Any], checked_at: datetime) -> dict[str, Any] | None:
+    """Store one check result of a stored probe (run here, or by a remote
+    poller): the result, the day's rollup and the new state in one
+    transaction, then raise and resolve its alerts. Returns the result
+    (None when the probe was deleted meanwhile)."""
     stored_state = {**probe, "cert_expires_at": parse_utc(probe.get("cert_expires_at"))}
     new_state, actions = probes.evaluate_check(stored_state, result, checked_at)
     kept: list[probes.AlertAction] = []
@@ -252,7 +268,8 @@ async def run_due_probes() -> list[asyncio.Task]:
     if free <= 0:
         return []
     started: list[asyncio.Task] = []
-    for probe in await db.claim_due_synthetic_probes(limit=free):
+    skips = await remote_pollers.central_check_skips()
+    for probe in await db.claim_due_synthetic_probes(limit=free, exclude_poller_ids=skips):
         task = asyncio.create_task(_run_scheduled(probe), name=f"probe-{probe['id']}")
         _RUNNING.add(task)
         task.add_done_callback(_RUNNING.discard)
@@ -286,7 +303,10 @@ def _validated(body: Any, current: dict | None = None) -> dict[str, Any]:
 
 async def _check_target(fields: dict) -> None:
     """400 when the outbound address guard refuses the target (or the DNS
-    server of a DNS probe)."""
+    server of a DNS probe). A probe a remote poller runs is checked at its
+    site, by the poller's guard, at every check."""
+    if fields.get("poller_id") is not None:
+        return
     try:
         if fields["probe_type"] in ("http", "app"):
             await guard_url(fields["target"])
@@ -309,6 +329,8 @@ def _destination(fields: dict | None) -> dict[str, Any] | None:
         "address": url_origin(fields.get("target")),
         "application": str(options.get("app") or ""),
         "TLS verification": bool(options.get("verify_tls", True)),
+        # Where the check runs: a remote poller receives the credential.
+        "poller": fields.get("poller_id"),
     }
 
 
@@ -329,7 +351,7 @@ def _credential(fields: dict, body: Any, current: dict | None) -> str | None:
             refuse_secret_reuse(
                 old,
                 new,
-                ("address", "application", "TLS verification"),
+                ("address", "application", "TLS verification", "poller"),
                 stored=["credential"] if stored else [],
                 resent=["credential"] if sent is not None else [],
             )
@@ -353,6 +375,14 @@ def _sealed(credential: str | None) -> str:
     from routes.crypto import encrypt
 
     return encrypt(credential)
+
+
+async def _with_poller(fields: dict, body: Any, current: dict | None = None) -> dict:
+    """``fields`` with ``poller_id`` (400 for an unknown poller)."""
+    try:
+        return {**fields, "poller_id": await remote_pollers.checked_poller_id(body, current)}
+    except remote_pollers.PollerFieldError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 async def _check_host(fields: dict) -> None:
@@ -422,7 +452,7 @@ async def probe_results(request: Request, probe_id: int, hours: int = Query(defa
 
 @admin_router.post("/api/monitoring/probes", status_code=201)
 async def create_probe(request: Request, body: Any = Body(default=None)):
-    fields = _validated(body)
+    fields = await _with_poller(_validated(body), body)
     if await db.count_synthetic_probes() >= probes.MAX_PROBES:
         raise HTTPException(status_code=400, detail=f"At most {probes.MAX_PROBES} probes")
     await _check_host(fields)
@@ -457,7 +487,8 @@ async def test_probe(request: Request, body: Any = Body(default=None)):
     fields = _validated(body)
     await _check_host(fields)
     await _check_target(fields)
-    credential = _credential(fields, body, current)
+    # A test runs here; the stored credential's rule compares the probe's own place.
+    credential = _credential({**fields, "poller_id": (current or {}).get("poller_id")}, body, current)
     result = await probes.run_check({**fields, "credential": credential}, icmp_privileged=_icmp_privileged())
     await _audit(
         "monitoring",
@@ -472,10 +503,12 @@ async def test_probe(request: Request, body: Any = Body(default=None)):
 @admin_router.put("/api/monitoring/probes/{probe_id}")
 async def update_probe(probe_id: int, request: Request, body: Any = Body(default=None)):
     current = await _stored_probe(probe_id)
-    fields = _validated(body, current)
+    fields = await _with_poller(_validated(body, current), body, current)
     await _check_host(fields)
     await _check_name(fields["name"], exclude_id=probe_id)
     changed_check = any(fields.get(k) != current.get(k) for k in probes.CHECK_FIELDS)
+    # Run from another place: another check (its latency is another path's).
+    changed_check = changed_check or fields["poller_id"] != current.get("poller_id")
     if changed_check:
         await _check_target(fields)
     credential = _credential(fields, body, current)
@@ -520,6 +553,11 @@ async def run_probe_now(probe_id: int, request: Request):
     current = await _stored_probe(probe_id)
     if not current["enabled"]:
         raise HTTPException(status_code=409, detail="The probe is disabled: enable it, or use Test")
+    if current.get("poller_id") is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="The probe runs from a remote poller, which checks it at its interval: use Test to check it from here",
+        )
     await run_probe(current)
     await _audit(
         "monitoring",

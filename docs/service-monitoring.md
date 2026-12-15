@@ -32,6 +32,7 @@ shown.
 | `severity` | `critical` (default) or `warning`: the severity of the probe's down alert |
 | `latency_warn_ms` | Optional latency threshold in milliseconds |
 | `options` | Per type, below. A key left out takes its default; an unknown key is refused |
+| `poller_id` | Optional remote poller that runs the probe from its site (**Run from** in the form, shown once a poller exists); `null` (default): this Plexus server. See [Probes and path tests from a poller](remote-pollers.md#probes-and-path-tests-from-a-poller) |
 
 ### Options by type
 
@@ -80,7 +81,9 @@ unless `APP_SSRF_BLOCK_PRIVATE=true`; a name that does not resolve is
 refused unless it is in `APP_SSRF_ALLOW`. The traffic goes to the address the
 check approved, so a second DNS answer cannot move it elsewhere. For a DNS
 probe the check covers the DNS server; the name looked up is only sent to
-it.
+it. A probe a remote poller runs is checked at the poller's site, by the
+poller's own check (its `APP_SSRF_*` settings) at every check, and not when
+it is saved here: its target may be a name only the site's DNS knows.
 
 ### Status and schedule
 
@@ -99,7 +102,10 @@ The scheduler wakes every 5 seconds while monitoring is enabled and runs the
 probes that are due (enabled, last run at least `interval_seconds` ago), at
 most 20 at once, each in a task of its own: a slow or failing probe does not
 hold up the others. With several Plexus processes on one database each check
-is claimed by one of them.
+is claimed by one of them. A probe that names a remote poller is left to
+that poller (or, while the poller is offline, to its failover: this server,
+its backup poller, or nobody). Changing the poller starts the probe's state
+over.
 
 ### The probe list and its detail
 
@@ -270,7 +276,7 @@ invalid bodies `400` with a `detail` saying what to fix, duplicate names
 | `POST /api/monitoring/probes` | Admin | Create (`201`); at most 500 probes |
 | `PUT /api/monitoring/probes/{id}` | Admin | Change any writable field |
 | `DELETE /api/monitoring/probes/{id}` | Admin | Delete; resolves its open alerts |
-| `POST /api/monitoring/probes/{id}/run` | Admin | Check now; the result is stored and alerts are evaluated. `409` for a disabled probe |
+| `POST /api/monitoring/probes/{id}/run` | Admin | Check now; the result is stored and alerts are evaluated. `409` for a disabled probe, and for one a remote poller runs (it checks at its interval; use the test to check from here) |
 | `POST /api/monitoring/probes/test` | Admin | Check the probe in the body once: `{"status", "latency_ms", "packet_loss_pct", "detail", "cert_expires_at"}`; nothing is stored |
 | `GET /api/monitoring/probes/{id}/results?hours=24` | `monitoring` | The checks of the last `hours` (1 to 720), oldest first, at most the newest 2000, and a `summary` of the whole period (`checks`, `up_checks`, `uptime_pct`, `latency_avg_ms`, `latency_max_ms`, `packet_loss_avg_pct`) |
 | `GET /api/monitoring/services?days=30` | `monitoring` | `{"services": [...]}` by name, each with its members and their state, `sla`, `sla_status` and the `availability` of the last `days` (1 to 365) |
@@ -317,7 +323,8 @@ A member is `{"member_type", "host_id", "if_name", "probe_id", "group_name"}`
 
 ## Limits
 
-- Probes run from the central Plexus server only, not from remote pollers.
+- **Test** always checks from this Plexus server, also for a probe a remote
+  poller runs.
 - HTTP probes send no authentication headers.
 - A service's latency and loss come from its probe members only; host
   members contribute their availability, not the poll's response times.

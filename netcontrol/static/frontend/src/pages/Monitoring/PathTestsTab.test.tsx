@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   auth: { role: 'admin', feature_access: [] as string[] } as Record<string, unknown>,
   list: null as unknown,
   runs: null as unknown,
+  pollers: [] as { id: number; name: string; enabled: boolean }[],
 }));
 
 const query = (data: unknown) => ({
@@ -33,6 +34,7 @@ vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ confirm: async () => true, alert: async () => {} }),
 }));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
+vi.mock('@/api/remotePollers', () => ({ usePollerChoices: () => ({ data: state.pollers }) }));
 vi.mock('@/api/inventory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/inventory')>()),
   useHostOptions: () => query([]),
@@ -104,6 +106,14 @@ describe('PathTestsTab', () => {
   beforeEach(() => {
     state.auth = { role: 'admin', feature_access: [] };
     state.list = { path_tests: [], supported: true, unsupported_reason: '' };
+    state.pollers = [];
+  });
+
+  it('names the remote poller a test runs from and offers no Run now for it', () => {
+    state.list = { path_tests: [pathTest({ poller_id: 3, poller_name: 'clinic-poller' })], supported: true, unsupported_reason: '' };
+    const html = inRouter(<PathTestsTab />);
+    expect(html).toContain('From clinic-poller');
+    expect(html).not.toContain('Run now');
   });
 
   it('shows the empty state and the add button for an admin', () => {

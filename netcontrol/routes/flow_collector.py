@@ -16,20 +16,25 @@ and exporters of the hosts of those groups only.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import re
 import socket
 import struct
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 
 import netcontrol.routes.state as state
-from netcontrol import listener_sources
+from netcontrol import interface_rules, listener_sources
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.flow_asn import lookup_flow_asns
 from netcontrol.object_scope import group_filter, readable_host_ids, require_host, scope_exempt, scoped
+from netcontrol.schedule_wake import claim_gap
 from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
@@ -48,11 +53,14 @@ FLOW_COLLECTOR_CONFIG = {
     "sflow_port": 6343,
     "batch_size": 100,
     "retention_hours": 48,
-    "summary_retention_days": 30,
+    "summary_retention_days": 90,
     "aggregation_interval_seconds": 3600,
 }
 
 FLOW_AGGREGATION_MIN_INTERVAL = 60
+# Longest window the flow views take (hours): past the raw records they are
+# read from the hourly summaries, kept summary_retention_days.
+FLOW_MAX_WINDOW_HOURS = 24 * 400
 
 
 def flow_retention_hours() -> int:
@@ -161,7 +169,7 @@ def parse_netflow_v5(data: bytes, addr: tuple) -> list[dict]:
 
     # Header
     version, count, sys_uptime, unix_secs, unix_nsecs, flow_sequence, engine_type, engine_id, sampling = struct.unpack(
-        "!HHIIIIBBh", data[:24]
+        "!HHIIIIBBH", data[:24]
     )
 
     if version != 5:
@@ -169,6 +177,13 @@ def parse_netflow_v5(data: bytes, addr: tuple) -> list[dict]:
 
     exporter_ip = addr[0]
     records = []
+    # The low 14 bits of the header's sampling field: one packet in `rate`
+    # was counted (the top 2 bits are the mode). Records are scaled by it.
+    rate = sampling & 0x3FFF
+    if rate > 1:
+        _nf9_note_sampling(exporter_ip, -1, rate)
+    else:
+        rate = 1
 
     for i in range(count):
         offset = 24 + (i * 48)
@@ -218,8 +233,8 @@ def parse_netflow_v5(data: bytes, addr: tuple) -> list[dict]:
                 "src_port": src_port,
                 "dst_port": dst_port,
                 "protocol": protocol,
-                "bytes": octets,
-                "packets": packets,
+                "bytes": octets * rate,
+                "packets": packets * rate,
                 "src_as": src_as,
                 "dst_as": dst_as,
                 "input_if": input_if,
@@ -242,7 +257,8 @@ def parse_netflow_v5(data: bytes, addr: tuple) -> list[dict]:
 # spoofed and nothing here is authenticated) can make the collector keep or
 # do. Real exporters send templates of tens of fields, a handful of
 # templates each, and MTU-sized packets of a few dozen records, so every cap
-# leaves wide headroom. With no zero-length field, a record walks at most
+# leaves wide headroom. With no zero-length field (an IPFIX variable-length
+# field takes at least its one length byte), a record walks at most
 # record_len fields, so decoding a datagram costs at most its byte count in
 # field steps, and NF9_MAX_RECORDS_PER_PACKET caps the rows it produces.
 NF9_MAX_TEMPLATE_FIELDS = 128
@@ -251,42 +267,185 @@ NF9_MAX_TEMPLATES_PER_EXPORTER = 32
 NF9_MAX_EXPORTERS = 1024
 NF9_MAX_RECORDS_PER_PACKET = 1024
 
+# Set IDs (RFC 3954 for v9, RFC 7011 for IPFIX). Data sets use IDs >= 256.
+NF9_TEMPLATE_SET = 0
+NF9_OPTIONS_TEMPLATE_SET = 1
+IPFIX_TEMPLATE_SET = 2
+IPFIX_OPTIONS_TEMPLATE_SET = 3
+# IPFIX field length meaning "variable": each record carries the length.
+IPFIX_VARLEN = 65535
+# IPFIX enterprise bit on a field type: a 4-byte enterprise number follows.
+IPFIX_ENTERPRISE_BIT = 0x8000
+
 # Template cache, bounded at both levels (the entry written longest ago is
 # evicted first; a data flowset rewrites the template it uses):
-# {exporter_ip: {template_id: raw field specs (4 bytes per field: type, length)}}
-# Read and written only by the parsers; the listeners run them on the single
-# decode thread (_decode_executor), so no lock is needed.
+# {exporter_ip: {template_id: ((type, length, enterprise number), ...)}}
+# (enterprise number 0: an IANA field). Read and written only by the
+# parsers; the listeners run them on the single decode thread
+# (_decode_executor), so no lock is needed.
 _nf9_templates: BoundedDict = BoundedDict(NF9_MAX_EXPORTERS)
 
 
-def _nf9_store_template(exporter_ip: str, tpl_id: int, field_count: int, spec: bytes) -> bool:
-    """Validate one template record and cache it. Returns False (and keeps
-    nothing) for a template that is truncated, has a zero-length field, more
-    than NF9_MAX_TEMPLATE_FIELDS fields or a record shorter than
-    NF9_MIN_RECORD_LEN. A field count of 0 withdraws the template. The
-    IPFIX variable-length marker (65535) is accepted as a field length."""
+def _nf9_parse_specs(
+    buf: bytes, offset: int, field_count: int, ipfix: bool
+) -> tuple[tuple[tuple[int, int, int], ...] | None, int]:
+    """Read ``field_count`` field specifiers from ``buf`` at ``offset``.
+
+    Returns ``(fields, end)``: each field is ``(type, length, enterprise
+    number)`` and ``end`` is the offset after the last specifier. In IPFIX
+    a type with the enterprise bit set is followed by a 4-byte enterprise
+    number (the bit is cleared from the type); NetFlow v9 has no such bit
+    (its vendor types above 32767 are 4-byte specifiers). ``fields`` is
+    None when the specifiers run past ``buf``."""
+    fields = []
+    for _ in range(field_count):
+        if offset + 4 > len(buf):
+            return None, len(buf)
+        f_type, f_len = struct.unpack_from("!HH", buf, offset)
+        offset += 4
+        pen = 0
+        if ipfix and f_type & IPFIX_ENTERPRISE_BIT:
+            if offset + 4 > len(buf):
+                return None, len(buf)
+            f_type &= ~IPFIX_ENTERPRISE_BIT
+            pen = struct.unpack_from("!I", buf, offset)[0]
+            offset += 4
+        fields.append((f_type, f_len, pen))
+    return tuple(fields), offset
+
+
+def _nf9_store_template(exporter_ip: str, tpl_id: int, field_count: int, spec: bytes, ipfix: bool = False) -> bool:
+    """Validate one template record and cache it. ``spec`` is the record's
+    field specifiers. Returns False (and keeps nothing) for a template that
+    is truncated, has a zero-length field, more than NF9_MAX_TEMPLATE_FIELDS
+    fields or a record shorter than NF9_MIN_RECORD_LEN. A field count of 0
+    withdraws the template. The IPFIX variable-length marker (65535) counts
+    as one byte (its shortest encoding) toward the record length."""
     templates = _nf9_templates.get(exporter_ip)
     if field_count == 0:
         if templates is not None:
             templates.pop(tpl_id, None)
         return False
-    if tpl_id < 256 or field_count > NF9_MAX_TEMPLATE_FIELDS or len(spec) != 4 * field_count:
+    if tpl_id < 256 or field_count > NF9_MAX_TEMPLATE_FIELDS:
+        return False
+    fields, end = _nf9_parse_specs(spec, 0, field_count, ipfix)
+    if fields is None or end != len(spec):
         return False
     record_len = 0
-    for _f_type, f_len in struct.iter_unpack("!HH", spec):
+    for _f_type, f_len, _pen in fields:
         if f_len == 0:
             return False
-        record_len += f_len
+        record_len += 1 if (ipfix and f_len == IPFIX_VARLEN) else f_len
     if record_len < NF9_MIN_RECORD_LEN:
         return False
     if templates is None:
         templates = BoundedDict(NF9_MAX_TEMPLATES_PER_EXPORTER)
-    templates[tpl_id] = spec
+    templates[tpl_id] = fields
     _nf9_templates[exporter_ip] = templates
+    _nf9_drop_options_template(exporter_ip, tpl_id)
     return True
 
 
-# NetFlow v9 field type IDs (subset)
+def _nf9_read_template_set(exporter_ip: str, body: bytes, ipfix: bool, options: bool) -> None:
+    """Read the template records of one template set (v9 set 0, IPFIX set 2)
+    or IPFIX options template set (set 3). Flow templates are cached in
+    ``_nf9_templates``, options templates (exporter metadata: application
+    names, sampler rates) in ``_nf9_options_templates``; a template ID
+    used for one kind drops the other kind cached under it."""
+    offset = 0
+    header_len = 6 if options else 4
+    # Anything shorter than a record header is set padding.
+    while offset + 4 <= len(body):
+        tpl_id, field_count = struct.unpack_from("!HH", body, offset)
+        if field_count == 0:
+            # Withdrawal (a 4-byte record in either set type).
+            _nf9_store_template(exporter_ip, tpl_id, 0, b"", ipfix)
+            _nf9_drop_options_template(exporter_ip, tpl_id)
+            offset += 4
+            continue
+        if offset + header_len > len(body):
+            return
+        start = offset + header_len
+        if not ipfix:
+            end = start + 4 * field_count
+        elif field_count > NF9_MAX_TEMPLATE_FIELDS:
+            return  # its end cannot be found without walking every field
+        else:
+            fields, end = _nf9_parse_specs(body, start, field_count, ipfix)
+            if fields is None:
+                return
+        if options:
+            scope_count = struct.unpack_from("!H", body, offset + 4)[0]
+            _nf9_store_options_template(exporter_ip, tpl_id, field_count, scope_count, body[start:end], ipfix)
+        else:
+            _nf9_store_template(exporter_ip, tpl_id, field_count, body[start:end], ipfix)
+        offset = end
+
+
+def _nf9_read_v9_options_set(exporter_ip: str, body: bytes) -> None:
+    """Read the records of a NetFlow v9 options template set (set 1, RFC
+    3954 6.1): template ID, scope length and option length (in bytes),
+    then the scope and option field specifiers."""
+    offset = 0
+    while offset + 6 <= len(body):
+        tpl_id, scope_len, option_len = struct.unpack_from("!HHH", body, offset)
+        if scope_len % 4 or option_len % 4 or scope_len + option_len == 0:
+            return  # padding or a malformed record: nothing after it can be found
+        start = offset + 6
+        end = start + scope_len + option_len
+        if end > len(body):
+            return
+        _nf9_store_options_template(
+            exporter_ip, tpl_id, (scope_len + option_len) // 4, scope_len // 4, body[start:end], False
+        )
+        offset = end
+
+
+def _nf9_store_options_template(
+    exporter_ip: str, tpl_id: int, field_count: int, scope_count: int, spec: bytes, ipfix: bool
+) -> bool:
+    """Validate one options template and cache it in
+    ``_nf9_options_templates`` (dropping any flow template of the ID), with
+    the bounds of ``_nf9_store_template``. NetFlow v9 scope fields have their
+    own type numbers (1 system, 2 interface, ...), which clash with the flow
+    field types: they are kept as type 0, never decoded."""
+    templates = _nf9_templates.get(exporter_ip)
+    if templates is not None:
+        templates.pop(tpl_id, None)
+    _nf9_drop_options_template(exporter_ip, tpl_id)
+    if tpl_id < 256 or field_count > NF9_MAX_TEMPLATE_FIELDS or scope_count > field_count:
+        return False
+    fields, end = _nf9_parse_specs(spec, 0, field_count, ipfix)
+    if fields is None or end != len(spec):
+        return False
+    record_len = 0
+    for _f_type, f_len, _pen in fields:
+        if f_len == 0 or (f_len == IPFIX_VARLEN and not ipfix):
+            return False
+        record_len += 1 if f_len == IPFIX_VARLEN else f_len
+    if record_len < 1:
+        return False
+    if not ipfix:
+        fields = tuple(
+            (0, f_len, pen) if i < scope_count else (f_type, f_len, pen)
+            for i, (f_type, f_len, pen) in enumerate(fields)
+        )
+    options = _nf9_options_templates.get(exporter_ip)
+    if options is None:
+        options = BoundedDict(NF9_MAX_TEMPLATES_PER_EXPORTER)
+    options[tpl_id] = fields
+    _nf9_options_templates[exporter_ip] = options
+    return True
+
+
+def _nf9_drop_options_template(exporter_ip: str, tpl_id: int) -> None:
+    options = _nf9_options_templates.get(exporter_ip)
+    if options is not None:
+        options.pop(tpl_id, None)
+
+
+# NetFlow v9 / IPFIX field type IDs (IANA IPFIX information elements) read
+# from flow records.
 NF9_FIELDS = {
     1: "in_bytes",
     2: "in_pkts",
@@ -303,11 +462,228 @@ NF9_FIELDS = {
     17: "dst_as",
     21: "last_switched",
     22: "first_switched",
+    27: "src_ip",  # sourceIPv6Address
+    28: "dst_ip",  # destinationIPv6Address
+    34: "sampling_interval",
+    48: "sampler_id",
+    85: "total_bytes",  # octetTotalCount
+    86: "total_pkts",  # packetTotalCount
+    95: "application_id",
+    195: "dscp",  # ipDiffServCodePoint
+    302: "sampler_id",  # selectorId
+    305: "sampling_interval",  # samplingPacketInterval
 }
+_NF9_INT_FIELDS = frozenset({1, 2, 4, 5, 6, 7, 10, 11, 14, 16, 17, 34, 48, 85, 86, 195, 302, 305})
+# Options data elements: the application name and description (with 95),
+# and the v9 sampler's random interval (with 48).
+NF9_APPLICATION_NAME = 96
+NF9_APPLICATION_DESCRIPTION = 94
+NF9_SAMPLER_RANDOM_INTERVAL = 50
+
+# Sampling rates from options data and v5 headers, per exporter:
+# {exporter_ip: {sampler id (-1: the exporter's rate, no sampler named): rate}}.
+# A record scaled by its rate stands for the packets and bytes on the wire,
+# as an sFlow sample does. Only the decode thread touches it.
+NF9_MAX_SAMPLERS_PER_EXPORTER = 64
+_nf9_sampling: BoundedDict = BoundedDict(NF9_MAX_EXPORTERS)
+# Options templates: {exporter_ip: {template_id: ((type, length, enterprise), ...)}}.
+_nf9_options_templates: BoundedDict = BoundedDict(NF9_MAX_EXPORTERS)
+# Application names from options data: {exporter_ip: {application_id: (name, description)}}.
+NF9_MAX_APPLICATIONS_PER_EXPORTER = 4096
+_nf9_app_names: BoundedDict = BoundedDict(NF9_MAX_EXPORTERS)
+# Names learned or changed, waiting to be stored (``_flush_application_names``
+# on the event loop): (exporter_ip, application_id, name, description).
+# deque appends and pops are thread safe; a flood past the cap drops the oldest.
+_app_names_pending: deque[tuple[str, str, str, str]] = deque(maxlen=4 * NF9_MAX_APPLICATIONS_PER_EXPORTER)
+
+
+def _ipfix_split_record(
+    buf: bytes, pos: int, template: tuple[tuple[int, int, int], ...]
+) -> tuple[list[tuple[int, bytes]] | None, int]:
+    """Cut one IPFIX data record with variable-length fields out of ``buf``
+    at ``pos``. Returns ``([(type, value), ...], end)``; an enterprise field
+    has type -1. A variable-length value starts with one length byte, or
+    255 and a 2-byte length. ``None`` when the record runs past ``buf``."""
+    end = len(buf)
+    values = []
+    for f_type, f_len, pen in template:
+        if f_len == IPFIX_VARLEN:
+            if pos >= end:
+                return None, pos
+            f_len = buf[pos]
+            pos += 1
+            if f_len == 255:
+                if pos + 2 > end:
+                    return None, pos
+                f_len = struct.unpack_from("!H", buf, pos)[0]
+                pos += 2
+        if pos + f_len > end:
+            return None, pos
+        values.append((-1 if pen else f_type, buf[pos : pos + f_len]))
+        pos += f_len
+    return values, pos
+
+
+def _nf9_split_records(
+    data: bytes, template: tuple[tuple[int, int, int], ...], ipfix: bool, budget: int
+) -> list[list[tuple[int, bytes]]]:
+    """The records of one data set as ``[(type, value), ...]`` lists, at most
+    ``budget`` of them; an enterprise field has type -1."""
+    varlen = any(f_len == IPFIX_VARLEN for _, f_len, _ in template)
+    if varlen and not ipfix:
+        return []  # v9 has no variable-length fields: no record fits
+    min_len = sum(1 if f_len == IPFIX_VARLEN else f_len for _, f_len, _ in template)
+    if min_len <= 0:
+        return []
+    # Fixed-length template: each field's slice of a record, worked out once.
+    layout = []
+    if not varlen:
+        at = 0
+        for f_type, f_len, pen in template:
+            layout.append((-1 if pen else f_type, at, at + f_len))
+            at += f_len
+    out: list[list[tuple[int, bytes]]] = []
+    end = len(data)
+    offset = 0
+    # A tail shorter than the shortest record is set padding.
+    while offset + min_len <= end and len(out) < budget:
+        if varlen:
+            values, offset = _ipfix_split_record(data, offset, template)
+            if values is None:
+                break  # a record cut short ends the set
+        else:
+            values = [(t, data[offset + i : offset + j]) for t, i, j in layout]
+            offset += min_len
+        out.append(values)
+    return out
+
+
+def _application_id(raw: bytes) -> str:
+    """An application ID (element 95) as ``<engine>:<selector>``: the first
+    byte is the classification engine, the rest the selector (RFC 6759)."""
+    if not raw:
+        return ""
+    return f"{raw[0]}:{int.from_bytes(raw[1:], 'big') if len(raw) > 1 else 0}"
+
+
+def _text(raw: bytes, limit: int) -> str:
+    return raw.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()[:limit]
+
+
+def _nf9_note_sampling(exporter_ip: str, sampler: int, rate: int) -> None:
+    samplers = _nf9_sampling.get(exporter_ip)
+    if samplers is None:
+        samplers = BoundedDict(NF9_MAX_SAMPLERS_PER_EXPORTER)
+    samplers[sampler] = rate
+    _nf9_sampling[exporter_ip] = samplers
+
+
+def _nf9_read_options_record(exporter_ip: str, values: list[tuple[int, bytes]]) -> None:
+    """Keep what one options data record says: an application's name
+    (element 95 with 96 and 94) or a sampler's rate (34, 305 or 50; with
+    the sampler 48 or selector 302 it names, else the exporter's rate)."""
+    fields = {f_type: raw for f_type, raw in values if f_type > 0}
+    app = fields.get(95)
+    if app:
+        app_id = _application_id(app)
+        name = _text(fields.get(NF9_APPLICATION_NAME, b""), 128)
+        description = _text(fields.get(NF9_APPLICATION_DESCRIPTION, b""), 255)
+        if app_id and (name or description):
+            names = _nf9_app_names.get(exporter_ip)
+            if names is None:
+                names = BoundedDict(NF9_MAX_APPLICATIONS_PER_EXPORTER)
+                _nf9_app_names[exporter_ip] = names
+            if names.get(app_id) != (name, description):
+                names[app_id] = (name, description)
+                _app_names_pending.append((exporter_ip, app_id, name, description))
+    for interval_type in (34, 305, NF9_SAMPLER_RANDOM_INTERVAL):
+        raw = fields.get(interval_type)
+        if raw:
+            rate = int.from_bytes(raw, "big")
+            if rate > 0:
+                sampler_raw = fields.get(48) or fields.get(302)
+                sampler = int.from_bytes(sampler_raw, "big") if sampler_raw else -1
+                _nf9_note_sampling(exporter_ip, sampler, rate)
+            break
+
+
+def _nf9_record_rate(exporter_ip: str, rec: dict) -> int:
+    """The sampling rate of one flow record: its own interval, else its
+    sampler's, else the exporter's (the only sampler it has, when it named
+    one); 1 when unknown."""
+    rate = int(rec.get("sampling_interval") or 0)
+    if rate > 0:
+        return rate
+    samplers = _nf9_sampling.get(exporter_ip)
+    if not samplers:
+        return 1
+    if "sampler_id" in rec and rec["sampler_id"] in samplers:
+        return int(samplers[rec["sampler_id"]])
+    if -1 in samplers:
+        return int(samplers[-1])
+    if len(samplers) == 1:
+        return int(next(iter(samplers.values())))
+    return 1
+
+
+def _latest_nf9_sampling_rate(exporter_ip: str) -> int:
+    """The highest sampling rate an exporter's options data or v5 headers
+    gave, or 0."""
+    return max(_nf9_sampling.get(exporter_ip, {}).values(), default=0)
+
+
+def _nf9_flow_record(exporter_ip: str, values: list[tuple[int, bytes]], ipfix: bool) -> dict:
+    rec: dict[str, str | int] = {}
+    for f_type, raw in values:
+        if f_type in (8, 12):  # IPv4 addresses
+            if len(raw) == 4:
+                rec[NF9_FIELDS[f_type]] = socket.inet_ntoa(raw)
+        elif f_type in (27, 28):  # IPv6 addresses (an IPv4 one wins when both are sent)
+            if len(raw) == 16:
+                rec.setdefault(NF9_FIELDS[f_type], socket.inet_ntop(socket.AF_INET6, raw))
+        elif f_type == 95:
+            rec["application_id"] = _application_id(raw)
+        elif f_type in _NF9_INT_FIELDS:
+            rec[NF9_FIELDS[f_type]] = int.from_bytes(raw, "big") if raw else 0
+    octets = int(rec.get("in_bytes", rec.get("total_bytes", 0)))
+    packets = int(rec.get("in_pkts", rec.get("total_pkts", 0)))
+    rate = _nf9_record_rate(exporter_ip, rec)
+    if rate > 1:
+        octets *= rate
+        packets *= rate
+    tos = int(rec["tos"]) if "tos" in rec else (int(rec.get("dscp", 0)) << 2) & 0xFF
+    now_iso = datetime.now(UTC).isoformat()
+    return {
+        "exporter_ip": exporter_ip,
+        "flow_type": "ipfix" if ipfix else "netflow_v9",
+        "src_ip": rec.get("src_ip", ""),
+        "dst_ip": rec.get("dst_ip", ""),
+        "src_port": rec.get("src_port", 0),
+        "dst_port": rec.get("dst_port", 0),
+        "protocol": rec.get("protocol", 0),
+        "bytes": octets,
+        "packets": packets,
+        "src_as": rec.get("src_as", 0),
+        "dst_as": rec.get("dst_as", 0),
+        "input_if": rec.get("input_if", 0),
+        "output_if": rec.get("output_if", 0),
+        "tos": tos,
+        "tcp_flags": rec.get("tcp_flags", 0),
+        "start_time": now_iso,
+        "end_time": now_iso,
+        "application_id": rec.get("application_id", ""),
+    }
 
 
 def parse_netflow_v9(data: bytes, addr: tuple) -> list[dict]:
-    """Parse NetFlow v9 / IPFIX packet. Returns flow records."""
+    """Parse a NetFlow v9 or IPFIX packet. Returns flow records.
+
+    Templates come in v9 set 0 or IPFIX set 2, options templates in v9 set 1
+    or IPFIX set 3. Options data gives application names and sampler
+    rates (kept per exporter); flow records are scaled by their sampling
+    rate. IPv4 and IPv6 addresses, the application ID and DSCP are read.
+    IPFIX variable-length fields are decoded and enterprise fields are
+    skipped."""
     if len(data) < 20:
         return []
 
@@ -316,9 +692,10 @@ def parse_netflow_v9(data: bytes, addr: tuple) -> list[dict]:
         return []
 
     exporter_ip = addr[0]
-    count = struct.unpack("!H", data[2:4])[0]
+    ipfix = version == 10
     records: list[dict] = []
-    offset = 20 if version == 9 else 16  # v9 header=20, IPFIX header=16
+    budget = NF9_MAX_RECORDS_PER_PACKET
+    offset = 16 if ipfix else 20  # v9 header=20, IPFIX header=16
 
     while offset < len(data) - 4:
         flowset_id, flowset_length = struct.unpack("!HH", data[offset : offset + 4])
@@ -329,69 +706,34 @@ def parse_netflow_v9(data: bytes, addr: tuple) -> list[dict]:
         flowset_data = data[offset + 4 : offset + flowset_length]
         offset += flowset_length
 
-        if flowset_id == 0:
-            # Template FlowSet
-            tpl_offset = 0
-            while tpl_offset < len(flowset_data) - 4:
-                tpl_id, field_count = struct.unpack("!HH", flowset_data[tpl_offset : tpl_offset + 4])
-                tpl_offset += 4
-                spec = flowset_data[tpl_offset : tpl_offset + 4 * field_count]
-                tpl_offset += 4 * field_count
-                _nf9_store_template(exporter_ip, tpl_id, field_count, spec)
+        if flowset_id == (IPFIX_TEMPLATE_SET if ipfix else NF9_TEMPLATE_SET):
+            _nf9_read_template_set(exporter_ip, flowset_data, ipfix, options=False)
 
-        elif flowset_id >= 256:
+        elif ipfix and flowset_id == IPFIX_OPTIONS_TEMPLATE_SET:
+            _nf9_read_template_set(exporter_ip, flowset_data, ipfix, options=True)
+
+        elif not ipfix and flowset_id == NF9_OPTIONS_TEMPLATE_SET:
+            _nf9_read_v9_options_set(exporter_ip, flowset_data)
+
+        elif flowset_id >= 256 and budget > 0:
+            options = _nf9_options_templates.get(exporter_ip)
+            option_template = options.get(flowset_id) if options else None
+            if option_template:
+                for values in _nf9_split_records(flowset_data, option_template, ipfix, budget):
+                    budget -= 1
+                    _nf9_read_options_record(exporter_ip, values)
+                continue
             # Data FlowSet
             templates = _nf9_templates.get(exporter_ip)
-            tpl_spec = templates.get(flowset_id) if templates else None
-            if not templates or not tpl_spec:
+            template = templates.get(flowset_id) if templates else None
+            if not templates or not template:
                 continue
             # In use: keep it ahead of templates nobody sends data for.
-            templates[flowset_id] = tpl_spec
+            templates[flowset_id] = template
             _nf9_templates[exporter_ip] = templates
-            template = list(struct.iter_unpack("!HH", tpl_spec))
-
-            record_len = sum(f_len for _, f_len in template)
-            if record_len <= 0:
-                continue
-
-            rec_offset = 0
-            while rec_offset + record_len <= len(flowset_data) and len(records) < NF9_MAX_RECORDS_PER_PACKET:
-                rec: dict[str, str | int] = {}
-                field_offset = rec_offset
-                for f_type, f_len in template:
-                    raw = flowset_data[field_offset : field_offset + f_len]
-                    field_offset += f_len
-
-                    if f_type in (8, 12):  # IP addresses
-                        if len(raw) == 4:
-                            rec[NF9_FIELDS.get(f_type, f"f{f_type}")] = socket.inet_ntoa(raw)
-                    elif f_type in (1, 2, 4, 5, 6, 7, 10, 11, 14, 16, 17):
-                        val = int.from_bytes(raw, "big") if raw else 0
-                        rec[NF9_FIELDS.get(f_type, f"f{f_type}")] = val
-
-                rec_offset += record_len
-
-                records.append(
-                    {
-                        "exporter_ip": exporter_ip,
-                        "flow_type": f"netflow_v{version}",
-                        "src_ip": rec.get("src_ip", ""),
-                        "dst_ip": rec.get("dst_ip", ""),
-                        "src_port": rec.get("src_port", 0),
-                        "dst_port": rec.get("dst_port", 0),
-                        "protocol": rec.get("protocol", 0),
-                        "bytes": rec.get("in_bytes", 0),
-                        "packets": rec.get("in_pkts", 0),
-                        "src_as": rec.get("src_as", 0),
-                        "dst_as": rec.get("dst_as", 0),
-                        "input_if": rec.get("input_if", 0),
-                        "output_if": rec.get("output_if", 0),
-                        "tos": rec.get("tos", 0),
-                        "tcp_flags": rec.get("tcp_flags", 0),
-                        "start_time": datetime.now(UTC).isoformat(),
-                        "end_time": datetime.now(UTC).isoformat(),
-                    }
-                )
+            for values in _nf9_split_records(flowset_data, template, ipfix, budget):
+                budget -= 1
+                records.append(_nf9_flow_record(exporter_ip, values, ipfix))
 
     return records
 
@@ -440,7 +782,9 @@ def _decode_raw_packet_header(header: bytes) -> dict:
         ethertype = int.from_bytes(header[ip_offset + 2 : ip_offset + 4], "big")
         ip_offset += 4
 
-    if ethertype != 0x0800:  # not IPv4 - bail (IPv6/ARP/MPLS not in flow_records schema)
+    if ethertype == 0x86DD:
+        return _decode_ipv6_header(header, ip_offset)
+    if ethertype != 0x0800:  # not IP (ARP, MPLS): no flow record
         return {}
     if len(header) < ip_offset + 20:
         return {}
@@ -472,7 +816,37 @@ def _decode_raw_packet_header(header: bytes) -> dict:
         "src_port": src_port,
         "dst_port": dst_port,
         "protocol": protocol,
+        "tos": ip_hdr[1],
         "ip_total_length": total_length,
+    }
+
+
+def _decode_ipv6_header(header: bytes, ip_offset: int) -> dict:
+    """The fields of a sampled IPv6 header at ``ip_offset`` (as
+    ``_decode_raw_packet_header``): the traffic class is the ``tos``, the
+    ports are read when the next header is TCP or UDP (an extension header
+    leaves them 0). ``{}`` when the header is truncated."""
+    if len(header) < ip_offset + 40:
+        return {}
+    ip_hdr = header[ip_offset : ip_offset + 40]
+    if (ip_hdr[0] >> 4) != 6:
+        return {}
+    traffic_class = ((ip_hdr[0] & 0x0F) << 4) | (ip_hdr[1] >> 4)
+    payload_length = int.from_bytes(ip_hdr[4:6], "big")
+    next_header = ip_hdr[6]
+    src_port = dst_port = 0
+    l4_offset = ip_offset + 40
+    if next_header in (6, 17) and len(header) >= l4_offset + 4:
+        src_port = int.from_bytes(header[l4_offset : l4_offset + 2], "big")
+        dst_port = int.from_bytes(header[l4_offset + 2 : l4_offset + 4], "big")
+    return {
+        "src_ip": socket.inet_ntop(socket.AF_INET6, ip_hdr[8:24]),
+        "dst_ip": socket.inet_ntop(socket.AF_INET6, ip_hdr[24:40]),
+        "src_port": src_port,
+        "dst_port": dst_port,
+        "protocol": next_header,
+        "tos": traffic_class,
+        "ip_total_length": payload_length + 40,
     }
 
 
@@ -681,7 +1055,7 @@ def _parse_sflow_flow_sample(sample: bytes, exporter_ip: str, expanded: bool) ->
                 "dst_as": 0,
                 "input_if": 0,
                 "output_if": 0,
-                "tos": 0,
+                "tos": decoded.get("tos", 0),
                 "tcp_flags": 0,
                 # start_time / end_time filled in by parse_sflow()
             }
@@ -711,10 +1085,10 @@ def _decode_batch(mode: str, batch: list[tuple[bytes, tuple]]) -> list[tuple[tup
                 sampling_rate = _latest_sflow_sampling_rate(addr[0])
             elif struct.unpack("!H", data[:2])[0] == 5:
                 records = parse_netflow_v5(data, addr)
-                sampling_rate = 0
+                sampling_rate = _latest_nf9_sampling_rate(addr[0])
             else:
                 records = parse_netflow_v9(data, addr)
-                sampling_rate = 0
+                sampling_rate = _latest_nf9_sampling_rate(addr[0])
         except Exception as exc:
             LOGGER.debug("flow_collector: decode of a datagram from %s failed: %s", addr[0], type(exc).__name__)
             continue
@@ -726,6 +1100,53 @@ def _decode_batch(mode: str, batch: list[tuple[bytes, tuple]]) -> list[tuple[tup
 # ═════════════════════════════════════════════════════════════════════════════
 # UDP Flow Receiver Protocol
 # ═════════════════════════════════════════════════════════════════════════════
+
+
+def _record_row(rec: dict, host_id: int | None) -> tuple:
+    """A decoded flow record as a ``flow_records`` row
+    (``db.create_flow_records_batch``)."""
+    return (
+        rec["exporter_ip"],
+        host_id,
+        rec["flow_type"],
+        rec["src_ip"],
+        rec["dst_ip"],
+        rec["src_port"],
+        rec["dst_port"],
+        rec["protocol"],
+        rec["bytes"],
+        rec["packets"],
+        rec["src_as"],
+        rec["dst_as"],
+        rec["input_if"],
+        rec["output_if"],
+        rec["tos"],
+        rec["tcp_flags"],
+        rec["start_time"],
+        rec["end_time"],
+        rec.get("application_id", ""),
+    )
+
+
+async def ingest_relayed_flows(exports: list[tuple[str, int | None, list[dict], int, int]]) -> int:
+    """Store flow exports a remote poller decoded at its site
+    (docs/remote-pollers.md): ``(exporter address, its host id, records,
+    sampling rate, datagrams)`` each, with records already checked
+    (``remote_poller_protocol.clean_flow_record``). The records are written
+    as the UDP listener writes its own, and each exporter is counted for
+    its datagrams. Returns how many records were stored."""
+    rows: list[tuple] = []
+    for exporter_ip, host_id, records, sampling_rate, datagrams in exports:
+        if not records:
+            continue
+        rows.extend(_record_row(rec, host_id) for rec in records)
+        flow_type = str(records[0]["flow_type"])
+        last_record_at = records[-1].get("end_time")
+        for _ in range(max(1, int(datagrams))):
+            _note_exporter_packet(exporter_ip, flow_type, host_id, last_record_at, sampling_rate)
+    stored = await db.create_flow_records_batch(rows) if rows else 0
+    await _flush_exporter_stats()
+    return int(stored or 0)
 
 
 class _FlowCollectorProtocol(asyncio.DatagramProtocol):
@@ -832,28 +1253,7 @@ class _FlowCollectorProtocol(asyncio.DatagramProtocol):
                     _flow_records_dropped += 1
                     _flow_records_dropped_total += 1
                     continue
-                self._buffer.append(
-                    (
-                        rec["exporter_ip"],
-                        host_id,
-                        rec["flow_type"],
-                        rec["src_ip"],
-                        rec["dst_ip"],
-                        rec["src_port"],
-                        rec["dst_port"],
-                        rec["protocol"],
-                        rec["bytes"],
-                        rec["packets"],
-                        rec["src_as"],
-                        rec["dst_as"],
-                        rec["input_if"],
-                        rec["output_if"],
-                        rec["tos"],
-                        rec["tcp_flags"],
-                        rec["start_time"],
-                        rec["end_time"],
-                    )
-                )
+                self._buffer.append(_record_row(rec, host_id))
 
             # Per-exporter telemetry: count this packet (not per-record) so the
             # number matches what the device actually sent over the wire. Pure
@@ -888,11 +1288,13 @@ class _FlowCollectorProtocol(asyncio.DatagramProtocol):
         _log_flow_records_dropped()
 
     async def _periodic_flush(self):
-        """Flush buffer and pending exporter stats periodically (every 10 seconds)."""
+        """Flush buffer, pending exporter stats and application names
+        periodically (every 10 seconds)."""
         while True:
             await asyncio.sleep(10)
             await self._flush_buffer()
             await _flush_exporter_stats()
+            await _flush_application_names()
 
     async def close(self) -> None:
         """Stop the listener's work: decode and store every datagram already
@@ -1040,6 +1442,25 @@ async def _flush_exporter_stats() -> None:
             LOGGER.debug("flow_collector: exporter upsert failed for %s: %s", exporter_ip, type(exc).__name__)
 
 
+async def _flush_application_names() -> int:
+    """Store the application names the decode thread learned from options
+    data since the last flush (``_app_names_pending``). Best effort: never
+    raises; returns the rows written."""
+    entries = []
+    while _app_names_pending:
+        try:
+            entries.append(_app_names_pending.popleft())
+        except IndexError:
+            break
+    if not entries:
+        return 0
+    try:
+        return await db.upsert_flow_application_names(entries)
+    except Exception as exc:
+        LOGGER.debug("flow_collector: application name upsert failed: %s", type(exc).__name__)
+        return 0
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Collector Lifecycle
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1120,6 +1541,7 @@ async def stop_flow_collector() -> bool:
         _flow_protocol = None
 
     await _flush_exporter_stats()
+    await _flush_application_names()
     FLOW_COLLECTOR_CONFIG["enabled"] = False
     LOGGER.info("flow_collector: stopped")
     return True
@@ -1150,20 +1572,127 @@ async def flow_aggregation_loop() -> None:
 async def flow_aggregation_cycle():
     """Hourly upkeep: re-read the exporter cache, so interface addresses a
     discovery recorded without a host edit resolve their exporters within
-    the hour, and prune old records. The flow views aggregate the raw
-    records (one scan per view, ``db.get_flow_overview``); no summaries are
-    written, and the ones an older release wrote age out at
-    ``summary_retention_days``."""
+    the hour; write the hourly summaries of the hours that ended
+    (``db.summarize_flow_hours``), which the views read past the raw
+    records; then prune old records and summaries. The old
+    ``flow_summaries`` rows an older release wrote age out at
+    ``summary_retention_days`` too."""
     await sync_exporter_hosts()
+
+    try:
+        written = await db.summarize_flow_hours(flow_retention_hours())
+        if written:
+            LOGGER.info("flow_collector: summarized %d hours of flow records", written)
+    except Exception as exc:
+        LOGGER.warning("flow_collector: hourly summary failed: %s", type(exc).__name__)
 
     # Cleanup old raw records
     cleaned = await db.cleanup_old_flow_records(flow_retention_hours())
     if cleaned > 0:
         LOGGER.info("flow_collector: cleaned up %d old flow records", cleaned)
-    summary_days = int(FLOW_COLLECTOR_CONFIG.get("summary_retention_days", 30))
+    summary_days = int(FLOW_COLLECTOR_CONFIG.get("summary_retention_days", 90))
     cleaned = await db.cleanup_old_flow_summaries(summary_days)
     if cleaned > 0:
         LOGGER.info("flow_collector: cleaned up %d old flow summaries", cleaned)
+    cleaned = await db.cleanup_old_flow_hourly(summary_days)
+    if cleaned > 0:
+        LOGGER.info("flow_collector: cleaned up %d old hourly flow summaries", cleaned)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Flow alerts
+# ═════════════════════════════════════════════════════════════════════════════
+
+FLOW_ALERT_TYPE = "flow"
+FLOW_ALERT_METRIC = "flow_traffic"
+# Seconds between evaluations of the flow alert rules.
+FLOW_ALERT_INTERVAL_SECONDS = 60
+FLOW_ALERT_KINDS = ("talker", "application", "interface")
+FLOW_ALERT_SEVERITIES = ("info", "warning", "critical")
+_flow_alert_task: asyncio.Task | None = None
+
+
+def flow_alert_key(rule_id: int) -> str:
+    """The dedup key of a flow alert rule's alert."""
+    return f"flow_rule:{int(rule_id)}"
+
+
+def _rule_subject(rule: dict) -> str:
+    label = rule.get("match_label") or rule.get("match_value") or ""
+    if rule.get("kind") == "interface":
+        label = label or f"interface {rule.get('if_index')}"
+        return f"{label} on {rule.get('hostname') or 'its exporter'}"
+    if rule.get("kind") == "talker":
+        side = {"src": " as source", "dst": " as destination"}.get(str(rule.get("direction")), "")
+        return f"{label}{side}"
+    return label
+
+
+async def evaluate_flow_alert_rules() -> dict[str, int]:
+    """One pass of the flow alert rules: each enabled rule's rate over its
+    window (bits per second of the matching raw records, in Mbps) is kept on
+    the rule; over the threshold an alert is raised (one open alert per
+    rule, ``flow_alert_key``; an alert suppression of the exporter host, or
+    a global one for a rule with no host, holds it back), at or under it the
+    rule's open alert resolves. A rule that fails is logged and skipped.
+    Returns the counts ``evaluated``, ``raised`` and ``resolved``."""
+    counts = {"evaluated": 0, "raised": 0, "resolved": 0}
+    for rule in await db.list_flow_alert_rules(enabled_only=True):
+        try:
+            window = max(1, int(rule.get("window_minutes") or 5))
+            mbps = (await db.get_flow_rule_bytes(rule)) * 8 / (window * 60) / 1_000_000
+            await db.record_flow_alert_rule_value(int(rule["id"]), mbps)
+            counts["evaluated"] += 1
+            threshold = float(rule["threshold_mbps"])
+            key = flow_alert_key(int(rule["id"]))
+            if mbps <= threshold:
+                counts["resolved"] += await db.resolve_monitoring_alerts(key)
+                continue
+            host_id = rule.get("host_id")
+            if await db.is_alert_suppressed(int(host_id or 0), FLOW_ALERT_METRIC, rule.get("group_id")):
+                continue
+            subject = _rule_subject(rule)
+            await db.create_monitoring_alert(
+                host_id=int(host_id) if host_id is not None else None,
+                poll_id=None,
+                alert_type=FLOW_ALERT_TYPE,
+                metric=FLOW_ALERT_METRIC,
+                message=(
+                    f"Flow traffic of {subject} at {mbps:.2f} Mbps over the last {window} min "
+                    f"is above {threshold:g} Mbps (rule {rule['name']})"
+                ),
+                severity=str(rule.get("severity") or "warning"),
+                value=round(mbps, 3),
+                threshold=threshold,
+                dedup_key=key,
+                channel_ids=str(rule.get("channel_ids") or ""),
+                hostname=str(rule.get("hostname") or ""),
+                subject_kind="" if host_id is not None else "flow",
+                subject_ref="" if host_id is not None else str(rule["id"]),
+                subject_name="" if host_id is not None else str(rule["name"]),
+            )
+            counts["raised"] += 1
+        except Exception as exc:
+            LOGGER.warning("flow_collector: flow alert rule %s failed: %s", rule.get("id"), type(exc).__name__)
+    return counts
+
+
+async def flow_alert_loop() -> None:
+    """Background loop: evaluate the flow alert rules every
+    ``FLOW_ALERT_INTERVAL_SECONDS`` while the collector is enabled, once per
+    interval across the servers sharing the database."""
+    while True:
+        await asyncio.sleep(FLOW_ALERT_INTERVAL_SECONDS)
+        if not FLOW_COLLECTOR_CONFIG.get("enabled"):
+            continue
+        try:
+            if not await db.claim_scheduled_run("flow_alerts", claim_gap(FLOW_ALERT_INTERVAL_SECONDS, 10)):
+                continue
+            await evaluate_flow_alert_rules()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning("flow_collector: flow alert pass failed: %s", type(exc).__name__)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1180,17 +1709,31 @@ async def _flow_scope(request: Request | None, host_id: int | None) -> dict:
     return scope_kwargs
 
 
+async def _view(
+    part: str, host_id: int | None, hours: int, limit: int, bucket_minutes: int, scope_kwargs: dict
+) -> list[dict]:
+    """One part of ``db.get_flow_overview`` for a window past the raw
+    records' retention: from the hourly summaries."""
+    found = await db.get_flow_overview(
+        host_id, hours, limit, bucket_minutes, parts=[part], raw_hours=flow_retention_hours(), **scope_kwargs
+    )
+    return found[part]
+
+
 @router.get("/api/flows/top-talkers")
 @scoped("list")
 async def api_top_talkers(
     host_id: int | None = Query(None),
-    hours: int = Query(1, ge=1, le=168),
+    hours: int = Query(1, ge=1, le=FLOW_MAX_WINDOW_HOURS),
     direction: str = Query("src"),
     limit: int = Query(20, ge=1, le=100),
     request: Request = None,  # type: ignore[assignment]
 ):
     scope_kwargs = await _flow_scope(request, host_id)
-    results = await db.get_flow_top_talkers(host_id, hours, direction, limit, **scope_kwargs)
+    if hours <= flow_retention_hours():
+        results = await db.get_flow_top_talkers(host_id, hours, direction, limit, **scope_kwargs)
+    else:
+        results = await _view("top_src" if direction == "src" else "top_dst", host_id, hours, limit, 5, scope_kwargs)
     return await _with_talker_networks(results)
 
 
@@ -1206,14 +1749,72 @@ async def _with_talker_networks(*talker_lists: list[dict]) -> list[dict]:
     return talker_lists[0]
 
 
-def _with_service_names(rows: list[dict]) -> list[dict]:
-    """Application rows (``port``, ``protocol``) with ``service_name`` and
-    ``protocol_name``."""
+async def _with_application_names(rows: list[dict]) -> list[dict]:
+    """Application rows (``split_app_key``: ``application_id``,
+    ``definition_id``, ``port``, ``protocol``) with ``service_name`` (the
+    name shown), ``application_source`` (``exporter``: the name the exporter
+    sent in its options data; ``custom``: a user definition; ``port``: the
+    well-known port), ``description`` and ``protocol_name``."""
+    names = await db.get_flow_application_names(r["application_id"] for r in rows if r.get("application_id"))
+    definitions = await db.get_flow_app_definitions(r["definition_id"] for r in rows if r.get("definition_id"))
     for r in rows:
         port = r.get("port", 0)
         proto = r.get("protocol", 0)
-        r["service_name"] = PORT_SERVICES.get(port, f"port-{port}")
-        r["protocol_name"] = PROTOCOL_NAMES.get(proto, f"proto-{proto}")
+        r["description"] = ""
+        if r.get("application_id"):
+            known = names.get(r["application_id"])
+            r["service_name"] = known["name"] if known else f"application {r['application_id']}"
+            r["description"] = known["description"] if known else ""
+            r["application_source"] = "exporter"
+            r["protocol_name"] = ""
+        elif r.get("definition_id") is not None:
+            definition = definitions.get(int(r["definition_id"]))
+            r["service_name"] = definition["name"] if definition else f"definition {r['definition_id']}"
+            r["application_source"] = "custom"
+            def_proto = int(definition["protocol"]) if definition else 0
+            r["protocol_name"] = PROTOCOL_NAMES.get(def_proto, f"proto-{def_proto}") if def_proto else "any"
+            if definition:
+                low, high = int(definition["port_low"]), int(definition["port_high"])
+                r["description"] = f"port {low}" if low == high else f"ports {low}-{high}"
+        else:
+            r["service_name"] = PORT_SERVICES.get(port, f"port-{port}")
+            r["application_source"] = "port"
+            r["protocol_name"] = PROTOCOL_NAMES.get(proto, f"proto-{proto}")
+    return rows
+
+
+# DSCP code points by name (RFC 2474, 2597, 3246, 5865).
+DSCP_NAMES = {
+    0: "Default (CS0)",
+    8: "CS1",
+    10: "AF11",
+    12: "AF12",
+    14: "AF13",
+    16: "CS2",
+    18: "AF21",
+    20: "AF22",
+    22: "AF23",
+    24: "CS3",
+    26: "AF31",
+    28: "AF32",
+    30: "AF33",
+    32: "CS4",
+    34: "AF41",
+    36: "AF42",
+    38: "AF43",
+    40: "CS5",
+    44: "VOICE-ADMIT",
+    46: "EF",
+    48: "CS6",
+    56: "CS7",
+}
+
+
+def _with_dscp_names(rows: list[dict]) -> list[dict]:
+    """DSCP rows (``dscp``) with ``dscp_name``."""
+    for r in rows:
+        value = int(r.get("dscp") or 0)
+        r["dscp_name"] = DSCP_NAMES.get(value, f"DSCP {value}")
     return rows
 
 
@@ -1221,31 +1822,37 @@ def _with_service_names(rows: list[dict]) -> list[dict]:
 @scoped("list")
 async def api_top_applications(
     host_id: int | None = Query(None),
-    hours: int = Query(1, ge=1, le=168),
+    hours: int = Query(1, ge=1, le=FLOW_MAX_WINDOW_HOURS),
     limit: int = Query(20, ge=1, le=100),
     request: Request = None,  # type: ignore[assignment]
 ):
     scope_kwargs = await _flow_scope(request, host_id)
-    return _with_service_names(await db.get_flow_top_applications(host_id, hours, limit, **scope_kwargs))
+    if hours <= flow_retention_hours():
+        rows = await db.get_flow_top_applications(host_id, hours, limit, **scope_kwargs)
+    else:
+        rows = await _view("top_applications", host_id, hours, limit, 5, scope_kwargs)
+    return await _with_application_names(rows)
 
 
 @router.get("/api/flows/top-conversations")
 @scoped("list")
 async def api_top_conversations(
     host_id: int | None = Query(None),
-    hours: int = Query(1, ge=1, le=168),
+    hours: int = Query(1, ge=1, le=FLOW_MAX_WINDOW_HOURS),
     limit: int = Query(20, ge=1, le=100),
     request: Request = None,  # type: ignore[assignment]
 ):
     scope_kwargs = await _flow_scope(request, host_id)
-    return await db.get_flow_top_conversations(host_id, hours, limit, **scope_kwargs)
+    if hours <= flow_retention_hours():
+        return await db.get_flow_top_conversations(host_id, hours, limit, **scope_kwargs)
+    return await _view("top_conversations", host_id, hours, limit, 5, scope_kwargs)
 
 
 @router.get("/api/flows/top-interfaces")
 @scoped("list")
 async def api_top_interfaces(
     host_id: int | None = Query(None),
-    hours: int = Query(1, ge=1, le=168),
+    hours: int = Query(1, ge=1, le=FLOW_MAX_WINDOW_HOURS),
     limit: int = Query(20, ge=1, le=100),
     request: Request = None,  # type: ignore[assignment]
 ):
@@ -1254,7 +1861,10 @@ async def api_top_interfaces(
     ``None`` when the host has no name for it) and the bytes that entered
     and left on it."""
     scope_kwargs = await _flow_scope(request, host_id)
-    rows = await db.get_flow_top_interfaces(host_id, hours, limit, **scope_kwargs)
+    if hours <= flow_retention_hours():
+        rows = await db.get_flow_top_interfaces(host_id, hours, limit, **scope_kwargs)
+    else:
+        rows = await _view("top_interfaces", host_id, hours, limit, 5, scope_kwargs)
     return await db.with_interface_names(rows)
 
 
@@ -1262,42 +1872,283 @@ async def api_top_interfaces(
 @scoped("list")
 async def api_flow_timeline(
     host_id: int | None = Query(None),
-    hours: int = Query(6, ge=1, le=168),
+    hours: int = Query(6, ge=1, le=FLOW_MAX_WINDOW_HOURS),
     bucket_minutes: int = Query(5, ge=1, le=60),
     request: Request = None,  # type: ignore[assignment]
 ):
     scope_kwargs = await _flow_scope(request, host_id)
-    return await db.get_flow_timeline(host_id, hours, bucket_minutes, **scope_kwargs)
+    if hours <= flow_retention_hours():
+        return await db.get_flow_timeline(host_id, hours, bucket_minutes, **scope_kwargs)
+    return await _view("timeline", host_id, hours, 20, bucket_minutes, scope_kwargs)
 
 
 @router.get("/api/flows/overview")
 @scoped("list")
 async def api_flow_overview(
     host_id: int | None = Query(None),
-    hours: int = Query(1, ge=1, le=168),
+    hours: int = Query(1, ge=1, le=FLOW_MAX_WINDOW_HOURS),
     limit: int = Query(20, ge=1, le=100),
     bucket_minutes: int = Query(5, ge=1, le=60),
     parts: str = Query("", max_length=200),
+    # Annotated, so an in-process call without them gets the plain defaults.
+    if_name: Annotated[str, Query(max_length=200)] = "",
+    if_index: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
     request: Request = None,  # type: ignore[assignment]
 ) -> dict:
     """Flow views from one scan of the records: ``top_src``, ``top_dst``,
-    ``top_applications``, ``top_conversations``, ``top_interfaces`` and
-    ``timeline``, each as the endpoint of that name returns it for the same
-    arguments. ``parts``: a comma-separated choice of those (empty: all), so
-    a page shows what one tab needs without computing the rest."""
+    ``top_applications``, ``top_conversations``, ``top_dscp``,
+    ``top_src_as``, ``top_dst_as``, ``top_interfaces`` and ``timeline``,
+    each as the endpoint of that name returns it for the same arguments.
+    ``parts``: a comma-separated choice of those (empty: all), so a page
+    shows what one tab needs without computing the rest.
+
+    A window longer than the raw records are kept (``retention_hours``) is
+    read from the hourly summaries: ``source`` says which (``raw`` or
+    ``hourly``), and ``bucket_minutes`` is then 60.
+
+    One interface of ``host_id`` (``if_name``, as the device's interface
+    table or flow interface names call it, or ``if_index``, the number the
+    records carry): only the flows that entered or left on it, named in
+    ``interface`` (``{if_index, if_name}``). The hourly summaries keep no
+    interface per talker, so the window is then cut to the raw records:
+    ``hours`` says the window shown. A name no interface of the host has
+    is a 404."""
     chosen = [p.strip() for p in parts.split(",") if p.strip()]
     if set(chosen) - set(db.FLOW_OVERVIEW_PARTS):
         raise HTTPException(400, f"parts must be among: {', '.join(db.FLOW_OVERVIEW_PARTS)}")
     scope_kwargs = await _flow_scope(request, host_id)
+    raw_hours = flow_retention_hours()
+    interface = await _flow_interface(host_id, if_name.strip(), if_index)
+    if interface is not None:
+        hours = min(hours, raw_hours)
+    hourly = hours > raw_hours
     found = await db.get_flow_overview(
-        host_id, hours, limit, bucket_minutes, parts=chosen or None, **scope_kwargs
+        host_id,
+        hours,
+        limit,
+        bucket_minutes,
+        parts=chosen or None,
+        raw_hours=raw_hours,
+        if_index=interface["if_index"] if interface is not None else None,
+        **scope_kwargs,
     )
     if "top_src" in found or "top_dst" in found:
         await _with_talker_networks(found.get("top_src", []), found.get("top_dst", []))
-    _with_service_names(found.get("top_applications", []))
+    if "top_applications" in found:
+        await _with_application_names(found["top_applications"])
+    _with_dscp_names(found.get("top_dscp", []))
     if "top_interfaces" in found:
         found["top_interfaces"] = await db.with_interface_names(found["top_interfaces"])
-    return {**found, "hours": hours, "bucket_minutes": bucket_minutes}
+    return {
+        **found,
+        "hours": hours,
+        "bucket_minutes": 60 if hourly else bucket_minutes,
+        "source": "hourly" if hourly else "raw",
+        "interface": interface,
+    }
+
+
+async def _flow_interface(host_id: int | None, if_name: str, if_index: int | None) -> dict | None:
+    """The interface of ``host_id`` the flow overview is cut to: ``{if_index,
+    if_name}`` from a name (matched as the interface rules match one, so
+    ``Gi1/0/1`` finds ``GigabitEthernet1/0/1``) or the records' index; None
+    when neither is given. A 400 without ``host_id`` (an index means nothing
+    without its exporter), a 404 for a name the host does not have."""
+    if not if_name and if_index is None:
+        return None
+    if host_id is None:
+        raise HTTPException(400, "host_id is required with an interface")
+    names = (await db.get_flow_interface_names([host_id])).get(int(host_id), {})
+    if if_index is not None:
+        known = names.get(int(if_index)) or {}
+        return {"if_index": int(if_index), "if_name": known.get("name") or None}
+    wanted = interface_rules.normalize_interface_name(if_name)
+    for index in sorted(names):
+        entry = names[index]
+        candidates = (entry.get("name"), entry.get("device"))
+        if any(c and interface_rules.normalize_interface_name(str(c)) == wanted for c in candidates):
+            return {"if_index": int(index), "if_name": entry.get("name") or if_name}
+    raise HTTPException(404, "No interface of this device has that name")
+
+
+# ── Application definitions and flow alert rules ────────────────────────────
+
+
+def _int_field(body: dict, name: str, low: int, high: int, default: object = None) -> int:
+    value = body.get(name, default)
+    try:
+        number = int(value)
+    except TypeError, ValueError:
+        raise HTTPException(400, f"{name} must be a whole number") from None
+    if not low <= number <= high:
+        raise HTTPException(400, f"{name} must be between {low} and {high}")
+    return number
+
+
+def _name_field(body: dict, name: str = "name", limit: int = 100) -> str:
+    text = str(body.get(name) or "").strip()
+    if not text or len(text) > limit:
+        raise HTTPException(400, f"{name} must be 1 to {limit} characters")
+    return text
+
+
+def _app_definition_fields(body: dict) -> dict:
+    fields: dict[str, int | str] = {
+        "name": _name_field(body, limit=64),
+        "protocol": _int_field(body, "protocol", 0, 255, 0),
+        "port_low": _int_field(body, "port_low", 0, 65535),
+        "port_high": _int_field(body, "port_high", 0, 65535, body.get("port_low")),
+    }
+    if int(fields["port_high"]) < int(fields["port_low"]):
+        raise HTTPException(400, "port_high must not be below port_low")
+    return fields
+
+
+def _username(request: Request | None) -> str:
+    user = getattr(getattr(request, "state", None), "user", None)
+    return str(user.get("username") or "") if isinstance(user, dict) else ""
+
+
+@router.get("/api/flows/applications/definitions")
+@scope_exempt("user application names for ports: no host or inventory group data")
+async def api_list_app_definitions():
+    return {"definitions": await db.list_flow_app_definitions()}
+
+
+@admin_router.post("/api/admin/flows/applications/definitions", status_code=201)
+async def api_create_app_definition(body: dict, request: Request):
+    fields = _app_definition_fields(body)
+    def_id = await db.create_flow_app_definition(created_by=_username(request), **fields)
+    if def_id is None:
+        raise HTTPException(400, f"At most {db.FLOW_APP_DEFINITIONS_MAX} application definitions can be kept")
+    return {"id": def_id, **fields}
+
+
+@admin_router.put("/api/admin/flows/applications/definitions/{def_id}")
+async def api_update_app_definition(def_id: int, body: dict):
+    fields = _app_definition_fields(body)
+    if not await db.update_flow_app_definition(def_id, **fields):
+        raise HTTPException(404, "Application definition not found")
+    return {"id": def_id, **fields}
+
+
+@admin_router.delete("/api/admin/flows/applications/definitions/{def_id}")
+async def api_delete_app_definition(def_id: int):
+    if not await db.delete_flow_app_definition(def_id):
+        raise HTTPException(404, "Application definition not found")
+    return {"deleted": True}
+
+
+# An application key (``db.split_app_key``): an exporter's application ID,
+# a user definition, or a port and protocol.
+_APP_KEY_RE = re.compile(r"^(a:\d{1,3}:\d{1,20}|d:\d{1,10}|p:\d{1,5}/\d{1,3})$")
+
+
+async def _flow_rule_fields(body: dict) -> dict:
+    """The stored fields of a flow alert rule from a request ``body``
+    (400 naming the field that is wrong)."""
+    kind = str(body.get("kind") or "")
+    if kind not in FLOW_ALERT_KINDS:
+        raise HTTPException(400, f"kind must be one of: {', '.join(FLOW_ALERT_KINDS)}")
+    severity = str(body.get("severity") or "warning")
+    if severity not in FLOW_ALERT_SEVERITIES:
+        raise HTTPException(400, f"severity must be one of: {', '.join(FLOW_ALERT_SEVERITIES)}")
+    try:
+        threshold = float(body.get("threshold_mbps"))  # type: ignore[arg-type]
+    except TypeError, ValueError:
+        raise HTTPException(400, "threshold_mbps must be a number") from None
+    if not 0 < threshold <= 10_000_000:
+        raise HTTPException(400, "threshold_mbps must be above 0")
+    host_id: int | None = None
+    if body.get("host_id") not in ("", None):
+        host_id = _int_field(body, "host_id", 1, 2**31 - 1)
+        if await db.get_host(host_id) is None:
+            raise HTTPException(400, "host_id names no inventory host")
+    channels = body.get("channel_ids") or []
+    if not isinstance(channels, list):
+        raise HTTPException(400, "channel_ids must be a list")
+    fields: dict = {
+        "name": _name_field(body),
+        "kind": kind,
+        "severity": severity,
+        "threshold_mbps": threshold,
+        "window_minutes": _int_field(body, "window_minutes", 1, 1440, 5),
+        "enabled": 1 if body.get("enabled", True) else 0,
+        "channel_ids": ",".join(str(int(c)) for c in channels if str(c).isdigit()),
+        "host_id": host_id,
+        "if_index": None,
+        "match_value": "",
+        "match_label": str(body.get("match_label") or "").strip()[:128],
+    }
+    direction = str(body.get("direction") or "any")
+    value = str(body.get("match_value") or "").strip()
+    if kind == "talker":
+        try:
+            fields["match_value"] = str(ipaddress.ip_address(value))
+        except ValueError:
+            raise HTTPException(400, "match_value must be an IP address") from None
+        if direction not in ("src", "dst", "any"):
+            raise HTTPException(400, "direction must be src, dst or any")
+    elif kind == "application":
+        if not _APP_KEY_RE.match(value):
+            raise HTTPException(400, "match_value must be an application key (a:..., d:... or p:<port>/<protocol>)")
+        fields["match_value"] = value
+        if direction != "any":
+            raise HTTPException(400, "direction must be any for an application")
+    else:
+        if host_id is None:
+            raise HTTPException(400, "host_id is required for an interface rule")
+        fields["if_index"] = _int_field(body, "if_index", 1, 2**63 - 1)
+        if direction not in ("in", "out", "any"):
+            raise HTTPException(400, "direction must be in, out or any")
+    fields["direction"] = direction
+    return fields
+
+
+@router.get("/api/flows/alert-rules")
+@scoped("list")
+async def api_list_flow_alert_rules(request: Request = None):  # type: ignore[assignment]
+    """The flow alert rules with the rate each read last (``last_mbps``); a
+    caller limited to inventory groups sees those of the hosts it can read
+    only (none with no host)."""
+    rules = await db.list_flow_alert_rules()
+    hosts = await readable_host_ids(request)
+    if hosts is not None:
+        rules = [r for r in rules if r.get("host_id") is not None and int(r["host_id"]) in hosts]
+    for r in rules:
+        r.pop("group_id", None)
+    return {"rules": rules}
+
+
+@admin_router.post("/api/admin/flows/alert-rules", status_code=201)
+async def api_create_flow_alert_rule(body: dict, request: Request):
+    fields = await _flow_rule_fields(body)
+    rule_id = await db.create_flow_alert_rule(fields, created_by=_username(request))
+    return await db.get_flow_alert_rule(rule_id)
+
+
+@admin_router.put("/api/admin/flows/alert-rules/{rule_id}")
+async def api_update_flow_alert_rule(rule_id: int, body: dict):
+    fields = await _flow_rule_fields(body)
+    if not await db.update_flow_alert_rule(rule_id, fields):
+        raise HTTPException(404, "Flow alert rule not found")
+    if not fields["enabled"]:
+        await db.resolve_monitoring_alerts(flow_alert_key(rule_id), "rule disabled", notify=False)
+    return await db.get_flow_alert_rule(rule_id)
+
+
+@admin_router.delete("/api/admin/flows/alert-rules/{rule_id}")
+async def api_delete_flow_alert_rule(rule_id: int):
+    if not await db.delete_flow_alert_rule(rule_id):
+        raise HTTPException(404, "Flow alert rule not found")
+    await db.resolve_monitoring_alerts(flow_alert_key(rule_id), "rule removed", notify=False)
+    return {"deleted": True}
+
+
+@admin_router.post("/api/admin/flows/alert-rules/evaluate")
+async def api_evaluate_flow_alert_rules():
+    """Run one pass of the flow alert rules now."""
+    return await evaluate_flow_alert_rules()
 
 
 @router.get("/api/flows/status")
@@ -1405,22 +2256,27 @@ async def api_stop_collector():
 
 
 def _ensure_aggregation_task() -> None:
-    """Start the aggregation loop if it isn't already running."""
-    global _flow_aggregation_task
+    """Start the aggregation loop and the flow alert loop if they aren't
+    already running."""
+    global _flow_aggregation_task, _flow_alert_task
     if _flow_aggregation_task is None or _flow_aggregation_task.done():
         _flow_aggregation_task = asyncio.create_task(flow_aggregation_loop())
+    if _flow_alert_task is None or _flow_alert_task.done():
+        _flow_alert_task = asyncio.create_task(flow_alert_loop())
 
 
 async def _cancel_aggregation_task() -> None:
-    global _flow_aggregation_task
-    if _flow_aggregation_task is None:
-        return
-    _flow_aggregation_task.cancel()
-    try:
-        await _flow_aggregation_task
-    except (asyncio.CancelledError, Exception) as exc:
-        LOGGER.debug("flow_collector: aggregation task cancel wait raised: %s", exc)
+    global _flow_aggregation_task, _flow_alert_task
+    for task in (_flow_aggregation_task, _flow_alert_task):
+        if task is None:
+            continue
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception) as exc:
+            LOGGER.debug("flow_collector: flow task cancel wait raised: %s", exc)
     _flow_aggregation_task = None
+    _flow_alert_task = None
 
 
 async def apply_flow_collector_config(new_cfg: dict) -> dict:
@@ -1477,7 +2333,7 @@ def _config_snapshot() -> dict:
         "netflow_port": int(FLOW_COLLECTOR_CONFIG.get("netflow_port", 2055)),
         "sflow_port": int(FLOW_COLLECTOR_CONFIG.get("sflow_port", 6343)),
         "retention_hours": int(FLOW_COLLECTOR_CONFIG.get("retention_hours", 48)),
-        "summary_retention_days": int(FLOW_COLLECTOR_CONFIG.get("summary_retention_days", 30)),
+        "summary_retention_days": int(FLOW_COLLECTOR_CONFIG.get("summary_retention_days", 90)),
         "aggregation_interval_seconds": int(FLOW_COLLECTOR_CONFIG.get("aggregation_interval_seconds", 3600)),
         "netflow_running": _flow_transport is not None,
         "sflow_running": _sflow_transport is not None,
