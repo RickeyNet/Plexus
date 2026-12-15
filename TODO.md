@@ -414,7 +414,7 @@ not queued (each needs a choice first).
   agent-index/backend/monitoring.md, agent-index/frontend/monitoring-ux.md.
   Left: no alert on a per-interface percentile or on an interface's
   estimate (the extended item's percentile metric).*
-- [ ] **MP-09 [M]: Run what to check** - what to check
+- [x] **MP-09 [M]: Run what to check** - what to check
   (`pages/Monitoring/WhatToCheck.tsx`) is text and a tab link; nothing runs
   the read-only show commands on the device from the alert or keeps their
   output with it. Add per-entry show commands (per driver) that a user with
@@ -423,6 +423,32 @@ not queued (each needs a choice first).
   diagnosis and Catalyst Center's suggested actions collect the evidence at
   alert time, before the state changes.* Extends: **Alert-triggered
   auto-remediation**.
+  *Done 2026-12-15: the alert page has a **Show commands** section (`jobs`;
+  `jobs.write` to run): each what-to-check entry names topics, each CLI
+  driver the allow-listed commands of a topic, with the alert's interface put
+  in. Runs are `command_runs` with `alert_id` (migration 0217), deleted with
+  the alert. Settings > Monitoring runs them when an alert is raised (off by
+  default, by severity, service credential, limited per device). Files: new
+  `netcontrol/alert_commands.py`, `netcontrol/routes/alert_commands.py`,
+  `routes/migrations/0217_command_run_alert.py`,
+  `tests/test_alert_commands.py`, frontend
+  `src/pages/Monitoring/AlertCommands.tsx`,
+  `src/pages/Jobs/RunCredentialField.tsx`; changed
+  `netcontrol/drivers/{show_commands.py,CLAUDE.md}`,
+  `netcontrol/routes/{command_runs,state}.py`,
+  `netcontrol/{app,incidents,object_scope}.py`, `routes/database.py`,
+  `routes/db/{command_runs,monitoring}.py`, frontend
+  `src/api/{commandRuns,settings}.ts`,
+  `src/pages/Jobs/{CommandRunView,RunCommandsModal}.tsx`,
+  `src/pages/Monitoring/{AlertDetail.tsx,AlertDetail.test.tsx,monitoringRules.test.tsx}`,
+  `src/pages/Settings/MonitoringTab.tsx`,
+  `docs/{monitoring,command-runner,api-reference,administration,object-permissions}.md`,
+  `AUTHORIZATION_MATRIX.md`, `DATA_RETENTION.md`, `CHANGELOG.md`,
+  `agent-index/frontend/monitoring-ux.md`,
+  `agent-index/backend/jobs-and-playbooks.md`, the skills
+  `add-playbook-or-driver` and `verify-plexus`
+  (`features/alerts-and-alert-detail.md`). Left: devices only a remote poller
+  reaches are not read (as MP-51).*
 - [ ] **MP-10 [M]: Reports a NOC hands on** - report types are
   availability, compliance, interface, network documentation and IPAM
   (`netcontrol/routes/reporting.py`); schedules exist only through the API

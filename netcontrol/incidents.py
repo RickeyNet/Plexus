@@ -33,7 +33,7 @@ from netcontrol.routes import state
 LOGGER = logging.getLogger(__name__)
 
 NOTICE_EVENT = "incident"
-_SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
+_SEVERITY_RANK = state.ALERT_SEVERITY_RANK
 
 
 def enabled() -> bool:

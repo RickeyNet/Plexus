@@ -15,7 +15,8 @@ Tables:
     jobs              - execution history
     job_events        - per-host log lines for each job
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
-                        (what each host answered per command; migration 0216)
+                        (what each host answered per command; migration 0216; alert_id, the alert
+                        a run was made for: migration 0217)
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
     topology_links    - discovered L2/L3 neighbor relationships between devices
     interface_stats   - SNMP interface counter snapshots for utilization calculation
@@ -565,7 +566,10 @@ CREATE TABLE IF NOT EXISTS command_runs (
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
-    finished_at     TEXT
+    finished_at     TEXT,
+    -- The alert the run collected evidence for (NULL: a run of the command
+    -- runner); the run goes with it. Migration 0217 adds its index.
+    alert_id        BIGINT  REFERENCES monitoring_alerts(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS command_run_hosts (

@@ -110,6 +110,48 @@ export function useCommandCatalog() {
   });
 }
 
+/** A run made for an alert, on the alert's device. */
+export interface AlertCommandRun extends Pick<CommandRun, 'id' | 'commands' | 'created_at' | 'finished_at'> {
+  /** Empty: Plexus ran it when the alert was raised. */
+  created_by: string;
+  run_host_id: number;
+  status: CommandRunHost['status'];
+  error: string;
+}
+
+export interface AlertCommandsInfo {
+  /** What a run would send now. */
+  commands: string[];
+  /** Why there is none, else empty. */
+  reason: string;
+  runs: AlertCommandRun[];
+}
+
+const alertPath = (alertId: number) => `/monitoring/alerts/${alertId}/commands`;
+
+/** The show commands of an alert and the runs kept with it. */
+export function useAlertCommands(alertId: number) {
+  return useQuery<AlertCommandsInfo>({
+    queryKey: [...KEY, 'alert', alertId],
+    queryFn: ({ signal }) => apiRequest(alertPath(alertId), { signal }),
+    refetchInterval: (query) =>
+      query.state.data?.runs.some((run) => run.status === 'running' || run.status === 'queued') ? 2_000 : false,
+  });
+}
+
+/** Run them now; the argument is the credential (null: the default one). */
+export function useRunAlertCommands(alertId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (credentialId: number | null) =>
+      apiRequest<{ id: number; status: string }>(alertPath(alertId), {
+        method: 'POST',
+        body: { credential_id: credentialId },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, 'alert', alertId] }),
+  });
+}
+
 /** Newest first. Read again every few seconds while a run is going. */
 export function useCommandRuns(limit: number) {
   return useQuery<CommandRun[]>({

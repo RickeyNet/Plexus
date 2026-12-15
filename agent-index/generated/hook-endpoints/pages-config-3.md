@@ -27,7 +27,7 @@ Modules imported mostly by `pages-config` files (part 3 of 3). Each exported `sr
 - `useCreateTemplate`: `POST /api/templates` → `netcontrol/routes/templates.py:create_template` · used by `pages/Jobs/TemplateFormModal.tsx`
 - `useUpdateTemplate`: `PUT /api/templates/{id}` → `netcontrol/routes/templates.py:update_template` · used by `pages/Jobs/TemplateFormModal.tsx`
 - `useDeleteTemplate`: `DELETE /api/templates/{id}` → `netcontrol/routes/templates.py:delete_template` · used by `pages/Jobs/TemplatesTab.tsx`
-- `useJobCredentials`: `GET /api/credentials` → `netcontrol/routes/credentials.py:list_credentials` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/RunCommandsModal.tsx`, `pages/Settings/CredentialsList.tsx`
+- `useJobCredentials`: `GET /api/credentials` → `netcontrol/routes/credentials.py:list_credentials` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/RunCredentialField.tsx`, `pages/Settings/CredentialsList.tsx`
 - `useCreateCredential`: `POST /api/credentials` → `netcontrol/routes/credentials.py:create_credential` · used by `pages/Settings/CredentialsList.tsx`
 - `useUpdateCredential`: `PUT /api/credentials/{id}` → `netcontrol/routes/credentials.py:update_credential` · used by `pages/Settings/CredentialsList.tsx`
 - `useDeleteCredential`: `DELETE /api/credentials/{id}` → `netcontrol/routes/credentials.py:delete_credential` · used by `pages/Settings/CredentialsList.tsx`

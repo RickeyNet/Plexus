@@ -15,6 +15,10 @@ configuration mode.
 
 Output can hold secrets, so it is masked like any captured configuration
 (``config_visibility``). Runs go with the job history retention.
+
+``netcontrol/routes/alert_commands.py`` runs an alert's commands with the
+same parts (``sign_in``, ``skip_reason``, ``launch``); those runs stay with
+the alert.
 """
 
 from __future__ import annotations
@@ -221,6 +225,12 @@ async def _heartbeat(run_id: int) -> None:
             LOGGER.warning("command run %s: heartbeat failed: %s", run_id, type(exc).__name__)
 
 
+def launch(run_id: int, work: list[tuple[int, dict, list[str], list[str]]], credential: dict) -> asyncio.Future:
+    """Start ``execute_run`` on its own and return its task."""
+    login = {**credential, "secret": credential.get("secret") or ""}
+    return supervise_task(asyncio.ensure_future(execute_run(run_id, work, login)), f"command run {run_id}")
+
+
 async def execute_run(run_id: int, work: list[tuple[int, dict, list[str], list[str]]], credential: dict) -> str:
     """Read every host of a run (``(run host id, host, commands, refused)``),
     ``HOST_CONCURRENCY`` at once, store each as it ends, then close the run."""
@@ -241,6 +251,46 @@ async def execute_run(run_id: int, work: list[tuple[int, dict, list[str], list[s
     finally:
         beat.cancel()
     return await db.finish_command_run(run_id)
+
+
+async def sign_in(request: Request, credential_id: int | None) -> tuple[dict, bool]:
+    """The credential a run of this request signs in with (the one chosen,
+    else the default credential), and whether its use is deferred (it is not
+    the caller's own; ``managed_targets``). 400 without one or when it cannot
+    be read, 403 / 404 when the caller may not use it."""
+    chosen = credential_id or state.AUTH_CONFIG.get("default_credential_id")
+    if not chosen:
+        raise HTTPException(400, "No credential configured - choose one, or set a default credential in Settings")
+    session = credential_session(request)
+    credential = await require_credential_access(chosen, session=session)
+    try:
+        device_login(credential)
+    except RuntimeError as exc:
+        # Written for the user by routes.crypto; holds no secret.
+        raise HTTPException(400, f"Credential check failed: {exc}") from exc
+    return credential, not session_owns_credential(session, credential)
+
+
+def skip_reason(host: dict, commands: list[str], credential: dict, *, deferred: bool) -> str:
+    """Why ``host`` is not contacted for ``commands``, or empty."""
+    if not supports_cli(host.get("device_type")):
+        return "This device type has no command line"
+    if not get_driver(host.get("device_type")).show_commands.allowed:
+        return "No show commands are allowed for this device type"
+    if not commands:
+        return "No command of this run is for this device type"
+    return send_refusal(host, credential, deferred=deferred) or ""
+
+
+async def require_run_slot() -> None:
+    """429 while ``MAX_ACTIVE_RUNS`` runs users started are in progress."""
+    if await db.count_active_command_runs() >= MAX_ACTIVE_RUNS:
+        raise HTTPException(429, "Too many command runs are in progress; try again when one has finished")
+
+
+def caller_name(request: Request) -> str:
+    cookie = _get_session(request)
+    return cookie["user"] if cookie else API_TOKEN_USER
 
 
 @router.get("/catalog")
@@ -287,38 +337,18 @@ async def start_run(body: CommandRunCreate, request: Request) -> dict:
             "Not on the allow list of any chosen device: " + ", ".join(repr(command) for command in refused),
         )
 
-    credential_id = body.credential_id or state.AUTH_CONFIG.get("default_credential_id")
-    if not credential_id:
-        raise HTTPException(400, "No credential configured - choose one, or set a default credential in Settings")
-    session = credential_session(request)
-    credential = await require_credential_access(credential_id, session=session)
-    try:
-        device_login(credential)
-    except RuntimeError as exc:
-        # Written for the user by routes.crypto; holds no secret.
-        raise HTTPException(400, f"Credential check failed: {exc}") from exc
-    deferred = not session_owns_credential(session, credential)
-
+    credential, deferred = await sign_in(request, body.credential_id)
     rows, runnable = [], []
     for host in hosts:
-        if not supports_cli(host.get("device_type")):
-            skip = "This device type has no command line"
-        elif not get_driver(host.get("device_type")).show_commands.allowed:
-            skip = "No show commands are allowed for this device type"
-        elif not plans[int(host["id"])][0]:
-            skip = "No command of this run is for this device type"
-        else:
-            skip = send_refusal(host, credential, deferred=deferred) or ""
+        skip = skip_reason(host, plans[int(host["id"])][0], credential, deferred=deferred)
         rows.append({**host, "skip": skip})
         if not skip:
             runnable.append(host)
     if not runnable:
         raise HTTPException(400, f"No device left to run on: {rows[0]['skip']}")
-    if await db.count_active_command_runs() >= MAX_ACTIVE_RUNS:
-        raise HTTPException(429, "Too many command runs are in progress; try again when one has finished")
+    await require_run_slot()
 
-    cookie = _get_session(request)
-    user = cookie["user"] if cookie else API_TOKEN_USER
+    user = caller_name(request)
     run_id, run_hosts = await db.create_command_run(
         name=body.name.strip(),
         group_id=body.group_id,
@@ -335,9 +365,8 @@ async def start_run(body: CommandRunCreate, request: Request) -> dict:
         f"sets={','.join(sets) or '-'} commands={'; '.join(commands) or '-'}",
         correlation_id=_corr_id(request),
     )
-    login = {**credential, "secret": credential.get("secret") or ""}
     work = [(run_hosts[int(h["id"])], h, *plans[int(h["id"])]) for h in runnable]
-    supervise_task(asyncio.ensure_future(execute_run(run_id, work, login)), f"command run {run_id}")
+    launch(run_id, work, credential)
     return {"id": run_id, "status": "running", "hosts": len(runnable), "skipped": len(rows) - len(runnable)}
 
 

@@ -44,6 +44,7 @@ _LATEST_ROUTE_SNAPSHOT_JOIN = latest_row_lateral("route_snapshots", "host_id = h
 
 __all__ = [
     "set_alert_created_hook",
+    "set_alert_raised_hook",
     "set_alert_resolved_hook",
     "set_alert_grouping_hook",
     "ALERT_SUBJECT_KINDS",
@@ -145,6 +146,19 @@ def set_alert_created_hook(hook) -> None:
     _alert_created_hook = hook
 
 
+# Called with the event of every NEW alert, notified or not, before its
+# grouping and notice (``netcontrol.routes.alert_commands.on_alert_raised``:
+# collect the evidence). It must return at once; exceptions never propagate.
+_alert_raised_hook = None  # type: ignore[var-annotated]
+
+
+def set_alert_raised_hook(hook) -> None:
+    """Register a coroutine fn(alert: dict) -> None called after a NEW
+    monitoring alert is created, notified or not. ``None`` clears it."""
+    global _alert_raised_hook
+    _alert_raised_hook = hook
+
+
 # The recovery notice: every resolve by an alert's source
 # (``resolve_monitoring_alerts``, ``resolve_stale_monitoring_alerts``, the
 # security event resolve) fires it for each open alert it closed, host
@@ -166,7 +180,8 @@ _alert_resolved_hook = None  # type: ignore[var-annotated]
 # ``<check>:<finding key>`` for a Cato check finding). A service alert is
 # read by whoever reads the service (``_alert_scope_condition``); every
 # other alert with no host by unrestricted callers only.
-ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert", "system", "service", "entity")
+# ``flow``: a flow alert rule with no exporter host (``subject_ref`` the rule id).
+ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert", "system", "service", "entity", "flow")
 
 
 # The incident grouping (``netcontrol.incidents.group_new_alert``), registered
@@ -873,7 +888,11 @@ async def create_monitoring_alert(
     # cannot hold a DB handle. Only fires for genuinely new alerts. The
     # incident grouping runs first: a new incident sends its own notice, and
     # an alert that joins one whose notice went out sends none.
-    if (notify and _alert_created_hook is not None) or _alert_grouping_hook is not None:
+    if (
+        (notify and _alert_created_hook is not None)
+        or _alert_grouping_hook is not None
+        or _alert_raised_hook is not None
+    ):
         alert_event = {
             "alert_id": new_id,
             "host_id": host_id,
@@ -893,6 +912,11 @@ async def create_monitoring_alert(
             "channel_ids": channel_ids,
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
+        if _alert_raised_hook is not None:
+            try:
+                await _alert_raised_hook(dict(alert_event))
+            except Exception as exc:  # noqa: BLE001 - evidence must never break alert ingestion
+                _LOGGER.warning("Alert raised hook failed for alert %s: %s", new_id, type(exc).__name__)
         grouped = None
         if _alert_grouping_hook is not None:
             try:

@@ -5,7 +5,8 @@
 // escalated, acknowledged, cleared or resolved), its handling (owner,
 // acknowledge for a while or until resolved, resolve, notes), its host (inventory record, monitoring
 // mode, the topology source device it is linked to), what to check next
-// (the server's catalog, `WhatToCheck`) and the related
+// (the server's catalog, `WhatToCheck`), its show commands and their kept
+// output (`AlertCommands`, with the jobs feature) and the related
 // deployments, drift and alerts; Suppress, Open device and, for route churn,
 // Route history act on it. An id that is not a number, unknown or out of the caller's scope
 // shows a not-found state.
@@ -37,11 +38,12 @@ import { TimeSeriesChart, type ChartAnnotation } from '@/lib/echart';
 import { useBaselineBand } from '@/lib/useBaselineBand';
 import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
-import { canWriteFeature } from '@/lib/tabGating';
+import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
+import { AlertCommands } from './AlertCommands';
 import { AlertLifecyclePanel } from './AlertLifecyclePanel';
-import { alertChartRange, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
+import { alertChartRange, alertFlowLink, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
 import { baselineMetricOfAlert } from './baselineRules';
 import {
@@ -126,6 +128,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   // No device: its probe, path test or feed; on a device: the probe or path test too.
   const subjectLink = alertSubjectLink(alert) ?? alertCheckLink(alert);
   const subjectName = alertSubjectName({ subject_kind: alert.subject_kind, subject_name: alert.subject_name });
+  // A traffic alert on one interface: who is using it (the device Flow tab).
+  const flowLink = canUseFeature('traffic-analysis', authStatus) ? alertFlowLink(alert, detail.interface) : null;
 
   async function acknowledge() {
     try {
@@ -162,6 +166,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
             <DeviceLink className="btn btn-sm btn-secondary" hostId={alert.host_id}>
               Open device
             </DeviceLink>
+            {flowLink && (
+              <Link className="btn btn-sm btn-secondary" to={flowLink}>
+                Top talkers on {detail.interface}
+              </Link>
+            )}
           </>
         )}
         {subjectLink && (
@@ -216,6 +225,10 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
       </section>
 
       <WhatToCheck guidance={detail.guidance} hostId={alert.host_id} />
+
+      {host && alert.host_id != null && canUseFeature('jobs', authStatus) && (
+        <AlertCommands alertId={alert.id} deviceName={hostName} canRun={canWriteFeature('jobs', authStatus)} />
+      )}
 
       <AlertValueSection alert={alert} />
 

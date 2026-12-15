@@ -50,6 +50,17 @@ vi.mock('@/api/baselines', () => ({
   },
 }));
 
+const commands = vi.hoisted(() => ({ current: {} as Record<string, unknown>, asked: [] as number[] }));
+vi.mock('@/api/commandRuns', () => ({
+  useAlertCommands: (id: number) => {
+    commands.asked.push(id);
+    return { data: commands.current, isError: false };
+  },
+  useRunAlertCommands: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  useCommandRunOutput: () => ({ data: undefined, isError: false }),
+}));
+vi.mock('@/api/jobs', () => ({ useJobCredentials: () => ({ data: [{ id: 5, name: 'Lab login' }], isError: false }) }));
+
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: vi.fn(), confirm: vi.fn() }) }));
 vi.mock('@/pages/Deployments/DeploymentCorrelationModal', () => ({ DeploymentCorrelationModal: () => null }));
 vi.mock('@/api/deployments', async (importOriginal) => ({
@@ -158,6 +169,8 @@ beforeEach(() => {
   state.baseline = [];
   state.band = undefined;
   auth.current = { role: 'admin' };
+  commands.current = { commands: [], reason: 'No show command helps with this alert on this device type', runs: [] };
+  commands.asked = [];
 });
 
 describe('AlertDetail', () => {
@@ -220,6 +233,43 @@ describe('AlertDetail', () => {
     const html = render();
     expect(html).toContain('What to check: A probe is failing');
     expect(html).not.toContain('Open the Overview tab');
+  });
+
+  it('offers the show commands of the alert and lists the runs kept with it', () => {
+    const run = { id: 9, commands: ['show logging'], created_at: '2026-01-02 03:04:07', finished_at: '2026-01-02 03:04:20', run_host_id: 11, error: '' };
+    commands.current = {
+      commands: ['show processes cpu sorted', 'show logging'],
+      reason: '',
+      runs: [
+        { ...run, created_by: 'operator', status: 'success' },
+        { ...run, id: 8, created_by: '', status: 'skipped', error: 'No service credential is set' },
+      ],
+    };
+    const html = render();
+    expect(commands.asked.at(-1)).toBe(42);
+    expect(html).toContain('<code>show processes cpu sorted</code>');
+    expect(html).toContain('Run Show Commands');
+    expect(html).toContain('>Lab login</option>');
+    expect(html).toContain('<td>operator</td>');
+    expect(html).toContain('<td>Plexus, when raised</td>');
+    expect(html).toContain('No service credential is set');
+    // A run that never reached the device has no output to open.
+    expect(html.match(/>View Output</g)).toHaveLength(1);
+
+    // While one is going, another cannot be started.
+    commands.current = { ...commands.current, runs: [{ ...run, created_by: 'operator', status: 'running', finished_at: null }] };
+    expect(render()).toContain('Running…');
+  });
+
+  it('shows the show commands by the jobs feature, the button by its write right', () => {
+    commands.current = { commands: ['show logging'], reason: '', runs: [] };
+    auth.current = { role: 'viewer', feature_access: ['monitoring', 'jobs'] };
+    expect(render()).toContain('Not run for this alert yet.');
+    expect(render()).not.toContain('Run Show Commands');
+    commands.asked = [];
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('aria-label="Show commands"');
+    expect(commands.asked).toEqual([]);
   });
 
   it('charts the measured value against the threshold, with raised, acknowledged and cleared marked', () => {

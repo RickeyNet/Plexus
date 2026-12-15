@@ -9,6 +9,7 @@ reference ``state.CONFIG_X`` without circular-import issues.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
 
@@ -294,6 +295,11 @@ MONITORING_DEFAULTS = {
     # grouped into one incident with one notice.
     "incidents_enabled": True,
     "incident_window_minutes": 10,
+    # Run an alert's show commands when it is raised and keep the output with
+    # it (netcontrol/routes/alert_commands.py), for alerts of at least this
+    # severity. Off: they run only when a user asks on the alert page.
+    "alert_commands_on_raise": False,
+    "alert_commands_min_severity": "critical",
     # A host is reported down (the host_down / host_unreachable alerts) once
     # this many of its last polls in a row failed.
     "host_down_after_polls": 2,
@@ -398,6 +404,8 @@ INTERFACE_RETENTION_BOUNDS = {
     "interface_hourly_retention_days": (7, 1095),
     "interface_daily_retention_days": (30, 3650),
 }
+# The severities of a monitoring alert, mildest first.
+ALERT_SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
 MONITORING_MIN_INTERVAL = 60
 MONITORING_MAX_INTERVAL = 86400
 # Bounds of the poll fan-out and of one device's poll (also a remote
@@ -1057,6 +1065,28 @@ IPAM_SNAPSHOT_MAX_FORECAST_DAYS = 365
 
 IPAM_SNAPSHOT_CONFIG: dict = dict(IPAM_SNAPSHOT_DEFAULTS)
 
+# The CDP / LLDP discovery crawl (netcontrol/discovery_crawl.py; auth setting
+# "discovery_crawl"): from the seed devices out to max_hops neighbors, inside
+# address_ranges only, its finds listed for review before they are added.
+DISCOVERY_CRAWL_DEFAULTS: dict = {
+    "enabled": False,
+    "interval_hours": 24,
+    "seed_host_ids": [],
+    "seed_group_ids": [],
+    "max_hops": 2,
+    "address_ranges": [],
+    "max_devices": 200,
+}
+
+DISCOVERY_CRAWL_MIN_HOURS = 1
+DISCOVERY_CRAWL_MAX_HOURS = 168  # a week
+DISCOVERY_CRAWL_MAX_HOPS = 6
+DISCOVERY_CRAWL_MAX_DEVICES = 2000
+DISCOVERY_CRAWL_MAX_RANGES = 64
+DISCOVERY_CRAWL_MAX_SEEDS = 500
+
+DISCOVERY_CRAWL_CONFIG: dict = dict(DISCOVERY_CRAWL_DEFAULTS)
+
 DHCP_SYNC_DEFAULTS = {
     "enabled": True,
     "interval_seconds": 1800,  # 30 minutes
@@ -1079,7 +1109,7 @@ FLOW_COLLECTOR_DEFAULTS = {
     "netflow_port": 2055,
     "sflow_port": 6343,  # set to 0 to disable the sFlow listener
     "retention_hours": 48,
-    "summary_retention_days": 30,
+    "summary_retention_days": 90,
     "aggregation_interval_seconds": 3600,
 }
 
@@ -1176,6 +1206,10 @@ EVENT_RECEIVER_DEFAULTS = {
     # re-poll and config-change triggers follow repoll_trigger and
     # config_change_trigger.
     "trap_alerts": True,
+    # Streaming telemetry dialed out by devices over gRPC
+    # (netcontrol.telemetry_receiver); its samples go to the poll's tables.
+    "telemetry_enabled": False,
+    "telemetry_port": 57500,
 }
 
 _EVENT_RECEIVER_BOOL_KEYS = (
@@ -1192,8 +1226,9 @@ _EVENT_RECEIVER_BOOL_KEYS = (
     "syslog_tls_match_client_cert",
     "syslog_udp_actions",
     "trap_alerts",
+    "telemetry_enabled",
 )
-_EVENT_RECEIVER_PORT_KEYS = ("syslog_port", "trap_port", "syslog_tcp_port", "syslog_tls_port")
+_EVENT_RECEIVER_PORT_KEYS = ("syslog_port", "trap_port", "syslog_tcp_port", "syslog_tls_port", "telemetry_port")
 
 
 def _sanitize_event_receiver_config(data: dict | None) -> dict:
@@ -1261,6 +1296,75 @@ def _sanitize_ipam_snapshot_config(data: dict | None) -> dict:
     cfg["critical_pct"] = number("critical_pct", 2, 100)
     cfg["warning_pct"] = number("warning_pct", 1, cfg["critical_pct"] - 1)
     cfg["forecast_days"] = number("forecast_days", 0, IPAM_SNAPSHOT_MAX_FORECAST_DAYS)
+    return cfg
+
+
+def _crawl_ranges(value: object) -> list[str]:
+    """The address ranges of a discovery crawl setting, each a network in
+    its own form (``192.0.2.7/24`` is ``192.0.2.0/24``), in order, once;
+    ``ValueError`` names an entry that is no address or network."""
+    items = value.replace(",", "\n").split() if isinstance(value, str) else list(value or [])
+    ranges: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        if not text:
+            continue
+        try:
+            network = str(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            raise ValueError(f"{text} is not an address or network") from None
+        if network not in ranges:
+            ranges.append(network)
+    if len(ranges) > DISCOVERY_CRAWL_MAX_RANGES:
+        raise ValueError(f"At most {DISCOVERY_CRAWL_MAX_RANGES} address ranges")
+    return ranges
+
+
+def _crawl_ids(value: object) -> list[int]:
+    ids: list[int] = []
+    for item in value if isinstance(value, list) else []:
+        try:
+            n = int(item)
+        except TypeError, ValueError:
+            continue
+        if n > 0 and n not in ids:
+            ids.append(n)
+    return ids[:DISCOVERY_CRAWL_MAX_SEEDS]
+
+
+def _sanitize_discovery_crawl_config(data: dict | None, *, strict: bool = False) -> dict:
+    """The discovery crawl setting (auth setting ``discovery_crawl``): each
+    number clamped to its bounds, seeds as lists of ids. A range that is no
+    network is dropped, or with ``strict`` (an admin's save) refused with
+    ``ValueError``."""
+    cfg = dict(DISCOVERY_CRAWL_DEFAULTS)
+    if not isinstance(data, dict):
+        return {**cfg, "seed_host_ids": [], "seed_group_ids": [], "address_ranges": []}
+
+    def number(key: str, low: int, high: int) -> int:
+        try:
+            value = int(data.get(key, cfg[key]))
+        except TypeError, ValueError:
+            value = int(cfg[key])
+        return max(low, min(high, value))
+
+    cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+    cfg["interval_hours"] = number("interval_hours", DISCOVERY_CRAWL_MIN_HOURS, DISCOVERY_CRAWL_MAX_HOURS)
+    cfg["max_hops"] = number("max_hops", 1, DISCOVERY_CRAWL_MAX_HOPS)
+    cfg["max_devices"] = number("max_devices", 1, DISCOVERY_CRAWL_MAX_DEVICES)
+    cfg["seed_host_ids"] = _crawl_ids(data.get("seed_host_ids"))
+    cfg["seed_group_ids"] = _crawl_ids(data.get("seed_group_ids"))
+    raw_ranges = data.get("address_ranges")
+    if strict:
+        cfg["address_ranges"] = _crawl_ranges(raw_ranges)
+    else:
+        kept = []
+        for item in raw_ranges if isinstance(raw_ranges, list) else []:
+            try:
+                kept.extend(_crawl_ranges([item]))
+            except ValueError:
+                continue
+        cfg["address_ranges"] = list(dict.fromkeys(kept))[:DISCOVERY_CRAWL_MAX_RANGES]
     return cfg
 
 
@@ -1844,6 +1948,10 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["incident_window_minutes"] = max(
             1, min(240, int(data.get("incident_window_minutes", cfg["incident_window_minutes"])))
         )
+        cfg["alert_commands_on_raise"] = bool(data.get("alert_commands_on_raise", cfg["alert_commands_on_raise"]))
+        severity = str(data.get("alert_commands_min_severity") or "").strip().lower()
+        if severity in ALERT_SEVERITY_RANK:
+            cfg["alert_commands_min_severity"] = severity
         cfg["host_down_after_polls"] = max(
             1, min(10, int(data.get("host_down_after_polls", cfg["host_down_after_polls"])))
         )

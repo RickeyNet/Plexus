@@ -144,6 +144,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: A git remote or branch name. No leading "-": the value is passed to git as an argument and must never be read as an option (--upload-pack=...).
 
+## netcontrol/routes/alert_commands.py
+
+- `(module)`: A burst of alerts must not become a burst of sessions: `RAISED_AT_ONCE` devices at a time, `RAISED_WAITING` waiting at most, and `RAISED_PER_HOST` runs per device in `RAISED_WINDOW_SECONDS`; what is over is not run (logged), and can be run from the alert page.
+
 ## netcontrol/routes/audit.py
 
 - `(module)`: The rule deliberately doesn't try to *parse* the config -- regex on stripped lines is good enough for posture flags and keeps the rule trivially portable across IOS/IOS-XE/NX-OS.

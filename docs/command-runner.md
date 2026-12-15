@@ -93,6 +93,10 @@ rule for [device secrets in job output](jobs.md#device-secrets-in-job-output).
 Runs are deleted with the job history, after **Job History Retention** days
 (30 by default).
 
+The [show commands of an alert](monitoring.md#run-the-show-commands-of-an-alert)
+use the same allow lists, but their output is listed on the alert page, not
+here, and is kept as long as the alert.
+
 ## Comparing two runs
 
 Select two runs and choose **Compare Runs**. The earlier one is the base. Each

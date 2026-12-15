@@ -8,6 +8,11 @@ answers from the hosts in those groups only, counts included, so a run with
 no readable host does not exist for that caller. A host deleted since keeps
 its rows with ``host_id`` null, for unlimited callers only.
 
+A run made for an alert (``alert_id``, migration 0217;
+``netcontrol/routes/alert_commands.py``) is listed with its alert only
+(``list_alert_command_runs``) and goes with it, whatever the job history
+retention. ``created_by`` is empty on a run Plexus started by itself.
+
 A run's server bumps ``updated_at`` while it works. A run still ``running``
 with no bump for ``STALE_SECONDS`` lost its server (a restart) and reads as
 ``interrupted``, its unfinished hosts too; nothing is written for it.
@@ -32,6 +37,7 @@ __all__ = [
     "get_command_run",
     "get_command_run_host",
     "get_command_run_results",
+    "list_alert_command_runs",
     "list_command_runs",
     "start_command_run_host",
     "touch_command_run",
@@ -63,17 +69,24 @@ def _decode_run(row: dict) -> dict:
 
 
 async def create_command_run(
-    *, name: str, group_id: int | None, sets: list[str], commands: list[str], created_by: str, hosts: list[dict]
+    *,
+    name: str,
+    group_id: int | None,
+    sets: list[str],
+    commands: list[str],
+    created_by: str,
+    hosts: list[dict],
+    alert_id: int | None = None,
 ) -> tuple[int, dict[int, int]]:
     """Store a running run with its ``hosts`` (``id``, ``hostname``,
     ``ip_address``, ``device_type``, and ``skip``: why the host is not
-    contacted, or empty). Returns the run id and host id -> run host id."""
+    contacted, or empty), for the alert ``alert_id`` when given. Returns the run id and host id -> run host id."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            "INSERT INTO command_runs (name, group_id, sets_json, commands_json, created_by) "
-            "VALUES (?, ?, ?, ?, ?) RETURNING id",
-            (name, group_id, json.dumps(sets), json.dumps(commands), created_by),
+            "INSERT INTO command_runs (name, group_id, sets_json, commands_json, created_by, alert_id) "
+            "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            (name, group_id, json.dumps(sets), json.dumps(commands), created_by, alert_id),
         )
         run_id = int((await cursor.fetchone())["id"])
         run_hosts: dict[int, int] = {}
@@ -194,11 +207,13 @@ async def finish_command_run(run_id: int) -> str:
 
 
 async def count_active_command_runs() -> int:
-    """Runs being worked on now, on any server of this database."""
+    """Runs a user started being worked on now, on any server of this
+    database (those Plexus starts by itself have their own limit)."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"SELECT COUNT(*) AS n FROM command_runs r WHERE r.status = 'running' AND NOT {_STALE}"  # nosec B608 - fixed condition
+            f"SELECT COUNT(*) AS n FROM command_runs r WHERE r.status = 'running' AND r.created_by <> '' "
+            f"AND NOT {_STALE}"  # nosec B608 - fixed condition
         )
         return int((await cursor.fetchone())["n"])
     finally:
@@ -233,8 +248,31 @@ async def _runs(
 
 
 async def list_command_runs(*, group_ids: Iterable[int] | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
-    """The runs with a readable host, newest first."""
-    return await _runs("1 = 1", (), group_ids, limit=limit, offset=offset)
+    """The runs with a readable host, newest first; not those of an alert."""
+    return await _runs("r.alert_id IS NULL", (), group_ids, limit=limit, offset=offset)
+
+
+async def list_alert_command_runs(
+    alert_id: int, *, group_ids: Iterable[int] | None = None, limit: int = 20
+) -> list[dict]:
+    """The runs made for an alert, newest first: ``id``, ``commands``,
+    ``created_by`` (empty: Plexus, when the alert was raised),
+    ``created_at``, ``finished_at``, and of its one device ``run_host_id``,
+    ``status`` (a host's) and ``error``."""
+    readable, params = _readable(group_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT r.id, r.commands_json, r.created_by, r.created_at, r.finished_at,
+                       rh.id AS run_host_id, {_HOST_STATUS} AS status, rh.error
+                  FROM command_runs r JOIN command_run_hosts rh ON rh.run_id = r.id
+                 WHERE r.alert_id = ? AND {readable} ORDER BY r.id DESC LIMIT ?""",  # nosec B608 - fixed fragments, values bound
+            (alert_id, *params, limit),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    return [{**row, "commands": json.loads(row.pop("commands_json") or "[]")} for row in rows]
 
 
 async def get_command_run(run_id: int, *, group_ids: Iterable[int] | None = None) -> dict | None:
@@ -309,7 +347,8 @@ async def get_command_run_results(run_id: int, *, group_ids: Iterable[int] | Non
 
 async def delete_expired_command_runs(retention_days: int) -> int:
     """Delete the runs started more than ``retention_days`` ago, with their
-    output. Returns how many."""
+    output, but for those kept with an alert. Returns how many."""
     return await _write(
-        "DELETE FROM command_runs WHERE created_at < datetime('now', ?)", (f"-{max(1, int(retention_days))} days",)
+        "DELETE FROM command_runs WHERE alert_id IS NULL AND created_at < datetime('now', ?)",
+        (f"-{max(1, int(retention_days))} days",),
     )

@@ -35,7 +35,7 @@ description: Use when adding a Plexus playbook in templates/playbooks/ or an SSH
 1. Copy the closest driver (`cisco_xr.py` is well commented);
    `@register_driver class XDriver(Driver)` with `device_types`, `vendor`,
    `display_name`; override only the capabilities it supports. A CLI platform
-   also gets a `show_commands` allow list (`netcontrol/drivers/show_commands.py`).
+   also gets a `show_commands` allow list with its alert `topics` (`netcontrol/drivers/show_commands.py`).
 2. Import the module in `netcontrol/drivers/__init__.py`.
 3. Other device-type lists (grep an existing type such as `juniper_junos`):
    `_SSH_SESSION_TYPES` and type inference in `netcontrol/routes/inventory.py`,

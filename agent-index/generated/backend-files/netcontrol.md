@@ -9,6 +9,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `__init__.py`: Netcontrol package.
 - `account_rules.py`: Rules for account names and local passwords.
 - `admin_settings.py`: Admin settings stored as one JSON object under an ``auth_settings`` key.
+- `alert_commands.py`: alert_commands.py -- the show commands that collect the evidence of an alert.
 - `alert_guidance.py`: alert_guidance.py -- what an alert means and what to check next.
 - `alert_rule_conditions.py`: The conditions of a user alert rule (``alert_rules``), shared by the poll (``netcontrol.routes.monitoring._evaluate_alerts_for_poll``) and…
 - `alert_tickets.py`: Ticketing and paging notification channels, and the messages they send back.

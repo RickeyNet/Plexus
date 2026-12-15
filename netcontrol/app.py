@@ -69,7 +69,7 @@ from netcontrol.object_scope import readable_host_ids, request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
-from netcontrol.routes import notification_channels, object_changes, siem_forwarder, webhooks
+from netcontrol.routes import alert_commands, notification_channels, object_changes, siem_forwarder, webhooks
 from netcontrol.routes.admin import (
     AdminAccessGroupCreateRequest,
     AdminAccessGroupUpdateRequest,
@@ -2179,6 +2179,8 @@ async def lifespan(app: FastAPI):
         db.set_alert_resolved_hook(notification_channels.on_alert_resolved)
         # One incident for one event: each new alert is grouped before its notice.
         db.set_alert_grouping_hook(incidents.group_new_alert)
+        # The show commands of a new alert, when the setting is on.
+        db.set_alert_raised_hook(alert_commands.on_alert_raised)
     except Exception as exc:
         LOGGER.warning("notification_channels: startup failed: %s", type(exc).__name__)
 
@@ -2297,6 +2299,7 @@ async def lifespan(app: FastAPI):
             db.set_alert_created_hook(None)
             db.set_alert_resolved_hook(None)
             db.set_alert_grouping_hook(None)
+            db.set_alert_raised_hook(None)
             await notification_channels.stop_dispatcher()
         except Exception as exc:
             LOGGER.warning("notification_channels: shutdown failed: %s", type(exc).__name__)
@@ -2948,6 +2951,16 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 app.include_router(
     command_runs_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# An alert's show commands: reading them needs monitoring and jobs, running
+# them jobs.write.
+app.include_router(
+    alert_commands.router,
+    dependencies=[
+        Depends(require_auth),
+        Depends(require_feature("monitoring")),
+        Depends(require_feature_method("jobs")),
+    ],
 )
 # Inventory + admin
 app.include_router(

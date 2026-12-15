@@ -6,6 +6,7 @@
 
 ## netcontrol/routes/ (continued)
 
+- `tool_history.py`: Tool history: the last runs each user made of Path Mode (Topology), the Reachability sweep and Summarize (Network Tools), so one can be ope…
 - `topology.py` **[large: ~3k lines]**: topology.py -- Topology visualization, discovery, and change-tracking routes.
 - `topology_availability.py`: Availability tracking of the entities that integrations collect.
 - `topology_monitoring.py`: Monitoring state for the topology status overlay.

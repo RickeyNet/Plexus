@@ -70,3 +70,4 @@
 - `0214_rest_pollers.py`: Migration 0214: REST pollers.
 - `0215_remote_checks.py`: Migration 0215: synthetic probes and path tests run from a remote poller.
 - `0216_command_runs.py`: Migration 0216: command runs.
+- `0217_command_run_alert.py`: Migration 0217: command runs kept with an alert.

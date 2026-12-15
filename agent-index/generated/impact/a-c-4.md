@@ -128,16 +128,20 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 ## `command_run_hosts`
 
 - Created in: base schema, 0216_command_runs
-- Queries (8):
-  - `routes/db/command_runs.py`: `_runs`, `create_command_run`, `finish_command_run`, `finish_command_run_host`, `get_command_run`, `get_command_run_host`, `get_command_run_results`, `start_command_run_host`
-- Callers (6):
+- Queries (9):
+  - `routes/db/command_runs.py`: `_runs`, `create_command_run`, `finish_command_run`, `finish_command_run_host`, `get_command_run`, `get_command_run_host`, `get_command_run_results`, `list_alert_command_runs`, `start_command_run_host`
+- Callers (10):
+  - `netcontrol/routes/alert_commands.py:_store` uses `create_command_run`
+  - `netcontrol/routes/alert_commands.py:collect_for_alert` uses `finish_command_run`
+  - `netcontrol/routes/alert_commands.py:get_alert_commands` uses `list_alert_command_runs` · `GET /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useAlertCommands`
+  - `netcontrol/routes/alert_commands.py:run_alert_commands` uses `list_alert_command_runs` · `POST /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useRunAlertCommands`
   - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
-  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
-  - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns` (used by `pages/Jobs/CommandRunCompare.tsx`)
+  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost`
+  - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns`
   - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`, `finish_command_run_host`, `start_command_run_host`
-  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
-  - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun` (used by `pages/Jobs/RunCommandsModal.tsx`)
-- Candidate tests: `tests/test_command_runs.py`
+  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput`
+  - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun`
+- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`
 
 ## `command_run_outputs`
 
@@ -149,18 +153,4 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns` (used by `pages/Jobs/CommandRunCompare.tsx`)
   - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run_host`
   - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
-
-## `command_runs`
-
-- Created in: base schema, 0216_command_runs
-- Queries (8):
-  - `routes/db/command_runs.py`: `_runs`, `count_active_command_runs`, `create_command_run`, `delete_expired_command_runs`, `finish_command_run`, `get_command_run`, `get_command_run_host`, `touch_command_run`
-- Callers (7):
-  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_command_runs`
-  - `netcontrol/routes/command_runs.py:_heartbeat` uses `touch_command_run`
-  - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
-  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
-  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`
-  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
-  - `netcontrol/routes/command_runs.py:start_run` uses `count_active_command_runs`, `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun` (used by `pages/Jobs/RunCommandsModal.tsx`)
-- Candidate tests: `tests/test_command_runs.py`
+- Candidate tests: `tests/test_alert_commands.py`

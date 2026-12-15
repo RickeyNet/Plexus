@@ -1923,6 +1923,48 @@ title, description, causes, checks, tab}`); each alert of the list carries
 `list_alerts` tool gives each row a `guidance_key` and each page a
 `what_to_check` map of those entries.
 
+#### Run the show commands of an alert
+
+The alert page of a device has a **Show commands** section for users with
+the `jobs` feature. It lists the read-only commands that collect the
+evidence of this alert on this device type: CPU processes for a CPU alert,
+the interface and its optics for a link alert, the BGP summary and routes
+for a lost peer, and in most cases the device's log last. An alert about one
+interface puts its name in the command.
+
+**Run Show Commands** (needs `jobs.write` and write access to the device)
+signs in with the **Credential** chosen, or the **Default Credential**, and
+runs them. One run of an alert goes at a time. Each run stays in the list
+with its time, who ran it and its status; **View Output** shows what the
+device answered. The output is kept as long as the alert and deleted with
+it. Secrets in it are masked as in
+[Show commands](command-runner.md#reading-the-output).
+
+Only commands on the device type's
+[allow list](command-runner.md#what-may-be-sent) are sent, never in
+configuration mode. The section says so when there is none: the alert is
+about something no show command answers (a device down, a certificate), or
+the device has no command line.
+
+**When the alert is raised.** The state that raised an alert is often gone by
+the time someone looks. Turn on **Settings > Monitoring > Alerting and
+escalation > Run show commands when an alert is raised**
+(`alert_commands_on_raise`, off by default) and Plexus runs them itself for
+each new alert, at least as severe as **Run them for**
+(`alert_commands_min_severity`: `critical`, the default, `warning` or
+`info`). Such a run is listed as **Plexus, when raised**.
+
+- Plexus signs in with its service credential (**Settings > Authentication**), and
+  only to an address an admin set or confirmed. When it could not, the run is
+  listed as skipped with the reason.
+- A new alert runs them once. The same alert seen again, or reopened within
+  its cooldown, does not.
+- A burst of alerts is limited: 4 devices at a time, at most 50 runs at work
+  or waiting, and 3 runs a device in 10 minutes. An alert over the limit gets
+  no run (the server log says so); run it from its page.
+- Devices only a [remote poller](remote-pollers.md) can reach answer "No
+  answer over SSH".
+
 ### Down root cause of collected entities
 
 The entities the integrations collect (Meraki, Cato, AWS, Azure, GCP, FMC,
@@ -3450,6 +3492,10 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   while the setting is on: assign it an SNMP profile, add a suppression for
   `host_down` on it, or switch the setting off. Off: only a failed SSH
   session, or an ICMP-only host that does not answer, marks a host down.
+- **Run show commands when an alert is raised** (`alert_commands_on_raise`,
+  default off) and **Run them for** (`alert_commands_min_severity`, default
+  `critical`; an unknown value is ignored): see
+  [Run the show commands of an alert](#run-the-show-commands-of-an-alert).
 - **Interface alerts** (`interface_down_alert_scope`, `all` or `critical`,
   default `all`; `critical_links_auto`, default off): see
   [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules).
@@ -3512,6 +3558,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&source=&host_id=&rule_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `source` keeps the alerts one integration raised, whose metric starts with it and a space (`meraki`, `cato`, `aws`, `azure`, `topology`); `rule_id` those one alert rule raised; `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null), `still_active` (1: acknowledged, but the condition is still there), `rule_name`, `reason` (the facts of its [reason line](#health-reasons)) and `guidance_key` ([what to check](#what-to-check)) |
 | `GET /api/monitoring/alert-guidance` | The [what to check](#what-to-check) catalog: `{"entries": {<key>: {key, title, description, causes, checks, tab}}}` |
 | `GET /api/monitoring/alerts/{id}` | One alert for [the alert page](#alerts): `{"alert", "host", "rule", "notifications", "guidance"}` (`guidance`: [what to check](#what-to-check)). `host` is the inventory host with its monitoring mode, `monitored_by` and `source` (the linked integration device's stored state, or null); `rule` is `{id, name, metric, operator, value, severity}`, or null when there is none or it is on a group you cannot see. `404` for an unknown alert or one of a host outside your scope |
+| `GET /api/monitoring/alerts/{id}/commands`, `POST /api/monitoring/alerts/{id}/commands` | The [show commands of an alert](#run-the-show-commands-of-an-alert) and the runs kept with it; run them. See the [API reference](api-reference.md#command-runs) |
 | `GET /api/monitoring/incidents?state=&limit=&offset=` | [Incidents](#incidents), newest first: `{"incidents": [...], "total", "open", "all"}`. `state` `open` or `resolved` (empty: both); `limit` 1 to 500 (default 50). Each has `id`, `title`, `cause` (`site` or `root_cause`), `site_id`, `site_name`, `root_host_id`, `root_hostname`, `severity`, `state`, `alert_count` (every alert it has had), `opened_at`, `last_alert_at`, `resolved_at`, and over the alerts you may read `alerts`, `unresolved_alerts` and `hosts`. Only incidents with an alert on a host you may read |
 | `GET /api/monitoring/incidents/{id}` | One incident for its page: `{"incident", "alerts"}` (its alerts you may read, newest first, up to 1000, each as in the alert list). `404` for an unknown incident or one with no alert you may read. Each alert of the list and of `GET /api/monitoring/alerts/{id}` carries `incident_id` (null: none); the alert's own page also gets `incident` |
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |

@@ -82,7 +82,16 @@ export function CommandRunView({ runId, onBack }: { runId: number; onBack: () =>
   );
 }
 
-function HostOutputModal({ runId, host, onClose }: { runId: number; host: CommandRunHost; onClose: () => void }) {
+/** What one device of a run answered, command by command. */
+export function HostOutputModal({
+  runId,
+  host,
+  onClose,
+}: {
+  runId: number;
+  host: Pick<CommandRunHost, 'id' | 'hostname' | 'ip_address'>;
+  onClose: () => void;
+}) {
   const query = useCommandRunOutput(runId, host.id);
   const data = query.data;
   return (

@@ -187,6 +187,31 @@ export function MonitoringTab() {
               'Alerts of one site raised within this long of each other join one incident (1 to 240). Alerts behind a down device join its incident whenever they come.',
               240,
             )}
+            <CheckboxField
+              label="Run show commands when an alert is raised"
+              checked={draft.alert_commands_on_raise}
+              onChange={(v) => setDraft({ ...draft, alert_commands_on_raise: v })}
+              help="Plexus signs in to the device with the service credential, runs the read-only show commands of the alert's What to check, and keeps the output with the alert. At most 3 runs per device in 10 minutes."
+            />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${fid}-commands-severity`}>Run them for</label>
+              <select
+                id={`${fid}-commands-severity`}
+                className="form-select"
+                value={draft.alert_commands_min_severity}
+                disabled={!draft.alert_commands_on_raise}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    alert_commands_min_severity: e.target.value as MonitoringConfig['alert_commands_min_severity'],
+                  })
+                }
+              >
+                <option value="critical">Critical alerts</option>
+                <option value="warning">Warning and critical alerts</option>
+                <option value="info">All alerts</option>
+              </select>
+            </div>
             {num(
               'Host down after (polls)',
               'host_down_after_polls',

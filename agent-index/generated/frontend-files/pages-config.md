@@ -99,6 +99,7 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `PlaybookInputsEditor.tsx`: Edits the typed inputs the run dialog asks for: one block per field.
 - `PlaybooksTab.tsx`: exports PlaybooksTab
 - `RunCommandsModal.tsx`: Start a command run: the devices, the commands and the credential.
+- `RunCredentialField.tsx`: The credential a command run signs in with; '' is the default credential.
 - `TemplateFormModal.tsx`: exports TemplateFormModal
 - `TemplatesTab.tsx`: exports TemplatesTab
 - `commandRuns.ts`: Pure helpers of the Show Commands tab: what a run is called, what it covered, the body a new one sends, and the summary of a comparison.

@@ -2,7 +2,7 @@
 
 The guide of the **Monitoring Clarity & Drill-down** backlog (`DONE.md`;
 open work: MP-xx). Read it before making a monitoring row, tile or detail
-clickable, adding a reason line, or moving a Monitoring or device page tab.
+clickable, adding a reason line, or moving a monitoring tab.
 Paths are under `netcontrol/static/frontend/src/`. Shared parts:
 [shared-ui.md](shared-ui.md); page conventions: [overview.md](overview.md);
 the journeys: [verify-plexus features](../../.claude/skills/verify-plexus/features/README.md).
@@ -14,7 +14,7 @@ component, an endpoint shape) goes under **Decisions**.
 
 1. **One click to the device.** Wherever an inventory device is named (row,
    tile, legend, modal) its name links to its device page through
-   the one shared component, `DeviceLink` (`components/DeviceLink.tsx`); a
+   `DeviceLink` (`components/DeviceLink.tsx`); a
    path where a string is needed comes from `devicePath` (`lib/devicePath.ts`).
 2. **Say why.** A row listed because something is wrong carries one plain
    line: what was measured, against what, since when, what raised it. A
@@ -63,11 +63,6 @@ Tab sources: `pages/Monitoring/Monitoring.tsx` (TABS),
 `pages/Monitoring/monitoringTabs.ts`, `pages/Monitoring/configureTabs.ts`,
 `pages/Monitoring/serviceMonitoring.ts`, DEVICE_TABS in `lib/devicePath.ts`.
 
-## Survey
-
-Seen live 2026-12-11 and in MC-19 (`monitoring-drilldown.md`) but the
-topology pane. Done rows are dropped.
-
 ## Surface map
 
 One row per component file that renders a host name, a monitored entity's
@@ -85,7 +80,8 @@ not inventory devices).
 | /monitoring | DevicesTab.tsx, devicesList.ts | device card, strip tiles | card, name: device page; alert count: Alerts `?host=`; count tiles: filtered list or Alerts | state badge, top reason line, `?problems=1` | - | - |
 | /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx | controller, access point | controller: filter; name: device; AP: `?ap=<id>` | state badge, `apReasons` | - | - |
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
-| /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule | badges, reason line | - | - |
+| /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule; page: Top talkers | badges, reason line | - | - |
+| /monitoring/alerts/<id> | AlertDetail.tsx, AlertCommands.tsx | command run | View Output: dialog | reason line, run note | - | - |
 | /monitoring/incidents/<id> | IncidentDetail.tsx, IncidentsPanel.tsx | incident, alert | title, device, metric | reason line | - | - |
 | /monitoring/alerts?source= | AlertSourceEntriesPanel.tsx, AlertFeedPanel.tsx, CatoCheckPanel.tsx | feed entry, finding | device; entry, resource: `?entity=` | how alerted | - | - |
 | /monitoring/configure?kind=feed | AlertFeedsTab.tsx | feed, check | Poll, Run | status | - | - |
@@ -110,7 +106,7 @@ not inventory devices).
 | above tabs | DeviceDetail.tsx, DeviceInfoBar.tsx, DeviceHealthHeader.tsx | the device, each open reason | tab: `/devices/<id>/<tab>`; Back; a reason: its alert, interface, certificate, SLA, probe or service (`reasonLink`); alert count: Alerts `?host=` | health header: state badge, reason lines (`lib/healthReason.ts`), What to check, suppression / maintenance, "Nothing open" | - | - |
 | above tabs | HostDependencies.tsx | parent device | device page (`DeviceLink`) | - | - | - |
 | above tabs | UpsStatusCard.tsx, SynologyStatusCard.tsx | vendor state | nothing | state badges; a fault is a `vendor` reason in the header | - | - |
-| Interfaces | InterfaceTab.tsx, InterfaceDetail.tsx, ErrorTrendingTab.tsx (ErrorsQosSummary, InterfaceErrors), QosTab.tsx (InterfaceQos), IpsecPeersSection.tsx, BgpIntentSection.tsx | interface, error event, QoS class, peer, intent | interface name (tables, Errors, QoS, error events): row detail `?if=<name>`; class: history | status badges; error counts, "N dropping", error event severity, root cause | - | - |
+| Interfaces | InterfaceTab.tsx, InterfaceDetail.tsx, ErrorTrendingTab.tsx (ErrorsQosSummary, InterfaceErrors), QosTab.tsx (InterfaceQos), IpsecPeersSection.tsx, BgpIntentSection.tsx | interface, error event, QoS class, peer, intent | interface name (tables, Errors, QoS, error events): row detail `?if=<name>`; class: history; Top talkers: Flow `?if=` | status badges; error counts, "N dropping", error event severity, root cause | - | - |
 | Routes | RoutesTab.tsx | route, change | nothing | change badges | - | - |
 | Timeline | TimelineTab.tsx (merge: timeline.ts), AlertCorrelationModal.tsx | alert, syslog message, change, up / down change | alert: its alert page, Correlate: modal; interface up / down: its row detail; Kind filter `?kind=` | severity or state badge, alert metric and state, changed fields and user | - | - |
 | Hardware | HardwareTab.tsx, DeviceCertificates.tsx (`#certificates`) | component, certificate | certificate, its reason: `?cert=<key>` | state badges, certificate reason line | - | - |
@@ -133,8 +129,7 @@ not inventory devices).
   (`/devices/:hostId/:tab?`), the tabs `DEVICE_TABS` in `lib/devicePath.ts`
   (MC-05 changes the list there); `/devices/<id>` is Overview, an unknown or
   hidden tab is rewritten to it. A tab change replaces the history entry, so
-  Back (browser or the page's button, which reads "Back" when the page was
-  opened from inside the app) returns to the list it came from. A link's
+  Back returns to the list it came from. A link's
   text is the device's name, else its address, else "Device <id>"
   (`deviceLabel`); the alert correlation rows now carry `hostname`.
   `DeviceLink` has no `onClick`: wrap it in an element that stops
@@ -155,8 +150,8 @@ not inventory devices).
   (`behind`, `status`, `tier`, `days_left`, `members`, `vendor`), worst
   first. The rows of `GET /api/monitoring/polls` and
   the Dashboard's `device_health` carry `health: {state, top_reason,
-  reason_count, alerts_open, alerts_acked, suppressed, maintenance}`
-  (a fixed number of statements for any page size); each alert of
+  reason_count, alerts_open, alerts_acked, suppressed, maintenance}`;
+  each alert of
   `GET /api/monitoring/alerts` carries `reason` (the same shape) and
   `rule_name`. The frontend module that writes the line from these facts
   is MC-04's.
@@ -188,7 +183,6 @@ not inventory devices).
 
   | Old tab: part | New place |
   |---------------|-----------|
-  | Overview, Interfaces, Flow, Routes, Compliance, Hardware | unchanged; an interface name opens its detail (adds its traffic chart) |
   | Interface Errors: active events (Ack, Resolve) | Interfaces > Errors and QoS by interface; the detail |
   | Interface Errors: summary, trend charts, resolved events | Errors and QoS by interface (counts above 0); the detail (counts, chart, events) |
   | QoS: classes, last read, cap warning, history | the detail; policies and dropping classes in Errors and QoS by interface |
@@ -200,9 +194,7 @@ not inventory devices).
   /api/monitoring/polls` takes `problems=true` (health not `ok`, paged after
   the health of every match; lean columns) and `down` (`POLL_DOWN_SQL`).
   Links inside a clickable card stop propagation. Strip counts link;
-  averages and up / route totals stay text. HostHistoryModal is
-  `DeviceDetail/PollHistory.tsx` (Overview); the alert rows' modal was
-  `RouteSnapshotsModal` (MC-08). A row detail's URL is a parameter of the
+  averages and up / route totals stay text. A row detail's URL is a parameter of the
   page listing it: `?ap=<id>`, `?cert=<key>` (`scan:<id>`, `manual:<id>`,
   `opnsense:...`); open pushes, Close drops it. A page whose filter can
   hide every row mounts `AccessPointDetailFromUrl` /
@@ -285,3 +277,8 @@ not inventory devices).
   Feed rows and Cato findings carry `entity_key`; a certificate reason's
   subject `key`.
 - 2026-12-14 (MP-01): Rules `?kind=baseline`; band: `lib/baselineBand.ts`.
+- 2026-12-14 (MP-07): Flow `?view=&window=&if=` (`flowView.ts`).
+- 2026-12-14 (MP-08): Capacity `?if_stat=&if_threshold=`; `interfaceCapacityReason`.
+- 2026-12-15 (MP-09): alert page **Show commands** (`AlertCommands.tsx`,
+  `jobs`): a new catalog entry needs its topics in
+  `netcontrol/alert_commands.py`.

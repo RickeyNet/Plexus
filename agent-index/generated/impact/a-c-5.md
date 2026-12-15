@@ -4,6 +4,26 @@
 
 Tables from a to c (part 5 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `command_runs`
+
+- Created in: base schema, 0216_command_runs
+- Queries (9):
+  - `routes/db/command_runs.py`: `_runs`, `count_active_command_runs`, `create_command_run`, `delete_expired_command_runs`, `finish_command_run`, `get_command_run`, `get_command_run_host`, `list_alert_command_runs`, `touch_command_run`
+- Callers (12):
+  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_command_runs`
+  - `netcontrol/routes/alert_commands.py:_store` uses `create_command_run`
+  - `netcontrol/routes/alert_commands.py:collect_for_alert` uses `finish_command_run`
+  - `netcontrol/routes/alert_commands.py:get_alert_commands` uses `list_alert_command_runs` · `GET /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useAlertCommands`
+  - `netcontrol/routes/alert_commands.py:run_alert_commands` uses `list_alert_command_runs` · `POST /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useRunAlertCommands`
+  - `netcontrol/routes/command_runs.py:_heartbeat` uses `touch_command_run`
+  - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
+  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost`
+  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`
+  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput`
+  - `netcontrol/routes/command_runs.py:require_run_slot` uses `count_active_command_runs`
+  - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun`
+- Candidate tests: `tests/test_command_runs.py`, `tests/test_alert_commands.py`
+
 ## `compliance_profile_assignments`
 
 - Created in: base schema
@@ -136,19 +156,3 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/config_drift.py:revert_drift_event` uses `create_config_drift_event_history` · `POST /api/config-drift/events/revert` ← `api/configuration.ts:useRevertDriftEvent` (used by `pages/Configuration/RevertDriftModal.tsx`)
   - `netcontrol/routes/config_drift.py:update_config_drift_event_status` uses `create_config_drift_event_history` · `PUT /api/config-drift/events/{event_id}/status` ← `api/configuration.ts:useUpdateDriftEventStatus` (used by `pages/Configuration/DriftTab.tsx`)
 - Candidate tests: `tests/test_config_drift_event_history.py`, `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_drift.py`
-
-## `config_drift_events`
-
-- Created in: base schema
-- Queries (10):
-  - `routes/db/metrics.py`: `get_config_drift_events_in_range`
-  - `routes/db/topology.py` (9): `_scoped_config_drift_summary`, `create_config_drift_event`, `delete_old_config_drift_events` (+6)
-- Callers (13 in 5 files):
-  - `netcontrol/mcp/tools/configs.py`: `list_config_drift`
-  - `netcontrol/routes/config_drift.py` (9): `_analyze_drift_for_host`, `_bulk_close_drift_events`, `_require_event` (+6)
-  - `netcontrol/routes/deployments.py`: `get_deployment_correlation`
-  - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
-  - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
-- Routes (6): `GET /api/config-drift/events`, `GET /api/config-drift/events/{event_id}/history`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/summary`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts/{alert_id}/correlation`
-- Requested by (6): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`
-- Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+7)

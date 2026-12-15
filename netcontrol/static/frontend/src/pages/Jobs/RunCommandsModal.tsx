@@ -2,7 +2,6 @@ import { useId, useState } from 'react';
 
 import { useCommandCatalog, useStartCommandRun } from '@/api/commandRuns';
 import { useInventoryGroupsFull } from '@/api/inventory';
-import { useJobCredentials } from '@/api/jobs';
 import { Callout } from '@/components/Callout';
 import { Disclosure } from '@/components/Disclosure';
 import { FieldError } from '@/components/FieldError';
@@ -12,6 +11,7 @@ import { ModalForm } from '@/components/ModalForm';
 
 import { platformsOf, runTargetBody, typedCommands } from './commandRuns';
 import { HostTargetPicker } from './HostTargetPicker';
+import { RunCredentialField } from './RunCredentialField';
 
 /** Bring what needs attention into view: the dialog is longer than the screen. */
 function reveal(el: HTMLElement | null) {
@@ -22,7 +22,6 @@ function reveal(el: HTMLElement | null) {
 export function RunCommandsModal({ onClose, onStarted }: { onClose: () => void; onStarted: (id: number) => void }) {
   const fid = useId();
   const groupsQuery = useInventoryGroupsFull(true);
-  const credsQuery = useJobCredentials();
   const catalogQuery = useCommandCatalog();
   const start = useStartCommandRun();
 
@@ -155,24 +154,7 @@ export function RunCommandsModal({ onClose, onStarted }: { onClose: () => void; 
           </div>
         )}
 
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-credential`}>Credential</label>
-          <select
-            id={`${fid}-credential`}
-            className="form-select"
-            value={credentialId}
-            onChange={(e) => setCredentialId(e.target.value)}
-            disabled={credsQuery.isError}
-          >
-            <option value="">Default credential</option>
-            {(credsQuery.data ?? []).map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-          {credsQuery.isError && (
-            <small className="text-muted">Credentials could not be loaded. You may not have access to Credentials.</small>
-          )}
-        </div>
+        <RunCredentialField id={`${fid}-credential`} value={credentialId} onChange={setCredentialId} />
 
         <div className="form-group">
           <label className="form-label" htmlFor={`${fid}-name`}>Name (optional)</label>

@@ -53,7 +53,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/secrets_providers/service.py`: `reference_provider`, `resolve_reference`
 - Routes (12): `GET /api/credentials`, `GET /api/credentials/secrets-providers`, `GET /api/credentials/service`, `GET /api/secret-variables`, `GET /api/secret-variables/names`, `DELETE /api/secret-variables/{var_id}` (+6)
 - Requested by (13): `api/compliance.ts:useCredentials`, `api/jobs.ts:useDeleteSecretVariable`, `api/jobs.ts:useJobCredentials`, `api/jobs.ts:useSecretVariables`, `api/jobs.ts:useUpdateSecretVariable`, `api/riskAnalysis.ts:useRiskCredentials` (+7)
-- Candidate tests: `tests/test_secrets_providers.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_week6_api_token_integration.py`, `tests/test_job_output_redaction.py`, `tests/test_object_scope_features.py`, `tests/test_secrets_provider_personal_rule_on_use.py` (+14)
+- Candidate tests: `tests/test_secrets_providers.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_week6_api_token_integration.py`, `tests/test_job_output_redaction.py`, `tests/test_object_scope_features.py`, `tests/test_secrets_provider_personal_rule_on_use.py` (+15)
 
 ## `security_events`
 

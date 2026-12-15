@@ -21,6 +21,8 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 ## netcontrol/static/frontend/src/api/commandRuns.ts
 
 - `useCommandCatalog`: `GET /api/command-runs/catalog` → `netcontrol/routes/command_runs.py:get_catalog` · used by `pages/Jobs/CommandRunView.tsx`, `pages/Jobs/CommandsTab.tsx`, `pages/Jobs/RunCommandsModal.tsx`
+- `useAlertCommands`: `GET /api/monitoring/alerts/{alertId}/commands` → `netcontrol/routes/alert_commands.py:get_alert_commands` · used by `pages/Monitoring/AlertCommands.tsx`
+- `useRunAlertCommands`: `POST /api/monitoring/alerts/{alertId}/commands` → `netcontrol/routes/alert_commands.py:run_alert_commands` · used by `pages/Monitoring/AlertCommands.tsx`
 - `useCommandRuns`: `GET /api/command-runs` → `netcontrol/routes/command_runs.py:list_runs` · used by `pages/Jobs/CommandsTab.tsx`
 - `useCommandRun`: `GET /api/command-runs/{id}` → `netcontrol/routes/command_runs.py:get_run` · used by `pages/Jobs/CommandRunView.tsx`
 - `useCommandRunOutput`: `GET /api/command-runs/{runId}/hosts/{runHostId}` → `netcontrol/routes/command_runs.py:get_run_host` · used by `pages/Jobs/CommandRunView.tsx`

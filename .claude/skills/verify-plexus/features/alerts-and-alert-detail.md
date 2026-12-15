@@ -53,6 +53,11 @@ settings, Poll Now and Run Check are under **Configure > Rules** (Kind Vendor al
   recovery notices), Alert and Device facts, Related. A bad or unknown id shows "Alert not found" with
   **Back to Alerts**.
 
+- **Show commands** (`[aria-label="Show commands"]`, feature `jobs`): the
+  commands of this alert, **Run Show Commands** with a credential, the runs
+  kept with the alert, **View Output**. Runs at raise time (Settings >
+  Monitoring) say "Plexus, when raised".
+
 ## How to get to it (user POV)
 
 **Observe > Monitoring > Alerts**, then **Details** (or the device name) on a
@@ -98,6 +103,18 @@ Configure > Rules (Kind Vendor alert feeds) with the Cato checks.
 "Acknowledge all matching" (not proved yet): after the polls,
 `--wait-text "Acknowledge all matching ("` fails because the precondition is
 missing (see Gotchas); do not replace it with Acknowledge page.
+
+Show commands: needs the SSH stand-in and the credential owner of
+[show-commands.md](show-commands.md), and an alert other than `host_down`
+(which has no commands), such as a `cpu` one raised in the backend process
+with `db.create_monitoring_alert`:
+
+```
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name alert-commands \
+  --goto /monitoring/alerts/<id> --wait-text "Not run for this alert yet." \
+  --fill-label "Credential=Default SSH" --click-text "Run Show Commands" --wait-text "View Output" --shot run \
+  --click-text "View Output" --wait-text "<a line of the answer>" --shot output
+```
 
 ## Gotchas
 

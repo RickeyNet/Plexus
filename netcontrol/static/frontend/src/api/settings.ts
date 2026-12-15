@@ -330,6 +330,10 @@ export interface MonitoringConfig {
   incidents_enabled: boolean;
   /** Alerts of one site raised within this many minutes of each other share an incident (1 to 240). */
   incident_window_minutes: number;
+  /** Run a new alert's show commands and keep the output with it (netcontrol/routes/alert_commands.py). */
+  alert_commands_on_raise: boolean;
+  /** The mildest alert they run for. */
+  alert_commands_min_severity: 'info' | 'warning' | 'critical';
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
   /** Own poll intervals without a stored poll before a centrally polled host raises its not polled alert (2 to 50). */
@@ -450,6 +454,9 @@ export interface EventReceiverSettings {
   syslog_udp_actions: boolean;
   /** Raise alerts from the SNMP trap rules (re-poll and backup follow the two triggers above). */
   trap_alerts: boolean;
+  /** Streaming telemetry dialed out by devices over gRPC (TCP). */
+  telemetry_enabled: boolean;
+  telemetry_port: number;
 }
 
 /** The syslog stream listeners: TCP and TLS. */
@@ -516,6 +523,24 @@ export interface EventReceiverConfig extends EventReceiverSettings {
   /** Filterlog lines dropped (switch off, unknown source, memory bound) since Plexus started. */
   filterlog_dropped?: number;
   filterlog_unknown_source?: number;
+  /** The streaming telemetry receiver: state and counters since it started. */
+  telemetry_running?: boolean;
+  telemetry_listening_port?: number | null;
+  telemetry_received?: number;
+  /** Messages that were not valid protobuf. */
+  telemetry_errors?: number;
+  telemetry_samples_stored?: number;
+  /** Messages on a path Plexus does not read. */
+  telemetry_unknown_path?: number;
+  /** Messages from an allowed source that is no inventory host. */
+  telemetry_unknown_host?: number;
+  telemetry_queue_dropped?: number;
+  telemetry_streams?: number;
+  telemetry_streams_refused?: number;
+  telemetry_last_message_at?: string;
+  telemetry_started_at?: string;
+  /** Why the enabled receiver is not running; '' when fine. */
+  telemetry_error?: string;
 }
 
 export interface TopologyDiscoveryConfig {
@@ -1335,7 +1360,7 @@ export function useUpdateEventReceiverConfig() {
 export type ListenerSourcePolicy = 'inventory' | 'any';
 
 /** The listeners that share the source allowlist (`netcontrol/listener_sources.py`). */
-export type ListenerName = 'trap' | 'syslog' | 'flow';
+export type ListenerName = 'trap' | 'syslog' | 'flow' | 'telemetry';
 
 /** The saved settings: the body of `PUT /api/admin/listener-sources`. */
 export interface ListenerSourceSettings {
@@ -1345,6 +1370,8 @@ export interface ListenerSourceSettings {
   trap_rate_limit: number;
   syslog_rate_limit: number;
   flow_rate_limit: number;
+  /** Streaming telemetry: messages per second per source address. */
+  telemetry_rate_limit: number;
 }
 
 /** One listener's drop counters since Plexus started. */

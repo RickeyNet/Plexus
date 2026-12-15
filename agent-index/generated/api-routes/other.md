@@ -4,6 +4,11 @@
 
 Not in any named area. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/alert_commands.py
+
+- `GET /api/monitoring/alerts/{alert_id}/commands` → `get_alert_commands` · deps: `require_auth`, `require_feature('monitoring')`, `require_feature_method('jobs')`
+- `POST /api/monitoring/alerts/{alert_id}/commands` → `run_alert_commands` · deps: `require_auth`, `require_feature('monitoring')`, `require_feature_method('jobs')`
+
 ## netcontrol/routes/alert_inbound.py
 
 - `POST /api/notifications/inbound/jira` → `jira_inbound` · deps: none declared

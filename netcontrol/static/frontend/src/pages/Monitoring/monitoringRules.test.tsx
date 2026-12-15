@@ -527,6 +527,23 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
         },
       ],
     }),
+  useInterfaceCapacity: () =>
+    query({
+      range: '90d',
+      stat: 'p95',
+      threshold: 80,
+      fitted: 4,
+      count: 1,
+      limit: 50,
+      truncated: false,
+      interfaces: [
+        {
+          host_id: 35, hostname: 'wan-rt-35.example.com', if_index: 2, if_name: 'Gi0/2', if_speed_mbps: 100, days: 60,
+          latest_value: 59, latest_day: '2026-12-13', peak_value: 62, current_value: 60, slope_per_day: 0.5,
+          reached: false, days_until: 40, date: '2027-01-23',
+        },
+      ],
+    }),
 }));
 vi.mock('@/api/deviceDetail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/deviceDetail')>()),
@@ -906,20 +923,27 @@ const SURFACES: Surface[] = [
     clickable: 1,
   },
   {
-    name: '/monitoring/capacity (estimates, DHCP pools, QoS drops)',
-    files: ['Monitoring/CapacityTab.tsx', 'Monitoring/DhcpPoolsPanel.tsx', 'Monitoring/QosTopDropsPanel.tsx'],
+    name: '/monitoring/capacity (estimates, interface estimates, DHCP pools, QoS drops)',
+    files: [
+      'Monitoring/CapacityTab.tsx',
+      'Monitoring/InterfaceCapacityPanel.tsx',
+      'Monitoring/DhcpPoolsPanel.tsx',
+      'Monitoring/QosTopDropsPanel.tsx',
+    ],
     render: () => at('/monitoring/capacity', <CapacityTab />),
     devices: [
       { id: 3, name: 'core-sw-3.example.com' },
       { id: 33, name: 'branch-rtr-33.example.com' },
       { id: 34, name: 'edge-rt-34.example.com' },
+      { id: 35, name: 'wan-rt-35.example.com' },
     ],
     reasons: [
       'CPU % at 72% now, under the 80% threshold; the linear trend of the last 90 days reaches it on 2027-01-15, in 34 days.',
+      'Utilization (95th percentile) at 60% now on the trend, rising 15% / 30 days; the linear trend of the last 90 days reaches the 80% threshold on 2027-01-23, in 40 days.',
       '95.0% used, at or over the critical 90%',
       /Dropped .+, 4\.0% of .+ offered/,
     ],
-    clickable: 3,
+    clickable: 4,
   },
   {
     name: '/monitoring/configure (rule scope and open alert counts)',
@@ -1011,10 +1035,15 @@ const SURFACES: Surface[] = [
  * through a part a surface renders.
  */
 const NOT_RENDERED: Record<string, string> = {
+  'Monitoring/AlertCommands.tsx': 'names its device only in the dialog title (a string), on the alert page whose device link is beside it',
   'Monitoring/RulesTab.tsx': 'names a rule scope device through ScopeLabel (rendered by /monitoring/configure); its host list is a picker',
   'Monitoring/RuleSettingsFields.tsx': 'names a syslog or trap rule scope device through ScopeLabel; its host list is a picker',
   'Monitoring/SuppressionsTab.tsx': 'names a suppression scope device through ScopeLabel; its host list is a picker',
   'Monitoring/SlaTargetsTab.tsx': 'names a target scope device through ScopeLabel; its host list is a picker',
+  'Monitoring/OidProfileModal.tsx': 'its host list is the assignment picker of an OID profile; names no device otherwise',
+  'Monitoring/OidWalkPanel.tsx': 'its host list is the picker of the device to walk; names no device otherwise',
+  'Monitoring/RestPollerModal.tsx': 'its host list is the assignment picker of a REST poller; names no device otherwise',
+  'Monitoring/RestPollersPanel.tsx': 'its host list is the picker of the device to test a REST poller on; names no device otherwise',
   'Monitoring/RouteSnapshotsModal.tsx': 'names its device only in the dialog title (a string), opened from the alert page whose device link is beside it; filed under MC-22',
 };
 

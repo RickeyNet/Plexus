@@ -27,7 +27,7 @@ has its own guide, this page gives a short summary and the link.
 | **Security Check** | Warnings about settings that weaken the install; read-only |
 | **Logging** | Forwarding of the application log to syslog |
 | **SIEM** | Forwarding of audit events to a SIEM |
-| **Discovery** | Topology discovery and STP polling schedules, STP root policies |
+| **Discovery** | Topology discovery, the discovery crawl and its finds, STP polling schedules, STP root policies |
 | **Monitoring** | Polling switch, interval, retention, CPU and memory thresholds, alert escalation |
 | **NetFlow** | The NetFlow, IPFIX and sFlow collector |
 | **Syslog & Traps** | The receivers for device syslog messages (UDP, TCP and TLS) and SNMP traps, the syslog TLS certificate, and what a received syslog message triggers |
@@ -609,6 +609,11 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
 - **Topology Discovery:** **Enable scheduled topology discovery** and
   **Interval (seconds)**, then **Save Schedule**. **Run Now** runs one
   discovery.
+- **Discovery Crawl:** the seed groups and devices, **Hop limit**,
+  **Address ranges**, **Device limit** and **Crawl on a schedule**, then
+  **Save Crawl**; **Crawl Now** crawls once. **Crawl finds** lists the
+  devices it found outside the inventory to add to a group or dismiss. See
+  [Discovery](discovery.md#crawl-from-seed-devices).
 - **STP Polling:** **Enable scheduled STP polling**, **Poll all VLANs** (or
   one **VLAN ID**), **Interval (seconds)** and **Max VLANs** (1 to 256,
   default 64), then **Save Schedule**. **Run Now** polls once.
@@ -634,6 +639,10 @@ threshold (%)** and **Memory threshold (%)** (default 90; 1 to 100),
 **Group alerts into incidents** (on by default) and **Incident window (min)**
 (default 10; 1 to 240) group the alerts of one event into one
 [incident](monitoring.md#incidents) with one notice.
+**Run show commands when an alert is raised** (off by default) and **Run them
+for** (default **Critical alerts**) collect the
+[show command output of a new alert](monitoring.md#run-the-show-commands-of-an-alert)
+with the service credential.
 **SSH read interval (s)** (`cli_poll_interval_seconds`, default 900; saved no
 lower than **Interval (s)**, up to 86400) is how often the SSH part of the
 poll runs, and **Full route table interval (s)**
@@ -742,10 +751,20 @@ refused (400) when the TCP and TLS listeners share a port, TLS is enabled
 without a certificate, client certificates are required without a client
 CA, or UDP actions are turned off without a TCP or TLS listener.
 
+**Streaming telemetry**: **Enabled** (off by default) and a **TCP port**
+(57500). Devices dial out their model-driven telemetry to it over gRPC;
+its samples join the poll's charts
+([monitoring.md](monitoring.md#streaming-telemetry)). It shows whether it
+runs and, since it last started, the messages received, unreadable
+messages, samples stored, messages on a path Plexus does not read, messages
+from an allowed source that is no inventory host, streams refused by the
+source allowlist and open streams. Saving is refused (400) when it shares a
+TCP port with an enabled syslog TCP or TLS listener.
+
 In Docker, `docker-compose.yml` publishes host port 162 to the trap
 receiver's 10162 and 1514 to the syslog receiver's 1514, so devices send
 traps to 162 and syslog to 1514. It also publishes 1514/tcp and 6514/tcp
-for syslog over TCP and TLS. For devices that can only send syslog to
+for syslog over TCP and TLS, and 57500/tcp for streaming telemetry. For devices that can only send syslog to
 UDP 514, add `"514:1514/udp"` to the `plexus` service's `ports`. A port
 changed here needs the matching container port in `docker-compose.yml`, and
 the firewall must let the devices reach the host port
@@ -754,8 +773,10 @@ the firewall must let the devices reach the host port
 ### Listener sources
 
 UDP source addresses can be forged, so the trap receiver, the syslog
-receiver and the flow collector share one source allowlist and a
-per-source rate limit (`netcontrol/listener_sources.py`). Set them on the
+receiver, the flow collector and the streaming telemetry receiver share one
+source allowlist and a per-source rate limit
+(`netcontrol/listener_sources.py`). A telemetry stream from a source the
+allowlist refuses is closed as it opens. Set them on the
 **Listener Sources** tab (under **Monitoring**, below **Syslog & Traps**)
 and choose **Save Listener Sources**; they apply to the next datagram,
 without a restart.
@@ -767,6 +788,7 @@ without a restart.
 | **SNMP traps** (`trap_rate_limit`) | 100 | SNMP trap datagrams per second per source address. |
 | **Syslog** (`syslog_rate_limit`) | 1000 | Syslog datagrams per second per source address. |
 | **NetFlow / IPFIX / sFlow** (`flow_rate_limit`) | 5000 | NetFlow / IPFIX / sFlow datagrams per second per source address. |
+| **Streaming telemetry** (`telemetry_rate_limit`) | 1000 | Telemetry messages per second per source address, over all its streams. |
 
 A rate limit of 0 turns it off; the largest is 1,000,000. A source may
 send a burst of two seconds' worth of its limit. The tab checks each
@@ -1009,7 +1031,12 @@ and `syslog_tls`, `<listener>_running`, `_listening_port`, `_received`,
 `_errors`, `_last_message_at`, `_started_at`, `_connections`,
 `_connections_refused` and `_error`, and for `syslog_tls`
 `syslog_tls_connections_cert_refused` (connections closed because the
-certificate did not name the host). The `tls` routes answer
+certificate did not name the host). It also takes `telemetry_enabled` and
+`telemetry_port` (the streaming telemetry receiver); the `GET` answer adds
+`telemetry_running`, `_listening_port`, `_received`, `_errors`,
+`_samples_stored`, `_unknown_path`, `_unknown_host`, `_queue_dropped`,
+`_streams`, `_streams_refused`, `_dropped_source`, `_dropped_rate`,
+`_last_message_at`, `_started_at` and `_error`. The `tls` routes answer
 `has_certificate`, `certificate` (`subject`, `issuer`, `not_before`,
 `not_after`, `sha256_fingerprint`, `sans`, `self_signed`, or null),
 `cert_pem`, `has_client_ca`, `client_ca` (`subject`, `not_after` of each
