@@ -85,7 +85,11 @@ export function NotificationRoutesSection({ channels, routes }: Props) {
       <div className="stack">
         <NoticeCallout notice={notice} onDismiss={() => setNotice(null)} />
         {routes.length === 0 ? (
-          <EmptyState compact message="No routing rules. Alerts go to their rule's channels or the default ones." />
+          <EmptyState
+            compact
+            message="No routing rules. Alerts go to their rule's channels or the default ones."
+            description={channels.length === 0 ? 'A routing rule sends alerts to channels: add a channel above first.' : undefined}
+          />
         ) : (
           <DataTable compact aria-label="Routing rules">
             <thead>

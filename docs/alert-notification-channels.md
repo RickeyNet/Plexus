@@ -369,7 +369,8 @@ edit alert rules can pick a rule's policy.
 
 ### Routing rules
 
-**Settings → Notifications → Routing rules** (admin only) is an ordered list.
+**Settings → Notifications → Routing rules** (admin only) is an ordered list
+(**Add Routing Rule** waits until there is a channel to send to).
 An alert that matches every condition a rule sets also goes to the rule's
 channels; a condition left empty matches anything:
 

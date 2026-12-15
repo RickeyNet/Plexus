@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape as _xml_escape
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from netcontrol import custom_oids
 from netcontrol.csv_cells import csv_text_row
@@ -1538,6 +1538,8 @@ class OidProfileCreate(BaseModel):
     device_type: str = ""
     description: str = ""
     oids_json: str = "[]"
+    host_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
 
 
 class OidProfileUpdate(BaseModel):
@@ -1546,17 +1548,77 @@ class OidProfileUpdate(BaseModel):
     device_type: str | None = None
     description: str | None = None
     oids_json: str | None = None
+    host_ids: list[int] | None = None
+    group_ids: list[int] | None = None
 
 
-def _checked_oids_json(oids_json: str) -> str:
-    """A profile's ``oids_json`` as it is stored (validated and normalized
-    by ``custom_oids.parse_entries``); HTTP 400 with the reason when it is
+async def _checked_oids_json(oids_json: str) -> str:
+    """A profile's ``oids_json`` as it is stored (names of uploaded MIB
+    objects resolved, then validated and normalized by
+    ``custom_oids.parse_entries``); HTTP 400 with the reason when it is
     not valid. Profiles no longer take ``is_default``: what a profile
-    applies to is its device type, else its vendor, else every host."""
+    applies to is its hosts and groups, its device type, else its vendor,
+    else every host."""
     try:
-        return custom_oids.entries_json(custom_oids.parse_entries(oids_json))
+        resolved = await custom_oids.resolve_names(oids_json)
+        return custom_oids.entries_json(custom_oids.parse_entries(resolved))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+async def _checked_ids(ids: list[int] | None, what: str) -> str | None:
+    """Assigned host or group ids as the JSON that is stored; 400 for one
+    that is not a host / group."""
+    if ids is None:
+        return None
+    try:
+        clean = custom_oids.parse_ids(ids, what)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    for item_id in clean:
+        found = await (db.get_host(item_id) if what == "host_ids" else db.get_group(item_id))
+        if not found:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{what}: {item_id} is not {'a host' if what == 'host_ids' else 'an inventory group'}",
+            )
+    return json.dumps(clean)
+
+
+def _profile_out(profile: dict) -> dict:
+    """A stored profile with its assignment as lists."""
+    out = dict(profile)
+    for column, key in (("host_ids_json", "host_ids"), ("group_ids_json", "group_ids")):
+        try:
+            out[key] = json.loads(out.pop(column, None) or "[]")
+        except ValueError:
+            out[key] = []
+    return out
+
+
+async def confine_assignments(items: list[dict], request: Request) -> list[dict]:
+    """OID profiles or REST pollers (``host_ids`` / ``group_ids`` as lists)
+    as the caller may see them: one assigned only to devices and groups out
+    of the caller's object scope is left out, and the others name just the
+    targets in scope. One assigned to nothing names no target and stays.
+    ``last_status`` (a REST poller's) is dropped when a target was left out:
+    it may be about that device."""
+    hosts = await readable_host_ids(request)
+    if hosts is None:
+        return items
+    groups = (await request_scope(request)).read_groups
+    visible = []
+    for item in items:
+        host_ids = [i for i in item["host_ids"] if i in hosts]
+        group_ids = [i for i in item["group_ids"] if i in groups]
+        assigned = len(item["host_ids"]) + len(item["group_ids"])
+        if assigned and not host_ids and not group_ids:
+            continue
+        item = {**item, "host_ids": host_ids, "group_ids": group_ids}
+        if "last_status" in item and len(host_ids) + len(group_ids) < assigned:
+            item["last_status"] = None
+        visible.append(item)
+    return visible
 
 
 def _checked_name(name: str) -> str:
@@ -1567,24 +1629,28 @@ def _checked_name(name: str) -> str:
 
 
 @oid_profiles_router.get("/api/oid-profiles")
-@scope_exempt("fleet-wide SNMP OID profile catalogue; holds no host data")
-async def list_oid_profiles(vendor: str | None = Query(default=None)):
-    return {"profiles": await db.get_custom_oid_profiles(vendor)}
+@scoped("list")
+async def list_oid_profiles(request: Request, vendor: str | None = Query(default=None)):
+    profiles = [_profile_out(p) for p in await db.get_custom_oid_profiles(vendor)]
+    return {"profiles": await confine_assignments(profiles, request)}
 
 
 @oid_profiles_router.get("/api/oid-profiles/{profile_id}")
-@scope_exempt("fleet-wide SNMP OID profile catalogue; holds no host data")
-async def get_oid_profile(profile_id: int):
+@scoped("assignment")
+async def get_oid_profile(profile_id: int, request: Request):
     profile = await db.get_custom_oid_profile(profile_id)
-    if not profile:
+    visible = await confine_assignments([_profile_out(profile)], request) if profile else []
+    if not visible:
         raise HTTPException(status_code=404, detail="OID profile not found")
-    return profile
+    return visible[0]
 
 
 @oid_profiles_admin_router.post("/api/oid-profiles", status_code=201)
 async def create_oid_profile(payload: OidProfileCreate, request: Request):
     name = _checked_name(payload.name)
-    oids_json = _checked_oids_json(payload.oids_json)
+    oids_json = await _checked_oids_json(payload.oids_json)
+    host_ids_json = await _checked_ids(payload.host_ids, "host_ids") or "[]"
+    group_ids_json = await _checked_ids(payload.group_ids, "group_ids") or "[]"
     owner = _session_user(request)
     profile = await db.create_custom_oid_profile(
         name=name,
@@ -1593,6 +1659,8 @@ async def create_oid_profile(payload: OidProfileCreate, request: Request):
         description=payload.description,
         oids_json=oids_json,
         created_by=owner,
+        host_ids_json=host_ids_json,
+        group_ids_json=group_ids_json,
     )
     custom_oids.clear_cache()
     await _audit(
@@ -1602,7 +1670,7 @@ async def create_oid_profile(payload: OidProfileCreate, request: Request):
         detail=f"id={profile.get('id')} name={name}",
         correlation_id=_corr_id(request),
     )
-    return profile
+    return _profile_out(profile)
 
 
 @oid_profiles_admin_router.put("/api/oid-profiles/{profile_id}")
@@ -1613,11 +1681,13 @@ async def update_oid_profile(profile_id: int, payload: OidProfileUpdate, request
         vendor=payload.vendor.strip() if payload.vendor is not None else None,
         device_type=payload.device_type.strip() if payload.device_type is not None else None,
         description=payload.description,
-        oids_json=_checked_oids_json(payload.oids_json) if payload.oids_json is not None else None,
+        oids_json=await _checked_oids_json(payload.oids_json) if payload.oids_json is not None else None,
+        host_ids_json=await _checked_ids(payload.host_ids, "host_ids"),
+        group_ids_json=await _checked_ids(payload.group_ids, "group_ids"),
     )
     if not updated:
         raise HTTPException(status_code=404, detail="OID profile not found")
-    custom_oids.clear_cache()
+    await custom_oids.prune_values()
     await _audit(
         "monitoring",
         "oid_profile.updated",
@@ -1625,7 +1695,7 @@ async def update_oid_profile(profile_id: int, payload: OidProfileUpdate, request
         detail=f"id={profile_id}",
         correlation_id=_corr_id(request),
     )
-    return updated
+    return _profile_out(updated)
 
 
 @oid_profiles_admin_router.delete("/api/oid-profiles/{profile_id}")
@@ -1633,7 +1703,7 @@ async def delete_oid_profile(profile_id: int, request: Request):
     deleted = await db.delete_custom_oid_profile(profile_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="OID profile not found")
-    custom_oids.clear_cache()
+    await custom_oids.prune_values()
     await _audit(
         "monitoring",
         "oid_profile.deleted",
@@ -1642,3 +1712,156 @@ async def delete_oid_profile(profile_id: int, request: Request):
         correlation_id=_corr_id(request),
     )
     return {"status": "deleted"}
+
+
+# ── Custom pollers: the SNMP walk tool, uploaded MIBs, latest values ────────
+
+
+class OidWalkRequest(BaseModel):
+    host_id: int
+    oid: str = Field(min_length=1, max_length=300)
+    max_rows: int = Field(default=200, ge=1, le=1000)
+
+
+@oid_profiles_admin_router.post("/api/oid-profiles/walk")
+async def walk_oid(payload: OidWalkRequest, request: Request):
+    """Walk an OID subtree of a host from this server, with the host's
+    effective SNMP settings, so an OID to poll can be found: each row's
+    OID, value, and the name of the uploaded MIB object it is (an enum's
+    name too). The OID may be a name of an uploaded MIB object. Admin only,
+    as the profiles' writes: it sends the stored SNMP credentials."""
+    from netcontrol import snmp_mibs
+    from netcontrol.routes import state
+    from netcontrol.routes.snmp import PYSMNP_AVAILABLE, _snmp_str, _snmp_walk
+
+    host = await db.get_host(payload.host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="Host not found")
+    address = str(host.get("ip_address") or "").strip()
+    if not address:
+        raise HTTPException(status_code=409, detail="Host has no IP address")
+    base = payload.oid.strip()
+    if not re.fullmatch(r"\.?[0-2](?:\.\d{1,10}){0,127}", base):
+        found = await snmp_mibs.resolve_name(base)
+        if found is None:
+            raise HTTPException(status_code=400, detail="oid must be a dotted numeric OID or a name of an uploaded MIB")
+        base = found["oid"]
+    base = base.lstrip(".")
+    snmp_cfg = state._resolve_host_snmp_config(host)
+    if not PYSMNP_AVAILABLE or not snmp_cfg.get("enabled"):
+        raise HTTPException(
+            status_code=409, detail="SNMP is not enabled for this host (its own profile or its group's)"
+        )
+    try:
+        rows, error = await _snmp_walk(address, 5.0, snmp_cfg, base, max_rows=payload.max_rows, return_errors=True)
+    except Exception as exc:
+        LOGGER.warning("oid walk of host_id=%s failed: %s", payload.host_id, type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="The walk failed - check SNMP credentials and connectivity."
+        ) from None
+    cat = await snmp_mibs.catalog()
+    out = []
+    for oid, raw in rows.items():
+        oid = str(oid).lstrip(".")
+        value = _snmp_str(raw)
+        enums = snmp_mibs.enums_of(oid, cat)
+        out.append(
+            {
+                "oid": oid,
+                "value": value[:512],
+                "name": snmp_mibs.name_of(oid, cat),
+                "enum": enums.get(value, "") if enums else "",
+            }
+        )
+    await _audit(
+        "monitoring",
+        "oid_profile.walk",
+        user=_session_user(request),
+        detail=f"host_id={payload.host_id} oid={base} rows={len(out)}",
+        correlation_id=_corr_id(request),
+    )
+    return {
+        "host_id": payload.host_id,
+        "oid": base,
+        "rows": out,
+        "truncated": len(rows) >= payload.max_rows,
+        "error": "The device did not answer the whole walk (timeout or SNMP error)" if error else "",
+    }
+
+
+class MibUpload(BaseModel):
+    filename: str = Field(default="", max_length=200)
+    content: str = Field(min_length=1, max_length=2 * 1024 * 1024)
+
+
+@oid_profiles_router.get("/api/snmp-mibs")
+@scope_exempt("fleet-wide MIB catalogue; holds no host data")
+async def list_snmp_mibs():
+    return {"mibs": await db.list_snmp_mibs()}
+
+
+@oid_profiles_router.get("/api/snmp-mibs/objects")
+@scope_exempt("fleet-wide MIB catalogue; holds no host data")
+async def search_snmp_mib_objects(
+    q: str = Query(default="", max_length=200), limit: int = Query(default=50, ge=1, le=200)
+):
+    from netcontrol import snmp_mibs
+
+    return {"objects": snmp_mibs.search_rows(await db.search_snmp_mib_objects(q, limit))}
+
+
+@oid_profiles_admin_router.post("/api/snmp-mibs", status_code=201)
+async def upload_snmp_mib(payload: MibUpload, request: Request):
+    """Read an uploaded MIB module and store its objects by name (an upload
+    of the same module replaces it). 400 with the reason for a file that is
+    not a module this parser reads."""
+    from netcontrol import snmp_mibs
+
+    try:
+        # Off the event loop: a large module takes a while to read.
+        parsed = await asyncio.to_thread(snmp_mibs.parse_mib, payload.content, await snmp_mibs.known_names())
+    except snmp_mibs.MibError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    filename = os.path.basename(payload.filename.replace("\\", "/"))[:200]
+    saved = await db.save_snmp_mib(
+        parsed.module,
+        filename,
+        snmp_mibs.object_rows(parsed),
+        ", ".join(parsed.unresolved)[:2000],
+        _session_user(request),
+    )
+    snmp_mibs.clear_cache()
+    await _audit(
+        "monitoring",
+        "snmp_mib.uploaded",
+        user=_session_user(request),
+        detail=f"module={parsed.module} objects={len(parsed.objects)}",
+        correlation_id=_corr_id(request),
+    )
+    return {**saved, "unresolved": parsed.unresolved}
+
+
+@oid_profiles_admin_router.delete("/api/snmp-mibs/{mib_id}")
+async def delete_snmp_mib(mib_id: int, request: Request):
+    from netcontrol import snmp_mibs
+
+    if not await db.delete_snmp_mib(mib_id):
+        raise HTTPException(status_code=404, detail="MIB not found")
+    snmp_mibs.clear_cache()
+    await _audit(
+        "monitoring",
+        "snmp_mib.deleted",
+        user=_session_user(request),
+        detail=f"id={mib_id}",
+        correlation_id=_corr_id(request),
+    )
+    return {"status": "deleted"}
+
+
+@oid_profiles_router.get("/api/monitoring/hosts/{host_id}/custom-values")
+@scoped("host")
+async def host_custom_values(host_id: int, request: Request):
+    """The latest value of each custom OID (and table row) read from a host,
+    text values too."""
+    await require_host(request, host_id)
+    return {"host_id": host_id, "values": await db.get_custom_oid_values(host_id)}

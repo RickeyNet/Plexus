@@ -1462,8 +1462,46 @@ not queued (each needs a choice first).
   `src/pages/Monitoring/RulesTab.tsx`, `docs/monitoring.md`,
   `docs/vendor-monitoring-coverage.md`, `agent-index/backend/monitoring.md`.*
 
-- [ ] **MP-50 [M]: Check of the alerting and collection items** - as MP-34,
+- [x] **MP-50 [M]: Check of the alerting and collection items** - as MP-34,
   for MP-01 to MP-03, MP-05, MP-07, MP-08, MP-12 and MP-35 to MP-49.
+  *Done 2026-12-14: every item ticked (MP-01, MP-03, MP-05, MP-07, MP-08,
+  MP-12, MP-36, MP-37, MP-41, MP-43 to MP-45, MP-48 and MP-49 with their
+  `Left:`). On the tree: `ruff check .`, `mypy netcontrol templates`,
+  bandit, `build_agent_index.py --check`, `check_rules.py`, `build_wiki.py
+  --check`, the covering pytest files (a first run of 70: 1864 passed, 2
+  skipped; after the fix below the object scope files and the changed
+  tests, 47: 1230 passed; the 96 others `verify.py` names for the changed
+  backend files: 3269 passed, 4 skipped), frontend
+  lint (no error), typecheck and `vitest related` over the 189 frontend
+  files they changed (1050 passed) all clean; full suite, coverage gate,
+  pip-audit, upgrade check and `npm run build` left to CI. The 55 new routes
+  and the changed ones hold their gates after one fix (the REST poller
+  routes were not enrolled in the object scope check, so
+  `tests/test_object_scope_api.py` failed; they and the custom OID profile
+  lists now follow the caller's inventory groups, with second-user tests):
+  admin writes, monitoring reads
+  with object scope (alerts, incidents, interface choices, custom values,
+  interface estimates, event volume; second-user tests), saved searches per
+  user, inbound ticket webhooks signed, REST poller secrets masked. Journeys
+  walked: monitoring-tabs, alerts, every monitoring-drilldown journey,
+  device-page, system-health (admin and reader) and a new
+  alerting-collection journey (incident card and page, event volume and a
+  saved search, baseline rules, rule Test, interface estimates, custom
+  pollers, polling choices, routing rule form, discovery crawl, telemetry
+  receiver, monitoring settings); all pass. Found and fixed: the alerts
+  journey still expected the old empty text ("No open alerts." now);
+  Add Routing Rule was greyed out with no reason when no channel exists
+  (the empty list now says to add one); the discovery crawl was in no area
+  guide (a row in `other-subsystems.md`); `agent-index/backend/monitoring.md`
+  checked true. Files:
+  `netcontrol/static/frontend/src/pages/Settings/NotificationRoutesSection.tsx`
+  (+ new `.test.tsx`), `docs/alert-notification-channels.md`,
+  `agent-index/backend/other-subsystems.md`,
+  `.claude/skills/verify-plexus/features/{README.md,alerts-and-alert-detail.md}`,
+  new `.claude/skills/verify-plexus/features/{alerting-collection.md,alerting-collection.sql,alerting-collection-seed.py}`,
+  `netcontrol/object_scope.py`, `netcontrol/routes/{rest_pollers,reporting}.py`,
+  `tests/test_rest_pollers.py`, `tests/test_oid_profile_poll.py`,
+  `docs/monitoring.md`, `docs/api-reference.md`, `CHANGELOG.md`, `TODO.md`.*
 
 ### Troubleshooting (second review)
 

@@ -29,7 +29,7 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   [From a list to the device and why it is flagged](#from-a-list-to-the-device-and-why-it-is-flagged)
   and [Moved pages](#moved-pages).
 - You need the `monitoring` feature to see the page and `monitoring.write`
-  to change anything on it; OID profiles are changed by admins only (see
+  to change anything on it; OID profiles and REST pollers are changed by admins only (see
   [Who can do what](#who-can-do-what)).
 - Polling is on from a new install. With nothing else set up, each poll
   pings every inventory host: that gives reachability, response time and
@@ -501,6 +501,80 @@ says where the hosts went, and the Devices tab says which poller polls a
 host ("Polled centrally (failover from *name*)" while failed over) and why
 its data is old. See [Remote pollers](remote-pollers.md#failover).
 
+### Streaming telemetry
+
+A device can push its readings to Plexus instead of waiting to be polled:
+model-driven telemetry, dialed out by the device over gRPC (the Cisco
+dial-out service, transport `grpc-tcp`, encoding self-describing key-value
+GPB, `encode-kvgpb`). Its samples go to the same tables as the poll's, so
+they appear on the same device charts, interface history, rules on stored
+samples, capacity and reports, between the polls. The SNMP poll still runs:
+telemetry adds readings, it does not replace the poll's state checks
+(interfaces down, health tables, alerts).
+
+**Turn it on** under **Settings > Syslog & Traps > Streaming telemetry**:
+**Enabled** (off by default) and a **TCP port** (57500). In Docker,
+`docker-compose.yml` publishes 57500/tcp; open it in the firewall to the
+devices only ([deploy/FIREWALL.md](../deploy/FIREWALL.md)).
+
+**Who may send.** The [listener source allowlist](administration.md#listener-sources)
+applies: with the default policy a stream is accepted only from an
+inventory host address (or an extra network), and is closed as it opens
+otherwise. Each message takes a token of the per-source rate limit
+(**Streaming telemetry**, 1000 messages per second). Samples are stored
+only for a sender that is an inventory host: a message from an allowed
+network that is no inventory host is counted and dropped. The stream is
+clear text (no TLS yet), like SNMP traps; keep it on a management network.
+
+**What is read** (Cisco IOS XE 16.10 and later):
+
+| Subscription path | Stored as |
+|---|---|
+| `/interfaces-ios-xe-oper:interfaces/interface` | Each interface's traffic and its rates, utilization, errors, discards, CRC errors and broadcast / multicast packets, as the poll's (interface history, `if_*_rate` samples). Only the interfaces the host monitors ([skip rules and choices](#interfaces-which-are-polled-alias-type-and-bandwidth)) |
+| `/interfaces-ios-xe-oper:interfaces/interface/statistics` | The same counters; an interface the poll has not seen yet is left out (this path carries no interface index or speed) |
+| `/process-cpu-ios-xe-oper:cpu-usage/cpu-utilization` | `cpu_percent`: the five-minute average, as the poll's Cisco CPU reading |
+| `/memory-ios-xe-oper:memory-statistics/memory-statistic` | `memory_percent`, `memory_used_mb`, `memory_total_mb` of the `Processor` pool |
+
+Any other path is counted and ignored. Cisco IOS XR and NX-OS use the same
+dial-out transport but other models: their messages are received and
+counted, and not stored yet ([vendor coverage](vendor-monitoring-coverage.md)).
+
+A device subscription, with Plexus at `192.0.2.10`:
+
+```
+telemetry ietf subscription 101
+ encoding encode-kvgpb
+ filter xpath /interfaces-ios-xe-oper:interfaces/interface
+ source-address 192.0.2.21
+ stream yang-push
+ update-policy periodic 3000
+ receiver ip address 192.0.2.10 57500 protocol grpc-tcp
+telemetry ietf subscription 102
+ encoding encode-kvgpb
+ filter xpath /process-cpu-ios-xe-oper:cpu-usage/cpu-utilization
+ stream yang-push
+ update-policy periodic 3000
+ receiver ip address 192.0.2.10 57500 protocol grpc-tcp
+```
+
+`update-policy periodic` is in hundredths of a second (3000: every 30
+seconds). Set `source-address` to the address the host has in the
+inventory, or the stream is refused.
+
+**How the samples fit with the poll's.** The interface counters are the
+device's 64-bit counters, the ones the poll reads, so a telemetry reading
+and a poll reading are measured against each other: each rate runs from
+the previous reading, whichever sent it. A sample is timed by the
+message's timestamp, or by its arrival when the device clock is more than
+five minutes off. On an interface the poll reads through the 32-bit
+counters (no 64-bit counters on it), the two do not share a baseline and
+rates are left empty when they alternate.
+
+**Counters** (Settings > Syslog & Traps, since the receiver started):
+messages received, unreadable messages, samples stored, messages on a path
+Plexus does not read, messages from a source that is no inventory host,
+messages dropped at a full write queue, open and refused streams.
+
 ### Metrics collected
 
 Each poll writes these metric samples, which feed the charts, custom
@@ -525,64 +599,203 @@ dashboard panels and graph templates:
 | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | HA units or members down, HA links down, VRRP / HSRP groups down (each only when the poll read its tables) |
 | `stp_topology_changes`, `stp_topology_storm` | Spanning tree topology changes counted at the poll over every instance read; instances in a topology change storm (only when the poll read the spanning tree) |
 | `lacp_member_down`, `lacp_bundle_degraded` | Port-channel members out of their bundle; port-channels at their last member or none (only when the poll read the LACP table) |
+| `ip_sla_rtt_ms`, `ip_sla_jitter_ms`, `ip_sla_loss_pct`, `ip_sla_mos`; `sensor_temperature_c`, `sensor_voltage_v`, `sensor_current_a` | Per IP SLA operation and per temperature, voltage or current sensor (labels `index`, `name`), with whole-host rule metrics such as `ip_sla_loss_max_pct` and `sensor_temperature_max_c` (see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings)) |
 | `qos_class_offered_bps`, `qos_class_post_bps`, `qos_class_drop_bps`, `qos_class_drop_pct`, `qos_class_queue_depth_bytes` | Per QoS class (labels `if_name`, `direction`, `policy`, `class`, `parent`): offered, transmitted and dropped bits per second, drop %, queue depth; `qos_drop_pct_max`, `qos_priority_drop_bps` per host. Cisco IOS / IOS XE, at the QoS reads only (see [QoS policy monitoring](#qos-policy-monitoring)) |
-| `custom_<metric_name>` | A value of a [custom OID profile](#custom-oid-profiles) that applies to the host: the value read (`gauge`) or its change per second (`counter`, from the second poll on). Only when the poll read it |
+| `custom_<metric_name>` | A value of a [custom OID profile](#custom-oid-profiles) or a [REST poller](#rest-pollers) that applies to the host: the value read (`gauge`, `enum`) or its change per second (`counter`, from the second poll on), after its transform; a table's rows each with the label `row`. Only when the poll read it |
 
 Interface traffic is stored separately per interface and shown on the
 device detail page.
 
 ### Custom OID profiles
 
-**Configure > OID Profiles** adds SNMP objects of your choice to the poll.
-A profile has a **Name**, **Vendor**, **Device Type**, **Description** and
-its **OID Mappings**, a JSON list of at most 50 entries:
+**Configure > OID Profiles** adds SNMP objects of your choice to the poll:
+single values, whole table columns row by row, numbers, enumerated states
+and text. A profile has a **Name**, **Vendor**, **Device Type**,
+**Description**, **Assigned groups** and **Assigned devices**, and its
+**OID Mappings**, a JSON list of at most 50 entries:
 
 ```json
 [
   {"oid": "1.3.6.1.2.1.6.9.0", "metric_name": "tcp_estab", "label": "TCP connections", "type": "gauge"},
-  {"oid": "1.3.6.1.2.1.7.1.0", "metric_name": "udp_in", "label": "UDP datagrams in", "type": "counter"}
+  {"oid": "1.3.6.1.2.1.7.1.0", "metric_name": "udp_in", "label": "UDP datagrams in", "type": "counter"},
+  {"oid": "IF-MIB::ifHCInOctets", "metric_name": "if_in_mbps", "label": "Inbound Mbit/s", "type": "counter",
+   "table": true, "label_oid": "IF-MIB::ifName", "aggregate": "max", "transform": "x * 8 / 1000000"},
+  {"oid": "1.3.6.1.2.1.2.2.1.8", "metric_name": "if_oper", "label": "Interface state", "type": "enum",
+   "table": true, "enum": {"1": "up", "2": "down"}},
+  {"oid": "sysContact.0", "metric_name": "contact", "label": "Contact", "type": "text"}
 ]
 ```
 
-- `oid`: a dotted numeric instance OID (a leading dot is dropped). It is
-  read with a GET, never walked, so name the instance (`.0` for a scalar).
+- `oid`: a dotted numeric OID (a leading dot is dropped), or the name of an
+  object of an [uploaded MIB](#mibs-and-the-snmp-walk) (`ifHCInOctets`,
+  `IF-MIB::ifHCInOctets`, `sysUpTime.0`), stored as its number. A single
+  value is read with a GET, so name the instance (`.0` for a scalar). With
+  `"table": true` the OID is a table column, walked: each row is a value
+  of its own, at most 200 rows.
+- `label_oid` (a table only): another column of the same table (such as
+  `ifDescr` or `ifName`) whose value names each row. Without it a row is
+  named by its index; two rows with the same name get their index after it.
 - `metric_name`: 1 to 48 lower-case letters, digits and underscores,
   starting with a letter, once per profile. The value is stored as the
   metric `custom_<metric_name>`, so it never takes the name of a built-in
   metric.
-- `label`: optional text, up to 100 characters, shown in the alert rule
-  form.
-- `type`: `gauge` (the default) stores the value read; `counter` stores the
-  change per second between two polls, from the second poll on (again after
-  Plexus restarts or the counter resets; a 32-bit counter that wraps is
-  counted through the wrap).
+- `label`: optional text, up to 100 characters, shown in the metric
+  pickers and on the device page.
+- `type`:
+  - `gauge` (the default) stores the number read;
+  - `counter` stores the change per second between two polls, from the
+    second poll on (again after Plexus restarts or the counter resets; a
+    32-bit counter that wraps is counted through the wrap);
+  - `enum` stores the number and shows its name: `"enum": {"1": "up", "2":
+    "down"}` (taken from the MIB when the OID is picked by name and the MIB
+    names the numbers); a number the list does not name is shown as the
+    number;
+  - `text` keeps the text read (at most 255 characters) and shows it on the
+    device page; it is no metric, so it is not in charts or alert rules.
+- `transform` (a `gauge` or `counter` only): arithmetic on `x`, the value
+  read (after the per-second rate of a counter), such as `x / 100`
+  (hundredths to units) or `x * 8 / 1000000` (bytes per second to Mbit/s).
+  Allowed: numbers, `x`, `+ - * / // %`, `**` with a number of at most 64
+  as the exponent, brackets, and `abs`, `min`, `max`, `round`. Nothing else
+  is accepted; it is never run as code. A value it cannot compute (a
+  division by zero) is not stored.
+- `aggregate` (a table only): what an alert rule compares, since a rule
+  watches one number per device: `max` (the default, the highest row),
+  `min`, `sum` or `avg` of the rows read.
 
-A profile that breaks one of these rules is refused with the reason
-(`400`) and is stored as validated.
+A profile that breaks one of these rules, names an object no uploaded MIB
+has, or is assigned to a device or group that does not exist is refused
+with the reason (`400`); it is stored as validated. A user limited to some
+inventory groups sees the profiles with no assignment and those assigned to
+their devices or groups, naming only these.
 
-**Which hosts read a profile.** A profile with a **Device Type** applies to
-every host whose device type contains it, ignoring case (`cisco_ios` also
+**Which devices read a profile.** A profile with **Assigned groups** or
+**Assigned devices** applies to those devices (the devices of an assigned
+group, and each assigned device) only; a **Device Type** or **Vendor**
+still narrows it. Otherwise a profile with a **Device Type** applies to
+every device whose device type contains it, ignoring case (`cisco_ios` also
 matches `cisco_ios_telnet`), as the built-in vendor OIDs match. Without a
-device type, a profile with a **Vendor** applies to every host whose
+device type, a profile with a **Vendor** applies to every device whose
 built-in vendor OIDs (or the admin's vendor OID override) are that vendor,
 ignoring case: `Cisco`, `Juniper`, `Arista`, `Fortinet`, `Palo Alto`,
 `Aruba`, `APC`, or `Generic` for a platform with no entry. A profile with
-neither applies to every host polled over SNMP. The **Default** flag of
-older profiles is no longer offered and changes nothing.
+none of them applies to every device polled over SNMP. The **Default** flag
+of older profiles is no longer offered and changes nothing.
 
-**What the poll does.** A host reads the OIDs of the profiles that apply,
-in profile order (oldest first), at most 100; when two profiles name the
-same `metric_name`, the older one is read. They are read after the health
-tables, in the poll's SNMP session and timeouts, 20 OIDs per GET, and only
-from a host that answered the poll's first walks. An OID the device does
-not have, or a value that is not a number, is skipped; a GET the device
-does not answer ends the custom read of that poll. None of it marks the
-poll failed. Profiles are read from the database at most every 5 minutes,
-and at once after one is created, changed or deleted.
+**What the poll does.** A device reads the entries of the profiles that
+apply, in profile order (oldest first), at most 100, of them at most 10
+tables; when two profiles name the same `metric_name`, the older one is
+read. They are read after the health tables, in the poll's SNMP session and
+timeouts: the single values 20 OIDs per GET, then each table column (and
+its label column) walked, and only from a device that answered the poll's
+first walks. An OID the device does not have, or a value of the wrong kind,
+is skipped; a GET the device does not answer ends the custom read of that
+poll, and a table walk that times out gives no rows that poll. None of it
+marks the poll failed. A device polled by a [remote poller](remote-pollers.md)
+gets its entries with the poller's work and is read there the same way.
+Profiles are read from the database at most every 5 minutes, and at once
+after one is created, changed or deleted.
 
-The values are metric samples like the built-in ones, with hourly and daily
-rollups: use `custom_<metric_name>` in graph templates, dashboard panels
-and alert rules.
+**Where the values go.** Every number is a metric sample like the built-in
+ones, with hourly and daily rollups; a table row's sample carries the label
+`row` (its name). `custom_<metric_name>` is offered in the metric pickers
+of alert rules (**Configure > Rules**), [baseline rules](#baseline-rules-configure--rules-kind-baseline-rules),
+graph template items and dashboard panels (a table's rule option says
+which row it compares, such as *highest row*). The device page's
+**Overview** shows **Custom OID values**: the latest reading of each entry
+and table row, text and enum names included, kept until the next poll that
+reads the device.
+
+### REST pollers
+
+A **REST poller** (on **Configure > OID Profiles**, under **REST pollers**)
+reads values from a JSON endpoint at each poll of the devices it is
+assigned to, and keeps each as a metric `custom_<metric_name>`, exactly as
+a [custom OID profile](#custom-oid-profiles)'s: for alert rules, baseline
+rules, charts, graph templates, dashboard panels and the device page's
+**Custom OID values**. Use it for a device or controller whose figures are
+in an HTTP API and not over SNMP. Everyone with monitoring sees the
+pollers (a user limited to some inventory groups: those of their devices and
+groups, naming only these, and the last fetch only when all its targets are
+theirs); creating, editing, deleting and testing one is for admins only,
+because the poll sends the stored secret to the URL.
+
+**The request.** At each poll Plexus sends `GET <URL>` with `Accept:
+application/json`. `{address}` and `{hostname}` in the URL are replaced by
+the device's address and name, so one poller reads the same API on many
+devices (`https://{address}/api/v1/status`); a URL without them gives every
+device the same answer, and is fetched once in 20 seconds and shared. Every
+request passes the outbound address check (cloud metadata addresses are
+always refused, and a private address only when `APP_SSRF_BLOCK_PRIVATE` is
+set; see [webhooks.md](webhooks.md#outbound-address-check)), goes to the
+address that check approved, follows no redirect, reads at most 1 MiB and
+waits at most **Timeout (seconds)** (1 to 30, default 10). The TLS
+certificate is verified unless **Verify the TLS certificate** is off.
+
+**The secret.** **Secret** is sent in **Secret header** (`Authorization`
+unless you name another, such as `X-API-Key`) exactly as typed, for example
+`Bearer <token>`. It is stored encrypted and never shown again: the form
+shows dots, which keep it; an empty field removes it. Changing the URL's
+scheme, host or port, the header, the TLS check, or (for a URL with
+`{address}` or `{hostname}`) the devices and groups asks for the secret
+again, so it cannot be sent somewhere new without being typed. It is
+removed from every error kept or logged.
+
+**Value mappings** are a JSON list of at most 50 entries, each
+`{"path": "$.system.cpu", "metric_name": "api_cpu", "label": "CPU", "type": "gauge"}`:
+
+| Key | Meaning |
+|---|---|
+| `path` | Where the value is: `$` (optional), then `.name` or `["any name"]` for an object member and `[0]` for a list item (`[-1]` the last). One `[*]` reads every item of a list (or member of an object) as a row, at most 200 |
+| `metric_name` | Lower-case letters, digits and underscores, starting with a letter, at most 48, once per poller; stored as `custom_<metric_name>` |
+| `label` | Shown in the metric pickers and on the device page |
+| `type` | `gauge`: the number (a JSON true / false is 1 / 0, a numeric text its number); `counter`: its change per second between two polls (from the second poll on; a drop is a reset); `text`: the text, shown on the device page, no metric |
+| `label_path` | For a `[*]` path: where each row's name is inside the item (`name`); else the row is its index or member name |
+| `aggregate` | For a `[*]` path: what an alert rule compares, `max` (default), `min`, `sum` or `avg` of the rows; a chart shows each row |
+| `transform` | Arithmetic on `x` for a gauge or counter (`x / 1024`), as for custom OIDs |
+
+**Which devices.** A poller applies only to the devices and inventory groups
+it is assigned to (at least one). A device reads at most 10 pollers and 100
+of their values, pollers in the order they were made, all at once. A metric
+name a custom OID of the device already read, or an earlier poller, took is
+skipped. Devices polled by a [remote poller](remote-pollers.md) are not
+read: the secret stays on the central server.
+
+**When it fails.** A refused address, a timeout, an answer that is not
+2xx or not JSON adds no value and never fails the device's poll; a path that
+finds nothing gives no value, so a rule on it neither fires nor resolves.
+The list shows **last fetch ok** or **last fetch failed** with the reason
+(kept in memory, since the server started). **Test** fetches a saved
+poller's URL once for a device you pick and shows what each path found (a
+counter's count, not its rate) without storing anything.
+
+API: `GET /api/rest-pollers`, `GET /api/rest-pollers/{id}` (monitoring; the
+secret is never returned, only `has_secret`); `POST /api/rest-pollers`,
+`PUT|DELETE /api/rest-pollers/{id}` and `POST /api/rest-pollers/{id}/test`
+(`{"host_id": 1}`) for admins.
+
+### MIBs and the SNMP walk
+
+**MIBs** (on **Configure > OID Profiles**) lists the uploaded MIB modules.
+An admin uploads one with **Upload a MIB file** (one module per file, at
+most 2 MB, SMIv1 or SMIv2 text as vendors publish it); its objects are then
+found by name in the profile form's **Find an OID by name** (**Add** puts
+the object in the mappings: a column as a table entry, an object with
+named numbers as an enum), accepted by name in an entry's `oid` and
+`label_oid`, and named in the walk. Uploading a module again replaces it.
+The standard roots (`iso`, `internet`, `mib-2`, `enterprises` and the MIB-2
+groups) are known; a module that hangs objects from another module's
+object needs that module uploaded first: the upload says which parents it
+could not find and leaves their objects out. Deleting a MIB leaves the
+profiles as they are (they keep the numeric OIDs).
+
+**SNMP walk** (admins) walks a subtree of one device from the Plexus
+server with the device's SNMP settings (its own profile, else its group's)
+and lists each OID, its value, the name of the uploaded MIB object it is
+an instance of and, for an enum, the value's name: a way to find the OID of
+a value to poll. Enter a numeric OID or a MIB object name and **Max rows**
+(1 to 1,000, default 200). A device behind a remote poller may not answer
+the server; walk it from where it is reachable with another SNMP tool.
 
 ### Hardware module health
 
@@ -820,6 +1033,53 @@ IP SLA probes the same way as the OSPF neighbors:
 Limits: the memory of the neighbors seen is kept in the database and
 survives a restart, as for OSPF. IPsec tunnels are read on their own, see
 [Cisco IPsec tunnels](#cisco-ipsec-tunnels).
+
+### IP SLA statistics and sensor readings
+
+Besides the state checks above (`ip_sla_down`, `temperature_alarm`), the
+SNMP part of every poll reads the numbers behind them and stores them as
+series, charted on the device page's **Overview** (**IP SLA operations**
+and **Sensors**, one line per operation or sensor, shown only when the
+device has them) and open to [alert rules](#alert-rules-configure--rules-kind-metric-rules):
+
+- **IP SLA** (Cisco IOS, IOS XE, NX-OS, IOS XR, ASA, FTD; CISCO-RTTMON-MIB):
+  for each running operation the result of its latest operation. A UDP
+  jitter operation gives the round-trip time (the average of its packets),
+  the jitter (`rttMonLatestJitterOperAvgJitter`), the loss (packets lost
+  either way or missing, over the packets sent) and the MOS of a codec
+  operation; microsecond precision is converted to ms. Any other operation
+  (ICMP echo, UDP echo, TCP connect, HTTP, DNS ...) gives its completion
+  time as the round-trip time, and loss 0 when it completed (also over its
+  threshold) or 100 when it timed out or failed. An operation stopped or
+  not yet run is left out. At most 100 operations per device.
+- **Sensors**: every temperature (°C), voltage (V, AC or DC) and current
+  (A) sensor with status ok, its value scaled by the sensor's own scale and
+  precision. Cisco: CISCO-ENTITY-SENSOR-MIB, else ENTITY-SENSOR-MIB
+  (RFC 3433); any other SNMP platform (Arista, PAN-OS, HPE Aruba ...):
+  ENTITY-SENSOR-MIB. At most 200 sensors per device.
+
+| Series (labels `index`, `name`) | Rule metric (one per device) |
+|---|---|
+| `ip_sla_rtt_ms` | `ip_sla_rtt_max_ms`: the slowest operation |
+| `ip_sla_jitter_ms` | `ip_sla_jitter_max_ms`: the highest jitter |
+| `ip_sla_loss_pct` | `ip_sla_loss_max_pct`: the highest loss |
+| `ip_sla_mos` | `ip_sla_mos_min`: the lowest MOS (use `<`) |
+| `sensor_temperature_c` | `sensor_temperature_max_c`: the hottest sensor |
+| `sensor_voltage_v` | `sensor_voltage_min_v`, `sensor_voltage_max_v` |
+| `sensor_current_a` | `sensor_current_max_a` |
+
+The rule metrics are also stored as series, so the rule **Test** replays
+them. A rule fires on the device's worst item; the alert names the rule,
+not the operation or sensor (the chart shows which). A poll that did not
+read the table neither raises nor resolves a rule's alert. Remote pollers
+read and send them too.
+
+Limits: an operation or sensor is one series per name, so renaming an IP
+SLA tag starts a new line. A device that answers the table empty is not
+asked again for an hour (kept per server process). Not read: the ICMP
+jitter table (an ICMP jitter operation gives its completion time and loss
+only), Juniper and Fortinet sensor readings (no ENTITY-SENSOR-MIB), and
+optical power (see [Optics](#optics)).
 
 ### Cisco IPsec tunnels
 
@@ -1875,7 +2135,7 @@ a line that says what it shows.
 | **Events** | **Syslog & traps** (`/monitoring/events`), **Security (IDS)** (`/monitoring/events/security`) | The syslog messages and SNMP traps received, as they arrived ([Events](#events)); the intrusion detection events of OPNsense firewalls and Cato ([Security](#security)) |
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
-| **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, and the DHCP pools ([Capacity](#capacity)) |
+| **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
 | **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
 
 **Events, Security and Alerts.** **Syslog & traps** lists every message and
@@ -1929,7 +2189,7 @@ details pane works the same way:
 | **Availability & SLA > Devices** or **SLA** row | The device's outages and state changes, or its SLA figures | `?host=<id>` |
 | **Availability & SLA > Integrations** row | The entity view | `?entity=<key>` |
 | **Services**, **Probes**, **Path tests** row | The service's, probe's or test's detail | `?service=`, `?probe=`, `?path_test=` |
-| **Capacity** estimate, DHCP pool, QoS class | The metric's chart on the device page, the pool's history, the interface's detail | `/devices/<id>?metric=`, `?pool=<id>`, `/devices/<id>/interfaces?if=<name>` |
+| **Capacity** estimate, interface estimate, DHCP pool, QoS class | The metric's chart on the device page, the interface's detail, the pool's history, the interface's detail | `/devices/<id>?metric=`, `/devices/<id>/interfaces?if=<name>`, `?pool=<id>`, `/devices/<id>/interfaces?if=<name>` |
 | **Configure > Rules** rule's **N open** | **Alerts** filtered to that rule | `/monitoring/alerts?rule=<id>` or `?metric=` |
 
 The device page then says, above its tabs, every open reason the device is
@@ -2160,7 +2420,13 @@ or who resolved it. Click the metric, or **Details**, to open the alert's page.
   (on an open alert), **Suppress** (the suppression form filled in with the
   device and metric; see [Suppressions](#suppressions-configure--suppressions)),
   **Route history** (a route churn alert), **All alerts of this device** (the
-  Alerts tab with `?host=<id>`) and **Open device**.
+  Alerts tab with `?host=<id>`), **Open device** and, on a utilization or
+  traffic alert of one interface, **Top talkers on** *interface name* (who is
+  using it: the device's **Flow** tab cut to that interface, over the
+  alert's chart window; see
+  [Who is using an interface](flow-collector.md#who-is-using-an-interface)).
+  `GET /api/monitoring/alerts/{id}` returns `interface`, the interface a
+  per-interface alert is about (null for any other).
 - **Handling**: the state in words (who acknowledged it and until when, or
   who resolved it and when) and the owner; **Take ownership**, **Clear
   owner** and **Assign to** a username; a **Note** box; **Acknowledge**
@@ -2382,9 +2648,10 @@ notified) and **Incident window (min)** (1 to 240).
 | Hardware Modules Down | Hardware modules down (Cisco and Juniper) |
 | Route Count | Routes in the global table |
 | Uptime (seconds) | Device uptime |
+| IP SLA round-trip time, jitter, loss % (slowest or highest operation), MOS (lowest operation); sensor temperature (hottest), voltage (lowest or highest), current (highest) | The device's worst IP SLA operation or sensor; see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings) |
 | Firewall disk used %, temperature, state table entries, state table %, load average | The [OPNsense firewall metrics](#opnsense-firewall-metrics) |
 | Interface down, utilization %, bits in / out per second, errors and discards in / out per second (per interface) | One value per interface the rule selects; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
-| *label* (custom OID), one per `metric_name` of the [custom OID profiles](#custom-oid-profiles) | The value the poll read (`custom_<metric_name>`); a counter's change per second. Through the API the metric is `custom_<metric_name>`, and any other name that starts with `custom_` is refused (`400`) |
+| *label* (custom OID), one per `metric_name` of the [custom OID profiles](#custom-oid-profiles) (not a `text` entry) | The value the poll read (`custom_<metric_name>`); a counter's change per second; a table's `aggregate` of its rows (*highest row* and so on in the label). Through the API the metric is `custom_<metric_name>`, and any other name that starts with `custom_` is refused (`400`) |
 
 A rule is checked against every poll of the hosts in its scope. It fires
 and resolves only on a value the poll read: a rule on a metric the poll has
@@ -2954,6 +3221,31 @@ for that metric's chart on the device page's **Overview**
 charts, any other metric gets its own chart on top. Metric, history, group
 and threshold stay in the URL, so Back returns to the same list.
 
+**Interface Utilization Estimates** does the same for links. For each
+interface Plexus fits a straight line through its daily utilization from the
+daily tier of the [interface history](#interface-history-per-poll-hourly-and-daily)
+(kept 400 days by default), over the **History** and **Group** chosen above,
+and lists the interfaces that line takes to the **Threshold (%)** (80 when
+left blank), soonest first: those already at or over it (**Reached**), then
+by **Days Until**. **Daily value** picks the statistic of each day the line
+is fitted over: the **95th percentile** of the day's polls (the default, the
+usual measure of a busy link), the **Average** or the **Peak**. An interface
+needs two days of history; one whose line is flat or falling and still under
+the threshold is not listed, nor is one with no speed or bandwidth set (it
+has no utilization; see [interface bandwidth](#interfaces-which-are-polled-alias-type-and-bandwidth)).
+Each row shows the line's value today (**Now**), its **Trend** in percentage
+points per 30 days and the line under the interface says why it is listed
+("Utilization (95th percentile) at 60% now on the trend, rising 15% / 30
+days; the linear trend of the last 90 days reaches the 80% threshold on
+2027-01-23, in 40 days."). The 50 soonest are shown; the line above the
+table says how many interfaces are heading for the threshold. Select a row
+or the interface for its detail on the device page
+(`/devices/<id>/interfaces?if=<name>`); the device name opens its page.
+**Daily value** and threshold stay in the URL (`?if_stat=`,
+`?if_threshold=`). API: `GET /api/metrics/interface-capacity?range=90d&group=<id>&threshold=80&stat=p95&limit=50`
+(the monitoring feature; a user limited to some groups sees only their
+devices).
+
 Below it, **DHCP Pools** lists every [DHCP pool](#dhcp-pool-utilization)
 you can see, most used first, with its level and, for a pool at
 **Warning** or **Critical**, why: the threshold it crossed (utilization or
@@ -2966,7 +3258,8 @@ utilization over 24 hours, 7 or 30 days; the history has its own URL
 page) and says why it is listed: what it dropped against what it was
 offered, at which read, and whether it raised an alert. Select the row, or
 its interface, for that interface's detail on the device page, where the
-class's drop history is charted.
+class's drop history is charted; **Top talkers** under the interface opens
+who is using it (the device's **Flow** tab cut to that interface).
 
 ### Path tests
 
@@ -3054,10 +3347,10 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Tab | Shows |
 |---|---|
-| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts, each with the range learned as normal for each hour shaded behind it once a [baseline](#baseline-rules-configure--rules-kind-baseline-rules) is learned; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory |
-| **Interfaces** | Every interface with status, speed, in, out and utilization (its alias and type under its name), **Polling choices** (which interfaces are monitored and their bandwidth in and out; see [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth)), traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error, discard and CRC counts with their trend chart (and a chart of broadcast and multicast packets) and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)) |
+| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts, each with the range learned as normal for each hour shaded behind it once a [baseline](#baseline-rules-configure--rules-kind-baseline-rules) is learned; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory. Below them, when the device has them, **IP SLA operations** (round-trip time, jitter, loss, MOS) and **Sensors** (temperature, voltage, current), one line per operation or sensor (see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings)) |
+| **Interfaces** | Every interface with status, speed, in, out and utilization (its alias and type under its name), **Polling choices** (which interfaces are monitored and their bandwidth in and out; see [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth)), traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error, discard and CRC counts with their trend chart (and a chart of broadcast and multicast packets) and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)). **Top talkers on** *interface name* in the detail opens the **Flow** tab cut to that interface |
 | **Routes** | The watched prefixes of the host and its group, the current route table, the recent per-prefix changes and the diff over a window (see [Route table monitoring](#route-table-monitoring)) |
-| **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden) |
+| **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden): Top Talkers, Applications, Conversations, Interfaces and Timeline over a window of 1h to 30d. The view, the window and an interface the views are cut to are in the URL (`?view=`, `?window=`, `?if=<name>` or `?if_index=<n>`); an interface's detail, its traffic alert and Capacity link there (see [Who is using an interface](flow-collector.md#who-is-using-an-interface)) |
 | **Timeline** | The last 50 alerts, the last 100 syslog messages, the newest 50 edits of the host record and the newest 100 up / down changes of the host and its interfaces in one list, newest first, with a **Kind** filter (All, Alerts, Syslog, Changes, Up / down). An alert opens its alert page; **Correlate** lists deployments and configuration drift in the 30 minutes before it. **Changes** shows every edit field by field, paged |
 | **Compliance** | The latest compliance scan results of the host |
 | **Hardware** | The hardware components and their changes, then **Certificates**: the host's certificates and **Check now** |
@@ -3182,8 +3475,8 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
 | Poll Now, acknowledge alerts, manage rules and suppressions, mute entities | `monitoring.write` |
 | Flag the critical interfaces of a host | `monitoring.write` and write access to the host |
 | Change the watched prefixes of a host or a group | `monitoring.write` and write access to the host or group |
-| See OID profiles | `monitoring` |
-| Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides, creating, changing and deleting OID profiles (the poller sends their OIDs to devices with the stored SNMP credentials) | Admin |
+| See OID profiles and REST pollers (never a REST poller's secret) | `monitoring` |
+| Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides, creating, changing and deleting OID profiles (the poller sends their OIDs to devices with the stored SNMP credentials), creating, changing, deleting and testing REST pollers (the poll sends their secret to their URL) | Admin |
 | See path tests and their runs | `monitoring` |
 | Create, change, delete and run path tests (the server sends traffic to the target) | Admin |
 | See synthetic probes, their checks and services | `monitoring` |
@@ -3246,7 +3539,11 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/dhcp-pools?host_id=&level=`, `GET /api/monitoring/dhcp-pools/{id}/history?hours=` | [DHCP pools](#dhcp-pool-utilization), most used first, with the thresholds; a pool's samples (`hours` 1 to 8760, default 168) |
 | `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |
 | `GET /api/admin/system-health` | [System health](#system-health-is-plexus-itself-keeping-up) (admin): `poll_loop` (`enabled`, `interval_seconds`, `behind_after_intervals`, `last_sweep_finished_at`, `seconds_since_sweep`, `behind`, `alert_id`), `sweeps` (newest 20: `finished_at`, `duration_seconds`, `manual`, `targets`, `due`, `polled`, `failed`, `backed_off`, `late`, `not_due`, `remote`, `alerts_created`), `loops` (`name`, `task`: `running`, `died`, `stopped` or `unknown`, `died_with`, `reports_passes`, `last_finished_at`, `last_duration_seconds`, `last_failed_at`, `last_error`, `passes`, `failures`), `receivers` (`syslog`, `trap`, `events`, `flow` counters) and `queues` (`kind`, `id`, `name`, `depth`, `size`, `dropped_queue_full`) |
-| `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin) | [Custom OID profiles](#custom-oid-profiles) |
+| `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin; `host_ids`, `group_ids` assign it) | [Custom OID profiles](#custom-oid-profiles) |
+| `GET /api/rest-pollers`, `GET /api/rest-pollers/{id}`; `POST /api/rest-pollers`, `PUT/DELETE /api/rest-pollers/{id}`, `POST /api/rest-pollers/{id}/test` (`{host_id}`) (admin) | [REST pollers](#rest-pollers) |
+| `GET /api/monitoring/hosts/{id}/custom-values` | The latest custom OID values of a host: `metric`, `row_label`, `label`, `num_value`, `text_value`, `read_at` |
+| `GET /api/snmp-mibs`, `GET /api/snmp-mibs/objects?q=&limit=`; `POST /api/snmp-mibs` (`{filename, content}`), `DELETE /api/snmp-mibs/{id}` (admin) | [MIBs](#mibs-and-the-snmp-walk) |
+| `POST /api/oid-profiles/walk` (`{host_id, oid, max_rows}`, admin) | [The SNMP walk](#mibs-and-the-snmp-walk): `rows` of `oid`, `value`, `name`, `enum`; `truncated`, `error` |
 | `GET /api/monitoring/probes`, `GET /api/monitoring/probes/{id}/results?hours=`; `POST /api/monitoring/probes`, `POST /api/monitoring/probes/test`, `PUT/DELETE /api/monitoring/probes/{id}`, `POST /api/monitoring/probes/{id}/run` (admin) | [Synthetic probes](service-monitoring.md#synthetic-probes) |
 | `GET/POST /api/monitoring/services`, `GET/PUT/DELETE /api/monitoring/services/{id}`, `POST /api/monitoring/services/evaluate` (admin) | [Services](service-monitoring.md#services) |
 | `GET/POST /api/monitoring/certificates`, `GET/PUT/DELETE /api/monitoring/certificates/{id}`, `POST /api/monitoring/certificates/hosts/{host_id}/check`; `GET/PUT /api/admin/monitoring/certificates/settings`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{id}` (admin) | [Certificate Monitoring](certificate-monitoring.md#api) |

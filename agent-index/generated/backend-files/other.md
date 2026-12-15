@@ -10,6 +10,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 
 ## .claude/skills/verify-plexus/features/
 
+- `alerting-collection-seed.py`: Seed of alerting-collection.md, through the API as the dev admin: one webhook notification channel (to a closed loopback port), so Settings…
 - `monitoring-drilldown-seed.py`: Seed of monitoring-drilldown.md, through the API as the dev admin.
 
 ## examples/plexus_plugin_example/plexus_plugin_example/
