@@ -126,7 +126,7 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py:generate_report` uses `get_report_definition` · `POST /api/reports/generate` ← `api/reports.ts:useGenerateReport` (used by `pages/Reports/GenerateReportTab.tsx`)
   - `netcontrol/routes/reporting.py:list_reports` uses `list_report_definitions` · `GET /api/reports` ← `api/reports.ts:useReportDefinitions` (used by `pages/Reports/SchedulesTab.tsx`)
   - `netcontrol/routes/reporting.py:update_report` uses `get_report_definition`, `update_report_definition` · `PUT /api/reports/{report_id}` ← `api/reports.ts:useUpdateReportDefinition` (used by `pages/Reports/ScheduleFormModal.tsx`, `pages/Reports/SchedulesTab.tsx`)
-- Candidate tests: `tests/test_db_error_responses.py`, `tests/test_report_definition_delete.py`, `tests/test_report_definition_update.py`, `tests/test_report_delivery.py`, `tests/test_report_sla.py`, `tests/test_reporting_network_docs.py` (+2)
+- Candidate tests: `tests/test_db_error_responses.py`, `tests/test_report_definition_delete.py`, `tests/test_report_definition_update.py`, `tests/test_report_delivery.py`, `tests/test_report_alerts.py`, `tests/test_report_sla.py` (+3)
 
 ## `report_runs`
 

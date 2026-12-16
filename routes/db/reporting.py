@@ -48,6 +48,7 @@ __all__ = [
     "get_report_run",
     "generate_availability_report_data",
     "generate_sla_report_data",
+    "generate_alert_report_data",
     "generate_compliance_report_data",
     "generate_interface_report_data",
     "generate_network_documentation_report_data",
@@ -432,6 +433,94 @@ async def generate_sla_report_data(
                 "avg_packet_loss_pct": h["avg_packet_loss_pct"],
                 "total_polls": h["total_polls"],
                 "sla_target_status": h["sla_status"] or "",
+            }
+        )
+    return rows
+
+
+# Most sources an alert report lists (the ones with the most alerts).
+ALERT_REPORT_MAX_SOURCES = 50
+
+# When an alert ended: its clear time, an operator's resolve, or, for an
+# alert no source clears (``auto_clear`` 0), the acknowledgement that closed
+# it. NULL: it is still going on (a held acknowledgement is not an end).
+_ALERT_REPORT_ENDED_SQL = (
+    "CASE WHEN a.cleared_at IS NOT NULL THEN a.cleared_at "
+    "WHEN a.resolved_at IS NOT NULL THEN a.resolved_at "
+    "WHEN a.acknowledged = 1 AND a.auto_clear = 0 THEN a.acknowledged_at END"
+)
+
+
+async def generate_alert_report_data(
+    group_id: int | None = None,
+    host_id: int | None = None,
+    days: int = 30,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Alert report rows, one per source (a host, or the probe, path test,
+    service or other subject an alert is about) with alerts created in the
+    window ``[now - days, now)``, the ``ALERT_REPORT_MAX_SOURCES`` with the most
+    alerts first. ``alert_count`` counts them, ``resolved_count`` those that
+    have ended and ``unresolved_count`` the rest; ``avg_mttr_minutes`` is the
+    mean time from creation to the end of the ended ones (empty when none
+    ended) and ``oldest_unresolved_at`` the creation of the oldest alert
+    still going on. ``group_id`` and ``host_id`` narrow to host alerts; with
+    neither, alerts of no host are included."""
+    end_at = (now or datetime.now(UTC)).astimezone(UTC)
+    window_start = (end_at - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    window_end = end_at.strftime("%Y-%m-%d %H:%M:%S")
+    upper = (end_at.replace(microsecond=0) + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
+    clauses = ["a.created_at >= ?", "a.created_at < ?"]
+    params: list = [window_start, upper]
+    if host_id is not None:
+        clauses.append("a.host_id = ?")
+        params.append(int(host_id))
+    if group_id is not None:
+        clauses.append("h.group_id = ?")
+        params.append(int(group_id))
+    ended = _ALERT_REPORT_ENDED_SQL
+    mttr = _dbcore._minutes_between_expr(ended, "a.created_at")
+    params.append(ALERT_REPORT_MAX_SOURCES)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT CASE WHEN a.host_id IS NOT NULL THEN 'host' ELSE a.subject_kind END AS source_type,
+                       CASE WHEN a.host_id IS NOT NULL THEN CAST(a.host_id AS TEXT) ELSE a.subject_ref END AS source_ref,
+                       MAX(CASE WHEN a.host_id IS NOT NULL THEN h.hostname ELSE a.subject_name END) AS source_name,
+                       MAX(h.group_id) AS group_id,
+                       COUNT(*) AS alert_count,
+                       COUNT(CASE WHEN ({ended}) IS NOT NULL THEN 1 END) AS resolved_count,
+                       COUNT(CASE WHEN ({ended}) IS NULL THEN 1 END) AS unresolved_count,
+                       AVG(CASE WHEN ({ended}) IS NOT NULL THEN {mttr} END) AS avg_mttr_minutes,
+                       MIN(CASE WHEN ({ended}) IS NULL THEN a.created_at END) AS oldest_unresolved_at
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE {" AND ".join(clauses)}
+                GROUP BY 1, 2
+                ORDER BY alert_count DESC, source_type, source_ref
+                LIMIT ?""",  # nosec B608 - fixed clauses and constants, values bound
+            tuple(params),
+        )
+        found = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    rows = []
+    for r in found:
+        mean = r["avg_mttr_minutes"]
+        rows.append(
+            {
+                "source_type": r["source_type"],
+                "host_id": int(r["source_ref"]) if r["source_type"] == "host" else None,
+                "source_ref": r["source_ref"],
+                "source_name": r["source_name"] or "",
+                "group_id": r["group_id"],
+                "window_start": window_start,
+                "window_end": window_end,
+                "alert_count": r["alert_count"],
+                "resolved_count": r["resolved_count"],
+                "unresolved_count": r["unresolved_count"],
+                "avg_mttr_minutes": round(float(mean), 1) if mean is not None else "",
+                "oldest_unresolved_at": str(r["oldest_unresolved_at"] or "")[:19],
             }
         )
     return rows

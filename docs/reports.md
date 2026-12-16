@@ -3,7 +3,7 @@
 The Reports page turns data Plexus already collects into tables you can
 read on screen and download. It has four tabs:
 
-- **Generate** runs a report now: availability, SLA, compliance, interface
+- **Generate** runs a report now: availability, SLA, alerts, compliance, interface
   utilization or network documentation.
 - **History** lists past report runs and their downloads.
 - **Schedules** runs a report on its own every hour, day, week or month.
@@ -28,7 +28,7 @@ covers what is common to all reports and the other report types.
 1. Open **Reports** and stay on the **Generate** tab.
 2. Choose a **Report Type**.
 3. Choose a **Group**, or keep **All Groups**.
-4. For **Availability**, **SLA** and **Interface Utilization**, set **Days** (the
+4. For **Availability**, **SLA**, **Alerts** and **Interface Utilization**, set **Days** (the
    look-back window; default 30). Compliance and network documentation have
    no **Days** field.
 5. Choose **Generate**.
@@ -46,6 +46,7 @@ the selected criteria." and offers no download.
 |---|---|---|
 | **Availability** | Host in the scope | host id, hostname, IP address, platform (`device_type`), group, total polls, OK polls, `uptime_pct`, average and maximum latency (ms), average packet loss, average CPU, average memory, `outage_count` |
 | **SLA** | Polled host in the scope with polls in the window | host id, hostname, IP address, group id, `window_start` and `window_end` (UTC), `uptime_pct`, `down_seconds`, `unknown_seconds`, average latency (ms), jitter (ms), average packet loss, total polls, `sla_target_status` |
+| **Alerts** | Source of alerts (a host, or a probe, path test, service or other subject) with alerts created in the window; the 50 sources with the most alerts, most first | `source_type` (`host` or the subject kind), `host_id` (empty for a non-host source), `source_ref`, `source_name`, group id, `window_start` and `window_end` (UTC), `alert_count`, `resolved_count`, `unresolved_count`, `avg_mttr_minutes`, `oldest_unresolved_at` |
 | **Compliance** | Stored compliance scan result | host id, hostname, IP address, platform, group, profile id and name, status, total, passed and failed rules, scan time |
 | **Interface Utilization** | Interface that has samples in the window | hostname, IP address, interface index, name and speed (Mbps), samples, average and peak in/out (bps), average and peak utilization (%) |
 | **Network Documentation** | Section entry | See [network-documentation-usage.md](network-documentation-usage.md) |
@@ -62,6 +63,17 @@ What the numbers mean:
   different period than the window columns. It is empty when no target has
   been evaluated. A scoped user gets only the hosts they may read and must
   pick a group or host in their scope.
+- **Alerts** counts the alerts created in the last **Days**. An alert has
+  *ended* when its source cleared it, an operator resolved it, or, for an alert
+  no source clears, an operator acknowledged it; an alert that is open, or
+  acknowledged but not yet cleared by its source, is *unresolved*.
+  `avg_mttr_minutes` is the mean time from creation to the end of the ended
+  alerts only (empty when none ended); `oldest_unresolved_at` is when the
+  oldest unresolved alert was created (UTC; empty when none). Choosing a group
+  or host narrows the report to alerts of that host or group's hosts; with
+  neither, alerts of no host are included. A scoped user must pick a group or
+  host in their scope and gets only the hosts they may read, never alerts of
+  no host.
 - **`outage_count`** counts transitions of the host to `down` in the window.
 - **Compliance** rows are every stored scan result for the hosts in scope,
   newest first, not only the latest scan per host.
@@ -96,7 +108,7 @@ how often they run, the last run and who saved them.
 
 1. Choose **New Schedule**.
 2. Enter a **Name**, a **Report Type**, a **Group** (or **All Groups**) and,
-   for availability, SLA and interface reports, **Days** (1 to 3650).
+   for availability, SLA, alert and interface reports, **Days** (1 to 3650).
 3. Pick **Runs**: **Every hour**, **Every day**, **Every week**, **Every
    month** or **Off (never runs by itself)**.
 4. Choose **Create**.

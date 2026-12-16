@@ -524,9 +524,12 @@ not queued (each needs a choice first).
   Slice 4 done 2026-12-15: the **SLA** report type (`generate_sla_report_data`,
   per-host uptime, latency, jitter, loss, `sla_target_status` and window; scoped
   callers see readable hosts; `tests/test_report_sla.py`).
+  Slice 5 done 2026-12-15: the **Alerts** report type
+  (`generate_alert_report_data`, per-source count, MTTR, unresolved, top 50;
+  scoped callers see readable hosts only; `tests/test_report_alerts.py`).
   Left: a channel picker in the Schedules editor (the channel list is
   admin-only, so it needs a list a `reports` user may read), delivery
-  shown in History, alert and capacity report types.*
+  shown in History, capacity report type.*
 - [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in

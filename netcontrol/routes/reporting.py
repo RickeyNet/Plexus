@@ -104,6 +104,7 @@ _REPORT_DAY_PARAMS = {
     "availability": ("days", 30),
     "interface": ("days", 30),
     "sla": ("days", 30),
+    "alert": ("days", 30),
     "ipam_forecast": ("lookback_days", 30),
     "ipam_history": ("days", 90),
 }
@@ -406,6 +407,12 @@ async def _generate_report_rows(
         )
         # A scoped caller's report holds only the hosts they may read.
         return rows if visible_hosts is None else [r for r in rows if int(r["host_id"]) in visible_hosts]
+    if report_type == "alert":
+        rows = await db.generate_alert_report_data(
+            _int_or_none(group_id), _int_or_none(host_id), _report_days(report_type, params)
+        )
+        # A scoped caller's report holds only the hosts they may read; alerts of no host are left out.
+        return rows if visible_hosts is None else [r for r in rows if r["host_id"] in visible_hosts]
     if report_type == "compliance":
         return await db.generate_compliance_report_data(group_id)
     if report_type == "interface":
