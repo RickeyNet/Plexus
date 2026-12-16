@@ -494,6 +494,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: The page is white with dark ink whatever the app theme, so a printed or shared map reads the same everywhere: fixed colors on purpose, not tokens.
 
+## netcontrol/static/frontend/src/pages/Reports/ScheduleFormModal.tsx
+
+- `ScheduleFormModal.submit`: Keep parameters the form has no field for (an edit must not drop them).
+
 ## netcontrol/static/frontend/src/pages/Reports/helpers.ts
 
 - `parseCircuitAmounts`: The commit rate, burst limit and cost of the circuit form as numbers, or a message for each field that is not a number of 0 or more. A typo must not be saved as 0: the figures are what the circuit is billed on.
@@ -516,6 +520,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 
+- `(module)`: How long an open trace must stay put before its URL is written.
 - `Topology.renderGraph`: A fit queued for the instance just replaced must not fire on this one.
 - `Topology`: Top edge in the page, not in the viewport: scrolling must not resize the map.
 

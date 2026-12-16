@@ -10,6 +10,10 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported
 - `useReportRunArtifacts`: `GET /api/reports/runs/{runId}/artifacts` → `netcontrol/routes/reporting.py:list_report_run_artifacts` · used by `pages/Reports/ArtifactsModal.tsx`
 - `useGenerateReport`: `POST /api/reports/generate` → `netcontrol/routes/reporting.py:generate_report` · used by `pages/Reports/GenerateReportTab.tsx`
 - `reportArtifactUrl`: `/api/reports/artifacts/{artifactId}` (link) → `netcontrol/routes/reporting.py:download_report_artifact` · used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`
+- `useReportDefinitions`: `GET /api/reports` → `netcontrol/routes/reporting.py:list_reports` · used by `pages/Reports/SchedulesTab.tsx`
+- `useCreateReportDefinition`: `POST /api/reports` → `netcontrol/routes/reporting.py:create_report` · used by `pages/Reports/ScheduleFormModal.tsx`
+- `useUpdateReportDefinition`: `PUT /api/reports/{id}` → `netcontrol/routes/reporting.py:update_report` · used by `pages/Reports/ScheduleFormModal.tsx`, `pages/Reports/SchedulesTab.tsx`
+- `useDeleteReportDefinition`: `DELETE /api/reports/{id}` → `netcontrol/routes/reporting.py:delete_report` · used by `pages/Reports/SchedulesTab.tsx`
 - `useBillingCircuits`: `GET /api/billing/circuits` → `netcontrol/routes/billing.py:list_circuits` · used by `pages/Circuits/CircuitModal.tsx`, `pages/Reports/BillingTab.tsx`, `pages/Reports/GenerateBillingModal.tsx`
 - `useBillingCircuit`: `GET /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:get_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
 - `useBillingCustomers`: `GET /api/billing/customers` → `netcontrol/routes/billing.py:list_customers` · used by `pages/Reports/BillingTab.tsx`
@@ -58,8 +62,9 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported
 - `useUpdateService`: `PUT /api/monitoring/services/{id}` → `netcontrol/routes/services.py:update_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
 - `useDeleteService`: `DELETE /api/monitoring/services/{id}` → `netcontrol/routes/services.py:delete_service` · used by `pages/Monitoring/ServiceListTab.tsx`
 - `useEvaluateServices`: `POST /api/monitoring/services/evaluate` → `netcontrol/routes/services.py:evaluate_services_now` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Monitoring/PathTestsTab.tsx`
+- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Monitoring/PathTestsTab.tsx`, `pages/Topology/RunOnMapCard.tsx`
 - `usePathTestRuns`: `GET /api/monitoring/path-tests/{id}/runs` → `netcontrol/routes/path_tests.py:list_path_test_runs` · used by `pages/Monitoring/PathTestDetailModal.tsx`
+- `usePathTestRun`: `GET /api/monitoring/path-tests/{id}/runs/{runId}` → `netcontrol/routes/path_tests.py:get_path_test_run` · used by `pages/Topology/RunOnMapCard.tsx`
 - `useCreatePathTest`: `POST /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:create_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
 - `useUpdatePathTest`: `PUT /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:update_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
 - `useDeletePathTest`: `DELETE /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:delete_path_test` · used by `pages/Monitoring/PathTestsTab.tsx`

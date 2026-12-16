@@ -60,6 +60,66 @@ export function reportArtifactUrl(artifactId: number): string {
   return `/api/reports/artifacts/${artifactId}`;
 }
 
+// ── Scheduled report definitions ───────────────────────────────────────────
+
+export interface ReportDefinition {
+  id: number;
+  name: string;
+  report_type: string;
+  /** JSON text of the report's parameters (`group_id`, `days`, ...). */
+  parameters_json: string;
+  /** `@daily`, `6h`, ...; '' or `off` never runs by itself. */
+  schedule: string;
+  last_run_at?: string | null;
+  created_by?: string;
+}
+
+export interface ReportDefinitionCreate {
+  name: string;
+  report_type: string;
+  parameters_json: string;
+  schedule: string;
+}
+
+export interface ReportDefinitionUpdate {
+  name: string;
+  parameters_json: string;
+  schedule: string;
+}
+
+export function useReportDefinitions() {
+  return useQuery<{ reports: ReportDefinition[] }>({
+    queryKey: ['report-definitions'],
+    queryFn: ({ signal }) => apiRequest('/reports', { signal }),
+  });
+}
+
+export function useCreateReportDefinition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: ReportDefinitionCreate) =>
+      apiRequest<ReportDefinition>('/reports', { method: 'POST', body: data }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['report-definitions'] }),
+  });
+}
+
+export function useUpdateReportDefinition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: number; data: ReportDefinitionUpdate }) =>
+      apiRequest<ReportDefinition>(`/reports/${id}`, { method: 'PUT', body: data }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['report-definitions'] }),
+  });
+}
+
+export function useDeleteReportDefinition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/reports/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['report-definitions'] }),
+  });
+}
+
 // ── Bandwidth Billing ──────────────────────────────────────────────────────
 
 export interface BillingCircuit {

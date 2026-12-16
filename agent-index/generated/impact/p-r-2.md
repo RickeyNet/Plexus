@@ -85,24 +85,21 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 
 - Created in: base schema, 0166_remote_pollers
 - Queries (18):
-  - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
-  - `routes/db/path_tests.py`: `get_path_test`, `list_path_tests`
   - `routes/db/remote_pollers.py` (12): `create_remote_poller`, `delete_remote_poller`, `get_poller_assignment_rows` (+9)
   - `routes/db/synthetic_probes.py`: `claim_due_synthetic_probes`, `get_synthetic_probe`, `list_synthetic_probes`
-- Callers (41 in 10 files):
-  - `netcontrol/host_health.py`: `_reads`
+  - `routes/db/path_tests.py`: `get_path_test`, `list_path_tests`
+  - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
+- Callers (43 in 11 files):
+  - `netcontrol/routes/remote_pollers.py` (19): `_authenticate`, `_check_in`, `_check_name` (+16)
+  - `netcontrol/routes/path_tests.py` (5): `_get_or_404`, `_run_claimed`, `get_path_test_run` (+2)
   - `netcontrol/monitored_hosts.py` (4): `apply_to_dashboard`, `backfill_source_links`, `host_context` (+1)
   - `netcontrol/remote_pollers.py` (4): `check_plan`, `checked_poller_id`, `poller_plan` (+1)
-  - `netcontrol/routes/path_tests.py` (4): `_get_or_404`, `_run_claimed`, `list_path_test_runs` (+1)
-  - `netcontrol/routes/remote_pollers.py` (19): `_authenticate`, `_check_in`, `_check_name` (+16)
-  - `netcontrol/routes/services.py`: `_check_members`
-  - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
-  - `netcontrol/routes/source_import.py`: `_link_hosts`
   - `netcontrol/routes/synthetic_probes.py` (4): `_require_probe`, `_stored_probe`, `list_probes` (+1)
-  - `netcontrol/routes/tls_certificates.py`: `load_context`
-- Routes (12): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+6)
-- Requested by (11): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+5)
-- Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_poller_checks.py`, `tests/test_app_monitors.py`, `tests/test_dashboard_checks.py`, `tests/test_path_tests.py` (+3)
+  - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
+  - (+5 files)
+- Routes (13): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+7)
+- Requested by (12): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+6)
+- Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_poller_checks.py`, `tests/test_path_tests.py`, `tests/test_app_monitors.py`, `tests/test_dashboard_checks.py` (+3)
 
 ## `report_artifacts`
 
@@ -119,15 +116,16 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 ## `report_definitions`
 
 - Created in: base schema
-- Queries (5):
-  - `routes/db/reporting.py`: `create_report_definition`, `delete_report_definition`, `get_report_definition`, `list_report_definitions`, `update_report_definition_last_run`
-- Callers (5):
+- Queries (6):
+  - `routes/db/reporting.py`: `create_report_definition`, `delete_report_definition`, `get_report_definition`, `list_report_definitions`, `update_report_definition`, `update_report_definition_last_run`
+- Callers (6):
   - `netcontrol/routes/reporting.py:_run_scheduled_reports_once` uses `list_report_definitions`, `update_report_definition_last_run`
-  - `netcontrol/routes/reporting.py:create_report` uses `create_report_definition` · `POST /api/reports`
-  - `netcontrol/routes/reporting.py:delete_report` uses `delete_report_definition`, `get_report_definition` · `DELETE /api/reports/{report_id}`
+  - `netcontrol/routes/reporting.py:create_report` uses `create_report_definition` · `POST /api/reports` ← `api/reports.ts:useCreateReportDefinition` (used by `pages/Reports/ScheduleFormModal.tsx`)
+  - `netcontrol/routes/reporting.py:delete_report` uses `delete_report_definition`, `get_report_definition` · `DELETE /api/reports/{report_id}` ← `api/reports.ts:useDeleteReportDefinition` (used by `pages/Reports/SchedulesTab.tsx`)
   - `netcontrol/routes/reporting.py:generate_report` uses `get_report_definition` · `POST /api/reports/generate` ← `api/reports.ts:useGenerateReport` (used by `pages/Reports/GenerateReportTab.tsx`)
-  - `netcontrol/routes/reporting.py:list_reports` uses `list_report_definitions` · `GET /api/reports`
-- Candidate tests: `tests/test_db_error_responses.py`, `tests/test_report_definition_delete.py`, `tests/test_reporting_network_docs.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_retention_latest_rows.py`
+  - `netcontrol/routes/reporting.py:list_reports` uses `list_report_definitions` · `GET /api/reports` ← `api/reports.ts:useReportDefinitions` (used by `pages/Reports/SchedulesTab.tsx`)
+  - `netcontrol/routes/reporting.py:update_report` uses `get_report_definition`, `update_report_definition` · `PUT /api/reports/{report_id}` ← `api/reports.ts:useUpdateReportDefinition` (used by `pages/Reports/ScheduleFormModal.tsx`, `pages/Reports/SchedulesTab.tsx`)
+- Candidate tests: `tests/test_db_error_responses.py`, `tests/test_report_definition_delete.py`, `tests/test_report_definition_update.py`, `tests/test_reporting_network_docs.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_retention_latest_rows.py`
 
 ## `report_runs`
 

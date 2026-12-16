@@ -35,6 +35,7 @@ __all__ = [
     "get_report_definition",
     "list_report_definitions",
     "delete_report_definition",
+    "update_report_definition",
     "update_report_definition_last_run",
     "create_report_run",
     "complete_report_run",
@@ -104,6 +105,31 @@ async def delete_report_definition(report_id: int) -> bool:
         return cursor.rowcount > 0
     finally:
         await db.close()
+
+
+async def update_report_definition(
+    report_id: int,
+    name: str,
+    parameters_json: str,
+    schedule: str,
+) -> dict | None:
+    """Replace a definition's name, parameters and schedule; ``None`` when
+    it does not exist. ``last_run_at`` is kept."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """UPDATE report_definitions
+               SET name = ?, parameters_json = ?, schedule = ?,
+                   updated_at = datetime('now')
+               WHERE id = ?""",
+            (name, parameters_json, schedule, report_id),
+        )
+        await db.commit()
+        if cursor.rowcount <= 0:
+            return None
+    finally:
+        await db.close()
+    return await get_report_definition(report_id)
 
 
 async def update_report_definition_last_run(report_id: int) -> None:

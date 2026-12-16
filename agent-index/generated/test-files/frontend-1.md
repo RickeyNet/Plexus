@@ -108,6 +108,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `tabPath.test.ts`
 - `themeColors.test.ts`
 - `timeRangeMap.test.ts`
+- `tracePath.test.ts`
 - `updateBanner.test.ts`
 - `useFilterOffset.test.ts`
 - `useJobSocket.test.ts`
@@ -170,6 +171,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DeviceHealthHeader.test.tsx`: The device page's health header: the state, each open reason as a line and a link, the windows in force, "Nothing open" when clean, and a d…
 - `FlowTab.test.tsx`: The device Flow tab rendered without a DOM: the view, the window and the interface it is cut to come from the URL (MP-07), and an interface…
 - `HardwareTab.test.tsx`
+- `HealthLineCard.test.tsx`: The Overview's health line: one bar of the stored states, the loading and not-readable notes.
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
 - `SynologyStatusCard.test.tsx`
@@ -177,6 +179,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `UpsStatusCard.test.tsx`
 - `criticalInterfaces.test.ts`
 - `flowView.test.ts`: The device Flow tab's URL parameters (MP-07) and the links to an interface's top talkers from an alert.
+- `healthLine.test.ts`
 - `interfaceChoices.test.ts`
 - `interfaceParts.test.ts`
 - `measuredValues.test.ts`
@@ -321,6 +324,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `FlowAsnDetails.test.tsx`
 - `MacTracking.test.tsx`
+- `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
 - `formatting.test.ts`
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
@@ -344,6 +348,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Reports/
 
 - `CircuitFormModal.test.tsx`
+- `ScheduleFormModal.test.tsx`
 - `helpers.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Routing/

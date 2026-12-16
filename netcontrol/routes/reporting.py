@@ -209,6 +209,40 @@ async def create_report(payload: ReportDefinitionCreate, request: Request):
     return report
 
 
+class ReportDefinitionUpdate(BaseModel):
+    name: str
+    parameters_json: str = "{}"
+    schedule: str = ""
+
+
+@router.put("/api/reports/{report_id}")
+@scoped("report_definition")
+async def update_report(report_id: int, payload: ReportDefinitionUpdate, request: Request):
+    """Change a saved definition's name, parameters and schedule (an empty
+    schedule or ``off`` disables it). Its report type and owner stay."""
+    definition = await db.get_report_definition(report_id)
+    if definition is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if (await request_scope(request)).restricted:
+        await require_row(request, "report_definition", _scope_keys(dict(definition)), write=True)
+    await require_owner_or_admin(request, definition.get("created_by"))
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Name is required")
+    params = _parse_report_params(payload.parameters_json)
+    report_type = str(definition.get("report_type") or "").strip().lower()
+    if report_type in _REPORT_DAY_PARAMS:
+        _report_days(report_type, params)
+    if (await request_scope(request)).restricted:
+        await _report_scope(request, report_type, params)
+        await require_new_row(request, "report_definition", _scope_keys({"parameters_json": params}) or {})
+    updated = await db.update_report_definition(report_id, name, payload.parameters_json, payload.schedule.strip())
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    LOGGER.info("Report updated: %s (id=%s)", name, report_id)
+    return updated
+
+
 @router.delete("/api/reports/{report_id}")
 @scoped("report_definition")
 async def delete_report(report_id: int, request: Request):

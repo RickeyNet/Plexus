@@ -78,6 +78,7 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `GET /api/metrics/capacity-planning` → `capacity_planning` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events/{event_id}` → `trap_syslog_event_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events` → `trap_syslog_events` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/interface-capacity` → `interface_capacity` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/interfaces/{host_id}` → `interface_timeseries` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/names` → `metrics_names` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/query` → `metrics_query` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -96,6 +97,8 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 
 - `DELETE /api/oid-profiles/{profile_id}` → `delete_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
 - `DELETE /api/reports/{report_id}` → `delete_report` · deps: `require_auth`, `require_feature('reports')`
+- `DELETE /api/snmp-mibs/{mib_id}` → `delete_snmp_mib` (oid_profiles_admin_router) · deps: `require_admin`
+- `GET /api/monitoring/hosts/{host_id}/custom-values` → `host_custom_values` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/oid-profiles/{profile_id}` → `get_oid_profile` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/oid-profiles` → `list_oid_profiles` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/reports/artifacts/{artifact_id}` → `download_report_artifact` · deps: `require_auth`, `require_feature('reports')`
@@ -116,7 +119,12 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `GET /api/reports/runs/{run_id}` → `get_report_run_detail` · deps: `require_auth`, `require_feature('reports')`
 - `GET /api/reports/runs` → `list_report_runs` · deps: `require_auth`, `require_feature('reports')`
 - `GET /api/reports` → `list_reports` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/snmp-mibs/objects` → `search_snmp_mib_objects` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/snmp-mibs` → `list_snmp_mibs` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/oid-profiles/walk` → `walk_oid` (oid_profiles_admin_router) · deps: `require_admin`
 - `POST /api/oid-profiles` → `create_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
 - `POST /api/reports/generate` → `generate_report` · deps: `require_auth`, `require_feature('reports')`
 - `POST /api/reports` → `create_report` · deps: `require_auth`, `require_feature('reports')`
+- `POST /api/snmp-mibs` → `upload_snmp_mib` (oid_profiles_admin_router) · deps: `require_admin`
 - `PUT /api/oid-profiles/{profile_id}` → `update_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
+- `PUT /api/reports/{report_id}` → `update_report` · deps: `require_auth`, `require_feature('reports')`

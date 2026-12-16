@@ -1,11 +1,12 @@
 # Reports
 
 The Reports page turns data Plexus already collects into tables you can
-read on screen and download. It has three tabs:
+read on screen and download. It has four tabs:
 
 - **Generate** runs a report now: availability, compliance, interface
   utilization or network documentation.
 - **History** lists past report runs and their downloads.
+- **Schedules** runs a report on its own every hour, day, week or month.
 - **Bandwidth Billing** computes 95th-percentile bandwidth figures per
   circuit for invoicing.
 
@@ -81,8 +82,26 @@ The History tab has no delete button.
 
 ## Scheduling a report
 
-The web UI has no schedule editor. Create a report definition with a
-schedule through the API (`POST /api/reports`, see [API](#api)). The
+The **Schedules** tab lists the saved report definitions with their type,
+how often they run, the last run and who saved them.
+
+1. Choose **New Schedule**.
+2. Enter a **Name**, a **Report Type**, a **Group** (or **All Groups**) and,
+   for availability and interface reports, **Days** (1 to 3650).
+3. Pick **Runs**: **Every hour**, **Every day**, **Every week**, **Every
+   month** or **Off (never runs by itself)**.
+4. Choose **Create**.
+
+**Edit** changes the name, group, days and schedule; the report type cannot
+be changed (create a new schedule instead). **Disable** sets the schedule
+to off, so the definition stays but never runs by itself; **Enable** turns
+it back on at **Every day** (**Edit** picks another interval). **Delete**
+removes the definition; runs it already made stay in **History**. Only the
+user who saved a schedule, or an admin, sees these buttons for it.
+
+Schedules made through the API (`POST /api/reports`, see [API](#api)) show
+here too, with any interval the scheduler reads, for example `6h`: the
+editor lists it as **Every 6h** and keeps it until you pick another. The
 schedule text uses the same grammar as network documentation schedules,
 described in
 [network-documentation-usage.md](network-documentation-usage.md#api-scheduling);
@@ -177,8 +196,8 @@ narrows the circuits, the periods and the cards.
 | Action | Needs |
 |---|---|
 | Generate reports, see History, download CSV and files | The `reports` feature |
-| Create or list scheduled report definitions (API) | The `reports` feature |
-| Delete a scheduled report definition (API) | The `reports` feature, and only the user who created it or an admin |
+| Create or list scheduled report definitions | The `reports` feature |
+| Edit, disable or delete a scheduled report definition | The `reports` feature, and only the user who created it or an admin |
 | See billing circuits, periods and cards | The `reports` feature |
 | Create, edit or delete a circuit, generate billing | `reports.write` (**Modify** on Reports in the access group). Without it the buttons are not shown |
 
@@ -197,14 +216,20 @@ GET    /api/reports/runs/{run_id}/artifacts
 GET    /api/reports/artifacts/{artifact_id}
 GET    /api/reports
 POST   /api/reports
+PUT    /api/reports/{report_id}
 DELETE /api/reports/{report_id}
 GET    /api/reports/export/{availability|compliance|interface}[?group_id=&days=]
 ```
 
-`GET`, `POST` and `DELETE /api/reports` manage scheduled report
-definitions. Every user with the feature sees them. `DELETE` answers `403`
-unless the caller created the definition or is an admin; a definition
-created with the server API token is deleted by an admin or the token.
+`GET`, `POST`, `PUT` and `DELETE /api/reports` manage scheduled report
+definitions. Every user with the feature sees them. `PUT` and `DELETE` answer
+`403` unless the caller created the definition or is an admin; a definition
+created with the server API token is changed by an admin or the token.
+
+`PUT /api/reports/{report_id}` takes `name`, `parameters_json` and
+`schedule`, and replaces all three; the report type and the owner stay. An
+empty name or a `days` value outside 1 to 3650 gives `422`, an unknown id
+`404`. A schedule of `off` (or empty) disables the definition.
 
 ```json
 POST /api/reports/generate

@@ -28,4 +28,6 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 - `GenerateReportTab.tsx`: exports GenerateReportTab
 - `HistoryTab.tsx`: exports HistoryTab
 - `Reports.tsx`: exports Reports
-- `helpers.ts`: exports formatDuration, formatBps, partialPeriodNote, CircuitAmountText, CircuitAmountErrors, parseCircuitAmounts, ReportType, REPORT_TYPES, columnLabel, reportTypeLabel (+2)
+- `ScheduleFormModal.tsx`: exports ScheduleFormModal
+- `SchedulesTab.tsx`: exports SchedulesTab
+- `helpers.ts`: exports formatDuration, formatBps, partialPeriodNote, CircuitAmountText, CircuitAmountErrors, parseCircuitAmounts, ReportType, REPORT_TYPES, columnLabel, reportTypeLabel (+6)

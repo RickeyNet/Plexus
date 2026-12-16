@@ -508,6 +508,9 @@ not queued (each needs a choice first).
   email, and SLA, alert (count, MTTR, top talkers of alerts) and capacity
   report types. *Why: scheduled availability, SLA and alert reports are
   core in SolarWinds NPM.* Extends: **Scheduled report delivery (email)**.
+  *Slice 1 done 2026-12-15: the **Schedules** tab on Reports (create, edit,
+  disable, delete; `PUT /api/reports/{id}`; `docs/reports.md`). Left:
+  delivery by channel or email, SLA, alert and capacity report types.*
 - [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in

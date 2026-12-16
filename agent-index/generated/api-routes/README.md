@@ -18,7 +18,7 @@ Built-in FastAPI routes: method, full path, handler (router variable when not `r
 | [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.7 |
 | [monitoring-1.md](monitoring-1.md) | Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2) | 14.9 |
 | [monitoring-2.md](monitoring-2.md) | Polling, alerts, flows, routes, probes, certificates, services (part 2 of 2) | 6.7 |
-| [metrics-and-reports.md](metrics-and-reports.md) | Metrics engine, graph templates, CDEF, dashboards, reports | 14.3 |
+| [metrics-and-reports.md](metrics-and-reports.md) | Metrics engine, graph templates, CDEF, dashboards, reports | 14.4 |
 | [lab.md](lab.md) | Lab devices, topologies, runtime and drift | 5.1 |
 | [cloud.md](cloud.md) | Cloud visibility | 5.3 |
 | [platform.md](platform.md) | App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports | 13.9 |
