@@ -4,6 +4,42 @@
 
 Tables from s to z (part 8 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `vrfs`
+
+- Created in: 0086_add_vrfs_vlans_interface_addresses
+- Queries (18):
+  - `routes/db/network_objects.py` (8): `_insert_vrfs`, `create_vrf`, `delete_vrf` (+5)
+  - `routes/db/ipam_model.py`: `get_namespace_detail`, `list_route_target_vrfs`, `vrf_namespace_id`
+  - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
+  - `routes/db/routing.py`: `get_routing_instance`, `list_routing_instances`
+  - `routes/db/intended_config.py`: `get_vrfs_for_hosts`
+  - `routes/db/ipam.py`: `list_ipam_known_subnets`
+- Callers (41 in 9 files):
+  - `netcontrol/routes/routing.py` (11): `_instance_for_write`, `_instance_values`, `_require_instance_write` (+8)
+  - `netcontrol/routes/ipam_model.py` (8): `get_namespace`, `get_route_target`, `get_vrf_route_targets` (+5)
+  - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+2)
+  - `netcontrol/routes/network_objects.py` (5): `create_vrf`, `delete_vrf`, `host_interface_addresses` (+2)
+  - `netcontrol/graphql_api/context.py` (4): `(module)`, `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces` (+1)
+  - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
+  - (+3 files)
+- Routes (18): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/namespaces/{namespace_id}`, `PUT /api/ipam/prefixes/{prefix_id}/namespace`, `GET /api/ipam/route-targets/{rt_id}`, `GET /api/ipam/vrfs`, `POST /api/ipam/vrfs` (+12)
+- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVrf`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf` (+10)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_api.py`, `tests/test_virtualization.py` (+13)
+
+## `webhook_deliveries`
+
+- Created in: 0092_add_webhooks
+- Queries (6):
+  - `routes/db/webhooks.py`: `add_webhook_delivery`, `delete_webhook`, `get_webhook_delivery`, `last_webhook_delivery_attempt`, `list_webhook_deliveries`, `prune_webhook_deliveries`
+- Callers (6):
+  - `netcontrol/routes/webhooks.py:_prune_loop` uses `prune_webhook_deliveries`
+  - `netcontrol/routes/webhooks.py:delete_webhook_api` uses `delete_webhook` · `DELETE /api/admin/webhooks/{webhook_id}` ← `api/webhooks.ts:useDeleteWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
+  - `netcontrol/routes/webhooks.py:deliver_once` uses `add_webhook_delivery`
+  - `netcontrol/routes/webhooks.py:list_deliveries_api` uses `list_webhook_deliveries` · `GET /api/admin/webhooks/{webhook_id}/deliveries` ← `api/webhooks.ts:useWebhookDeliveries` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
+  - `netcontrol/routes/webhooks.py:redeliver` uses `last_webhook_delivery_attempt`
+  - `netcontrol/routes/webhooks.py:redeliver_api` uses `get_webhook_delivery` · `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` ← `api/webhooks.ts:useRedeliverWebhook` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
+- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
+
 ## `webhooks`
 
 - Created in: 0092_add_webhooks
@@ -47,11 +83,12 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0162_wireless_monitoring
 - Queries (5):
   - `routes/db/wireless.py`: `apply_wireless_read`, `delete_wireless_ap`, `get_wireless_ap`, `list_wireless_aps`, `purge_wireless_data`
-- Callers (8):
+- Callers (9):
   - `netcontrol/routes/monitoring.py:_alert_subject_filter` uses `get_wireless_ap`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
   - `netcontrol/routes/wireless.py:_require_ap` uses `get_wireless_ap`
   - `netcontrol/routes/wireless.py:wireless_ap_forget` uses `delete_wireless_ap` · `DELETE /api/monitoring/wireless/access-points/{ap_id}` ← `api/wireless.ts:useForgetAccessPoint` (used by `pages/Monitoring/AccessPointTable.tsx`)
+  - `netcontrol/routes/wireless.py:wireless_clients` uses `list_wireless_aps` · `GET /api/monitoring/wireless/clients`
   - `netcontrol/routes/wireless.py:wireless_host_access_points` uses `list_wireless_aps` · `GET /api/monitoring/wireless/hosts/{host_id}/access-points` ← `api/wireless.ts:useHostAccessPoints` (used by `pages/Monitoring/WirelessApsPanel.tsx`)
   - `netcontrol/routes/wireless.py:wireless_overview` uses `list_wireless_aps` · `GET /api/monitoring/wireless` ← `api/wireless.ts:useWireless` (used by `pages/Monitoring/WirelessTab.tsx`)
   - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`, `list_wireless_aps`

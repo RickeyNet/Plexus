@@ -894,3 +894,51 @@ def test_api_lists_history_scope_and_forget(admin):
 
     assert admin.delete(f"{API}/access-points/{ids['ap-on-a']}").json() == {"ok": True}
     assert admin.get(f"{API}/access-points/{ids['ap-on-a']}/history").status_code == 404
+
+
+def test_client_search_resolves_the_ap_and_hides_clients_from_a_scoped_caller(admin):
+    group = _group(admin, "wl-clients")
+    _host(admin, group, "wlc-clients", "192.0.2.71")
+
+    def meraki_client(mac: str, ssid: str, serial: str, name: str) -> dict:
+        return {
+            "network_id": "N1", "network_name": "Branch", "mac_address": mac, "ip_address": "192.0.2.80",
+            "ip6_address": "", "vlan": 10, "device_serial": serial, "device_name": "", "port_name": "",
+            "description": name, "manufacturer": "", "ssid": ssid, "status": "Online",
+            "first_seen": "2026-01-01 00:00:00", "last_seen": "2026-01-02 00:00:00",
+        }  # fmt: skip
+
+    async def store() -> int:
+        org = await db.create_meraki_org(name="Clients Org")
+        row = {
+            "ap_key": "mr-lobby", "host_id": None, "org_ref": org["id"], "source": "meraki", "vendor": "meraki",
+            "name": "mr-lobby", "serial": "Q2AA-AAAA-0001", "state": wh.UP, "ever_up": True, "clients": 1,
+            "radios": [], "alert_state": {}, "controller_name": "Clients Org",
+        }  # fmt: skip
+        await db.apply_wireless_read(
+            f"meraki:{org['id']}", [row], [], [("mr-lobby", "unknown", "up")], now=datetime.now(UTC)
+        )
+        await db.upsert_meraki_clients(
+            org["id"],
+            [
+                meraki_client("aa:bb:cc:00:00:01", "Staff", "Q2AA-AAAA-0001", "alice-laptop"),
+                meraki_client("aa:bb:cc:00:00:02", "", "Q2AA-AAAA-0002", "wired-printer"),
+            ],
+        )
+        return int(org["id"])
+
+    org_ref = admin.raw.portal.call(store)
+    found = admin.get(f"{API}/clients", params={"query": "alice"}).json()
+    assert found["total"] == 1
+    (client,) = found["clients"]
+    assert client["mac_address"] == "aa:bb:cc:00:00:01" and client["ssid"] == "Staff"
+    assert client["ap_name"] == "mr-lobby" and client["ap_id"] and client["ap_state"] == wh.UP
+    assert client["org_ref"] == org_ref and client["signal_dbm"] is None and client["wired"] is None
+    # A wired client is not a wireless one; the AP's MAC format does not matter.
+    assert admin.get(f"{API}/clients", params={"query": "AABB.CC00.0001"}).json()["total"] == 1
+    assert admin.get(f"{API}/clients", params={"query": "printer"}).json()["total"] == 0
+
+    scoped = user_client(admin, "wl-clients-scoped", features=["monitoring"], read_groups=[group])
+    assert scoped.get(f"{API}/clients").json()["clients"] == []
+    outsider = user_client(admin, "wl-clients-outsider", features=["inventory"])
+    assert outsider.get(f"{API}/clients").status_code == 403

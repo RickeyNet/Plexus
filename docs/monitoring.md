@@ -1496,6 +1496,8 @@ tracker](#down-root-cause-of-collected-entities) and the Meraki alerts
 already): delivered when the condition starts, as a monitoring alert on
 the matched inventory host if any, else to the notification channels.
 
+**Client search.** `GET /api/monitoring/wireless/clients?query=` lists the wireless clients (on an SSID) of the Meraki collection, found by MAC (any format), IP address, client name, AP name or port, newest first. Each carries the AP it last used (with that AP's state) and, when MAC tracking learned the MAC on a switch access port, that wired port. Signal strength and onboarding failures (association, 802.1X, DHCP) are not collected, so they are empty. A Meraki client belongs to an organization, not a host: a caller limited to some inventory groups sees none. Controller APs (Cisco, Aruba) report client counts only, so they list no clients.
+
 **Settings** (Settings > Monitoring): **Wireless access points**
 (`wireless_health_enabled`, on; off: no read, and the controllers' open
 wireless alerts resolve), **Wireless read interval** (`wireless_interval_seconds`,
