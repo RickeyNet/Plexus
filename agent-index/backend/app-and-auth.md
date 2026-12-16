@@ -103,6 +103,7 @@ Full rules in the module docstring of `netcontrol/object_scope.py` and `docs/obj
 - Credential mutations: `_can_modify(cred, session)` in `netcontrol/routes/credentials.py` (owner or API token; admins do **not** get other users' personal credentials; service credentials have admin routes). Using a credential: `shared.require_credential_access`.
 - Secret variable mutations (and reads of their metadata): `shared.admin_session(request)` in `netcontrol/routes/secret_variables.py`.
 - Object ownership (jobs etc.): `shared.require_owner_or_admin` / `is_owner_or_admin`.
+- Object-level authorization: every handler that takes an object id checks the caller's right to that object, with the helpers of "Object scope" above or the owner check, and has a second-user test. The full rule is in `AGENTS.md`.
 
 ## Recipe: add an API endpoint / router
 

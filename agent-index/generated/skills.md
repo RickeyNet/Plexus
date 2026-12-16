@@ -19,7 +19,7 @@ Read the folder rules for each path you edit, even if the skill does not list th
 ## Skills
 
 - [add-api-endpoint](../../.claude/skills/add-api-endpoint/SKILL.md) — Use when adding or changing a Plexus backend HTTP endpoint or router in netcontrol/routes/ - a new route, a new router module, a new feature gate, or a change to who may call a route.
-  - Guides: [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md)
+  - Guides: [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md), [AGENTS.md](../../AGENTS.md)
 - [add-background-loop](../../.claude/skills/add-background-loop/SKILL.md) — Use when adding or changing a Plexus background loop or scheduled task - a collector, poller, sync, feed or retention job started at app start, its interval setting, its shutdown, or a test of one pass.
   - Guides: [agent-index/backend/monitoring.md](../../agent-index/backend/monitoring.md), [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md)
 - [add-cloud-or-source-feature](../../.claude/skills/add-cloud-or-source-feature/SKILL.md) — Use when adding or fixing a Plexus AWS, Azure or GCP account feature (discovery, sign-in, managed services, path trace or egress, availability, cloud traffic metrics) or the Sources setup flow (Add source, guided setup and device import, secret fields, stored API key errors).

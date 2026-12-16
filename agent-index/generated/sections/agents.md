@@ -4,15 +4,15 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Plexus - Agent Context: line 1, 104 lines, 10.1 KB
+- Plexus - Agent Context: line 1, 105 lines, 10.9 KB
 - Start here (all agents): line 3, 7 lines, 1.1 KB
 - Project Overview: line 10, 5 lines, 0.2 KB
 - Architecture: line 15, 9 lines, 1.6 KB
 - Key Patterns: line 24, 7 lines, 0.7 KB
 - Code Reuse: line 31, 6 lines, 0.4 KB
 - CI Compliance: line 37, 8 lines, 1.0 KB
-- Security Rules: line 45, 8 lines, 0.6 KB
-- Vendor Monitoring Parity Standard: line 53, 35 lines, 2.6 KB
-- Development: line 88, 8 lines, 0.5 KB
-- Agent Index: line 96, 7 lines, 1.0 KB
-- File Size Warning: line 103, 2 lines, 0.2 KB
+- Security Rules: line 45, 9 lines, 1.4 KB
+- Vendor Monitoring Parity Standard: line 54, 35 lines, 2.6 KB
+- Development: line 89, 8 lines, 0.5 KB
+- Agent Index: line 97, 7 lines, 1.0 KB
+- File Size Warning: line 104, 2 lines, 0.2 KB

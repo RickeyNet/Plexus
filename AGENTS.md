@@ -49,6 +49,7 @@ and IOS-XE upgrades via SNMP, Netmiko, and Ansible.
 - Credential mutations require the owner check via `_can_modify()` (owner or API token; admins do not get other users' personal credentials; service credentials have their own admin-only routes)
 - Secret variable mutations require admin role
 - WebSocket endpoints must validate session cookie before `websocket.accept()`
+- Object-level authorization: a login or feature check is not enough. Every route, WebSocket, MCP, ChatOps and GraphQL handler that takes an object id (path, query or body, a parent's id and ids in a bulk list included) checks that this caller may use that object before reading or changing it: the object scope helpers (`netcontrol/object_scope.py`: `require_host`, `require_group`, `require_row`, `filter_rows`, `sql_condition`) for inventory objects, the owner check (`shared.require_owner_or_admin`, `_can_modify`) for owned ones. A child object is checked through its parent, and the parent in the URL must be the child's own. Lists and searches are filtered on the server. Out of read scope answers 404 with the body of an unknown id. Each such route has a test where a second user without access gets that 404 (or 403 on write) and the object is unchanged
 
 ## Vendor Monitoring Parity Standard
 Every vendor Plexus supports must meet the same monitoring bar. "Supported" means an
