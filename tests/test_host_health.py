@@ -259,6 +259,7 @@ def test_host_health_lists_every_reason_kind_worst_first(admin):
     ids = admin.raw.portal.call(_world)
     body = _ok(admin.get(_health_url(ids["core"])))
     assert body["host_id"] == ids["core"]
+    assert body["ip_address"] == "192.0.2.1"
     assert body["state"] == "critical" and body["reachability"] == "up"
     reasons = body["reasons"]
     kinds = [r["kind"] for r in reasons]
@@ -414,6 +415,15 @@ def test_alert_routes_and_health_reasons_say_what_to_check(admin):
         assert top is None or "guidance" not in top
 
 
+def test_alert_detail_names_the_interface_of_a_per_interface_alert(admin):
+    """MP-07: the alert detail names the interface a per-interface alert is
+    about (``interface``), so the page links its top talkers; None for an
+    alert about no interface."""
+    ids = admin.raw.portal.call(_world)
+    assert _ok(admin.get(f"/api/monitoring/alerts/{ids['if_alert']}"))["interface"] == "Gi0/2"
+    assert _ok(admin.get(f"/api/monitoring/alerts/{ids['cpu_alert']}"))["interface"] is None
+
+
 def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     ids = admin.raw.portal.call(_world)
     page = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true"}))
@@ -482,3 +492,67 @@ def test_list_routes_read_a_fixed_number_of_statements(admin, monkeypatch):
     assert len(_ok(admin.get(POLLS))) == 5 + 2 + 12
     assert len(many) == len(few)
     assert len(dash_many) == len(dash_few)
+
+
+def test_health_history_route_blanks_an_unreadable_service_and_hides_an_unreadable_host(admin):
+    ids = admin.raw.portal.call(_world)
+    reason = {
+        "kind": "service",
+        "severity": "critical",
+        "message": "Service Branch access is down",
+        "subject": {"type": "service", "id": ids["service"], "name": "Branch access"},
+    }
+
+    async def store():
+        await pg_raw.execute(
+            "INSERT INTO host_health_transitions (host_id, old_state, new_state, top_reason, transition_at)"
+            " VALUES ($1, 'ok', 'critical', $2, now() - interval '2 hours')",
+            ids["other"],
+            json.dumps(reason),
+        )
+
+    admin.raw.portal.call(store)
+    url = f"/api/monitoring/hosts/{ids['other']}/health-history"
+    line = _ok(admin.get(url, params={"hours": 24}))
+    assert [c["new_state"] for c in line["changes"]] == ["critical"]
+    assert line["changes"][0]["reason"]["message"] == "Service Branch access is down"
+
+    viewer = user_client(admin, "health-b-history", features=["monitoring"], read_groups=[ids["b"]])
+    seen = _ok(viewer.get(url, params={"hours": 24}))["changes"][0]["reason"]
+    assert seen["subject"] is None and "Branch access" not in json.dumps(seen)
+    assert viewer.get(f"/api/monitoring/hosts/{ids['core']}/health-history").status_code == 404
+    assert admin.get("/api/monitoring/hosts/999999/health-history").status_code == 404
+    assert admin.get(url, params={"hours": 0}).status_code == 422
+
+
+def test_health_rollup_route_counts_only_the_hosts_of_the_callers_groups_and_sites(admin, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    ids = admin.raw.portal.call(_world)
+
+    async def store():
+        north = (await db.create_geo_site(name="Route North"))["id"]
+        south = (await db.create_geo_site(name="Route South"))["id"]
+        for host, site, new_state in ((ids["core"], north, "ok"), (ids["other"], south, "critical")):
+            await pg_raw.execute("UPDATE hosts SET site_id = $1 WHERE id = $2", site, host)
+            await pg_raw.execute(
+                "INSERT INTO host_health_transitions (host_id, old_state, new_state, transition_at)"
+                " VALUES ($1, 'unknown', $2, now() - interval '3 hours')",
+                host,
+                new_state,
+            )
+
+    admin.raw.portal.call(store)
+    url = "/api/monitoring/health-rollup"
+    sites = {b["name"]: b for b in _ok(admin.get(url, params={"by": "site"}))["buckets"]}
+    assert sites["Route North"]["worst"] == "ok" and sites["Route South"]["worst"] == "critical"
+    groups_all = {b["id"]: b for b in _ok(admin.get(url))["buckets"]}
+    assert ids["a"] in groups_all and ids["b"] in groups_all
+
+    viewer = user_client(admin, "health-b-rollup", features=["monitoring"], read_groups=[ids["b"]])
+    mine = _ok(viewer.get(url, params={"by": "site"}))["buckets"]
+    # other-01 (South, critical) and clean-01 (no site, nothing stored); core-01's North is not theirs.
+    assert {b["name"]: b["hosts"] for b in mine} == {"Route South": 1, "No site": 1}
+    groups = _ok(viewer.get(url))["buckets"]
+    assert [b["id"] for b in groups] == [ids["b"]]
+    assert admin.get(url, params={"by": "region"}).status_code == 422
+    assert admin.get(url, params={"hours": 0}).status_code == 422

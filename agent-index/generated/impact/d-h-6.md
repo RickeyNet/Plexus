@@ -4,6 +4,23 @@
 
 Tables from d to h (part 6 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `host_template_graph_links`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `apply_graph_templates_to_host`, `get_host_template`, `link_graph_template_to_host_template`, `list_host_templates`, `seed_built_in_graph_templates`, `unlink_graph_template_from_host_template`
+- Callers (9):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_graph_templates`
+  - `netcontrol/routes/graph_templates.py:apply_templates_to_host_api` uses `apply_graph_templates_to_host` · `POST /api/hosts/{host_id}/apply-graph-templates`
+  - `netcontrol/routes/graph_templates.py:get_host_template_api` uses `get_host_template` · `GET /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useHostTemplate`
+  - `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` uses `get_host_template`, `link_graph_template_to_host_template` · `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useLinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:list_host_templates_api` uses `list_host_templates` · `GET /api/host-templates` ← `api/graphTemplates.ts:useHostTemplates`
+  - `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` uses `unlink_graph_template_from_host_template` · `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useUnlinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:update_host_template_api` uses `get_host_template` · `PUT /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useUpdateHostTemplate`
+  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
+  - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`
+
 ## `host_templates`
 
 - Created in: base schema
@@ -56,22 +73,22 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
 ## `hosts`
 
 - Created in: base schema
-- Queries (275):
+- Queries (283):
   - `routes/db/topology.py` (33): `_compliance_host_status`, `_scoped_config_backup_summary`, `_scoped_config_drift_summary` (+30)
   - `routes/db/monitoring.py` (31): `_alert_scope_condition`, `_notice_from_row`, `_resolve_alerts_where` (+28)
   - `routes/db/inventory.py` (29): `_groups_with_hosts_from_rows`, `add_host`, `bulk_delete_hosts` (+26)
   - `routes/db/metrics.py` (19): `_events_where`, `_top_interfaces_from_rollups`, `count_trap_syslog_events` (+16)
   - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
   - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
-  - (+44 files)
-- Callers (565 in 129 files):
-  - `netcontrol/routes/monitoring.py` (55): `_alert_rule_summary`, `_alert_subject_filter`, `_awaiting_confirmation_hosts` (+52)
+  - (+46 files)
+- Callers (576 in 133 files):
+  - `netcontrol/routes/monitoring.py` (56): `_alert_rule_summary`, `_alert_subject_filter`, `_awaiting_confirmation_hosts` (+53)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
   - `netcontrol/routes/routing.py` (23): `_check_host`, `_instance_for_write`, `_instance_values` (+20)
   - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
-  - (+123 files)
-- Routes (248): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+242)
-- Requested by (228): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+222)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+360)
+  - (+127 files)
+- Routes (250): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+244)
+- Requested by (230): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+224)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+364)

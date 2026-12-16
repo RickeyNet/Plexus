@@ -46,6 +46,7 @@ from netcontrol import (
     interface_rules,
     ipsec_health,
     layer2_health,
+    measured_values,
     monitored_hosts,
     monitoring_mode,
     monitoring_repoll,
@@ -55,6 +56,7 @@ from netcontrol import (
     poller_health,
     qos_health,
     remote_pollers,
+    rest_pollers,
     route_monitor,
     schedule_wake,
     snmp_health,
@@ -777,6 +779,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     await health_memory.flush(host["id"])
                 # Port-channel member counts on the interface rows.
                 layer2_health.annotate_interfaces(if_details, result.get(layer2_health.AGGREGATES_KEY))
+                # IP SLA round trip, jitter, loss and MOS per operation, and
+                # temperature, voltage and current sensor readings
+                # (netcontrol/measured_values.py): series and rule metrics.
+                result.update(await measured_values.read_in_poll(host["id"], device_type, _get, _walk_table))
             # The reads below keep their state in the database: not by a
             # remote poller (_REMOTE_OID_MAP_KEY).
             if (uptime_vals or if_oper) and remote_oid_map is None:
@@ -796,14 +802,18 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     result[qos_health.RESULT_KEY] = qos
                     # Its counters and drop streaks survive a restart.
                     await health_memory.flush(host["id"])
-                # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
-                # instances of the profiles that apply to the host, by device
-                # type or the vendor of its OID set; never fails the poll.
-                custom_metrics = await custom_oids.read_for_host(
-                    host["id"], device_type, str(oid_map.get("vendor") or ""), _get
+
+            # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
+            # scalars and walks of the tables of the profiles that apply to
+            # the host (by assignment, device type or the vendor of its OID
+            # set), or of the entries a remote poller's work gave it; never
+            # fails the poll.
+            if uptime_vals or if_oper:
+                result.update(
+                    await custom_oids.read_for_host(
+                        host, device_type, str(oid_map.get("vendor") or ""), _get, _walk_table
+                    )
                 )
-                if custom_metrics:
-                    result["custom_metrics"] = custom_metrics
 
             # An APC UPS: its battery, output and identity (PowerNet-MIB).
             if device_type == apc_snmp.STATUS_KIND:
@@ -1012,6 +1022,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     # not by a remote poller (central holds the API key) ──
     if remote_oid_map is None:
         await opnsense_health_poll.add_to_poll(host, result)
+        # REST pollers (netcontrol/rest_pollers.py): JSON endpoint values as
+        # custom metrics, after the custom OIDs; central only (the secret
+        # stays here); never fails the poll.
+        await rest_pollers.add_to_poll(host, result)
 
     # ── ICMP results: real RTT + loss override the wall-clock placeholder ──
     icmp_result = None
@@ -1103,6 +1117,8 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         return layer2_health.metric_value(res, metric)
     if metric in qos_health.METRICS:
         return qos_health.metric_value(res, metric)
+    if metric in measured_values.METRICS:
+        return measured_values.metric_value(res, metric)
     if metric in dhcp_pools.METRICS:
         return dhcp_pools.metric_value(res, metric)
     if metric in apc_snmp.UPS_METRICS:
@@ -1134,6 +1150,7 @@ def _is_rule_metric(metric: str) -> bool:
                 wireless_health.METRICS,
                 layer2_health.METRICS,
                 qos_health.METRICS,
+                measured_values.METRICS,
                 dhcp_pools.METRICS,
                 apc_snmp.UPS_METRICS,
                 synology_snmp.METRICS,
@@ -1867,6 +1884,7 @@ def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple
         # Transitions are the availability record the SLA reports compute
         # from, so they live as long as the SLA rollups, not the raw polls.
         ("availability_transitions", lambda: db.delete_old_availability_transitions(sla_days)),
+        ("host_health_transitions", lambda: db.delete_old_host_health_transitions(sla_days)),
         # IPAM has no retention pass of its own; its history and subnet
         # utilization snapshots are pruned here at the functions' default
         # (closed history rows and snapshots older than 365 days).
@@ -1884,6 +1902,7 @@ def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple
         ("vendor_alerts", lambda: db.purge_vendor_alerts(days)),
         ("security_events", lambda: db.purge_security_events(days)),
         ("path_test_runs", lambda: db.purge_path_test_runs(days)),
+        ("saved_path_runs", lambda: db.purge_saved_path_runs(days)),
         # Wireless AP samples with the raw polls, AP state changes with the SLA rollups.
         ("wireless_data", lambda: db.purge_wireless_data(days, sla_days)),
         ("dhcp_pool_samples", lambda: db.purge_dhcp_pool_samples(days)),
@@ -2168,16 +2187,17 @@ async def evaluate_host_reachability_if_due(suppressions: list[dict] | None = No
     return await _evaluate_host_reachability(suppressions)
 
 
-async def annotate_host_reachability(polls: list[dict], scope: dict) -> None:
+async def annotate_host_reachability(polls: list[dict], scope: dict, *, own_group: bool = False) -> None:
     """Add to each poll row what the Devices tab shows: ``reachability``
     (``down``, ``unreachable`` or ``""``), ``down_since`` and
     ``unreachable_behind`` (the names of the root causes; for a scoped
-    caller only those of hosts in its groups)."""
+    caller only those of hosts in its groups; with ``own_group`` only those
+    in the row's own ``group_id``, for a text every reader of it may see)."""
     if not polls:
         return
     down, classes = await _current_host_reachability()
-    readable = scope.get("group_ids")
     for row in polls:
+        readable = {row.get("group_id")} if own_group else scope.get("group_ids")
         host_id = row.get("host_id")
         info = down.get(int(host_id)) if host_id is not None else None
         cls = classes.get(int(host_id)) if host_id is not None else None
@@ -2322,6 +2342,13 @@ async def _process_poll_result(
         await dhcp_pools.record_poll(h, res)
         # ── The newest QoS read, for the device page and the fleet view ──
         await qos_health.record_poll(h, res)
+        # ── The latest custom OID values, for the device page ──
+        try:
+            await custom_oids.store_latest(int(res["host_id"]), res, db_time_text(poll_read_time(res)))
+        except Exception as exc:
+            LOGGER.warning(
+                "custom OIDs: latest values of host %s not stored: %s", res["host_id"], redact_value(str(exc))
+            )
 
         # ── Alerting Engine: evaluate built-in thresholds + user rules ──
         alerts_created += await _evaluate_alerts_for_poll(
@@ -2677,6 +2704,17 @@ def _runs_fleet_checks(*, force: bool, central: list[dict], due: int, claimed_el
     return due > 0 or claimed_elsewhere == 0
 
 
+async def _record_host_health(host_ids: frozenset[int] | None) -> None:
+    """Keep the health state changes of these hosts (None: every polled
+    host; ``netcontrol.health_history``), after the checks they come from."""
+    from netcontrol import health_history
+
+    try:
+        await health_history.record(host_ids)
+    except Exception as exc:
+        LOGGER.warning("monitoring: recording host health failed: %s", redact_value(_exc_text(exc)))
+
+
 async def _run_fleet_checks(central: list[dict], suppressions_cache: list[dict], *, full: bool) -> int:
     """The checks over the whole fleet after a sweep; returns the alerts
     created. ``full``: the sweep covered every host, so the not polled
@@ -2881,6 +2919,7 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     )
     if fleet_checks:
         alerts_created += await _run_fleet_checks(central, suppressions_cache, full=host_ids is None)
+        await _record_host_health(host_ids)
 
     LOGGER.info(
         "monitoring: poll complete - %d hosts, %d alerts, %d errors, %d backed off, %d not due",
@@ -3837,6 +3876,15 @@ async def _alert_rule_summary(request: Request, rule_id: Any) -> dict | None:
     return {key: rule.get(key) for key in _ALERT_RULE_FIELDS}
 
 
+def _alert_interface_name(alert: dict) -> str | None:
+    """The interface a per-interface alert of ``alert``'s own host is about
+    (``interface_rules.interface_of_alert``), else None."""
+    port = interface_rules.interface_of_alert(str(alert.get("dedup_key") or ""))
+    if port is None or alert.get("host_id") is None or port[0] != int(alert["host_id"]):
+        return None
+    return port[1]
+
+
 @router.get("/api/monitoring/alerts/{alert_id}")
 @scoped("alert")
 async def get_alert_detail(alert_id: int, request: Request):
@@ -3846,10 +3894,11 @@ async def get_alert_detail(alert_id: int, request: Request):
     (``notifications``, oldest first; a delivery ``error`` for admins
     only), operators' notes (``notes``, oldest first), the escalation policy steps it reached (``escalation_steps``,
     oldest first; ``netcontrol.escalation_policies``) and what to check
-    (``guidance``, ``netcontrol.alert_guidance``) and the incident it is
-    grouped into (``incident``, ``netcontrol.incidents``; None): the alert
-    detail page. An alert of a host the caller cannot read is a 404, as an
-    unknown one."""
+    (``guidance``, ``netcontrol.alert_guidance``), the incident it is
+    grouped into (``incident``, ``netcontrol.incidents``; None) and the
+    interface a per-interface alert is about (``interface``, its name from
+    the dedup key; None for any other): the alert detail page. An alert of
+    a host the caller cannot read is a 404, as an unknown one."""
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
@@ -3869,6 +3918,7 @@ async def get_alert_detail(alert_id: int, request: Request):
         "escalation_steps": await db.list_alert_escalation_steps(alert_id),
         "notes": await db.list_alert_notes(alert_id),
         "guidance": alert_guidance.alert_guidance(alert),
+        "interface": _alert_interface_name(alert),
         # The incident it is grouped into (netcontrol.incidents), or None.
         "incident": (
             await db.get_incident(int(alert["incident_id"]), **await group_filter(request))
@@ -3939,6 +3989,38 @@ async def monitoring_host_health(request: Request, host_id: int):
     from netcontrol import host_health
 
     return await host_health.host_health(host, await group_filter(request), await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/hosts/{host_id}/health-history")
+@scoped("host")
+async def monitoring_host_health_history(request: Request, host_id: int, hours: int = Query(default=24, ge=1, le=720)):
+    """The host's health line over the last ``hours``: the state the window
+    opens with, each change inside it with its top reason, and how far the
+    line is tracked (``netcontrol.health_history``). A ``service`` reason the
+    caller may not read is blanked. A host the caller cannot read is a 404,
+    as an unknown one."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    if not await db.get_host(host_id):
+        raise HTTPException(status_code=404, detail=HOST_NOT_FOUND)
+    from netcontrol import health_history
+
+    return await health_history.history(host_id, hours, await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/health-rollup")
+@scoped("host")
+async def monitoring_health_rollup(
+    request: Request,
+    by: Literal["group", "site"] = Query(default="group"),
+    hours: int = Query(default=24, ge=1, le=720),
+):
+    """The stored health of the polled hosts over the last ``hours`` rolled up
+    by inventory group or site: hosts per state now and the share of host time
+    in each state, worst bucket first (``netcontrol.health_history.rollup``).
+    Only hosts the caller can read are counted."""
+    from netcontrol import health_history
+
+    return await health_history.rollup(by, hours, await readable_host_ids(request))
 
 
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")
@@ -4098,6 +4180,7 @@ async def monitoring_poll_now_stream(request: Request):
             alerts_created += await _evaluate_host_reachability(suppressions_cache)
         except Exception as exc:
             LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
+        await _record_host_health(allowed_hosts)
 
         await _audit("monitoring", "poll.manual", user=user, detail=f"hosts={hosts_polled} alerts={alerts_created}")
 

@@ -2,7 +2,60 @@
 
 # Change impact: m-o
 
-Tables from m to o (part 3 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from m to o (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `metric_rollups`
+
+- Created in: base schema
+- Queries (7):
+  - `routes/db/metrics.py`: `create_metric_rollup`, `create_metric_rollups_batch`, `delete_old_metric_rollups`, `get_metric_hours`, `query_metric_rollups`, `rollup_metric_samples`
+  - `routes/db/qos.py`: `query_qos_class_series`
+- Callers (6):
+  - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `get_metric_hours`
+  - `netcontrol/routes/metrics_engine.py:_downsample_window` uses `rollup_metric_samples`
+  - `netcontrol/routes/metrics_engine.py:capacity_planning` uses `query_metric_rollups` · `GET /api/metrics/capacity-planning` ← `api/monitoring.ts:useCapacityPlanning` (used by `pages/Monitoring/CapacityTab.tsx`)
+  - `netcontrol/routes/metrics_engine.py:metrics_query` uses `query_metric_rollups` · `GET /api/metrics/query` ← `api/dashboard.ts:useMetricsQuery` (used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)), `api/deviceDetail.ts:useMetricQuery` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`)
+  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_metric_rollups`
+  - `netcontrol/routes/qos.py:get_host_qos_history` uses `query_qos_class_series` · `GET /api/monitoring/hosts/{host_id}/qos/history` ← `api/qos.ts:useQosClassHistory` (used by `pages/DeviceDetail/QosTab.tsx`)
+- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_baseline_learning.py`, `tests/test_batch_b_authz.py`, `tests/test_hot_handler_json_path.py` (+3)
+
+## `metric_samples`
+
+- Created in: base schema
+- Queries (14):
+  - `routes/db/metrics.py` (9): `create_metric_sample`, `create_metric_samples_batch`, `delete_old_metric_samples` (+6)
+  - `routes/db/server_agents.py`: `ingest`, `record_posture_history`
+  - `routes/db/graphs.py`: `seed_built_in_graph_templates`
+  - `routes/db/qos.py`: `query_qos_class_series`
+  - `routes/db/running_checks.py`: `get_newest_metric_values`
+- Callers (19 in 12 files):
+  - `netcontrol/routes/metrics_engine.py` (5): `_downsample_window`, `emit_metric_samples_from_poll`, `metrics_query` (+2)
+  - `netcontrol/routes/deployments.py`: `_run_deployment_job`, `_run_post_deployment_verification`
+  - `netcontrol/routes/interface_errors.py`: `interface_error_detail`, `interface_error_summary`
+  - `netcontrol/routes/server_agents.py`: `_evaluate_agent`, `receive_report`
+  - `netcontrol/app.py`: `lifespan`
+  - `netcontrol/routes/baseline_alerting.py`: `compute_baselines_for_host`
+  - (+6 files)
+- Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
+- Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+24)
+
+## `modules`
+
+- Created in: 0102_add_dcim
+- Queries (10):
+  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
+  - `routes/db/dcim_cables.py`: `get_host_dcim_summary`
+  - `routes/db/hardware_lifecycle.py`: `hardware_notice_hosts`, `hardware_notice_matches`
+- Callers (40 in 5 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
+  - `netcontrol/routes/dcim.py` (9): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+6)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/routes/hardware_lifecycle.py`: `device_statuses`, `get_notice`, `host_lifecycle`
+  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
+- Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
+- Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
 
 ## `monitoring_alert_notes`
 
@@ -15,7 +68,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:add_alert_note_endpoint` uses `add_alert_note` · `POST /api/monitoring/alerts/{alert_id}/notes` ← `api/monitoring.ts:useAddAlertNote` (used by `pages/Monitoring/AlertLifecyclePanel.tsx`)
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notes` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
   - `netcontrol/routes/monitoring.py:list_alert_notes_endpoint` uses `list_alert_notes` · `GET /api/monitoring/alerts/{alert_id}/notes`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_alert_tickets.py`, `tests/test_escalation_policies.py` (+3)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_alert_tickets.py`, `tests/test_escalation_policies.py` (+4)
 
 ## `monitoring_alert_notifications`
 
@@ -24,7 +77,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
 - Callers (1):
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+3)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+4)
 
 ## `monitoring_alerts`
 
@@ -47,7 +100,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - (+27 files)
 - Routes (19): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+13)
 - Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts`, `api/monitoring.ts:useAddAlertNote` (+11)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+71)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+73)
 
 ## `monitoring_incidents`
 
@@ -72,15 +125,17 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
 ## `monitoring_polls`
 
 - Created in: base schema
-- Queries (13):
+- Queries (16):
+  - `routes/db/host_health.py`: `get_host_health_history`, `get_host_health_rollup_rows`, `list_host_health_states`
   - `routes/db/metrics.py`: `get_down_host_states`
   - `routes/db/monitoring.py` (8): `_fill_poll_details`, `_sla_host_aggregates`, `create_monitoring_poll` (+5)
   - `routes/db/poll_intervals.py`: `get_last_poll_states`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
   - `routes/db/topology_overlay.py`: `list_down_interfaces`
-- Callers (21 in 9 files):
+- Callers (24 in 10 files):
   - `netcontrol/app.py`: `_build_dashboard`
+  - `netcontrol/health_history.py`: `history`, `record`, `rollup`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
   - `netcontrol/routes/monitoring.py` (11): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+8)
@@ -91,7 +146,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (4): `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (4): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py` (+32)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py`, `tests/test_retention_latest_rows.py` (+33)
 
 ## `notification_outbox`
 
@@ -126,106 +181,3 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_oncall_rotations` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
   - `netcontrol/routes/escalation_policies.py:update_oncall_rotation` uses `update_oncall_rotation` · `PUT /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
 - Candidate tests: `tests/test_escalation_policies.py`
-
-## `opnsense_alias_tables`
-
-- Created in: 0123_add_opnsense_alias_tables
-- Queries (3):
-  - `routes/db/opnsense_alias_tables.py`: `get_opnsense_alias_table_versions`, `get_opnsense_alias_tables`, `replace_opnsense_alias_tables`
-- Callers (3):
-  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_opnsense_alias_table_versions`, `get_opnsense_alias_tables`
-  - `netcontrol/routes/opnsense_collection.py:store_alias_tables` uses `replace_opnsense_alias_tables`
-  - `netcontrol/routes/opnsense_rules.py:alias_tables_for_host` uses `get_opnsense_alias_tables`
-- Candidate tests: `tests/test_opnsense_alias_tables.py`
-
-## `opnsense_filterlog_flows`
-
-- Created in: 0120_add_opnsense_filterlog_evidence
-- Queries (3):
-  - `routes/db/opnsense_filterlog.py`: `delete_old_opnsense_filterlog`, `get_opnsense_filterlog_flows`, `upsert_opnsense_filterlog`
-- Callers (4):
-  - `netcontrol/routes/opnsense_filterlog.py:_attach` uses `get_opnsense_filterlog_flows`
-  - `netcontrol/routes/opnsense_filterlog.py:delete_old_evidence` uses `delete_old_opnsense_filterlog`
-  - `netcontrol/routes/opnsense_filterlog.py:flush` uses `upsert_opnsense_filterlog`
-  - `netcontrol/routes/opnsense_filterlog.py:rules_evidence` uses `get_opnsense_filterlog_flows`
-- Candidate tests: `tests/test_opnsense_filterlog.py`
-
-## `opnsense_filterlog_hits`
-
-- Created in: 0120_add_opnsense_filterlog_evidence
-- Queries (5):
-  - `routes/db/opnsense_filterlog.py`: `delete_old_opnsense_filterlog`, `get_opnsense_filterlog_last_seen`, `get_opnsense_filterlog_rule_summary`, `hosts_with_opnsense_filterlog`, `upsert_opnsense_filterlog`
-- Callers (4):
-  - `netcontrol/routes/opnsense_filterlog.py:_attach` uses `get_opnsense_filterlog_rule_summary`, `hosts_with_opnsense_filterlog`
-  - `netcontrol/routes/opnsense_filterlog.py:delete_old_evidence` uses `delete_old_opnsense_filterlog`
-  - `netcontrol/routes/opnsense_filterlog.py:flush` uses `upsert_opnsense_filterlog`
-  - `netcontrol/routes/opnsense_filterlog.py:rules_evidence` uses `get_opnsense_filterlog_last_seen`, `get_opnsense_filterlog_rule_summary`
-- Candidate tests: `tests/test_opnsense_filterlog.py`
-
-## `opnsense_rule_counters`
-
-- Created in: 0127_add_opnsense_rule_counters
-- Queries (2):
-  - `routes/db/opnsense_rule_counters.py`: `get_opnsense_rule_counters`, `record_opnsense_rule_counters`
-- Callers (2):
-  - `netcontrol/routes/opnsense_collection.py:store_rule_counters` uses `record_opnsense_rule_counters`
-  - `netcontrol/routes/opnsense_rules.py:get_host_rules` uses `get_opnsense_rule_counters` · `GET /api/opnsense/hosts/{host_id}/rules` ← `api/opnsenseRules.ts:useOpnsenseRules` (used by `pages/Topology/OpnsenseRulesTab.tsx`)
-- Candidate tests: `tests/test_opnsense_rule_history.py`, `tests/test_opnsense_filterlog.py`, `tests/test_opnsense_rules.py`
-
-## `os_cve_clauses`
-
-- Created in: base schema, 0174_os_cve_feeds
-- Queries (2):
-  - `routes/db/os_cves.py`: `clauses_with`, `replace_feed`
-- Callers (2):
-  - `netcontrol/integrations/os_cves/assessment.py:evaluate` uses `clauses_with`
-  - `netcontrol/integrations/os_cves/sync.py:_store` uses `replace_feed`
-
-## `os_cve_definitions`
-
-- Created in: base schema, 0174_os_cve_feeds
-- Queries (2):
-  - `routes/db/os_cves.py`: `definitions_with`, `replace_feed`
-- Callers (2):
-  - `netcontrol/integrations/os_cves/assessment.py:evaluate` uses `definitions_with`
-  - `netcontrol/integrations/os_cves/sync.py:_store` uses `replace_feed`
-
-## `os_cve_feeds`
-
-- Created in: base schema, 0174_os_cve_feeds
-- Queries (5):
-  - `routes/db/os_cves.py`: `get_feed`, `list_feeds`, `note_wanted`, `record_failure`, `replace_feed`
-- Callers (5):
-  - `netcontrol/integrations/os_cves/__init__.py:want` uses `note_wanted`
-  - `netcontrol/integrations/os_cves/assessment.py:assess_feed` uses `get_feed`
-  - `netcontrol/integrations/os_cves/sync.py:_store` uses `replace_feed`
-  - `netcontrol/integrations/os_cves/sync.py:status` uses `list_feeds`
-  - `netcontrol/integrations/os_cves/sync.py:sync` uses `list_feeds`, `record_failure`
-- Candidate tests: `tests/test_os_cves.py`
-
-## `os_cve_sets`
-
-- Created in: base schema, 0174_os_cve_feeds
-- Queries (2):
-  - `routes/db/os_cves.py`: `definitions_with`, `replace_feed`
-- Callers (2):
-  - `netcontrol/integrations/os_cves/assessment.py:evaluate` uses `definitions_with`
-  - `netcontrol/integrations/os_cves/sync.py:_store` uses `replace_feed`
-
-## `os_cve_settings`
-
-- Created in: base schema, 0174_os_cve_feeds
-- Queries (2):
-  - `routes/db/os_cves.py`: `get_settings`, `set_setting`
-- Callers (2):
-  - `netcontrol/integrations/os_cves/sync.py:enabled` uses `get_settings`
-  - `netcontrol/integrations/os_cves/sync.py:set_enabled` uses `set_setting`
-
-## `os_cve_tests`
-
-- Created in: base schema, 0174_os_cve_feeds
-- Queries (2):
-  - `routes/db/os_cves.py`: `replace_feed`, `tests_for`
-- Callers (2):
-  - `netcontrol/integrations/os_cves/assessment.py:evaluate` uses `tests_for`
-  - `netcontrol/integrations/os_cves/sync.py:_store` uses `replace_feed`

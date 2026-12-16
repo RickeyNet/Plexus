@@ -17,7 +17,11 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 
 ## netcontrol/routes/flow_collector.py
 
+- `DELETE /api/admin/flows/alert-rules/{rule_id}` → `api_delete_flow_alert_rule` (admin_router) · deps: `require_admin`
+- `DELETE /api/admin/flows/applications/definitions/{def_id}` → `api_delete_app_definition` (admin_router) · deps: `require_admin`
 - `GET /api/admin/flows/config` → `api_get_flow_config` (admin_router) · deps: `require_admin`
+- `GET /api/flows/alert-rules` → `api_list_flow_alert_rules` · deps: `require_auth`, `require_feature('traffic-analysis')`
+- `GET /api/flows/applications/definitions` → `api_list_app_definitions` · deps: `require_auth`, `require_feature('traffic-analysis')`
 - `GET /api/flows/exporters` → `api_flow_exporters` · deps: `require_auth`, `require_feature('traffic-analysis')`
 - `GET /api/flows/overview` → `api_flow_overview` · deps: `require_auth`, `require_feature('traffic-analysis')`
 - `GET /api/flows/status` → `api_flow_status` · deps: `require_auth`, `require_feature('traffic-analysis')`
@@ -26,8 +30,13 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/flows/top-conversations` → `api_top_conversations` · deps: `require_auth`, `require_feature('traffic-analysis')`
 - `GET /api/flows/top-interfaces` → `api_top_interfaces` · deps: `require_auth`, `require_feature('traffic-analysis')`
 - `GET /api/flows/top-talkers` → `api_top_talkers` · deps: `require_auth`, `require_feature('traffic-analysis')`
+- `POST /api/admin/flows/alert-rules/evaluate` → `api_evaluate_flow_alert_rules` (admin_router) · deps: `require_admin`
+- `POST /api/admin/flows/alert-rules` → `api_create_flow_alert_rule` (admin_router) · deps: `require_admin`
+- `POST /api/admin/flows/applications/definitions` → `api_create_app_definition` (admin_router) · deps: `require_admin`
 - `POST /api/admin/flows/start` → `api_start_collector` (admin_router) · deps: `require_admin`
 - `POST /api/admin/flows/stop` → `api_stop_collector` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/flows/alert-rules/{rule_id}` → `api_update_flow_alert_rule` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/flows/applications/definitions/{def_id}` → `api_update_app_definition` (admin_router) · deps: `require_admin`
 - `PUT /api/admin/flows/config` → `api_update_flow_config` (admin_router) · deps: `require_admin`
 
 ## netcontrol/routes/host_monitor.py
@@ -78,7 +87,9 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/monitoring/alerts/{alert_id}/notes` → `list_alert_notes_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/health-rollup` → `monitoring_health_rollup` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/health-history` → `monitoring_host_health_history` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/health` → `monitoring_host_health` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/interfaces` → `get_interface_choices` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/ipsec-peers` → `get_ipsec_peers` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -126,17 +137,3 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/monitoring/hosts/{host_id}/qos/history` → `get_host_qos_history` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/qos` → `get_host_qos` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/qos/top-drops` → `get_qos_top_drops` · deps: `require_auth`, `require_feature_method('monitoring')`
-
-## netcontrol/routes/route_monitoring.py
-
-- `GET /api/monitoring/groups/{group_id}/route-watches` → `get_group_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/route-watches` → `get_host_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/routes/diff` → `get_host_route_diff` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/routes/history` → `get_host_route_history` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/routes` → `get_host_routes` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/groups/{group_id}/route-watches` → `put_group_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/hosts/{host_id}/route-watches` → `put_host_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
-
-## netcontrol/routes/security_events.py
-
-- `GET /api/monitoring/security-events` → `list_security_events_api` · deps: `require_auth`, `require_feature_method('monitoring')`

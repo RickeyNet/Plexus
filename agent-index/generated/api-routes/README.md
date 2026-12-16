@@ -15,11 +15,11 @@ Built-in FastAPI routes: method, full path, handler (router variable when not `r
 | [inventory-and-ipam-2.md](inventory-and-ipam-2.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 2) | 13.3 |
 | [dcim-1.md](dcim-1.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 1 of 2) | 13.6 |
 | [dcim-2.md](dcim-2.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 2 of 2) | 6.5 |
-| [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.5 |
-| [monitoring-1.md](monitoring-1.md) | Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2) | 14.7 |
+| [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.7 |
+| [monitoring-1.md](monitoring-1.md) | Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2) | 14.9 |
 | [monitoring-2.md](monitoring-2.md) | Polling, alerts, flows, routes, probes, certificates, services (part 2 of 2) | 6.7 |
 | [metrics-and-reports.md](metrics-and-reports.md) | Metrics engine, graph templates, CDEF, dashboards, reports | 14.3 |
 | [lab.md](lab.md) | Lab devices, topologies, runtime and drift | 5.1 |
 | [cloud.md](cloud.md) | Cloud visibility | 5.3 |
 | [platform.md](platform.md) | App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports | 13.9 |
-| [other.md](other.md) | Not in any named area | 7.7 |
+| [other.md](other.md) | Not in any named area | 10.7 |

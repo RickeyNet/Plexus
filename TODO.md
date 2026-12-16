@@ -134,7 +134,7 @@ Found by comparing the built-in syslog rules (`netcontrol/syslog_rules.py`: link
 - [ ] **Power and environmental monitoring** - poll UPS status (battery charge, load, time remaining), PDU per-outlet power draw, and environmental sensors (temperature, humidity) via SNMP (RFC 3433 Entity Sensor MIB, APC PowerNet MIB, Liebert/Vertiv MIBs); alert on battery low, over-temperature, or humidity threshold violations; display environmental data in device detail and facility overview dashboards. *Why: network outages caused by power failures, overheating IDFs, or humidity damage are preventable with proactive environmental monitoring. Especially critical in data centers and remote sites without on-site staff.*
 - [ ] **Wireless: rogue APs, interference and AP map** - AP state, clients and channel utilization of Cisco WLC / Catalyst 9800 and ArubaOS controllers (SNMP) and Meraki MR (API) are monitored with AP down, busy channel and crowded AP alerts (Monitoring > Devices > Wireless, `docs/monitoring.md#wireless-access-points`). Still open: rogue AP detection and alerts, interference levels (Meraki non-Wi-Fi utilization is read, not alerted), an AP map overlay on the topology, Aruba Instant / Central, and a check against a live 9800. *Why: campus and hospital networks run heavy wireless. Wireless problems are the #1 helpdesk complaint category. Having wired and wireless visibility in one tool eliminates swivel-chair monitoring between platforms.*
 - [ ] **DNS/DHCP scope monitoring** - remaining: DHCP lease churn (leases handed out per hour, a spike as a signal); ISC DHCP, Windows DHCP and Infoblox servers that are neither inventory hosts nor added under IPAM > DHCP; Cato site pool usage (the API has no lease counter); Fortinet, Juniper and Meraki switch DHCP servers; NX-OS / ASA `show dhcpd`. *Done 2026-11-30: DHCP pool utilization of Cisco IOS / IOS XE hosts (CLI in the poll), Meraki appliances, OPNsense ranges and IPAM DHCP servers, with history, exhaustion alerts (thresholds, free floor, hysteresis) and Monitoring > Capacity / device page views (`docs/monitoring.md#dhcp-pool-utilization`). DNS resolution latency and failures are the DNS synthetic probes (`docs/service-monitoring.md`).* *Why: DHCP exhaustion causes mysterious "can't connect" tickets. DNS failures cascade into application outages. Both are critical infrastructure that most NMS tools ignore.*
-- [ ] **Network path testing (traceroute/MTR as a service)** - run scheduled or on-demand traceroute/MTR between monitored endpoints; store hop-by-hop results over time; alert on path changes, new asymmetric routing, or latency increases at specific hops; display path overlay on topology map. *Why: "the network is slow" is the hardest complaint to troubleshoot. Stored traceroute history shows exactly when and where a path changed, turning a 2-hour investigation into a 2-minute lookup.* *Partly done 2026-11-30: path tests (`docs/path-tests.md`) run a scheduled or on-demand `icmp` / `udp` traceroute from the Plexus server, store every run with its hops (named after the inventory host that owns each address), confirm a path change over two runs and alert on an unreachable destination, a path change and the destination round trip time. Still open: runs only from the central server (no device-sourced traceroute, no path between two monitored endpoints); no asymmetric routing detection; no per-hop latency or loss alert; no path overlay on the topology map; no MTR-style continuous runs; no reverse DNS names for hops; Linux only (unprivileged ICMP datagram and UDP sockets; an `icmp` test needs the Plexus group inside `net.ipv4.ping_group_range`); the IPv6 engine path was not checked on a real network.*
+- [ ] **Network path testing (traceroute/MTR as a service)** - run scheduled or on-demand traceroute/MTR between monitored endpoints; store hop-by-hop results over time; alert on path changes, new asymmetric routing, or latency increases at specific hops; display path overlay on topology map. *Why: "the network is slow" is the hardest complaint to troubleshoot. Stored traceroute history shows exactly when and where a path changed, turning a 2-hour investigation into a 2-minute lookup.* *Partly done 2026-11-30: path tests (`docs/path-tests.md`) run a scheduled or on-demand `icmp` / `udp` traceroute from the Plexus server, store every run with its hops (named after the inventory host that owns each address), confirm a path change over two runs and alert on an unreachable destination, a path change and the destination round trip time. Still open: runs only from the central server (no device-sourced traceroute, no path between two monitored endpoints); no asymmetric routing detection; no per-hop latency or loss alert; (path overlay on the topology map: done 2026-12-15, MP-06); no MTR-style continuous runs; no reverse DNS names for hops; Linux only (unprivileged ICMP datagram and UDP sockets; an `icmp` test needs the Plexus group inside `net.ipv4.ping_group_range`); the IPv6 engine path was not checked on a real network.*
 - [ ] **Synthetic monitoring probes** - schedule HTTP, ICMP, DNS, and TCP port checks from Plexus to critical endpoints (EHR portals, imaging servers, cloud services, VPN concentrators); measure reachability, latency, and certificate expiry from the network's perspective; integrate results into SLA dashboards. *Why: SNMP tells you the switch is up. Synthetic probes tell you the service behind the switch is actually reachable and responding. The distinction matters when troubleshooting application complaints.* *Partly done 2026-11-30: scheduled HTTP, TCP (with TLS), DNS and ICMP probes from the Plexus server, guarded by the outbound address check, with stored checks, daily rollups, certificate expiry, `probe_down` / `probe_latency` / `probe_cert_expiry` alerts and services that use them (`docs/service-monitoring.md`). Still open: probes run from the central server only (no remote pollers); no HTTP authentication headers, custom headers or POST bodies; no DNSSEC or answer comparison beyond "contains"; the TLS certificate of a TCP or https target is read but its chain and name are only checked when `verify_tls` is on; no jitter.*
 
 ### Later - Advanced Analytics
@@ -304,7 +304,7 @@ not queued (each needs a choice first).
   DHCP pool, IPAM fill and wireless alerts with no device; scoped callers
   do not see service alerts in the bulk acknowledge by id, GraphQL, ChatOps
   or MCP alert lists (fail closed).
-- [ ] **MP-04 [L]: Health over time** - host health (`ok`, `warning`,
+- [x] **MP-04 [L]: Health over time** - host health (`ok`, `warning`,
   `critical`, `down`) is worked out per request and never stored; only up /
   down transitions are kept (`/api/availability/transitions`). Store the
   health state changes with their top reason, chart them on the device
@@ -312,6 +312,42 @@ not queued (each needs a choice first).
   Device 360 and site health show the health line over the last day or week;
   "was it bad last night" has no answer today.* Extends: **Network uptime
   reports by clinical segment**.
+  *Part 1 of 3 done 2026-12-15: each poll sweep stores the health state
+  changes of the polled hosts with their top reason
+  (`host_health_transitions`, migration 0222; `netcontrol/health_history.py`),
+  compared with the stored state, so repeated polls and restarts add
+  nothing. Files: netcontrol/health_history.py, netcontrol/routes/monitoring.py,
+  routes/db/host_health.py, routes/database.py,
+  routes/migrations/0222_host_health_transitions.py,
+  tests/test_health_history.py, docs/monitoring.md, DATA_RETENTION.md,
+  CHANGELOG.md, agent-index/backend/monitoring.md.*
+  *Part 2 of 3 done 2026-12-15: the device Overview draws the line
+  (`HealthLineCard`) over the chosen time range from
+  `GET /api/monitoring/hosts/{id}/health-history`: the state carried in from
+  before the left edge, "No history" before the first stored change, "Not
+  tracked" after the host left polling (up to its newest poll), a `service`
+  reason the caller may not read blanked. Files: netcontrol/health_history.py,
+  netcontrol/routes/monitoring.py, routes/db/host_health.py,
+  tests/test_health_history.py, tests/test_host_health.py,
+  netcontrol/static/frontend/src/api/deviceDetail.ts,
+  src/pages/DeviceDetail/healthLine.ts, healthLine.test.ts,
+  HealthLineCard.tsx, HealthLineCard.test.tsx, DeviceDetail.tsx,
+  DeviceDetail.test.tsx, docs/monitoring.md, docs/api-reference.md,
+  CHANGELOG.md, agent-index/backend/monitoring.md.*
+  *Part 3 of 3 done 2026-12-15: `GET /api/monitoring/health-rollup?by=group|site`
+  rolls the stored health up per inventory group or site (devices per state
+  now, worst state, share of device time per state over the window), counting
+  only the hosts the caller reads; hosts with no site are one bucket. Tested
+  with two groups and two sites, and a restricted user on the route. Files:
+  netcontrol/health_history.py, netcontrol/routes/monitoring.py,
+  routes/db/host_health.py, tests/test_health_history.py,
+  tests/test_host_health.py, docs/monitoring.md, docs/api-reference.md,
+  CHANGELOG.md, agent-index/backend/monitoring.md.*
+  Left: no screen shows the roll-up yet (MP-57 draws it); time polling was off
+  (or a host was unconfirmed or in mode Source / Off) before it came back is
+  drawn as the state before it, as only the end of the window can be "Not
+  tracked"; a host that left polling is left out of the roll-up, not shown as
+  not tracked.
 - [x] **MP-05 [L]: One incident for one event** - correlation groups a down
   host with the hosts behind it and shows deployments and drift near one
   alert, but alerts on many devices from one cause (a site's WAN, a power
@@ -354,7 +390,7 @@ not queued (each needs a choice first).
   entity no host matched) are in no incident; an incident sends no notice of
   its own when it resolves (each alert's recovery notice goes out as before);
   no user-defined grouping rules (the Extends item).*
-- [ ] **MP-06 [M]: Path analysis from where the problem is** - Path Mode on
+- [x] **MP-06 [M]: Path analysis from where the problem is** - Path Mode on
   the topology page reads no URL parameter (`pages/Topology/Topology.tsx`
   keeps only `?sources`), so no alert, path test, probe or device page can
   open a trace between two addresses; a path test's hops are not drawn on
@@ -363,6 +399,21 @@ not queued (each needs a choice first).
   *Why: NetBrain's A-to-B path and SolarWinds NetPath start from the
   problem, not from an empty form.* Extends: **Network path testing
   (traceroute/MTR as a service)**.
+  *Done 2026-12-15: `/topology?trace_src=&trace_dst=&trace_traffic=` opens
+  Path Mode on the trace and follows the open one; `?path_test=&path_run=`
+  draws a run's hops with a card listing them; Trace path on a path test and
+  a probe detail, Trace from / to here on the device page, Show on map on a
+  path test. The source is the poller's last address or the software setting
+  `connectivity_source_address`. Files: netcontrol/trace_source.py,
+  netcontrol/host_health.py, netcontrol/routes/{path_tests,
+  synthetic_probes}.py, routes/db/path_tests.py, src/lib/tracePath.ts,
+  src/components/TracePathLink.tsx, src/api/{serviceMonitoring, monitoring,
+  meraki}.ts, src/pages/Topology/{Topology.tsx, traceUrl.ts, runHops.ts,
+  RunOnMapCard.tsx, paths.ts, pathTrace.ts}, src/pages/Monitoring/
+  {PathTestDetailModal, ProbeResultsModal}.tsx,
+  src/pages/DeviceDetail/DeviceDetail.tsx and their tests; docs/path-trace.md,
+  path-tests.md, service-monitoring.md, monitoring.md, software-versions.md,
+  api-reference.md. Left: an alert's page does not link to a trace.*
 - [x] **MP-07 [M]: From a busy interface to who is using it** - the device
   Flow tab (`pages/DeviceDetail/FlowTab.tsx`) keeps its sub-tab and interface
   in component state, so an interface utilization alert, the interface row
@@ -1611,7 +1662,7 @@ not queued (each needs a choice first).
   devices behind a remote poller are not read live; no gateway reading on
   FortiOS, PAN-OS, ASA and ArubaOS-Switch (use a show command); the gateway
   parsers were checked against written sample output, not real devices.*
-- [ ] **MP-54 [M]: The trace says all it knows** - `longest_route`
+- [x] **MP-54 [M]: The trace says all it knows** - `longest_route`
   (`netcontrol/integrations/pathtrace/model.py`) follows the first of
   several equal-cost routes and says nothing of the rest; policy routes on
   inventory devices are a note; the trace stops at the gateway and shows no
@@ -1619,16 +1670,83 @@ not queued (each needs a choice first).
   with the verdict saying so, inventory route-maps decide the next hop where
   parsed, each end shows its access switch and port from the MAC and ARP
   data, and each hop shows its interface's utilization, errors and drops.
-- [ ] **MP-55 [L]: Saved and past paths** - needs MP-06. A trace is run by
+  *Done 2026-12-15: every equal-cost path is walked (up to 8 a direction),
+  the verdict covers them all and the others are listed; route-maps of IOS,
+  IOS-XE, NX-OS, ASA and FTD backups decide the next hop; an end that is one
+  address carries `access` (switch, port, VLAN, MAC) and a hop through an
+  inventory device `interfaces` (utilization, errors, drops). Files: new
+  `netcontrol/integrations/pathtrace/policy_routes.py`,
+  `netcontrol/routes/path_details.py`, `tests/test_path_trace_paths.py`;
+  changed `tests/test_path_trace.py` and in `netcontrol/integrations/pathtrace/` `engine.py`, `model.py`,
+  `ports.py`, `inventory.py`, `device_config.py`, `ios_config.py`,
+  `asa_config.py`, `offline.py`; `netcontrol/integrations/meraki/`
+  `forwarding.py`, `viewer_template.html`; `netcontrol/routes/meraki_topology.py`,
+  `routes/db/ipam.py`; frontend `src/api/meraki.ts`,
+  `src/pages/Topology/PathTracePanel.tsx`, `pathTrace.ts` and its test;
+  `docs/path-trace.md`, `agent-index/backend/other-subsystems.md`, the
+  `extend-topology-or-pathtrace` skill, `CHANGELOG.md`. Left: policy-based
+  routing of EOS, AOS-CX, Junos, FortiOS, IOS-XR and PAN-OS is still a note;
+  a device known only through an API source (Meraki, Cato, clouds) has no
+  per-interface counters in a trace.*
+- [x] **MP-55 [L]: Saved and past paths** - needs MP-06. A trace is run by
   hand against today's data. **Finish:** a trace can be saved, run on a
   schedule and alert when its verdict or hops change; a trace can be run as
   of a past date from the stored route history and config backups; two runs
   can be compared.
-- [ ] **MP-56 [M]: Endpoint tracking** - MAC tracking rides on topology
+  *Done 2026-12-15: **Save path** keeps a trace that runs on a schedule and
+  raises one `saved_path` alert while its verdict or hops differ from the
+  expected run (**Accept as expected** moves it); `as_of` traces with the
+  route tables, backups and source collections kept from a past date and
+  names what is not kept; two runs of a saved path compare hop by hop.
+  Retention keeps the route table and backup in force when the kept period
+  starts. Files: new `netcontrol/trace_compare.py`,
+  `netcontrol/routes/past_paths.py`, `netcontrol/routes/saved_paths.py`,
+  `routes/db/saved_paths.py`, `routes/migrations/0220_saved_paths.py`,
+  `tests/test_saved_paths.py`, frontend `src/api/savedPaths.ts`,
+  `src/pages/Topology/` `SavedPathsModal.tsx`, `SavedPathFormModal.tsx`,
+  `TraceComparison.tsx`, `savedPaths.ts` and their tests, the verify-plexus
+  journey `saved-paths`; changed `routes/database.py`, `routes/db/`
+  `monitoring.py`, `topology.py`, `meraki.py`, `netcontrol/` `app.py`,
+  `object_scope.py`, `alert_guidance.py`, `alert_commands.py`,
+  `integrations/pathtrace/engine.py`, `netcontrol/routes/`
+  `meraki_topology.py`, `path_details.py`, `monitoring.py`,
+  `tests/test_retention_latest_rows.py`, `tools/coverage_gate.py`, frontend
+  `src/api/` `meraki.ts`, `monitoring.ts`, `src/lib/` `tracePath.ts`,
+  `healthReason.ts`, `Topology.tsx`, `PathTracePanel.tsx`, `pathTrace.ts`,
+  `src/pages/Monitoring/helpers.ts`, `notificationRoutes.ts`, and the docs
+  and guides that name them. Left: past maps and cloud discovery are not
+  kept, so a past trace uses today's links and skips cloud accounts; a past
+  trace is not in the HTML export; users limited to inventory groups have
+  no saved paths.*
+- [x] **MP-56 [M]: Endpoint tracking** - MAC tracking rides on topology
   discovery and has no watch list. **Finish:** its own collection schedule,
   a watch list that alerts when an address appears or moves, an alert on an
   address never seen before in a chosen scope, and a free-port report per
   switch.
+  *Done 2026-12-15: MAC and ARP tables are collected on their own schedule
+  (**Settings > Discovery > MAC tracking**, off by default; topology discovery
+  then leaves them alone); **Watch List**, **New Addresses** and **Free Ports**
+  are tabs of MAC Tracking. Alerts (`watched_address`, `new_address`, subject
+  kind `endpoint`) are judged after a whole collection, so an uplink is never
+  taken for a move. Files: new `netcontrol/endpoint_tracking.py`,
+  `netcontrol/endpoint_watch.py`, `netcontrol/routes/endpoint_tracking.py`,
+  `routes/db/endpoint_tracking.py`, `routes/migrations/0221_endpoint_tracking.py`,
+  `tests/test_endpoint_tracking.py`, frontend `src/api/endpointTracking.ts`,
+  `src/lib/endpointPaths.ts`, `src/pages/NetworkTools/` `MacWatchList.tsx`,
+  `NewAddressRules.tsx`, `FreePorts.tsx`, `EndpointFields.tsx`,
+  `endpointTracking.ts`, `endpointTracking.test.tsx`, the verify-plexus journey
+  `endpoint-tracking`; changed `routes/database.py`, `routes/db/`
+  `mac_tracking.py`, `meraki.py`, `monitoring.py`, `netcontrol/` `app.py`,
+  `object_scope.py`, `alert_guidance.py`, `alert_commands.py`,
+  `netcontrol/routes/` `mac_tracking.py`, `state.py`, `topology.py`,
+  `inventory_collection.py`, `meraki_topology.py`, `tools/coverage_gate.py`,
+  `tests/test_mac_tracking.py`, `tests/test_mac_tracking_collect_permission.py`,
+  frontend `MacTracking.tsx`, `DiscoveryTab.tsx`, `notificationRoutes.ts`,
+  `src/pages/Monitoring/helpers.ts`, `src/api/monitoring.ts`,
+  `src/lib/healthReason.ts` and tests, and the docs and guides that name them.
+  Left: free ports count from the first read after the upgrade; Meraki switch
+  ports are not in the free-port report; users limited to inventory groups
+  have no watch list or rules.*
 
 ### User interface (second review)
 

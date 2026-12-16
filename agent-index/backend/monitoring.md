@@ -40,7 +40,7 @@ Vendor collection: [integrations.md](integrations.md). Route list and gates:
 | A poll that did not happen | `netcontrol/routes/monitoring.py`: `failed_poll_result`, `poll_failure_text`, `_store_failed_poll`, `_backoff_skip_text`; `netcontrol/poll_staleness.py` (`not_polled` alert, `evaluate`); `routes/db/poll_intervals.py` `get_last_poll_states` |
 | Own poller health, `poller_behind` | `netcontrol/poller_health.py` |
 | Incidents (root cause, site, window) | `netcontrol/incidents.py` (`group_new_alert`: `db.set_alert_grouping_hook`), `routes/db/incidents.py` |
-| Host health reasons (state and why, per host) | `netcontrol/host_health.py`, `routes/db/host_health.py`; `GET /api/monitoring/hosts/{id}/health`, the `health` of poll and Dashboard rows, the `reason` of each alert |
+| Host health | `netcontrol/host_health.py`, `health_history.py`, `routes/db/host_health.py`; `/api/monitoring/hosts/{id}/health`, `/health-history`, `/api/monitoring/health-rollup`, `health` of poll and Dashboard rows, alert `reason` |
 
 Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`, `syslog-rules.md`,
 `flow-collector.md`, `alert-notification-channels.md`, `webhooks.md`,
@@ -71,6 +71,7 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
     _evaluate_host_reachability (host_down / host_unreachable root cause)
     _evaluate_not_polled -> poll_staleness.evaluate (not_polled; full sweeps only)
     remote_pollers.evaluate_offline; _resolve_expired_poll_events
+    health_history.record -> host_health_transitions
 status_poll.run_pass: ping + ifOperStatus; a change -> schedule_repoll
 create_monitoring_alert NEW row only -> _alert_created_hook = notification_channels.on_alert_created  NOTIFY
     -> notification_outbox row per channel -> _channel_loop (severity first, `concurrency` at once)
@@ -125,7 +126,7 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 | Data | Kept | Setting |
 |---|---|---|
 | `monitoring_polls`, `monitoring_alerts` (closed only, aged from closing; open and held kept: `delete_old_monitoring_alerts`), route snapshots, topology raw metrics, vendor/Meraki alerts | 30 d | `retention_days` |
-| `sla_metrics` (hourly/daily), host `availability_transitions`, topology transitions, SLA status history, topology metric daily rollups, service history | 400 d | `sla_retention_days` (365-day window must be real) |
+| `sla_metrics` (hourly/daily), host `availability_transitions`, `host_health_transitions`, topology transitions, SLA status history, topology metric daily rollups, service history | 400 d | `sla_retention_days` (365-day window must be real) |
 | `metric_samples` raw / hourly / daily | 48 h / 30 d / 365 d | `metrics_engine.run_retention_cleanup` constants |
 | `interface_ts` (day partitions; `chunked_delete` per partition) + 30-min rollups | 35 d | `interface_detail_retention_days` |
 | `interface_ts_tiers` hourly / daily (p95) | 60 d / 400 d | `interface_hourly_retention_days` / `interface_daily_retention_days` |
@@ -174,7 +175,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
   (`ipam_subnet_alerts`; one key per subnet and VRF, raised to critical with `db.escalate_alert`).
 - Compare: `_check_threshold`; user rule conditions, Test replay: `alert_rule_conditions`; SLA: `classify_sla_value`.
 - Uptime: `time_weighted_uptime`; a host's: `get_host_uptime`.
-- A host's state and open reasons (down, alerts, interfaces, SLA, certificates, probes, services, vendor faults): `host_health.health_for_hosts`, `host_health.alert_reason` for one alert row.
+- A host's state and open reasons: `host_health.health_for_hosts`; one alert row: `alert_reason`.
 - SNMP: `netcontrol/routes/snmp._snmp_get_values`, `_snmp_walk`, `by_last_index`, `_resolve_snmp_secrets`; OIDs: `resolve_oids_for_device` (DB override -> built-in -> `_fallback`).
 - Interface rates/counters: `metrics_engine.compute_interface_rates` (`read_at`: the poll's `poll_read_time`), `_counter_delta` (width: `counter_bits`, `db.INTERFACE_COUNTER_BITS`).
 - Item health tables: `snmp_health.select`, `alert_checks`, `cleared_keys`.

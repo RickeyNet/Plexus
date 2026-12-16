@@ -1910,6 +1910,50 @@ handful of statements whatever the number of hosts. Each alert of
 `GET /api/monitoring/alerts` carries `reason`, the facts of its own reason
 line, and `rule_name`.
 
+Plexus also keeps when a device's health changed. At the end of each poll
+sweep it compares the state of every polled device with the last one it
+stored and, when they differ, stores the change with the top reason at that
+moment (`host_health_transitions`). Polls that find the same state add
+nothing, and neither does a restart; a new top reason at the same state is
+not a change. A change is seen at the next sweep, so its time is that of the
+sweep. Devices Plexus does not poll (monitoring mode **Source** or **Off**,
+an address awaiting confirmation) have no changes stored. They are kept as
+long as the SLA history (400 days by default; `sla_retention_days`).
+
+The device page's **Overview** shows them as **Health over the last ...**,
+one bar over the time range chosen at the top of the page (1 hour to 30
+days): each stretch is coloured by the state the device was in (**OK**,
+**Warning**, **Critical**, **Unreachable**, **Down**) and holds the top
+reason it began with on hover. The bar opens with the state the device was
+in just before its left edge, so a day that starts in the middle of an
+outage starts red. **No history** is time before the first stored change
+(or the whole bar, when none is stored yet); **Not tracked** is time after
+the device left polling (monitoring mode **Source** or **Off**, an address
+awaiting confirmation, or polling turned off for Plexus), as no
+change is stored then and its last state is not drawn as still holding.
+`GET /api/monitoring/hosts/{host_id}/health-history?hours=24` returns it
+(`monitoring` feature, follows the host's object scope; `404` for an
+unknown host or one outside it; `hours` 1 to 720): `start`, `end`,
+`polled`, `tracked_until`, `state_at_start`, `reason_at_start` and
+`changes` (`at`, `old_state`, `new_state`, `reason`). A reason that names a
+service you may not read (every member on a host in your groups) keeps its
+kind and severity and loses the service's name.
+
+The same history rolls up by inventory group and by site.
+`GET /api/monitoring/health-rollup?by=group&hours=24` (`by` is `group` or
+`site`, `hours` 1 to 720; `monitoring` feature) returns one bucket per group
+or site, worst first: `hosts`, `current` (devices per state now: `ok`,
+`warning`, `critical`, `unreachable`, `down`; `unknown` is a device with no
+change stored yet), `worst` (the worst state now),
+`seconds` (device time in each state over the window) and `share` (those as
+a percentage of the device time whose state is known; null when none is).
+A device with no site is one bucket named **No site**. A device counts from
+its state at the start of the window, or from its first stored change, and
+only while Plexus polls it: a device in monitoring mode **Source** or
+**Off**, or with an address awaiting confirmation, is left out. You see only
+the devices of the groups and sites you may read, so a bucket's counts and
+its worst state are those of your devices, not the whole group's.
+
 #### What to check
 
 Every alert type, built-in syslog and trap rule and built-in poll check
@@ -2236,7 +2280,9 @@ details pane works the same way:
 
 The device page then says, above its tabs, every open reason the device is
 flagged, each a link to what is behind it (see
-[The device detail page](#the-device-detail-page)).
+[The device detail page](#the-device-detail-page)). **Trace from here** and
+**Trace to here** in its header open the topology map's path trace with the
+device as one end ([The URL of a trace](path-trace.md#the-url-of-a-trace)).
 
 ### Moved pages
 
@@ -2407,7 +2453,8 @@ has a host is on that host and follows it.
    **Resolved**, **All states**) and owner (**Any owner**, **Owned by me**,
    **No owner**). The source list keeps
    one kind: **Devices** (raised on a device by its polls, alert rules,
-   traps and syslog), **Probes**, **Path tests**, the alerts one integration
+   traps and syslog), **Probes**, **Path tests**, **Saved paths**, **Watched and
+   new addresses** (see [Network tools](network-tools.md#watch-an-address)), the alerts one integration
    raised (**Meraki**, **Cato**, **AWS**, **Azure**, or **Integration
    availability**: a device, site or link that an integration collects went
    down; see [Availability](#availability)), or the alerts of the **Cato
@@ -2419,7 +2466,7 @@ has a host is on that host and follows it.
    alerts a page, newest first; **Newer** and **Older** move between pages.
    Every filter is kept in the page address, so a filtered list can be
    bookmarked or shared: `q` (the search), `source` (`device`, `probe`,
-   `path_test`, `meraki`, `cato`, `aws`, `azure`, `topology`, `cato-egress`,
+   `path_test`, `saved_path`, `endpoint`, `meraki`, `cato`, `aws`, `azure`, `topology`, `cato-egress`,
    `cato-shared-hosts`), `severity` (`critical`, `warning`, `info`),
    `ack` (`open`, `ack`, `unresolved`, `resolved`, `all`), `owner` (`me`,
    `none`), `churn=1` (route churn) and `host`; a value
