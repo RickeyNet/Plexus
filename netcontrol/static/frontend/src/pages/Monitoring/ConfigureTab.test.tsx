@@ -12,9 +12,17 @@ import { RULE_KINDS, parseRuleKind, ruleKindPath, showsRuleKind } from './config
 
 const state = vi.hoisted(() => ({
   auth: { role: 'admin', feature_access: [] as string[] } as Record<string, unknown>,
+  graphLists: [{ isPending: false }, { isPending: false }, { isPending: false }],
+  scrollToHash: vi.fn(),
 }));
 
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
+vi.mock('@/api/graphTemplates', () => ({
+  useGraphTemplates: () => state.graphLists[0],
+  useHostTemplates: () => state.graphLists[1],
+  useGraphTrees: () => state.graphLists[2],
+}));
+vi.mock('@/lib/useScrollToHash', () => ({ useScrollToHash: state.scrollToHash }));
 vi.mock('@/components/PageHelp', () => ({ PageHelp: ({ title }: { title: string }) => `help:${title}` }));
 vi.mock('./RulesTab', () => ({ RulesTab: () => 'body:metric-rules' }));
 vi.mock('./BaselineRulesTab', () => ({ BaselineRulesTab: () => 'body:baseline-rules' }));
@@ -44,6 +52,8 @@ const bodies = (html: string) => [...html.matchAll(/body:([a-z-]+)/g)].map((m) =
 
 beforeEach(() => {
   state.auth = { role: 'admin', feature_access: [] };
+  state.graphLists = [{ isPending: false }, { isPending: false }, { isPending: false }];
+  state.scrollToHash.mockClear();
 });
 
 describe('Configure sub-tabs and their gates', () => {
@@ -122,5 +132,31 @@ describe('Graphs', () => {
     expect(bodies(html)).toEqual(['graph-templates', 'host-templates', 'graph-trees']);
     for (const id of ['graph-templates', 'host-templates', 'graph-trees']) expect(html).toContain(`id="${id}"`);
     expect(html).toContain('help:Graph trees');
+  });
+
+  it.each([
+    ['graph-templates', 0],
+    ['host-templates', 1],
+    ['graph-trees', 2],
+  ])('waits for the lists through %s before scrolling', async (section, target) => {
+    const path = `/monitoring/configure/graphs#${section}`;
+    for (let pending = 0; pending <= target; pending++) {
+      state.graphLists[pending] = { isPending: true };
+      await renderAt(path);
+      expect(state.scrollToHash).toHaveBeenLastCalledWith(false);
+      state.graphLists[pending] = { isPending: false };
+    }
+
+    // Requests for sections below the target do not hold up the scroll.
+    for (let below = target + 1; below < state.graphLists.length; below++) {
+      state.graphLists[below] = { isPending: true };
+    }
+    await renderAt(path);
+    expect(state.scrollToHash).toHaveBeenLastCalledWith(true);
+  });
+
+  it.each(['', '#not-a-section'])('does not scroll Graphs without a known anchor (%s)', async (hash) => {
+    await renderAt(`/monitoring/configure/graphs${hash}`);
+    expect(state.scrollToHash).toHaveBeenLastCalledWith(false);
   });
 });

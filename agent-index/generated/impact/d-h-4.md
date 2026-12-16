@@ -96,7 +96,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_templates.py:create_graph_tree_api` uses `create_graph_tree` · `POST /api/graph-trees` ← `api/graphTemplates.ts:useCreateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
   - `netcontrol/routes/graph_templates.py:delete_graph_tree_api` uses `delete_graph_tree` · `DELETE /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useDeleteGraphTree` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
   - `netcontrol/routes/graph_templates.py:get_graph_tree_api` uses `get_graph_tree` · `GET /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useGraphTree` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:list_graph_trees_api` uses `list_graph_trees` · `GET /api/graph-trees` ← `api/graphTemplates.ts:useGraphTrees` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
+  - `netcontrol/routes/graph_templates.py:list_graph_trees_api` uses `list_graph_trees` · `GET /api/graph-trees` ← `api/graphTemplates.ts:useGraphTrees` (used by `pages/Monitoring/GraphsTab.tsx`)
   - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree`, `update_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_db_error_responses.py`
 

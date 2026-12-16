@@ -245,7 +245,7 @@ export function App() {
           <Route path="/risk-analysis" element={<Navigate to="/change-management" replace />} />
           <Route path="/deployments" element={<Navigate to="/change-management/deployments" replace />} />
           <Route path="/maintenance-windows" element={<Navigate to="/change-management/maintenance" replace />} />
-          <Route path="/graph-templates" element={<Navigate to="/monitoring/configure/graphs" replace />} />
+          <Route path="/graph-templates" element={<PathRedirect to="/monitoring/configure/graphs#graph-templates" />} />
           {/* Config Search is the Backups tab's Devices view now. */}
           <Route path="/configuration/search" element={<Navigate to="/configuration/backups" replace />} />
           {/* Delegator: one page renders all its tabs. The legacy paths

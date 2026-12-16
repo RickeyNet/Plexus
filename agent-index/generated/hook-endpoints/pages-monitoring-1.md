@@ -70,7 +70,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 
 ## netcontrol/static/frontend/src/api/graphTemplates.ts
 
-- `useGraphTemplates`: `GET /api/graph-templates` → `netcontrol/routes/graph_templates.py:list_graph_templates_api` · used by `pages/GraphTemplates/GraphTemplatesTab.tsx`, `pages/GraphTemplates/HostTemplateModal.tsx`
+- `useGraphTemplates`: `GET /api/graph-templates` → `netcontrol/routes/graph_templates.py:list_graph_templates_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`, `pages/Monitoring/GraphsTab.tsx`
 - `useGraphTemplate`: `GET /api/graph-templates/{id}` → `netcontrol/routes/graph_templates.py:get_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateDetailModal.tsx`, `pages/GraphTemplates/GraphTemplateFormModal.tsx`
 - `useCreateGraphTemplate`: `POST /api/graph-templates` → `netcontrol/routes/graph_templates.py:create_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateFormModal.tsx`
 - `useUpdateGraphTemplate`: `PUT /api/graph-templates/{id}` → `netcontrol/routes/graph_templates.py:update_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateFormModal.tsx`
@@ -78,7 +78,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useCreateGraphTemplateItem`: `POST /api/graph-templates/{templateId}/items` → `netcontrol/routes/graph_templates.py:create_graph_template_item_api` · used by `pages/GraphTemplates/GraphTemplateItemModal.tsx`
 - `useUpdateGraphTemplateItem`: `PUT /api/graph-templates/{templateId}/items/{itemId}` → `netcontrol/routes/graph_templates.py:update_graph_template_item_api` · used by `pages/GraphTemplates/GraphTemplateItemModal.tsx`
 - `useDeleteGraphTemplateItem`: `DELETE /api/graph-templates/{templateId}/items/{itemId}` → `netcontrol/routes/graph_templates.py:delete_graph_template_item_api` · used by `pages/GraphTemplates/GraphTemplateDetailModal.tsx`
-- `useHostTemplates`: `GET /api/host-templates` → `netcontrol/routes/graph_templates.py:list_host_templates_api` · used by `pages/GraphTemplates/HostTemplatesTab.tsx`
+- `useHostTemplates`: `GET /api/host-templates` → `netcontrol/routes/graph_templates.py:list_host_templates_api` · used by `pages/Monitoring/GraphsTab.tsx`
 - `useHostTemplate`: `GET /api/host-templates/{id}` → `netcontrol/routes/graph_templates.py:get_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
 - `useCreateHostTemplate`: `POST /api/host-templates` → `netcontrol/routes/graph_templates.py:create_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
 - `useUpdateHostTemplate`: `PUT /api/host-templates/{id}` → `netcontrol/routes/graph_templates.py:update_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
@@ -86,7 +86,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useLinkHostTemplateGraph`: `POST /api/host-templates/{hostTemplateId}/graph-templates/{graphTemplateId}` → `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
 - `useUnlinkHostTemplateGraph`: `DELETE /api/host-templates/{hostTemplateId}/graph-templates/{graphTemplateId}` → `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
 - `useHostGraphs`: `GET /api/host-graphs` → `netcontrol/routes/graph_templates.py:list_host_graphs_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`
-- `useGraphTrees`: `GET /api/graph-trees` → `netcontrol/routes/graph_templates.py:list_graph_trees_api` · used by `pages/GraphTemplates/GraphTreesTab.tsx`
+- `useGraphTrees`: `GET /api/graph-trees` → `netcontrol/routes/graph_templates.py:list_graph_trees_api` · used by `pages/Monitoring/GraphsTab.tsx`
 - `useGraphTree`: `GET /api/graph-trees/{id}` → `netcontrol/routes/graph_templates.py:get_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`
 - `useCreateGraphTree`: `POST /api/graph-trees` → `netcontrol/routes/graph_templates.py:create_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeFormModal.tsx`
 - `useUpdateGraphTree`: `PUT /api/graph-trees/{id}` → `netcontrol/routes/graph_templates.py:update_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeFormModal.tsx`
