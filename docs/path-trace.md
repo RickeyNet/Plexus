@@ -20,6 +20,8 @@ it.
 
 - Permission: the `topology` feature
 - API: `GET /api/topology/path`, see [API reference](#api-reference)
+- To be told when a path changes, see [Saved paths](#saved-paths); for the path of
+  last week, see [A trace as of a past date](#a-trace-as-of-a-past-date)
 - To check many source networks against one destination, or many, at once, see the
   [Reachability sweep](#reachability-sweep)
 
@@ -93,6 +95,143 @@ control character is outlined in red with a message under the box, and the
 legs are not traced until it is fixed. The legs are traced again half a
 second after you stop typing.
 
+## The URL of a trace
+
+A trace has its own address, so you can bookmark it, send it, or open it from
+the place the problem shows:
+
+`/topology?trace_src=192.0.2.10&trace_dst=198.51.100.20&trace_traffic=tcp/443`
+
+| Parameter | Value |
+|---|---|
+| `trace_src` | The source: an IP address, a network, or the DNS name of a collected host |
+| `trace_dst` | The destination: the same, or the name of an internet application |
+| `trace_traffic` | What you would type in **Traffic**; left out: any traffic |
+
+- The map opens with Path Mode on and the view on the path. While Path Mode
+  is open, the address in the browser follows the trace as you change it. It
+  holds a trace of one or two ends that are subnets, addresses or
+  applications; with more ends, or a device or site as an end, it names no
+  trace. The **User name** and the **As of** date are never in it.
+- With one end left out, the Path card asks for it. A source you add to a
+  trace that has only its destination goes before it.
+- An address several sites have is asked for in **is at**, as when you type
+  it. An address in no collected subnet is still traced, as far as the
+  collected data reaches.
+
+These places link to a trace (the link shows to users with the `topology`
+feature):
+
+| Place | Link | Source and destination |
+|---|---|---|
+| A path test's detail ([Path Tests](path-tests.md)) | **Trace path** | Where the test runs from, to its target, with the test's protocol and port |
+| A probe's detail ([Service Monitoring](service-monitoring.md)) | **Trace path** | Where the probe runs from, to the host and port it checks (a DNS probe: its DNS server) |
+| The device page | **Trace from here**, **Trace to here** | The device's address is one end; the map asks for the other |
+
+Where a check runs from is the address of the remote poller that runs it, as
+last reported, or for the Plexus server the address saved under
+[Check connectivity](software-versions.md#check-connectivity). Until that one
+is saved, a path test's trace starts at its first hop that is an inventory
+device, and a probe's trace asks for the source.
+
+## A path test run on the map
+
+**Show on map** in a path test's detail opens the map with the hops of the
+run shown there: the newest, or the one selected in **Run history**
+(`/topology?path_test=<id>`, with `&path_run=<run id>` for a chosen run). A card above the map lists every hop: its address, its device on the
+map and its round trip time. The devices are highlighted, and between two
+hops in a row the shortest way over the links that are up. That stretch is
+drawn from the map, not measured: switches between two routers answer no
+traceroute. Nothing is drawn across a hop that did not answer or is on no
+device of the map.
+
+**Trace path** on the card compares the run with what the collected routes
+and rules say. **Close** takes the run off the map. The card needs the
+`monitoring` feature as well as `topology`, and shows only the runs of tests
+you can read.
+
+## A trace as of a past date
+
+Set **As of** in the Path card to a past date and time (your local time) and
+the legs are traced with what Plexus kept from then; empty it for today.
+
+| Read from | As of the date |
+|---|---|
+| Inventory devices | The route table and the configuration backup in force then: the newest of each stored by that time |
+| Meraki, Cato, Panorama, FMC, Appgate, OPNsense | The newest collection by that time, when it is still kept (the last 10 of each source) |
+| The devices, and which are linked | Today's map: past maps are not kept |
+| Cloud accounts | Not traced: cloud discovery keeps no history |
+
+What was not kept is never filled in with today's data. The trace names the
+devices with no route table or backup from that time and reads *Check
+incomplete* where the flow depends on one. The state of a link is shown only
+when the source's collection of then has it, and the switch ports, interface
+figures and firewall log lines, which are today's, are left out.
+
+How far back you can go follows the retention: route tables are kept for the
+monitoring **Retention (days)** (default 30) and configuration backups for
+their own (default 90), and the one in force when that period starts is kept
+too. See [Data retention](../DATA_RETENTION.md).
+
+The date is not part of the trace's URL, the trace history or the HTML export.
+
+## Saved paths
+
+A saved path is a trace kept under a name. Plexus runs it on a schedule and
+alerts when the verdict or the hops change.
+
+1. Trace the path in **Path Mode**, between two subnets or addresses or to an
+   internet application.
+2. Select **Save path** under the leg (needs **Modify** on topology), give it
+   a name, choose **How often** (every 5 minutes to every week; default every
+   hour) and whether to **Alert when the verdict or the hops change**.
+   Without **Run on a schedule** it runs only by hand, and never alerts.
+
+Saving runs it once: that result is what the path is *expected* to be.
+**Saved paths** in the Path card lists them all. Select one for its state, its
+runs and its alerts (`/topology?saved_path=<id>`).
+
+| Status | Meaning |
+|---|---|
+| As expected | The newest run has the verdict and hops of the expected one |
+| Changed | Its verdict or hops differ |
+| Error | The last run gave no result; the reason is shown, and the next run tries again |
+
+- A change is another verdict (of the trace, the request or the replies),
+  another device on the way, or another interface in or out of one. Equal-cost
+  paths count together, so which is listed first is no change. A rule or route
+  with other words on the same hops is none either, though it is stored as a
+  run of its own.
+- A changed path raises one alert, *A saved path changed*, under **Monitoring >
+  Alerts** (Source **Saved paths**): critical when the flow is now *Blocked*
+  or *No path*, else a warning. It names the old and new verdict and hops. It
+  resolves when a run is as expected again.
+- When the new path is right, select **Accept as expected**: the newest run
+  becomes the expected one and the alert resolves.
+- The trace reads what Plexus last collected, so a change on a device shows at
+  the first run after its route table or configuration was read again.
+- A run that says the same as the one before is counted on it. Runs are kept
+  for the monitoring **Retention (days)**; the expected and the newest run of
+  a path stay.
+- The schedule rests while monitoring is off. At most 200 paths can be saved.
+- A saved path is traced over the whole map, so users limited to selected
+  inventory groups have none. Everyone else with the `topology` feature reads
+  them.
+- What a saved path traces cannot be changed, since its runs answer that;
+  save another one instead. **Edit** changes its name, schedule and alert.
+
+### Comparing two runs
+
+**Compare two runs** in a saved path shows any two of its runs side by side:
+both verdicts, then the hops of the request and of the replies, each marked
+**Same**, **Changed**, **Added** or **Removed**. Under a hop of both runs stand
+the rules, NAT and routes that only that run has. The expected and the newest
+run are compared first.
+
+To compare today with a past date, enter the date at **As of** under **Runs**
+and select **Run as of this date**. Such a run is listed with the others and
+changes neither the status nor the alert.
+
 ## Trace history
 
 Plexus keeps your last 30 traces, so you can open one again without picking
@@ -144,7 +283,10 @@ any hop that is not ok, in place of the path drawn over the links; then:
    same traffic opened from the other side. Click it again to go back. The
    verdict of the other direction is always shown on the muted line below,
    so both are visible without clicking.
-3. **Ports end to end**: the ports of the traffic asked about that every
+3. **Source switch port** and **Destination switch port**: where each end is
+   plugged in, when it is one address. See [Switch ports and interface
+   state](#switch-ports-and-interface-state). Then **Ports end to end**: the
+   ports of the traffic asked about that every
    rule set on the way lets through, for example *allowed tcp 443 · udp 53;
    in part tcp 80*. See [Which ports are allowed](#which-ports-are-allowed).
 4. **Request** and **Replies**: the hops in order, each as
@@ -157,6 +299,10 @@ any hop that is not ok, in place of the path drawn over the links; then:
    set lets through. Every hop and item is listed; nothing is folded away.
    The replies are numbered from the destination back. A direction whose
    ports differ from the end-to-end line shows its own after its verdict.
+   Under the items of an inventory device, **Interface** lines show the
+   [state of the interfaces](#switch-ports-and-interface-state) the flow
+   crosses. A direction with several [equal-cost paths](#equal-cost-paths)
+   lists each other path below its hops; click one to open its hops.
 5. **Asymmetric routing**, which compares the two lists above it: *no* when
    the replies take the same hops back; *yes* in amber, spelling out the way
    the request passed and the way the replies pass, then where they part
@@ -1096,6 +1242,10 @@ them; one the request passed but the replies skip sees only half the
 connection, so its connection state never completes and it can drop the
 rest of the connection.
 
+With [equal-cost paths](#equal-cost-paths) through different devices the
+request and the replies of one connection may part even when the paths shown
+match, so the line says *unknown* and why.
+
 The replies to a source an MX hid behind its uplink address are addressed
 to the MX itself: a vMX in NAT mode in a VPC gets them from the VPC,
 translates them back and sends them over AutoVPN, which the trace follows
@@ -1419,7 +1569,8 @@ the [trace history](#trace-history) of Path Mode.
 - Routes a device learns over BGP, OSPF or EIGRP are not collected, and
   policy-based routes on an FTD only in part. Inventory devices are traced
   from their latest SSH route capture (an OPNsense firewall: the capture
-  its collection stores) and configuration backup only. The
+  its collection stores) and configuration backup only, or those of the
+  date asked about. The
   monitoring poll reads the table with the device type's commands (`show
   ip route` and `show ip route vrf *` on IOS and IOS-XE, `vrf all` on
   NX-OS and EOS, `show route` on ASA, FTD, IOS-XR and Junos, `get router
@@ -1442,8 +1593,14 @@ the [trace history](#trace-history) of Path Mode.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/topology/path` | Traces a flow hop by hop. `source`, `destination`: an IP address or network (or the DNS name a cloud collector reported for a managed service), 1 to 253 characters. Optional `source_node`, `destination_node`: the map node ids of the devices that own the ends. Optional `protocol`: `tcp`, `udp`, `icmp`, `any` or empty for any traffic. Optional `port`: 0 to 65535. Optional `destination_app` (1 to 128 characters): an [application or domain](#internet-applications-and-domains) the flow is for; `destination` is then optional, and the result carries `destination_app` (`name`, `domain`, `address`, the address traced or `null` when none was found, and `categories`). One of `destination` and `destination_app` is required. Optional `source_user`: the [user the flow is from](#user-and-users-group-criteria), a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the request, and the result carries `source_user`; empty asks about no user. Returns `applies`, `traffic`, `source`, `destination`, `verdict` (`allowed`, `blocked`, `unreachable`, `partial`, `unknown`), `summary`, `ports`, `asymmetric` (`status` `no`, `yes` or `unknown`, and `text`), `request` and `reply` (each `verdict`, `summary`, `ports` and `hops`) and `notes`. Each hop has `node`, `edge`, `label`, `site`, `provider`, `in`, `out`, `status` and `items`, and, on a request hop through an OPNsense firewall with firewall log evidence in the window, `log_evidence` (`window_hours`, `trace_says` `allowed`, `blocked` or empty, `rules` [`number`, `description`, `rule_key`, `logs_packets`, `passes`, `blocks`, `last_seen`], `flow` {`matched`, `passes`, `blocks`, `last_seen`, `rules`} or `null` when an end is no address or network, `contradiction`: a sentence when the log disagrees with the trace, else empty); each item `stage`, `status`, `where`, `text`, `rule` and, on the item that states a rule set's decision, `ports`. A `ports` value is `{"allowed": {"tcp": "80, 443", "icmp": "any"}, "partial": {"tcp": "8000-8080"}, "unknown": {}, "text": "allowed tcp 80, 443 · icmp; in part tcp 8000-8080"}`, with only the protocols asked about and only those that have ports in each list, or `null` for a direction that was not traced and for a trace that does not apply. A bad parameter returns HTTP 400 |
+| `GET` | `/api/topology/path` | Traces a flow hop by hop. `source`, `destination`: an IP address or network (or the DNS name a cloud collector reported for a managed service), 1 to 253 characters. Optional `source_node`, `destination_node`: the map node ids of the devices that own the ends. Optional `protocol`: `tcp`, `udp`, `icmp`, `any` or empty for any traffic. Optional `port`: 0 to 65535. Optional `destination_app` (1 to 128 characters): an [application or domain](#internet-applications-and-domains) the flow is for; `destination` is then optional, and the result carries `destination_app` (`name`, `domain`, `address`, the address traced or `null` when none was found, and `categories`). One of `destination` and `destination_app` is required. Optional `as_of`: a [past date](#a-trace-as-of-a-past-date) (ISO 8601; no zone: UTC; HTTP 400 unless it is in the past), which the result carries. Optional `source_user`: the [user the flow is from](#user-and-users-group-criteria), a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the request, and the result carries `source_user`; empty asks about no user. Returns `applies`, `traffic`, `source`, `destination`, `verdict` (`allowed`, `blocked`, `unreachable`, `partial`, `unknown`), `summary`, `ports`, `asymmetric` (`status` `no`, `yes` or `unknown`, and `text`), `request` and `reply` (each `verdict`, `summary`, `ports` and `hops`, and, with several [equal-cost paths](#equal-cost-paths), `paths`: the others, each `label`, `verdict`, `summary` and `hops`) and `notes`. `source` and `destination` carry `access` (`mac_address`, `host_id`, `hostname`, `port_name`, `vlan`, `last_seen`, `text`) when the end is one address and the caller has the MAC tracking feature. A hop through an inventory device has `interfaces`, each with `direction` (`in` or `out`), `name`, `measured`, `utilization_pct`, `in_bps`, `out_bps`, `speed_mbps`, `in_errors_per_sec`, `out_errors_per_sec`, `in_drops_per_sec`, `out_drops_per_sec` and `polled_at`; a value that was not measured is `null`. Each hop has `node`, `edge`, `label`, `site`, `provider`, `in`, `out`, `status` and `items`, and, on a request hop through an OPNsense firewall with firewall log evidence in the window, `log_evidence` (`window_hours`, `trace_says` `allowed`, `blocked` or empty, `rules` [`number`, `description`, `rule_key`, `logs_packets`, `passes`, `blocks`, `last_seen`], `flow` {`matched`, `passes`, `blocks`, `last_seen`, `rules`} or `null` when an end is no address or network, `contradiction`: a sentence when the log disagrees with the trace, else empty); each item `stage`, `status`, `where`, `text`, `rule` and, on the item that states a rule set's decision, `ports`. A `ports` value is `{"allowed": {"tcp": "80, 443", "icmp": "any"}, "partial": {"tcp": "8000-8080"}, "unknown": {}, "text": "allowed tcp 80, 443 · icmp; in part tcp 8000-8080"}`, with only the protocols asked about and only those that have ports in each list, or `null` for a direction that was not traced and for a trace that does not apply. A bad parameter returns HTTP 400 |
 | `GET` | `/api/topology/path/apps` | Suggestions for `destination_app`. Optional `q` (up to 128 characters; case-insensitive substring, names that start with it first) and `limit` (1 to 50, default 20). Returns `items`, each `name`, `kind` (`application`, `category` or `domain`) and `source` (`Cato application catalog`, `Cato custom application` or `Named by <rule set>`) |
+| `GET`, `POST` | `/api/topology/saved-paths` | [Saved paths](#saved-paths). `GET` returns `saved_paths` (each with its trace, `scheduled`, `interval_seconds`, `alert_on_change`, `status` (`unknown`, `expected`, `changed`, `error`), `verdict`, `summary`, `last_run_at`, `last_changed_at`, `last_error`, `last_run_id`, `expected_run_id`) and `available` (`false` for a caller limited to selected inventory groups, who has none). `POST` saves and runs one: JSON body `name` (unique), `source`, one of `destination` and `destination_app`, optional `source_node`, `destination_node`, `protocol`, `port`, `source_user` as for `/api/topology/path`, `scheduled`, `interval_seconds` (300 to 604800, default 3600), `alert_on_change`. HTTP 400 when it cannot be traced, 409 for a name in use. Writes need `topology.write` |
+| `PUT`, `DELETE` | `/api/topology/saved-paths/{id}` | Change `name`, `scheduled`, `interval_seconds` and `alert_on_change`, or delete it with its runs |
+| `POST` | `/api/topology/saved-paths/{id}/run` | Run it now. Optional JSON body `as_of`: a past time (ISO 8601), stored as a run that changes no state. Returns `run_id` and `saved_path` |
+| `POST` | `/api/topology/saved-paths/{id}/accept` | Make the newest run the expected one and resolve the alert |
+| `GET` | `/api/topology/saved-paths/{id}/runs`, `.../runs/{run_id}` | The newest 200 runs (`started_at`, `last_seen_at`, `run_count`, `as_of`, `verdict`, `summary`, `changed`), and one run with its `result` as `/api/topology/path` gave it |
+| `GET` | `/api/topology/saved-paths/{id}/compare?before=&after=` | Two runs (their ids) compared: `comparison` with `changed`, the verdicts and summaries, and per direction the hops side by side (`rows`: `change`, `before`, `after`, `items`) |
 | `GET` | `/api/topology/history/{kind}` | The caller's last runs of a tool, newest first: `kind` is `path` ([trace history](#trace-history)), `reachability` ([sweep history](#sweep-and-summary-history)) or `summarize`. Returns `entries` (each `id`, `data`: the inputs as the page sent them, and `used_at` UTC `YYYY-MM-DD HH:MM:SS`) and `limit` (30). An unknown `kind` returns HTTP 422. Needs `topology` |
 | `POST` | `/api/topology/history/{kind}` | Records a run at the top of the caller's history of `kind`. JSON body: `data` (a non-empty object of at most 64,000 characters as JSON) and optional `key` (up to 2,000 characters) naming what makes two runs the same; without it `data` itself is the key. A run with the same key replaces the older entry; past 30 the oldest is dropped. Returns the entry. A bad body returns HTTP 422. Needs `topology` (not `topology.write`) |
 | `DELETE` | `/api/topology/history/{kind}/{entry_id}` | Forgets one of the caller's runs; HTTP 404 when the caller has no such entry of that `kind` |

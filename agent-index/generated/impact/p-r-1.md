@@ -11,7 +11,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `routes/db/path_tests.py`: `get_path_test_run`, `list_path_test_runs`, `purge_path_test_runs`, `record_path_test_run`
 - Callers (4):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_path_test_runs`
-  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun`
+  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun` (used by `pages/Topology/RunOnMapCard.tsx`)
   - `netcontrol/routes/path_tests.py:list_path_test_runs` uses `list_path_test_runs` · `GET /api/monitoring/path-tests/{test_id}/runs` ← `api/serviceMonitoring.ts:usePathTestRuns` (used by `pages/Monitoring/PathTestDetailModal.tsx`)
   - `netcontrol/routes/path_tests.py:record_run` uses `record_path_test_run`
 - Candidate tests: `tests/test_path_tests.py`

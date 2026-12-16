@@ -2,6 +2,7 @@ import type {
   PathDestinationApp,
   PathDirection,
   PathHop,
+  PathInterface,
   PathItem,
   PathItemStage,
   PathPorts,
@@ -9,6 +10,8 @@ import type {
   PathVerdict,
   ReachabilityStatus,
 } from '@/api/meraki';
+import { formatBpsValue } from '@/lib/chartFormat';
+import { formatBackendDateTime } from '@/lib/datetime';
 import { asUserText } from '@/lib/sourceUser';
 
 import { pickNodes, type PathPick, type PickLeg, type TrafficFilter } from './paths';
@@ -24,8 +27,9 @@ type NodeId = number | string;
 
 /**
  * The trace of a leg from `from` to `to`, or null unless the source is a
- * subnet or address and the destination a subnet, an address or an internet
- * application: a device or site pick has no address to trace. An internet
+ * subnet or address (one in no collected subnet included) and the destination
+ * a subnet, an address or an internet application: a device or site pick has
+ * no address to trace. An internet
  * application is always the destination, whichever end it was picked as.
  * `sourceUser` names the user the flow is from (`source_user`); blank for none.
  */
@@ -36,15 +40,17 @@ export function pathTraceQuery(
   sourceUser = '',
 ): PathTraceQuery | null {
   const [source, destination] = from.app ? [to, from] : [from, to];
-  if (!source.subnet) return null;
+  const sourceAddress = source.address ?? source.subnet?.cidr;
+  if (sourceAddress === undefined) return null;
   const user = sourceUser.trim();
-  const ends = { source: source.address ?? source.subnet.cidr, source_node: source.node, ...(user ? { source_user: user } : {}) };
+  const ends = { source: sourceAddress, source_node: source.node, ...(user ? { source_user: user } : {}) };
   const flow = { protocol: traffic.protocol, port: traffic.port };
   if (destination.app) return { ...ends, destination_app: destination.app, ...flow };
-  if (!destination.subnet) return null;
+  const destinationAddress = destination.address ?? destination.subnet?.cidr;
+  if (destinationAddress === undefined) return null;
   return {
     ...ends,
-    destination: destination.address ?? destination.subnet.cidr,
+    destination: destinationAddress,
     destination_node: destination.node,
     ...flow,
   };
@@ -65,6 +71,7 @@ export function reverseTraceQuery(query: PathTraceQuery): PathTraceQuery | null 
     destination_node: query.source_node,
     protocol: query.protocol,
     port: query.port,
+    ...(query.as_of ? { as_of: query.as_of } : {}),
   };
 }
 
@@ -203,6 +210,49 @@ export function itemWhere(item: PathItem): string {
   return item.where;
 }
 
+/** Errors or drops of both directions together, per second; null when neither was measured. */
+function perSecond(inbound: number | null, outbound: number | null): number | null {
+  return inbound === null && outbound === null ? null : (inbound ?? 0) + (outbound ?? 0);
+}
+
+export interface InterfaceLine {
+  text: string;
+  warn: boolean;
+}
+
+/**
+ * The interfaces a flow crosses at a hop: a line for each measured one, then
+ * the others together: `not measured: in Vlan10, out Gi1/0/2`.
+ */
+export function interfaceLines(states: PathInterface[] | undefined): InterfaceLine[] {
+  const all = states ?? [];
+  const lines = all.filter((s) => s.measured).map(interfaceLine);
+  const rest = all.filter((s) => !s.measured).map((s) => `${s.direction} ${s.name}`);
+  return rest.length ? [...lines, { text: `not measured: ${rest.join(', ')}`, warn: false }] : lines;
+}
+
+/**
+ * The state of a measured interface: `out Vlan11: 10% used (in 100 Mbps, out
+ * 2 Mbps) · errors 5/s · drops none · read 1 Jan 2026, 00:00`. `warn` when
+ * it drops or errors, or is at least 80% used.
+ */
+function interfaceLine(state: PathInterface): InterfaceLine {
+  const name = `${state.direction} ${state.name}`;
+  const errors = perSecond(state.in_errors_per_sec, state.out_errors_per_sec);
+  const drops = perSecond(state.in_drops_per_sec, state.out_drops_per_sec);
+  const rate = (word: string, value: number | null) =>
+    value === null ? `${word} not measured` : `${word} ${value === 0 ? 'none' : value < 0.01 ? 'under 0.01/s' : `${+value.toFixed(2)}/s`}`;
+  const parts = [
+    state.utilization_pct === null
+      ? 'utilization not measured'
+      : `${state.utilization_pct}% used (in ${formatBpsValue(state.in_bps ?? 0)}, out ${formatBpsValue(state.out_bps ?? 0)})`,
+    rate('errors', errors),
+    rate('drops', drops),
+  ];
+  if (state.polled_at) parts.push(`read ${formatBackendDateTime(state.polled_at)}`);
+  return { text: `${name}: ${parts.join(' · ')}`, warn: !!errors || !!drops || (state.utilization_pct ?? 0) >= 80 };
+}
+
 const PORT_STATUSES: [keyof Omit<PathPorts, 'text'>, string][] = [
   ['allowed', 'allowed'],
   ['partial', 'in part'],
@@ -265,7 +315,7 @@ export function uncheckedTraceNote(from: PathPick, to: PathPick): string | null 
     return 'Two internet applications are not traced to each other: an application is traced from a subnet or IP address.';
   }
   // Both subnets: traced. Both devices: there is no address to trace.
-  const devices = [from, to].filter((p) => !p.subnet && !p.app);
+  const devices = [from, to].filter((p) => !p.subnet && !p.address && !p.app);
   if (devices.length !== 1) return null;
   const app = [from, to].find((p) => p.app)?.app;
   return app

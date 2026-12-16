@@ -22,7 +22,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_saved_path_runs`
   - `netcontrol/routes/saved_paths.py:_record` uses `record_saved_path_run`
   - `netcontrol/routes/saved_paths.py:_run_or_404` uses `get_saved_path_run`
-  - `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` uses `list_saved_path_runs` · `GET /api/topology/saved-paths/{path_id}/runs`
+  - `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` uses `list_saved_path_runs` · `GET /api/topology/saved-paths/{path_id}/runs` ← `api/savedPaths.ts:useSavedPathRuns` (used by `pages/Topology/SavedPathsModal.tsx`)
 - Candidate tests: `tests/test_saved_paths.py`, `tests/test_command_runs.py`
 
 ## `saved_paths`
@@ -37,12 +37,12 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/saved_paths.py:_get_or_404` uses `get_saved_path`
   - `netcontrol/routes/saved_paths.py:_record` uses `record_saved_path_run`
   - `netcontrol/routes/saved_paths.py:_resolve` uses `set_saved_path_alerted`
-  - `netcontrol/routes/saved_paths.py:accept_saved_path_api` uses `accept_saved_path_run` · `POST /api/topology/saved-paths/{path_id}/accept`
-  - `netcontrol/routes/saved_paths.py:create_saved_path_api` uses `count_saved_paths`, `create_saved_path` · `POST /api/topology/saved-paths`
-  - `netcontrol/routes/saved_paths.py:delete_saved_path_api` uses `delete_saved_path` · `DELETE /api/topology/saved-paths/{path_id}`
-  - `netcontrol/routes/saved_paths.py:list_saved_paths_api` uses `list_saved_paths` · `GET /api/topology/saved-paths`
+  - `netcontrol/routes/saved_paths.py:accept_saved_path_api` uses `accept_saved_path_run` · `POST /api/topology/saved-paths/{path_id}/accept` ← `api/savedPaths.ts:useAcceptSavedPath`
+  - `netcontrol/routes/saved_paths.py:create_saved_path_api` uses `count_saved_paths`, `create_saved_path` · `POST /api/topology/saved-paths` ← `api/savedPaths.ts:useCreateSavedPath`
+  - `netcontrol/routes/saved_paths.py:delete_saved_path_api` uses `delete_saved_path` · `DELETE /api/topology/saved-paths/{path_id}` ← `api/savedPaths.ts:useDeleteSavedPath`
+  - `netcontrol/routes/saved_paths.py:list_saved_paths_api` uses `list_saved_paths` · `GET /api/topology/saved-paths` ← `api/savedPaths.ts:useSavedPaths`
   - `netcontrol/routes/saved_paths.py:run_due_saved_paths` uses `claim_due_saved_paths`, `fail_saved_path_run`
-  - `netcontrol/routes/saved_paths.py:update_saved_path_api` uses `update_saved_path` · `PUT /api/topology/saved-paths/{path_id}`
+  - `netcontrol/routes/saved_paths.py:update_saved_path_api` uses `update_saved_path` · `PUT /api/topology/saved-paths/{path_id}` ← `api/savedPaths.ts:useUpdateSavedPath`
 - Candidate tests: `tests/test_saved_paths.py`
 
 ## `schema_migrations`

@@ -19,7 +19,11 @@ has its own URL (`/monitoring/services/path-tests?path_test=<id>`, Back
 closes it): the same reason, the last hop that answered with a link to its
 device, the test's device, a link to its alerts in the Alerts list (those
 about this test by its id, `?subject_kind=path_test&subject_ref=<id>`), the
-hops and the run history.
+hops and the run history. Two links there open the topology map (they need
+the `topology` feature): **Show on map** draws the hops of the run shown
+([A path test run on the map](path-trace.md#a-path-test-run-on-the-map)), and
+**Trace path** traces the same way over the collected routes and firewall
+rules ([The URL of a trace](path-trace.md#the-url-of-a-trace)).
 
 ## What a run does
 
@@ -244,11 +248,13 @@ its backup poller, or nobody).
 | `DELETE /api/monitoring/path-tests/{id}` | admin | Delete the test and its runs; resolves its alerts |
 | `POST /api/monitoring/path-tests/{id}/run` | admin | Run now (stored, alerts evaluated); returns the test after the run; `409` for a disabled test, and for one a remote poller runs (it runs at its interval) |
 | `GET /api/monitoring/path-tests/{id}/runs?hours=24&changes_only=false` | monitoring | The runs of the last `hours` (1 to 720), newest first, at most 500; `changes_only=true`: only the runs that confirmed a new path |
+| `GET /api/monitoring/path-tests/{id}/runs/{run_id}` | monitoring | One run of the test; `404` for an unknown run or one of another test |
 
 A test in the responses carries its settings, `hostname`, `status`,
 `status_since`, `last_run_at`, `last_rtt_ms` (the destination's round trip
 time), `last_hop_count`, `last_error`, `last_changed_at`, `hops` (of the
-newest run), `poller_id` and `poller_name`, `created_by`, `created_at` and
+newest run), `poller_id` and `poller_name`, `trace_source` (in the list only:
+the address the test runs from, `""` when not known), `created_by`, `created_at` and
 `updated_at`. A run carries `id`,
 `started_at`, `status`, `hop_count`, `rtt_ms`, `changed`, `path_hash` (an id
 of the run's path, `*` standing for a hop that did not answer) and `hops`.
@@ -263,5 +269,6 @@ target 400, an unknown inventory host 400, a name in use 409, an unknown test
 - No detection of asymmetric routing (the return path is not seen).
 - No alert on the latency or loss of a single hop, only on the destination's
   round trip time.
-- The path is not drawn on the topology map.
+- On the topology map, the way between two hops is the map's shortest way, not
+  a measured one.
 - No continuous (MTR-style) runs and no reverse DNS names for the hops.

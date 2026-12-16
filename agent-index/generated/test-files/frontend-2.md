@@ -55,6 +55,8 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 - `MonitoringSummary.test.tsx`
 - `NodeDetails.test.tsx`: The topology details panes, rendered without a DOM with invented nodes: an inventory device's name and status open its device page (whose h…
+- `RunOnMapCard.test.tsx`
+- `SavedPathsModal.test.tsx`
 - `SourceFormModal.test.tsx`
 - `addSourceOptions.test.ts`
 - `exporters.test.ts`
@@ -72,6 +74,8 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `paths.test.ts`
 - `providerLabels.test.ts`
 - `routes.test.ts`
+- `runHops.test.ts`
+- `savedPaths.test.ts`
 - `sourceFilter.test.ts`
 - `sourceForm.test.ts`
 - `sourceSetup.test.ts`
@@ -79,6 +83,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `sweep.test.ts`
 - `themeRamps.test.ts`
 - `toolbarModel.test.ts`
+- `traceUrl.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 

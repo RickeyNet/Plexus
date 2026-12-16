@@ -48,7 +48,7 @@ export interface PathPick {
   node?: NodeId;
   label: string;
   subnet?: MerakiSubnet;
-  /** The address typed to pick `subnet`, when it is narrower than the subnet. */
+  /** The address typed to pick `subnet`, when it is narrower than the subnet; with no `subnet`, an address in none that is collected (`addressPick`). */
   address?: string;
   /**
    * An internet application or domain (`YouTube`, `youtube.com`), traced as
@@ -102,6 +102,14 @@ export function subnetPick(subnet: MerakiSubnet, node: NodeId, typed: string): P
   };
 }
 
+/**
+ * The pick of an address no collected subnet holds, at the map device that
+ * has it as its own when there is one: the server traces it by the address.
+ */
+export function addressPick(address: string, device?: TopologyNode): PathPick {
+  return { key: `i:${address}`, node: device?.id, label: device ? `${address} · ${device.label}` : address, address };
+}
+
 export interface PickLeg {
   from: PathPick;
   to: PathPick;
@@ -112,7 +120,7 @@ export interface PickLeg {
   notes: string[];
   /** Links the drawn path runs over. */
   edgeIds: NodeId[];
-  /** One end is an internet application: the leg leaves the map, so no path is drawn for it. */
+  /** One end is not on the map (an internet application, an address in no collected subnet): no path is drawn for the leg. */
   internet: boolean;
 }
 
@@ -335,6 +343,11 @@ function parseV4(text: string): { addr: number; len: number } | null {
   const len = match[5] === undefined ? 32 : Number(match[5]);
   if (octets.some((o) => o > 255) || len > 32) return null;
   return { addr: ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0, len };
+}
+
+/** Whether `text` is an IPv4 or IPv6 address or network rather than a name. */
+export function isAddress(text: string): boolean {
+  return isAddressText(text) || /^(?=.*:.*:)[\da-f:.]+(?:\/\d{1,3})?$/i.test(text.trim());
 }
 
 /** Whether `text` is an IPv4 address or network rather than a name. */

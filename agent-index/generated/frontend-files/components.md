@@ -83,6 +83,7 @@
 - `TagPicker.tsx`: Chooses tags: the selected ones as removable chips, then a type-ahead over every tag.
 - `TenantSelect.tsx`: The tenant of a record (host, site, prefix, address, VLAN, VRF): every tenant by name plus "No tenant".
 - `TimeRangeBar.tsx`: Muted note shown when a panel can't honor the global range and clamps it.
+- `TracePathLink.tsx`: A link to a trace or a run on the Topology map (`to` from lib/tracePath.ts); nothing for a user who may not open the map.
 - `UntestedBanner.tsx`: Prominent, always-visible warning shown at the top of experimental pages whose functionality has not been validated yet.
 - `UpdateBanner.tsx`: The banner's content for a state; null when there is nothing to say.
 - `UserMenu.tsx`: exports UserMenu

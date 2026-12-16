@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { usePathTrace, type PathDirection, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
+import { usePathTrace, type PathDirection, type PathEnd, type PathHop, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
 import type { PathLogEvidence } from '@/api/opnsenseRules';
+import { formatBackendDateTime } from '@/lib/datetime';
 import { asUserText } from '@/lib/sourceUser';
 
 import { hopEvidenceLines } from './filterlogEvidence';
 import {
   destinationAppText,
   hopTitle,
+  interfaceLines,
   itemWhere,
   portsText,
   stageLabel,
@@ -59,40 +61,69 @@ function Direction({
         {direction.summary && direction.summary !== overall ? <span className="text-muted"> · {direction.summary}</span> : null}
         {ports && ports !== overallPorts ? <span className="text-muted"> · Ports: {ports}.</span> : null}
       </div>
-      {direction.hops.length > 0 && (
-        <ol style={{ listStyle: 'none', margin: '0.15rem 0 0 0', padding: 0 }}>
-          {direction.hops.map((hop, index) => {
-            const hopMark = statusMark(hop.status);
-            return (
-              <li key={`${index}|${hop.node ?? 'internet'}`} style={{ marginTop: '0.2rem' }}>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
-                  <span aria-label={hop.status} style={{ color: hopMark.color, minWidth: '1em', textAlign: 'center' }}>
-                    {hopMark.mark}
-                  </span>
-                  <span style={{ fontWeight: 600 }}>{hopTitle(hop, index)}</span>
-                </div>
-                {hop.items.map((item, itemIndex) => {
-                  const mark = statusMark(item.status);
-                  return (
-                    <div key={itemIndex} style={{ display: 'flex', gap: '0.4rem', marginLeft: '1.4rem' }}>
-                      <span aria-label={item.status} style={{ color: mark.color, minWidth: '1em', textAlign: 'center' }}>
-                        {mark.mark}
-                      </span>
-                      <span>
-                        <span className="text-muted">{stageLabel(item.stage)} · </span>
-                        <strong>{itemWhere(item)}:</strong> {item.text}
-                        {item.ports ? <span className="text-muted"> Ports: {portsText(item.ports)}.</span> : null}
-                      </span>
-                    </div>
-                  );
-                })}
-                {hop.log_evidence && <HopLogEvidence evidence={hop.log_evidence} />}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      <HopList hops={direction.hops} />
+      {(direction.paths ?? []).map((path, index) => {
+        const other = verdictLabel(path.verdict);
+        return (
+          <details key={`${index}|${path.label}`} style={{ margin: '0.2rem 0 0 1.4rem' }}>
+            <summary>
+              Equal-cost path, {path.label}: <span style={{ color: other.color }}>{other.label}</span>
+            </summary>
+            <div className="text-muted">{path.summary}</div>
+            <HopList hops={path.hops} />
+          </details>
+        );
+      })}
     </div>
+  );
+}
+
+/** The hops of a path, numbered, each with what it applies and the state of its interfaces. */
+function HopList({ hops }: { hops: PathHop[] }) {
+  if (!hops.length) return null;
+  return (
+    <ol style={{ listStyle: 'none', margin: '0.15rem 0 0 0', padding: 0 }}>
+      {hops.map((hop, index) => {
+        const hopMark = statusMark(hop.status);
+        return (
+          <li key={`${index}|${hop.node ?? 'internet'}`} style={{ marginTop: '0.2rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <span aria-label={hop.status} style={{ color: hopMark.color, minWidth: '1em', textAlign: 'center' }}>
+                {hopMark.mark}
+              </span>
+              <span style={{ fontWeight: 600 }}>{hopTitle(hop, index)}</span>
+            </div>
+            {hop.items.map((item, itemIndex) => {
+              const mark = statusMark(item.status);
+              return (
+                <div key={itemIndex} style={{ display: 'flex', gap: '0.4rem', marginLeft: '1.4rem' }}>
+                  <span aria-label={item.status} style={{ color: mark.color, minWidth: '1em', textAlign: 'center' }}>
+                    {mark.mark}
+                  </span>
+                  <span>
+                    <span className="text-muted">{stageLabel(item.stage)} · </span>
+                    <strong>{itemWhere(item)}:</strong> {item.text}
+                    {item.ports ? <span className="text-muted"> Ports: {portsText(item.ports)}.</span> : null}
+                  </span>
+                </div>
+              );
+            })}
+            {interfaceLines(hop.interfaces).map((line) => (
+              <div
+                key={line.text}
+                style={{ display: 'flex', gap: '0.4rem', marginLeft: '1.4rem', color: line.warn ? WARNING : MUTED }}
+              >
+                <span aria-hidden="true" style={{ minWidth: '1em', textAlign: 'center' }}>
+                  {line.warn ? '⚠' : '≡'}
+                </span>
+                <span>Interface · {line.text}</span>
+              </div>
+            ))}
+            {hop.log_evidence && <HopLogEvidence evidence={hop.log_evidence} />}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -141,7 +172,18 @@ function Asymmetry({ result }: { result: PathTraceResult }) {
   );
 }
 
-function Result({ result, query }: { result: PathTraceResult; query: PathTraceQuery }) {
+/** The switch and port one end of the flow is plugged into, or why it is not known. */
+function AccessPort({ title, end }: { title: string; end: PathEnd | undefined }) {
+  if (!end?.access) return null;
+  return (
+    <div>
+      <strong>{title}</strong>: {end.address} · {end.access.text}
+    </div>
+  );
+}
+
+/** A trace under its verdict: the ports, the hops each way, the asymmetry and the notes. */
+export function TraceResult({ result, query }: { result: PathTraceResult; query: PathTraceQuery }) {
   const source = result.source?.address || query.source;
   const destination = result.destination?.address || result.destination_app?.address || traceDestination(query);
   const ports = portsText(result.ports);
@@ -152,6 +194,8 @@ function Result({ result, query }: { result: PathTraceResult; query: PathTraceQu
           <strong>Internet application</strong>: {destinationAppText(result.destination_app)}.
         </div>
       )}
+      <AccessPort title="Source switch port" end={result.source} />
+      <AccessPort title="Destination switch port" end={result.destination} />
       {ports && (
         <div>
           <strong>Ports end to end</strong>: {ports}.
@@ -243,7 +287,8 @@ export function PathTrace({
     head = (
       <span>
         <strong style={{ color: verdict.color }}>{verdict.label}</strong>
-        {data.traffic ? <span className="text-muted"> ({data.traffic})</span> : null}: {data.summary}
+        {data.traffic ? <span className="text-muted"> ({data.traffic})</span> : null}
+        {data.as_of ? <span className="text-muted"> as of {formatBackendDateTime(data.as_of)}</span> : null}: {data.summary}
       </span>
     );
   }
@@ -261,7 +306,7 @@ export function PathTrace({
           {verdictWord(other)}
         </div>
       )}
-      {data?.applies && <Result result={data} query={shownQuery} />}
+      {data?.applies && <TraceResult result={data} query={shownQuery} />}
     </div>
   );
 }

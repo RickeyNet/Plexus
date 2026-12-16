@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { DataSet, Network } from 'vis-network/standalone';
 import type { Edge as VisEdge, Node as VisNode, Options as VisOptions } from 'vis-network';
 
@@ -30,7 +30,8 @@ import {
   type UtilizationStreamEdge,
 } from '@/api/topology';
 import { groupLabel, useInventoryGroups } from '@/api/inventory';
-import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type TopologyExportPath } from '@/api/meraki';
+import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type PathTraceQuery, type TopologyExportPath } from '@/api/meraki';
+import { useAuthStatus } from '@/api/auth';
 import { useRecordToolHistory } from '@/api/toolHistory';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { FieldError } from '@/components/FieldError';
@@ -38,11 +39,15 @@ import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
+import { localInputToIso, toLocalInputValue } from '@/lib/datetime';
 import { parseBoundedInt } from '@/lib/numberInput';
 import { sourceUserError } from '@/lib/sourceUser';
+import { canWriteFeature } from '@/lib/tabGating';
 import { mixColors, themeColor, withAlpha } from '@/lib/themeColors';
+import { parseDetailId, PATH_TEST_PARAM } from '@/lib/serviceMonitoringPaths';
+import { PATH_RUN_PARAM, readRunUrl, readTraceUrl, SAVED_PATH_PARAM, writeTraceUrl } from '@/lib/tracePath';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useLinkedParam } from '@/lib/useLinkedParam';
+import { useDetailParam, useLinkedParam, useSetParams } from '@/lib/useLinkedParam';
 import { AddToInventoryModal } from './AddToInventoryModal';
 import { BulkAddToInventoryModal } from './BulkAddToInventoryModal';
 import { buildInventoryAddRows } from './inventoryAdd';
@@ -105,6 +110,10 @@ import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
 import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
 import { PathTrace } from './PathTracePanel';
+import { RunOnMapCard } from './RunOnMapCard';
+import { SavedPathFormModal } from './SavedPathFormModal';
+import { SavedPathsModal } from './SavedPathsModal';
+import { openTrace, traceUrlOf } from './traceUrl';
 import { HISTORY_SETTLE_MS, droppedNote, historyWorthy, pathHistoryKey, pathHistoryLabel, restorePicks, type PathHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
 import { legKey, mergeHighlights, pathTraceQuery, reverseTraceQuery, uncheckedTraceNote, type TraceHighlight } from './pathTrace';
@@ -162,6 +171,10 @@ interface SearchResult {
 }
 
 const MAX_SEARCH_RESULTS = 40;
+// How long an open trace must stay put before its URL is written.
+const TRACE_URL_SETTLE_MS = 300;
+// History state of a URL Path Mode wrote itself: the trace it names is already open.
+const OWN_TRACE_STATE = { ownTrace: true };
 // Site frame padding: roomy for free-form layouts, snug for the tidy tree,
 // whose rows leave just enough space between sites for a frame and its title.
 const SITE_FRAME = { padX: 75, padY: 75, font: 26 };
@@ -216,6 +229,13 @@ export function Topology() {
   const [pathTraffic, setPathTraffic] = useState('');
   // The user the traced flows are from (a name or an email), empty for none.
   const [pathUser, setPathUser] = useState('');
+  // The past date the legs are traced as of, as the input has it (local time); '' for today.
+  const [pathAsOf, setPathAsOf] = useState('');
+  const [savedPathsOpen, setSavedPathsOpen] = useState(false);
+  const auth = useAuthStatus().data;
+  const canSavePaths = canWriteFeature('topology', auth) && !auth?.object_scope?.restricted;
+  // The traced leg being saved.
+  const [savingPath, setSavingPath] = useState<PathTraceQuery | null>(null);
   // Map highlight of each traced leg (by legKey): the request hops shown.
   const [traceHighlights, setTraceHighlights] = useState<Record<string, TraceHighlight | null>>({});
   const [pathSubnetInput, setPathSubnetInput] = useState('');
@@ -224,6 +244,14 @@ export function Topology() {
   const [pathSubnetChoices, setPathSubnetChoices] = useState<MerakiSubnet[]>([]);
   const [pathSiteInput, setPathSiteInput] = useState('');
   const [pathNote, setPathNote] = useState('');
+  // The destination of a trace opened with no source: the next pick goes before it.
+  const [pathLastKey, setPathLastKey] = useState('');
+  // The destination of a linked trace, looked up once its source is chosen in "is at".
+  const [pathNextEnd, setPathNextEnd] = useState('');
+  // The picks of the last trace opened from a URL: the view moves to them.
+  const [linkedPicks, setLinkedPicks] = useState<PathPick[] | null>(null);
+  // Map highlight of the path test run the URL names.
+  const [runHighlight, setRunHighlight] = useState<TraceHighlight | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [spacing, setSpacing] = useState(220);
   const [repulsion, setRepulsion] = useState(8000);
@@ -270,6 +298,27 @@ export function Topology() {
       { replace: true },
     );
   }, [setSearchParams]);
+  // `?trace_src=&trace_dst=` (lib/tracePath.ts) opens Path Mode on that trace
+  // once the map and its subnets are in. Path Mode writes the same parameters
+  // for the trace it has open, so only a URL it did not write is opened.
+  const location = useLocation();
+  const urlTrace = useMemo(() => readTraceUrl(searchParams), [searchParams]);
+  const urlTraceKey = urlTrace ? JSON.stringify(urlTrace) : '';
+  const [seenTraceKey, setSeenTraceKey] = useState(urlTraceKey);
+  const [pendingTrace, setPendingTrace] = useState(urlTrace);
+  if (urlTraceKey !== seenTraceKey) {
+    setSeenTraceKey(urlTraceKey);
+    const own = (location.state as Partial<typeof OWN_TRACE_STATE> | null)?.ownTrace === true;
+    if (urlTrace && !own) setPendingTrace(urlTrace);
+  }
+  // `?path_test=&path_run=` draws the hops of a path test run on the map.
+  const setUrlParams = useSetParams();
+  const urlRun = useMemo(() => readRunUrl(searchParams), [searchParams]);
+  const closeRun = useCallback(() => {
+    if (urlRun) setUrlParams({ [PATH_TEST_PARAM]: null, [PATH_RUN_PARAM]: null });
+  }, [urlRun, setUrlParams]);
+  // `?saved_path=` opens one saved path over the map.
+  const savedPathDetail = useDetailParam(SAVED_PATH_PARAM, parseDetailId);
   // Search text behind the current highlight / open details pane, so the
   // Meraki tabs can mark the rows that matched.
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -1303,6 +1352,21 @@ export function Topology() {
     }, 50);
   }
 
+  // Move the view to the devices of a linked trace or run, once per set of
+  // devices: a refresh that draws the same path leaves the view alone.
+  const fittedNodesRef = useRef('');
+  function fitNodes(ids: Set<number | string>, step = '') {
+    const key = [...ids, step].join('|');
+    if (!ids.size || key === fittedNodesRef.current) return;
+    fittedNodesRef.current = key;
+    cancelFit();
+    // After the panel above the map has grown and the map box has its height.
+    fitTimerRef.current = setTimeout(() => {
+      fitTimerRef.current = null;
+      networkRef.current?.fit({ nodes: [...ids] as never[], animation: { duration: 500, easingFunction: 'easeInOutQuad' } });
+    }, 250);
+  }
+
   function cancelFit() {
     if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
     fitTimerRef.current = null;
@@ -1586,7 +1650,7 @@ export function Topology() {
   const pathSiteList = useMemo(() => pathSites(data?.nodes ?? []), [data]);
   // Inventory hosts have subnets too (SVIs, routed ports), so the index is
   // read even when the map has no integration sites.
-  const subnetsQuery = useMerakiSubnets(pathMode);
+  const subnetsQuery = useMerakiSubnets(pathMode || pendingTrace !== null);
   // Map node of every snapshot reference and inventory host (a Meraki device
   // that is also an inventory host resolves to the host's node).
   const merakiNodes = useMemo(() => merakiNodeIndex(data?.nodes ?? []), [data]);
@@ -1609,12 +1673,32 @@ export function Topology() {
   // Read by the map's click handler, which is bound once per network build.
   const pathSubnetsRef = useRef(pathSubnets);
   pathSubnetsRef.current = pathSubnets;
+  if (pendingTrace && data?.nodes.length && !subnetsQuery.isPending) {
+    const opened = openTrace(pendingTrace, { subnets: pathSubnets.list, owners: pathSubnets.owners, nodes: data.nodes });
+    setPendingTrace(null);
+    setPathMode(true);
+    setPathPicks(opened.picks);
+    setLinkedPicks(opened.picks);
+    setPathLastKey(opened.lastKey);
+    setPathNextEnd(opened.next);
+    setPathTraffic(pendingTrace.traffic);
+    setPathUser('');
+    setPathSiteInput('');
+    setPathSubnetInput(opened.input);
+    setPathSubnetChoices(opened.choices);
+    setPathNote(opened.note);
+    setPathAsOf('');
+    setDetailsNode(null);
+    setDetailsEdge(null);
+    setSearchPanelOpen(false);
+  }
   const pathResult = useMemo(() => connectPicks(pathPicks, data?.edges ?? []), [pathPicks, data]);
   const trafficFilter = useMemo(() => parseTraffic(pathTraffic), [pathTraffic]);
   const pathUserError = sourceUserError(pathUser);
   // The user the legs are traced for, once typing stops: every trace walks the whole map.
   const tracedUser = useDebouncedValue(pathUser.trim(), 500);
   const tracedUserOk = sourceUserError(tracedUser) === null;
+  const tracedAsOf = useDebouncedValue(localInputToIso(pathAsOf), 500);
   // Legs between two subnets or addresses, which the server traces hop by hop.
   const pathHasTraceLeg = pathResult.legs.some((leg) => pathTraceQuery(leg.from, leg.to, { protocol: '' }) !== null);
   // The HTML export carries the open path and the traces Plexus runs for it
@@ -1638,6 +1722,28 @@ export function Topology() {
     const timer = setTimeout(() => recordPathHistory({ data, key: pathHistoryKey(data) }), HISTORY_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [pathMode, pathPicks, historyTraffic, historyUser, trafficFilter, tracedUserOk, recordPathHistory]);
+  // The URL follows the trace that is open, so it can be reloaded, sent or
+  // linked; not while a linked trace still waits for the map or for a choice.
+  const openTraceUrl = useMemo(
+    () => (pathMode ? traceUrlOf(pathPicks, trafficFilter, pathLastKey) : null),
+    [pathMode, pathPicks, trafficFilter, pathLastKey],
+  );
+  const traceUrlHeld = pendingTrace !== null || pathSubnetChoices.length > 0;
+  useEffect(() => {
+    if (traceUrlHeld) return;
+    const params = new URLSearchParams(location.search);
+    writeTraceUrl(params, openTraceUrl);
+    if (pathMode) {
+      params.delete(PATH_TEST_PARAM);
+      params.delete(PATH_RUN_PARAM);
+    }
+    const query = params.toString();
+    if (query === new URLSearchParams(location.search).toString()) return;
+    const timer = setTimeout(() => {
+      void navigate({ pathname: location.pathname, search: query ? `?${query}` : '' }, { replace: true, state: OWN_TRACE_STATE });
+    }, TRACE_URL_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [traceUrlHeld, openTraceUrl, pathMode, location.pathname, location.search, navigate]);
   const setLegHighlight = useCallback((key: string, highlight: TraceHighlight | null) => {
     setTraceHighlights((prev) => ((prev[key] ?? null) === highlight ? prev : { ...prev, [key]: highlight }));
   }, []);
@@ -1651,8 +1757,24 @@ export function Topology() {
     if (!pathMode) return;
     restoreOriginalColors();
     if (pathPicks.length) highlightPath(pathHighlight.nodeIds, pathHighlight.edgeIds);
+    // Again once the trace is in: its hops make the panel higher and the map lower.
+    if (pathPicks === linkedPicks) fitNodes(pathHighlight.nodeIds, Object.values(traceHighlights).some(Boolean) ? 'traced' : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathMode, pathHighlight, positions, layout]);
+  // The hops of a path test run, drawn while Path Mode is off. A search may
+  // have taken the map over by the time the run is closed: its colours stay.
+  const runDrawnRef = useRef(false);
+  useEffect(() => {
+    if (pathMode || !runHighlight) return;
+    restoreOriginalColors();
+    highlightPath(runHighlight.nodeIds, runHighlight.edgeIds);
+    fitNodes(runHighlight.nodeIds);
+    runDrawnRef.current = true;
+    return () => {
+      if (runDrawnRef.current) restoreOriginalColors();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathMode, runHighlight, positions, layout]);
 
   // The search panel keeps `onHighlight` in a useEffect dep array, so the
   // callback identity must be stable across parent re-renders. Stash the
@@ -1836,10 +1958,9 @@ export function Topology() {
     }
     if (!networkRef.current || !data?.nodes.length) return;
     setPathMode(true);
-    setPathPicks([]);
+    clearPathPicks();
     setPathSiteInput('');
     setPathSubnetInput('');
-    setPathNote('');
     setDetailsNode(null);
     setDetailsEdge(null);
     // Search-highlight and path-mode share originalColorsRef; close the
@@ -1854,16 +1975,25 @@ export function Topology() {
       return;
     }
     if (pathMode) clearPathMode();
+    closeRun();
     setSearchPanelOpen(true);
   }
 
   function clearPathMode() {
     setPathMode(false);
-    setPathPicks([]);
+    clearPathPicks();
+    setPathAsOf('');
     setPathSiteInput('');
     setPathSubnetInput('');
-    setPathNote('');
     restoreOriginalColors();
+  }
+
+  function clearPathPicks() {
+    setPathPicks([]);
+    setPathLastKey('');
+    setPathNextEnd('');
+    setPathSubnetChoices([]);
+    setPathNote('');
   }
 
   // Add the pick to the path, or take it off when it is already on it.
@@ -1876,7 +2006,7 @@ export function Topology() {
       setPathNote(`A path connects up to ${MAX_PATH_ENDPOINTS} devices, sites or subnets. Remove one first.`);
       return;
     } else {
-      next = [...current, pick];
+      next = current.length === 1 && current[0].key === pathLastKey ? [pick, ...current] : [...current, pick];
     }
     pathPicksRef.current = next;
     setPathPicks(next);
@@ -1889,12 +2019,13 @@ export function Topology() {
     const nodes = new Set<number | string>((data?.nodes ?? []).map((n) => n.id));
     const { picks, dropped } = restorePicks(entry.picks ?? [], (node) => nodes.has(node));
     pathPicksRef.current = picks;
+    clearPathPicks();
     setPathPicks(picks);
     setPathTraffic(entry.traffic ?? '');
     setPathUser(entry.user ?? '');
+    setPathAsOf('');
     setPathSiteInput('');
     setPathSubnetInput('');
-    setPathSubnetChoices([]);
     setPathNote(droppedNote(dropped));
   }
 
@@ -1957,6 +2088,7 @@ export function Topology() {
   // address or network is resolved to the subnet that contains it. Returns
   // whether a subnet was added.
   function handlePathSubnetInput(value: string, typed = false): boolean {
+    setPathNextEnd('');
     const node = pathSubnets.owners.get(value.trim());
     const inSubnets = node !== undefined || typed ? findSubnets(value, pathSubnets.list) : [];
     // A DNS name or URL stands for the addresses of the host that answers to it.
@@ -2017,7 +2149,8 @@ export function Topology() {
   // One of the "is at" choices picked for the typed address.
   function pickPathSubnetChoice(key: string) {
     const subnet = pathSubnetChoices.find((s) => `${s.org_ref}|${s.node_id}|${s.cidr}` === key);
-    if (subnet) addPathSubnet(subnet, pathSubnetInput);
+    // A linked trace whose two ends are both at several places: now the other one.
+    if (subnet && addPathSubnet(subnet, pathSubnetInput) && pathNextEnd) handlePathSubnetInput(pathNextEnd, true);
   }
 
   function pathLabel(nodeId: number | string | undefined): string {
@@ -2033,6 +2166,7 @@ export function Topology() {
     // Always reset to baseline first so successive searches don't accumulate
     // dimming, and entering search mode also clears any path-mode overlay.
     restoreOriginalColors();
+    runDrawnRef.current = false;
 
     if (!target || target.nodeIds.length === 0) return;
 
@@ -2742,6 +2876,21 @@ export function Topology() {
                   style={{ width: 210 }}
                 />
               )}
+              {pathHasTraceLeg && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                  As of
+                  <input
+                    type="datetime-local"
+                    className="form-input form-input-sm"
+                    title="Trace with the route tables, configuration backups and collections Plexus kept from a past date; empty traces today's data"
+                    max={toLocalInputValue(new Date())}
+                    value={pathAsOf}
+                    onChange={(e) => setPathAsOf(e.target.value)}
+                    style={{ width: 'auto' }}
+                  />
+                </label>
+              )}
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSavedPathsOpen(true)}>Saved paths</button>
               <HistoryMenu<PathHistoryData>
                 kind="path"
                 noun={{ one: 'trace', many: 'traces' }}
@@ -2749,7 +2898,7 @@ export function Topology() {
                 onOpen={openHistoryTrace}
                 enabled={pathMode}
               />
-              <button type="button" className="btn btn-sm btn-secondary" onClick={() => { setPathPicks([]); setPathNote(''); setPathSubnetChoices([]); }} disabled={!pathPicks.length}>Clear</button>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={clearPathPicks} disabled={!pathPicks.length}>Clear</button>
             </div>
             <FieldError id="topology-path-user-error">
               {pathHasTraceLeg && pathUserError ? `User name: ${pathUserError} The legs are traced again once it is fixed.` : null}
@@ -2777,7 +2926,11 @@ export function Topology() {
                 {/* A traced leg lists the hops of its trace (PathTrace below) instead of the drawn path. */}
                 {leg.internet ? (
                   traceHighlights[legKey(leg)]?.nodeIds.size ? null : (
-                    <span className="text-muted">out to the internet; an application is not on the map.</span>
+                    <span className="text-muted">
+                      {leg.from.app || leg.to.app
+                        ? 'out to the internet; an application is not on the map.'
+                        : 'no path drawn; an end is in no collected subnet.'}
+                    </span>
                   )
                 ) : leg.sameDevice ? (
                   <>Same device - routed locally by {pathLabel(leg.from.node)}.</>
@@ -2796,14 +2949,22 @@ export function Topology() {
                 ))}
                 {(() => {
                   const key = legKey(leg);
-                  const query = trafficFilter && tracedUserOk ? pathTraceQuery(leg.from, leg.to, trafficFilter, tracedUser) : null;
-                  if (query) {
+                  const today = trafficFilter && tracedUserOk ? pathTraceQuery(leg.from, leg.to, trafficFilter, tracedUser) : null;
+                  if (today) {
+                    const query = tracedAsOf ? { ...today, as_of: tracedAsOf } : today;
                     return (
-                      <PathTrace
-                        forward={query}
-                        backward={reverseTraceQuery(query)}
-                        onHighlight={(highlight) => setLegHighlight(key, highlight)}
-                      />
+                      <>
+                        <PathTrace
+                          forward={query}
+                          backward={reverseTraceQuery(query)}
+                          onHighlight={(highlight) => setLegHighlight(key, highlight)}
+                        />
+                        {canSavePaths && (
+                          <button type="button" className="btn btn-sm btn-secondary" title="Keep this trace under a name, run it on a schedule and alert when it changes" onClick={() => setSavingPath(today)}>
+                            Save path
+                          </button>
+                        )}
+                      </>
                     );
                   }
                   const note = leg.sameDevice ? null : uncheckedTraceNote(leg.from, leg.to);
@@ -2822,6 +2983,37 @@ export function Topology() {
               </div>
             )}
           </div>
+        )}
+
+        {(savedPathsOpen || savedPathDetail.value !== null) && (
+          <SavedPathsModal
+            selectedId={savedPathDetail.value}
+            onSelect={(id) => {
+              setSavedPathsOpen(true);
+              if (id === null) savedPathDetail.close();
+              else savedPathDetail.open(id);
+            }}
+            onOpenMap={() => setSavedPathsOpen(false)}
+            onClose={() => {
+              setSavedPathsOpen(false);
+              savedPathDetail.close();
+            }}
+          />
+        )}
+        {savingPath && (
+          <SavedPathFormModal query={savingPath} onClose={() => setSavingPath(null)} onSaved={(saved) => savedPathDetail.open(saved.id)} />
+        )}
+
+        {urlRun && !pathMode && data && data.nodes.length > 0 && (
+          <RunOnMapCard
+            key={`${urlRun.testId}|${urlRun.runId ?? ''}`}
+            testId={urlRun.testId}
+            runId={urlRun.runId}
+            nodes={data.nodes}
+            edges={data.edges}
+            onHighlight={setRunHighlight}
+            onClose={closeRun}
+          />
         )}
 
         {/* With a map the message floats over it; without one there is nothing to float over. */}

@@ -29,6 +29,18 @@ Modules imported mostly by `pages-network` files (part 4 of 4). Each exported `s
 - `useDeletePeering`: `POST /api/routing/peerings` → `netcontrol/routes/routing.py:create_bgp_peering`; `PUT /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:update_bgp_peering`; `DELETE /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:delete_bgp_peering` · used by `pages/Routing/PeeringsTab.tsx`
 - `useAcceptSuggestions`: `POST /api/routing/suggestions/accept` → `netcontrol/routes/routing.py:accept_suggestions` · used by `pages/Routing/SuggestDialog.tsx`
 
+## netcontrol/static/frontend/src/api/savedPaths.ts
+
+- `useSavedPaths`: `GET /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:list_saved_paths_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPathRuns`: `GET /api/topology/saved-paths/{id}/runs` → `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPathRun`: `GET /api/topology/saved-paths/{id}/runs/{runId}` → `netcontrol/routes/saved_paths.py:get_saved_path_run_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPathComparison`: `GET /api/topology/saved-paths/{id}/compare` → `netcontrol/routes/saved_paths.py:compare_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useCreateSavedPath`: `POST /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:create_saved_path_api` · used by `pages/Topology/SavedPathFormModal.tsx`
+- `useUpdateSavedPath`: `PUT /api/topology/saved-paths/{id}` → `netcontrol/routes/saved_paths.py:update_saved_path_api` · used by `pages/Topology/SavedPathFormModal.tsx`
+- `useDeleteSavedPath`: `DELETE /api/topology/saved-paths/{id}` → `netcontrol/routes/saved_paths.py:delete_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useRunSavedPath`: `POST /api/topology/saved-paths/{id}/run` → `netcontrol/routes/saved_paths.py:run_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useAcceptSavedPath`: `POST /api/topology/saved-paths/{id}/accept` → `netcontrol/routes/saved_paths.py:accept_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
+
 ## netcontrol/static/frontend/src/api/sourceImport.ts
 
 - `useImportableDevices`: `GET /api/sources/{orgRef}/importable-devices` → `netcontrol/routes/source_import.py:importable_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`

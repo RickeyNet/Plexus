@@ -9,8 +9,10 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
+import { TracePathLink } from '@/components/TracePathLink';
 import { formatBackendTimestamp } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
+import { probeTrace, tracePath } from '@/lib/tracePath';
 
 import { formatUptimePct } from './helpers';
 import { AppFactsPanel } from './ProbeAppFacts';
@@ -59,6 +61,7 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
   const failed = useMemo(() => failedChecks(results ?? []), [results]);
   const summary = query.data?.summary;
   const why = probeReasonLine(probe);
+  const trace = probeTrace(probe);
 
   return (
     <Modal isOpen onClose={onClose} title={`Probe: ${probe.name}`} size="large">
@@ -69,6 +72,15 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
             <code>{probeTargetText(probe)}</code>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            {trace && (
+              <TracePathLink
+                to={tracePath(trace)}
+                className="btn btn-sm btn-secondary"
+                title="Trace through the routes, policies and NAT Plexus collected, from where the probe runs to what it checks"
+              >
+                Trace path
+              </TracePathLink>
+            )}
             <PeriodSelect id={`${fid}-period`} value={hours} options={PERIODS} onChange={setHours} />
           </div>
         </div>
