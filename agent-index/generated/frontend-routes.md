@@ -12,7 +12,7 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/mac-tracking` → redirect to `/network-tools`
 - `/traffic-analysis` → redirect to `/network-tools/traffic`
 - `/federation` → `Federation` (`@/pages/Federation/Federation`)
-- `/floor-plan` → `FloorPlan` (`@/pages/FloorPlan/FloorPlan`)
+- `/floor-plan/:tab?` → `FloorPlan` (`@/pages/FloorPlan/FloorPlan`)
 - `/inventory` → `Inventory` (`@/pages/Inventory/Inventory`)
 - `/hardware/:tab?` → `Hardware` (`@/pages/Hardware/Hardware`)
 - `/ipam/:tab?` → `Ipam` (`@/pages/Ipam/Ipam`)

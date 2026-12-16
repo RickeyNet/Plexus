@@ -195,6 +195,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `FloorCanvas.test.tsx`: The Floor Plans canvas draws the open plan's image and that plan's pins.
 - `PlanStrip.test.tsx`: The plan strip of the Floor Plans page: one tab per plan, the main mark, and the actions on the open plan.
+- `SiteMap.test.tsx`: The Site map of the Floor Plans page: sites placed by latitude and longitude, and the ones without a place listed instead.
 - `modals.test.tsx`
 - `planModals.test.tsx`: The plan dialogs of the Floor Plans page: several images at once, the list of files that failed, rename and replace image.
 - `plans.test.ts`: The open plan, the plan confirmations' wording and the upload loop of the Floor Plans page.

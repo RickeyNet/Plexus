@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   '/lab': 'Lab / Digital Twin',
   '/federation': 'Federation',
   '/floor-plan': 'Floor Plans',
+  '/floor-plan/map': 'Floor Plans · Site map',
   '/inventory': 'Inventory',
   '/hardware': 'Hardware · Components',
   '/hardware/changes': 'Hardware · Changes',

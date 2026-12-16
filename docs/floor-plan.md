@@ -23,7 +23,8 @@ positions of a Meraki network, see [AP planner](ap-planner.md).
 - Have the drawings of each floor ready: JPEG, PNG, GIF, WebP or SVG, 20 MB
   each at most.
 
-The page has two panels. The left panel lists sites, and under the selected
+The page has two tabs: **Floor plans** and **Site map** (see
+[Site map](#site-map)). **Floor plans** has two panels. The left panel lists sites, and under the selected
 site, its floors. The right panel shows the selected floor: its toolbar, a
 strip with one tab per plan, and the open plan with its pins.
 
@@ -42,6 +43,30 @@ strip with one tab per plan, and the open plan with its pins.
 3. Select **Create Site**.
 
 A name that already exists is refused with "Site name '...' already exists."
+
+## Site map
+
+**Observe > Floor Plans > Site map** draws every site you may see on a world
+map, at its **Latitude** and **Longitude**, in the color of its health. The
+health is that of the worst device in the site, as under **Monitoring >
+Devices**:
+
+| Marker color | Site state |
+|---|---|
+| Red | Down or Critical |
+| Yellow | Warning |
+| Green | OK |
+| Gray | Unreachable, Unknown, or No devices |
+
+Hover over a marker to read the site's name, state and device counts. The
+lists below the map give the same for each site, worst first. A site without
+both a latitude and a longitude is not drawn; it is listed under **Not on the
+map**. Set both when you add the site; to change them on a site that exists,
+use the API (`PUT /api/geo/sites/{site_id}`).
+
+The map zooms to fit the located sites. Its outline is a rough sketch of the
+continents, meant for orientation only, and loads nothing from outside your
+server.
 
 ## Add a floor
 

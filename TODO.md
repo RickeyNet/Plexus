@@ -609,8 +609,14 @@ not queued (each needs a choice first).
   follow it); files: `netcontrol/routes/geolocation.py`,
   `routes/db/geolocation.py`, `tests/test_geolocation.py`, `docs/floor-plan.md`,
   `CHANGELOG.md`.
-  Left: the map that draws the sites with their state, and a site's list of
-  flagged devices.
+  Part 2 of 3 done 2026-12-16: **Floor Plans > Site map** (`/floor-plan/map`)
+  draws located sites in their health state over a rough built-in outline and
+  lists the unlocated ones; files: `netcontrol/static/frontend/src/`
+  `pages/FloorPlan/SiteMap.tsx`, `siteGeography.ts`, `worldOutline.ts`,
+  `SiteMap.test.tsx`, `FloorPlan.tsx`, `api/floorPlan.ts`,
+  `lib/breadcrumbs.ts`, `App.tsx`, `docs/floor-plan.md`, `CHANGELOG.md`.
+  Left: a site's list of flagged devices. The outline is hand-picked points; a
+  detailed one needs a map data package (a dependency choice).
 - [ ] **MP-14 [S]: Drill-down remnants** - left by MC-06, MC-14, MC-18:
   `RouteSnapshotsModal` names its device only in the dialog title, unlinked
   (rule 1); an old Graph Templates, Host Templates or Graph Trees link

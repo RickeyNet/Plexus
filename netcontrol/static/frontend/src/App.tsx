@@ -219,7 +219,7 @@ export function App() {
           <Route path="/mac-tracking" element={<Navigate to="/network-tools" replace />} />
           <Route path="/traffic-analysis" element={<Navigate to="/network-tools/traffic" replace />} />
           <Route path="/federation" element={<Federation />} />
-          <Route path="/floor-plan" element={<FloorPlan />} />
+          <Route path="/floor-plan/:tab?" element={<FloorPlan />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/hardware/:tab?" element={<Hardware />} />
           <Route path="/ipam/:tab?" element={<Ipam />} />

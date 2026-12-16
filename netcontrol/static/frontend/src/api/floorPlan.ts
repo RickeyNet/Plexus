@@ -59,6 +59,10 @@ export interface GeoSiteSummary {
   floor_count: number;
   /** Hosts whose site is this one, when the server reports it. */
   host_count?: number | null;
+  /** The worst health state of the site's hosts; null: no host (`/geo/overview` only). */
+  health_state?: string | null;
+  /** The site's hosts by health state (`/geo/overview` only). */
+  health_counts?: Record<string, number>;
 }
 
 /** A row of GET `/api/geo/sites`. */
