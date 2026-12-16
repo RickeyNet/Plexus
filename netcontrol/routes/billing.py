@@ -175,8 +175,8 @@ def _get_billing_period_range(
 async def _partial_from(circuit: dict, period_start: str) -> str:
     """Where the interface's stored samples begin when that is after the
     period's start, as the period's own times are written; ``""`` when the
-    period is covered from its start. Interface samples are kept
-    ``metrics_engine.INTERFACE_TS_RETENTION_DAYS`` days, so a period
+    period is covered from its start. Interface samples are kept the
+    ``interface_detail_retention_days`` monitoring setting, so a period
     generated long after it ended has lost its first samples, and a circuit
     newer than its period never had them."""
     begins = parse_time(period_start)

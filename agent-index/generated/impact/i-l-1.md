@@ -76,7 +76,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_error_stats_for_host`
   - `netcontrol/routes/metrics_engine.py:store_interface_error_metrics_from_poll` uses `upsert_interface_error_stats_batch`
   - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_error_stats_for_host`
-- Candidate tests: `tests/test_interface_errors.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_path_trace_paths.py`, `tests/test_sample_timestamptz.py`
+- Candidate tests: `tests/test_interface_errors.py`, `tests/test_metrics_rate_calc.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_path_trace_paths.py`, `tests/test_sample_timestamptz.py`
 
 ## `interface_inventory`
 
@@ -136,7 +136,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology.py:_write_links_and_stats` uses `upsert_interface_stats_batch`
   - `netcontrol/telemetry_receiver.py:_fill_if_indexes` uses `get_interface_stats_for_host`
   - `netcontrol/telemetry_receiver.py:store_samples` uses `get_interface_stats_for_host`
-- Candidate tests: `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py`, `tests/test_interface_rules.py`, `tests/test_metrics_rate_calc.py` (+1)
+- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py`, `tests/test_interface_rules.py` (+1)
 
 ## `interface_ts`
 
