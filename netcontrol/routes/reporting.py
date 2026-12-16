@@ -103,6 +103,7 @@ MAX_REPORT_DAYS = 3650
 _REPORT_DAY_PARAMS = {
     "availability": ("days", 30),
     "interface": ("days", 30),
+    "sla": ("days", 30),
     "ipam_forecast": ("lookback_days", 30),
     "ipam_history": ("days", 90),
 }
@@ -391,12 +392,20 @@ def _report_days(report_type: str, params: dict) -> int:
     return days
 
 
-async def _generate_report_rows(report_type: str, params: dict) -> list[dict]:
+async def _generate_report_rows(
+    report_type: str, params: dict, visible_hosts: frozenset[int] | None = None
+) -> list[dict]:
     group_id = params.get("group_id")
     host_id = params.get("host_id")
 
     if report_type == "availability":
         return await db.generate_availability_report_data(group_id, _report_days(report_type, params))
+    if report_type == "sla":
+        rows = await db.generate_sla_report_data(
+            _int_or_none(group_id), _int_or_none(host_id), _report_days(report_type, params)
+        )
+        # A scoped caller's report holds only the hosts they may read.
+        return rows if visible_hosts is None else [r for r in rows if int(r["host_id"]) in visible_hosts]
     if report_type == "compliance":
         return await db.generate_compliance_report_data(group_id)
     if report_type == "interface":
@@ -533,7 +542,7 @@ async def _execute_report_run(
 
     artifacts: list[dict] = []
     try:
-        rows = await _generate_report_rows(report_type, params)
+        rows = await _generate_report_rows(report_type, params, visible_hosts)
 
         await db.complete_report_run(run["id"], json.dumps(rows, default=str), len(rows), "completed")
 

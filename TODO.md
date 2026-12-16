@@ -521,9 +521,12 @@ not queued (each needs a choice first).
   (`_report_mail_files`, 8 MB cap, `attachments` on
   `notification_channels.deliver`); checked against a local SMTP sink in
   `tests/test_report_delivery.py`.
+  Slice 4 done 2026-12-15: the **SLA** report type (`generate_sla_report_data`,
+  per-host uptime, latency, jitter, loss, `sla_target_status` and window; scoped
+  callers see readable hosts; `tests/test_report_sla.py`).
   Left: a channel picker in the Schedules editor (the channel list is
   admin-only, so it needs a list a `reports` user may read), delivery
-  shown in History, SLA, alert and capacity report types.*
+  shown in History, alert and capacity report types.*
 - [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in

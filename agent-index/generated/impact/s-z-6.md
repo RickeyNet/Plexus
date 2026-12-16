@@ -4,6 +4,40 @@
 
 Tables from s to z (part 6 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `topology_sla_target_status`
+
+- Created in: 0091_add_topology_entity_metrics_and_sla
+- Queries (1):
+  - `routes/db/topology_availability.py`: `get_topology_sla_compliance`
+- Callers (2):
+  - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_sla_compliance`
+  - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_topology_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_sla_evaluation.py`
+
+## `topology_sla_target_status_history`
+
+- Created in: 0091_add_topology_entity_metrics_and_sla
+- Queries (2):
+  - `routes/db/topology_availability.py`: `get_topology_sla_compliance_history`, `purge_topology_entity_metrics`
+- Callers (2):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/monitoring.py:sla_compliance_history` uses `get_topology_sla_compliance_history` · `GET /api/sla/compliance/history` ← `api/monitoring.ts:useSlaComplianceHistory` (used by `pages/Monitoring/SlaTab.tsx`)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_sla_evaluation.py`
+
+## `topology_traffic_counters`
+
+- Created in: 0125_add_topology_traffic_counters
+- Queries (4):
+  - `routes/db/meraki.py`: `delete_meraki_org`
+  - `routes/db/topology_availability.py`: `purge_topology_entity_metrics`
+  - `routes/db/topology_traffic.py`: `get_topology_traffic_counters`, `save_topology_traffic_counters`
+- Callers (4):
+  - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/topology_traffic.py:record_collection_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
+  - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
+- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+25)
+
 ## `trap_syslog_events`
 
 - Created in: base schema
@@ -112,7 +146,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
   - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+81)
+- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+82)
 
 ## `users`
 
@@ -132,28 +166,3 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
 - Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
 - Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+91)
-
-## `validation_rules`
-
-- Created in: 0096_add_validation_rules
-- Queries (6):
-  - `routes/db/validation_rules.py`: `_name_taken`, `create_validation_rule`, `delete_validation_rule`, `get_validation_rule`, `list_validation_rules`, `update_validation_rule`
-- Callers (6):
-  - `netcontrol/data_validation.py:enabled_rules` uses `list_validation_rules`
-  - `netcontrol/routes/validation_rules.py:_rule_or_404` uses `get_validation_rule`
-  - `netcontrol/routes/validation_rules.py:create_rule` uses `create_validation_rule` · `POST /api/validation-rules` ← `api/validationRules.ts:useCreateValidationRule` (used by `pages/Settings/ValidationRuleModal.tsx`)
-  - `netcontrol/routes/validation_rules.py:delete_rule` uses `delete_validation_rule` · `DELETE /api/validation-rules/{rule_id}` ← `api/validationRules.ts:useDeleteValidationRule` (used by `pages/Settings/ValidationRulesTab.tsx`)
-  - `netcontrol/routes/validation_rules.py:list_rules` uses `list_validation_rules` · `GET /api/validation-rules` ← `api/validationRules.ts:useValidationRules` (used by `pages/Settings/ValidationRulesTab.tsx`)
-  - `netcontrol/routes/validation_rules.py:update_rule` uses `update_validation_rule` · `PUT /api/validation-rules/{rule_id}` ← `api/validationRules.ts:useUpdateValidationRule` (used by `pages/Settings/ValidationRuleModal.tsx`, `pages/Settings/ValidationRulesTab.tsx`)
-- Candidate tests: `tests/test_validation_rules.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_everywhere.py`
-
-## `vendor_alert_feeds`
-
-- Created in: 0132_add_vendor_alerts
-- Queries (5):
-  - `routes/db/vendor_alerts.py`: `claim_vendor_alert_feed`, `list_vendor_alert_feeds`, `record_vendor_alert_feed_poll`, `release_vendor_alert_feed`, `save_vendor_alert_feed_cursor`
-- Callers (3):
-  - `netcontrol/routes/vendor_alerts.py:_read` uses `record_vendor_alert_feed_poll`, `save_vendor_alert_feed_cursor`
-  - `netcontrol/routes/vendor_alerts.py:poll_source` uses `claim_vendor_alert_feed`, `release_vendor_alert_feed`
-  - `netcontrol/routes/vendor_alerts.py:settings_payload` uses `list_vendor_alert_feeds`
-- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`

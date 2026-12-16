@@ -3,7 +3,7 @@
 The Reports page turns data Plexus already collects into tables you can
 read on screen and download. It has four tabs:
 
-- **Generate** runs a report now: availability, compliance, interface
+- **Generate** runs a report now: availability, SLA, compliance, interface
   utilization or network documentation.
 - **History** lists past report runs and their downloads.
 - **Schedules** runs a report on its own every hour, day, week or month.
@@ -28,7 +28,7 @@ covers what is common to all reports and the other report types.
 1. Open **Reports** and stay on the **Generate** tab.
 2. Choose a **Report Type**.
 3. Choose a **Group**, or keep **All Groups**.
-4. For **Availability** and **Interface Utilization**, set **Days** (the
+4. For **Availability**, **SLA** and **Interface Utilization**, set **Days** (the
    look-back window; default 30). Compliance and network documentation have
    no **Days** field.
 5. Choose **Generate**.
@@ -45,6 +45,7 @@ the selected criteria." and offers no download.
 | Report Type | One row per | Columns |
 |---|---|---|
 | **Availability** | Host in the scope | host id, hostname, IP address, platform (`device_type`), group, total polls, OK polls, `uptime_pct`, average and maximum latency (ms), average packet loss, average CPU, average memory, `outage_count` |
+| **SLA** | Polled host in the scope with polls in the window | host id, hostname, IP address, group id, `window_start` and `window_end` (UTC), `uptime_pct`, `down_seconds`, `unknown_seconds`, average latency (ms), jitter (ms), average packet loss, total polls, `sla_target_status` |
 | **Compliance** | Stored compliance scan result | host id, hostname, IP address, platform, group, profile id and name, status, total, passed and failed rules, scan time |
 | **Interface Utilization** | Interface that has samples in the window | hostname, IP address, interface index, name and speed (Mbps), samples, average and peak in/out (bps), average and peak utilization (%) |
 | **Network Documentation** | Section entry | See [network-documentation-usage.md](network-documentation-usage.md) |
@@ -53,6 +54,14 @@ What the numbers mean:
 
 - **`uptime_pct`** is OK polls divided by all polls in the window, times 100.
   A host with no polls in the window shows `0`.
+- **SLA** figures are the ones on the Monitoring SLA page over the last
+  **Days**: `uptime_pct` is time-weighted (time with no known state and
+  maintenance windows are left out). `sla_target_status` is the worst result
+  (`met`, `warn`, `breach` or `no_data`) of the host's SLA targets from their
+  latest evaluation, made over each target's own period, so it can cover a
+  different period than the window columns. It is empty when no target has
+  been evaluated. A scoped user gets only the hosts they may read and must
+  pick a group or host in their scope.
 - **`outage_count`** counts transitions of the host to `down` in the window.
 - **Compliance** rows are every stored scan result for the hosts in scope,
   newest first, not only the latest scan per host.
@@ -87,7 +96,7 @@ how often they run, the last run and who saved them.
 
 1. Choose **New Schedule**.
 2. Enter a **Name**, a **Report Type**, a **Group** (or **All Groups**) and,
-   for availability and interface reports, **Days** (1 to 3650).
+   for availability, SLA and interface reports, **Days** (1 to 3650).
 3. Pick **Runs**: **Every hour**, **Every day**, **Every week**, **Every
    month** or **Off (never runs by itself)**.
 4. Choose **Create**.

@@ -47,6 +47,7 @@ __all__ = [
     "get_report_runs",
     "get_report_run",
     "generate_availability_report_data",
+    "generate_sla_report_data",
     "generate_compliance_report_data",
     "generate_interface_report_data",
     "generate_network_documentation_report_data",
@@ -392,6 +393,48 @@ async def generate_availability_report_data(
         return rows
     finally:
         await db.close()
+
+
+async def generate_sla_report_data(
+    group_id: int | None = None,
+    host_id: int | None = None,
+    days: int = 30,
+    now: datetime | None = None,
+) -> list[dict]:
+    """SLA report rows, one per polled host with data in the window
+    ``[now - days, now)``: the SLA figures of ``get_sla_summary`` (uptime,
+    latency, jitter, packet loss) with the worst result of the host's SLA
+    targets from their latest stored evaluation (``sla_target_status``: made
+    over each target's own ``window_days``, not over the report's ``days``)
+    and the window the figures cover (``window_start``, ``window_end``, UTC). ``group_id`` and ``host_id``
+    narrow the hosts."""
+    end_at = (now or datetime.now(UTC)).astimezone(UTC)
+    summary = await _dbcore.get_sla_summary(group_id=group_id, days=days, now=end_at)
+    window_end = end_at.strftime("%Y-%m-%d %H:%M:%S")
+    window_start = (end_at - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = []
+    for h in summary["hosts"]:
+        if host_id is not None and int(h["host_id"]) != int(host_id):
+            continue
+        rows.append(
+            {
+                "host_id": h["host_id"],
+                "hostname": h["hostname"],
+                "ip_address": h["ip_address"],
+                "group_id": h["group_id"],
+                "window_start": window_start,
+                "window_end": window_end,
+                "uptime_pct": h["uptime_pct"],
+                "down_seconds": h["down_seconds"],
+                "unknown_seconds": h["unknown_seconds"],
+                "avg_latency_ms": h["avg_latency_ms"],
+                "jitter_ms": h["jitter_ms"],
+                "avg_packet_loss_pct": h["avg_packet_loss_pct"],
+                "total_polls": h["total_polls"],
+                "sla_target_status": h["sla_status"] or "",
+            }
+        )
+    return rows
 
 
 async def generate_compliance_report_data(

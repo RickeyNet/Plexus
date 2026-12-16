@@ -146,7 +146,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (4): `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (4): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py`, `tests/test_retention_latest_rows.py` (+33)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py`, `tests/test_retention_latest_rows.py` (+34)
 
 ## `notification_outbox`
 

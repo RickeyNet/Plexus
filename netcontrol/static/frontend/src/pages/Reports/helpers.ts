@@ -67,12 +67,13 @@ export function parseCircuitAmounts(text: CircuitAmountText):
   return { ok: true, values: { commit_rate_bps: commit, burst_limit_bps: burst, cost_per_mbps: cost } };
 }
 
-export type ReportType = 'availability' | 'compliance' | 'interface' | 'network_documentation';
+export type ReportType = 'availability' | 'compliance' | 'interface' | 'sla' | 'network_documentation';
 
 export const REPORT_TYPES: { value: ReportType; label: string }[] = [
   { value: 'availability', label: 'Availability' },
   { value: 'compliance', label: 'Compliance' },
   { value: 'interface', label: 'Interface Utilization' },
+  { value: 'sla', label: 'SLA' },
   { value: 'network_documentation', label: 'Network Documentation' },
 ];
 
