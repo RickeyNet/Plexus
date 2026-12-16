@@ -70,43 +70,48 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 - Created in: base schema, 0008_add_interface_error_tracking
 - Queries (3):
   - `routes/db/metrics.py`: `get_interface_error_stats_for_host`, `get_interface_error_summary`, `upsert_interface_error_stats_batch`
-- Callers (4):
+- Callers (5):
   - `netcontrol/mcp/tools/monitoring.py:get_device_health` uses `get_interface_error_stats_for_host`
   - `netcontrol/routes/interface_errors.py:interface_error_summary` uses `get_interface_error_summary` · `GET /api/interfaces/{host_id}/errors` ← `api/deviceDetail.ts:useInterfaceErrorSummary` (used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`), `api/host-details.ts:useHostInterfaceErrors` (used by `pages/Topology/HostDataTabs.tsx`)
   - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_error_stats_for_host`
   - `netcontrol/routes/metrics_engine.py:store_interface_error_metrics_from_poll` uses `upsert_interface_error_stats_batch`
-- Candidate tests: `tests/test_interface_errors.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_sample_timestamptz.py`
+  - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_error_stats_for_host`
+- Candidate tests: `tests/test_interface_errors.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_path_trace_paths.py`, `tests/test_sample_timestamptz.py`
 
 ## `interface_inventory`
 
 - Created in: 0042_add_audit_report_tables
-- Queries (8):
+- Queries (9):
+  - `routes/db/endpoint_tracking.py`: `get_switch_port_inventory`
   - `routes/db/intended_config.py`: `get_interfaces_for_hosts`
   - `routes/db/network_objects.py`: `_vlan_counts`, `list_vlan_ports`
-  - `routes/db/topology.py`: `get_interface_inventory_by_name`, `get_interface_inventory_for_host`, `get_interface_inventory_for_hosts`, `replace_interface_inventory_by_name`, `upsert_interface_inventory`
-- Callers (11):
-  - `netcontrol/graphql_api/context.py:GraphQLContext._load_interfaces` uses `get_interface_inventory_for_hosts`
-  - `netcontrol/integrations/meraki/enrich.py:collected_sections` uses `get_interface_inventory_for_host`
-  - `netcontrol/mcp/tools/topology.py:get_interfaces` uses `get_interface_inventory_for_host`
-  - `netcontrol/routes/audit.py:PortHygieneRule.evaluate` uses `get_interface_inventory_by_name`, `get_interface_inventory_for_host`
-  - `netcontrol/routes/audit.py:VlanConsistencyRule.evaluate` uses `get_interface_inventory_by_name`
-  - `netcontrol/routes/audit.py:list_host_interface_inventory` uses `get_interface_inventory_for_host` · `GET /api/hosts/{host_id}/interface-inventory` ← `api/host-details.ts:useHostInterfaceInventory`
-  - `netcontrol/routes/intended_config.py:build_variables` uses `get_interfaces_for_hosts`
-  - `netcontrol/routes/inventory_collection.py:_store_host` uses `replace_interface_inventory_by_name`
-  - `netcontrol/routes/mac_tracking.py:_collect_interface_inventory` uses `upsert_interface_inventory`
-  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_interface_inventory_for_hosts`
-  - `netcontrol/routes/topology.py:search_hosts_by_vlan` uses `list_vlan_ports` · `GET /api/topology/search/hosts-by-vlan` ← `api/host-details.ts:useHostsByVlan`
-- Candidate tests: `tests/test_inventory_collection.py`, `tests/test_intended_config_db.py`, `tests/test_network_objects_db.py`, `tests/test_chatops.py`, `tests/test_circuits.py`, `tests/test_graphql_api.py` (+4)
+  - `routes/db/topology.py` (5): `get_interface_inventory_by_name`, `get_interface_inventory_for_host`, `get_interface_inventory_for_hosts` (+2)
+- Callers (13 in 11 files):
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_interfaces`
+  - `netcontrol/integrations/meraki/enrich.py`: `collected_sections`
+  - `netcontrol/mcp/tools/topology.py`: `get_interfaces`
+  - `netcontrol/routes/audit.py`: `PortHygieneRule.evaluate`, `VlanConsistencyRule.evaluate`, `list_host_interface_inventory`
+  - `netcontrol/routes/endpoint_tracking.py`: `free_port_switches`
+  - `netcontrol/routes/intended_config.py`: `build_variables`
+  - `netcontrol/routes/inventory_collection.py`: `_store_host`
+  - `netcontrol/routes/mac_tracking.py`: `_collect_interface_inventory`
+  - `netcontrol/routes/meraki_topology.py`: `_inventory_forwarding`
+  - `netcontrol/routes/past_paths.py`: `_hosts`
+  - `netcontrol/routes/topology.py`: `search_hosts_by_vlan`
+- Routes (2): `GET /api/hosts/{host_id}/interface-inventory`, `GET /api/topology/search/hosts-by-vlan`
+- Requested by (2): `api/host-details.ts:useHostInterfaceInventory`, `api/host-details.ts:useHostsByVlan`
+- Candidate tests: `tests/test_inventory_collection.py`, `tests/test_intended_config_db.py`, `tests/test_network_objects_db.py`, `tests/test_chatops.py`, `tests/test_circuits.py`, `tests/test_endpoint_tracking.py` (+6)
 
 ## `interface_settings`
 
 - Created in: base schema, 0210_interface_choices
 - Queries (3):
   - `routes/db/metrics.py`: `get_all_interface_settings`, `get_interface_settings`, `set_interface_setting`
-- Callers (3):
+- Callers (4):
   - `netcontrol/interface_choices.py:_all_settings` uses `get_all_interface_settings`
   - `netcontrol/interface_choices.py:host_interfaces` uses `get_interface_settings`
   - `netcontrol/routes/monitoring.py:put_interface_choice` uses `set_interface_setting` · `PUT /api/monitoring/hosts/{host_id}/interfaces` ← `api/monitoring.ts:useSetInterfaceChoice` (used by `pages/DeviceDetail/InterfaceChoicesCard.tsx`)
+  - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_settings`
 - Candidate tests: `tests/test_interface_choices.py`
 
 ## `interface_stats`
@@ -116,18 +121,22 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/flows.py`: `get_flow_interface_names`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
   - `routes/db/topology.py`: `get_interface_stats_by_hosts`, `get_interface_stats_for_host`, `upsert_interface_stats_batch`
-- Callers (10):
+- Callers (14):
   - `netcontrol/routes/circuits.py:_with_utilisation` uses `get_interface_stats_for_host`
+  - `netcontrol/routes/flow_collector.py:_flow_interface` uses `get_flow_interface_names`
   - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_stats_for_host`
   - `netcontrol/routes/metrics_engine.py:store_interface_ts_from_poll` uses `upsert_interface_stats_batch`
   - `netcontrol/routes/monitoring.py:_critical_interfaces_payload` uses `get_interface_stats_for_host`
+  - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_stats_by_hosts`
   - `netcontrol/routes/routing.py:compliance_report` uses `hosts_with_neighbor_discovery`
   - `netcontrol/routes/routing.py:suggestions` uses `hosts_with_neighbor_discovery` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
   - `netcontrol/routes/topology.py:_build_topology` uses `get_interface_stats_by_hosts`
   - `netcontrol/routes/topology.py:_compute_util_map_and_links` uses `get_interface_stats_by_hosts`
   - `netcontrol/routes/topology.py:_topology_stat_rows` uses `get_interface_stats_for_host`
   - `netcontrol/routes/topology.py:_write_links_and_stats` uses `upsert_interface_stats_batch`
-- Candidate tests: `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_interface_rules.py`, `tests/test_metrics_rate_calc.py`, `tests/test_topology.py`
+  - `netcontrol/telemetry_receiver.py:_fill_if_indexes` uses `get_interface_stats_for_host`
+  - `netcontrol/telemetry_receiver.py:store_samples` uses `get_interface_stats_for_host`
+- Candidate tests: `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py`, `tests/test_interface_rules.py`, `tests/test_metrics_rate_calc.py` (+1)
 
 ## `interface_ts`
 
@@ -146,7 +155,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
 - Routes (6): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary`, `GET /api/metrics/interfaces/{host_id}`, `GET /api/reports/export/interface`
 - Requested by (3): `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/reports.ts:useBillingPeriodUsage`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+8)
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+10)
 
 ## `interface_ts_rollup_coverage`
 
@@ -166,12 +175,3 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
   - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
 - Candidate tests: `tests/test_interface_ts_rollups.py`
-
-## `interface_ts_tier_coverage`
-
-- Created in: base schema, 0200_interface_history_tiers
-- Queries (2):
-  - `routes/db/interface_history.py`: `get_interface_tier_coverage`, `rollup_interface_tier`
-- Callers (1):
-  - `netcontrol/interface_history.py:run_tier_rollup` uses `get_interface_tier_coverage`, `rollup_interface_tier`
-- Candidate tests: `tests/test_interface_history_tiers.py`

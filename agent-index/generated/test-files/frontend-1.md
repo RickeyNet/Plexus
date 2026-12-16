@@ -108,7 +108,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `tabPath.test.ts`
 - `themeColors.test.ts`
 - `timeRangeMap.test.ts`
-- `tracePath.test.ts`
 - `updateBanner.test.ts`
 - `useFilterOffset.test.ts`
 - `useJobSocket.test.ts`
@@ -150,7 +149,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`
-- `customPanels.test.tsx`: Custom dashboard panels, rendered without a DOM with invented data: a `$host` panel asks for the variable's default before a host is picked…
 - `dashboardLinks.test.ts`
 - `deviceReason.test.ts`
 - `helpers.test.ts`
@@ -171,7 +169,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DeviceHealthHeader.test.tsx`: The device page's health header: the state, each open reason as a line and a link, the windows in force, "Nothing open" when clean, and a d…
 - `FlowTab.test.tsx`: The device Flow tab rendered without a DOM: the view, the window and the interface it is cut to come from the URL (MP-07), and an interface…
 - `HardwareTab.test.tsx`
-- `HealthLineCard.test.tsx`: The Overview's health line: one bar of the stored states, the loading and not-readable notes.
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
 - `SynologyStatusCard.test.tsx`
@@ -179,7 +176,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `UpsStatusCard.test.tsx`
 - `criticalInterfaces.test.ts`
 - `flowView.test.ts`: The device Flow tab's URL parameters (MP-07) and the links to an interface's top talkers from an alert.
-- `healthLine.test.ts`
 - `interfaceChoices.test.ts`
 - `interfaceParts.test.ts`
 - `measuredValues.test.ts`
@@ -278,7 +274,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `SecurityTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
-- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR, MTTA and MTTD are shown once, in the cards, and the alert counts card only explains the…
+- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR and MTTD are shown once, in the cards, and the alert counts card only explains them; no…
 - `SourceReadTimes.test.tsx`
 - `SuppressionsTab.test.tsx`: The suppression form, rendered without a DOM: its Metric list names every interface alert a suppression can match, so none of them needs "A…
 - `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select (in the URL), one page with…
@@ -309,7 +305,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `restPollers.test.ts`
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…
 - `ruleConditions.test.ts`
-- `ruleWriteControls.test.tsx`: Configure > Rules (syslog and trap kinds) and Suppressions, rendered without a DOM with invented data: a user without `monitoring.write` se…
 - `runningChecks.test.ts`: The form of a running state check, and the words its table writes.
 - `securityEvents.test.ts`
 - `serviceMonitoring.test.ts`
@@ -326,7 +321,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `FlowAsnDetails.test.tsx`
 - `MacTracking.test.tsx`
-- `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
 - `formatting.test.ts`
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
@@ -356,3 +350,44 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Routing/
 
 - `RoutingModals.test.tsx`
+
+## netcontrol/static/frontend/src/pages/Settings/
+
+- `AccessGroupModal.test.tsx`
+- `CredentialsList.test.tsx`
+- `ExportTemplatesTab.test.tsx`
+- `HostMonitorSection.test.tsx`
+- `LabImagesTab.test.tsx`
+- `ListenerSourcesTab.test.tsx`
+- `McpTokenExpiryModal.test.tsx`
+- `McpTokenModal.test.tsx`
+- `NotificationRoutesSection.test.tsx`
+- `OsCveFeedStatus.test.tsx`
+- `PublicUrlSection.test.tsx`
+- `RemotePollersSection.test.tsx`
+- `SecretsProvidersTab.test.tsx`
+- `SecurityCheckTab.test.tsx`
+- `ServerAgentsSection.test.tsx`
+- `Settings.test.tsx`
+- `TagModal.test.tsx`
+- `UpdateProgressPanel.test.tsx`
+- `UserModals.test.tsx`
+- `aiAccess.test.ts`
+- `escalationPolicies.test.ts`
+- `eventReceivers.test.ts`
+- `gitSources.test.ts`
+- `ldapSettings.test.tsx`
+- `notificationRoutes.test.ts`: Settings > Notifications, Routing rules: the pure helpers.
+- `oidcSettings.test.tsx`
+- `samlSettings.test.tsx`
+- `skipTypes.test.ts`
+- `validationRules.test.ts`
+- `webhookForm.test.ts`
+
+## netcontrol/static/frontend/src/pages/Software/
+
+- `AdvisoryModal.test.tsx`
+- `EntryIds.test.tsx`
+- `LifecycleModals.test.tsx`
+- `connectivity.test.tsx`
+- `helpers.test.ts`

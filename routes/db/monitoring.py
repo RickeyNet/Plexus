@@ -90,6 +90,8 @@ __all__ = [
     "get_route_snapshots",
     "get_latest_route_snapshot",
     "get_latest_route_snapshots_for_hosts",
+    "get_route_snapshot_ids_as_of",
+    "get_route_snapshots_by_ids",
     "get_latest_route_snapshot_ids_for_hosts",
     "delete_old_route_snapshots",
     "create_alert_rule",
@@ -182,7 +184,19 @@ _alert_resolved_hook = None  # type: ignore[var-annotated]
 # read by whoever reads the service (``_alert_scope_condition``); every
 # other alert with no host by unrestricted callers only.
 # ``flow``: a flow alert rule with no exporter host (``subject_ref`` the rule id).
-ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert", "system", "service", "entity", "flow")
+# ``saved_path``: a saved path whose trace changed (``subject_ref`` its id).
+# ``endpoint``: a MAC address (``subject_ref``) that appeared, moved or is new.
+ALERT_SUBJECT_KINDS: tuple[str, ...] = (
+    "probe",
+    "path_test",
+    "vendor_alert",
+    "system",
+    "service",
+    "entity",
+    "flow",
+    "saved_path",
+    "endpoint",
+)
 
 
 # The incident grouping (``netcontrol.incidents.group_new_alert``), registered
@@ -957,10 +971,15 @@ def _alert_second_text(moment: datetime, *, after: bool = False) -> str:
     return _sla_ts(utc + timedelta(seconds=1) if after else utc)
 
 
-# The Source filter keys of the alerts about a probe or a path test
+# The Source filter keys of the alerts about a probe, a path test, a saved path or an endpoint
 # (``subject_kind``); ``device`` keeps the alerts raised on a device itself,
 # any other key the alerts whose metric starts with it (an integration).
-ALERT_SOURCE_SUBJECTS: dict[str, str] = {"probe": "probe", "path_test": "path_test"}
+ALERT_SOURCE_SUBJECTS: dict[str, str] = {
+    "probe": "probe",
+    "path_test": "path_test",
+    "saved_path": "saved_path",
+    "endpoint": "endpoint",
+}
 # The Source filter keys of the alerts a Cato check raised (their alert type).
 ALERT_SOURCE_TYPES: dict[str, str] = {"cato-egress": "cato_egress", "cato-shared-hosts": "cato_shared_host"}
 _INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "topology")
@@ -1904,6 +1923,42 @@ async def get_latest_route_snapshot(host_id: int) -> dict | None:
         await db.close()
 
 
+async def get_route_snapshot_ids_as_of(host_ids: list[int], as_of: str) -> dict[int, int]:
+    """``host_id -> id of the route snapshot in force at as_of`` (``YYYY-MM-DD
+    HH:MM:SS`` UTC): the newest one captured by then, since one is stored
+    only when it changed. A host with none that old is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT host_id, MAX(id) AS id FROM route_snapshots
+                WHERE host_id IN ({",".join("?" * len(wanted))}) AND captured_at <= ?
+                GROUP BY host_id""",  # nosec B608 - placeholders only
+            (*wanted, as_of),
+        )
+        return {int(row["host_id"]): int(row["id"]) for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_route_snapshots_by_ids(snapshot_ids: list[int]) -> dict[int, dict]:
+    """``host_id -> route snapshot`` of these snapshots, one per host."""
+    if not snapshot_ids:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        marks = ",".join("?" * len(snapshot_ids))
+        cursor = await db.execute(
+            f"SELECT * FROM route_snapshots WHERE id IN ({marks})",  # nosec B608 - placeholders only
+            tuple(snapshot_ids),
+        )
+        return {int(row["host_id"]): row for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
 async def get_latest_route_snapshots_for_hosts(host_ids: list[int]) -> dict[int, dict]:
     """``host_id -> newest route snapshot`` for many hosts in one query.
     A host with no capture is left out."""
@@ -1947,9 +2002,11 @@ async def get_latest_route_snapshot_ids_for_hosts(host_ids: list[int]) -> dict[i
 
 
 async def delete_old_route_snapshots(retention_days: int) -> int:
-    """Delete the route snapshots older than ``retention_days``, except each
-    host's newest: an unchanged table is never written again, so that row
-    is what the path trace reads until the table changes."""
+    """Delete the route snapshots older than ``retention_days``, except the
+    newest of those of each host: an unchanged table is never written again,
+    so that row is the table the host had when the kept period starts. The
+    path trace reads it until the table changes and, as of a past date,
+    after that too."""
     # "A newer row of the same host exists" rather than NOT IN (MAX(id)
     # GROUP BY host_id): each chunk probes idx_route_snapshots_host_id
     # instead of aggregating the whole table again.
@@ -1957,8 +2014,9 @@ async def delete_old_route_snapshots(retention_days: int) -> int:
         "route_snapshots",
         "captured_at < datetime('now', '-' || ? || ' days')"
         " AND EXISTS (SELECT 1 FROM route_snapshots n"
-        " WHERE n.host_id = route_snapshots.host_id AND n.id > route_snapshots.id)",
-        (retention_days,),
+        " WHERE n.host_id = route_snapshots.host_id AND n.id > route_snapshots.id"
+        " AND n.captured_at < datetime('now', '-' || ? || ' days'))",
+        (retention_days, retention_days),
     )
 
 

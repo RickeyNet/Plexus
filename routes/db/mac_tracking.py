@@ -22,6 +22,7 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.endpoint_tracking import note_known_addresses
 from routes.db.inventory import group_ids_condition
 from routes.db.scalars import fetch_required_scalar
 
@@ -314,6 +315,8 @@ async def record_mac_sightings_batch(host_id: int, sightings: list[dict]) -> dic
                 for s in sightings
             ],
         )
+
+        await note_known_addresses(db, f"h:{host_id}", host_id, [(s["mac"], s.get("vlan", 0)) for s in sightings])
 
         # Latest known location per MAC on this switch, one query for the
         # whole batch (id is monotonic, so MAX(id) is the newest sighting).

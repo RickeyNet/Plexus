@@ -46,6 +46,8 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
+- `endpoint_tracking.py`: Endpoint tracking, the part with no database and no network: where a MAC address is, whether a watched one appeared or moved, which new-add…
+- `endpoint_watch.py`: The alerts of endpoint tracking: a watched MAC address that appears or moves, and an address never seen before where a new-address rule loo…
 - `environment_health.py`: Power supply, fan, temperature and optics state read by the monitoring poll.
 - `escalation_policies.py`: Escalation policies: who hears about an alert, and when, while nobody acknowledges it (docs/alert-notification-channels.md, "Escalation pol…
 - `event_alerts.py`: The alert a stored syslog message or SNMP trap raised, and its decoded form.
@@ -59,6 +61,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `hardware_components.py`: Hardware components with a serial, per host, and the history of their changes (replaced, installed, removed, moved, changed).
 - `hardware_lifecycle.py`: Hardware lifecycle: end-of-life notices and support contracts, the rules and the per-device status, with no I/O.
 - `health_checks.py`: Which state-based SNMP health checks the monitoring poll runs per device type, the reading of them, and their metric values.
+- `health_history.py`: Host health over time: each change of an inventory host's health state, with its top reason then, kept in ``host_health_transitions``.
 - `health_memory.py`: The polled health checks' per-host memory, saved to the database so it survives a restart.
 - `host_health.py`: Host health: what state an inventory host is in, and why.
 - `host_reachability.py`: Host down or unreachable: which down hosts are the root cause.
@@ -141,9 +144,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
 - `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.
 - `telemetry.py`: Shared logging, redaction, and lightweight metrics helpers for Plexus.
-- `telemetry_receiver.py`: Streaming telemetry receiver: model-driven telemetry dialed out by devices.
-- `tls_pem.py`: TLS certificate helpers shared by the features that hold or read one.
-- `trap_rules.py` **[large: ~1k lines]**: SNMP trap alert rules: received traps acted on by the server.
-- `ubuntu_host_monitor.py`: Host-side Ubuntu collector.
-- `version.py`: Project version metadata.
-- `virtualization.py`: Virtualization rules: value validation for clusters, virtual machines and VM interfaces, and the mapping of discovered cloud compute instan…

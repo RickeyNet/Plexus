@@ -4,24 +4,6 @@
 
 Tables from m to o (part 2 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
-## `manufacturers`
-
-- Created in: 0085_add_device_model
-- Queries (11):
-  - `routes/db/device_model.py` (8): `create_manufacturer`, `get_device_display_objects`, `get_device_type` (+5)
-  - `routes/db/hardware_lifecycle.py`: `get_hardware_notice`, `lifecycle_hosts`, `list_hardware_notices`
-- Callers (29 in 7 files):
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/routes/device_model.py` (11): `_check_manufacturer`, `attach_device_data`, `create_component_template` (+8)
-  - `netcontrol/routes/hardware_lifecycle.py` (8): `_notice_values`, `choices`, `delete_notice` (+5)
-  - `netcontrol/routes/intended_config.py`: `build_variables`
-  - `netcontrol/routes/inventory.py`: `update_host_category`
-  - `netcontrol/sync/adapters/plexus.py` (6): `PlexusAdapter._load_device_types`, `PlexusAdapter._load_devices`, `PlexusAdapter._load_manufacturers` (+3)
-- Routes (16): `POST /api/dcim/component-templates`, `GET /api/dcim/device-types`, `DELETE /api/dcim/device-types/{device_type_id}`, `PUT /api/dcim/device-types/{device_type_id}`, `GET /api/dcim/device-types/{device_type_id}/components`, `GET /api/dcim/manufacturers` (+10)
-- Requested by (15): `api/dcim.ts:useSaveDcimRecord`, `api/deviceModel.ts:useCreateManufacturer`, `api/deviceModel.ts:useDeleteDeviceType`, `api/deviceModel.ts:useDeleteManufacturer`, `api/deviceModel.ts:useDeviceTypes`, `api/deviceModel.ts:useManufacturers` (+9)
-- Candidate tests: `tests/test_device_model_db.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_hardware_lifecycle.py`, `tests/test_device_categories.py`, `tests/test_device_model_api.py` (+4)
-
 ## `mcp_tokens`
 
 - Created in: 0082_add_mcp_tokens
@@ -154,4 +136,19 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `upsert_metric_baseline`
   - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `get_baselines_for_host` · `GET /api/baselines/{host_id}/{metric}/chart` ← `api/baselines.ts:useBaselineChart` (used by `lib/useBaselineBand.ts`)
   - `netcontrol/routes/baseline_alerting.py:get_baselines` uses `get_baselines_for_host` · `GET /api/baselines`
-- Candidate tests: `tests/test_baseline_learning.py`, `tests/test_alert_lifecycle.py`, `tests/test_baseline_chart.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
+- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_baseline_chart.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
+
+## `metric_rollups`
+
+- Created in: base schema
+- Queries (7):
+  - `routes/db/metrics.py`: `create_metric_rollup`, `create_metric_rollups_batch`, `delete_old_metric_rollups`, `get_metric_hours`, `query_metric_rollups`, `rollup_metric_samples`
+  - `routes/db/qos.py`: `query_qos_class_series`
+- Callers (6):
+  - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `get_metric_hours`
+  - `netcontrol/routes/metrics_engine.py:_downsample_window` uses `rollup_metric_samples`
+  - `netcontrol/routes/metrics_engine.py:capacity_planning` uses `query_metric_rollups` · `GET /api/metrics/capacity-planning` ← `api/monitoring.ts:useCapacityPlanning` (used by `pages/Monitoring/CapacityTab.tsx`)
+  - `netcontrol/routes/metrics_engine.py:metrics_query` uses `query_metric_rollups` · `GET /api/metrics/query` ← `api/dashboard.ts:useMetricsQuery` (used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)), `api/deviceDetail.ts:useMetricQuery` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`)
+  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_metric_rollups`
+  - `netcontrol/routes/qos.py:get_host_qos_history` uses `query_qos_class_series` · `GET /api/monitoring/hosts/{host_id}/qos/history` ← `api/qos.ts:useQosClassHistory` (used by `pages/DeviceDetail/QosTab.tsx`)
+- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_batch_b_authz.py`, `tests/test_hot_handler_json_path.py`, `tests/test_oid_profile_poll.py` (+2)

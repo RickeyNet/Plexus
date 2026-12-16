@@ -20,7 +20,8 @@ description: Use when adding or changing a Plexus background loop or scheduled t
 1. Shape: `while True:` sleep, then `try:` one pass; re-raise `asyncio.CancelledError`; log
    any other error as `type(exc).__name__` or `redact_value(...)`. The pass is its own
    function (tests and run-now routes call it) and guards each source or row
-   (`_ipam_sync_pass`) and each independent step (`_downsampling_loop`).
+   (`_ipam_sync_pass`) and each independent step (`_downsampling_loop`). Heartbeat:
+   `poller_health.timed_pass`.
 2. Start: add it to the tuple in `lifespan` (`_start_jittered` waits 0-30 s;
    `start_at_once` for boot passes such as `key_widening_loop`, which returns when done).
    Shutdown cancels the tuple. A loop a setting turns on or off keeps a module task with a
@@ -34,8 +35,8 @@ description: Use when adding or changing a Plexus background loop or scheduled t
    `_load_persisted_security_settings`, saved by an admin PUT with `db.set_auth_setting`
    (`admin_update_topology_discovery_config`). Read `state.<NAME>_CONFIG` each pass.
    Monitoring keys: `_sanitize_monitoring_config`, `src/pages/Settings/MonitoringTab.tsx`.
-6. No leader election: once per interval takes `db.claim_scheduled_run`; per-row work
-   claims rows (`claim_due_synthetic_probes`).
+6. Standby servers: once per interval: `db.claim_scheduled_run`
+   (`schedule_wake.claim_gap`); rows: `claim_poll_hosts` (`tests/test_standby_server.py`).
 7. Host polls: due hosts from `netcontrol/poll_schedule.py`; skip hosts not
    `monitoring_mode.is_polled` and the remote half of `remote_pollers.split_remote_targets`; a
    new result key goes in `extra_result_keys()` or remote results drop it.

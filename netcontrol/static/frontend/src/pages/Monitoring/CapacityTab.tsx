@@ -27,6 +27,7 @@ import {
   thresholdEstimates,
 } from './capacity';
 import { DhcpPoolsPanel } from './DhcpPoolsPanel';
+import { InterfaceCapacityPanel } from './InterfaceCapacityPanel';
 import { QosTopDropsPanel } from './QosTopDropsPanel';
 
 const PROJECTION_DAYS = 90;
@@ -224,6 +225,11 @@ export function CapacityTab() {
           </div>
         </div>
       )}
+
+      {/* Interface utilization: the history and group above, its own threshold. */}
+      <div className="stack" style={{ marginTop: 'var(--space-4)' }}>
+        <InterfaceCapacityPanel range={range} groupId={groupId} />
+      </div>
 
       {/* Address capacity: not filtered by the metric, history or group above. */}
       <div className="stack" style={{ marginTop: 'var(--space-4)' }}>

@@ -11,6 +11,8 @@ export interface MetricPoint {
   timestamp?: string;
   val_avg?: number;
   value?: number;
+  /** The sample's labels (JSON text): one series per label set, "{}" for the host's own value. */
+  labels_json?: string;
 }
 
 export interface MetricQueryResult {

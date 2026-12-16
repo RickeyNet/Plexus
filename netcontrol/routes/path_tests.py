@@ -51,12 +51,14 @@ from netcontrol.routes.net_guard import OutboundRequestError, validate_outbound_
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 from netcontrol.telemetry import configure_logging
+from netcontrol.trace_source import trace_sources
 
 router = APIRouter()
 admin_router = APIRouter()
 LOGGER = configure_logging("plexus.path_tests")
 
 NOT_FOUND = "Path test not found"
+RUN_NOT_FOUND = "Path test run not found"
 SCOPE_MODEL = "host_record"
 MAX_PATH_TESTS = 200
 MAX_RUNS_RETURNED = 500
@@ -380,6 +382,10 @@ async def list_path_tests(request: Request):
     supported, reason = engine.engine_support()
     rows = await filter_rows(SCOPE_MODEL, await db.list_path_tests(), request)
     tests = await _scope_hops(request, [payload(r) for r in rows])
+    # Where a path trace of the same way starts ("" when not known).
+    source_of = await trace_sources(t["poller_id"] for t in tests)
+    for test in tests:
+        test["trace_source"] = source_of(test["poller_id"])
     return {"path_tests": tests, "supported": supported, "unsupported_reason": reason}
 
 
@@ -393,6 +399,17 @@ async def list_path_test_runs(request: Request, test_id: int, hours: int = 24, c
     runs = await db.list_path_test_runs(test_id, since, changes_only=changes_only, limit=MAX_RUNS_RETURNED)
     shown = await _scope_hops(request, [_run_payload(r) for r in runs])
     return {"path_test_id": test_id, "hours": hours, "runs": shown}
+
+
+@router.get("/api/monitoring/path-tests/{test_id}/runs/{run_id}")
+@scoped("host_record")
+async def get_path_test_run(request: Request, test_id: int, run_id: int):
+    """One run of a test: what the topology map draws from a link."""
+    await require_row(request, SCOPE_MODEL, await db.get_path_test(test_id), not_found=NOT_FOUND)
+    run = await db.get_path_test_run(test_id, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=RUN_NOT_FOUND)
+    return (await _scope_hops(request, [_run_payload(run)]))[0]
 
 
 # ── Admin routes ─────────────────────────────────────────────────────────────

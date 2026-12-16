@@ -48,11 +48,16 @@ export function PollHistory({ hostId }: { hostId: number }) {
                   <td style={{ textAlign: 'center' }}>{p.if_up_count}/{p.if_down_count}</td>
                   <td style={{ textAlign: 'center' }}>{p.vpn_tunnels_up}/{p.vpn_tunnels_down}</td>
                   <td style={{ textAlign: 'right' }}>{p.route_count}</td>
+                  {/* An answered poll can carry a note (an interface table cut short): "partial". */}
                   <td
-                    style={{ textAlign: 'center', color: p.poll_status === 'error' ? 'var(--danger)' : 'var(--success)' }}
-                    title={p.poll_status === 'error' ? p.poll_error || undefined : undefined}
+                    style={{
+                      textAlign: 'center',
+                      color:
+                        p.poll_status === 'error' ? 'var(--danger)' : p.poll_error ? 'var(--warning)' : 'var(--success)',
+                    }}
+                    title={p.poll_error || undefined}
                   >
-                    {p.poll_status === 'error' ? 'error' : 'ok'}
+                    {p.poll_status === 'error' ? 'error' : p.poll_error ? 'partial' : 'ok'}
                   </td>
                 </tr>
               ))}

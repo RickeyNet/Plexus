@@ -219,6 +219,12 @@ from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snaps
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
 from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
+from netcontrol.routes.endpoint_tracking import (
+    LOOP_NAME as mac_tracking_loop_name,
+    admin_router as endpoint_tracking_admin_router,
+    mac_tracking_loop,
+    router as endpoint_tracking_router,
+)
 from netcontrol.routes.escalation_policies import (
     admin_router as escalation_policies_admin_router,
     router as escalation_policies_router,
@@ -408,6 +414,7 @@ from netcontrol.routes.risk_analysis import (
 )
 from netcontrol.routes.route_monitoring import router as route_monitoring_router
 from netcontrol.routes.routing import router as routing_router
+from netcontrol.routes.saved_paths import router as saved_paths_router, saved_path_loop
 from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
 from netcontrol.routes.secrets_providers import router as secrets_providers_router
@@ -1407,6 +1414,7 @@ async def _load_persisted_security_settings():
     group_snmp_assignments = await db.get_auth_setting("group_snmp_assignments")
     topology_discovery = await db.get_auth_setting("topology_discovery")
     topology_stp_discovery = await db.get_auth_setting("topology_stp_discovery")
+    mac_tracking = await db.get_auth_setting("mac_tracking")
     state.LOGIN_RULES = _sanitize_login_rules(login_rules)
     state.AUTH_CONFIG = _sanitize_auth_config(state._stored_auth_config(auth_config))
     state.DISCOVERY_SYNC_CONFIG = _sanitize_discovery_sync_config(discovery_sync)
@@ -1416,6 +1424,7 @@ async def _load_persisted_security_settings():
     state.GROUP_SNMP_ASSIGNMENTS = _sanitize_group_snmp_assignments(group_snmp_assignments)
     state.TOPOLOGY_DISCOVERY_CONFIG = _sanitize_topology_discovery_config(topology_discovery)
     state.STP_DISCOVERY_CONFIG = _sanitize_stp_discovery_config(topology_stp_discovery)
+    state.MAC_TRACKING_CONFIG = state._sanitize_mac_tracking_config(mac_tracking)
     config_drift_check = await db.get_auth_setting("config_drift_check")
     state.CONFIG_DRIFT_CHECK_CONFIG = _sanitize_config_drift_check_config(config_drift_check)
     compliance_check = await db.get_auth_setting("compliance_check")
@@ -2109,12 +2118,14 @@ async def lifespan(app: FastAPI):
             _stp_discovery_loop,
             _config_drift_check_loop,
             _mac_move_retention_loop,
+            mac_tracking_loop,
             _config_backup_loop,
             _compliance_check_loop,
             _monitoring_poll_loop,
             status_poll.status_poll_loop,
             _monitoring_retention_loop,
             path_test_loop,
+            saved_path_loop,
             probe_scheduler_loop,
             running_checks.running_check_loop,
             certificate_scan_loop,
@@ -2175,6 +2186,7 @@ async def lifespan(app: FastAPI):
                 (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
                 (ipam_snapshot_loop, ipam_snapshot_loop_name),
                 (discovery_crawl_loop, discovery_crawl_loop_name),
+                (mac_tracking_loop, mac_tracking_loop_name),
                 (status_poll.status_poll_loop, status_poll.LOOP_NAME),
             )
         },
@@ -3156,6 +3168,12 @@ app.include_router(
     meraki_topology_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
 )
+# Saved paths (docs/path-trace.md#saved-paths): reads follow topology access,
+# saving, running and accepting one needs topology.write.
+app.include_router(
+    saved_paths_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
+)
 # Path, reachability and summarize history: personal, so reading the map is enough to keep one
 # (topology, not topology.write, also for its POST and DELETE).
 app.include_router(
@@ -3472,6 +3490,16 @@ app.include_router(
 app.include_router(
     mac_tracking_router,
     dependencies=[Depends(require_auth), Depends(require_feature("mac-tracking"))],
+)
+# The watch list, new-address rules and free ports (docs/network-tools.md): a change also needs
+# inventory.write; the collection schedule is an administrator's.
+app.include_router(
+    endpoint_tracking_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("mac-tracking"))],
+)
+app.include_router(
+    endpoint_tracking_admin_router,
+    dependencies=[Depends(require_admin)],
 )
 # NetFlow / sFlow / IPFIX
 app.include_router(

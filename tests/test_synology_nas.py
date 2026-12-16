@@ -239,6 +239,8 @@ def _rows(**system_over) -> dict[str, dict]:
     rows["1.3.6.1.2.1.25.3.3.1.2"] = {"1.3.6.1.2.1.25.3.3.1.2.196608": 12}  # hrProcessorLoad
     rows["1.3.6.1.2.1.25.2.3.1.6"] = {"1.3.6.1.2.1.25.2.3.1.6.1": 2_000_000}  # hrStorageUsed
     rows["1.3.6.1.2.1.25.2.3.1.5"] = {"1.3.6.1.2.1.25.2.3.1.5.1": 8_000_000}  # hrStorageSize
+    rows["1.3.6.1.2.1.25.2.3.1.2"] = {"1.3.6.1.2.1.25.2.3.1.2.1": "1.3.6.1.2.1.25.2.1.2"}  # hrStorageType: RAM
+    rows["1.3.6.1.2.1.25.2.3.1.4"] = {"1.3.6.1.2.1.25.2.3.1.4.1": 1024}  # hrStorageAllocationUnits
     return rows
 
 
@@ -404,6 +406,7 @@ async def test_a_user_rule_can_use_a_nas_metric():
         "vpn_tunnels_down": 0,
         "vpn_details": [],
         "synology": status,
+        "poll_status": "ok",
     }
     rule_id = await db.create_alert_rule("volume use", "synology_volume_used_pct", operator=">=", value=60.0)
     rule = {"id": rule_id, "name": "volume use", "metric": "synology_volume_used_pct", "operator": ">=", "value": 60.0}

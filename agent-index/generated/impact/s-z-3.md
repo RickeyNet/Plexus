@@ -4,6 +4,36 @@
 
 Tables from s to z (part 3 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `state_capture_hosts`
+
+- Created in: base schema, 0218_state_captures
+- Queries (6):
+  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`
+- Callers (8):
+  - `netcontrol/routes/deployments.py:_verify_state` uses `get_state_capture_states`
+  - `netcontrol/routes/deployments.py:get_deployment_state` uses `get_state_capture_states` · `GET /api/deployments/{deployment_id}/state` ← `api/stateCaptures.ts:useDeploymentState` (used by `pages/Deployments/DeploymentStateSection.tsx`)
+  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
+  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`, `get_state_capture_states`
+  - `netcontrol/routes/state_captures.py:compare_captures` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/compare/{other_id}` ← `api/stateCaptures.ts:useCompareStateCaptures` (used by `pages/StateCaptures/StateCaptureView.tsx`)
+  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`, `finish_state_capture_host`
+  - `netcontrol/routes/state_captures.py:get_capture_host` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/hosts/{host_id}`
+  - `netcontrol/routes/state_captures.py:start_capture` uses `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
+- Candidate tests: `tests/test_state_captures.py`
+
+## `state_captures`
+
+- Created in: base schema, 0218_state_captures
+- Queries (7):
+  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `finish_state_capture`, `get_state_capture`, `touch_state_capture`
+- Callers (6):
+  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
+  - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
+  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
+  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`
+  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
+  - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
+- Candidate tests: `tests/test_state_captures.py`
+
 ## `stp_port_states`
 
 - Created in: base schema, 0006_add_stp_topology_tables
@@ -75,6 +105,18 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/hardware_lifecycle.py:update_contract` uses `update_support_contract` · `PUT /api/lifecycle/contracts/{contract_id}` ← `api/lifecycle.ts:useSaveContract` (used by `pages/Software/LifecycleModals.tsx`)
 - Candidate tests: `tests/test_graphql_models.py`, `tests/test_object_scope_features.py`
 
+## `switch_port_use`
+
+- Created in: base schema, 0221_endpoint_tracking
+- Queries (2):
+  - `routes/db/endpoint_tracking.py`: `get_switch_port_use`, `record_port_use`
+- Callers (4):
+  - `netcontrol/routes/endpoint_tracking.py:free_port_switches` uses `get_switch_port_use`
+  - `netcontrol/routes/inventory_collection.py:_store_host` uses `record_port_use`
+  - `netcontrol/routes/mac_tracking.py:_collect_interface_inventory` uses `record_port_use`
+  - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_port_use`
+- Candidate tests: `tests/test_endpoint_tracking.py`
+
 ## `sync_connections`
 
 - Created in: 0104_add_sync_framework
@@ -132,34 +174,3 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
   - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
 - Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
-
-## `synthetic_probe_results`
-
-- Created in: base schema, 0155_probes_and_services
-- Queries (4):
-  - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `get_synthetic_probe_results`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
-- Callers (4):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
-  - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
-  - `netcontrol/routes/synthetic_probes.py:probe_results` uses `get_synthetic_probe_results` · `GET /api/monitoring/probes/{probe_id}/results` ← `api/serviceMonitoring.ts:useProbeResults` (used by `pages/Monitoring/ProbeResultsModal.tsx`)
-  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
-- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`
-
-## `synthetic_probes`
-
-- Created in: base schema, 0155_probes_and_services
-- Queries (14):
-  - `routes/db/monitoring.py`: `_alert_scope_condition`
-  - `routes/db/remote_pollers.py`: `delete_remote_poller`
-  - `routes/db/services.py`: `_attach_members`, `get_service_member_inputs`
-  - `routes/db/synthetic_probes.py` (10): `claim_due_synthetic_probes`, `count_synthetic_probes`, `create_synthetic_probe` (+7)
-- Callers (18 in 6 files):
-  - `netcontrol/host_health.py`: `_reads`
-  - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
-  - `netcontrol/routes/services.py`: `_check_members`, `evaluate_services`
-  - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
-  - `netcontrol/routes/synthetic_probes.py` (9): `_check_name`, `_require_probe`, `_stored_probe` (+6)
-  - `netcontrol/routes/tls_certificates.py`: `load_context`
-- Routes (5): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/probes`, `POST /api/monitoring/probes`, `DELETE /api/monitoring/probes/{probe_id}`, `PUT /api/monitoring/probes/{probe_id}`
-- Requested by (5): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreateProbe`, `api/serviceMonitoring.ts:useDeleteProbe`, `api/serviceMonitoring.ts:useProbes`, `api/serviceMonitoring.ts:useUpdateProbe`
-- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py` (+2)

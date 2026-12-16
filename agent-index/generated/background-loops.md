@@ -71,6 +71,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `_config_drift_check_loop`: Infinite loop that runs drift checks at configurable intervals. · started: `netcontrol/app.py:lifespan` · sleeps: `int(state.CONFIG_DRIFT_CHECK_CONFIG.get("interval_seconds", state.CONFIG_DRIFT_CHECK_DEFAULTS["interval_seconds"]))`, `state.CONFIG_DRIFT_CHECK_DEFAULTS["interval_seconds"]`
 
+## netcontrol/routes/endpoint_tracking.py
+
+- `mac_tracking_loop`: Look every ``CHECK_SECONDS``, and at once when the setting changes, whether a scheduled collection… · started: `netcontrol/app.py:lifespan` · sleeps: —
+
 ## netcontrol/routes/federation.py
 
 - `federation_sync_loop`: Periodically sync data from all enabled federation peers. · started: `netcontrol/app.py:lifespan` · sleeps: `_SYNC_INTERVAL_SECONDS`
@@ -149,6 +153,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/routes/running_checks.py
 
 - `running_check_loop`: Background loop: run the due checks while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS + random.uniform(0, 1)`, `30`
+
+## netcontrol/routes/saved_paths.py
+
+- `saved_path_loop`: The saved path scheduler: every ``TICK_SECONDS``, run the due paths while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS + random.uniform(0, 1)`
 
 ## netcontrol/routes/server_agents.py
 

@@ -322,6 +322,20 @@ def critical_down_key(host_id: int, if_name: str) -> str:
     return f"{host_id}:{CRITICAL_DOWN_METRIC}:{if_name}"
 
 
+def interface_of_alert(dedup_key: str) -> tuple[int, str] | None:
+    """The ``(host_id, interface name)`` a per-interface alert is about, from
+    its dedup key: a critical interface down alert or a rule alert on one
+    interface. None for any other key (a rule's summary alert)."""
+    parsed = parse_rule_alert_key(dedup_key)
+    if parsed is not None:
+        return (parsed.host_id, parsed.if_name) if parsed.if_name else None
+    host, _, rest = dedup_key.partition(":")
+    metric, _, if_name = rest.partition(":")
+    if host.isdigit() and metric == CRITICAL_DOWN_METRIC and if_name:
+        return int(host), if_name
+    return None
+
+
 def critical_down_cleared(host_id: int, checks: list[dict[str, Any]], open_keys: Iterable[str]) -> list[str]:
     """Of a host's open ``interface_critical_down`` alerts, the ones a poll
     that read the interface table clears: every key it did not raise again

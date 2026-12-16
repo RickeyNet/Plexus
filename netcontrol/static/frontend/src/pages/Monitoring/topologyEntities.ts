@@ -8,7 +8,9 @@ import { formatCount } from '@/lib/formatCount';
 import { BULK_MUTE_MAX, entityTypeLabel } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
-import { AVAILABILITY_DAYS_PARAM } from './helpers';
+import { ENTITY_PARAM, topologyEntityKeyPath } from './helpers';
+
+export { ENTITY_PARAM };
 
 type EntityRef = TopologyEntityRef;
 
@@ -16,9 +18,6 @@ type EntityRef = TopologyEntityRef;
 export function topologyEntityKey(e: EntityRef): string {
   return `${e.provider}:${e.org_ref}:${e.entity_type}:${e.entity_id}`;
 }
-
-/** The entity detail's parameter on Availability & SLA > Integrations: `?entity=<topologyEntityKey>`. */
-export const ENTITY_PARAM = 'entity';
 
 /**
  * The entity a `?entity=` value names, or null when it is not a key. The
@@ -33,9 +32,7 @@ export function parseTopologyEntityKey(value: string | null): EntityRef | null {
 
 /** The entity's detail view: Availability & SLA > Integrations with `?entity=` (and `?days=` when given). */
 export function topologyEntityPath(e: EntityRef, days?: number): string {
-  const params = new URLSearchParams({ [ENTITY_PARAM]: topologyEntityKey(e) });
-  if (days) params.set(AVAILABILITY_DAYS_PARAM, String(days));
-  return `/monitoring/availability/integrations?${params.toString()}`;
+  return topologyEntityKeyPath(topologyEntityKey(e), days);
 }
 
 /** The query of the current page (`search`) with the entity's detail open: its filters kept, for Back. */

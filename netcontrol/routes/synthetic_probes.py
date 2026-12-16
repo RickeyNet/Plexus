@@ -63,6 +63,7 @@ from netcontrol.routes.topology_availability import deliver_alert
 from netcontrol.secret_fields import compared_tls_verify, refuse_secret_reuse, url_origin
 from netcontrol.service_status import iso_z, parse_utc
 from netcontrol.telemetry import configure_logging, redact_value
+from netcontrol.trace_source import trace_sources
 
 router = APIRouter()
 admin_router = APIRouter()
@@ -421,7 +422,9 @@ async def _stored_probe(probe_id: int) -> dict:
 @scoped("list")
 async def list_probes(request: Request):
     rows = await filter_rows(PROBE_MODEL.name, await db.list_synthetic_probes(), request)
-    return {"probes": [probe_payload(r) for r in rows]}
+    # ``trace_source``: where a path trace of the same way starts ("" when not known).
+    source_of = await trace_sources(r.get("poller_id") for r in rows)
+    return {"probes": [{**probe_payload(r), "trace_source": source_of(r.get("poller_id"))} for r in rows]}
 
 
 @router.get("/api/monitoring/probes/{probe_id}/results")

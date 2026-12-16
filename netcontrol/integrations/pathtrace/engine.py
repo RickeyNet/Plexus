@@ -8,8 +8,10 @@ and VNets (``cloud``) and the blocks built for inventory hosts
 
   1. destination NAT (a reply is translated back by the request's session)
   2. the rule sets applied to traffic coming in on that kind of interface
-  3. the route lookup: longest prefix, then connected, static,
-     policy-based, VPN and dynamic, default; then the lower metric
+  3. a policy-based route bound to the ingress interface
+     (``policy_routes``), else the route lookup: longest prefix, then
+     connected, static, policy-based, VPN and dynamic, default; then the
+     lower metric
   4. the rule sets applied on the way out, and those applied to all traffic
      (FTD access control, which matches the zones of both interfaces)
   5. source NAT; out into a device's own network that was not collected
@@ -30,6 +32,12 @@ A device with no forwarding data is passed over the shortest way on the map,
 each such hop with one unknown item. What a device applies that was not
 collected is listed: as unknown when the device would consult it for this
 flow, else as a note the direction's summary repeats.
+
+Where several routes cost the same, every one is walked (``_follow``, up
+to ``MAX_PATHS`` walks a direction). The direction shown is the path with
+the best verdict, and an item at the hop that has the choice says where the
+others lead: a worse one makes the verdict partial or unknown, since the
+device picks a path per connection.
 
 The replies are walked from the destination back, with the addresses the
 request left with. Stateful rule sets accept them when the request passed
@@ -59,7 +67,7 @@ from typing import Any
 
 from netcontrol.integrations.cato import network_rules as cato_network_rules
 from netcontrol.integrations.meraki.subnets import site_gateways
-from netcontrol.integrations.pathtrace import apps as trace_apps, ports as port_sets
+from netcontrol.integrations.pathtrace import apps as trace_apps, policy_routes, ports as port_sets
 from netcontrol.integrations.pathtrace.cloud import CloudAdapter
 from netcontrol.integrations.pathtrace.model import (
     ACL,
@@ -85,6 +93,7 @@ from netcontrol.integrations.pathtrace.model import (
     contains,
     cover,
     dst_cover,
+    equal_routes,
     hop,
     is_default,
     is_public,
@@ -99,6 +108,9 @@ from netcontrol.integrations.pathtrace.model import (
 )
 
 MAX_HOPS = 32
+# How many equal-cost paths of one direction are walked.
+MAX_PATHS = 8
+EQUAL_COST = "Equal-cost paths"
 PROTOCOLS = ("tcp", "udp", "icmp")
 STATEFUL_REPLY = "Stateful: the reply of an allowed request is accepted."
 _DOWN = ("unreachable", "failed")
@@ -296,6 +308,20 @@ class _Walk:
     # walk goes on from, and that hop's node.
     placed_at: int | None = None
     placed_node: Any = None
+    # Equal-cost routes: which one to take at a choice (device, VRF, prefix),
+    # the first where nothing is said, and the choices met on the way.
+    picks: dict[tuple, int] = field(default_factory=dict)
+    choices: list[_Choice] = field(default_factory=list)
+
+
+@dataclass
+class _Choice:
+    """Several equal-cost routes at one hop of a walk."""
+
+    key: tuple
+    routes: list[dict]
+    taken: int
+    item: dict  # the hop's item, worded once the other paths are walked
 
 
 _public = is_public
@@ -542,6 +568,30 @@ def _may_match(rule: dict, flow: Flow, reasons: list[str], unresolved: list[str]
     if unresolved:
         text += f" It also matches on {also}, which Plexus cannot evaluate."
     return text
+
+
+# The verdicts as words within a sentence.
+_VERDICT_TEXT = {
+    ALLOWED: "allowed",
+    BLOCKED: "blocked",
+    UNREACHABLE: "no path",
+    UNKNOWN: "not decided",
+    PARTIAL: "allowed in part",
+}
+
+
+def _verdict_counts(verdicts: list[str]) -> str:
+    """``3 allowed, 1 blocked``, the best first."""
+    ranked = sorted(set(verdicts), key=lambda v: (_VERDICT_RANK[v], v))
+    return ", ".join(f"{verdicts.count(v)} {_VERDICT_TEXT[v]}" for v in ranked)
+
+
+def _way(route: dict) -> str:
+    """``via 10.0.0.4 on Vlan20``: where a route sends the flow."""
+    hop_ip, name = str(route.get("next_hop") or ""), str(route.get("interface") or "")
+    if not hop_ip:
+        return f"out of {name}" if name else "with no next hop"
+    return f"via {hop_ip}" + (f" on {name}" if name else "")
 
 
 def _translate(network: Network, original: list[str], translated: list[str], interface_ip: str) -> Network | None:
@@ -1049,12 +1099,11 @@ class Tracer:
             result["summary"] = f"{start['address']} is not in a collected subnet, so the trace has no place to start."
             return result
 
-        request = self._walk(
+        request, request_paths, result["request"] = self._follow(
             _Arrival(node=start["node"], first=True), flow, reply=False, dest=end["node"], sessions={}, passed=set()
         )
-        result["request"] = self._direction(request)
         if request.delivered and (request.source_unknown or unknown):
-            reply = None
+            reply: _Walk | None = None
             if request.source_unknown:
                 why = _sentence_item(request.source_text.rstrip(".")) or "the device's local address is not collected"
                 text = f"{why}, so where the replies go is not known."
@@ -1064,7 +1113,7 @@ class Tracer:
             result["asymmetric"] = {"status": "unknown", "text": f"The replies were not traced: {text}"}
         elif request.delivered:
             back = Flow(request.flow.dst, request.flow.src, protocol, request.flow.dst_ports, ephemeral)
-            reply = self._walk(
+            reply, reply_paths, result["reply"] = self._follow(
                 _Arrival(node=request.hops[-1]["node"], first=True),
                 back,
                 reply=True,
@@ -1073,9 +1122,10 @@ class Tracer:
                 dest=start["node"] if request.placed_node is None else request.placed_node,
                 sessions=request.sessions,
                 passed={h["node"] for h in request.hops},
+                prefer=[h["node"] for h in reversed(request.hops)],
             )
-            result["reply"] = self._direction(reply)
             result["asymmetric"] = self._asymmetry(request, reply)
+            self._equal_cost_asymmetry(result["asymmetric"], request_paths, reply_paths)
         else:
             reply = None
             result["reply"]["summary"] = "Not traced: the request does not reach the destination."
@@ -1125,6 +1175,138 @@ class Tracer:
             names = list(dict.fromkeys(walk.not_checked))
             summary += " Not checked: " + ", ".join([names[0], *(_sentence_item(n) for n in names[1:])]) + "."
         return {"verdict": verdict, "summary": summary, "hops": walk.hops, "ports": self._direction_ports(walk)}
+
+    def _follow(
+        self,
+        start: _Arrival,
+        flow: Flow,
+        *,
+        reply: bool,
+        dest: Any,
+        sessions: dict,
+        passed: set,
+        prefer: list | None = None,
+    ) -> tuple[_Walk, list[_Walk], dict[str, Any]]:
+        """Walk a direction over every equal-cost route it meets: ``(the walk
+        shown, every walk, the direction)``. Every combination of routes is a
+        path of its own, since a device can decide by the interface a flow
+        comes in on and the one it leaves by: the choices form a tree, and
+        each walk adds the branches it passed by. Up to ``MAX_PATHS`` are
+        walked, those that take a route no walk took first; the branches
+        left are counted. Shown is the walk with the best verdict, then one that reaches the destination,
+        then one that passes the devices ``prefer`` (the request's, for the
+        replies), then the first found."""
+
+        def walk(picks: dict[tuple, int]) -> _Walk:
+            own = {gid: list(entries) for gid, entries in sessions.items()}
+            return self._walk(start, flow, reply=reply, dest=dest, sessions=own, passed=passed, picks=picks)
+
+        walks: list[_Walk] = []
+        taken: set[tuple[tuple, int]] = set()
+        # The picks of each path to walk, with the last one made.
+        pending: list[tuple[dict[tuple, int], tuple[tuple, int] | None]] = [({}, None)]
+        while pending and len(walks) < MAX_PATHS:
+            fresh = next((n for n, (_picks, last) in enumerate(pending) if last not in taken), 0)
+            picks, _last = pending.pop(fresh)
+            each = walk(picks)
+            walks.append(each)
+            made = dict(picks)
+            for choice in each.choices:
+                taken.add((choice.key, choice.taken))
+                if choice.key not in made:
+                    # Met for the first time, so its first route was taken.
+                    pending += [({**made, choice.key: n}, (choice.key, n)) for n in range(1, len(choice.routes))]
+                    made[choice.key] = choice.taken
+        skipped = len(pending)
+        directions = [self._direction(each) for each in walks]
+        if len(walks) == 1:
+            return walks[0], walks, directions[0]
+
+        def order(index: int) -> tuple:
+            nodes = [h["node"] for h in walks[index].hops]
+            rank = _VERDICT_RANK[directions[index]["verdict"]]
+            return (rank, not walks[index].delivered, prefer is not None and nodes != prefer, index)
+
+        best = min(range(len(walks)), key=order)
+        shown = walks[best]
+        for choice in shown.choices:
+            self._word_choice(choice, shown, walks, directions, directions[best]["verdict"], skipped)
+        ports = [directions[i]["ports"] for i in range(len(walks))]
+        direction = self._direction(shown)
+        asked = shown.asked
+        if asked is not None and all(p is not None for p in ports):
+            sets = [port_sets.from_json(p, asked) for p in ports if p is not None]
+            if skipped:
+                sets.append(port_sets.uniform(UNKNOWN, asked))
+            direction["ports"] = port_sets.to_json(port_sets.across(sets))
+        found = _verdict_counts([d["verdict"] for d in directions])
+        direction["summary"] += f" Equal-cost paths followed: {len(walks)} ({found})."
+        if skipped:
+            direction["summary"] += f" At least {skipped} more {'was' if skipped == 1 else 'were'} not followed."
+        direction["paths"] = [
+            {"label": self._path_label(walks[i]), **{k: directions[i][k] for k in ("verdict", "summary", "hops")}}
+            for i in range(len(walks))
+            if i != best
+        ]
+        return shown, walks, direction
+
+    def _path_label(self, walk: _Walk) -> str:
+        """``core-sw1 via 10.0.0.4 on Vlan20``: the routes a path takes at its
+        choices."""
+        return ", ".join(f"{self.label(c.key[0])} {_way(c.routes[c.taken])}" for c in walk.choices)
+
+    @staticmethod
+    def _word_choice(
+        choice: _Choice, shown: _Walk, walks: list[_Walk], directions: list[dict], verdict: str, skipped: int
+    ) -> None:
+        """The item of a choice on the path shown: each equal-cost route with
+        the worst verdict of the paths that take it. A route that does worse
+        than the path shown makes the item partial, one that is not decided
+        or was not followed unknown."""
+        parts, worse, undecided = [], False, bool(skipped)
+        for index, route in enumerate(choice.routes):
+            if index == choice.taken:
+                parts.append(f"{_way(route)} (the path shown)")
+                continue
+            found = [
+                directions[n]["verdict"]
+                for n, walk in enumerate(walks)
+                if walk is not shown and any(c.key == choice.key and c.taken == index for c in walk.choices)
+            ]
+            if not found:
+                undecided = True
+                parts.append(f"{_way(route)} (not followed)")
+                continue
+            worst_found = max(found, key=lambda v: _VERDICT_RANK[v])
+            if _VERDICT_RANK[worst_found] > _VERDICT_RANK[verdict]:
+                undecided = undecided or worst_found == UNKNOWN
+                worse = True
+            # One verdict, or how many of the paths over it came to each.
+            came_to = _verdict_counts(found) if len(set(found)) > 1 else _VERDICT_TEXT[worst_found]
+            parts.append(f"{_way(route)} ({came_to})")
+        text = (
+            f"{len(choice.routes)} routes to {choice.key[2]} cost the same, and the device picks one per connection: "
+        )
+        choice.item["text"] = text + "; ".join(parts) + "."
+        if skipped:
+            choice.item["text"] += " Not every path over them was followed."
+        if _VERDICT_RANK[verdict] < _VERDICT_RANK[BLOCKED]:
+            choice.item["status"] = UNKNOWN if undecided else PARTIAL if worse else INFO
+
+    @staticmethod
+    def _equal_cost_asymmetry(asymmetric: dict[str, str], request: list[_Walk], reply: list[_Walk]) -> None:
+        """Says that equal-cost paths through other devices leave open which
+        way a connection and its replies take."""
+        ways = [{tuple(h["node"] for h in walk.hops) for walk in walks} for walks in (request, reply)]
+        if all(len(found) == 1 for found in ways):
+            return
+        if asymmetric["status"] == "no":
+            asymmetric["status"] = "unknown"
+            asymmetric["text"] = "On the paths shown the replies take the same hops back."
+        asymmetric["text"] += (
+            " There are equal-cost paths through other devices, picked per connection and per direction, "
+            "so the request and the replies of one connection may pass different devices."
+        )
 
     @staticmethod
     def _direction_ports(walk: _Walk) -> dict[str, Any] | None:
@@ -1207,8 +1389,20 @@ class Tracer:
 
     # ── One direction ──────────────────────────────────────────────────────
 
-    def _walk(self, start: _Arrival, flow: Flow, *, reply: bool, dest: Any, sessions: dict, passed: set) -> _Walk:
-        walk = _Walk(reply=reply, dest=dest, flow=flow, sessions=sessions, request_nodes=passed)
+    def _walk(
+        self,
+        start: _Arrival,
+        flow: Flow,
+        *,
+        reply: bool,
+        dest: Any,
+        sessions: dict,
+        passed: set,
+        picks: dict[tuple, int] | None = None,
+    ) -> _Walk:
+        walk = _Walk(
+            reply=reply, dest=dest, flow=flow, sessions=sessions, request_nodes=passed, picks=dict(picks or {})
+        )
         walk.asked = _asked(flow, reply)
         seen: set[tuple[Any, str]] = set()
         arrival: _Arrival | None = start
@@ -1337,7 +1531,7 @@ class Tracer:
             ctx.used.add(name)
             self._note(name, walk, items)
 
-        # 3. The route lookup.
+        # 3. Policy-based routes, then the route lookup.
         flow = walk.flow
         if flow.dst.prefixlen == flow.dst.max_prefixlen:
             own = next((i for i in interfaces if i.get("ip") == show(flow.dst)), None)
@@ -1349,8 +1543,23 @@ class Tracer:
                 self._leftover_notes(walk, ctx)
                 return None
         route_notes = [n for n in ctx.missing if _route_note(n)]
-        route, narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
+        chosen, vrf = self._policy_route(block, walk, ctx, interfaces, vrf)
         far = _dst_text(flow)
+        route: dict | None
+        narrower: list[dict] = []
+        if chosen:
+            route = chosen[0]
+        else:
+            route, narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
+            chosen = equal_routes(block.get("routes") or [], route, vrf) if route is not None else []
+        if len(chosen) > 1:
+            key = (gid, vrf, str(chosen[0].get("prefix")))
+            taken = min(walk.picks.get(key, 0), len(chosen) - 1)
+            route = chosen[taken]
+            text = f"{_way(route)}, one of {len(chosen)} routes to {key[2]} that cost the same."
+            choice = _Choice(key, chosen, taken, item(ROUTE, INFO, EQUAL_COST, text[0].upper() + text[1:]))
+            walk.choices.append(choice)
+            items.append(choice.item)
         if flow.dst_unknown:
             # Only a route to internet addresses may hold an address nobody resolved.
             narrower = [r for r in narrower if _dst([str(r.get("prefix") or "")], flow) != NONE]
@@ -1433,6 +1642,93 @@ class Tracer:
             self._route_info(route_notes, walk, ctx)
         return self._leave(at, walk, block, ctx, target.get("egress", egress), target, route)
 
+    def _policy_route(
+        self, block: dict, walk: _Walk, ctx: _Hop, interfaces: list[dict], vrf: str
+    ) -> tuple[list[dict], str]:
+        """The routes the route-map on the ingress interface sends the flow
+        by (several when it shares the load), none when the route table
+        decides, and the VRF the table is looked up in. Its notes become
+        items of the hop."""
+        flow, items = walk.flow, ctx.items
+        policies = [p for p in block.get("policy_routes") or [] if isinstance(p, dict)]
+        if not policies or flow.dst.version != 4:
+            return [], vrf
+        if ctx.ingress is None:
+            for policy in policies:
+                found = policy_routes.decide(policy, flow, walk.reply)
+                if found.entry is not None or any(status != INFO for status, _w, _t in found.notes):
+                    text = (
+                        f"It applies to traffic coming in on {policy.get('interface')}, and the interface this flow "
+                        "comes in on is not known: whether it sends the flow another way is not known."
+                    )
+                    items.append(item(ROUTE, UNKNOWN, f"Route-map {policy.get('map')}", text))
+            return [], vrf
+        bound = next((p for p in policies if self._iface_match(p.get("interface"), ctx.ingress)), None)
+        if bound is None:
+            return [], vrf
+        found = policy_routes.decide(bound, flow, walk.reply)
+        items.extend(item(ROUTE, status, where, text) for status, where, text in found.notes)
+        entry = found.entry
+        if entry is None:
+            return [], vrf
+        where = policy_routes.where_of(bound, entry)
+        if entry.get("vrf") is not None:
+            items.append(item(ROUTE, OK, where, f"Looks the flow up in VRF {entry['vrf'] or 'global'}."))
+            vrf = str(entry["vrf"])
+        hops, out = list(entry.get("next_hops") or []), str(entry.get("interface") or "")
+        if not hops and not out:
+            hops, out = list(entry.get("default_next_hops") or []), str(entry.get("default_interface") or "")
+            if not hops and not out:
+                return [], vrf
+            best, _narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
+            if best is not None and not is_default(best):
+                text = f"Its default next hop is not used: the route table holds {best['prefix']}."
+                items.append(item(ROUTE, INFO, where, text))
+                return [], vrf
+        if show(flow.dst) in hops:
+            return [], vrf  # the next hop is the destination: the connected route delivers it
+
+        def way(next_hop: str, name: str) -> dict:
+            kind = "blackhole" if name.lower().startswith("null") else "pbr"
+            return {
+                "prefix": show(flow.dst),
+                "kind": kind,
+                "next_hop": next_hop,
+                "interface": name,
+                "vrf": vrf,
+                "source": where,
+            }
+
+        usable = []
+        for next_hop in hops:
+            address = net(next_hop)
+            holder = next(
+                (
+                    i
+                    for i in interfaces
+                    if i.get("enabled", True)
+                    and address is not None
+                    and (cidr := net(i.get("cidr"))) is not None
+                    and contains(cidr, address)
+                ),
+                None,
+            )
+            if holder is not None or entry.get("recursive"):
+                usable.append(way(next_hop, str((holder or {}).get("name") or "")))
+        if usable:
+            if entry.get("tracks"):
+                text = f"Its next hop holds while track {', '.join(entry['tracks'])} is up, which is not read."
+                items.append(item(ROUTE, INFO, where, text))
+            return (usable if entry.get("load_share") else usable[:1]), vrf
+        if out:
+            return [way("", out)], vrf
+        text = (
+            f"Matches the flow, but next hop {', '.join(hops)} is on no connected network that is up: "
+            "the route table is followed instead."
+        )
+        items.append(item(ROUTE, UNKNOWN, where, text))
+        return [], vrf
+
     def _stop(self, walk: _Walk, ctx: _Hop) -> _Arrival | None:
         walk.ended = True
         self._leftover_notes(walk, ctx)
@@ -1513,7 +1809,7 @@ class Tracer:
                     "address": (egress or {}).get("ip") or hop_ip,
                     "egress": egress,
                 }
-            if is_default(route) and out_kind == "wan":
+            if (is_default(route) or (route.get("kind") == "pbr" and public_dst)) and out_kind == "wan":
                 items.append(item(ROUTE, OK, source, f"{text[:-1]}: to the internet."))
                 return {"internet": True, "out": out, "out_kind": "wan", "egress": egress}
             items.append(item(ROUTE, UNKNOWN, source, f"{text[:-1]}: next hop {hop_ip} is not a device on the map."))
@@ -1521,7 +1817,8 @@ class Tracer:
         behind = str((egress or {}).get("behind_ip") or "")
         if egress is not None and behind and (not is_default(route) or not public_dst):
             return self._behind(gid, prefix, egress, behind, items, source)
-        if egress is not None and egress.get("kind") == "wan" and is_default(route):
+        to_internet = is_default(route) or (route.get("kind") == "pbr" and public_dst)
+        if egress is not None and egress.get("kind") == "wan" and to_internet:
             items.append(item(ROUTE, OK, source, f"{prefix} out of {egress['name']}: to the internet."))
             return {"internet": True, "out": egress["name"], "out_kind": "wan", "egress": egress}
         where_to = f" out of {egress['name']}" if egress else ""
@@ -2627,6 +2924,11 @@ class Tracer:
         """A note when the node's snapshot was collected before forwarding data existed."""
         for org_ref, _node_id, provider in self.refs_of.get(gid, []):
             snapshot = self.snapshots.get(org_ref) or {}
+            if snapshot.get("not_kept"):
+                # A trace as of a past date (``routes.past_paths``).
+                if snapshot["not_kept"] not in walk.notes:
+                    walk.notes.append(snapshot["not_kept"])
+                continue
             kind = str(snapshot.get("provider") or provider or "meraki")
             if kind not in _PROVIDER_NAMES:
                 continue

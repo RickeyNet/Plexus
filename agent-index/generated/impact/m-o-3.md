@@ -4,21 +4,6 @@
 
 Tables from m to o (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
-## `metric_rollups`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/metrics.py`: `create_metric_rollup`, `create_metric_rollups_batch`, `delete_old_metric_rollups`, `get_metric_hours`, `query_metric_rollups`, `rollup_metric_samples`
-  - `routes/db/qos.py`: `query_qos_class_series`
-- Callers (6):
-  - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `get_metric_hours`
-  - `netcontrol/routes/metrics_engine.py:_downsample_window` uses `rollup_metric_samples`
-  - `netcontrol/routes/metrics_engine.py:capacity_planning` uses `query_metric_rollups` · `GET /api/metrics/capacity-planning` ← `api/monitoring.ts:useCapacityPlanning` (used by `pages/Monitoring/CapacityTab.tsx`)
-  - `netcontrol/routes/metrics_engine.py:metrics_query` uses `query_metric_rollups` · `GET /api/metrics/query` ← `api/dashboard.ts:useMetricsQuery` (used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)), `api/deviceDetail.ts:useMetricQuery` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`)
-  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_metric_rollups`
-  - `netcontrol/routes/qos.py:get_host_qos_history` uses `query_qos_class_series` · `GET /api/monitoring/hosts/{host_id}/qos/history` ← `api/qos.ts:useQosClassHistory` (used by `pages/DeviceDetail/QosTab.tsx`)
-- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_baseline_learning.py`, `tests/test_batch_b_authz.py`, `tests/test_hot_handler_json_path.py` (+3)
-
 ## `metric_samples`
 
 - Created in: base schema
@@ -38,7 +23,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
 - Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+24)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+23)
 
 ## `modules`
 
@@ -77,7 +62,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
 - Callers (1):
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+4)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py` (+3)
 
 ## `monitoring_alerts`
 
@@ -100,7 +85,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+28 files)
 - Routes (19): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+13)
 - Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts`, `api/monitoring.ts:useAddAlertNote` (+11)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+75)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+71)
 
 ## `monitoring_incidents`
 
@@ -143,7 +128,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+5 files)
 - Routes (6): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (6): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py` (+35)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py` (+34)
 
 ## `notification_outbox`
 
@@ -189,3 +174,27 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_collection.py:store_alias_tables` uses `replace_opnsense_alias_tables`
   - `netcontrol/routes/opnsense_rules.py:alias_tables_for_host` uses `get_opnsense_alias_tables`
 - Candidate tests: `tests/test_opnsense_alias_tables.py`
+
+## `opnsense_filterlog_flows`
+
+- Created in: 0120_add_opnsense_filterlog_evidence
+- Queries (3):
+  - `routes/db/opnsense_filterlog.py`: `delete_old_opnsense_filterlog`, `get_opnsense_filterlog_flows`, `upsert_opnsense_filterlog`
+- Callers (4):
+  - `netcontrol/routes/opnsense_filterlog.py:_attach` uses `get_opnsense_filterlog_flows`
+  - `netcontrol/routes/opnsense_filterlog.py:delete_old_evidence` uses `delete_old_opnsense_filterlog`
+  - `netcontrol/routes/opnsense_filterlog.py:flush` uses `upsert_opnsense_filterlog`
+  - `netcontrol/routes/opnsense_filterlog.py:rules_evidence` uses `get_opnsense_filterlog_flows`
+- Candidate tests: `tests/test_opnsense_filterlog.py`
+
+## `opnsense_filterlog_hits`
+
+- Created in: 0120_add_opnsense_filterlog_evidence
+- Queries (5):
+  - `routes/db/opnsense_filterlog.py`: `delete_old_opnsense_filterlog`, `get_opnsense_filterlog_last_seen`, `get_opnsense_filterlog_rule_summary`, `hosts_with_opnsense_filterlog`, `upsert_opnsense_filterlog`
+- Callers (4):
+  - `netcontrol/routes/opnsense_filterlog.py:_attach` uses `get_opnsense_filterlog_rule_summary`, `hosts_with_opnsense_filterlog`
+  - `netcontrol/routes/opnsense_filterlog.py:delete_old_evidence` uses `delete_old_opnsense_filterlog`
+  - `netcontrol/routes/opnsense_filterlog.py:flush` uses `upsert_opnsense_filterlog`
+  - `netcontrol/routes/opnsense_filterlog.py:rules_evidence` uses `get_opnsense_filterlog_last_seen`, `get_opnsense_filterlog_rule_summary`
+- Candidate tests: `tests/test_opnsense_filterlog.py`

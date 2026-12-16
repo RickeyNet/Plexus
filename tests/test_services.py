@@ -6,8 +6,10 @@ netcontrol/routes/services.py).
                validation, time-weighted uptime from status periods
 * evaluation - member states from stored host states, interface tables
                and probes; history periods only on a change; status alerts
-               to the channels (raised, escalated, not repeated); the SLA
-               status and its alert
+               as alert rows about the service (raised, replaced by a worse
+               one, not repeated, a recovery notice when back up, none when
+               unknown or deleted); the SLA status, its alert, escalation
+               and recovery
 * API        - monitoring reads, monitoring.write changes, admin-only
                evaluate, object scope, 400 / 404 / 409, detail history and
                daily
@@ -24,7 +26,7 @@ import netcontrol.routes.state as state
 import pytest
 import routes.database as db
 import routes.db.monitoring as db_monitoring
-from netcontrol import service_status as svc, synthetic_probes as sp
+from netcontrol import poll_staleness, service_status as svc, synthetic_probes as sp
 from netcontrol.routes import services as service_routes, topology_availability
 from starlette.testclient import TestClient
 
@@ -35,20 +37,28 @@ T0 = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
 
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch):
-    """Loops idle (monitoring off) and a recorder for the notification
-    channels."""
+    """Loops idle (monitoring off) and a recorder for the notices: raised
+    and escalated alerts (the alert-created hook) and recoveries (the
+    resolved hook, ``event: resolved``). Nothing goes to the channels
+    directly."""
     sent: list[dict] = []
 
-    async def _channels(event: dict) -> None:
-        sent.append(event)
-
     async def _hook(alert: dict) -> None:
-        return None
+        sent.append(alert)
+
+    async def _channels(event: dict) -> None:
+        raise AssertionError(f"a service alert went to the channels without a row: {event}")
 
     monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", False)
     monkeypatch.setattr(db_monitoring, "_alert_created_hook", _hook)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _hook)
     monkeypatch.setattr(topology_availability.notification_channels, "on_alert_created", _channels)
     return sent
+
+
+async def _open_alerts(service_id: int) -> list[dict]:
+    rows = await db.get_monitoring_alerts(limit=50, acknowledged=False, dedup_key=f"service:{service_id}")
+    return sorted(rows, key=lambda r: r["dedup_key"])
 
 
 # ── Pure logic ───────────────────────────────────────────────────────────────
@@ -79,7 +89,8 @@ def test_disabled_service_is_unknown():
 def test_member_states():
     assert svc.host_member_state("up") == ("up", "")
     assert svc.host_member_state("down")[0] == "down"
-    assert svc.host_member_state(None)[0] == "unknown"
+    assert svc.host_member_state(None) == ("unknown", "not polled yet")
+    assert svc.host_member_state("unknown") == ("unknown", "not polled")
     table = [
         {"name": "TenGigabitEthernet1/0/1", "status": "up"},
         {"name": "Gi1/0/2", "status": "admin_down"},
@@ -251,6 +262,9 @@ async def test_evaluation_from_hosts_interfaces_and_probes(_quiet):
     assert (await db.get_service(service_id))["status"] == "degraded"
     assert [(e["metric"], e["severity"]) for e in _quiet] == [("service_degraded", "warning")]
     assert _quiet[0]["host_id"] is None and _quiet[0]["dedup_key"] == f"service:{service_id}:status"
+    assert (_quiet[0]["subject_kind"], _quiet[0]["subject_ref"]) == ("service", str(service_id))
+    [row] = await _open_alerts(service_id)
+    assert (row["host_id"], row["subject_kind"], row["subject_name"]) == (None, "service", "Imaging backbone")
     await service_routes.evaluate_services()
     assert len(_quiet) == 1  # not repeated
 
@@ -262,20 +276,45 @@ async def test_evaluation_from_hosts_interfaces_and_probes(_quiet):
     service = await db.get_service(service_id)
     assert service["status"] == "down" and service["members"][2]["detail"] == "admin down"
     assert [(e["metric"], e["severity"]) for e in _quiet][-1] == ("service_down", "critical")
-    assert "core-sw-1 Te1/0/1" in _quiet[-1]["message"]
+    assert "core-sw-1 Te1/0/1" in _quiet[-1]["message"] and "event" not in _quiet[-1]
+    # The warning made way (closed without a notice): one open status alert.
+    [row] = await _open_alerts(service_id)
+    assert (row["metric"], row["severity"]) == ("service_down", "critical")
 
-    # Everything back: up, no recovery message, the next problem alerts again.
+    # Everything back: up, a recovery notice, the next problem alerts again.
     await db.record_availability_transitions_batch([(core2, "host", "", "down", "up", None)])
     await db.create_monitoring_poll(
         core1, if_details=json.dumps([{"if_index": 1, "name": "TenGigabitEthernet1/0/1", "status": "up"}])
     )
     await service_routes.evaluate_services()
-    assert (await db.get_service(service_id))["status"] == "up" and len(_quiet) == 2
+    assert (await db.get_service(service_id))["status"] == "up" and len(_quiet) == 3
+    assert (_quiet[-1]["event"], _quiet[-1]["metric"]) == ("resolved", "service_down")
+    assert _quiet[-1]["resolved_by"] == service_routes.RECOVERED_BY and await _open_alerts(service_id) == []
     await db.record_availability_transitions_batch([(core1, "host", "", "up", "down", None)])
     await service_routes.evaluate_services()
-    assert (await db.get_service(service_id))["status"] == "down" and len(_quiet) == 3
+    assert (await db.get_service(service_id))["status"] == "down" and len(_quiet) == 4
     statuses = [h["status"] for h in await db.get_service_history(service_id)]
     assert statuses == ["down", "up", "down", "degraded", "up", "unknown"]
+
+
+async def test_a_down_host_no_longer_polled_keeps_its_service_down(_quiet):
+    await db.init_db()
+    group_id = await db.create_group("core")
+    down_host = await _host(group_id, "core-sw-7", "192.0.2.7", "down")
+    up_host = await _host(group_id, "core-sw-8", "192.0.2.8", "up")
+    down_service = await _service("Down core", [{"member_type": "host", "host_id": down_host}])
+    up_service = await _service("Up core", [{"member_type": "host", "host_id": up_host}])
+    await service_routes.evaluate_services()
+    assert (await db.get_service(down_service))["status"] == "down" and len(_quiet) == 1
+
+    # Both stop being polled: the staleness check records them unknown.
+    await poll_staleness.mark_unknown({down_host: None, up_host: None}, {down_host: 300.0, up_host: 300.0}, 10_000.0)
+    await service_routes.evaluate_services()
+    down = await db.get_service(down_service)
+    assert down["status"] == "down" and down["members"][0]["detail"] == "host down"
+    assert len(_quiet) == 1  # no new service-down alert, the level is kept
+    up = await db.get_service(up_service)
+    assert up["status"] == "unknown" and up["members"][0]["detail"] == "not polled"
 
 
 async def test_disabled_and_empty_services_are_unknown():
@@ -335,9 +374,126 @@ async def test_sla_status_and_alert(_quiet):
     }
     await service_routes.evaluate_services(sla=True)
     assert len([e for e in _quiet if e["alert_type"] == "sla_breach"]) == 2  # not repeated
+    assert {r["dedup_key"] for r in await _open_alerts(service_id)} == {
+        f"service:{service_id}:sla:latency",
+        f"service:{service_id}:sla:uptime",
+    }
     availability = (await service_routes._availability([service], 7, datetime.now(UTC)))[service_id]
     assert availability["latency_avg_ms"] == 20.0 and availability["packet_loss_avg_pct"] is None
     assert 7000 < availability["down_seconds"] <= 7200
+
+
+async def test_sla_escalation_recovery_and_removed_target(_quiet):
+    """A warning SLA alert that turns into a breach is escalated (one
+    escalated notice); met again it resolves with a recovery notice; a
+    removed target resolves it without one."""
+    await db.init_db()
+    group_id = await db.create_group("core")
+    host = await _host(group_id, "edge-3", "192.0.2.11", "up")
+    probe_id = await _probe("Portal", "up")
+    sla = {"latency_target_ms": 10, "latency_warning_ms": 25, "window_days": 7}
+    service_id = await _service(
+        "Latency service",
+        [{"member_type": "host", "host_id": host}, {"member_type": "probe", "probe_id": probe_id}],
+        sla=sla,
+    )
+    service = await db.get_service(service_id)
+    key = f"service:{service_id}:sla:latency"
+    values = {"latency_avg_ms": 20.0}
+
+    async def _availability(services, days, now):
+        return {int(s["id"]): {"uptime_pct": None, **values} for s in services}
+
+    import unittest.mock as mock
+
+    with mock.patch.object(service_routes, "_availability", _availability):
+        await service_routes.evaluate_services(sla=True)
+        assert [(e["metric"], e["severity"]) for e in _quiet] == [("sla_latency", "warning")]
+        values["latency_avg_ms"] = 30.0
+        await service_routes.evaluate_services(sla=True)
+        assert (_quiet[-1].get("event"), _quiet[-1]["severity"]) == ("escalated", "critical")
+        [row] = await _open_alerts(service_id)
+        assert (row["dedup_key"], row["severity"]) == (key, "critical")
+        values["latency_avg_ms"] = 5.0
+        await service_routes.evaluate_services(sla=True)
+        assert (_quiet[-1]["event"], _quiet[-1]["dedup_key"]) == ("resolved", key)
+        assert await _open_alerts(service_id) == []
+
+        # Missed again, then the target is removed: closed with no notice.
+        values["latency_avg_ms"] = 30.0
+        await service_routes.evaluate_services(sla=True)
+        assert len(await _open_alerts(service_id)) == 1
+        sent = len(_quiet)
+        await db.update_service(
+            service_id,
+            svc.validate_service(
+                {"sla": {"latency_target_ms": None, "latency_warning_ms": None, "window_days": 7}}, service
+            ),
+        )
+        await service_routes.evaluate_services(sla=True)
+        assert await _open_alerts(service_id) == [] and len(_quiet) == sent
+
+
+async def test_unknown_and_deleted_services_close_their_alerts_silently(_quiet, monkeypatch):
+    await db.init_db()
+    group_id = await db.create_group("core")
+    host = await _host(group_id, "edge-4", "192.0.2.12", "down")
+    service_id = await _service("Quiet service", [{"member_type": "host", "host_id": host}])
+    await service_routes.evaluate_services()
+    assert len(await _open_alerts(service_id)) == 1 and len(_quiet) == 1
+    # The host stops being polled: still down (level kept). Disabled: unknown.
+    conn = await db.get_db()
+    try:
+        await conn.execute("UPDATE services SET enabled = 0 WHERE id = ?", (service_id,))
+        await conn.commit()
+    finally:
+        await conn.close()
+    await service_routes.evaluate_services()
+    assert (await db.get_service(service_id))["status"] == "unknown"
+    assert await _open_alerts(service_id) == [] and len(_quiet) == 1  # no recovery notice
+
+    other = await _service("Doomed service", [{"member_type": "host", "host_id": host}])
+    await service_routes.evaluate_services()
+    assert len(await _open_alerts(other)) == 1 and len(_quiet) == 2
+    await db.delete_service(other)
+    await service_routes._resolve_alerts(other, service_routes.DELETED_RESOLVED_BY, notify=False)
+    assert await _open_alerts(other) == [] and len(_quiet) == 2
+
+
+async def test_suppression_silences_status_and_sla_alerts(_quiet):
+    """A global suppression of a service alert's metric keeps it from the
+    channels; once it ends, the status alert is sent at the next pass."""
+    await db.init_db()
+    group_id = await db.create_group("core")
+    host = await _host(group_id, "edge-2", "192.0.2.10", "down")
+    service_id = await _service(
+        "Muted service",
+        [{"member_type": "host", "host_id": host}],
+        sla={"uptime_target_pct": 99.9, "uptime_warning_pct": 98.0, "window_days": 7},
+    )
+    now = datetime.now(UTC)
+    conn = await db.get_db()
+    try:
+        await conn.execute("DELETE FROM service_status_history WHERE service_id = ?", (service_id,))
+        await conn.execute(
+            "INSERT INTO service_status_history (service_id, status, started_at, ended_at) VALUES (?, ?, ?, ?)",
+            (service_id, "down", now - timedelta(days=1), None),
+        )
+        await conn.execute("UPDATE services SET status = 'down' WHERE id = ?", (service_id,))
+        await conn.commit()
+    finally:
+        await conn.close()
+    suppression = await db.create_alert_suppression("change", "2099-01-01 00:00:00", metric="service_down")
+    await db.create_alert_suppression("change", "2099-01-01 00:00:00", metric="sla_uptime")
+    result = await service_routes.evaluate_services(sla=True)
+    assert (await db.get_service(service_id))["status"] == "down"
+    assert (await db.get_service(service_id))["sla_status"]["uptime"]["status"] == "breach"
+    assert result["alerts"] == 0 and result["sla_alerts"] == 0
+    assert _quiet == []
+
+    await db.delete_alert_suppression(suppression)
+    await service_routes.evaluate_services()
+    assert [(e["alert_type"], e["metric"]) for e in _quiet] == [("service_status", "service_down")]
 
 
 async def test_deleted_host_and_probe_remove_their_members():

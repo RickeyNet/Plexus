@@ -607,6 +607,7 @@ async def test_a_user_rule_can_use_a_ups_metric(monkeypatch):
     poll_id = await db.create_monitoring_poll(host_id)
     res = {
         "host_id": host_id,
+        "poll_status": "ok",
         "cpu_percent": None,
         "memory_percent": None,
         "if_down_count": 0,

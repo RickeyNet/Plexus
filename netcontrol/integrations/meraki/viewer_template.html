@@ -1050,7 +1050,19 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (direction.summary && direction.summary !== overall) head.appendChild(el('span', 'c-muted', ' · ' + direction.summary));
     if (ports && ports !== overallPorts) head.appendChild(el('span', 'c-muted', ' · Ports: ' + ports + '.'));
     box.appendChild(head);
-    (direction.hops || []).forEach(function (hop, index) {
+    traceHops(box, direction.hops);
+    // The other equal-cost paths, each under what it takes where they part.
+    (direction.paths || []).forEach(function (path) {
+      var more = el('details'), line = el('summary', null, 'Equal-cost path, ' + path.label + ': '), pv = verdictLabel(path.verdict);
+      line.appendChild(el('span', pv[1], pv[0])); more.appendChild(line);
+      more.appendChild(el('div', 'c-muted', path.summary || ''));
+      traceHops(more, path.hops);
+      box.appendChild(more);
+    });
+    return box;
+  }
+  function traceHops(box, hops) {
+    (hops || []).forEach(function (hop, index) {
       var mark = statusMark(hop.status), line = el('div', 't-hop');
       line.appendChild(el('span', 't-mark ' + mark[1], mark[0]));
       line.appendChild(el('strong', null, hopTitle(hop, index)));
@@ -1065,7 +1077,6 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         row.appendChild(text); box.appendChild(row);
       });
     });
-    return box;
   }
   // A leg's trace as the Topology page shows it, or a note on why it has none.
   function traceBody(section) {

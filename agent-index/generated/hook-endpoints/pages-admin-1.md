@@ -29,15 +29,6 @@ Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src
 - `useDeleteChatJobPreset`: `DELETE /api/admin/chatops/presets/{id}` → `netcontrol/routes/chatops.py:chatops_delete_preset` · used by `pages/Settings/ChatOpsPresets.tsx`
 - `useChatCommandLog`: `GET /api/admin/chatops/log` → `netcontrol/routes/chatops.py:chatops_command_log` · used by `pages/Settings/ChatOpsLog.tsx`
 
-## netcontrol/static/frontend/src/api/discoveryCrawl.ts
-
-- `useDiscoveryCrawl`: `GET /api/admin/discovery-crawl` → `netcontrol/routes/discovery_crawl.py:get_crawl` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
-- `useUpdateDiscoveryCrawl`: `PUT /api/admin/discovery-crawl` → `netcontrol/routes/discovery_crawl.py:update_crawl` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
-- `useRunDiscoveryCrawl`: `POST /api/admin/discovery-crawl/run-now` → `netcontrol/routes/discovery_crawl.py:run_crawl_now` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
-- `useCrawlFinds`: `GET /api/admin/discovery-crawl/finds` → `netcontrol/routes/discovery_crawl.py:list_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
-- `useAddCrawlFinds`: `POST /api/admin/discovery-crawl/finds/add` → `netcontrol/routes/discovery_crawl.py:add_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
-- `useSetCrawlFindsStatus`: `POST /api/admin/discovery-crawl/finds/{action}` → `netcontrol/routes/discovery_crawl.py:add_finds` or `netcontrol/routes/discovery_crawl.py:dismiss_finds` or `netcontrol/routes/discovery_crawl.py:restore_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
-
 ## netcontrol/static/frontend/src/api/exportTemplates.ts
 
 - `useExportTemplates`: `GET /api/export-templates` → `netcontrol/routes/export_templates.py:list_templates` · used by `components/ExportTemplatesMenu.tsx`, `pages/Settings/ExportTemplatesTab.tsx`

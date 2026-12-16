@@ -25,8 +25,14 @@ export const DEFAULT_DEVICE_TAB: DeviceTab = 'overview';
 
 /** The query parameters a device page tab reads. */
 export interface DeviceTabQuery {
-  /** Interfaces: the interface whose detail is open, by name. */
+  /** Interfaces: the interface whose detail is open, by name. Flow: the interface the views are cut to. */
   if?: string;
+  /** Flow: the interface the views are cut to, by the index the flow records carry (one with no name). */
+  if_index?: string;
+  /** Flow: the view shown (`FLOW_VIEWS`, Top Talkers when absent). */
+  view?: string;
+  /** Flow: the window shown (a `FLOW_RANGES` preset; the page's range when absent). */
+  window?: string;
   /** Timeline: the kind of entry listed (`TIMELINE_KINDS`). */
   kind?: string;
   /** Overview: the metric whose chart is picked out (a `CAPACITY_METRICS` key). */

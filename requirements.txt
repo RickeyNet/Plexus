@@ -92,6 +92,11 @@ strawberry-graphql==0.341.3
 # locks agree, and installing one on top of the other does not flip it.
 python-dateutil>=2.7,<3
 graphql-core>=3.2,<3.4
+# gRPC server of the streaming telemetry receiver (netcontrol/telemetry_receiver.py):
+# devices dial out their model-driven telemetry to it. Pinned exactly, as in
+# requirements-cloud-lock.txt (the cloud SDKs use it too): it parses untrusted
+# connections. The protobuf messages are decoded by hand, no protobuf package.
+grpcio==1.85.4
 # Reads the optional local GeoLite2 ASN database for NetFlow Top Talkers.
 maxminddb==3.3.0
 # IANA time zone database for zoneinfo: site time zones are validated

@@ -66,12 +66,8 @@ async def test_monitoring_never_polls_an_unconfirmed_host_nor_records_it_down(mo
         processed.append(h["id"])
         return 0
 
-    async def nothing(*args, **kwargs):
-        return None
-
     monkeypatch.setattr(monitoring, "_poll_host_monitoring", poll)
     monkeypatch.setattr(monitoring, "_process_poll_result", store)
-    monkeypatch.setattr(monitoring, "_run_retention_cleanup_throttled", nothing)
     monkeypatch.setattr(monitoring, "_HOST_POLLS_RUNNING", {})
 
     result = await monitoring._run_monitoring_poll_once(force=True)

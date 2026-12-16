@@ -815,6 +815,7 @@ grpcio==1.85.4 \
     --hash=sha256:fdd65fe8df4462a32f9f575ab9642f7f7f2cda157a6a7903d20824ab288c8d1d \
     --hash=sha256:fdef87319acc8cf73b31c0c010139a4c2b68452772cde86e63634a1100eafe20
     # via
+    #   -r requirements.txt
     #   google-api-core
     #   google-cloud-appengine-logging
     #   google-cloud-logging

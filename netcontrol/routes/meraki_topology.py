@@ -75,7 +75,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from netcontrol import xlsx
+from netcontrol import endpoint_watch, xlsx
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.appgate.client import (
     AppgateApiError,
@@ -223,6 +223,8 @@ from netcontrol.routes import background_jobs, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
+from netcontrol.routes.past_paths import parse_as_of, past_tracer
+from netcontrol.routes.path_details import attach_path_details
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
 from netcontrol.routes.topology_traffic import record_collection_traffic
@@ -414,6 +416,19 @@ async def _cloud_entry(cloud: _Cloud) -> dict[str, Any] | None:
     return entry
 
 
+async def read_snapshot(snapshot_id: int) -> dict[str, Any] | None:
+    """A stored snapshot, parsed. One stored under a provider key of an
+    earlier release is served under the current key (it is the same format)."""
+    row = await db.get_meraki_snapshot(snapshot_id)
+    if not row:
+        return None
+    snapshot = row["snapshot"]
+    legacy = LEGACY_PROVIDERS.get(str(snapshot.get("provider") or ""))
+    if legacy:
+        snapshot["provider"] = legacy
+    return snapshot
+
+
 async def _latest_entries() -> list[tuple[int, dict[str, Any]]]:
     latest = await db.get_latest_meraki_snapshot_ids()
     wanted = {snapshot_id for _org_ref, snapshot_id in latest} | _CLOUD_ORG_REFS
@@ -423,15 +438,9 @@ async def _latest_entries() -> list[tuple[int, dict[str, Any]]]:
     for org_ref, snapshot_id in latest:
         entry = _SNAPSHOT_CACHE.get(snapshot_id)
         if entry is None:
-            row = await db.get_meraki_snapshot(snapshot_id)
-            if not row:
+            snapshot = await read_snapshot(snapshot_id)
+            if snapshot is None:
                 continue
-            snapshot = row["snapshot"]
-            # A snapshot stored under a provider key of an earlier release
-            # is served under the current key (it is the same format).
-            legacy = LEGACY_PROVIDERS.get(str(snapshot.get("provider") or ""))
-            if legacy:
-                snapshot["provider"] = legacy
             entry = _SNAPSHOT_CACHE[snapshot_id] = {"snapshot": snapshot, "index": None}
         entries.append((org_ref, entry))
     # The clouds go last: their VPN peers and appliances are matched against
@@ -1559,10 +1568,13 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
 async def _track_clients(org: dict, raw: dict) -> int:
     """Feed the clients of a collection to MAC tracking. Never fails a build."""
     try:
-        return await db.upsert_meraki_clients(org["id"], client_records(raw))
+        stored = await db.upsert_meraki_clients(org["id"], client_records(raw))
     except Exception as exc:  # noqa: BLE001 - the map is already stored
         LOGGER.warning("meraki: could not store clients of org %s: %s", org["name"], type(exc).__name__)
         return 0
+    if stored:
+        await endpoint_watch.after_collection()
+    return stored
 
 
 _SNAPSHOT_BUILDERS = {
@@ -2518,6 +2530,41 @@ async def _app_address(domain: str, version: int) -> str:
     return ordered[0] if ordered else ""
 
 
+async def trace_flow(
+    tracer: Tracer,
+    source: str,
+    destination: str | None,
+    *,
+    source_node: str | None = None,
+    destination_node: str | None = None,
+    protocol: str = "",
+    port: int | None = None,
+    destination_app: str | None = None,
+    source_user: str | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Trace one flow with ``tracer``, the domain of ``destination_app``
+    looked up when no ``destination`` is given: the result and the address
+    traced to. Raises ``ValueError`` as ``Tracer.trace`` does."""
+    address = destination or ""
+    if destination_app is not None and not address:
+        target = tracer.app_target(destination_app)
+        source_net = net(source)
+        if target.domain and source_net is not None:
+            address = await _app_address(target.domain, source_net.version)
+    result = await asyncio.to_thread(
+        tracer.trace,
+        source,
+        address,
+        source_node=_graph_node_id(source_node),
+        destination_node=_graph_node_id(destination_node),
+        protocol=protocol,
+        port=port,
+        destination_app=destination_app,
+        source_user=source_user or None,
+    )
+    return result, address
+
+
 @router.get("/api/topology/path")
 @scoped("trace")
 async def topology_path_api(
@@ -2530,6 +2577,7 @@ async def topology_path_api(
     port: int | None = Query(default=None, ge=0, le=65535),
     destination_app: str | None = Query(default=None, min_length=1, max_length=trace_apps.MAX_LENGTH),
     source_user: str | None = Query(default=None, max_length=256),
+    as_of: str | None = Query(default=None, max_length=40),
 ):
     """Trace a flow from ``source`` to ``destination`` (IP addresses or
     networks, or the DNS name a cloud collector reported for a managed
@@ -2553,6 +2601,15 @@ async def topology_path_api(
     decided for that user in the request, and the result carries it
     (``source_user``). Empty or absent asks about no user.
 
+    Equal-cost routes are each followed (``paths`` of a direction), and
+    ``routes.path_details`` adds the switch port of each end (``access``)
+    and the interface state of each hop (``interfaces``).
+
+    ``as_of`` (ISO 8601, in the past) traces with the route tables,
+    configuration backups and collections kept from then
+    (``routes.past_paths``); the result carries it, and no ``access``,
+    ``interfaces`` or firewall log evidence, which are today's.
+
     A scoped caller traces over the map it sees (``_trace_sources``)."""
     if protocol.strip().lower() not in ("", "any", "all", *PATH_PROTOCOLS):
         raise HTTPException(status_code=400, detail=f"protocol must be one of {', '.join(PATH_PROTOCOLS)}")
@@ -2560,33 +2617,34 @@ async def topology_path_api(
         raise HTTPException(status_code=400, detail="destination or destination_app is required")
     try:
         user = clean_source_user(source_user)
+        moment = parse_as_of(as_of)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    make_tracer = await _path_tracer(await request_scope(request))
+    scope = await request_scope(request)
+    past = await past_tracer(moment, scope) if moment is not None else None
+    make_tracer = past.make_tracer if past is not None else await _path_tracer(scope)
     try:
         # Building the indexes and walking a large map is CPU-bound.
         tracer = await asyncio.to_thread(make_tracer)
-        address = destination or ""
-        if destination_app is not None and not address:
-            target = tracer.app_target(destination_app)
-            source_net = net(source)
-            if target.domain and source_net is not None:
-                address = await _app_address(target.domain, source_net.version)
-        result = await asyncio.to_thread(
-            tracer.trace,
+        result, address = await trace_flow(
+            tracer,
             source,
-            address,
-            source_node=_graph_node_id(source_node),
-            destination_node=_graph_node_id(destination_node),
+            destination,
+            source_node=source_node,
+            destination_node=destination_node,
             protocol=protocol,
             port=port,
             destination_app=destination_app,
-            source_user=user or None,
+            source_user=user,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # The live pass / block evidence of the OPNsense firewalls it passes
-    # (server-side only: never part of an offline export).
+    if past is not None:
+        return past.describe(result)
+    # The access port of each end and the state of each hop's interfaces,
+    # then the live pass / block evidence of the OPNsense firewalls it
+    # passes (server-side only: never part of an offline export).
+    result = await attach_path_details(result, tracer, request)
     return await attach_trace_evidence(result, source, address, protocol, port)
 
 

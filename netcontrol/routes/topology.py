@@ -1163,6 +1163,9 @@ async def _run_topology_discovery_once() -> dict:
             await db.resolve_topology_target_host_ids()
         except Exception as exc:
             LOGGER.warning("topology scheduled: target host id resolution failed: %s", exc)
+        from netcontrol import endpoint_watch
+
+        await endpoint_watch.after_collection()
         LOGGER.info(
             "topology scheduled: scanned %d groups, %d links discovered, %d errors",
             groups_scanned,
@@ -1223,18 +1226,20 @@ async def _discovery_follow_up(host: dict, neighbors: list[dict], if_stats: list
                 LOGGER.warning(
                     "topology scheduled: data source auto-discovery failed for %s: %s", host["ip_address"], exc
                 )
-            # Collect MAC/ARP tables during topology discovery
+            # Collect MAC/ARP tables during topology discovery, unless
+            # they are collected on a schedule of their own
             try:
                 from netcontrol.routes.mac_tracking import collect_mac_arp_tables
 
-                await collect_mac_arp_tables(
-                    host["id"],
-                    host["ip_address"],
-                    cfg,
-                    device_type=host.get("device_type", ""),
-                    host=host,
-                    engine=engine,
-                )
+                if not state.MAC_TRACKING_CONFIG.get("enabled"):
+                    await collect_mac_arp_tables(
+                        host["id"],
+                        host["ip_address"],
+                        cfg,
+                        device_type=host.get("device_type", ""),
+                        host=host,
+                        engine=engine,
+                    )
             except Exception as exc:
                 LOGGER.warning("topology scheduled: MAC/ARP collection failed for %s: %s", host["ip_address"], exc)
             # Per-port inventory + VLAN definitions (feeds audit rules)

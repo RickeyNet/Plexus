@@ -120,6 +120,8 @@ __all__ = [
     "get_config_backups",
     "get_latest_config_backups_per_host",
     "get_latest_config_texts_for_hosts",
+    "get_config_backup_ids_as_of",
+    "get_config_texts_by_ids",
     "get_latest_config_backup_ids_for_hosts",
     "get_config_backup",
     "get_config_backup_encrypted_text",
@@ -2345,6 +2347,42 @@ async def get_latest_config_backups_per_host(group_ids: Iterable[int] | None = N
         await db.close()
 
 
+async def get_config_backup_ids_as_of(host_ids: list[int], as_of: str) -> dict[int, int]:
+    """``host_id -> id of its successful backup in force at as_of`` (``YYYY-MM-DD
+    HH:MM:SS`` UTC): the newest one captured by then, since one is stored
+    only when it changed. A host with none that old is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT host_id, MAX(id) AS id FROM config_backups
+                WHERE status = 'success' AND host_id IN ({",".join("?" * len(wanted))}) AND captured_at <= ?
+                GROUP BY host_id""",  # nosec B608 - placeholders only
+            (*wanted, as_of),
+        )
+        return {int(row["host_id"]): int(row["id"]) for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_config_texts_by_ids(backup_ids: list[int]) -> dict[int, dict]:
+    """``host_id -> backup`` of these backups, one per host."""
+    if not backup_ids:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        marks = ",".join("?" * len(backup_ids))
+        cursor = await db.execute(
+            f"SELECT id, host_id, config_text, captured_at FROM config_backups WHERE id IN ({marks})",  # nosec B608 - placeholders only
+            tuple(backup_ids),
+        )
+        return {int(row["host_id"]): row for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
 async def get_latest_config_texts_for_hosts(host_ids: list[int]) -> dict[int, dict]:
     """``host_id -> newest successful backup`` (``id``, ``host_id``,
     ``config_text``, ``captured_at``) for many hosts in one query. A host
@@ -2741,16 +2779,18 @@ async def delete_config_backup(backup_id: int) -> None:
 
 async def delete_old_config_backups(days: int = 30) -> int:
     """Delete backups older than N days (retention cleanup)."""
-    # A host's newest successful backup is kept however old: it is the
-    # configuration the device still has (later captures matched it).
-    # Asked as "not a success, or a newer success of the host exists" so
-    # each chunk probes per host instead of aggregating the whole table.
+    # The newest of a host's successful backups that old is kept: it is
+    # the configuration the device had when the kept period starts (later
+    # captures matched it until the next one), which a path trace as of a
+    # past date reads. Asked as "not a success, or a newer success that old
+    # exists" so each chunk probes per host instead of aggregating the table.
     return await _dbcore.chunked_delete(
         "config_backups",
         "captured_at < datetime('now', ?)"
         " AND (status <> 'success' OR EXISTS (SELECT 1 FROM config_backups n"
-        " WHERE n.host_id = config_backups.host_id AND n.status = 'success' AND n.id > config_backups.id))",
-        (f"-{days} days",),
+        " WHERE n.host_id = config_backups.host_id AND n.status = 'success' AND n.id > config_backups.id"
+        " AND n.captured_at < datetime('now', ?)))",
+        (f"-{days} days", f"-{days} days"),
     )
 
 

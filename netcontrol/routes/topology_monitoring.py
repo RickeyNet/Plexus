@@ -156,18 +156,8 @@ def build_host_monitoring(
     return result
 
 
-def interface_of_alert(dedup_key: str) -> tuple[int, str] | None:
-    """The ``(host_id, interface name)`` a per-interface alert is about, from
-    its dedup key: a critical interface down alert or a rule alert on one
-    interface. None for any other key (a rule's summary alert)."""
-    parsed = interface_rules.parse_rule_alert_key(dedup_key)
-    if parsed is not None:
-        return (parsed.host_id, parsed.if_name) if parsed.if_name else None
-    host, _, rest = dedup_key.partition(":")
-    metric, _, if_name = rest.partition(":")
-    if host.isdigit() and metric == interface_rules.CRITICAL_DOWN_METRIC and if_name:
-        return int(host), if_name
-    return None
+# Kept under this name: host_health and the tests read it from here.
+interface_of_alert = interface_rules.interface_of_alert
 
 
 def _port_key(host_id: int, if_name: str) -> tuple[int, str]:

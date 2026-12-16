@@ -6,7 +6,7 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 
 ## netcontrol/static/frontend/src/api/deviceDetail.ts
 
-- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/AlertDetail.tsx`
+- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`
 - `useVendorStatus`: `GET /api/monitoring/hosts/{hostId}/vendor-status` → `netcontrol/routes/monitoring.py:monitoring_vendor_status` · used by `pages/DeviceDetail/DeviceDetail.tsx`
 - `useHostHealth`: `GET /api/monitoring/hosts/{hostId}/health` → `netcontrol/routes/monitoring.py:monitoring_host_health` · used by `pages/DeviceDetail/DeviceHealthHeader.tsx`, `pages/Inventory/HostPanel.tsx`
 - `useInterfaceTimeSeries`: `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`

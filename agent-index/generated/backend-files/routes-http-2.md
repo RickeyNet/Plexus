@@ -6,6 +6,10 @@
 
 ## netcontrol/routes/ (continued)
 
+- `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
+- `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").
+- `sync.py`: Sync framework API: connections, jobs, runs (with per-object entries), dry runs and runs now.
+- `synthetic_probes.py`: Synthetic probes: the API, the scheduler and the alerts (docs/service-monitoring.md).
 - `syslog_rules.py`: Syslog alert rules API: ``/api/monitoring/syslog-rules``, and the SNMP trap rules: ``/api/monitoring/trap-rules`` (the built-in ones with t…
 - `templates.py`: templates.py -- Template CRUD routes.
 - `tls_certificates.py`: Certificate inventory: the API, the scheduler and the alerts (docs/certificate-monitoring.md).

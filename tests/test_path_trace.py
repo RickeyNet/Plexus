@@ -2791,6 +2791,13 @@ def test_api_html_export_carries_the_path_tracer(api, tmp_path, monkeypatch):
         tracer, "10.2.10.5", "10.0.10.20", protocol="tcp", port=443, node_ids=node_ids, edge_ids=edge_ids
     )
     assert mine["verdict"] == "allowed"
+    # The server adds what it has measured (routes/path_details.py); a file never carries it.
+    assert "access" not in mine["source"] and "Interface utilization" not in str(mine["notes"])
+    for end in ("source", "destination"):
+        assert server[end].pop("access")["text"]
+    for hop in [*server["request"]["hops"], *server["reply"]["hops"]]:
+        hop.pop("interfaces", None)
+    server["notes"] = [n for n in server["notes"] if not n.startswith("Interface utilization")]
     assert json.loads(json.dumps(mine)) == offline.export_trace(server, node_ids, edge_ids)
 
 

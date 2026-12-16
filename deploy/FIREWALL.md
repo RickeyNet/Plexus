@@ -35,6 +35,7 @@ NETFLOW_EXPORTERS="10.20.0.0/16" # Routers/switches sending NetFlow v5/v9/IPFIX
 SFLOW_EXPORTERS="10.20.0.0/16"   # Switches sending sFlow
 SYSLOG_SOURCES="10.20.0.0/16"    # Devices sending syslog
 SNMP_TRAP_SOURCES="10.20.0.0/16" # Devices sending SNMP traps
+TELEMETRY_SOURCES="10.20.0.0/16" # Devices streaming telemetry (gRPC dial-out)
 DNS_SERVER="10.0.0.53"           # Internal DNS used by Plexus
 NTP_SERVER="10.0.0.123"          # Internal NTP used by Plexus
 # Federation peers (optional - leave empty if unused)
@@ -90,6 +91,10 @@ sudo ufw allow from "$SYSLOG_SOURCES"    to any port 1514 proto udp comment 'Sys
 # Settings > Syslog & Traps.
 sudo ufw allow from "$SYSLOG_SOURCES"    to any port 1514 proto tcp comment 'Syslog (TCP)'
 sudo ufw allow from "$SYSLOG_SOURCES"    to any port 6514 proto tcp comment 'Syslog (TLS)'
+
+# Streaming telemetry (57500/tcp, gRPC dial-out), when turned on in
+# Settings > Syslog & Traps.
+sudo ufw allow from "$TELEMETRY_SOURCES" to any port 57500 proto tcp comment 'Streaming telemetry'
 ```
 
 ## 5. Inbound - federation (optional)
@@ -303,6 +308,7 @@ sudo iptables -I DOCKER-USER -p udp --dport 10162 -s "$SNMP_TRAP_SOURCES" -j RET
 sudo iptables -I DOCKER-USER -p udp --dport 1514 -s "$SYSLOG_SOURCES"    -j RETURN
 sudo iptables -I DOCKER-USER -p tcp --dport 1514 -s "$SYSLOG_SOURCES"    -j RETURN
 sudo iptables -I DOCKER-USER -p tcp --dport 6514 -s "$SYSLOG_SOURCES"    -j RETURN
+sudo iptables -I DOCKER-USER -p tcp --dport 57500 -s "$TELEMETRY_SOURCES" -j RETURN
 
 # Web UI: admin + user networks only
 sudo iptables -I DOCKER-USER -p tcp --dport 443  -s "$ADMIN_NET" -j RETURN
@@ -320,6 +326,7 @@ sudo iptables -A DOCKER-USER -p udp --dport 10162 -j DROP
 sudo iptables -A DOCKER-USER -p udp --dport 1514 -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 1514 -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 6514 -j DROP
+sudo iptables -A DOCKER-USER -p tcp --dport 57500 -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 443  -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 80   -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 8080 -j DROP

@@ -17,6 +17,7 @@ def test_read_only_user_cannot_start_a_collection(monkeypatch, request):
         return {"errors": []}
 
     monkeypatch.setattr(mac_tracking, "collect_mac_arp_tables", fake_collect)
+    monkeypatch.setattr(mac_tracking, "collect_interface_inventory", fake_collect)
     admin = admin_client(monkeypatch, request)
     reader = user_client(admin, "mac-reader", features=["mac-tracking", "inventory"])
 

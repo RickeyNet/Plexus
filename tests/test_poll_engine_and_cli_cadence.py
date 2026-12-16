@@ -619,11 +619,15 @@ async def test_a_manual_poll_reads_the_cli_part(monkeypatch, ssh):
     async def empty(*_args, **_kwargs):
         return []
 
+    async def claim_all(gaps, now, *, force=False):
+        # A fleet of hosts not in the database: this server claims them all.
+        return set(gaps)
+
     monkeypatch.setattr(monitoring, "_HOST_POLLS_RUNNING", {})
+    monkeypatch.setattr(monitoring.db, "claim_poll_hosts", claim_all)
     monkeypatch.setattr(monitoring, "_build_poll_targets", targets)
     monkeypatch.setattr(monitoring, "_awaiting_confirmation_hosts", empty)
     monkeypatch.setattr(monitoring, "_process_poll_result", store)
-    monkeypatch.setattr(monitoring, "_run_retention_cleanup_throttled", nothing)
     monkeypatch.setattr(monitoring, "_resolve_expired_poll_events", nothing)
     monkeypatch.setattr(monitoring.db, "get_alert_rules", empty)
     monkeypatch.setattr(monitoring.db, "get_active_alert_suppressions", empty)

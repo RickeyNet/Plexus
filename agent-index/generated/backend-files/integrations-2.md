@@ -23,6 +23,7 @@
 - `opnsense_routes.py`: The live routing table and interface addresses of an OPNsense firewall, as the route capture of its inventory host.
 - `placement.py`: Where a device whose own network was not collected sits on a LAN.
 - `platforms.py`: The platforms of inventory hosts: what Plexus reads of each one.
+- `policy_routes.py`: Which policy-based route a device applies to a flow, before its route table.
 - `ports.py`: Which ports of which protocol a rule set lets through.
 - `route_tables.py`: Route table captures of inventory hosts, read into forwarding routes.
 - `services.py`: Managed cloud services as ends of a path trace and of the Cato egress check.

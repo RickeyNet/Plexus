@@ -4,6 +4,37 @@
 
 Tables from s to z (part 4 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `synthetic_probe_results`
+
+- Created in: base schema, 0155_probes_and_services
+- Queries (4):
+  - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `get_synthetic_probe_results`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
+- Callers (4):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
+  - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
+  - `netcontrol/routes/synthetic_probes.py:probe_results` uses `get_synthetic_probe_results` · `GET /api/monitoring/probes/{probe_id}/results` ← `api/serviceMonitoring.ts:useProbeResults` (used by `pages/Monitoring/ProbeResultsModal.tsx`)
+  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`
+
+## `synthetic_probes`
+
+- Created in: base schema, 0155_probes_and_services
+- Queries (14):
+  - `routes/db/monitoring.py`: `_alert_scope_condition`
+  - `routes/db/remote_pollers.py`: `delete_remote_poller`
+  - `routes/db/services.py`: `_attach_members`, `get_service_member_inputs`
+  - `routes/db/synthetic_probes.py` (10): `claim_due_synthetic_probes`, `count_synthetic_probes`, `create_synthetic_probe` (+7)
+- Callers (18 in 6 files):
+  - `netcontrol/host_health.py`: `_reads`
+  - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
+  - `netcontrol/routes/services.py`: `_check_members`, `evaluate_services`
+  - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
+  - `netcontrol/routes/synthetic_probes.py` (9): `_check_name`, `_require_probe`, `_stored_probe` (+6)
+  - `netcontrol/routes/tls_certificates.py`: `load_context`
+- Routes (5): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/probes`, `POST /api/monitoring/probes`, `DELETE /api/monitoring/probes/{probe_id}`, `PUT /api/monitoring/probes/{probe_id}`
+- Requested by (5): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreateProbe`, `api/serviceMonitoring.ts:useDeleteProbe`, `api/serviceMonitoring.ts:useProbes`, `api/serviceMonitoring.ts:useUpdateProbe`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_path_tests.py` (+3)
+
 ## `syslog_alert_rules`
 
 - Created in: 0119_add_syslog_alert_rules
@@ -144,33 +175,3 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/tls_certificates.py:get_certificate` uses `get_cert_scan_state` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
   - `netcontrol/routes/tls_certificates.py:run_due_scans` uses `claim_due_cert_scans`, `ensure_cert_scan_state`
 - Candidate tests: `tests/test_cert_inventory.py`
-
-## `tls_certificate_changes`
-
-- Created in: base schema, 0164_tls_certificates
-- Queries (3):
-  - `routes/db/tls_certificates.py`: `list_tls_certificate_changes`, `purge_tls_certificates`, `upsert_scanned_certificate`
-- Callers (3):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
-  - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
-  - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_retention_latest_rows.py`
-
-## `tls_certificates`
-
-- Created in: base schema, 0164_tls_certificates
-- Queries (11):
-  - `routes/db/host_health.py`: `list_certificates_for_hosts`
-  - `routes/db/tls_certificates.py`: `create_manual_certificate`, `delete_scanned_certificates_except`, `delete_tls_certificate`, `get_tls_certificate`, `list_tls_certificates`, `mark_certificate_missing`, `purge_tls_certificates`, `set_tls_certificate_alert_state`, `update_manual_certificate`, `upsert_scanned_certificate`
-- Callers (10):
-  - `netcontrol/host_health.py:_reads` uses `list_certificates_for_hosts`
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
-  - `netcontrol/routes/tls_certificates.py:_require_cert` uses `get_tls_certificate`
-  - `netcontrol/routes/tls_certificates.py:create_manual` uses `create_manual_certificate`, `get_tls_certificate` · `POST /api/monitoring/certificates` ← `api/certificates.ts:useSaveManualCertificate`
-  - `netcontrol/routes/tls_certificates.py:delete_certificate` uses `delete_tls_certificate` · `DELETE /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useDeleteCertificate`
-  - `netcontrol/routes/tls_certificates.py:evaluate` uses `set_tls_certificate_alert_state`
-  - `netcontrol/routes/tls_certificates.py:evaluate_manual` uses `list_tls_certificates`
-  - `netcontrol/routes/tls_certificates.py:list_certificates` uses `list_tls_certificates` · `GET /api/monitoring/certificates` ← `api/certificates.ts:useCertificates`
-  - `netcontrol/routes/tls_certificates.py:scan_host` uses `delete_scanned_certificates_except`, `get_tls_certificate`, `mark_certificate_missing`, `upsert_scanned_certificate`
-  - `netcontrol/routes/tls_certificates.py:update_manual` uses `get_tls_certificate`, `set_tls_certificate_alert_state`, `update_manual_certificate` · `PUT /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useSaveManualCertificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`, `tests/test_retention_latest_rows.py`

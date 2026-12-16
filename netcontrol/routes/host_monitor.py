@@ -506,7 +506,7 @@ async def evaluate_host_monitor() -> None:
     for key in opened - {
         _local_key(host_id, metric) for metric in (*POSTURE_METRICS, "host_monitor_report", "server_container")
     }:
-        await db.resolve_monitoring_alerts(key)  # raised on a host this server no longer is
+        await db.resolve_monitoring_alerts(key, notify=False)  # raised on a host this server no longer is
     report = status.report
     cves = await local_cves(report) if report is not None and status.status == "ok" else None
     await apply_conditions(

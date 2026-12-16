@@ -103,7 +103,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `accessGroupScope.ts`: Device access of an access group (object-level permissions): either every device, or only the granted inventory groups, each read only or r…
 - `aiAccess.ts`: exports MCP_PATH, DATA_NOTICE, CATEGORY_HELP, endpointUrl, ConnectionSnippet, connectionSnippets, TokenStatus, tokenStatus, utcDateAfter, TokenForm (+5)
 - `escalationPolicies.ts`: Settings > Notifications > Escalation policies: the drafts the editors keep and what they send (EscalationPoliciesSection.tsx).
-- `eventReceivers.ts`: exports ReceiverKind, RECEIVER_KINDS, RECEIVER_LABEL, RECEIVER_PROTOCOL, RECEIVER_DEFAULT_PORT, isStreamKind, receiverSettings, filterlogSummary, validateReceiverPorts, TlsStored (+16)
+- `eventReceivers.ts`: exports ReceiverKind, RECEIVER_KINDS, RECEIVER_LABEL, RECEIVER_PROTOCOL, RECEIVER_DEFAULT_PORT, isStreamKind, listenerError, receiverSettings, filterlogSummary, validateReceiverPorts (+17)
 - `gitSources.ts`: Pure helpers of the Git sources tab.
 - `labImages.ts`: exports MAX_LAB_IMAGE_ENTRIES, labImageEntries, isLabImageEntry, validateLabImageEntries
 - `listenerSources.ts`: exports MAX_EXTRA_CIDRS, MAX_RATE_LIMIT, LISTENERS, LISTENER_LABEL, RateLimitKey, RATE_LIMIT_DEFAULT, ListenerSourceErrors, extraNetworks, listenerSourceSettings, validateListenerSources (+1)

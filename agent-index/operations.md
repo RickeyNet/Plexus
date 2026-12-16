@@ -35,7 +35,7 @@ Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `ag
 | `deploy/ubuntu-host-monitor.compose.yml` | Opt-in override: mounts the host monitor report dir read-only, sets `APP_HOST_MONITOR_DIR` (`docs/ubuntu-host-monitoring.md`) |
 
 App ports: `127.0.0.1:8080` (behind nginx), `2055/udp` NetFlow, `6343/udp` sFlow, host `162/udp` → container
-`10162` SNMP traps, `1514/udp+tcp` syslog, `6514/tcp` syslog TLS. Volumes: `plexus-db` → `/app/state` (keys,
+`10162` SNMP traps, `1514/udp+tcp` syslog, `6514/tcp` syslog TLS, `57500/tcp` streaming telemetry. Volumes: `plexus-db` → `/app/state` (keys,
 floor plans, software images), `plexus-postgres`, `plexus-geoip`; bind mounts `./certs`, `./software_images`,
 `./state/updates` (rw), `./state/update-status` (ro). Compose sets `APP_DB_ENGINE`, `APP_DATABASE_URL` (host
 `postgres`), `APP_SESSION_KEY_FILE`, `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_SOFTWARE_IMAGES_DIR`, `PLEXUS_UPDATES_DIR`,

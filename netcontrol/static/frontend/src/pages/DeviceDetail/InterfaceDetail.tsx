@@ -25,6 +25,7 @@ export function InterfaceDetail({
   ifData,
   latestPoll,
   closeTo,
+  flowTo,
 }: {
   hostId: number;
   range: TimeRangePreset;
@@ -33,6 +34,8 @@ export function InterfaceDetail({
   latestPoll: MonitoringPoll | null;
   /** The Interfaces tab without this detail. */
   closeTo: string;
+  /** The Flow tab cut to this interface (its top talkers); null when flow analysis is hidden. */
+  flowTo?: string | null;
 }) {
   const errors = useInterfaceErrorSummary(hostId, toDays(range));
   const qos = useHostQos(hostId);
@@ -66,9 +69,16 @@ export function InterfaceDetail({
             </span>
           )}
         </h4>
-        <Link to={closeTo} className="btn btn-sm btn-ghost" aria-label={`Close the detail of ${name}`}>
-          Close
-        </Link>
+        <span style={{ display: 'inline-flex', gap: 'var(--space-2)' }}>
+          {flowTo && (
+            <Link to={flowTo} className="btn btn-sm btn-secondary">
+              Top talkers on {name}
+            </Link>
+          )}
+          <Link to={closeTo} className="btn btn-sm btn-ghost" aria-label={`Close the detail of ${name}`}>
+            Close
+          </Link>
+        </span>
       </div>
       {stillLoading ? (
         <LoadingState text="Loading the interface…" />

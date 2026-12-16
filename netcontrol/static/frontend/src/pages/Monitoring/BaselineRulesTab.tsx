@@ -37,6 +37,7 @@ import {
 import { INACTIVE_OPACITY } from './helpers';
 import { RuleAlertCount } from './RuleAlertCount';
 import { RuleScopeFields, RuleScopeNote } from './RuleSettingsFields';
+import { useCustomMetricOptions } from './useCustomMetricOptions';
 
 // Monitoring -> Configure -> Rules, Kind Baseline rules: the rules that
 // alert when a polled metric leaves the range learned as normal for its
@@ -170,6 +171,7 @@ function BaselineRuleModal({ rule, isCreate, onClose }: {
   onClose: () => void;
 }) {
   const formId = useId();
+  const customMetrics = useCustomMetricOptions();
   const isOpen = isCreate || rule != null;
   const createMut = useCreateBaselineRule();
   const updateMut = useUpdateBaselineRule();
@@ -241,6 +243,7 @@ function BaselineRuleModal({ rule, isCreate, onClose }: {
             />
             <datalist id={`${formId}-metrics`}>
               {BASELINE_METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              {customMetrics.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </datalist>
             <div id={`${formId}-metric-hint`} className="text-muted" style={{ fontSize: '0.78em', marginTop: '0.2rem' }}>
               {baselineMetricLabel(form.metric_name.trim()) !== form.metric_name.trim()

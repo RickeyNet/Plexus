@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Path trace: for a FortiGate, traced from its saved configuration or from the route table Plexus read from it, only the static route with the lowest priority is followed. Before, a backup route with the same distance was treated as an equal-cost path, so the verdict could be wrong. Routes with the same distance and priority are still each followed. On any device, a backup default route that discards traffic no longer wins over the default route in use. On any device traced from its saved configuration, a static route out of an interface that is shut down is no longer used. See [Path trace](docs/path-trace.md#inventory-devices-and-configuration-backups).
 - Floor plans: on the **Site map**, selecting a site's marker or name lists its down, unreachable, critical and warning devices. With Monitoring access, the list also shows why each device is flagged and links to its device page.
 - Floor plans: a new **Site map** tab draws each site with a latitude and longitude on a world map, colored by the worst health of its devices, and lists the sites that have no location.
 - Fixed: Floor plans: the green, red and gray counts under each site now follow the same device health as **Monitoring > Devices**, so devices that are unreachable behind a down device show red. `GET /api/geo/overview` also gives each site's worst health state and device counts by state (`health_state`, `health_counts`), over the devices you may see.

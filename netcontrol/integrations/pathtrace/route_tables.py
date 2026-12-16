@@ -47,6 +47,8 @@ _CODE_LINE = re.compile(
 _CONTINUATION = re.compile(r"^\s+(?:\[(?P<ad>\d+)/(?P<metric>\d+)\]\s+)?via\s+(?P<body>.+)$")
 _SUBNETTED = re.compile(rf"^\s+(?P<prefix>{_IPV4})/(?P<length>\d{{1,2}}) is subnetted")
 _DISTANCE = re.compile(r"\[(\d+)/(\d+)\]")
+# ``, [1/0]``: the priority and weight FortiOS prints after a route.
+_PRIORITY = re.compile(r",\s*\[(\d+)/\d+\]\s*$")
 _VRF_IOS = re.compile(r"^\s*Routing Table:\s*(?P<vrf>\S+)")
 # IOS-XR and EOS (``VRF name:`` on older EOS releases).
 _VRF_EOS = re.compile(r"^\s*VRF(?: name)?:\s*(?P<vrf>\S+)")
@@ -174,15 +176,18 @@ def route_entry(
     metric: int | None = None,
     source: str,
     distance: int | None = None,
+    priority: int | None = None,
 ) -> dict[str, Any]:
     """One forwarding route of a capture. ``distance`` is the administrative
     distance (preference) where the table prints it (``[AD/metric]``), read
-    by the route table monitoring (``netcontrol.route_monitor``)."""
+    by the route table monitoring (``netcontrol.route_monitor``).
+    ``priority`` decides between routes of the same distance, the lowest
+    first (FortiOS); a route without one has no such key."""
     if iface.lower().startswith("null") or iface.lower() in _DISCARD:
         kind = "blackhole"
     elif kind == "static" and prefix in _DEFAULTS:
         kind = "default"
-    return {
+    entry = {
         "prefix": prefix,
         "kind": kind,
         "next_hop": next_hop if is_address(next_hop) else "",
@@ -195,6 +200,9 @@ def route_entry(
         "source": source,
         "advertised": None,
     }
+    if priority is not None:
+        entry["priority"] = priority
+    return entry
 
 
 def vrf_name(name: str) -> str:
@@ -250,7 +258,9 @@ def _cisco_kind(code: str, sub: str, eos: bool) -> tuple[str, str]:
     return "dynamic", f"{protocol} {detail}" if detail else protocol
 
 
-def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
+def parse_cisco(lines: list[str], eos: bool, fortios: bool = False) -> list[dict]:
+    """A table in the Cisco shape. ``eos``: with Arista's codes; ``fortios``:
+    each route ends in its priority and weight (``, [1/0]``)."""
     routes: list[dict] = []
     vrf = ""
     subnetted: dict[str, int] = {}
@@ -260,6 +270,9 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
         if header:
             vrf, current = vrf_name(header.group("vrf")), None
             continue
+        priority: int | None = None
+        if fortios and (ending := _PRIORITY.search(line)):
+            priority, line = int(ending.group(1)), line[: ending.start()]
         sub_header = _SUBNETTED.match(line)
         if sub_header:
             # "10.0.0.0/24 is subnetted": the lines below give 10.x networks without a length.
@@ -280,6 +293,7 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
                     metric=metric,
                     source=current["source"],
                     distance=ad,
+                    priority=priority,
                 )
             )
             continue
@@ -305,7 +319,17 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
         elif " via " in f" {rest} ":
             hop, iface = _next_hop_and_interface(rest.split("via", 1)[1])
             routes.append(
-                route_entry(prefix, kind, next_hop=hop, iface=iface, vrf=vrf, metric=metric, source=source, distance=ad)
+                route_entry(
+                    prefix,
+                    kind,
+                    next_hop=hop,
+                    iface=iface,
+                    vrf=vrf,
+                    metric=metric,
+                    source=source,
+                    distance=ad,
+                    priority=priority,
+                )
             )
         elif "connected by VPN" in rest:
             # An ASA's route to a remote access VPN client.

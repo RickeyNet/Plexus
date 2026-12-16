@@ -13,6 +13,38 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/auth.py:saml_acs` uses `remember_saml_assertion` · `POST /api/auth/saml/acs`
 - Candidate tests: `tests/test_saml.py`, `tests/saml_fake.py`
 
+## `saved_path_runs`
+
+- Created in: base schema, 0220_saved_paths
+- Queries (6):
+  - `routes/db/saved_paths.py`: `_insert_run`, `_stored_run`, `get_saved_path_run`, `list_saved_path_runs`, `purge_saved_path_runs`, `record_saved_path_run`
+- Callers (4):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_saved_path_runs`
+  - `netcontrol/routes/saved_paths.py:_record` uses `record_saved_path_run`
+  - `netcontrol/routes/saved_paths.py:_run_or_404` uses `get_saved_path_run`
+  - `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` uses `list_saved_path_runs` · `GET /api/topology/saved-paths/{path_id}/runs`
+- Candidate tests: `tests/test_saved_paths.py`, `tests/test_command_runs.py`
+
+## `saved_paths`
+
+- Created in: base schema, 0220_saved_paths
+- Queries (13):
+  - `routes/db/saved_paths.py`: `accept_saved_path_run`, `claim_due_saved_paths`, `count_saved_paths`, `create_saved_path`, `delete_saved_path`, `fail_saved_path_run`, `get_saved_path`, `list_saved_paths`, `purge_saved_path_runs`, `record_saved_path_run`, `saved_path_name_taken`, `set_saved_path_alerted`, `update_saved_path`
+- Callers (12):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_saved_path_runs`
+  - `netcontrol/routes/saved_paths.py:_apply_alert` uses `set_saved_path_alerted`
+  - `netcontrol/routes/saved_paths.py:_check_name` uses `saved_path_name_taken`
+  - `netcontrol/routes/saved_paths.py:_get_or_404` uses `get_saved_path`
+  - `netcontrol/routes/saved_paths.py:_record` uses `record_saved_path_run`
+  - `netcontrol/routes/saved_paths.py:_resolve` uses `set_saved_path_alerted`
+  - `netcontrol/routes/saved_paths.py:accept_saved_path_api` uses `accept_saved_path_run` · `POST /api/topology/saved-paths/{path_id}/accept`
+  - `netcontrol/routes/saved_paths.py:create_saved_path_api` uses `count_saved_paths`, `create_saved_path` · `POST /api/topology/saved-paths`
+  - `netcontrol/routes/saved_paths.py:delete_saved_path_api` uses `delete_saved_path` · `DELETE /api/topology/saved-paths/{path_id}`
+  - `netcontrol/routes/saved_paths.py:list_saved_paths_api` uses `list_saved_paths` · `GET /api/topology/saved-paths`
+  - `netcontrol/routes/saved_paths.py:run_due_saved_paths` uses `claim_due_saved_paths`, `fail_saved_path_run`
+  - `netcontrol/routes/saved_paths.py:update_saved_path_api` uses `update_saved_path` · `PUT /api/topology/saved-paths/{path_id}`
+- Candidate tests: `tests/test_saved_paths.py`
+
 ## `schema_migrations`
 
 - Created in: runner
@@ -68,7 +100,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_ids.py:read_state` uses `security_event_categories`, `security_event_watermark`
   - `netcontrol/routes/security_events.py:list_security_events_api` uses `list_security_events` · `GET /api/monitoring/security-events` ← `api/securityEvents.ts:useSecurityEvents` (used by `pages/Monitoring/SecurityTab.tsx`)
   - `netcontrol/routes/security_events.py:record_events` uses `insert_security_events`, `latest_alerting_security_events`, `trim_security_events`
-- Candidate tests: `tests/test_opnsense_ids_alerts.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+24)
+- Candidate tests: `tests/test_opnsense_ids_alerts.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+26)
 
 ## `server_agents`
 
@@ -85,7 +117,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+238)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+239)
 
 ## `service_members`
 
@@ -115,8 +147,9 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0155_probes_and_services
 - Queries (9):
   - `routes/db/services.py`: `apply_service_evaluation`, `count_services`, `create_service`, `delete_service`, `get_service`, `list_services`, `record_service_sla`, `service_name_taken`, `update_service`
-- Callers (10):
+- Callers (11):
   - `netcontrol/dashboard_checks.py:_services` uses `list_services`
+  - `netcontrol/health_history.py:_readable_reason` uses `get_service`
   - `netcontrol/host_health.py:_reads` uses `list_services`
   - `netcontrol/routes/services.py:_evaluate_sla` uses `record_service_sla`
   - `netcontrol/routes/services.py:_payload_of` uses `get_service`
@@ -126,7 +159,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `list_services`
   - `netcontrol/routes/services.py:list_services` uses `list_services` · `GET /api/monitoring/services` ← `api/serviceMonitoring.ts:useServices` (used by `pages/Monitoring/ServiceListTab.tsx`)
   - `netcontrol/routes/services.py:update_service` uses `service_name_taken`, `update_service` · `PUT /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useUpdateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_host_health.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_health_history.py`, `tests/test_host_health.py`
 
 ## `sla_metrics`
 
@@ -149,49 +182,3 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/mcp/tools/monitoring.py:get_sla_status` uses `get_sla_compliance`
   - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
 - Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_topology_availability.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
-
-## `sla_target_status_history`
-
-- Created in: 0074_sla_rollups_and_target_status
-- Queries (2):
-  - `routes/db/monitoring.py`: `delete_old_sla_metrics`, `get_sla_compliance_history`
-- Callers (2):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_sla_metrics`
-  - `netcontrol/routes/monitoring.py:sla_compliance_history` uses `get_sla_compliance_history` · `GET /api/sla/compliance/history` ← `api/monitoring.ts:useSlaComplianceHistory` (used by `pages/Monitoring/SlaTab.tsx`)
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_retention_latest_rows.py`, `tests/test_topology_availability.py`
-
-## `sla_targets`
-
-- Created in: base schema
-- Queries (10):
-  - `routes/db/host_health.py`: `list_sla_misses_for_hosts`
-  - `routes/db/monitoring.py` (7): `create_sla_target`, `delete_sla_target`, `get_sla_compliance` (+4)
-  - `routes/db/topology_availability.py`: `get_topology_sla_compliance`, `get_topology_sla_compliance_history`
-- Callers (12 in 3 files):
-  - `netcontrol/host_health.py`: `_reads`
-  - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`
-  - `netcontrol/routes/monitoring.py` (10): `_add_topology_entity_facts`, `_require_sla_target`, `evaluate_sla_targets` (+7)
-- Routes (6): `GET /api/sla/compliance`, `GET /api/sla/compliance/history`, `GET /api/sla/targets`, `POST /api/sla/targets`, `DELETE /api/sla/targets/{target_id}`, `PUT /api/sla/targets/{target_id}`
-- Requested by (6): `api/monitoring.ts:useCreateSlaTarget`, `api/monitoring.ts:useDeleteSlaTarget`, `api/monitoring.ts:useSlaComplianceHistory`, `api/monitoring.ts:useSlaCompliance`, `api/monitoring.ts:useSlaTargets`, `api/monitoring.ts:useUpdateSlaTarget`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_alert_lifecycle.py`, `tests/test_dashboard_checks.py` (+3)
-
-## `snmp_data_sources`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/graphs.py`: `_snmp_ds_upsert`, `delete_snmp_data_source`, `delete_snmp_data_sources_for_host`, `get_snmp_data_source`, `list_snmp_data_sources`, `update_snmp_data_source`
-- Callers (4):
-  - `netcontrol/routes/cdef_engine.py:delete_data_source` uses `delete_snmp_data_source`, `get_snmp_data_source` · `DELETE /api/data-sources/{ds_id}`
-  - `netcontrol/routes/cdef_engine.py:list_data_sources` uses `list_snmp_data_sources` · `GET /api/hosts/{host_id}/data-sources`
-  - `netcontrol/routes/cdef_engine.py:update_data_source` uses `get_snmp_data_source`, `update_snmp_data_source` · `PUT /api/data-sources/{ds_id}`
-  - `netcontrol/routes/topology.py:_build_mac_ownership_map` uses `list_snmp_data_sources`
-- Candidate tests: `tests/test_data_source_update_body.py`, `tests/test_batched_writes.py`, `tests/test_topology.py`
-
-## `snmp_local_engine`
-
-- Created in: 0139_add_snmp_engine_state
-- Queries (1):
-  - `routes/db/snmp_engine.py`: `start_snmp_local_engine`
-- Callers (1):
-  - `netcontrol/snmpv3_engine.py:start` uses `start_snmp_local_engine`
-- Candidate tests: `tests/test_snmpv3_engine_state.py`

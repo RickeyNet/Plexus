@@ -797,13 +797,14 @@ async def test_rows_and_exporter_stats_of_a_v5_packet(flushed):
     p.connection_made(None)
     await receive(p, NF5_PACKET, (EXPORTER_IP, 2055))
     # (exporter, host, type, src, dst, sport, dport, proto, bytes, packets,
-    # src_as, dst_as, in_if, out_if, tos, tcp_flags, start, end): the times
-    # are unix_secs 1_700_000_000 less (uptime - first) and (uptime - last).
+    # src_as, dst_as, in_if, out_if, tos, tcp_flags, start, end, application
+    # ID): the times are unix_secs 1_700_000_000 less (uptime - first) and
+    # (uptime - last); v5 carries no application ID.
     start, end = "2023-11-14T22:11:40+00:00", "2023-11-14T22:13:19+00:00"
     head = (EXPORTER_IP, EXPORTER_HOST_ID, "netflow_v5")
     expected = [
-        (*head, "198.51.100.1", "203.0.113.9", 5555, 443, 6, 2048, 1, 0, 0, 1, 2, 0, 0, start, end),
-        (*head, "198.51.100.2", "203.0.113.9", 12345, 53, 17, 100, 3, 0, 0, 1, 2, 0, 0, start, end),
+        (*head, "198.51.100.1", "203.0.113.9", 5555, 443, 6, 2048, 1, 0, 0, 1, 2, 0, 0, start, end, ""),
+        (*head, "198.51.100.2", "203.0.113.9", 12345, 53, 17, 100, 3, 0, 0, 1, 2, 0, 0, start, end, ""),
     ]
     assert p._buffer == expected
     assert dict(flow_collector._pending_exporter_stats) == {

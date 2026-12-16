@@ -159,10 +159,14 @@ jobs:
       - name: Install system dependencies (python-ldap build headers)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev libssl-dev
 
+      # requirements.txt brings grpcio (binary wheels, no system package):
+      # tests/test_telemetry_receiver.py runs a live gRPC dial-out stream on
+      # loopback, and its per-file coverage minimum needs it installed.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
+          python -c "import grpc"
 
       # The Docker image installs only requirements-lock.txt (or, with the
       # cloud SDKs, requirements-cloud-lock.txt), so a package added to

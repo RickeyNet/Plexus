@@ -43,6 +43,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
 }));
 vi.mock('./DhcpPoolsPanel', () => ({ DhcpPoolsPanel: () => null }));
 vi.mock('./QosTopDropsPanel', () => ({ QosTopDropsPanel: () => null }));
+vi.mock('./InterfaceCapacityPanel', () => ({ InterfaceCapacityPanel: () => null }));
 
 function render(url = '/monitoring/capacity'): string {
   return renderToStaticMarkup(

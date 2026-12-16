@@ -128,6 +128,16 @@ TOPOLOGY_DISCOVERY_MIN_INTERVAL = 300
 TOPOLOGY_DISCOVERY_MAX_INTERVAL = 86400
 
 
+# ── MAC tracking collection defaults ─────────────────────────────────────────
+
+MAC_TRACKING_DEFAULTS = {
+    "enabled": False,
+    "interval_seconds": 1800,
+}
+MAC_TRACKING_MIN_INTERVAL = 300
+MAC_TRACKING_MAX_INTERVAL = 86400
+
+
 # ── STP discovery defaults ───────────────────────────────────────────────────
 
 STP_DISCOVERY_DEFAULTS = {
@@ -926,6 +936,7 @@ SNMP_DISCOVERY_PROFILES: dict[int, dict] = {}
 SNMP_PROFILES: dict[str, dict] = {}
 GROUP_SNMP_ASSIGNMENTS: dict[int, str] = {}
 TOPOLOGY_DISCOVERY_CONFIG = dict(TOPOLOGY_DISCOVERY_DEFAULTS)
+MAC_TRACKING_CONFIG = dict(MAC_TRACKING_DEFAULTS)
 STP_DISCOVERY_CONFIG = dict(STP_DISCOVERY_DEFAULTS)
 CONFIG_DRIFT_CHECK_CONFIG = dict(CONFIG_DRIFT_CHECK_DEFAULTS)
 MAC_MOVE_RETENTION_CONFIG = dict(MAC_MOVE_RETENTION_DEFAULTS)
@@ -1758,6 +1769,18 @@ def _sanitize_topology_discovery_config(data: dict | None) -> dict:
             TOPOLOGY_DISCOVERY_MIN_INTERVAL,
             min(TOPOLOGY_DISCOVERY_MAX_INTERVAL, cfg["interval_seconds"]),
         )
+    return cfg
+
+
+def _sanitize_mac_tracking_config(data: dict | None) -> dict:
+    cfg = {
+        "enabled": bool(MAC_TRACKING_DEFAULTS["enabled"]),
+        "interval_seconds": int(MAC_TRACKING_DEFAULTS["interval_seconds"]),
+    }
+    if isinstance(data, dict):
+        cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+        interval = int(data.get("interval_seconds", cfg["interval_seconds"]))
+        cfg["interval_seconds"] = max(MAC_TRACKING_MIN_INTERVAL, min(MAC_TRACKING_MAX_INTERVAL, interval))
     return cfg
 
 

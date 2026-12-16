@@ -9,17 +9,17 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (4):
   - `routes/db/users.py` (4): `claim_scheduled_run`, `encrypt_legacy_auth_settings`, `get_auth_setting` (+1)
-- Callers (70 in 28 files):
+- Callers (77 in 31 files):
   - `netcontrol/routes/admin.py` (7): `_persist_and_apply_channels`, `_persist_and_apply_sinks`, `admin_update_auth_config` (+4)
   - `netcontrol/routes/inventory.py` (7): `admin_create_snmp_profile`, `admin_delete_snmp_profile`, `admin_update_discovery_sync_config` (+4)
   - `netcontrol/idle_accounts.py` (5): `_held`, `load_state`, `note_limit` (+2)
   - `netcontrol/routes/cloud_visibility.py` (5): `persist_cloud_flow_sync_status`, `persist_cloud_traffic_sync_status`, `update_cloud_discovery_sync_config_api` (+2)
   - `netcontrol/routes/monitoring.py` (5): `_claimed_baseline_pass`, `_claimed_escalation_pass`, `_claimed_retention_pass` (+2)
   - `netcontrol/app.py`: `_ensure_default_admin`, `_load_persisted_security_settings`, `lifespan`
-  - (+22 files)
-- Routes (27): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility`, `PUT /api/admin/flows/config` (+21)
+  - (+25 files)
+- Routes (29): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-crawl`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility` (+23)
 - Requested by (22): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+16)
-- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+33)
+- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+36)
 
 ## `autonomous_systems`
 
@@ -49,7 +49,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py`: `evaluate_services`
 - Routes (4): `GET /api/availability/outages`, `GET /api/availability/summary`, `GET /api/availability/transitions`, `GET /api/reports/export/availability`
 - Requested by (4): `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityOutages`, `api/monitoring.ts:useAvailabilitySummary`, `api/monitoring.ts:useAvailabilityTransitions`
-- Candidate tests: `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_maintenance_windows.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_monitoring_api.py` (+5)
+- Candidate tests: `tests/test_poll_staleness.py`, `tests/test_availability_state_index.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_maintenance_windows.py` (+8)
 
 ## `baseline_alert_rules`
 

@@ -41,6 +41,8 @@ __all__ = [
     "rollup_interface_tier",
     "query_interface_tier_series",
     "interface_window_p95",
+    "UTILIZATION_TREND_STATS",
+    "interface_utilization_trends",
     "delete_old_interface_tier_rows",
 ]
 
@@ -398,6 +400,69 @@ async def interface_window_p95(
         }
         for r in rows
     }
+
+
+# The daily statistic of utilization an interface's capacity trend is fitted
+# over: name -> column of ``interface_ts_tiers``. Never take a column from a
+# request without checking it here.
+UTILIZATION_TREND_STATS: dict[str, str] = {
+    "p95": "utilization_p95",
+    "avg": "utilization_avg",
+    "max": "utilization_max",
+}
+
+
+async def interface_utilization_trends(
+    start: str,
+    *,
+    stat: str = "p95",
+    host_ids: list[int] | None = None,
+) -> list[dict]:
+    """The least-squares line through each interface's daily utilization
+    (``stat`` of the daily tier: ``p95``, ``avg`` or ``max``) since
+    ``start``, fitted in the database: one row per host and interface with
+    at least two days, ``slope`` in percent per day and ``intercept`` at
+    day 0 of the epoch (``x`` is days since 1970-01-01 UTC), ``days``,
+    ``latest`` (the newest day's value), ``latest_day`` and ``peak``.
+    ``host_ids`` narrows to those hosts (an empty list: all)."""
+    try:
+        column = UTILIZATION_TREND_STATS[stat]
+    except KeyError:
+        raise ValueError(f"unknown utilization statistic: {stat!r}") from None
+    host_sql, host_params = "", ()
+    if host_ids:
+        host_sql = f" AND r.host_id IN ({','.join('?' for _ in host_ids)})"
+        host_params = tuple(int(h) for h in host_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT t.host_id, h.hostname, t.if_index, MAX(t.if_name) AS if_name,
+                       MAX(t.if_speed_mbps) AS if_speed_mbps, COUNT(*) AS days,
+                       regr_slope(t.val, t.x) AS slope, regr_intercept(t.val, t.x) AS intercept,
+                       MAX(t.val) AS peak,
+                       (array_agg(t.val ORDER BY t.bucket_start DESC))[1] AS latest,
+                       to_char(MAX(t.bucket_start) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS latest_day
+                FROM (
+                    SELECT r.host_id, r.if_index, r.if_name, r.if_speed_mbps, r.bucket_start,
+                           r.{column} AS val, extract(epoch FROM r.bucket_start) / 86400.0 AS x
+                    FROM interface_ts_tiers r
+                    WHERE r.tier = 'daily' AND r.bucket_start >= CAST(? AS TIMESTAMPTZ)
+                      AND r.utilization_count > 0 AND r.{column} IS NOT NULL{host_sql}
+                ) t
+                JOIN hosts h ON h.id = t.host_id
+                GROUP BY t.host_id, h.hostname, t.if_index
+                HAVING COUNT(*) >= 2""",  # nosec B608 - column from UTILIZATION_TREND_STATS, placeholders only
+            (start, *host_params),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    for row in rows:
+        for key in ("slope", "intercept", "peak", "latest"):
+            if row[key] is not None:
+                row[key] = float(row[key])
+        row["days"] = int(row["days"])
+    return rows
 
 
 async def delete_old_interface_tier_rows(tier: str, retention_days: int) -> int:

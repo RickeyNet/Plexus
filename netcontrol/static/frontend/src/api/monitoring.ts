@@ -378,6 +378,8 @@ export interface MonitoringAlertDetail {
   guidance?: AlertGuidance;
   /** The incident it is grouped into; null for none (absent from older servers). */
   incident?: MonitoringIncident | null;
+  /** The interface a per-interface alert is about, by name; null for any other (absent from older servers). */
+  interface?: string | null;
 }
 
 /** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */
@@ -733,6 +735,43 @@ export interface CapacityPlanningResponse {
   per_host: CapacityHostResult[];
 }
 
+/** One interface heading for the utilization threshold (`GET /metrics/interface-capacity`). */
+export interface InterfaceCapacityEstimate {
+  host_id: number;
+  hostname: string;
+  if_index: number;
+  if_name: string;
+  if_speed_mbps: number | null;
+  /** Days of history the line was fitted over. */
+  days: number;
+  /** The newest day's value of the statistic, and its day (YYYY-MM-DD). */
+  latest_value: number | null;
+  latest_day: string | null;
+  peak_value: number | null;
+  /** The fitted line today, in percent. */
+  current_value: number;
+  /** Percentage points per day. */
+  slope_per_day: number;
+  /** The line is at or over the threshold already (`days_until` 0). */
+  reached: boolean;
+  /** null past ~100 years. */
+  days_until: number | null;
+  date: string | null;
+}
+
+export interface InterfaceCapacityResponse {
+  range: string;
+  stat: string;
+  threshold: number;
+  /** Interfaces with two days or more of daily utilization in the history. */
+  fitted: number;
+  /** Interfaces heading for the threshold; `truncated` when `limit` cut the list. */
+  count: number;
+  limit: number;
+  truncated: boolean;
+  interfaces: InterfaceCapacityEstimate[];
+}
+
 export interface PollNowEvent {
   /** `error`: the poll did not run (another poll started first); see `error`. */
   /** `remote`: hosts left to remote pollers, which were asked to poll them; see `message`. */
@@ -1081,6 +1120,26 @@ export function useCapacityPlanning(params: {
     queryKey: ['capacity-planning', params.metric, params.range, params.group ?? null, params.projectionDays ?? 90, params.threshold ?? null],
     queryFn: ({ signal }) => apiRequest(`/metrics/capacity-planning?${qs}`, { signal }),
     // Keep the chart on screen while a new threshold or filter loads.
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useInterfaceCapacity(params: {
+  range: string;
+  group?: number | null;
+  threshold: number;
+  stat: string;
+  limit?: number;
+}) {
+  const qs = new URLSearchParams();
+  qs.set('range', params.range);
+  if (params.group) qs.set('group', String(params.group));
+  qs.set('threshold', String(params.threshold));
+  qs.set('stat', params.stat);
+  qs.set('limit', String(params.limit ?? 50));
+  return useQuery<InterfaceCapacityResponse>({
+    queryKey: ['interface-capacity', params.range, params.group ?? null, params.threshold, params.stat, params.limit ?? 50],
+    queryFn: ({ signal }) => apiRequest(`/metrics/interface-capacity?${qs}`, { signal }),
     placeholderData: keepPreviousData,
   });
 }
@@ -1766,6 +1825,9 @@ export interface OidProfile {
   device_type?: string;
   description?: string;
   oids_json?: string;
+  /** Assignment: the hosts and inventory groups it applies to ([]: none). */
+  host_ids?: number[];
+  group_ids?: number[];
 }
 
 export interface OidProfilePayload {
@@ -1774,13 +1836,16 @@ export interface OidProfilePayload {
   device_type: string;
   description: string;
   oids_json: string;
+  host_ids: number[];
+  group_ids: number[];
 }
 
-export function useOidProfiles(vendor?: string | null) {
+export function useOidProfiles(vendor?: string | null, enabled = true) {
   const qs = vendor ? `?vendor=${encodeURIComponent(vendor)}` : '';
   return useQuery<{ profiles: OidProfile[] } | OidProfile[]>({
     queryKey: ['oid-profiles', vendor ?? ''],
     queryFn: ({ signal }) => apiRequest(`/oid-profiles${qs}`, { signal }),
+    enabled,
   });
 }
 
@@ -1816,6 +1881,108 @@ export function useDeleteOidProfile() {
     mutationFn: (id: number) =>
       apiRequest(`/oid-profiles/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['oid-profiles'] }),
+  });
+}
+
+// ── Custom pollers: uploaded MIBs, the walk tool, a host's latest values ────
+
+export interface SnmpMib {
+  id: number;
+  module: string;
+  filename: string;
+  object_count: number;
+  /** Parents no uploaded MIB defines (comma separated): their objects were left out. */
+  unresolved: string;
+  uploaded_by: string;
+  uploaded_at: string;
+}
+
+export interface SnmpMibObject {
+  module: string;
+  name: string;
+  oid: string;
+  /** scalar, table, row, column, node or notification. */
+  kind: string;
+  syntax: string;
+  enums: Record<string, string>;
+}
+
+export function useSnmpMibs() {
+  return useQuery<{ mibs: SnmpMib[] }>({
+    queryKey: ['snmp-mibs'],
+    queryFn: ({ signal }) => apiRequest('/snmp-mibs', { signal }),
+  });
+}
+
+export function useSnmpMibObjects(q: string) {
+  const text = q.trim();
+  return useQuery<{ objects: SnmpMibObject[] }>({
+    queryKey: ['snmp-mib-objects', text],
+    queryFn: ({ signal }) => apiRequest(`/snmp-mibs/objects?q=${encodeURIComponent(text)}&limit=30`, { signal }),
+    enabled: text.length >= 2,
+  });
+}
+
+export function useUploadSnmpMib() {
+  const qc = useQueryClient();
+  return useMutation<SnmpMib & { unresolved: string[] }, Error, { filename: string; content: string }>({
+    mutationFn: (body) => apiRequest('/snmp-mibs', { method: 'POST', body }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['snmp-mibs'] });
+      void qc.invalidateQueries({ queryKey: ['snmp-mib-objects'] });
+    },
+  });
+}
+
+export function useDeleteSnmpMib() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/snmp-mibs/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['snmp-mibs'] });
+      void qc.invalidateQueries({ queryKey: ['snmp-mib-objects'] });
+    },
+  });
+}
+
+export interface OidWalkRow {
+  oid: string;
+  value: string;
+  /** MODULE::name.<instance> of the uploaded MIB object, '' when none. */
+  name: string;
+  /** The enum name of the value, '' when none. */
+  enum: string;
+}
+
+export interface OidWalkResult {
+  host_id: number;
+  oid: string;
+  rows: OidWalkRow[];
+  truncated: boolean;
+  error: string;
+}
+
+export function useOidWalk() {
+  return useMutation<OidWalkResult, Error, { host_id: number; oid: string; max_rows?: number }>({
+    mutationFn: (body) => apiRequest('/oid-profiles/walk', { method: 'POST', body }),
+  });
+}
+
+export interface CustomOidValue {
+  metric: string;
+  /** The table row's name, '' for a scalar. */
+  row_label: string;
+  label: string;
+  num_value: number | null;
+  text_value: string | null;
+  read_at: string;
+}
+
+export function useHostCustomValues(hostId: number | null, enabled = true) {
+  return useQuery<{ host_id: number; values: CustomOidValue[] }>({
+    queryKey: ['host-custom-values', hostId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/custom-values`, { signal }),
+    enabled: enabled && hostId != null,
   });
 }
 

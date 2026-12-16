@@ -145,6 +145,76 @@ pick list.
 5. Select **Run Sync**. The result shows **Added**, **Updated** and
    **Removed**.
 
+## Crawl from seed devices
+
+An address scan finds what answers in the ranges you name. The discovery
+crawl starts from devices you already have instead: it reads the CDP and
+LLDP neighbor tables of the seed devices over SNMP, then those of the
+neighbors it reaches, a hop at a time, and lists every device it saw that
+the inventory does not have. Nothing is added until an admin reviews the
+list and adds the devices they want to a group.
+
+It lives under **Settings > Discovery**: **Discovery crawl** holds the
+setting and **Crawl Now**, **Crawl finds** the review list. It is admin
+only.
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Seed groups** | none | Every device of these groups is a seed (hop 0). |
+| **Seed devices** | none | Inventory devices by name or address, one per line, as seeds too. An unknown name is refused when you save. |
+| **Hop limit** | 2 (1 to 6) | How far out from a seed. A device this many hops away is listed but not walked. |
+| **Address ranges** | none | The bounds, such as `192.0.2.0/24` (IPv6 too, up to 64). Past the seeds, only a neighbor inside a range is listed or walked. |
+| **Device limit** | 200 (1 to 2,000) | Most devices walked in one crawl, the seeds included. |
+| **Crawl on a schedule** / **Every (hours)** | off / 24 (1 to 168) | A crawl once per interval, across all Plexus servers that share the database. |
+
+**Crawl Now** starts one crawl in the background; the line under the form
+shows the last crawl's summary when it is done: how many devices were
+walked, how many found outside the inventory (and how many of those are
+new), how many did not answer SNMP, and how many neighbors were outside the
+ranges or reported no address.
+
+How a crawl goes:
+
+- **Seeds** need SNMP (their own SNMP profile or their group's) and an
+  address an admin confirmed. Other seeds are skipped and counted.
+- **SNMP settings.** A device outside the inventory is walked with the
+  SNMP settings of the device it was seen from, hop by hop back to its
+  seed. An inventory device the crawl reaches is walked with its own. The
+  community and SNMPv3 keys are sent only to addresses inside the address
+  ranges, so a crawl with no range walks nothing past its seeds and lists
+  nothing.
+- **What is listed.** A neighbor with an address inside a range that no
+  inventory host has (as its address or one of its interface addresses).
+  A CDP or LLDP neighbor that reports no IP address cannot be listed.
+  The first sighting of an address is kept: the fewest hops, the device
+  and interface it was seen from, its name and platform as the neighbor
+  table gives them.
+- **What is walked.** Only the CDP and LLDP tables and interface names,
+  not counters or routing peers. Devices are walked a few at a time,
+  under the limit Plexus shares between its device jobs (backups,
+  compliance, collection): the server setting `APP_DEVICE_OP_CONCURRENCY`,
+  4 by default.
+
+### Review the finds
+
+**Crawl finds** shows **To review**, **Dismissed**, **Added** or **All**. Each
+row gives the device name, address, platform, the device and interface it
+was seen from (and whether by CDP or LLDP), its hops, and **SNMP**:
+**Answered** (the crawl walked it), **No answer** or **Not walked** (past
+the hop or device limit).
+
+Tick finds, pick **Add to group** and **Device type**, and press **Add to
+Inventory**: each becomes a host of that group with a confirmed address,
+named as the neighbor table named it, or matches the host the group
+already has for it (the same rules as onboarding a scan, see
+[One device, one host](#one-device-one-host)). **Dismiss** takes finds off
+the review list; **Restore to Review** on **Dismissed** brings them back.
+
+A later crawl refreshes what it sees again but never changes a find's
+review state, so a dismissed device stays dismissed. A find still to
+review is dropped when the inventory gains its address another way, or
+when no crawl has seen it for 30 days.
+
 ## How a probe works
 
 Plexus probes each address in this order and stops at the first answer:
@@ -287,9 +357,12 @@ deletions count as **Removed**.
 | See which credential a group remembers | The `inventory` feature and read access to the group |
 | Forget a group's credential | The `inventory` feature and write access to the group |
 | Set scheduled discovery | Admin |
+| Set, run and review the discovery crawl, add its finds | Admin |
 
 Scans that write to the inventory are written to the audit log under the
-`inventory` category (`discovery.sync`, `discovery.onboard`).
+`inventory` category (`discovery.sync`, `discovery.onboard`); the crawl's
+changes and runs as `discovery_crawl.settings`, `discovery_crawl.run`,
+`discovery_crawl.add`, `discovery_crawl.dismiss` and `discovery_crawl.restore`.
 
 ## API
 
@@ -313,6 +386,13 @@ POST /api/hosts/{host_id}/snmp-profile/test
 GET  /api/admin/discovery-sync
 PUT  /api/admin/discovery-sync
 POST /api/admin/discovery-sync/run-now
+GET  /api/admin/discovery-crawl
+PUT  /api/admin/discovery-crawl
+POST /api/admin/discovery-crawl/run-now
+GET  /api/admin/discovery-crawl/finds?status=new
+POST /api/admin/discovery-crawl/finds/add
+POST /api/admin/discovery-crawl/finds/dismiss
+POST /api/admin/discovery-crawl/finds/restore
 ```
 
 The scan and sync endpoints also have a `/stream` form that sends progress

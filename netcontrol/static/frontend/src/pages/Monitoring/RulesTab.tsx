@@ -15,7 +15,6 @@ import {
   useAlertRules,
   useCreateAlertRule,
   useDeleteAlertRule,
-  useOidProfiles,
   useOpenAlertCountsByRule,
   useTestAlertRule,
   useUpdateAlertRule,
@@ -39,8 +38,8 @@ import {
   interfaceScopeText,
   isInterfaceMetric,
 } from './interfaceRules';
-import { customMetricOptions } from './oidProfiles';
 import { RuleAlertCount } from './RuleAlertCount';
+import { useCustomMetricOptions } from './useCustomMetricOptions';
 import {
   ORDERED_OPERATORS,
   RULE_TEST_MAX_HOURS,
@@ -67,6 +66,10 @@ const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'fan_down', label: 'Fans Down' },
   { value: 'temperature_alarm', label: 'Temperature Sensors in Alarm' },
   { value: 'optic_level_alarm', label: 'Optics Light Level in Alarm' },
+  { value: 'sensor_temperature_max_c', label: 'Sensor temperature (°C, hottest sensor)' },
+  { value: 'sensor_voltage_min_v', label: 'Sensor voltage (V, lowest sensor)' },
+  { value: 'sensor_voltage_max_v', label: 'Sensor voltage (V, highest sensor)' },
+  { value: 'sensor_current_max_a', label: 'Sensor current (A, highest sensor)' },
   { value: 'poe_port_fault', label: 'PoE Ports Faulty' },
   { value: 'poe_supply_down', label: 'PoE Power Sources Faulty' },
   { value: 'poe_budget_high', label: 'PoE Budgets Near Full' },
@@ -75,6 +78,10 @@ const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'eigrp_neighbor_down', label: 'EIGRP Neighbors Down' },
   { value: 'isis_adjacency_down', label: 'IS-IS Adjacencies Down' },
   { value: 'ip_sla_down', label: 'IP SLA Probes Failing' },
+  { value: 'ip_sla_rtt_max_ms', label: 'IP SLA round-trip time (ms, slowest operation)' },
+  { value: 'ip_sla_jitter_max_ms', label: 'IP SLA jitter (ms, highest operation)' },
+  { value: 'ip_sla_loss_max_pct', label: 'IP SLA loss % (highest operation)' },
+  { value: 'ip_sla_mos_min', label: 'IP SLA MOS (lowest operation)' },
   { value: 'ha_peer_down', label: 'HA Units / Members Down' },
   { value: 'ha_link_down', label: 'HA Links Down' },
   { value: 'fhrp_group_down', label: 'VRRP / HSRP Groups Down' },
@@ -299,12 +306,9 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
   const [testHours, setTestHours] = useState('24');
   const testMut = useTestAlertRule();
 
-  // The metrics of the custom OID profiles (custom_<metric_name>) after the built-in ones.
-  const profilesData = useOidProfiles(null).data;
-  const allMetricOptions = [
-    ...METRIC_OPTIONS,
-    ...customMetricOptions(Array.isArray(profilesData) ? profilesData : (profilesData?.profiles ?? [])),
-  ];
+  // The metrics of the custom OID profiles and REST pollers (custom_<metric_name>) after the built-in ones.
+  const customMetrics = useCustomMetricOptions();
+  const allMetricOptions = [...METRIC_OPTIONS, ...customMetrics];
   // A rule made through the API can carry a value the lists below do not offer; keep it selectable.
   const metricOptions =
     allMetricOptions.some((o) => o.value === metric) || isInterfaceMetric(metric)

@@ -4,6 +4,20 @@
 
 Polling, alerts, flows, routes, probes, certificates, services (part 2 of 2). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/route_monitoring.py
+
+- `GET /api/monitoring/groups/{group_id}/route-watches` → `get_group_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/route-watches` → `get_host_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/routes/diff` → `get_host_route_diff` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/routes/history` → `get_host_route_history` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/routes` → `get_host_routes` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/groups/{group_id}/route-watches` → `put_group_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/hosts/{host_id}/route-watches` → `put_host_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`
+
+## netcontrol/routes/security_events.py
+
+- `GET /api/monitoring/security-events` → `list_security_events_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+
 ## netcontrol/routes/services.py
 
 - `DELETE /api/monitoring/services/{service_id}` → `delete_service` · deps: `require_auth`, `require_feature_method('monitoring')`

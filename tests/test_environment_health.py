@@ -237,7 +237,9 @@ def test_aoscx_power_and_fan_states():
     classes = _classes(_parse(env.AOSCX_POWER, env.POWER, rows))
     assert "1.2" not in classes and "1.12" not in classes  # faultAbsent, empty
     assert classes["1.1"] == sh.OK and classes["1.8"] == classes["1.11"] == sh.TRANSITIONAL
-    assert {k for k, v in classes.items() if v == sh.DOWN} == {f"1.{s}" for s in (3, 4, 5, 6, 7, 9, 10, 13, 14, 15, 16, 17)}
+    assert {k for k, v in classes.items() if v == sh.DOWN} == {
+        f"1.{s}" for s in (3, 4, 5, 6, 7, 9, 10, 13, 14, 15, 16, 17)
+    }
     rows = {f"{env.AOSCX_FAN_STATE}.1.1.{s}": s for s in range(1, 6)}
     assert _classes(_parse(env.AOSCX_FAN, env.FAN, rows)) == {
         "1.1.1": sh.TRANSITIONAL,
@@ -589,7 +591,12 @@ def _power(**classes: str) -> dict:
         }
         for i, k in classes.items()
     ]
-    return {"source": "test", "vendor": "Test", "items": items, "down_count": sum(1 for i in items if i["class"] == sh.DOWN)}
+    return {
+        "source": "test",
+        "vendor": "Test",
+        "items": items,
+        "down_count": sum(1 for i in items if i["class"] == sh.DOWN),
+    }
 
 
 async def test_the_poll_raises_and_resolves_per_supply():
@@ -624,7 +631,9 @@ async def test_fan_and_temperature_alerts_and_their_suppression():
     alerts = await open_alerts(host_id)
     assert alerts[f"{host_id}:fan_down:5"]["severity"] == "warning"
     assert alerts[f"{host_id}:temperature_alarm:9"]["severity"] == "critical"
-    await db.create_alert_suppression(name="fan swap", ends_at="2099-01-01T00:00:00", host_id=host_id, metric="fan_down")
+    await db.create_alert_suppression(
+        name="fan swap", ends_at="2099-01-01T00:00:00", host_id=host_id, metric="fan_down"
+    )
     rows = await db.get_active_alert_suppressions()
     fan2 = sh.select(env.FAN, sh.parse_table(env.ARISTA_FAN, {f"{env.ARISTA_FAN_STATE}.6": 2}, {}))
     assert await evaluate(host_id, group_id, res(host_id, fan_health=fan2), suppressions=rows) == 0
@@ -634,7 +643,10 @@ async def test_a_user_rule_and_the_metric_sample_use_the_counts():
     from netcontrol.routes.monitoring import _metric_value_from_poll, _process_poll_result
 
     group_id, host_id = await add_host("cisco_xe")
-    result = res(host_id, power_supply_health=_power(p1=sh.DOWN, p2=sh.DOWN), fan_health=_power(p1=sh.OK))
+    result = {
+        **res(host_id, power_supply_health=_power(p1=sh.DOWN, p2=sh.DOWN), fan_health=_power(p1=sh.OK)),
+        "poll_status": "ok",
+    }
     assert _metric_value_from_poll(result, "power_supply_down") == 2.0
     assert _metric_value_from_poll(result, "fan_down") == 0.0
     assert _metric_value_from_poll(result, "temperature_alarm") is None

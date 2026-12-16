@@ -220,11 +220,14 @@ def validate_service(body: Any, current: dict | None = None) -> dict[str, Any]:
 def host_member_state(host_state: str | None) -> tuple[str, str]:
     """A host member's ``(state, detail)`` from the host's stored
     availability state (the newest host transition; down includes a host
-    unreachable behind another)."""
+    unreachable behind another; ``unknown``: an up host no longer polled,
+    ``netcontrol.poll_staleness``)."""
     if host_state == "up":
         return "up", ""
     if host_state == "down":
         return "down", "host down"
+    if host_state == "unknown":
+        return "unknown", "not polled"
     return "unknown", "not polled yet"
 
 

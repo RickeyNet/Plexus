@@ -357,6 +357,7 @@ Additional ports exposed on the app container:
 | `1514/udp` | `1514/udp`     | Syslog receiver               |
 | `1514/tcp` | `1514/tcp`     | Syslog receiver over TCP      |
 | `6514/tcp` | `6514/tcp`     | Syslog receiver over TLS      |
+| `57500/tcp`| `57500/tcp`    | Streaming telemetry (gRPC)    |
 
 The app runs as a non-root user, so the syslog and trap receivers listen on
 unprivileged ports (1514 and 10162). They are off until an admin turns them
@@ -368,6 +369,9 @@ changed in Settings needs the matching container port in `docker-compose.yml`.
 Syslog over TCP (1514/tcp) and TLS (6514/tcp) are separate listeners, also
 off until turned on in the same tab; a TCP or TLS sender cannot forge its
 source address (see [docs/syslog-rules.md](../docs/syslog-rules.md#transports)).
+The streaming telemetry receiver (57500/tcp, gRPC dial-out from devices) is
+off until turned on in the same tab (see
+[docs/monitoring.md](../docs/monitoring.md#streaming-telemetry)).
 
 ## Step 6: Verify
 
@@ -391,6 +395,7 @@ sudo ufw allow 162/udp  # SNMP traps (optional)
 sudo ufw allow 1514/udp  # Syslog (optional)
 sudo ufw allow 1514/tcp  # Syslog over TCP (optional)
 sudo ufw allow 6514/tcp  # Syslog over TLS (optional)
+sudo ufw allow 57500/tcp  # Streaming telemetry (optional)
 ```
 
 ## Step 8: First Login and Configuration
@@ -767,6 +772,19 @@ the next restore; drop it once the app works:
   [DATA_RETENTION.md](../DATA_RETENTION.md), "Sample tables").
 - Disk use peaks near the old plus the new size of these tables until each
   old table is dropped. A restart during the move is safe; it carries on.
+
+**Upgrading to the release with migration 0200 (interface history by day):**
+
+- The interface traffic table becomes one table part per day, so retention
+  drops a past day at once. The migration is instant, as 0144's: it renames
+  the table to `interface_ts_pre0144` and starts the new one; the stored
+  traffic moves in in the background, newest first, with the same
+  `sample history:` log lines. Billing a period that started before the
+  upgrade answers 503 until the move ends, and the new hourly and daily
+  interface history starts once it has (see
+  [docs/monitoring.md](../docs/monitoring.md#interface-history-per-poll-hourly-and-daily)).
+- Disk use peaks near twice the interface table's size until the old table
+  is dropped; the hourly and daily history then add about a sixth.
 
 **Upgrading to the release with migration 0177 (64-bit event keys):**
 
@@ -1301,6 +1319,56 @@ The compose file mounts:
   itself).
 - `plexus-geoip` volume at `/app/geoip` (read-only for Plexus) - the
   optional GeoLite2 ASN database, which can be downloaded again.
+
+## Active and standby servers
+
+Two Plexus servers can share one PostgreSQL database: an active one that
+users and devices reach, and a standby that takes over when the active
+stops. Nothing elects a leader. Both servers run every background loop,
+and the monitoring loops claim their work in the database, so the standby
+adds no second poll, alert, escalation or rollup:
+
+| Loop | What it claims |
+|---|---|
+| Monitoring poll | Each due host, for its poll interval (less 10 seconds) |
+| Fleet checks after a sweep (host down, not polled, remote poller offline) | Run by the server that claimed hosts in that sweep |
+| Alert escalation, SLA rollups and evaluation, metric baselines, retention | One pass per interval |
+| Metric rollups (hourly, daily, interface) and their retention | One pass per period |
+| Synthetic probes, path tests, certificate scans, notification sends, vendor alert feeds, IPAM snapshots | Their own row or lease claims |
+
+When the active stops, the standby claims each host at its next sweep
+after the host's claim runs out: within one poll interval. There is no
+switch to set.
+
+**Set it up:**
+
+1. **One database both reach.** Put PostgreSQL on its own server, or
+   publish the active's compose Postgres on a private address only the
+   standby can reach. Set the same `APP_DATABASE_URL` on both. Plexus does
+   not replicate the database: back it up, or use your database's own
+   replication, as for a single server.
+2. **The same keys.** Copy `netcontrol.key` and `session.key` from the
+   active's `/app/state` (see *Persistent state*) to the standby before its
+   first start. Without the same encryption key the standby cannot read a
+   stored credential; without the same session key every user signs in
+   again after a switch.
+3. **The same release.** Upgrade the active first (it runs the migrations),
+   then the standby. Never run two releases on one database.
+4. **One address for users and devices.** Put a load balancer or a moving
+   virtual address in front of both, sending to the standby only when the
+   active's `/api/health` fails. Point SNMP traps, syslog and flow exports
+   at that address too: a receiver handles only what reaches its server.
+5. **Files on disk.** Uploaded floor plans and software images are kept on
+   each server's disk, not in the database: copy them to the standby, or
+   mount the same storage on both.
+
+**What a switch loses:** state kept in memory only. Consecutive-poll rule
+streaks start again, the SSH part of the poll runs at the new server's
+first sweep, and a poll the active had in flight is not stored.
+
+**Not claimed yet:** the cloud sync loops (flow logs, traffic metrics and
+discovery, see *Cloud Visibility*) and some collectors still run on both
+servers. With cloud sync enabled, the standby pulls from the provider too.
 
 ## Cloud Visibility (AWS / Azure / GCP)
 

@@ -87,8 +87,12 @@ async def run_on_schedule(
         last_pass = time.monotonic()
         if not enabled():
             continue
+        # Its heartbeat under ``name`` (System health); imported here, as
+        # this module imports nothing from the route layer at load.
+        from netcontrol import poller_health
+
         try:
-            await run_pass()
+            await poller_health.timed_pass(name, run_pass)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

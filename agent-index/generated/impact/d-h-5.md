@@ -118,7 +118,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/routing.py`: `suggestions`
   - `netcontrol/routes/topology.py`: `_build_topology`
 - Routes (2): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`
-- Requested by (3): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`
+- Requested by (1): `api/routing.ts:useRoutingSuggestions`
 - Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+6)
 
 ## `host_poller_assignments`
@@ -175,4 +175,21 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+165)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py` (+162)
+
+## `host_template_graph_links`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `apply_graph_templates_to_host`, `get_host_template`, `link_graph_template_to_host_template`, `list_host_templates`, `seed_built_in_graph_templates`, `unlink_graph_template_from_host_template`
+- Callers (9):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_graph_templates`
+  - `netcontrol/routes/graph_templates.py:apply_templates_to_host_api` uses `apply_graph_templates_to_host` · `POST /api/hosts/{host_id}/apply-graph-templates`
+  - `netcontrol/routes/graph_templates.py:get_host_template_api` uses `get_host_template` · `GET /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useHostTemplate`
+  - `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` uses `get_host_template`, `link_graph_template_to_host_template` · `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useLinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:list_host_templates_api` uses `list_host_templates` · `GET /api/host-templates` ← `api/graphTemplates.ts:useHostTemplates`
+  - `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` uses `unlink_graph_template_from_host_template` · `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useUnlinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:update_host_template_api` uses `get_host_template` · `PUT /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useUpdateHostTemplate`
+  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
+  - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`

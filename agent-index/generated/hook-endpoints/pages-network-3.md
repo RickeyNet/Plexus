@@ -71,11 +71,20 @@ Modules imported mostly by `pages-network` files (part 3 of 4). Each exported `s
 - `useMacCollectionJob`: `GET /api/mac-tracking/collect/jobs/{jobId}` → `netcontrol/routes/mac_tracking.py:get_mac_collection_job` · used by `pages/NetworkTools/MacTracking.tsx`
 - `useFlowStatus`: `GET /api/flows/status` → `netcontrol/routes/flow_collector.py:api_flow_status` · used by `pages/Dashboard/TopTalkersPanel.tsx`, `pages/Dashboard/useSetupGuide.ts`, `pages/NetworkTools/TrafficAnalysis.tsx`
 - `useFlowTopTalkers`: `GET /api/flows/top-talkers` → `netcontrol/routes/flow_collector.py:api_top_talkers` · used by `pages/Dashboard/TopTalkersPanel.tsx`
+- `useFlowInterface`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`
 - `useFlowViewTalkers`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`
-- `useFlowTopApplications`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`
+- `useFlowTopApplications`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/FlowDepthViews.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`
 - `useFlowTopConversations`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`
 - `useFlowTopInterfaces`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`
 - `useFlowTimeline`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`
+- `useFlowTopDscp`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useFlowTopAs`: `GET /api/flows/overview` → `netcontrol/routes/flow_collector.py:api_flow_overview` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useFlowAppDefinitions`: `GET /api/flows/applications/definitions` → `netcontrol/routes/flow_collector.py:api_list_app_definitions` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useCreateFlowAppDefinition`: `POST /api/admin/flows/applications/definitions` → `netcontrol/routes/flow_collector.py:api_create_app_definition` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useDeleteFlowAppDefinition`: `DELETE /api/admin/flows/applications/definitions/{id}` → `netcontrol/routes/flow_collector.py:api_delete_app_definition` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useFlowAlertRules`: `GET /api/flows/alert-rules` → `netcontrol/routes/flow_collector.py:api_list_flow_alert_rules` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useCreateFlowAlertRule`: `POST /api/admin/flows/alert-rules` → `netcontrol/routes/flow_collector.py:api_create_flow_alert_rule` · used by `pages/NetworkTools/FlowDepthViews.tsx`
+- `useDeleteFlowAlertRule`: `DELETE /api/admin/flows/alert-rules/{id}` → `netcontrol/routes/flow_collector.py:api_delete_flow_alert_rule` · used by `pages/NetworkTools/FlowDepthViews.tsx`
 - `useFlowExporters`: `GET /api/flows/exporters` → `netcontrol/routes/flow_collector.py:api_flow_exporters` · used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`
 
 ## netcontrol/static/frontend/src/api/opnsenseRules.ts

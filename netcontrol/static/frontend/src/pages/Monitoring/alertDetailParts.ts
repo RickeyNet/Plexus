@@ -7,6 +7,7 @@ import type { AlertEscalationStep, AlertNotification, MonitoringAlert } from '@/
 import { parseBackendDate } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
 import { sampleValue } from '@/pages/Dashboard/helpers';
+import { flowTalkersPath, parseFlowWindow } from '@/pages/DeviceDetail/flowView';
 
 import { baselineMetricOfAlert } from './baselineRules';
 
@@ -56,6 +57,24 @@ export function alertChartRange(createdAt: string | null | undefined, now: numbe
   if (!raised) return '24h';
   const hours = (now - raised.getTime()) / 3600_000 + 1;
   return (RANGES.find(([, h]) => h >= hours) ?? RANGES[RANGES.length - 1])[0];
+}
+
+/** The per-interface traffic metrics whose alert opens the interface's top talkers. */
+const FLOW_ALERT_METRICS: ReadonlySet<string> = new Set(['if_utilization_pct', 'if_in_rate_bps', 'if_out_rate_bps']);
+
+/**
+ * The device Flow tab cut to the interface a traffic alert (utilization or
+ * bit rate) is about, over the window of its chart (`alertChartRange`):
+ * who is using the interface. Null for any other alert, or with no
+ * interface (`interface` of the alert detail).
+ */
+export function alertFlowLink(
+  alert: Pick<MonitoringAlert, 'host_id' | 'metric' | 'created_at'>,
+  ifName: string | null | undefined,
+  now: number = Date.now(),
+): string | null {
+  if (alert.host_id == null || !ifName || !FLOW_ALERT_METRICS.has(alert.metric)) return null;
+  return flowTalkersPath(alert.host_id, ifName, parseFlowWindow(alertChartRange(alert.created_at, now)) ?? undefined);
 }
 
 /**

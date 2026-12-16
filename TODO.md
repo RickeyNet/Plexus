@@ -1763,6 +1763,22 @@ not queued (each needs a choice first).
   routing of EOS, AOS-CX, Junos, FortiOS, IOS-XR and PAN-OS is still a note;
   a device known only through an API source (Meraki, Cato, clouds) has no
   per-interface counters in a trace.*
+  *FortiOS route priority, part 1 of 2 done 2026-12-16: the static routes of
+  a saved FortiOS configuration carry their priority (an SD-WAN route its
+  member's; unset: 0 before 7.0.3, 1 since), the lowest wins after the
+  distance, and only routes equal in both are equal-cost paths; a static
+  route out of an interface the configuration shuts down is not used (any
+  platform). Files: `netcontrol/integrations/pathtrace/` `fortios_config.py`,
+  `device_config.py`, `inventory.py`, `model.py`,
+  `tests/test_path_trace_fortios.py`, `docs/path-trace.md`, `CHANGELOG.md`.
+  Part 2 of 2 done 2026-12-16: a route table capture's priorities (the first
+  number of `[1/0]` after a route) are read too, so a standby route a capture
+  lists is not followed and routes equal in distance and priority each are;
+  routes out of an interface without a gateway keep their distance and
+  their second and later lines; a discard default route ranks with the
+  other default routes (any platform). Files: `route_tables.py`,
+  `fortios_config.py`, `inventory.py`, `model.py` there, `tests/test_path_trace_fortios.py`,
+  `docs/path-trace.md`, `CHANGELOG.md`.*
 - [x] **MP-55 [L]: Saved and past paths** - needs MP-06. A trace is run by
   hand against today's data. **Finish:** a trace can be saved, run on a
   schedule and alert when its verdict or hops change; a trace can be run as

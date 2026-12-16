@@ -41,6 +41,7 @@
 - `dhcp_pools.py`: DHCP pool utilization: storage only (the sources, levels and alerts are ``netcontrol.dhcp_pools``, the API ``netcontrol.routes.dhcp_pools``…
 - `discovery_crawl.py`: The discovery crawl's finds (``discovery_crawl_finds``, migration 0213): devices outside the inventory that the CDP / LLDP crawl (``netcont…
 - `dynamic_groups.py`: Dynamic group persistence (migration 0097).
+- `endpoint_tracking.py`: Endpoint tracking: storage only (the API, the schedule and the alerts are ``netcontrol.routes.endpoint_tracking``, the rules ``netcontrol.e…
 - `escalation_policies.py`: Escalation policies, on-call rotations and the steps alerts reached (migration 0204, ``netcontrol.escalation_policies``).
 - `export_templates.py`: Export templates: storage only.
 - `flows.py`: Flows persistence helpers.
@@ -52,7 +53,7 @@
 - `hardware_lifecycle.py`: Hardware lifecycle: end-of-life notices, support contracts and the devices they cover, the settings and the alert state of the lifecycle ch…
 - `health_memory.py`: The polled health checks' per-host memory: storage only (what is remembered and when it is written is ``netcontrol.health_memory``).
 - `host_dependencies.py`: Down root cause beyond the neighbor links: storage only (the classifier is ``netcontrol.host_reachability``, the API ``netcontrol.routes.ho…
-- `host_health.py`: Reads of the host health reasons (``netcontrol.host_health``).
+- `host_health.py`: Reads of the host health reasons (``netcontrol.host_health``) and the host health history (``netcontrol.health_history``).
 - `incidents.py`: Monitoring incidents: the alerts of one event grouped into one incident.
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
 - `interface_history.py`: Interface history: the day partitions of ``interface_ts`` and the hourly and daily tiers.
@@ -93,6 +94,7 @@
 - `routing.py`: Routing objects: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devices), and the obser…
 - `running_checks.py`: Checks of running state (migration 0219): what is compared, on which devices, and the newest result per device (``netcontrol/routes/running…
 - `saml.py`: SAML assertion replay cache (migration 0111).
+- `saved_paths.py`: Saved paths: storage only (the API, the runs and the scheduler are ``netcontrol.routes.saved_paths``, the comparison ``netcontrol.trace_com…
 - `scalars.py`: Read one value from a statement's first row.
 - `secrets_providers.py`: External secrets providers storage (migration 0106).
 - `security_events.py`: Security events: storage only.
@@ -109,7 +111,7 @@
 - `tls_certificates.py`: Certificate inventory: storage only (the rules are ``netcontrol.cert_inventory``, the scheduler, alerts and API ``netcontrol.routes.tls_cer…
 - `tool_history.py`: Tool history persistence (migration 0107).
 - `topology.py` **[large: ~3k lines]**: Topology persistence helpers.
-- `topology_availability.py`: Availability tracking of topology (API-collected) entities.
+- `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).
 - `users.py`: Users persistence helpers.

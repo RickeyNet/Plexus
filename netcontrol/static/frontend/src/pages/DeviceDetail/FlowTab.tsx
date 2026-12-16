@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { Callout } from '@/components/Callout';
 import { LoadingState } from '@/components/LoadingState';
@@ -8,12 +9,14 @@ import { ClampedRangeHint } from '@/components/TimeRangeBar';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { BarChart, TimeSeriesChart } from '@/lib/echart';
 import type { TimeRangePreset } from '@/lib/timeRange-context';
+import { devicePath } from '@/lib/devicePath';
 import { clampPreset, toHours } from '@/lib/timeRangeMap';
+import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
 import { FlowAsnAttribution, FlowTalkerAddress } from '@/pages/NetworkTools/FlowAsnDetails';
+import { FlowApplicationsTable } from '@/pages/NetworkTools/FlowApplicationsTable';
 import { flowInterfaceLabel, formatBytes } from '@/pages/NetworkTools/formatting';
 import {
   FLOW_RANGES,
-  FlowApplication,
   FlowConversation,
   FlowDirection,
   FlowExporter,
@@ -22,6 +25,7 @@ import {
   FlowTimelinePoint,
   flowBucketMinutes,
   useFlowExporters,
+  useFlowInterface,
   useFlowTimeline,
   useFlowTopApplications,
   useFlowTopConversations,
@@ -29,49 +33,129 @@ import {
   useFlowViewTalkers,
 } from '@/api/networkTools';
 
+import {
+  DEFAULT_FLOW_VIEW,
+  FLOW_VIEWS,
+  FLOW_WINDOW_OPTIONS,
+  type FlowView,
+  type FlowWindow,
+  flowWindowCut,
+  parseFlowIfIndex,
+  parseFlowIfName,
+  parseFlowView,
+  parseFlowWindow,
+} from './flowView';
+
 interface Props {
   hostId: number;
   range: TimeRangePreset;
 }
 
-type SubTab = 'talkers' | 'applications' | 'conversations' | 'interfaces' | 'timeline';
-
-const SUB_TABS: { key: SubTab; label: string }[] = [
-  { key: 'talkers', label: 'Top Talkers' },
-  { key: 'applications', label: 'Applications' },
-  { key: 'conversations', label: 'Conversations' },
-  { key: 'interfaces', label: 'Interfaces' },
-  { key: 'timeline', label: 'Timeline' },
-];
+/** What every flow view of the tab reads: the device, the window and the interface it is cut to. */
+interface FlowScope {
+  hostId: number;
+  hours: number;
+  ifName: string | null;
+  ifIndex: number | null;
+}
 
 const DIRECTION_OPTIONS: { key: FlowDirection; label: string }[] = [
   { key: 'src', label: 'Sources' },
   { key: 'dst', label: 'Destinations' },
 ];
 
+/**
+ * The device Flow tab. The view (`?view=`), the window (`?window=`, else
+ * the page's range) and the interface the views are cut to (`?if=<name>`
+ * or `?if_index=<n>`) live in the URL (`flowView.ts`), so an interface
+ * alert, an interface's detail or Capacity opens its top talkers.
+ */
 export function FlowTab({ hostId, range }: Props) {
-  const flowRange = clampPreset(range, FLOW_RANGES);
-  const hours = toHours(flowRange);
-  const [sub, setSub] = useState<SubTab>('talkers');
+  const setParams = useSetParams();
+  const [viewParam] = useParamFilter('view', parseFlowView);
+  const [windowParam] = useParamFilter('window', parseFlowWindow);
+  const [ifName] = useParamFilter('if', parseFlowIfName);
+  const [ifIndexParam] = useParamFilter('if_index', parseFlowIfIndex);
+  const sub = viewParam ?? DEFAULT_FLOW_VIEW;
+  const flowRange: FlowWindow = windowParam ?? clampPreset(range, FLOW_RANGES);
+  const scope: FlowScope = {
+    hostId,
+    hours: toHours(flowRange),
+    ifName,
+    ifIndex: ifName ? null : ifIndexParam,
+  };
+  const linkFor = (query: { if?: string; if_index?: string }) =>
+    devicePath(hostId, 'flow', { ...query, window: windowParam ?? undefined });
 
   return (
     <div className="stack stack-sm">
       <ExporterStatus hostId={hostId} />
 
       <TabBar
-        tabs={SUB_TABS}
+        tabs={FLOW_VIEWS}
         active={sub}
-        onChange={setSub}
+        onChange={(next: FlowView) => setParams({ view: next === DEFAULT_FLOW_VIEW ? null : next })}
         size="sm"
         aria-label="Flow views"
-        trailing={flowRange !== range && <ClampedRangeHint requested={range} shown={flowRange} />}
+        trailing={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            {!windowParam && flowRange !== range && <ClampedRangeHint requested={range} shown={flowRange} />}
+            <SegmentedControl
+              options={FLOW_WINDOW_OPTIONS}
+              value={flowRange}
+              onChange={(next) => setParams({ window: next })}
+              aria-label="Flow window"
+            />
+          </span>
+        }
       />
 
-      {sub === 'talkers' && <TalkersView hostId={hostId} hours={hours} />}
-      {sub === 'applications' && <ApplicationsView hostId={hostId} hours={hours} />}
-      {sub === 'conversations' && <ConversationsView hostId={hostId} hours={hours} />}
-      {sub === 'interfaces' && <InterfacesView hostId={hostId} hours={hours} />}
-      {sub === 'timeline' && <TimelineView hostId={hostId} hours={hours} />}
+      {(scope.ifName || scope.ifIndex != null) && (
+        <InterfaceScope scope={scope} clearTo={devicePath(hostId, 'flow', { view: viewParam ?? undefined, window: windowParam ?? undefined })} />
+      )}
+
+      {sub === 'talkers' && <TalkersView scope={scope} />}
+      {sub === 'applications' && <ApplicationsView scope={scope} />}
+      {sub === 'conversations' && <ConversationsView scope={scope} />}
+      {sub === 'interfaces' && <InterfacesView scope={scope} linkFor={linkFor} />}
+      {sub === 'timeline' && <TimelineView scope={scope} />}
+    </div>
+  );
+}
+
+// ── Interface the views are cut to ──────────────────────────────────────────
+
+function InterfaceScope({ scope, clearTo }: { scope: FlowScope; clearTo: string }) {
+  const q = useFlowInterface(scope);
+  const asked = scope.ifName ?? `index ${scope.ifIndex}`;
+  const shown = q.data?.interface;
+  const label = shown?.if_name || asked;
+  return (
+    <div
+      className="card-inset"
+      role="status"
+      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}
+    >
+      <span style={{ fontSize: '0.85rem' }}>
+        {q.error ? (
+          <span style={{ color: 'var(--danger)' }}>
+            Interface {asked}: {q.error.message}
+          </span>
+        ) : (
+          <>
+            Interface <strong>{label}</strong>: only the flows that entered or left on it.
+            {flowWindowCut(scope.hours, q.data?.hours) && (
+              <span className="text-muted">
+                {' '}
+                Flows are kept per interface for the last {q.data?.hours} hours only, so that is the window shown.
+              </span>
+            )}
+          </>
+        )}
+      </span>
+      <Link className="btn btn-sm btn-ghost" to={clearTo}>
+        Show all interfaces
+      </Link>
     </div>
   );
 }
@@ -147,9 +231,9 @@ function Item({ label, children }: { label: string; children: React.ReactNode })
 
 // ── Top talkers ─────────────────────────────────────────────────────────────
 
-function TalkersView({ hostId, hours }: { hostId: number; hours: number }) {
+function TalkersView({ scope }: { scope: FlowScope }) {
   const [direction, setDirection] = useState<FlowDirection>('src');
-  const q = useFlowViewTalkers({ hours, direction, hostId });
+  const q = useFlowViewTalkers({ ...scope, direction });
 
   return (
     <div className="card-inset">
@@ -220,60 +304,28 @@ function TalkersBody({ query }: { query: QueryShape<FlowTalker> }) {
 
 // ── Applications ────────────────────────────────────────────────────────────
 
-function ApplicationsView({ hostId, hours }: { hostId: number; hours: number }) {
-  const apps = useFlowTopApplications({ hours, hostId });
+function ApplicationsView({ scope }: { scope: FlowScope }) {
+  const apps = useFlowTopApplications(scope);
 
   if (apps.isPending) return <Skeleton />;
   if (apps.error) return <ErrorRow message={apps.error.message} />;
   const rows = (apps.data ?? []).slice(0, 15);
   if (rows.length === 0) return <NoData />;
 
-  const labelFor = (r: FlowApplication) =>
-    `${r.service_name || `port-${r.port}`} (${r.protocol_name || r.protocol})`;
-
   return (
     <div className="card-inset">
       <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.95rem' }}>
         Top Applications
       </h4>
-      <BarChart
-        categories={rows.map(labelFor)}
-        values={rows.map((r) => r.total_bytes)}
-        valueFormatter={formatBytes}
-        rotateLabels={45}
-        height={240}
-      />
-      <table
-        className="data-table"
-        style={{ fontSize: '0.85em', marginTop: '0.5rem' }}
-      >
-        <thead>
-          <tr>
-            <th>Service</th>
-            <th style={{ textAlign: 'right' }}>Port</th>
-            <th>Proto</th>
-            <th style={{ textAlign: 'right' }}>Traffic</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={`${r.port}-${r.protocol}-${i}`}>
-              <td>{r.service_name || '-'}</td>
-              <td style={{ textAlign: 'right' }}>{r.port}</td>
-              <td>{r.protocol_name || String(r.protocol)}</td>
-              <td style={{ textAlign: 'right' }}>{formatBytes(r.total_bytes)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <FlowApplicationsTable rows={rows} height={240} />
     </div>
   );
 }
 
 // ── Conversations ───────────────────────────────────────────────────────────
 
-function ConversationsView({ hostId, hours }: { hostId: number; hours: number }) {
-  const convos = useFlowTopConversations({ hours, hostId });
+function ConversationsView({ scope }: { scope: FlowScope }) {
+  const convos = useFlowTopConversations(scope);
 
   if (convos.isPending) return <Skeleton />;
   if (convos.error) return <ErrorRow message={convos.error.message} />;
@@ -313,8 +365,15 @@ function ConversationsView({ hostId, hours }: { hostId: number; hours: number })
 
 // ── Interfaces ──────────────────────────────────────────────────────────────
 
-function InterfacesView({ hostId, hours }: { hostId: number; hours: number }) {
-  const q = useFlowTopInterfaces({ hours, hostId });
+function InterfacesView({
+  scope,
+  linkFor,
+}: {
+  scope: FlowScope;
+  /** The Flow tab cut to one interface (its talkers). */
+  linkFor: (query: { if?: string; if_index?: string }) => string;
+}) {
+  const q = useFlowTopInterfaces(scope);
 
   if (q.isPending) return <Skeleton />;
   if (q.error) return <ErrorRow message={q.error.message} />;
@@ -337,7 +396,14 @@ function InterfacesView({ hostId, hours }: { hostId: number; hours: number }) {
         <tbody>
           {rows.map((r: FlowInterface) => (
             <tr key={`${r.exporter_ip}-${r.if_index}`}>
-              <td>{flowInterfaceLabel(r)}</td>
+              <td>
+                <Link
+                  to={linkFor(r.if_name ? { if: r.if_name } : { if_index: String(r.if_index) })}
+                  title={`Top talkers on ${flowInterfaceLabel(r)}`}
+                >
+                  {flowInterfaceLabel(r)}
+                </Link>
+              </td>
               <td style={{ textAlign: 'right' }}>{r.if_index}</td>
               <td style={{ textAlign: 'right' }}>{formatBytes(r.in_bytes)}</td>
               <td style={{ textAlign: 'right' }}>{formatBytes(r.out_bytes)}</td>
@@ -348,7 +414,8 @@ function InterfacesView({ hostId, hours }: { hostId: number; hours: number }) {
       </table>
       <div className="text-muted" style={{ fontSize: '0.78rem', marginTop: '0.25rem' }}>
         In: flows that entered on the interface; out: flows that left on it. Names come from
-        SNMP polling or the device&apos;s OPNsense collection; without them the index is shown.
+        SNMP polling or the device&apos;s OPNsense collection; without them the index is shown. Select an
+        interface for its top talkers.
       </div>
     </div>
   );
@@ -356,8 +423,9 @@ function InterfacesView({ hostId, hours }: { hostId: number; hours: number }) {
 
 // ── Timeline ────────────────────────────────────────────────────────────────
 
-function TimelineView({ hostId, hours }: { hostId: number; hours: number }) {
-  const timeline = useFlowTimeline({ hours, hostId });
+function TimelineView({ scope }: { scope: FlowScope }) {
+  const timeline = useFlowTimeline(scope);
+  const hours = scope.hours;
 
   if (timeline.isPending) return <Skeleton />;
   if (timeline.error) return <ErrorRow message={timeline.error.message} />;

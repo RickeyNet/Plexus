@@ -74,7 +74,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/escalation_policies.py:_send_step` uses `record_escalation_step`
   - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_last_escalation_steps`
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_escalation_steps` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py` (+1)
+- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py` (+2)
 
 ## `alert_external_tickets`
 
@@ -118,23 +118,27 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (12): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/incidents/{incident_id}`, `POST /api/monitoring/poll-now/stream` (+6)
 - Requested by (12): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules` (+6)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+54)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+53)
 
 ## `alert_suppressions`
 
 - Created in: base schema
 - Queries (5):
-  - `routes/db/monitoring.py` (5): `create_alert_suppression`, `delete_alert_suppression`, `delete_expired_suppressions` (+2)
-- Callers (13 in 6 files):
-  - `netcontrol/host_health.py`: `_reads`
-  - `netcontrol/poller_health.py`: `evaluate_poll_loop`
-  - `netcontrol/routes/hardware_lifecycle.py`: `run_lifecycle_check`
-  - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_retention_steps`, `_run_monitoring_poll_once` (+5)
-  - `netcontrol/routes/remote_pollers.py`: `_store_results`
-  - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
-- Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
-- Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+22)
+  - `routes/db/monitoring.py`: `create_alert_suppression`, `delete_alert_suppression`, `delete_expired_suppressions`, `get_active_alert_suppressions`, `get_alert_suppressions`
+- Callers (12):
+  - `netcontrol/host_health.py:_reads` uses `get_active_alert_suppressions`
+  - `netcontrol/poller_health.py:evaluate_poll_loop` uses `get_active_alert_suppressions`
+  - `netcontrol/routes/monitoring.py:_evaluate_host_reachability` uses `get_active_alert_suppressions`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_expired_suppressions`
+  - `netcontrol/routes/monitoring.py:_run_monitoring_poll_once` uses `get_active_alert_suppressions`
+  - `netcontrol/routes/monitoring.py:create_alert_suppression_endpoint` uses `create_alert_suppression` · `POST /api/monitoring/suppressions` ← `api/monitoring.ts:useCreateSuppression`
+  - `netcontrol/routes/monitoring.py:delete_alert_suppression_endpoint` uses `delete_alert_suppression`, `get_alert_suppressions` · `DELETE /api/monitoring/suppressions/{suppression_id}` ← `api/monitoring.ts:useDeleteSuppression`
+  - `netcontrol/routes/monitoring.py:evaluate_sla_targets` uses `get_active_alert_suppressions`
+  - `netcontrol/routes/monitoring.py:list_alert_suppressions` uses `get_alert_suppressions` · `GET /api/monitoring/suppressions` ← `api/monitoring.ts:useAlertSuppressions`
+  - `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` uses `get_active_alert_suppressions` · `POST /api/monitoring/poll-now/stream` ← `api/monitoring.ts:streamPollNow`
+  - `netcontrol/routes/remote_pollers.py:_store_results` uses `get_active_alert_suppressions`
+  - `netcontrol/routes/topology_monitoring.py:monitoring_overlay` uses `get_active_alert_suppressions`
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_module_health.py`, `tests/test_path_tests.py` (+20)
 
 ## `arp_table`
 
@@ -142,13 +146,14 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Queries (6):
   - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`
   - `routes/db/mac_tracking.py`: `get_arp_table_for_host`, `get_mac_collection_by_host`, `upsert_arp_entries_batch`, `upsert_arp_entry`
-- Callers (5):
+- Callers (6):
   - `netcontrol/routes/mac_tracking.py:_collect_mac_arp_tables` uses `upsert_arp_entries_batch`
   - `netcontrol/routes/mac_tracking.py:get_host_mac_arp` uses `get_arp_table_for_host` · `GET /api/mac-tracking/host/{host_id}` ← `api/host-details.ts:useHostMacArp` (used by `pages/Topology/HostDataTabs.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_tracking_by_host` uses `get_mac_collection_by_host` · `GET /api/mac-tracking/by-host` ← `api/networkTools.ts:useMacTrackingByHost` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/opnsense_collection.py:_store_neighbours` uses `upsert_arp_entries_batch`
+  - `netcontrol/routes/path_details.py:_end_access` uses `get_arp_table_for_host`
   - `netcontrol/routes/topology.py:_correlate_fdb_topology` uses `get_arp_table_for_host`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_seen.py`, `tests/test_mac_tracking.py`, `tests/test_object_scope_features.py` (+1)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_path_trace_paths.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_seen.py`, `tests/test_mac_tracking.py` (+2)
 
 ## `audit_events`
 

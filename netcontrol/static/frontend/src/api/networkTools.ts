@@ -296,12 +296,39 @@ export interface FlowTalker {
   asn_organization?: string | null;
 }
 
+/**
+ * One application ranked by flow traffic. `app_key` names it: `a:<id>` an
+ * application ID the exporter sent (its name from the exporter's options
+ * data), `d:<id>` a custom definition, `p:<port>/<protocol>` a port.
+ */
 export interface FlowApplication {
+  app_key: string;
+  application_id: string;
+  definition_id: number | null;
+  /** Where the name comes from. */
+  application_source: 'exporter' | 'custom' | 'port';
   service_name: string | null;
+  description: string;
   port: number;
   protocol: number;
   protocol_name: string | null;
   total_bytes: number;
+  flow_count: number;
+}
+
+/** Traffic by DSCP code point (`dscp_name`: EF, AF41, ...). */
+export interface FlowDscp {
+  dscp: number;
+  dscp_name: string;
+  total_bytes: number;
+  flow_count: number;
+}
+
+/** Traffic by the AS number the exporter recorded (0: none, or local). */
+export interface FlowAs {
+  asn: number;
+  total_bytes: number;
+  flow_count: number;
 }
 
 export interface FlowConversation {
@@ -355,10 +382,11 @@ export interface FlowExportersResponse {
 export type FlowDirection = 'src' | 'dst';
 
 /**
- * Time-range presets the flow endpoints accept: /api/flows/* caps `hours` at
- * 168. Clamp the shared range to these with `clampPreset`.
+ * Time-range presets the flow views take. Past the raw records (48 hours by
+ * default) they are read from the hourly summaries. Clamp the shared range
+ * to these with `clampPreset`.
  */
-export const FLOW_RANGES = ['1h', '6h', '24h', '7d'] as const;
+export const FLOW_RANGES = ['1h', '6h', '24h', '7d', '30d'] as const;
 
 function withHost(base: string, hostId?: number | null): string {
   return hostId ? `${base}&host_id=${hostId}` : base;
@@ -403,25 +431,42 @@ export interface FlowOverview {
   top_dst?: FlowTalker[];
   top_applications?: FlowApplication[];
   top_conversations?: FlowConversation[];
+  top_dscp?: FlowDscp[];
+  top_src_as?: FlowAs[];
+  top_dst_as?: FlowAs[];
   top_interfaces?: FlowInterface[];
   timeline?: FlowTimelinePoint[];
   hours: number;
   bucket_minutes: number;
+  /** `hourly` when the window is longer than the raw records are kept. */
+  source?: 'raw' | 'hourly';
+  /** The interface the views are cut to (`ifName` / `ifIndex` asked); null otherwise. */
+  interface?: { if_index: number; if_name: string | null } | null;
 }
 
-type FlowOverviewPart = Exclude<keyof FlowOverview, 'hours' | 'bucket_minutes'>;
+type FlowOverviewPart = Exclude<keyof FlowOverview, 'hours' | 'bucket_minutes' | 'source' | 'interface'>;
 
 /** Rows per ranked flow view (talkers, applications, conversations, interfaces). */
 const FLOW_VIEW_LIMIT = 15;
 
-/** Timeline bucket for a window: tighter for short windows, coarser for long ones. */
+/**
+ * Timeline bucket for a window: tighter for short windows, coarser for long
+ * ones; an hour past two days (the hourly summaries' bucket).
+ */
 export function flowBucketMinutes(hours: number): number {
-  return hours <= 1 ? 1 : hours <= 6 ? 5 : 15;
+  return hours <= 1 ? 1 : hours <= 6 ? 5 : hours <= 48 ? 15 : 60;
 }
 
 interface FlowViewArgs {
   hours: number;
   hostId?: number | null;
+  /**
+   * One interface of `hostId`: only the flows that entered or left on it,
+   * by name (as the device's interface table names it) or by the index the
+   * records carry. The server cuts the window to the raw records then.
+   */
+  ifName?: string | null;
+  ifIndex?: number | null;
 }
 
 /**
@@ -431,24 +476,37 @@ interface FlowViewArgs {
  * direction needs no new request, and no tab pays for another tab's views.
  */
 function useFlowOverview<T>(
-  { hours, hostId }: FlowViewArgs,
+  { hours, hostId, ifName, ifIndex }: FlowViewArgs,
   parts: FlowOverviewPart[],
   select: (overview: FlowOverview) => T,
 ) {
   const bucketMinutes = flowBucketMinutes(hours);
   const partList = parts.join(',');
+  const iface = flowInterfaceQuery(ifName, ifIndex);
   return useQuery({
-    queryKey: ['flows', 'overview', partList, hours, bucketMinutes, FLOW_VIEW_LIMIT, hostId ?? null],
+    queryKey: ['flows', 'overview', partList, hours, bucketMinutes, FLOW_VIEW_LIMIT, hostId ?? null, iface],
     queryFn: ({ signal }) =>
       apiRequest<FlowOverview>(
         withHost(
-          `/flows/overview?parts=${partList}&hours=${hours}&limit=${FLOW_VIEW_LIMIT}&bucket_minutes=${bucketMinutes}`,
+          `/flows/overview?parts=${partList}&hours=${hours}&limit=${FLOW_VIEW_LIMIT}&bucket_minutes=${bucketMinutes}${iface}`,
           hostId,
         ),
         { signal },
       ),
     select,
   });
+}
+
+/** The query string of one interface of the flow overview ('' for none). */
+function flowInterfaceQuery(ifName?: string | null, ifIndex?: number | null): string {
+  if (ifName) return `&if_name=${encodeURIComponent(ifName)}`;
+  if (ifIndex != null) return `&if_index=${ifIndex}`;
+  return '';
+}
+
+/** The interface the flow views of `args` are cut to and the window shown (the server may shorten it). */
+export function useFlowInterface(args: FlowViewArgs) {
+  return useFlowOverview(args, ['timeline'], (o) => ({ interface: o.interface ?? null, hours: o.hours }));
 }
 
 const TALKER_PARTS: FlowOverviewPart[] = ['top_src', 'top_dst'];
@@ -474,6 +532,107 @@ export function useFlowTopInterfaces(args: FlowViewArgs) {
 
 export function useFlowTimeline(args: FlowViewArgs) {
   return useFlowOverview(args, ['timeline'], (o) => o.timeline ?? []);
+}
+
+export function useFlowTopDscp(args: FlowViewArgs) {
+  return useFlowOverview(args, ['top_dscp'], (o) => o.top_dscp ?? []);
+}
+
+const AS_PARTS: FlowOverviewPart[] = ['top_src_as', 'top_dst_as'];
+
+export function useFlowTopAs(args: FlowViewArgs) {
+  return useFlowOverview(args, AS_PARTS, (o) => ({ src: o.top_src_as ?? [], dst: o.top_dst_as ?? [] }));
+}
+
+// ── Custom application definitions ──────────────────────────────────────────
+
+export interface FlowAppDefinition {
+  id: number;
+  name: string;
+  /** IP protocol number; 0 matches any. */
+  protocol: number;
+  port_low: number;
+  port_high: number;
+}
+
+export type FlowAppDefinitionInput = Omit<FlowAppDefinition, 'id'>;
+
+export function useFlowAppDefinitions() {
+  return useQuery({
+    queryKey: ['flows', 'app-definitions'],
+    queryFn: ({ signal }) =>
+      apiRequest<{ definitions: FlowAppDefinition[] }>('/flows/applications/definitions', { signal }),
+    select: (d) => d.definitions,
+  });
+}
+
+function useFlowWrite<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['flows'] }),
+  });
+}
+
+export function useCreateFlowAppDefinition() {
+  return useFlowWrite((body: FlowAppDefinitionInput) =>
+    apiRequest<FlowAppDefinition>('/admin/flows/applications/definitions', { method: 'POST', body }),
+  );
+}
+
+export function useDeleteFlowAppDefinition() {
+  return useFlowWrite((id: number) =>
+    apiRequest<{ deleted: boolean }>(`/admin/flows/applications/definitions/${id}`, { method: 'DELETE' }),
+  );
+}
+
+// ── Flow alert rules ────────────────────────────────────────────────────────
+
+export type FlowAlertKind = 'talker' | 'application' | 'interface';
+
+export interface FlowAlertRuleInput {
+  name: string;
+  kind: FlowAlertKind;
+  /** The address (talker) or application key (application). */
+  match_value: string;
+  match_label: string;
+  /** src / dst / any for a talker, in / out / any for an interface. */
+  direction: string;
+  host_id: number | null;
+  if_index: number | null;
+  threshold_mbps: number;
+  window_minutes: number;
+  severity: 'info' | 'warning' | 'critical';
+  enabled: boolean;
+}
+
+export interface FlowAlertRule extends Omit<FlowAlertRuleInput, 'enabled'> {
+  id: number;
+  enabled: number;
+  hostname: string | null;
+  /** Rate the last evaluation read, in Mbps (null: not evaluated yet). */
+  last_mbps: number | null;
+  last_evaluated_at: string | null;
+}
+
+export function useFlowAlertRules() {
+  return useQuery({
+    queryKey: ['flows', 'alert-rules'],
+    queryFn: ({ signal }) => apiRequest<{ rules: FlowAlertRule[] }>('/flows/alert-rules', { signal }),
+    select: (d) => d.rules,
+  });
+}
+
+export function useCreateFlowAlertRule() {
+  return useFlowWrite((body: FlowAlertRuleInput) =>
+    apiRequest<FlowAlertRule>('/admin/flows/alert-rules', { method: 'POST', body }),
+  );
+}
+
+export function useDeleteFlowAlertRule() {
+  return useFlowWrite((id: number) =>
+    apiRequest<{ deleted: boolean }>(`/admin/flows/alert-rules/${id}`, { method: 'DELETE' }),
+  );
 }
 
 export function useFlowExporters() {

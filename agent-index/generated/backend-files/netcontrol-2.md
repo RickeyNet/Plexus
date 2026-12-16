@@ -6,6 +6,14 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `telemetry_receiver.py`: Streaming telemetry receiver: model-driven telemetry dialed out by devices.
+- `tls_pem.py`: TLS certificate helpers shared by the features that hold or read one.
+- `trace_compare.py`: Two results of one path trace compared (``docs/path-trace.md``, "Saved paths"): whether the verdict or the hops changed, and where.
+- `trace_source.py`: Where the checks Plexus sends start from on the network: the source a path trace of a path test or a synthetic probe is opened with (``docs…
+- `trap_rules.py` **[large: ~1k lines]**: SNMP trap alert rules: received traps acted on by the server.
+- `ubuntu_host_monitor.py`: Host-side Ubuntu collector.
+- `version.py`: Project version metadata.
+- `virtualization.py`: Virtualization rules: value validation for clusters, virtual machines and VM interfaces, and the mapping of discovered cloud compute instan…
 - `wireless_health.py`: Wireless controller and access point health.
 - `xlsx.py`: A minimal ``.xlsx`` writer for tabular downloads, with the standard library only.
 - `yaml_safe.py`: yaml_safe.py -- YAML loading for text the server did not write.
