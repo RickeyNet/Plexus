@@ -97,5 +97,6 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported
 
 - `useWireless`: `GET /api/monitoring/wireless` → `netcontrol/routes/wireless.py:wireless_overview` · used by `pages/Monitoring/WirelessTab.tsx`
 - `useHostAccessPoints`: `GET /api/monitoring/wireless/hosts/{hostId}/access-points` → `netcontrol/routes/wireless.py:wireless_host_access_points` · used by `pages/Monitoring/WirelessApsPanel.tsx`
+- `useWirelessClients`: `GET /api/monitoring/wireless/clients` → `netcontrol/routes/wireless.py:wireless_clients` · used by `pages/Monitoring/WirelessClientsTab.tsx`
 - `useAccessPointHistory`: `GET /api/monitoring/wireless/access-points/{apId}/history` → `netcontrol/routes/wireless.py:wireless_ap_history` · used by `pages/Monitoring/AccessPointHistoryModal.tsx`
 - `useForgetAccessPoint`: `DELETE /api/monitoring/wireless/access-points/{id}` → `netcontrol/routes/wireless.py:wireless_ap_forget` · used by `pages/Monitoring/AccessPointTable.tsx`

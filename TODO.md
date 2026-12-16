@@ -534,7 +534,7 @@ not queued (each needs a choice first).
   Left: a channel picker in the Schedules editor (the channel list is
   admin-only, so it needs a list a `reports` user may read), delivery
   shown in History.*
-- [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
+- [x] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in
   `netcontrol/integrations/meraki/radios.py`, and onboarding failures
@@ -555,9 +555,20 @@ not queued (each needs a choice first).
   `tests/test_wireless_health.py`, `docs/monitoring.md`,
   `docs/meraki-topology.md`, `docs/vendor-monitoring-coverage.md`,
   `CHANGELOG.md`).
-  Left: a client page in the UI; a device that only ever failed (absent from
-  Meraki's client list) is not listed; the read is not checked against a live
-  organization; controller APs (Cisco, Aruba) list no clients.*
+  Done 2026-12-16: **Monitoring > Devices > Wireless clients**
+  (`/monitoring/devices/clients`) searches the clients and shows AP, wired
+  port, signal and failed joins, unknowns named as such (files under
+  `netcontrol/static/frontend/src/`: `api/wireless.ts`,
+  `pages/Monitoring/{WirelessClientsTab,DeviceViewsTab,Monitoring}.tsx`,
+  `pages/Monitoring/{wireless,monitoringTabs}.ts`,
+  `pages/Monitoring/{WirelessClientsTab,MonitoringSubTabs,monitoringRules}.test.tsx`;
+  `docs/monitoring.md`, `agent-index/frontend/monitoring-ux.md`,
+  `.claude/skills/verify-plexus/features/{wireless,README}.md`,
+  `CHANGELOG.md`).
+  Left: a device that only ever failed (absent from Meraki's client list) is
+  not listed; the signal and failure reads are not checked against a live
+  organization; controller APs (Cisco, Aruba) list no clients; the demo
+  organization has no signal to show.*
 - [x] **MP-12 [L]: Remote pollers do the rest** - a remote poller runs the
   SNMP and ping poll only (`netcontrol/remote_poller.py` has no probe, path
   test, syslog, trap or flow part); probes and path tests run from the

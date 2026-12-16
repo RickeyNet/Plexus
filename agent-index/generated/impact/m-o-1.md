@@ -23,7 +23,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology.py`: `_correlate_fdb_topology`
   - `netcontrol/routes/wireless.py`: `wireless_clients`
 - Routes (9): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+3)
-- Requested by (5): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
+- Requested by (6): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `api/wireless.ts:useWirelessClients`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
 - Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py`, `tests/test_reporting_network_docs.py` (+11)
 
 ## `mac_known_addresses`
@@ -89,7 +89,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/mac_tracking.py:get_mac_movement_history` uses `get_mac_history` · `GET /api/mac-tracking/history/{mac_address:path}` ← `api/networkTools.ts:useMacHistory` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
   - `netcontrol/routes/path_details.py:_end_access` uses `get_mac_endpoint_locations`
-  - `netcontrol/routes/wireless.py:wireless_clients` uses `get_mac_endpoint_locations` · `GET /api/monitoring/wireless/clients`
+  - `netcontrol/routes/wireless.py:wireless_clients` uses `get_mac_endpoint_locations` · `GET /api/monitoring/wireless/clients` ← `api/wireless.ts:useWirelessClients` (used by `pages/Monitoring/WirelessClientsTab.tsx`)
 - Candidate tests: `tests/test_mac_tracking.py`, `tests/test_retention_latest_rows.py`, `tests/test_wireless_health.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`
 
 ## `mac_watches`

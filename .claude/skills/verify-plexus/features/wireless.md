@@ -36,6 +36,25 @@ MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.p
 Proof: the two APs read "2.4 GHz: off" and their neighbour a percentage; the
 API gives those radios `enabled` false and `utilization` null.
 
+## Wireless clients
+
+**Monitoring > Devices > Wireless clients** (`/monitoring/devices/clients`,
+`WirelessClientsTab.tsx`): search `[aria-label="Search wireless clients"]`,
+table `[aria-label="Wireless clients"]`. The demo organization has failed joins
+(`guest-0-1`: one authentication, one DHCP; the others **None**) but no signal:
+every row reads **Not reported** unless `meraki_clients.signal_dbm` is seeded
+by SQL. Its wired ports need MAC tracking rows for the same MACs, so without
+them every row reads **Not found**.
+
+```
+Q='[aria-label="Search wireless clients"]'; T='[aria-label="Wireless clients"]'
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name wireless-clients \
+  --post /api/sources/sample --goto /monitoring/devices/clients \
+  --wait-text "$T >> Not found" --shot 01-all \
+  --fill "$Q=zz-no-such-client" --wait-text 'No wireless client matches' --shot 02-none \
+  --fetch /api/monitoring/wireless/clients
+```
+
 ## Gotchas
 
 - An AP row is clickable but not a button: `--click-text` does not find it.

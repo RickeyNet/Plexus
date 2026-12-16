@@ -1,6 +1,6 @@
-// Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device
-// page's access point panel.
-import type { AccessPoint, AccessPointRadio, AccessPointSample, AccessPointState } from '@/api/wireless';
+// Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless), the client
+// search beside it and the device page's access point panel.
+import type { AccessPoint, AccessPointRadio, AccessPointSample, AccessPointState, ClientFailures } from '@/api/wireless';
 import type { TimeSeries, TimeSeriesPoint } from '@/lib/echart';
 import type { Tone } from '@/lib/severity';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
@@ -185,4 +185,29 @@ export function apReasons(ap: AccessPoint, limits: ApThresholds, now: number = D
  */
 export function apAlertsLink(ap: Pick<AccessPoint, 'id' | 'name' | 'mac'>): string {
   return subjectAlertsPath('ap', ap.id, ap.name || ap.mac);
+}
+
+/** How many clients one search shows. */
+export const CLIENT_LIMIT = 200;
+
+export const FAILURE_STEP_LABELS = {
+  association: 'Association',
+  authentication: 'Authentication',
+  dhcp: 'DHCP',
+} as const;
+
+/** "Association 1", "DHCP 2": the steps a client failed at, in join order; empty when it had none. */
+export function failureCounts(failures: ClientFailures): string[] {
+  return (['association', 'authentication', 'dhcp'] as const)
+    .filter((step) => failures[step] > 0)
+    .map((step) => `${FAILURE_STEP_LABELS[step]} ${failures[step]}`);
+}
+
+/** The latest failure in one line: the step, the vendor's type and when; '' when there is none. */
+export function lastFailureText(failures: ClientFailures): string {
+  const last = failures.last;
+  if (!last) return '';
+  return ['Latest: ' + FAILURE_STEP_LABELS[last.step], last.type, last.at ? formatBackendDateTime(last.at) : '']
+    .filter(Boolean)
+    .join(' · ');
 }

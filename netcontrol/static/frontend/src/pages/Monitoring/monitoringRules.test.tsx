@@ -46,6 +46,7 @@ import { ServiceListTab } from './ServiceListTab';
 import { SlaTab } from './SlaTab';
 import { TopologyEntitiesView } from './TopologyEntitiesView';
 import { TopologyEntityDetail } from './TopologyEntityDetail';
+import { WirelessClientsTab } from './WirelessClientsTab';
 import { WirelessTab } from './WirelessTab';
 import { EMPTY_FEED_FILTER, type AlertFeedRow } from './alertFeed';
 import { tunnelEntity } from './topologyEntitiesTesting';
@@ -591,6 +592,20 @@ vi.mock('@/api/wireless', async (importOriginal) => ({
     }),
   useAccessPointHistory: () => ({ isPending: true, error: null, data: undefined }),
   useForgetAccessPoint: idle,
+  useWirelessClients: () =>
+    query({
+      query: '',
+      total: 1,
+      clients: [
+        {
+          mac_address: '00:11:22:33:44:aa', ip_address: '192.0.2.10', ip6_address: '', name: 'laptop-01', manufacturer: '',
+          vlan: 20, ssid: 'Corp', status: 'Online', source: 'meraki', org_ref: 1, org_name: '', network_name: 'HQ',
+          first_seen: '', last_seen: '', ap_serial: '', ap_name: 'ap-lobby', ap_id: 2, ap_state: 'up', signal_dbm: -61,
+          failures: null,
+          wired: { host_id: 4, hostname: 'access-sw-4.example.com', port_name: 'Gi1/0/7', vlan: 20, last_seen: null },
+        },
+      ],
+    }),
 }));
 vi.mock('@/api/certificates', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/certificates')>()),
@@ -804,6 +819,12 @@ const SURFACES: Surface[] = [
     devices: [{ id: 3, name: 'wlc-01.example.com' }],
     reasons: ['Down · controller reports "not joined" · alert open'],
     clickable: 2,
+  },
+  {
+    name: '/monitoring/devices/clients',
+    files: ['Monitoring/WirelessClientsTab.tsx'],
+    render: () => at('/monitoring/devices/clients', <WirelessClientsTab />),
+    devices: [{ id: 4, name: 'access-sw-4.example.com' }],
   },
   {
     name: '/monitoring/devices/certificates (list and ?cert=)',

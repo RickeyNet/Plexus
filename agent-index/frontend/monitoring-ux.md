@@ -50,7 +50,7 @@ Decided 2026-12-11; a reason against a step: **Decisions**.
 
 | Where | Today | Target |
 |-------|-------|--------|
-| Monitoring > Devices | Devices, Wireless, Certificates | unchanged |
+| Monitoring > Devices | Devices, Wireless (+ clients), Certificates | unchanged |
 | Monitoring > Alerts | Alerts, Vendor alerts | one list by the Source filter; done (MC-08) |
 | Monitoring > Events | Syslog & traps, Security (IDS) | unchanged |
 | Monitoring > Availability & SLA | Devices, Integrations, SLA + table tabs | no third row; done (MC-11) |
@@ -66,19 +66,18 @@ Tab sources: `pages/Monitoring/Monitoring.tsx` (TABS),
 ## Surface map
 
 One row per component file that renders a host name, a monitored entity's
-name or a status badge. "Row" is the repeated unit; "Click" what a click on it
-opens today. Forms and pickers (rule, probe, service, path test, OID profile,
+name or a status badge. "Click" is
+what a row opens. Forms and pickers (rule, probe, service, path test, OID profile,
 certificate and inventory modals, the custom dashboard host variable) list
 hosts only to choose one and have no row; nor do the OID profile list, the
-dashboard list and switcher, the setup guide and Top Talkers (flow addresses,
-not inventory devices).
+dashboard list and switcher, the setup guide and Top Talkers (flow addresses).
 
 ### Monitoring (`pages/Monitoring/`)
 
 | URL | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
 | /monitoring | DevicesTab.tsx, devicesList.ts | device card, strip tiles | card, name: device page; alert count: Alerts `?host=`; count tiles: filtered list or Alerts | state badge, top reason line, `?problems=1` | - | - |
-| /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx | controller, access point | controller: filter; name: device; AP: `?ap=<id>` | state badge, `apReasons` | - | - |
+| /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx, WirelessClientsTab.tsx | controller, access point | controller: filter; name: device; AP: `?ap=<id>` | state badge, `apReasons` | - | - |
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
 | /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule; page: Top talkers | badges, reason line | - | - |
 | /monitoring/alerts/<id> | AlertDetail.tsx, AlertCommands.tsx | command run | View Output: dialog | reason line, run note | - | - |
@@ -103,7 +102,7 @@ not inventory devices).
 
 | Tab | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
-| above tabs | DeviceDetail.tsx, DeviceInfoBar.tsx, DeviceHealthHeader.tsx | the device, each open reason | tab: `/devices/<id>/<tab>`; Back; a reason: its alert, interface, certificate, SLA, probe or service (`reasonLink`); alert count: Alerts `?host=` | health header: state badge, reason lines (`lib/healthReason.ts`), What to check, suppression / maintenance, "Nothing open" | - | - |
+| above tabs | DeviceDetail.tsx, DeviceInfoBar.tsx, DeviceHealthHeader.tsx | the device, each open reason | tab: `/devices/<id>/<tab>`; Back; a reason: its alert, interface, certificate, SLA, probe or service (`reasonLink`); alert count: Alerts `?host=` | health header: state badge, reason lines (`lib/healthReason.ts`), What to check, suppression / maintenance, "Nothing open"; trace links | - | - |
 | above tabs | HostDependencies.tsx | parent device | device page (`DeviceLink`) | - | - | - |
 | above tabs | UpsStatusCard.tsx, SynologyStatusCard.tsx | vendor state | nothing | state badges; a fault is a `vendor` reason in the header | - | - |
 | Interfaces | InterfaceTab.tsx, InterfaceDetail.tsx, ErrorTrendingTab.tsx (ErrorsQosSummary, InterfaceErrors), QosTab.tsx (InterfaceQos), IpsecPeersSection.tsx, BgpIntentSection.tsx | interface, error event, QoS class, peer, intent | interface name (tables, Errors, QoS, error events): row detail `?if=<name>`; class: history; Top talkers: Flow `?if=` | status badges; error counts, "N dropping", error event severity, root cause | - | - |
@@ -200,10 +199,10 @@ not inventory devices).
   hide every row mounts `AccessPointDetailFromUrl` /
   `CertificateDetailFromUrl` itself (`detailOutside`). `apReasons`,
   `certificateReasons` write the why.
-- 2026-12-12 (MC-07): migration 0191 lets `host_id` be NULL:
-  `subject_kind` (`probe`, `path_test`, `vendor_alert`), `subject_ref`,
+- 2026-12-12 (MC-07): 0191 lets `host_id` be NULL:
+  `subject_kind` (`probe`, `path_test`, `saved_path`, `endpoint`, `vendor_alert`), `subject_ref`,
   `subject_name`. `deliver_alert(subject_kind=)` raises it; resolving
-  sends a recovery notice. Unrestricted callers only.
+  sends a recovery. Unrestricted callers only.
 - 2026-12-12 (MC-08): Source keys `ALERT_SOURCE_FILTERS` (`helpers.ts`)
   match `_alerts_where` (`ALERT_SOURCE_SUBJECTS`, `ALERT_SOURCE_TYPES`,
   `device`); `alertSourceEntries` picks the feed panel. `alertSubjectLink`
