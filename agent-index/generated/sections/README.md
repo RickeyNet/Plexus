@@ -13,7 +13,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/integrations.md` | 13.2 | [backend-integrations](backend-integrations.md) |
 | `agent-index/backend/jobs-and-playbooks.md` | 19.1 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
 | `agent-index/backend/monitoring.md` | 20.0 | [backend-monitoring](backend-monitoring.md) |
-| `agent-index/backend/other-subsystems.md` | 16.5 | [backend-other-subsystems](backend-other-subsystems.md) |
+| `agent-index/backend/other-subsystems.md` | 18.1 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
 | `agent-index/frontend/monitoring-ux.md` | 20.0 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
 | `agent-index/frontend/overview.md` | 17.8 | [frontend-overview](frontend-overview.md) |

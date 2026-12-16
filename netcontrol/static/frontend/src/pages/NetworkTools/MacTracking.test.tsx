@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MacTracking } from './MacTracking';
@@ -10,6 +11,9 @@ const state = vi.hoisted(() => ({
 const idle = { data: undefined, isPending: false, isError: false, error: null };
 
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: () => {} }) }));
+vi.mock('./MacWatchList', () => ({ MacWatchList: () => <p>the watch list</p> }));
+vi.mock('./NewAddressRules', () => ({ NewAddressRules: () => <p>the rules</p> }));
+vi.mock('./FreePorts', () => ({ FreePorts: () => <p>the free ports</p> }));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/components/PageHelp', () => ({ PageHelp: () => null }));
 vi.mock('@/components/DialogProvider-context', () => ({
@@ -30,7 +34,21 @@ vi.mock('@/api/networkTools', () => ({
   useTriggerMacCollection: () => ({ ...idle, mutateAsync: async () => ({}) }),
 }));
 
-const render = () => renderToStaticMarkup(<MacTracking />);
+const render = (url = '/network-tools/mac') =>
+  renderToStaticMarkup(
+    <MemoryRouter initialEntries={[url]}>
+      <MacTracking />
+    </MemoryRouter>,
+  );
+
+describe('MacTracking links', () => {
+  it('opens the search of an address and a tab from the URL', () => {
+    expect(render('/network-tools/mac?mac=00%3A00%3A5e%3A00%3A53%3A01')).toContain('value="00:00:5e:00:53:01"');
+    expect(render('/network-tools/mac?view=new')).toContain('the rules');
+    expect(render('/network-tools/mac?view=ports')).toContain('the free ports');
+    expect(render('/network-tools/mac?view=other')).toContain('id="mac-tracking-search"');
+  });
+});
 
 describe('MacTracking Collect Now', () => {
   beforeEach(() => {

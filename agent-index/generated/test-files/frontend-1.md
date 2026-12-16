@@ -324,6 +324,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `FlowAsnDetails.test.tsx`
 - `MacTracking.test.tsx`
+- `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
 - `formatting.test.ts`
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/

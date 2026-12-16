@@ -72,10 +72,10 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
 - Callers (6):
   - `netcontrol/endpoint_watch.py:evaluate` uses `list_mac_new_rules`
   - `netcontrol/routes/endpoint_tracking.py:_rule_or_404` uses `get_mac_new_rule`
-  - `netcontrol/routes/endpoint_tracking.py:create_new_rule_api` uses `count_mac_new_rules`, `create_mac_new_rule` · `POST /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useSaveNewAddressRule`
-  - `netcontrol/routes/endpoint_tracking.py:delete_new_rule_api` uses `delete_mac_new_rule` · `DELETE /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useDeleteNewAddressRule`
-  - `netcontrol/routes/endpoint_tracking.py:list_new_rules_api` uses `list_mac_new_rules` · `GET /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useNewAddressRules`
-  - `netcontrol/routes/endpoint_tracking.py:update_new_rule_api` uses `mac_new_rule_name_taken`, `update_mac_new_rule` · `PUT /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useSaveNewAddressRule`
+  - `netcontrol/routes/endpoint_tracking.py:create_new_rule_api` uses `count_mac_new_rules`, `create_mac_new_rule` · `POST /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useSaveNewAddressRule` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:delete_new_rule_api` uses `delete_mac_new_rule` · `DELETE /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useDeleteNewAddressRule` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:list_new_rules_api` uses `list_mac_new_rules` · `GET /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useNewAddressRules` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:update_new_rule_api` uses `mac_new_rule_name_taken`, `update_mac_new_rule` · `PUT /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useSaveNewAddressRule` (used by `pages/NetworkTools/NewAddressRules.tsx`)
 - Candidate tests: `tests/test_endpoint_tracking.py`
 
 ## `mac_tracking_history`
@@ -101,10 +101,10 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/endpoint_watch.py:_judge_watch` uses `update_mac_watch`
   - `netcontrol/endpoint_watch.py:evaluate` uses `list_mac_watches`
   - `netcontrol/routes/endpoint_tracking.py:_watch_or_404` uses `get_mac_watch`
-  - `netcontrol/routes/endpoint_tracking.py:create_watch_api` uses `count_mac_watches`, `create_mac_watch` · `POST /api/mac-tracking/watches` ← `api/endpointTracking.ts:useSaveMacWatch`
-  - `netcontrol/routes/endpoint_tracking.py:delete_watch_api` uses `delete_mac_watch` · `DELETE /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useDeleteMacWatch`
-  - `netcontrol/routes/endpoint_tracking.py:list_watches_api` uses `list_mac_watches` · `GET /api/mac-tracking/watches` ← `api/endpointTracking.ts:useMacWatches`
-  - `netcontrol/routes/endpoint_tracking.py:update_watch_api` uses `update_mac_watch` · `PUT /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useSaveMacWatch`
+  - `netcontrol/routes/endpoint_tracking.py:create_watch_api` uses `count_mac_watches`, `create_mac_watch` · `POST /api/mac-tracking/watches` ← `api/endpointTracking.ts:useSaveMacWatch` (used by `pages/NetworkTools/MacWatchList.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:delete_watch_api` uses `delete_mac_watch` · `DELETE /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useDeleteMacWatch` (used by `pages/NetworkTools/MacWatchList.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:list_watches_api` uses `list_mac_watches` · `GET /api/mac-tracking/watches` ← `api/endpointTracking.ts:useMacWatches` (used by `pages/NetworkTools/MacWatchList.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:update_watch_api` uses `update_mac_watch` · `PUT /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useSaveMacWatch` (used by `pages/NetworkTools/MacWatchList.tsx`)
 - Candidate tests: `tests/test_endpoint_tracking.py`
 
 ## `maintenance_window_scopes`

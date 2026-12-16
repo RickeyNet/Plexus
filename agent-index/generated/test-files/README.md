@@ -12,5 +12,5 @@ Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tes
 | [monitoring.md](monitoring.md) | Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards | 14.1 |
 | [inventory-and-topology.md](inventory-and-topology.md) | Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, objects | 8.1 |
 | [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 8.1 |
-| [frontend-1.md](frontend-1.md) | Frontend tests (vitest), next to their sources (part 1 of 2) | 14.4 |
+| [frontend-1.md](frontend-1.md) | Frontend tests (vitest), next to their sources (part 1 of 2) | 14.5 |
 | [frontend-2.md](frontend-2.md) | Frontend tests (vitest), next to their sources (part 2 of 2) | 2.9 |

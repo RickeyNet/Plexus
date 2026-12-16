@@ -46,12 +46,17 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/
 
+- `EndpointFields.tsx`: Fields the watch and new-address rule forms share.
 - `FlowApplicationsTable.tsx`: Top applications as a bar chart and a table: the name the exporter sent (NBAR and similar), a custom definition's name, or the well-known p…
 - `FlowAsnDetails.tsx`: exports FlowTalkerAddress, FlowAsnAttribution
 - `FlowDepthViews.tsx`: exports DscpView, AsView, CustomApplicationsCard, FlowAlertRulesView
+- `FreePorts.tsx`: Per switch, how many ports are free, with the ports themselves behind a click.
 - `MacTracking.tsx`: exports MacTracking
+- `MacWatchList.tsx`: The watched addresses: each alerts when it appears or moves.
 - `NetworkTools.tsx`: exports NetworkTools
+- `NewAddressRules.tsx`: The rules that alert on an address never seen before.
 - `TrafficAnalysis.tsx`: exports TrafficAnalysis
+- `endpointTracking.ts`: Helpers of the Watch List, New Addresses and Free Ports tabs of MAC Tracking: their words, form checks and the VLAN list.
 - `formatting.ts`: Shared display helpers for the Network Tools pages.
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
