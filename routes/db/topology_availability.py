@@ -36,6 +36,7 @@ import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
+from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import record_target_statuses
 
 __all__ = [
@@ -801,52 +802,9 @@ async def purge_topology_availability(retention_days: int, sla_retention_days: i
 # ── Uptime ───────────────────────────────────────────────────────────────────
 
 
-def topology_uptime(
-    initial_state: str,
-    transitions: list[tuple[str, str]],
-    *,
-    window_start: str,
-    now: str,
-) -> dict[str, Any]:
-    """Time-weighted availability of one entity over ``[window_start, now]``.
-
-    ``initial_state`` is the state at ``window_start`` (``unknown`` when it
-    was not tracked yet); ``transitions`` are ``(transition_at, new_state)``
-    in time order, inside the window. Returns the seconds spent in each
-    state, ``uptime_pct`` ((up + degraded) / (up + degraded + down), ``None``
-    when no state was known in the window) and the down ``outages`` as
-    ``(started_at, ended_at | None)`` (an outage under way at the window
-    start begins at the window start)."""
-    start, end = _parse(window_start), _parse(now)
-    if start is None or end is None:
-        raise ValueError("window_start and now must be timestamps")
-    seconds = {"up": 0.0, "degraded": 0.0, "down": 0.0, "unknown": 0.0}
-    outages: list[list[str | None]] = []
-    state, since = initial_state if initial_state in seconds else "unknown", start
-    if state == "down":
-        outages.append([_fmt(start), None])
-    for stamp, new_state in transitions:
-        moment = _parse(stamp)
-        if moment is None:
-            continue
-        moment = min(max(moment, start), end)
-        seconds[state] += max(0.0, (moment - since).total_seconds())
-        new_state = new_state if new_state in seconds else "unknown"
-        if new_state == "down" and state != "down":
-            outages.append([_fmt(moment), None])
-        elif state == "down" and new_state != "down" and outages:
-            outages[-1][1] = _fmt(moment)
-        state, since = new_state, moment
-    seconds[state] += max(0.0, (end - since).total_seconds())
-    known = seconds["up"] + seconds["degraded"] + seconds["down"]
-    return {
-        "uptime_pct": round((seconds["up"] + seconds["degraded"]) / known * 100, 3) if known else None,
-        "up_seconds": round(seconds["up"]),
-        "degraded_seconds": round(seconds["degraded"]),
-        "down_seconds": round(seconds["down"]),
-        "unknown_seconds": round(seconds["unknown"]),
-        "outages": [(o[0], o[1]) for o in outages],
-    }
+# One time-weighted uptime for every entity: the inventory host's
+# (``get_host_uptime``) and the topology entity's are the same function.
+topology_uptime = time_weighted_uptime
 
 
 async def _window_history(

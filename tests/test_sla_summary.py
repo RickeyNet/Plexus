@@ -148,3 +148,48 @@ def test_summary_compliance_fields_are_additive(sla_db):
         assert {"uptime_pct", "avg_latency_ms", "jitter_ms", "avg_packet_loss_pct", "total_polls"} <= set(host)
 
     asyncio.run(_go())
+
+
+def test_mttr_runs_to_the_clear_time_and_mtta_to_the_operator_ack(sla_db):
+    """MTTR: alert to clear (an operator acknowledgement closes only an
+    alert no source clears); MTTA: alert to an operator's acknowledgement,
+    never an automatic resolve. A held alert counts for MTTA only."""
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def ts(minutes_ago: int | None) -> str | None:
+        return None if minutes_ago is None else (now - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
+
+    async def _go():
+        host_id = await _seed_host_with_polls("sw-mttr", [10.0])
+        rows = [
+            # created, acknowledged, by, acknowledged_at, cleared_at, auto_clear
+            (60, 1, "operator", 50, 20, 1),  # acked after 10, cleared after 40
+            (30, 1, "auto-resolved", 10, 10, 0),  # cleared after 20, never acked
+            (40, 1, "operator", 25, None, 1),  # held: acked after 15, still going on
+            (90, 1, "operator", 60, None, 0),  # closed by the ack after 30
+            (5, 0, None, None, None, 0),  # open
+        ]
+        db = await db_module.get_db()
+        try:
+            for i, (created, acked, by, acked_at, cleared, auto_clear) in enumerate(rows):
+                await db.execute(
+                    "INSERT INTO monitoring_alerts (host_id, alert_type, metric, message, dedup_key, created_at, "
+                    "acknowledged, acknowledged_by, acknowledged_at, cleared_at, auto_clear) "
+                    "VALUES (?, 'threshold', 'cpu', 'x', ?, ?, ?, ?, ?, ?, ?)",
+                    (host_id, f"mttr:{i}", ts(created), acked, by or "", ts(acked_at), ts(cleared), auto_clear),
+                )
+            await db.commit()
+        finally:
+            await db.close()
+        summary = await db_module.get_sla_summary()
+        assert summary["mttr_minutes"] == pytest.approx(30.0)  # (40 + 20 + 30) / 3
+        assert summary["mtta_minutes"] == pytest.approx(55 / 3, abs=0.1)  # (10 + 15 + 30) / 3
+        assert summary["resolved_alerts"] == 3 and summary["total_alerts"] == 5
+        detail = await db_module.get_sla_host_detail(host_id)
+        assert detail["mttr_minutes"] == pytest.approx(30.0)
+        assert detail["mtta_minutes"] == pytest.approx(55 / 3, abs=0.1)
+        assert detail["resolved_alerts"] == 3 and detail["total_alerts"] == 5
+
+    asyncio.run(_go())

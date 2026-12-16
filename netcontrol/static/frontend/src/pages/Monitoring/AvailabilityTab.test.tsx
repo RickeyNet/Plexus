@@ -36,7 +36,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
         avg_uptime_pct: 99,
         total_outages: 1,
         hosts: [
-          { host_id: 1, hostname: 'core-sw-1', ip_address: '192.0.2.10', uptime_pct: 98, current_state: 'offline', outage_count: 1 },
+          { host_id: 1, hostname: 'core-sw-1', ip_address: '192.0.2.10', uptime_pct: 98, unknown_seconds: 7200, current_state: 'offline', outage_count: 1 },
           { host_id: 2, hostname: 'edge-rt-1', ip_address: '192.0.2.11', uptime_pct: 100, current_state: 'online', outage_count: 0 },
         ],
       });
@@ -73,6 +73,13 @@ beforeEach(() => {
 });
 
 describe('AvailabilityTab', () => {
+  it('shows the time with no known state beside the uptime, "-" when there was none', () => {
+    const html = render();
+    expect(html).toContain('>Unknown</th>');
+    expect(html).toContain('>2h 0m</td>');
+    expect(html).toMatch(/100\.00%<\/td><td[^>]*>-<\/td>/);
+  });
+
   it('is one page with no table tabs: the state table, the outages of the period under it', () => {
     const html = render();
     expect(html).not.toContain('role="tab"');

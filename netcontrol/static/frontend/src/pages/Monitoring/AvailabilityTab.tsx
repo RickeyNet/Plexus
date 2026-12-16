@@ -24,6 +24,7 @@ import {
   AVAILABILITY_TABLE_MAX_HEIGHT,
   componentLabel,
   countTone,
+  formatUnknownTime,
   formatUptime,
   formatUptimePct,
   parseAvailabilityDays,
@@ -111,6 +112,7 @@ export function AvailabilityTab() {
               <th>IP address</th>
               <th>State</th>
               <th style={{ textAlign: 'right' }}>Uptime</th>
+              <th style={{ textAlign: 'right' }} title="Time with no known state, left out of the uptime">Unknown</th>
               <th style={{ textAlign: 'right' }}>Outages</th>
             </tr>
           </thead>
@@ -123,6 +125,7 @@ export function AvailabilityTab() {
                 <td>{h.ip_address || '-'}</td>
                 <td><StatusBadge status={h.current_state} /></td>
                 <td style={{ textAlign: 'right' }}>{formatUptimePct(h.uptime_pct)}</td>
+                <td style={{ textAlign: 'right' }}>{formatUnknownTime(h.unknown_seconds)}</td>
                 <td style={{ textAlign: 'right' }}>{h.outage_count ?? '-'}</td>
               </tr>
             ))}

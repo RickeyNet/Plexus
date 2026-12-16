@@ -23,7 +23,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
 - Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+23)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+24)
 
 ## `modules`
 
@@ -85,7 +85,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+28 files)
 - Routes (19): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+13)
 - Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts`, `api/monitoring.ts:useAddAlertNote` (+11)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+73)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+74)
 
 ## `monitoring_incidents`
 
@@ -128,7 +128,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+5 files)
 - Routes (6): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (6): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py` (+34)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py` (+35)
 
 ## `notification_outbox`
 

@@ -49,7 +49,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py`: `evaluate_services`
 - Routes (4): `GET /api/availability/outages`, `GET /api/availability/summary`, `GET /api/availability/transitions`, `GET /api/reports/export/availability`
 - Requested by (4): `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityOutages`, `api/monitoring.ts:useAvailabilitySummary`, `api/monitoring.ts:useAvailabilityTransitions`
-- Candidate tests: `tests/test_poll_staleness.py`, `tests/test_availability_state_index.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_maintenance_windows.py` (+8)
+- Candidate tests: `tests/test_poll_staleness.py`, `tests/test_availability_state_index.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_db_error_responses.py` (+9)
 
 ## `baseline_alert_rules`
 
@@ -65,7 +65,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/baseline_alerting.py:list_rules` uses `list_baseline_alert_rules` · `GET /api/baseline-rules` ← `api/baselines.ts:useBaselineRules` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
   - `netcontrol/routes/baseline_alerting.py:run_baseline_computation_cycle` uses `list_baseline_alert_rules`
   - `netcontrol/routes/baseline_alerting.py:update_rule` uses `get_baseline_alert_rule`, `update_baseline_alert_rule` · `PUT /api/baseline-rules/{rule_id}` ← `api/baselines.ts:useUpdateBaselineRule` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
-- Candidate tests: `tests/test_baseline_chart.py`, `tests/test_feature_write_permissions.py`, `tests/test_alert_lifecycle.py`
+- Candidate tests: `tests/test_baseline_chart.py`, `tests/test_feature_write_permissions.py`, `tests/test_alert_lifecycle.py`, `tests/test_baseline_learning.py`
 
 ## `bgp_peer_groups`
 

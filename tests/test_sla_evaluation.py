@@ -60,15 +60,27 @@ async def _host(group_id: int, hostname: str, ip: str = "10.0.0.1") -> int:
 
 
 async def _polls(host_id: int, rows: list[tuple[datetime, str, float | None, float | None]]) -> None:
-    """Insert polls as (polled_at, poll_status, response_time_ms, packet_loss_pct)."""
+    """Insert polls as (polled_at, poll_status, response_time_ms, packet_loss_pct),
+    with the up / down transitions the poller records for them (a change of
+    state, at the poll's time): the SLA uptime is time-weighted from those."""
+    states = await db_module.get_last_availability_states(host_id, "host")
+    prev = states.get("", "unknown")
     db = await db_module.get_db()
     try:
-        for polled_at, status, rt, loss in rows:
+        for polled_at, status, rt, loss in sorted(rows, key=lambda r: r[0]):
             await db.execute(
                 "INSERT INTO monitoring_polls (host_id, poll_status, response_time_ms, packet_loss_pct, polled_at) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (host_id, status, rt, loss, _ts(polled_at)),
             )
+            new = "up" if status == "ok" else "down"
+            if new != prev:
+                await db.execute(
+                    "INSERT INTO availability_transitions (host_id, entity_type, entity_id, old_state, new_state, "
+                    "transition_at) VALUES (?, 'host', '', ?, ?, ?)",
+                    (host_id, prev, new, _ts(polled_at)),
+                )
+                prev = new
         await db.commit()
     finally:
         await db.close()
@@ -192,11 +204,19 @@ def test_summary_spans_polls_purged_by_retention():
         ]
         await _polls(hid, old_rows + recent_rows)
 
-        def _expected(rows):
+        # The uptime is time-weighted from the transitions (which outlive the
+        # raw polls): known from the first poll on, down for the 5 minutes
+        # between the failed poll and the next good one.
+        def _uptime(window_days: int) -> float:
+            start = max(old + timedelta(minutes=5), now - timedelta(days=window_days))
+            down = 300 if start < old + timedelta(minutes=15) else 0
+            return round((1 - down / (now - start).total_seconds()) * 100, 3)
+
+        def _expected(rows, window_days: int = 90):
             rts = [r[2] for r in rows if r[2] is not None]
             losses = [r[3] for r in rows if r[3] is not None]
             return {
-                "uptime_pct": round(sum(1 for r in rows if r[1] == "ok") / len(rows) * 100, 3),
+                "uptime_pct": _uptime(window_days),
                 "avg_latency_ms": round(sum(rts) / len(rts), 2),
                 "jitter_ms": round(_pop_stddev(rts), 2),
                 "avg_packet_loss_pct": round(sum(losses) / len(losses), 2),
@@ -211,22 +231,33 @@ def test_summary_spans_polls_purged_by_retention():
 
         everything = _expected(old_rows + recent_rows)
         raw_only = _host_values(await db_module.get_sla_summary(days=90))
-        assert raw_only == pytest.approx(everything)
+        assert raw_only == pytest.approx(everything, abs=1e-3)
 
         await db_module.rollup_sla_metrics()
-        assert _host_values(await db_module.get_sla_summary(days=90)) == pytest.approx(everything)
+        assert _host_values(await db_module.get_sla_summary(days=90)) == pytest.approx(everything, abs=1e-3)
 
         # Raw retention (30 days) drops the old polls; the rollups keep them.
         await db_module.delete_old_monitoring_polls(30)
         remaining = await _fetch("SELECT COUNT(*) AS n FROM monitoring_polls WHERE host_id = ?", (hid,))
         assert remaining[0]["n"] == len(recent_rows)
-        assert _host_values(await db_module.get_sla_summary(days=90)) == pytest.approx(everything)
-        assert _host_values(await db_module.get_sla_summary(days=30)) == pytest.approx(_expected(recent_rows))
+        assert _host_values(await db_module.get_sla_summary(days=90)) == pytest.approx(everything, abs=1e-3)
+        assert _host_values(await db_module.get_sla_summary(days=30)) == pytest.approx(
+            _expected(recent_rows, 30), abs=1e-3
+        )
+        # The Availability summary gives the same figure for the same window.
+        availability = await db_module.get_availability_summary(days=90)
+        host = next(h for h in availability["hosts"] if h["host_id"] == hid)
+        assert host["uptime_pct"] == pytest.approx(everything["uptime_pct"], abs=1e-3)
+        assert host["unknown_seconds"] == pytest.approx(
+            (old + timedelta(minutes=5) - (now - timedelta(days=90))).total_seconds(), abs=5
+        )
 
         detail = await db_module.get_sla_host_detail(hid, days=90)
         by_day = {d["day"]: d for d in detail["daily"]}
         old_day = by_day[old.strftime("%Y-%m-%d")]
-        assert old_day["uptime_pct"] == pytest.approx(75.0)
+        # Known from 10:05 to midnight, down 5 minutes of it.
+        assert old_day["uptime_pct"] == pytest.approx(round((1 - 300 / ((24 * 60 - 605) * 60)) * 100, 3))
+        assert old_day["unknown_seconds"] == 605 * 60
         assert old_day["total_polls"] == 4
         assert old_day["avg_latency_ms"] == pytest.approx(20.0)
         assert by_day[recent.strftime("%Y-%m-%d")]["total_polls"] == 2
@@ -298,7 +329,8 @@ def test_evaluation_alerts_dedup_escalate_and_record_history(monkeypatch):
         uptime_alert = alerts[f"sla:{t_uptime}:{hid}"]
         assert uptime_alert["severity"] == "critical"
         assert uptime_alert["metric"] == "sla_uptime"
-        assert uptime_alert["value"] == pytest.approx(50.0)
+        # Up 5 minutes, then down for the rest of the 2 hours.
+        assert uptime_alert["value"] == pytest.approx(5 / 120 * 100, abs=0.05)
         assert uptime_alert["threshold"] == pytest.approx(99.0)
         assert "Core uptime" in uptime_alert["message"] and "breached" in uptime_alert["message"]
         latency_alert = alerts[f"sla:{t_latency}:{hid}"]
@@ -414,6 +446,15 @@ def _seed_api_host() -> tuple[int, int]:
                     status,
                     polled,
                 )
+            # Up two hours ago, down for the last hour: 50% uptime.
+            for state, hours in (("up", 2), ("down", 1)):
+                await conn.execute(
+                    "INSERT INTO availability_transitions (host_id, entity_type, entity_id, new_state, "
+                    "transition_at) VALUES ($1, 'host', '', $2, $3)",
+                    hid,
+                    state,
+                    _ts(datetime.now(UTC) - timedelta(hours=hours)),
+                )
             return int(gid), int(hid)
         finally:
             await conn.close()
@@ -455,7 +496,7 @@ def test_sla_compliance_api(api):
     assert len(rows) == 1
     row = rows[0]
     assert row["target_id"] == target_id and row["host_id"] == hid and row["hostname"] == "sw-api"
-    assert row["status"] == "breach" and row["value"] == pytest.approx(50.0) and row["window_days"] == 14
+    assert row["status"] == "breach" and row["value"] == pytest.approx(50.0, abs=0.05) and row["window_days"] == 14
     assert api.get(f"/api/sla/compliance?group_id={gid}").json()[0]["host_id"] == hid
     assert api.get(f"/api/sla/compliance?host_id={hid + 1000}").json() == []
 
@@ -470,3 +511,49 @@ def test_sla_compliance_api(api):
     alerts = api.get("/api/monitoring/alerts").json()
     alert_list = alerts["alerts"] if isinstance(alerts, dict) else alerts
     assert any(a.get("dedup_key") == f"sla:{target_id}:{hid}" for a in alert_list)
+
+
+def test_acknowledged_breach_stays_one_alert_while_it_lasts(monkeypatch):
+    """An operator acknowledges an SLA breach that is still going on: the
+    next passes count on that alert (no new alert, no notice) until the
+    target is met; a breach after that is a new alert."""
+    fired: list[dict] = []
+
+    async def _hook(alert: dict) -> None:
+        fired.append(alert)
+
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _hook)
+
+    async def _go():
+        gid = await _group("ack")
+        hid = await _host(gid, "sw-ack")
+        await _polls(hid, [(datetime.now(UTC) - timedelta(hours=1), "error", None, 100.0)])
+        target = await db_module.create_sla_target("Ack uptime", "uptime", 99.9, 99.0, host_id=hid)
+        key = f"sla:{target}:{hid}"
+
+        await evaluate_sla_targets()
+        (alert,) = await _fetch("SELECT * FROM monitoring_alerts WHERE dedup_key = ?", (key,))
+        await db_module.acknowledge_monitoring_alert(int(alert["id"]), "operator")
+
+        for _ in range(3):
+            await evaluate_sla_targets()
+        rows = await _fetch("SELECT * FROM monitoring_alerts WHERE dedup_key = ?", (key,))
+        assert len(rows) == 1 and len(fired) == 1
+        assert rows[0]["acknowledged"] == 1 and rows[0]["acknowledged_by"] == "operator"
+        assert rows[0]["occurrence_count"] == 4 and rows[0]["cleared_at"] is None
+
+        # The target is met again: the held alert is cleared.
+        # (Up again a minute after the failure; a week later that minute is
+        # within the target.)
+        await _polls(hid, [(datetime.now(UTC) - timedelta(minutes=59), "ok", 5.0, 0.0)])
+        await evaluate_sla_targets(now=datetime.now(UTC) + timedelta(days=7))
+        (cleared,) = await _fetch("SELECT * FROM monitoring_alerts WHERE dedup_key = ?", (key,))
+        assert cleared["cleared_at"] is not None and cleared["acknowledged_by"] == "operator"
+
+        # A new breach after that is a new alert.
+        await db_module.update_sla_target(target, target_value=100.0, warning_value=100.0)
+        await evaluate_sla_targets()
+        assert len(await _fetch("SELECT id FROM monitoring_alerts WHERE dedup_key = ?", (key,))) == 2
+        assert len(fired) == 2
+
+    asyncio.run(_go())
