@@ -462,6 +462,8 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
     (``ip_address``, ``ip6_address``) or description replaces the stored
     one; an empty one keeps it. ``signal_dbm`` is the reading of this
     collection: none (``None``) clears the stored one, so it is never stale.
+    So is ``onboarding_failures`` (a dict, stored as JSON; ``None`` is
+    unknown, which zero counts are not).
     """
     if not clients:
         return 0
@@ -471,11 +473,12 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
     db = await _dbcore.get_db()
     try:
         await db.executemany(
-            f"""INSERT INTO meraki_clients (org_ref, {columns}, signal_dbm)
-                VALUES (?, {marks}, ?)
+            f"""INSERT INTO meraki_clients (org_ref, {columns}, signal_dbm, onboarding_failures)
+                VALUES (?, {marks}, ?, ?)
                 ON CONFLICT(org_ref, network_id, mac_address) DO UPDATE SET
                  {", ".join(f"{c} = excluded.{c}" for c in refreshed)},
                  signal_dbm = excluded.signal_dbm,
+                 onboarding_failures = excluded.onboarding_failures,
                  ip_address = CASE
                      WHEN excluded.ip_address <> '' THEN excluded.ip_address
                      ELSE meraki_clients.ip_address
@@ -492,7 +495,15 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
                      WHEN excluded.last_seen > meraki_clients.last_seen THEN excluded.last_seen
                      ELSE meraki_clients.last_seen
                  END""",
-            [(org_ref, *(client[f] for f in _CLIENT_FIELDS), client.get("signal_dbm")) for client in clients],
+            [
+                (
+                    org_ref,
+                    *(client[f] for f in _CLIENT_FIELDS),
+                    client.get("signal_dbm"),
+                    None if (failed := client.get("onboarding_failures")) is None else json.dumps(failed),
+                )
+                for client in clients
+            ],
         )
         networks: dict[str, list[tuple[str, int]]] = {}
         for client in clients:

@@ -88,7 +88,7 @@ no poll row, availability transition or alert, and its SLA shows no data.
 | Palo Alto via Panorama | managed firewalls; uplinks, tunnels, HA links | Panorama snapshot status, recorded per collection (scheduled, hourly by default, per-source interval or opt-out) | No: path latency, jitter and loss exist only with the Panorama SD-WAN plugin (its Monitoring tab) and in PAN-OS device telemetry sent to Palo Alto; no XML API command for them was confirmed (gap, not implemented by guess). A firewall that is an inventory host gets ICMP latency and loss; synthetic probes are the alternative | Uptime only (topology SLA targets) | Full pipeline when the firewall is an inventory host. Its devices can be imported into the inventory from the steps after adding the source (`/api/sources/{id}/import-devices`, see `docs/meraki-topology.md#after-adding-a-source`), as `paloalto_panos` hosts polled over SNMP. Gap: an HA pair's link is tracked up / down, but a role swap (active / standby failover) raises no failover alert, unlike an OPNsense CARP group. |
 | Appgate SDP | appliances, sites; appliance peer links | `/appliances/status` health, recorded per collection (scheduled, hourly by default, per-source interval or opt-out) | No: `/appliances/status` reports appliance health and load, no latency, jitter or loss between appliances or to clients (documented gap; synthetic probes are the alternative) | Uptime only (topology SLA targets) | Its devices can be imported into the inventory from the steps after adding the source (`/api/sources/{id}/import-devices`, see `docs/meraki-topology.md#after-adding-a-source`), as ICMP-only hosts. |
 | OPNsense | the firewall, OpenVPN server instances; gateways (as uplinks), IPsec connections, WireGuard peers and OpenVPN client instances (as tunnels); CARP groups, one per interface and VHID (as links); the services the configuration enables (as services); the certificates in use and the CAs they depend on (as certificates) | `routes/gateway/status` (dpinger: `none` with monitor data up, `delay` / `loss` / `delay+loss` degraded, `down` / `force_down` down, no monitor data unknown), `ipsec/sessions/search_phase1` (SA or not) with `search_phase2` / `connections/search_child` (an SA whose configured child SAs are none installed: degraded), `wireguard/service/show` (`peer-status` online / stale / offline, else handshake age), `openvpn/service/search_sessions` (client state; server running or not), `diagnostics/interface/get_vip_status` (CARP role: MASTER / BACKUP up, DISABLED degraded, INIT down, MASTER / BACKUP degraded while demoted or in maintenance mode; a MASTER / BACKUP role change raises a failover warning), `core/service/search` (an enabled service that does not run is down; a service turned off is not listed, so its entity is removed and its alert resolved), `trust/cert/search` / `trust/ca/search` (24.7+; `config.xml` on older releases: a certificate's expiry tier, valid up, expiring / critical / expired degraded, never down; alerts per tier, see Certificate expiry below), recorded per collection (scheduled, hourly by default, per-source interval or opt-out) | Gateways: Yes (dpinger RTT as latency, RTT deviation as jitter, loss; stored per collection, raw for the monitoring retention and daily rollups for the SLA retention). Tunnels (IPsec connections, WireGuard peers, OpenVPN client instances) and OpenVPN servers: traffic in / out in bits per second, averaged between two readings of the byte counters (IPsec child SA `bytes-in` / `bytes-out`, WireGuard `transfer-rx` / `transfer-tx`, OpenVPN `bytes_received` / `bytes_sent`): every collection and, when the firewall is an inventory host, every monitoring poll (same API session as the health), against the last reading kept in `topology_traffic_counters`; no sample on a first reading, a counter reset, a rekeyed child SA or ended session (one poll interval lost), or a gap over three hours; stored the same way. Gap: a firewall that is not an inventory host is read by its hourly collections only, so its IPsec tunnels (child SAs rekeyed about hourly) rarely get a sample. No latency or loss for tunnels | Yes (topology SLA targets: uptime for every entity, latency / jitter / packet loss for gateways) | CARP VIPs (`diagnostics/interface/get_vip_status`) are shown in the firewall's details and tracked per CARP group; a VIP in INIT or a non-zero demotion is also an informational collection warning. Two sources sharing a VHID and virtual address are drawn as one HA cluster whose link status is display only (no pair-level split-brain alert: the two collections are not simultaneous). Full pipeline when the firewall is an inventory host. The firewall can be imported into the inventory from the steps after adding the source (`/api/sources/{id}/import-devices`), as an `opnsense` host polled over SNMP (no SSH driver). The ARP / NDP tables feed MAC tracking (the inventory host's ARP table) and the DHCP leases (ISC, Kea, Dnsmasq) feed IPAM as an `opnsense` DHCP server; neither is an availability entity. Health over the API, no SNMP profile needed (CPU from `top`'s CPU line, memory without the ZFS ARC, file systems, temperature, state table, uptime, load): shown in the firewall's details at every collection; for an inventory host also read at every monitoring poll (six calls, not the services) into the poll's CPU / memory / uptime (only where SNMP left them empty) and the `fw_*` metric samples, with built-in alerts for a file system at 90 % and a state table at 80 % of its limit, resolved when they clear (`docs/opnsense-topology.md#health-and-services`). Gaps: a firewall that is no inventory host keeps no health history (only collection warnings for a full disk or state table); no swap, mbuf or per-core CPU; health answer shapes checked against the OPNsense source only, not a live firewall. `docs/opnsense-topology.md`. |
-| Juniper / Arista / Fortinet / PAN-OS (inventory) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes | Full pipeline. |
+| Juniper / Arista / Fortinet / PAN-OS (inventory) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes | Full pipeline. CPU: Juniper the Routing Engine rows of `jnxOperatingCPU`, Fortinet `fgSysCpuUsage`, Arista and PAN-OS the mean of `hrProcessorLoad`; memory: Juniper the Routing Engine `jnxOperatingBuffer`, Fortinet `fgSysMemUsage` with `fgSysMemCapacity`, Arista and PAN-OS the `hrStorageRam` row times its allocation unit (`docs/monitoring.md#how-a-host-is-polled`). Checked against invented walks only. |
 | HPE Aruba AOS-CX / AOS-Switch (HP ProCurve) (inventory) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes | Full pipeline. CPU and memory: HP `STATISTICS-MIB` / `NETSWITCH-MIB` on AOS-Switch, HOST-RESOURCES-MIB on AOS-CX. `docs/aruba-switches.md`. |
 | HPE Aruba Instant On 1830 / 1930 / 1960 (inventory) | host, interfaces | SNMP + ICMP poll (`aruba_instant_on`, no SSH: the switch has no command line) | Yes (ICMP) | Yes | Full pipeline over SNMP. The switch answers SNMP only in local management mode (v1/v2c read-only on the 1830); a cloud-managed one is ICMP only. CPU and memory only when it answers HOST-RESOURCES-MIB. |
 | Netgear managed switches (M4250 / M4300 / M4350 / M4500) (inventory) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes | Full pipeline. CPU and memory only when the switch answers HOST-RESOURCES-MIB (no built-in vendor OIDs: gap). Not run against a device yet. `docs/netgear.md`. |
@@ -367,6 +367,18 @@ device.
 
 HSRP and VRRP are the HA check (`fhrp_group_down`).
 
+IP SLA statistics and sensor readings (`netcontrol/measured_values.py`;
+`docs/monitoring.md#ip-sla-statistics-and-sensor-readings`): the Cisco
+platforms of the IP SLA column above also store each running operation's
+round-trip time, jitter, loss and MOS (UDP jitter operations; others their
+completion time and loss) as series with rule metrics. Temperature,
+voltage and current sensor values: Cisco from CISCO-ENTITY-SENSOR-MIB,
+else ENTITY-SENSOR-MIB; any other SNMP platform from ENTITY-SENSOR-MIB
+(Arista, PAN-OS and others that implement it). Gap: Juniper and Fortinet
+sensor values (no ENTITY-SENSOR-MIB; their alarms are read), the ICMP
+jitter statistics table. Built from the MIB texts with invented rows; not
+run against a live device.
+
 ### HA and redundancy state
 
 The monitoring poll reads the HA and redundancy state of an inventory host
@@ -506,7 +518,7 @@ controller or organization.
 |---|---|---|---|---|---|
 | Cisco AireOS WLC | SNMP: AIRESPACE-WIRELESS-MIB, CISCO-LWAPP-AP-MIB | Yes (oper / admin status, absent = down) | Yes, per radio | Yes, per radio | A radio that is off shows as off (`bsnAPIfOperStatus`). |
 | Cisco Catalyst 9800 (IOS XE) | SNMP: the same tables | Yes (listed = joined, absent = down) | Yes if the load table answers | Yes if the load table answers | Which AIRESPACE tables each 9800 release answers is not confirmed. |
-| Cisco Meraki MR / CW | Organization wireless clients overview, channel utilization, radio overrides, radio statuses (beta) and RF profiles by device, in each collection | Yes (device status; down alerts through availability tracking) | Yes, per AP | Yes, per band (hour average) | A radio set to Off on the AP, turned off by its RF profile or down by its status shows as off. Connection failure statistics not read. |
+| Cisco Meraki MR / CW | Organization wireless clients overview, channel utilization, radio overrides, radio statuses (beta) and RF profiles by device, in each collection | Yes (device status; down alerts through availability tracking) | Yes, per AP | Yes, per band (hour average) | A radio set to Off on the AP, turned off by its RF profile or down by its status shows as off. Per client: signal, and failed association, authentication and DHCP counts over 24 h (failed connections by network; unknown when not read). |
 | HPE Aruba ArubaOS controller | SNMP: WLSX-WLAN-MIB | Yes (up / down) | Yes, per radio | Yes, per radio | Band of each radio (2.4, 5, 6 GHz) from its type. No radio on/off column in the MIB: only a radio on channel 0 shows as off. |
 | Aruba Instant, Aruba Central | n/a | Gap | Gap | Gap | Not read (no virtual controller MIB read, no Central API integration). |
 | Juniper Mist, Fortinet FortiAP, Ubiquiti, others | n/a | Gap | Gap | Gap | No integration. |
@@ -665,6 +677,26 @@ Gaps for every vendor: an interface alert is not tied to a neighbor host
 that is down; an interface critical only through its neighbor link raises
 nothing when it is missing from the table; the rates are those of the last
 poll interval (no baseline per interface).
+
+### Streaming telemetry (gRPC dial-out)
+
+A device pushes model-driven telemetry to the receiver
+(`netcontrol/telemetry_receiver.py`, off by default, behind the listener
+source allowlist); its samples go to the poll's tables (`metric_samples`,
+`interface_ts`, `interface_stats`, `interface_error_stats`) and feed the
+same charts, rules on stored samples and reports. It adds readings between
+polls; availability and alerts still come from the poll.
+`docs/monitoring.md#streaming-telemetry`.
+
+| Vendor | Transport | Interface counters | CPU | Memory |
+|---|---|---|---|---|
+| Cisco IOS XE (16.10 and later) | gRPC dial-out (`grpc-tcp`), key-value GPB | Yes (`interfaces-ios-xe-oper`) | Yes (`process-cpu-ios-xe-oper`, five-minute average) | Yes (`memory-ios-xe-oper`, Processor pool) |
+| Cisco IOS XR, NX-OS | Same transport accepted | No (gap): their models are not mapped; messages counted as an unread path | No (gap) | No (gap) |
+| Juniper, Arista and other gNMI devices | gNMI dial-in or their own dial-out | No (gap): not received | No (gap) | No (gap) |
+| Every other vendor | None | No: poll only | No | No |
+
+Gaps: no TLS on the telemetry stream yet (clear text, as SNMP traps);
+compact GPB (`encode-gpb`) is not decoded.
 
 ## Software versions and CVE advisories
 

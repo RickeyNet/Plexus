@@ -575,6 +575,18 @@ async def collect_organization(
                         ),
                     )
                 )
+            if opts["include_clients"]:
+                net_jobs.append(
+                    (
+                        detail,
+                        meraki_wireless.FAILURES_KEY,
+                        col.optional(
+                            scope,
+                            f"{base}/{meraki_wireless.FAILURES_PATH}",
+                            params=meraki_wireless.FAILURES_PARAMS,
+                        ),
+                    )
+                )
         if opts["include_clients"]:
             net_jobs.append(
                 (

@@ -13,6 +13,7 @@ without a host are. Outside the scope an AP answers 404.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -180,8 +181,9 @@ async def wireless_ap_history(
 def _client_entry(row: dict, ap: dict | None, wired: dict | None) -> dict[str, Any]:
     """A Meraki wireless client with the AP it last used and, when MAC
     tracking learned it on an access port, the wired port. ``signal_dbm`` is
-    the vendor-reported signal, ``None`` (unknown) when it gave none;
-    onboarding failures are not collected, so they are ``None``."""
+    the vendor-reported signal, ``None`` (unknown) when it gave none.
+    ``failures`` is its failed association, authentication and DHCP counts
+    at the last collection, ``None`` (unknown, not zero) when not read."""
     return {
         "mac_address": row.get("mac_address") or "",
         "ip_address": row.get("ip_address") or "",
@@ -202,7 +204,7 @@ def _client_entry(row: dict, ap: dict | None, wired: dict | None) -> dict[str, A
         "ap_id": (ap or {}).get("id"),
         "ap_state": (ap or {}).get("state"),
         "signal_dbm": row.get("signal_dbm"),
-        "failures": None,
+        "failures": json.loads(row["onboarding_failures"]) if row.get("onboarding_failures") else None,
         "wired": wired,
     }
 

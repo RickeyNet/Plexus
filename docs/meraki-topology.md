@@ -532,7 +532,7 @@ security advisories. See [software-versions.md](software-versions.md).
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
 | Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
-| MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one (see [below](#wireless-access-points)) |
+| MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one; failed client connections of each wireless network (with *Clients* on too) (see [below](#wireless-access-points)) |
 | DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |
 
 Meraki has no API for an appliance's live routing table, so the *Effective
@@ -917,6 +917,12 @@ in use, never one per AP:
   (`GET /api/monitoring/wireless/clients`); a client missing from it, or an
   organization without early API access (refused, no collection warning),
   has an unknown signal;
+- `GET /networks/{networkId}/wireless/failedConnections`
+  (`getNetworkWirelessFailedConnections`, `timespan` 86400), one call per
+  wireless network when the source also collects clients: per failed
+  connection the client MAC, the step (association, authentication, DHCP) and
+  its type, counted per client for the wireless client search. A network
+  whose read fails has unknown failures, never zero;
 - `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice`
   (`getOrganizationWirelessRfProfilesAssignmentsByDevice`, `perPage`
   1000): the RF profile of each AP, and then for each network where an AP
@@ -935,7 +941,7 @@ turns it off:
 A built-in (basic) profile is not in the list and turns no band off; an
 SSID limited to some APs by tag counts for all of them.
 
-The clients, the utilization and the radio statuses need the
+The clients, the failed connections, the utilization and the radio statuses need the
 `wireless:telemetry:read` scope and the RF profiles `wireless:config:read`
 (any API key with read access); the reference names none for the
 overrides. A refused call, but for the beta one, is one collection

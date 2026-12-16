@@ -1113,3 +1113,107 @@ def test_client_signal_is_the_vendor_reading_and_unknown_when_missing(admin):
     admin.raw.portal.call(db.upsert_meraki_clients, org_ref, later)
     again = {c["name"]: c for c in admin.get(f"{API}/clients").json()["clients"]}
     assert again["sig-with"]["signal_dbm"] is None
+
+
+@pytest.mark.parametrize("status", [200, 403, 404])
+async def test_meraki_collection_reads_failed_connections_per_client(status):
+    """A read that answered gives every client of the network counts (zeros
+    included); a refused or absent one leaves them unknown."""
+    from netcontrol.integrations.meraki.clients import client_records
+
+    path = "networks/N_1/wireless/failedConnections"
+    payloads = {
+        "organizations/1": {"id": "1", "name": "Example Org"},
+        "organizations/1/networks": [{"id": "N_1", "name": "Branch 1", "productTypes": ["wireless"]}],
+        "organizations/1/devices": [
+            {"serial": "Q2AA-AAAA-0001", "model": "MR46", "networkId": "N_1", "productType": "wireless"}
+        ],
+        "networks/N_1/clients": [
+            {"mac": "aa:bb:cc:00:04:01", "ssid": "Staff", "description": "failing"},
+            {"mac": "aa:bb:cc:00:04:02", "ssid": "Staff", "description": "clean"},
+        ],
+    }
+    seen: list[dict] = []
+
+    def failure(step: str, kind: str, minute: int) -> dict:
+        return {
+            "ssidNumber": 0, "vlan": 10, "clientMac": "AA:BB:CC:00:04:01", "serial": "Q2AA-AAAA-0001",
+            "failureStep": step, "type": kind, "ts": f"2026-03-04T03:{minute:02d}:00Z",
+        }  # fmt: skip
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called = request.url.path.removeprefix("/api/v1/")
+        if called == path:
+            seen.append(dict(request.url.params))
+            if status != 200:
+                return httpx.Response(status, json={"errors": ["refused"]})
+            rows = [
+                failure("assoc", "association rejected", 1),
+                failure("auth", "802.1X auth fail", 9),
+                failure("auth", "802.1X auth fail", 2),
+                failure("dhcp", "no DHCP response", 3),
+                failure("dns", "no DNS response", 30),
+                {"failureStep": "auth"},
+            ]
+            return httpx.Response(200, json=rows)
+        if called in payloads:
+            return httpx.Response(200, json=payloads[called])
+        return httpx.Response(404, json={"errors": ["n/a"]})
+
+    async def collect(**options) -> dict:
+        async with MerakiClient(
+            "test-key", transport=httpx.MockTransport(handler), requests_per_second=10, max_retries=0
+        ) as meraki:
+            return await collect_organization(meraki, "1", options)
+
+    found = {r["description"]: r["onboarding_failures"] for r in client_records(await collect())}
+    assert seen == [{"timespan": "86400"}]
+    if status != 200:
+        assert found == {"failing": None, "clean": None}
+        return
+    failing = found["failing"]
+    assert (failing["association"], failing["authentication"], failing["dhcp"]) == (1, 2, 1)
+    assert failing["last"] == {"step": "authentication", "type": "802.1X auth fail", "at": "2026-03-04 03:09:00"}
+    assert failing["window_hours"] == 24 and failing["read_at"]
+    clean = found["clean"]
+    assert (clean["association"], clean["authentication"], clean["dhcp"], clean["last"]) == (0, 0, 0, None)
+    # Not read with either option off.
+    for option in ("include_wireless", "include_clients"):
+        seen.clear()
+        await collect(**{option: False})
+        assert seen == []
+
+
+def test_client_search_gives_failures_from_the_sample_and_unknown_is_not_zero(admin):
+    from netcontrol.integrations.meraki.clients import client_records
+    from netcontrol.integrations.meraki.sample import build_sample_raw
+
+    raw = build_sample_raw(branches=1)
+    records = [r for r in client_records(raw) if r["ssid"]]
+    first = records[0]["network_id"]
+
+    async def store(rows: list[dict]) -> None:
+        if not org:
+            org.append((await db.create_meraki_org(name="Failures Org"))["id"])
+        await db.upsert_meraki_clients(org[0], rows)
+
+    org: list[int] = []
+
+    def search() -> dict[str, dict | None]:
+        clients = admin.get(f"{API}/clients", params={"limit": 2000}).json()["clients"]
+        return {c["name"]: c["failures"] for c in clients if c["org_ref"] == org[0]}
+
+    admin.raw.portal.call(store, records)
+    found = search()
+    failed = found["guest-0-1"]
+    assert (failed["association"], failed["authentication"], failed["dhcp"]) == (0, 1, 1)
+    clean = found["guest-1-1"]
+    assert (clean["association"], clean["authentication"], clean["dhcp"]) == (0, 0, 0)
+
+    # A collection that did not read one network's failures: unknown there,
+    # not zero, and the earlier counts are not left behind.
+    del raw["networks_detail"][first][meraki_wireless.FAILURES_KEY]
+    admin.raw.portal.call(store, [r for r in client_records(raw) if r["ssid"]])
+    again = search()
+    assert again["guest-0-1"] is None
+    assert again["guest-1-1"]["dhcp"] == 0

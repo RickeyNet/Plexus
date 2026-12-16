@@ -11,7 +11,7 @@ import ipaddress
 from datetime import UTC, datetime
 from typing import Any
 
-from netcontrol.integrations.meraki.wireless import SIGNAL_KEY
+from netcontrol.integrations.meraki.wireless import FAILURES_HOURS, FAILURES_KEY, SIGNAL_KEY
 
 _STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -100,6 +100,39 @@ def signal_by_client(pages: Any) -> dict[tuple[str, str], int]:
     return out
 
 
+# Meraki's ``failureStep`` of a failed connection to the count it goes in.
+# ``auth`` is the authentication step (802.1X or a key; the row's ``type``
+# says which). ``dns`` comes after onboarding and is not counted.
+FAILURE_STEPS = {"assoc": "association", "auth": "authentication", "dhcp": "dhcp"}
+
+
+def no_failures() -> dict[str, Any]:
+    return {**dict.fromkeys(FAILURE_STEPS.values(), 0), "last": None}
+
+
+def failures_by_client(rows: Any) -> dict[str, dict[str, Any]] | None:
+    """``{MAC: counts and the latest failure}`` of a network's failed
+    connections read (``wireless.FAILURES_PATH``). ``None`` when there is no
+    read (``rows`` is not a list): failures are unknown. A client absent from
+    a read that was made (``{}`` included) had none."""
+    if not isinstance(rows, list):
+        return None
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        mac = normalize_mac(row.get("clientMac"))
+        step = FAILURE_STEPS.get(str(row.get("failureStep") or "").strip().lower())
+        if not mac or not step:
+            continue
+        entry = out.setdefault(mac, no_failures())
+        entry[step] += 1
+        at = _stamp(row.get("ts"), "")
+        if entry["last"] is None or at > entry["last"]["at"]:
+            entry["last"] = {"step": step, "type": _text(row.get("type")), "at": at}
+    return out
+
+
 def search_entry(row: dict[str, Any]) -> dict[str, Any]:
     """A stored client in the shape of a MAC tracking search result.
 
@@ -143,6 +176,9 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
     (``_global_ipv6``); the link-local ``ip6Local`` is not kept.
     ``signal_dbm`` is the client's rssi from the organization's signal
     quality read (``signal_by_client``), ``None`` when it has none.
+    ``onboarding_failures`` is the client's counts from its network's failed
+    connections read (``failures_by_client``) with the ``window_hours`` read
+    and ``read_at``, ``None`` when that network's read was not made.
     """
     now = (collected_at or datetime.now(UTC)).astimezone(UTC).strftime(_STAMP_FORMAT)
     network_names = {n.get("id"): n.get("name") for n in raw.get("networks") or [] if isinstance(n, dict)}
@@ -150,6 +186,7 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
     signals = signal_by_client((raw.get("org") or {}).get(SIGNAL_KEY))
     records: dict[tuple[str, str], dict[str, Any]] = {}
     for net_id, detail in (raw.get("networks_detail") or {}).items():
+        failures = failures_by_client((detail or {}).get(FAILURES_KEY))
         for client in (detail or {}).get("clients") or []:
             if not isinstance(client, dict):
                 continue
@@ -172,6 +209,9 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
                 "ssid": _text(client.get("ssid")),
                 "status": _text(client.get("status")),
                 "signal_dbm": signals.get((_text(net_id), mac)),
+                "onboarding_failures": None
+                if failures is None
+                else {**(failures.get(mac) or no_failures()), "window_hours": FAILURES_HOURS, "read_at": now},
                 "first_seen": _stamp(client.get("firstSeen"), now),
                 "last_seen": _stamp(client.get("lastSeen"), now),
             }

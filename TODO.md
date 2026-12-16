@@ -543,6 +543,21 @@ not queued (each needs a choice first).
   where the vendor gives them. *Why: Catalyst Center Client 360 is the
   wireless half of Assurance.* Extends: **Wireless: rogue APs, interference
   and AP map**.
+  *Slices 1-3 done 2026-12-15: `GET /api/monitoring/wireless/clients` (Meraki
+  clients with AP and wired port, port lookup limited to the caller's groups,
+  `signal_dbm`).
+  Slice 4 done 2026-12-15: `failures` per client (association, authentication,
+  DHCP over 24 h, latest failure) from each wireless network's Meraki failed
+  connections read; `null` when not read, zeros only when it was (migration
+  0225; files: `netcontrol/integrations/meraki/{wireless,collector,clients,sample}.py`,
+  `routes/db/meraki.py`, `netcontrol/routes/wireless.py`,
+  `routes/migrations/0225_meraki_client_failures.py`,
+  `tests/test_wireless_health.py`, `docs/monitoring.md`,
+  `docs/meraki-topology.md`, `docs/vendor-monitoring-coverage.md`,
+  `CHANGELOG.md`).
+  Left: a client page in the UI; a device that only ever failed (absent from
+  Meraki's client list) is not listed; the read is not checked against a live
+  organization; controller APs (Cisco, Aruba) list no clients.*
 - [x] **MP-12 [L]: Remote pollers do the rest** - a remote poller runs the
   SNMP and ping poll only (`netcontrol/remote_poller.py` has no probe, path
   test, syslog, trap or flow part); probes and path tests run from the
