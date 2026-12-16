@@ -51,7 +51,7 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_vrfs`
 - Routes (7): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}`, `PUT /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}/route-targets` (+1)
 - Requested by (6): `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVrf`, `api/networkObjects.ts:useVrfs`
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+14)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+15)
 
 ## `hosts`
 
@@ -74,4 +74,4 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - (+127 files)
 - Routes (252): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+246)
 - Requested by (227): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+221)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+364)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+365)

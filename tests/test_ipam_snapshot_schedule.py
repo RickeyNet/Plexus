@@ -502,11 +502,13 @@ def test_a_fill_alert_is_raised_kept_escalated_and_resolved(alert_db):
     assert _evaluate(_row(GATEWAY_SUBNET, 12))["raised"] == 0
     assert [(a["id"], a["occurrence_count"]) for a in _open_alerts()] == [(alert["id"], alert["occurrence_count"])]
 
-    # 13 of 14 (92.9%): the same alert, now critical; the channels hear of it.
+    # 13 of 14 (92.9%): the same alert, now critical; its escalated notice
+    # goes through the alert hook (tests/test_alert_escalation_notice.py),
+    # not straight to the channels.
     assert _evaluate(_row(GATEWAY_SUBNET, 13))["escalated"] == 1
     [escalated] = _open_alerts()
     assert (escalated["id"], escalated["severity"]) == (alert["id"], "critical")
-    assert [e["severity"] for e in alert_db["sent"] if e["dedup_key"] == key] == ["critical"]
+    assert [e for e in alert_db["sent"] if e["dedup_key"] == key] == []
 
     # 11 of 14 (78.6%): below the warning threshold but within 5 points: still critical.
     assert _evaluate(_row(GATEWAY_SUBNET, 11)) == {"raised": 0, "escalated": 0, "resolved": 0, "suppressed": 0}

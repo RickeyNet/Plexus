@@ -899,7 +899,8 @@ After each scheduled pass Plexus judges every subnet:
 - **Critical** at or above the critical threshold.
 - A subnet has one alert per VRF (type and metric `ipam_subnet_full`). A
   warning that reaches critical is the same alert, raised to critical, and
-  the notification channels hear of it again. It never drops back to
+  the notification channels hear of it again with an
+  [escalation notice](alert-notification-channels.md#routing). It never drops back to
   warning; it resolves when the in-use percent is 5 points below the
   warning threshold (75% by default) and no forecast warning holds.
 - The alert is raised on the subnet's gateway: the inventory device with an
