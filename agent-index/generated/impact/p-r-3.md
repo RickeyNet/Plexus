@@ -4,6 +4,12 @@
 
 Tables from p to r (part 3 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `rirs`
+
+- Created in: 0110_add_ipam_and_device_model_gaps
+- Queries: none found (its SQL may be composed at run time)
+- Callers: none
+
 ## `risk_analyses`
 
 - Created in: base schema
@@ -35,17 +41,18 @@ Tables from p to r (part 3 of 3). Per table, what a change to it moves, first or
 ## `route_snapshots`
 
 - Created in: base schema
-- Queries (5):
-  - `routes/db/monitoring.py`: `create_route_snapshot`, `delete_old_route_snapshots`, `get_latest_route_snapshot`, `get_latest_route_snapshots_for_hosts`, `get_route_snapshots`
-- Callers (7):
+- Queries (7):
+  - `routes/db/monitoring.py`: `create_route_snapshot`, `delete_old_route_snapshots`, `get_latest_route_snapshot`, `get_latest_route_snapshots_for_hosts`, `get_route_snapshot_ids_as_of`, `get_route_snapshots`, `get_route_snapshots_by_ids`
+- Callers (8):
   - `netcontrol/integrations/meraki/enrich.py:collected_sections` uses `get_latest_route_snapshot`
   - `netcontrol/route_monitor.py:recheck_watches` uses `get_latest_route_snapshot`
   - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_latest_route_snapshots_for_hosts`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_route_snapshots`
   - `netcontrol/routes/monitoring.py:monitoring_route_snapshots` uses `get_route_snapshots` · `GET /api/monitoring/routes/{host_id}` ← `api/monitoring.ts:useMonitoringRouteSnapshots` (used by `pages/Monitoring/RouteSnapshotsModal.tsx`)
+  - `netcontrol/routes/past_paths.py:_hosts` uses `get_route_snapshot_ids_as_of`, `get_route_snapshots_by_ids`
   - `netcontrol/routes/route_capture.py:store_route_snapshot` uses `create_route_snapshot`, `get_latest_route_snapshot`
   - `netcontrol/routes/route_monitoring.py:get_host_routes` uses `get_latest_route_snapshot` · `GET /api/monitoring/hosts/{host_id}/routes` ← `api/routeMonitor.ts:useHostRoutes` (used by `pages/DeviceDetail/RoutesTab.tsx`)
-- Candidate tests: `tests/test_opnsense_live_trace.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_forwarding_cache.py`, `tests/test_retention_latest_rows.py`, `tests/test_monitoring.py`, `tests/test_path_trace.py` (+1)
+- Candidate tests: `tests/test_opnsense_live_trace.py`, `tests/test_saved_paths.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_forwarding_cache.py`, `tests/test_retention_latest_rows.py`, `tests/test_monitoring.py` (+2)
 
 ## `route_targets`
 

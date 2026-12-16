@@ -73,3 +73,7 @@
 - `0217_command_run_alert.py`: Migration 0217: command runs kept with an alert.
 - `0218_state_captures.py`: Migration 0218: the state of devices before and after a change.
 - `0219_running_checks.py`: Migration 0219: checks of running state.
+- `0220_saved_paths.py`: Migration 0220: saved paths.
+- `0221_endpoint_tracking.py`: Migration 0221: endpoint tracking (``netcontrol/routes/endpoint_tracking.py``, ``routes/db/endpoint_tracking.py``).
+- `0222_host_health_transitions.py`: Migration 0222: the host health history (``netcontrol/health_history.py``, ``routes/db/host_health.py``).
+- `0223_report_delivery.py`: Migration 0223: a scheduled report run keeps how its delivery went.

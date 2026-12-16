@@ -40,6 +40,7 @@ Tables:
     deployment_snapshots   - per-host config snapshots captured before/after deployment
     state_captures    - running state of devices before and after a deployment or on demand, with
                         state_capture_hosts (what each device held; migration 0218)
+    host_health_transitions - each change of a host's health state with its top reason then (migration 0222)
     running_checks    - checks of running state against an expected value, with running_check_results
                         (the newest result per device; migration 0219)
     monitoring_polls       - periodic device health poll snapshots (CPU/mem/interfaces/VPN/routes)
@@ -65,6 +66,11 @@ Tables:
                              secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
+    saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
+    mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
+                             an address never seen before raises an alert), mac_known_addresses (every address
+                             ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
+                             switch port was last in use; migration 0221)
     qos_snapshots          - the newest QoS class statistics read of each host (migration 0161)
     wireless_aps           - access points of wireless controller hosts and Meraki organizations, with
                              wireless_controllers, wireless_ap_samples, wireless_ap_transitions (migration 0162)
@@ -1652,6 +1658,114 @@ CREATE TABLE IF NOT EXISTS path_test_runs (
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_test ON path_test_runs (path_test_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_started ON path_test_runs (started_at);
 
+-- 0220: saved paths, path traces kept under a name and run on a schedule, and
+-- their runs (netcontrol/routes/saved_paths.py, routes/db/saved_paths.py,
+-- docs/path-trace.md).
+CREATE TABLE IF NOT EXISTS saved_paths (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT    NOT NULL,
+    source           TEXT    NOT NULL,
+    source_node      TEXT    NOT NULL DEFAULT '',
+    destination      TEXT    NOT NULL DEFAULT '',
+    destination_node TEXT    NOT NULL DEFAULT '',
+    destination_app  TEXT    NOT NULL DEFAULT '',
+    protocol         TEXT    NOT NULL DEFAULT '',
+    port             INTEGER,
+    source_user      TEXT    NOT NULL DEFAULT '',
+    scheduled        INTEGER NOT NULL DEFAULT 1,
+    interval_seconds INTEGER NOT NULL DEFAULT 3600,
+    alert_on_change  INTEGER NOT NULL DEFAULT 1,
+    status           TEXT    NOT NULL DEFAULT 'unknown',
+    verdict          TEXT    NOT NULL DEFAULT '',
+    summary          TEXT    NOT NULL DEFAULT '',
+    last_run_at      TIMESTAMPTZ,
+    last_changed_at  TIMESTAMPTZ,
+    last_error       TEXT    NOT NULL DEFAULT '',
+    last_run_id      BIGINT,
+    expected_run_id  BIGINT,
+    alerted          INTEGER NOT NULL DEFAULT 0,
+    claimed_at       TIMESTAMPTZ,
+    created_by       TEXT    NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_paths_name ON saved_paths (LOWER(name));
+
+CREATE TABLE IF NOT EXISTS saved_path_runs (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    saved_path_id    INTEGER NOT NULL REFERENCES saved_paths(id) ON DELETE CASCADE,
+    started_at       TIMESTAMPTZ NOT NULL,
+    last_seen_at     TIMESTAMPTZ NOT NULL,
+    run_count        INTEGER NOT NULL DEFAULT 1,
+    as_of            TIMESTAMPTZ,
+    verdict          TEXT    NOT NULL DEFAULT '',
+    summary          TEXT    NOT NULL DEFAULT '',
+    changed          INTEGER NOT NULL DEFAULT 0,
+    fingerprint      TEXT    NOT NULL DEFAULT '',
+    result           TEXT    NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_saved_path_runs_path ON saved_path_runs (saved_path_id, id);
+CREATE INDEX IF NOT EXISTS idx_saved_path_runs_seen ON saved_path_runs (last_seen_at);
+
+-- 0221: endpoint tracking: every MAC address ever seen per place, the watch
+-- list, the new-address rules and the last use of each switch port
+-- (netcontrol/routes/endpoint_tracking.py, routes/db/endpoint_tracking.py,
+-- docs/network-tools.md).
+CREATE TABLE IF NOT EXISTS mac_known_addresses (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    mac_address      TEXT    NOT NULL,
+    place            TEXT    NOT NULL,
+    vlan             INTEGER NOT NULL DEFAULT 0,
+    host_id          INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    first_seen_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    pending          INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (mac_address, place, vlan)
+);
+CREATE INDEX IF NOT EXISTS idx_mac_known_place ON mac_known_addresses (place);
+CREATE INDEX IF NOT EXISTS idx_mac_known_host ON mac_known_addresses (host_id);
+CREATE INDEX IF NOT EXISTS idx_mac_known_pending ON mac_known_addresses (id) WHERE pending = 1;
+CREATE TABLE IF NOT EXISTS mac_watches (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    mac_address      TEXT    NOT NULL UNIQUE,
+    name             TEXT    NOT NULL,
+    alert_appears    INTEGER NOT NULL DEFAULT 1,
+    alert_moves      INTEGER NOT NULL DEFAULT 1,
+    absent_hours     INTEGER NOT NULL DEFAULT 24,
+    severity         TEXT    NOT NULL DEFAULT 'warning',
+    location_key     TEXT    NOT NULL DEFAULT '',
+    location_text    TEXT    NOT NULL DEFAULT '',
+    location_uplink  INTEGER NOT NULL DEFAULT 0,
+    host_id          INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    vlan             INTEGER NOT NULL DEFAULT 0,
+    ip_address       TEXT    NOT NULL DEFAULT '',
+    last_seen_at     TIMESTAMPTZ,
+    missing_since    TIMESTAMPTZ,
+    created_by       TEXT    NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_mac_watches_host ON mac_watches (host_id);
+CREATE TABLE IF NOT EXISTS mac_new_rules (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT    NOT NULL,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    scope            TEXT    NOT NULL DEFAULT 'all',
+    scope_ids        TEXT    NOT NULL DEFAULT '[]',
+    vlans            TEXT    NOT NULL DEFAULT '[]',
+    skip_randomized  INTEGER NOT NULL DEFAULT 0,
+    severity         TEXT    NOT NULL DEFAULT 'warning',
+    learn_until      TIMESTAMPTZ,
+    created_by       TEXT    NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mac_new_rules_name ON mac_new_rules (LOWER(name));
+CREATE TABLE IF NOT EXISTS switch_port_use (
+    host_id          INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    port_key         TEXT    NOT NULL,
+    first_read_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    last_used_at     TIMESTAMPTZ,
+    PRIMARY KEY (host_id, port_key)
+);
+
 -- 0161: the newest QoS read of a host, its classes with their rates
 -- (netcontrol/qos_health.py, routes/db/qos.py); the history is metric samples.
 CREATE TABLE IF NOT EXISTS qos_snapshots (
@@ -2260,6 +2374,19 @@ CREATE INDEX IF NOT EXISTS idx_avail_transitions_entity
 CREATE INDEX IF NOT EXISTS idx_avail_transitions_poll
     ON availability_transitions (poll_id);
 
+-- 0222: each change of a host's health state, with its top reason then as JSON
+-- (netcontrol/health_history.py, routes/db/host_health.py).
+CREATE TABLE IF NOT EXISTS host_health_transitions (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    host_id          INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    old_state        TEXT    NOT NULL DEFAULT 'unknown',
+    new_state        TEXT    NOT NULL,
+    top_reason       TEXT,
+    transition_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_host_health_host ON host_health_transitions (host_id, id);
+CREATE INDEX IF NOT EXISTS idx_host_health_at ON host_health_transitions (transition_at);
+
 CREATE TABLE IF NOT EXISTS custom_oid_profiles (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     name            TEXT    NOT NULL,
@@ -2352,7 +2479,10 @@ CREATE TABLE IF NOT EXISTS report_runs (
     result_json     TEXT    NOT NULL DEFAULT '{}',
     row_count       INTEGER NOT NULL DEFAULT 0,
     started_at      TEXT    NOT NULL DEFAULT (datetime('now')),
-    completed_at    TEXT    DEFAULT NULL
+    completed_at    TEXT    DEFAULT NULL,
+    delivery_status TEXT    NOT NULL DEFAULT '',
+    delivery_channel TEXT   NOT NULL DEFAULT '',
+    delivery_error  TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS report_artifacts (
@@ -4741,6 +4871,7 @@ from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
 from routes.db.discovery_crawl import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
+from routes.db.endpoint_tracking import *  # noqa: E402,F403
 from routes.db.escalation_policies import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
@@ -4789,6 +4920,7 @@ from routes.db.route_history import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
 from routes.db.running_checks import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
+from routes.db.saved_paths import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403

@@ -159,6 +159,25 @@ async def _report_scope(request: Request, report_type: str, params: dict) -> fro
     return await readable_host_ids(request)
 
 
+def _report_channel_id(params: dict) -> str:
+    """The notification channel a scheduled report is delivered through
+    (``channel_id`` in its parameters), or ''."""
+    value = params.get("channel_id")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _check_report_channel(params: dict) -> None:
+    """422 when the parameters name a channel that is not a string or not a
+    configured notification channel."""
+    value = params.get("channel_id")
+    if value in (None, ""):
+        return
+    from netcontrol.routes import state
+
+    if not isinstance(value, str) or value.strip() not in {c.id for c in state.NOTIFICATION_CHANNELS}:
+        raise HTTPException(status_code=422, detail="channel_id must be a configured notification channel")
+
+
 async def _report_run(request: Request, run_id: int) -> dict:
     """The report run; 404 when unknown or outside the caller's read scope."""
     run = await require_row(request, "report_run", _scope_keys(await db.get_report_run(run_id)))
@@ -194,6 +213,7 @@ async def create_report(payload: ReportDefinitionCreate, request: Request):
     report_type = payload.report_type.strip().lower()
     if report_type in _REPORT_DAY_PARAMS:
         _report_days(report_type, params)
+    _check_report_channel(params)
     if (await request_scope(request)).restricted:
         await _report_scope(request, payload.report_type, params)
         await require_new_row(request, "report_definition", _scope_keys({"parameters_json": params}) or {})
@@ -233,6 +253,7 @@ async def update_report(report_id: int, payload: ReportDefinitionUpdate, request
     report_type = str(definition.get("report_type") or "").strip().lower()
     if report_type in _REPORT_DAY_PARAMS:
         _report_days(report_type, params)
+    _check_report_channel(params)
     if (await request_scope(request)).restricted:
         await _report_scope(request, report_type, params)
         await require_new_row(request, "report_definition", _scope_keys({"parameters_json": params}) or {})
@@ -552,6 +573,63 @@ async def _execute_report_run(
         raise HTTPException(status_code=500, detail="Report generation failed - see server logs")
 
 
+def _report_notice(report_def: dict, report_type: str, outcome: dict) -> dict:
+    """The notice a scheduled report's run is delivered as: shaped like an
+    alert, so every channel type sends it (``notification_channels.deliver``)."""
+    name = str(report_def.get("name") or report_type)
+    files = ", ".join(str(a.get("file_name") or "") for a in outcome.get("artifacts") or [] if a.get("file_name"))
+    lines = [
+        f"Report: {name} ({report_type})",
+        f"Rows: {outcome.get('row_count', 0)}",
+        f"Run: #{outcome.get('run_id')}",
+    ]
+    if files:
+        lines.append(f"Files: {files}")
+    lines.append("Open Reports > History in Plexus to download them.")
+    return {
+        "event": "report",
+        "alert_id": None,
+        "host_id": None,
+        "hostname": "Plexus reports",
+        "severity": "info",
+        "metric": "report",
+        "alert_type": "report",
+        "notice_title": f"[Plexus] Report ready: {name}",
+        "message": "\n".join(lines),
+        "dedup_key": f"plexus:report:{report_def.get('id')}",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+async def _deliver_report_run(report_def: dict, report_type: str, params: dict, outcome: dict) -> bool:
+    """Send a finished scheduled run through the channel its report names
+    and keep the result on the run (``delivery_status`` ``sent`` or
+    ``failed``). True when it was sent or the report names no channel; a
+    failed delivery never fails the run."""
+    channel_id = _report_channel_id(params)
+    if not channel_id:
+        return True
+    from netcontrol.routes import notification_channels, state
+
+    cfg = next((c for c in state.NOTIFICATION_CHANNELS if c.id == channel_id), None)
+    run_id = int(outcome["run_id"])
+    if cfg is None or not cfg.enabled:
+        label = cfg.name if cfg else channel_id
+        error = "The notification channel is disabled" if cfg else "The notification channel no longer exists"
+        await db.set_report_run_delivery(run_id, "failed", label, error)
+        return False
+    try:
+        await notification_channels.deliver(cfg, _report_notice(report_def, report_type, outcome))
+    except Exception as exc:
+        # The text drops the channel's stored secrets (``_error_text``).
+        error = notification_channels._error_text(cfg, exc)
+        LOGGER.warning("report scheduler: report_id=%s delivery via %s failed: %s", report_def.get("id"), cfg.id, error)
+        await db.set_report_run_delivery(run_id, "failed", cfg.name, error)
+        return False
+    await db.set_report_run_delivery(run_id, "sent", cfg.name)
+    return True
+
+
 async def _run_scheduled_reports_once() -> dict:
     """Execute due scheduled report definitions exactly once."""
     if not REPORT_SCHEDULER_ENABLED:
@@ -564,6 +642,7 @@ async def _run_scheduled_reports_once() -> dict:
 
     ran = 0
     errors = 0
+    delivery_failed = 0
     for report_def in due_defs:
         report_id = int(report_def.get("id") or 0)
         report_type = str(report_def.get("report_type") or "availability").strip().lower()
@@ -574,7 +653,7 @@ async def _run_scheduled_reports_once() -> dict:
             continue
 
         try:
-            await _execute_report_run(
+            outcome = await _execute_report_run(
                 report_id=report_id,
                 report_type=report_type,
                 params=params,
@@ -583,6 +662,8 @@ async def _run_scheduled_reports_once() -> dict:
             )
             await db.update_report_definition_last_run(report_id)
             ran += 1
+            if not await _deliver_report_run(report_def, report_type, params, outcome):
+                delivery_failed += 1
         except HTTPException as exc:
             errors += 1
             LOGGER.warning(
@@ -610,6 +691,8 @@ async def _run_scheduled_reports_once() -> dict:
         increment_metric("reporting.scheduler.success")
     if errors > 0:
         increment_metric("reporting.scheduler.failed")
+    if delivery_failed > 0:
+        increment_metric("reporting.scheduler.delivery_failed")
 
     return {
         "enabled": True,
@@ -617,6 +700,7 @@ async def _run_scheduled_reports_once() -> dict:
         "due": len(due_defs),
         "ran": ran,
         "errors": errors,
+        "delivery_failed": delivery_failed,
     }
 
 

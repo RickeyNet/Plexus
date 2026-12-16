@@ -116,6 +116,25 @@ passed since their last run. A scheduled run always keeps files:
 | `ipam_utilization`, `ipam_forecast` | CSV and PDF |
 | `network_documentation` | CSV, SVG, draw.io and PDF |
 
+### Delivering a scheduled run
+
+A schedule made through the API can name a notification channel: put
+`"channel_id": "<channel id>"` in its `parameters_json` (the id is in
+**Settings > Notifications**; the Schedules editor has no channel field
+yet). After each scheduled run Plexus sends one notice through that channel
+(email, webhook, Teams, Slack, Webex, PagerDuty and the other channel
+types): the report's name and type, its row count, the run number and the
+names of the files it kept. The files themselves are not attached; download
+them from **History**. The channel's severity floor and rate limit do not
+apply to these notices.
+
+A failed delivery does not fail the run. The run stays `completed`, and its
+`delivery_status` (`sent` or `failed`), `delivery_channel` and
+`delivery_error` (secrets removed) are on `GET /api/reports/runs/{run_id}`.
+A report whose channel was deleted or disabled fails its delivery the same
+way. Saving a report with a `channel_id` that is not a configured channel
+gives `422`.
+
 Scheduled runs appear on the **History** tab like any other run. A
 definition with an empty schedule or `off`, `none`, `disabled` or `manual`
 never runs by itself.
@@ -225,6 +244,9 @@ GET    /api/reports/export/{availability|compliance|interface}[?group_id=&days=]
 definitions. Every user with the feature sees them. `PUT` and `DELETE` answer
 `403` unless the caller created the definition or is an admin; a definition
 created with the server API token is changed by an admin or the token.
+
+`channel_id` in `parameters_json` delivers each scheduled run through that
+notification channel ([Delivering a scheduled run](#delivering-a-scheduled-run)).
 
 `PUT /api/reports/{report_id}` takes `name`, `parameters_json` and
 `schedule`, and replaces all three; the report type and the owner stay. An

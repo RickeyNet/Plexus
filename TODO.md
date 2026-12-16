@@ -509,8 +509,18 @@ not queued (each needs a choice first).
   report types. *Why: scheduled availability, SLA and alert reports are
   core in SolarWinds NPM.* Extends: **Scheduled report delivery (email)**.
   *Slice 1 done 2026-12-15: the **Schedules** tab on Reports (create, edit,
-  disable, delete; `PUT /api/reports/{id}`; `docs/reports.md`). Left:
-  delivery by channel or email, SLA, alert and capacity report types.*
+  disable, delete; `PUT /api/reports/{id}`; `docs/reports.md`).
+  Slice 2 done 2026-12-15: a scheduled run is delivered through the
+  notification channel named by `channel_id` in the report's parameters
+  (`_deliver_report_run`; result in `report_runs.delivery_*`, migration 0223;
+  a failed delivery never fails the run; files:
+  `netcontrol/routes/reporting.py`, `routes/db/reporting.py`,
+  `routes/database.py`, `routes/migrations/0223_report_delivery.py`,
+  `tests/test_report_delivery.py`, `docs/reports.md`, `CHANGELOG.md`).
+  Left: a channel picker in the Schedules editor (the channel list is
+  admin-only, so it needs a list a `reports` user may read), delivery
+  shown in History, email with the files attached, SLA, alert and capacity
+  report types.*
 - [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in

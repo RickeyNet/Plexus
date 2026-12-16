@@ -39,6 +39,7 @@ __all__ = [
     "update_report_definition_last_run",
     "create_report_run",
     "complete_report_run",
+    "set_report_run_delivery",
     "create_report_artifact",
     "get_report_artifacts",
     "get_report_artifact",
@@ -184,6 +185,20 @@ async def complete_report_run(
                    completed_at = datetime('now')
                WHERE id = ?""",
             (result_json, row_count, status, run_id),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def set_report_run_delivery(run_id: int, status: str, channel: str, error: str = "") -> None:
+    """Keep how a run's delivery went: ``sent`` or ``failed``, the channel's
+    name and (failed) the reason."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            "UPDATE report_runs SET delivery_status = ?, delivery_channel = ?, delivery_error = ? WHERE id = ?",
+            (status, channel[:200], error[:500], run_id),
         )
         await db.commit()
     finally:
