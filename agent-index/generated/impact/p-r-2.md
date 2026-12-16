@@ -99,7 +99,7 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
   - (+5 files)
 - Routes (13): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+7)
-- Requested by (11): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+5)
+- Requested by (12): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+6)
 - Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_poller_checks.py`, `tests/test_path_tests.py`, `tests/test_app_monitors.py`, `tests/test_dashboard_checks.py` (+3)
 
 ## `report_artifacts`

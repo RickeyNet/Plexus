@@ -8,7 +8,9 @@ import type {
 } from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
+import { endpointPath } from '@/lib/endpointPaths';
 import { pathTestPath, probePath, servicePath } from '@/lib/serviceMonitoringPaths';
+import { savedPathPath } from '@/lib/tracePath';
 import type { Tone } from '@/lib/severity';
 
 import { VENDOR_ALERT_FEEDS } from './vendorAlertFeeds';
@@ -218,6 +220,9 @@ const ALERT_SUBJECT_KINDS: readonly AlertSubjectKind[] = [
   'entity',
   'ap',
   'certificate',
+  'flow',
+  'saved_path',
+  'endpoint',
 ];
 
 /** `?subject_kind=`: an ``AlertSubjectKind``, else null. */
@@ -456,6 +461,8 @@ export const ALERT_SOURCE_FILTERS: readonly { key: string; label: string }[] = [
   { key: 'device', label: 'Devices (polls, rules, traps, syslog)' },
   { key: 'probe', label: 'Probes' },
   { key: 'path_test', label: 'Path tests' },
+  { key: 'saved_path', label: 'Saved paths' },
+  { key: 'endpoint', label: 'Watched and new addresses' },
   ...ALERT_SOURCES,
   { key: 'cato-egress', label: 'Cato egress check' },
   { key: 'cato-shared-hosts', label: 'Cato shared hosts check' },
@@ -479,23 +486,28 @@ export function alertSourceEntries(source: string | null | undefined): AlertSour
 }
 
 /**
- * The detail of the probe or path test an alert is about (`?probe=<id>`,
- * `?path_test=<id>`; the list when the ref is not an id), with or without
+ * The detail of the probe, path test, saved path or MAC address an alert is about
+ * (`?probe=<id>`, `?path_test=<id>`, `?saved_path=<id>`; the list when the ref is not an id), with or without
  * the inventory device it is on: a probe on a device raises its alert on
  * that device, and the alert still opens the probe.
  */
 export function alertCheckLink(alert: Pick<MonitoringAlert, 'subject_kind' | 'subject_ref'>): string | null {
   if (alert.subject_kind === 'probe') return probePath(alert.subject_ref);
   if (alert.subject_kind === 'path_test') return pathTestPath(alert.subject_ref);
+  if (alert.subject_kind === 'saved_path') return savedPathPath(alert.subject_ref);
+  if (alert.subject_kind === 'endpoint') return endpointPath(alert.subject_ref);
   return null;
 }
 
 /** Settings > System, where the System health view is. */
 export const SYSTEM_HEALTH_PATH = '/settings/system';
 
+/** Network Tools > Traffic Analysis > Alerts, where the flow alert rules are. */
+export const FLOW_ALERT_RULES_PATH = '/network-tools/traffic/alerts';
+
 /**
- * Where the subject of an alert with no inventory host opens: its probe or
- * path test detail (`?probe=<id>`, `?path_test=<id>`; the list when the
+ * Where the subject of an alert with no inventory host opens: its probe,
+ * path test or saved path detail (`?probe=<id>`, `?path_test=<id>`; the list when the
  * ref is not an id), a vendor feed entry the Alerts list kept to that feed
  * (where the feed's own entries show), a service its detail, an
  * integration entity its detail on Availability & SLA > Integrations, a Cato
@@ -517,6 +529,8 @@ export function alertSubjectLink(
   // A service: its detail (the list when the ref is not an id).
   if (alert.subject_kind === 'service') return servicePath(alert.subject_ref);
   if (alert.subject_kind === 'entity') return entityAlertLink(alert.subject_ref ?? '');
+  // A flow alert rule with no exporter host: the flow alert rules.
+  if (alert.subject_kind === 'flow') return FLOW_ALERT_RULES_PATH;
   return null;
 }
 

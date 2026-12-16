@@ -35,6 +35,7 @@
 - `dynamicGroupFilter.ts`: Dynamic group filter definitions (the `filter` of /api/dynamic-groups) and the form state of the filter builder.
 - `echart-core.ts`
 - `echart.tsx`: exports TimeSeriesPoint, TimeSeries, ChartThreshold, ChartBand, ChartAnnotation, TimeSeriesChart, GaugeChart, HeatmapChart, BarChart
+- `endpointPaths.ts`: The URLs of Network Tools > MAC Tracking: `?mac=<address>` searches for an address, `?view=<tab>` opens one of its tabs.
 - `extent.ts`: Largest and smallest of a list of numbers, without spreading the list into the arguments of `Math.max` / `Math.min` (a long list overflows…
 - `floorImage.ts`: Shared by the floor-plan canvases (Floor Plans device pins, Network Tools AP Planner): positions are 0..1 of the displayed image, so percen…
 - `formatCount.ts`: Above this a count no longer fits a stat tile with separators (and is past exact integers).
@@ -84,6 +85,7 @@
 - `timeRange-context.ts`: exports TIME_RANGE_PRESETS, TimeRangePreset, TimeRangeContextValue, TimeRangeContext, useTimeRange
 - `timeRange.tsx`: exports TimeRangeProvider
 - `timeRangeMap.ts`: exports DEFAULT_TIME_RANGE, TIME_RANGE_STORAGE_KEY, isTimeRangePreset, toHours, toDays, clampPreset, parseStoredTimeRange, describePreset, widerPreset
+- `tracePath.ts`: The URLs of a path trace and of a path test run on the Topology map: /topology?trace_src=<address>&trace_dst=<address, network or name>&tra…
 - `tree.ts`: Generic helpers for flat lists that encode a tree through a parent id (inventory groups, graph tree nodes).
 - `updateBanner.ts`: What the shell's update banner says, from the version polls alone: announced -> restarting (polls fail) -> updated (a new build answers), o…
 - `useBaselineBand.ts`: The learned normal band of a device's metric over the span of `series` (`lib/baselineBand.ts`), with the caption that says what it is.

@@ -893,9 +893,20 @@ export interface MonitoringAlertsQuery {
  * What the alert list's exact subject filter names: a probe, path test or
  * service (its id), a vendor feed entry (`<provider>:<alert key>`), an
  * integration entity (its key: its state, SLA and feed alerts), an access
- * point (its id) or a certificate (its key).
+ * point (its id), a certificate (its key) or an endpoint (its MAC address).
  */
-export type AlertSubjectKind = 'probe' | 'path_test' | 'service' | 'vendor_alert' | 'system' | 'entity' | 'ap' | 'certificate';
+export type AlertSubjectKind =
+  | 'probe'
+  | 'path_test'
+  | 'service'
+  | 'vendor_alert'
+  | 'system'
+  | 'entity'
+  | 'ap'
+  | 'certificate'
+  | 'flow'
+  | 'saved_path'
+  | 'endpoint';
 
 export interface MonitoringAlertsPage {
   alerts: MonitoringAlert[];

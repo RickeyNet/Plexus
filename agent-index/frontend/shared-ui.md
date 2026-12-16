@@ -137,6 +137,8 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `tabGating.ts` | `visibleTabs(tabs, auth)`, `canUseFeature(f, auth)`, `canWriteFeature(f, auth)`, `resolveTab` |
 | `tabPath.ts` | `resolvePathTab`, `pathForTab`, `tabFromPath` (pure) |
 | `serviceMonitoringPaths.ts` | Detail URLs of Monitoring > Services: `servicePath`, `probePath`, `pathTestPath` (`?service=`, `?probe=`, `?path_test=`), `parseDetailId` |
+| `endpointPaths.ts` | MAC Tracking URLs: an address's search (`endpointPath`: `?mac=`), a tab (`?view=`) |
+| `tracePath.ts` | Topology map URLs: a trace (`tracePath`, `pathTestTrace`, `probeTrace`: `?trace_src=&trace_dst=&trace_traffic=`), a path test run (`runMapPath`: `?path_test=&path_run=`), a saved path (`savedPathPath`: `?saved_path=`); the link is `components/TracePathLink` |
 | `devicePath.ts` | `devicePath(hostId, tab?)` (a device page path where a string is needed: `CountLink`, `navigate`), `DEVICE_TABS`, `DEVICE_ROUTE`, `deviceLabel` |
 | `healthReason.ts` | `reasonLine(reason, {sources, now})` (the one line of a host health reason: what was measured, against what, since when, what raised it), `reasonLink(reason, hostId)`, `healthState`, `healthWindows`, `alertOriginKind`, `alertDetailLink`: every reason line goes through it (`agent-index/frontend/monitoring-ux.md`) |
 | `clickable.ts` | `clickableProps(onActivate, opts?)`: keyboard-accessible clickable row/card |

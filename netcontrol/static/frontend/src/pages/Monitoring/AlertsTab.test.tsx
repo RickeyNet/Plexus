@@ -289,6 +289,8 @@ describe('AlertsTab', () => {
       'device',
       'probe',
       'path_test',
+      'saved_path',
+      'endpoint',
       'meraki',
       'cato',
       'aws',
@@ -388,6 +390,11 @@ describe('AlertsTab', () => {
     expect(alertSubjectLink({ host_id: 7, subject_kind: 'probe', subject_ref: '5' })).toBeNull();
     expect(alertCheckLink({ subject_kind: 'probe', subject_ref: '5' })).toBe('/monitoring/services/probes?probe=5');
     expect(alertCheckLink({ subject_kind: 'path_test', subject_ref: '3' })).toBe('/monitoring/services/path-tests?path_test=3');
+    expect(alertCheckLink({ subject_kind: 'saved_path', subject_ref: '7' })).toBe('/topology?saved_path=7');
+    expect(alertCheckLink({ subject_kind: 'endpoint', subject_ref: '00:00:5e:00:53:01' })).toBe(
+      '/network-tools/mac?mac=00%3A00%3A5e%3A00%3A53%3A01',
+    );
+    expect(alertCheckLink({ subject_kind: 'endpoint', subject_ref: 'rule:4' })).toBe('/network-tools/mac?view=new');
     expect(alertCheckLink({ subject_kind: 'vendor_alert', subject_ref: 'meraki:1' })).toBeNull();
     expect(alertCheckLink({ subject_kind: '', subject_ref: '' })).toBeNull();
   });
