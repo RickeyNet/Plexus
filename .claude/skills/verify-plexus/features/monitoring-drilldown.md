@@ -140,8 +140,9 @@ Proof: A card and a row take focus (the `.focus()` call stands in for tabbing th
 
 ```
 H='[aria-label="Device health"]'; A='[aria-label="Availability and SLA views"]'
+STATE="(() => { const t = document.querySelector('table'); const i = [...t.querySelectorAll('thead th')].findIndex(th => th.textContent.trim().startsWith('State')); const c = [...t.querySelectorAll('tbody tr')].map(r => (r.children[i]?.textContent || '').trim().toLowerCase()); return i >= 0 && c.length > 0 && !c.includes('unknown') && c.includes('down'); })()"
 PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name drill-availability --viewport 1500x1200 --timeout 60 \
-  --goto /monitoring/availability --wait-text "Outages in the last 7 days" --wait-text "table >> Down" --absent-text "table >> Unknown" --shot 01-devices-state \
+  --goto /monitoring/availability --wait-text "Outages in the last 7 days" --wait-text "table >> Down" --assert "$STATE" --shot 01-devices-state \
   --click 'tr.row-clickable:has(a[href="/devices/16"]) td:nth-child(3)' --wait-url 'host=16' --wait-for '[role=dialog]' --wait-text '[role=dialog] >> WAN-RTR2' --shot 02-host-detail \
   --press Escape --assert "!new URLSearchParams(location.search).has('host')" \
   --click 'tr.row-clickable a[href="/devices/16"]' --wait-url /devices/16 --wait-text "$H >> Health" --shot 03-device \
@@ -153,7 +154,7 @@ PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-p
   --click '[role=dialog] a[href="/devices/16"]' --wait-url /devices/16 --wait-text "$H >> SLA target Journey WAN uptime" --shot 07-sla-device
 ```
 
-Proof: `01` the state column says Down (not Unknown) for a device with an ongoing outage; `02` a row opens `?host=` with its outages and state changes; `04` an integration entity's view (state, why, outages, related alerts); `05` the missed SLA target's line; `06` its detail; `07` the device's header names the SLA target.
+Proof: `01` the State column says Down (not Unknown) for a device with an ongoing outage (the table also has an Unknown column, the time without a poll, so the check reads the State cells only); `02` a row opens `?host=` with its outages and state changes; `04` an integration entity's view (state, why, outages, related alerts); `05` the missed SLA target's line; `06` its detail; `07` the device's header names the SLA target.
 
 ### Services: service, probe, path test
 
@@ -217,6 +218,80 @@ PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-p
 
 Proof: `02` a Needs attention count opens the devices panel filtered, scrolled to it; `02b` a tile opens its device; `03` a device named in Needs attention; `04` an integration item opens its entity view; `05` an Active Alerts row opens the alert.
 
+### Inventory: a host row mounted by scrolling
+
+On a scratch database, run once to add a group of 60 invented hosts with
+polling off. Use the list itself rather than searching for the last host: the
+point is to mount a row by scrolling its group's table.
+
+```
+FIRST='tr:has(input[aria-label="Select journey-switch-01.example.com"])'
+LAST='tr:has(input[aria-label="Select journey-switch-60.example.com"])'
+LINK="$LAST a[href^=\"/devices/\"]"
+CLOSE='[aria-label="Close host details"]'
+SEED='(async () => {
+  const {csrf_token} = await (await fetch("/api/auth/status")).json();
+  const post = async (path, body) => {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf_token}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error(path + ": " + r.status);
+    return r.json();
+  };
+  const {id} = await post("/api/inventory", {name: "Journey switches", monitoring_mode: "off"});
+  return post("/api/inventory/" + id + "/hosts/bulk", {hosts: Array.from({length: 60}, (_, i) => ({
+    hostname: "journey-switch-" + String(i + 1).padStart(2, "0") + ".example.com", ip_address: "192.0.2." + (i + 1),
+  }))});
+})()'
+PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name drill-inventory-rows --viewport 1500x1050 --timeout 35 \
+  --eval "$SEED" --goto /inventory --wait-for "$FIRST" --assert "!document.querySelector('$LAST')" \
+  --eval "(document.querySelector('$FIRST').closest('table').parentElement.scrollTop = 1e6)" \
+  --wait-for "$LAST" --assert "!document.querySelector('$FIRST')" --shot 01-virtualized-row \
+  --eval "(document.querySelector('$LAST').focus(), 1)" --assert "document.activeElement.matches('$LAST')" --press Enter \
+  --wait-for "$CLOSE" --wait-text 'h3 >> journey-switch-60.example.com' \
+  --assert "document.querySelector('$LAST').getAttribute('aria-current') === 'true'" --shot 02-keyboard-panel \
+  --click "$CLOSE" --assert "!document.querySelector('$CLOSE')" \
+  --assert "document.querySelector('$LINK').textContent === 'journey-switch-60.example.com' && (sessionStorage.setItem('journeyDeviceHref', document.querySelector('$LINK').getAttribute('href')), true)" \
+  --click "$LINK" --assert "location.pathname === sessionStorage.getItem('journeyDeviceHref')" \
+  --wait-text 'journey-switch-60.example.com' --wait-for '[aria-label="Device health"]' --shot 03-device-overview
+```
+
+Proof: `01` the last row is mounted only after scrolling, and the first was
+unmounted; `02` Enter opens that row's inventory side panel and marks it
+selected; `03` the name opens the same device's monitoring Overview directly.
+
+### Topology: Meraki pane, expansion and entity detail
+
+Seed the demo Meraki source with `--post` below (omit that step if the main
+seed already added it). Search for its offline appliance and pick the device,
+not its uplinks: Enter with no result selected can highlight all matches.
+
+```
+SEARCH='[aria-label="Search topology"]'
+PANE='aside:has([aria-label="Device details sections"])'
+SUMMARY="$PANE details:has(td):first-of-type > summary"
+D='[role=dialog][aria-label="Branch-Dallas-MX — Device"]'; F='[aria-label="Filter Meraki details"]'
+PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name drill-meraki-pane --viewport 1500x1050 --timeout 35 \
+  --post /api/sources/sample --goto /topology --wait-for "$SEARCH" --fill "$SEARCH=Branch-Dallas-MX" \
+  --wait-text "$SEARCH + div >> Branch-Dallas-MX" --press ArrowDown --press Enter \
+  --wait-text "$PANE >> Meraki Dashboard data" --wait-text "$PANE >> wired-18-2-11" \
+  --wait-text "$PANE >> Open Branch-Dallas-MX: state, why and history" --shot 01-pane \
+  --eval "(document.querySelector('$SUMMARY').focus(), 1)" --press Enter --assert "!document.querySelector('$SUMMARY').parentElement.open" \
+  --press Enter --assert "document.querySelector('$SUMMARY').parentElement.open" \
+  --eval "([...document.querySelectorAll('$PANE button')].find(b => b.textContent.trim() === 'Expand').focus(), 1)" \
+  --press Enter --wait-for "$D" --assert "document.activeElement.matches('$D $F')" \
+  --fill "$D $F=Firmware" --wait-text "$D >> wired-18-2-11" --absent-text "$D >> Site overview" --shot 02-expanded-filtered \
+  --press Escape --assert '!document.querySelector("[role=dialog]")' \
+  --assert "document.activeElement.closest('$PANE') && document.activeElement.textContent.trim() === 'Expand'" \
+  --wait-text "$PANE >> wired-18-2-11" --absent-text "$PANE >> Site overview" \
+  --click "$PANE a[href*=\"entity=meraki\"]" --wait-url '/monitoring/availability/integrations?entity=meraki' \
+  --wait-text 'section[aria-label="State"] >> Meraki reports' --shot 03-entity-detail
+```
+
+Proof: `01` the map shows the collected Meraki pane; its native section can
+be collapsed and reopened with Enter. `02` **Expand** opens a dialog and
+focuses its filter. Escape returns focus to **Expand** and leaves the filter
+applied in the pane. `03` the entity link opens the monitoring detail with
+the reason reported by Meraki.
+
 ### Every moved tab and old URL
 
 ```
@@ -256,13 +331,14 @@ Proof: Every `MOVED_MONITORING_PATHS` entry, the `App.tsx` redirects (`/graph-te
 
 ```
 H='[aria-label="Device health"]'
+ACK="(async () => { const s = await (await fetch('/api/auth/status', {credentials: 'include'})).json(); const r = await fetch('/api/monitoring/alerts/' + location.pathname.split('/').pop() + '/acknowledge', {method: 'POST', credentials: 'include', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token}, body: '{}'}); return r.status === 403; })()"
 NAMES="[...new Set((document.querySelector('main').innerText.match(/\b(ACC-[AB]\d|CORE-SW\d|DIST-SW\d|WAN-RTR\d)\b/g) || []))].sort().join(',')"
 PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --user reader --password journey-pass-123 --name drill-read-only --viewport 1500x1200 --timeout 60 \
   --goto '/monitoring?problems=1' --wait-text "WAN-RTR2" --wait-text "raised by the poller" --shot 01-devices \
   --click 'a[href="/devices/16"]' --wait-url /devices/16 --wait-text "$H >> Host is down" --shot 02-device-page \
   --click-text "$H >> Alert #" --wait-url /monitoring/alerts/ --wait-text "What raised it" --shot 03-alert \
-  --click-text ".page-header-actions >> Acknowledge" --wait-text "[role=dialog] >> monitoring.write" --shot 04-ack-refused \
-  --click-text "[role=dialog] >> OK" --wait-text '[aria-label="Alert summary"] >> Open' \
+  --absent-text ".page-header-actions >> Acknowledge" --assert "$ACK" \
+  --wait-text '[aria-label="Alert summary"] >> Open' --shot 04-ack-refused \
   --goto /monitoring/events/security --wait-text "Journey port sweep" --assert "($NAMES) === 'CORE-SW1,WAN-RTR1'" --shot 05-security-all-groups
 STATUS=$?
 PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --user wanops --password journey-pass-123 --name drill-one-group --viewport 1500x1200 --timeout 60 \
@@ -276,7 +352,7 @@ PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-p
 exit $(( STATUS || $? ))
 ```
 
-Proof: `reader` (every group, read only, no `monitoring.write`) follows the same drill-down; **Acknowledge** is refused by the server with "monitoring.write required" (`04`), the alert stays Open. `wanops` (WAN Routers only) sees only WAN-RTR1 and WAN-RTR2 on Devices, Alerts, Security, Availability and the Dashboard; another group's device page says "Health not available" and "Poll history not available" and names no device (`07`).
+Proof: `reader` (every group, read only, no `monitoring.write`) follows the same drill-down; the alert page offers no **Acknowledge** (write controls are shown only with `monitoring` Modify), the server refuses the acknowledge request itself with 403 (`$ACK`, the request the button would send) and the alert stays Open (`04`). `wanops` (WAN Routers only) sees only WAN-RTR1 and WAN-RTR2 on Devices, Alerts, Security, Availability and the Dashboard; another group's device page says "Health not available" and "Poll history not available" and names no device (`07`).
 
 ## Gotchas
 
@@ -292,7 +368,7 @@ Proof: `reader` (every group, read only, no `monitoring.write`) follows the same
   minute; wait for "failed checks in a row (alerts at 2)".
 - A detail opens from a row click on a cell, not on a link inside it:
   `--click 'tr.row-clickable td:nth-child(N)'`.
-- The read-only user's run records the 403 of its refused Acknowledge and a
+- The read-only user's run records the 403 of the refused acknowledge request and a
   403 on `/api/ipam/address/...` (no IPAM feature); the scoped user's the
   404s of another group's device page and 403s of features it lacks. Any
   other HTTP error is worth a look.
@@ -301,5 +377,5 @@ Proof: `reader` (every group, read only, no `monitoring.write`) follows the same
   stopped every key); the Availability state read "Unknown" beside an
   ongoing outage (`get_availability_summary` returned the inventory status);
   a probe alert on a device did not open its probe; another group's device
-  page showed "Failed to load poll history: 404". Filed: write controls
-  shown to a read-only user (`agent-index/known-issues.md`).
+  page showed "Failed to load poll history: 404". Write controls shown to
+  a read-only user: fixed since (the journey checks the control is absent).

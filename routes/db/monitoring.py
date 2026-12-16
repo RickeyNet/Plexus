@@ -429,6 +429,11 @@ def _limit_offset(limit: int | None, offset: int, params: list) -> str:
     return sql
 
 
+def _poll_membership_join(all_hosts: bool, down: str | None) -> str:
+    # Counts and health need no poll columns unless a filter uses them.
+    return "" if all_hosts and down not in POLL_DOWN_SQL else _LATEST_POLL_JOIN
+
+
 async def get_latest_monitoring_polls(
     group_id: int | None = None,
     limit: int | None = 200,
@@ -440,6 +445,8 @@ async def get_latest_monitoring_polls(
     all_hosts: bool = False,
     monitored_by: str | None = None,
     down: str | None = None,
+    health_only: bool = False,
+    host_ids: Iterable[int] | None = None,
 ) -> list[dict]:
     """Return the most recent poll per host, with host info joined, by
     hostname. ``group_ids`` keeps the hosts of those inventory groups
@@ -452,13 +459,27 @@ async def get_latest_monitoring_polls(
     ``off``); ``down`` (``if_down``, ``vpn_down``) keeps the hosts whose
     latest poll has a down interface or VPN tunnel. Each row carries the monitoring mode columns
     (``host_monitoring_mode``, ``group_monitoring_mode``, the source link)
-    and ``monitored_by``."""
+    and ``monitored_by``. For Problems only, ``health_only`` selects just
+    the host and group ids in list order; ``host_ids`` restricts the full
+    read to the requested page without bypassing any filter."""
     detail_cols = ", p.if_details, p.vpn_details, p.route_snapshot" if include_details else ""
     poll_join = _LATEST_POLL_OUTER_JOIN if all_hosts else _LATEST_POLL_JOIN
     db = await _dbcore.get_db(read_only=True)
     try:
         where, params = _latest_polls_where(group_id, group_ids, search, monitored_by, down)
+        host_sql, host_params = group_ids_condition("h.id", host_ids)
+        if host_sql:
+            where += f" AND {host_sql}"
+            params.extend(host_params)
         page_sql = _limit_offset(limit, offset, params)
+        if health_only:
+            poll_join = _poll_membership_join(all_hosts, down)
+            cursor = await db.execute(
+                f"SELECT h.id AS host_id, h.group_id FROM hosts h {poll_join}"  # nosec B608 - fixed filters and binds
+                f" WHERE {where} ORDER BY h.hostname, h.id{page_sql}",
+                tuple(params),
+            )
+            return rows_to_list(await cursor.fetchall())
         cursor = await db.execute(
             f"""SELECT p.id, h.id AS host_id, p.cpu_percent, p.memory_percent,
                        p.memory_used_mb, p.memory_total_mb, p.uptime_seconds,
@@ -502,9 +523,7 @@ async def count_latest_monitoring_polls(
     where, params = _latest_polls_where(group_id, group_ids, search, monitored_by, down)
     db = await _dbcore.get_db(read_only=True)
     try:
-        # Every host: no poll join needed to count them, unless the
-        # ``down`` filter reads the poll.
-        poll_join = "" if all_hosts and down not in POLL_DOWN_SQL else _LATEST_POLL_JOIN
+        poll_join = _poll_membership_join(all_hosts, down)
         cursor = await db.execute(
             f"""SELECT COUNT(*) FROM hosts h
                 {poll_join}

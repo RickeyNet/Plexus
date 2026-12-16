@@ -3507,20 +3507,27 @@ async def monitoring_polls(
     # (netcontrol.monitoring_mode.MONITORED_BY); ``down`` the hosts whose
     # latest poll has a down interface (``if_down``) or VPN tunnel
     # (``vpn_down``). ``problems``: only the hosts whose health state is not
-    # ``ok`` (netcontrol.host_health); the state is worked out for every
-    # matching host, then paged, so ``total`` counts the flagged ones. That
-    # list has the lean columns (``include_details`` is ignored).
+    # ``ok`` (netcontrol.host_health). Filter before paging so ``total``
+    # counts the flagged hosts. Only the page needs poll columns, never
+    # the detail blobs (``include_details`` is ignored).
     scope = await group_filter(request)
     filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
     from netcontrol import host_health
 
     readable = await readable_host_ids(request)
     if problems:
-        every = await db.get_latest_monitoring_polls(group_id, None, False, **filters)
-        await annotate_host_reachability(every, scope)
-        await host_health.annotate_rows(every, readable)
-        flagged = [row for row in every if row["health"]["state"] != "ok"]
-        polls = flagged[offset : offset + limit]
+        hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
+        await annotate_host_reachability(hosts, scope)
+        health = await host_health.health_for_hosts(hosts, readable, problems_only=True)
+        flagged = {row["host_id"]: row for row in hosts if row["host_id"] in health}
+        page_ids = list(flagged)[offset : offset + limit]
+        polls = await db.get_latest_monitoring_polls(group_id, limit, host_ids=page_ids, **filters) if page_ids else []
+        for poll in polls:
+            host_id = poll["host_id"]
+            host = flagged[host_id]
+            for key in ("reachability", "down_since", "unreachable_behind"):
+                poll[key] = host[key]
+            poll["health"] = host_health.summary(health[host_id])
     else:
         polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
         # Down / unreachable behind (the host_down and host_unreachable alerts).

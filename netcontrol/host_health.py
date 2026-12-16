@@ -526,12 +526,13 @@ def _by_host(rows: Iterable[Mapping[str, Any]], wanted: set[int]) -> dict[int, l
 
 
 async def health_for_hosts(
-    rows: list[dict], readable: frozenset[int] | None, *, now: datetime | None = None
+    rows: list[dict], readable: frozenset[int] | None, *, now: datetime | None = None, problems_only: bool = False
 ) -> dict[int, dict[str, Any]]:
     """The health of every host of ``rows`` (rows with ``host_id`` and
     ``group_id``, and the reachability fields ``annotate_host_reachability``
     adds), by host id. ``readable``: the hosts the caller reads (None:
-    every host); a row of another host is left out."""
+    every host); a row of another host is left out. ``problems_only`` also
+    leaves out OK hosts, without building empty health for the whole fleet."""
     now = now or datetime.now(UTC)
     hosts = {
         int(r["host_id"]): r
@@ -561,8 +562,18 @@ async def health_for_hosts(
         if host in wanted and crit is not None and crit.is_critical(if_name):
             down_ifs.setdefault(host, []).append(if_name)
 
+    # A suppression or maintenance window alone cannot change state. Keep
+    # every possible reason source here, including ones without an alert;
+    # the usual merge and state_of still decide whether it is a problem.
+    if problems_only:
+        candidates = alerts.keys() | sla.keys() | certs.keys() | vendor.keys() | host_probes.keys()
+        candidates.update(service_members)
+        candidates.update(down_ifs)
+
     result: dict[int, dict[str, Any]] = {}
     for host_id, row in hosts.items():
+        if problems_only and host_id not in candidates and not row.get("reachability"):
+            continue
         health = _empty_health(host_id)
         reasons: dict[tuple, dict[str, Any]] = {}
 
@@ -598,6 +609,8 @@ async def health_for_hosts(
         _add_certificate_keys(reasons.values(), certs.get(host_id, ()))
         health["reasons"] = sorted(reasons.values(), key=_order)
         health["state"] = state_of(health["reachability"], health["reasons"])
+        if problems_only and health["state"] == "ok":
+            continue
         group_id = row.get("group_id")
         health["suppressed"], health["suppressed_metrics"] = suppression_of(data["suppressions"], host_id, group_id)
         health["maintenance"] = maintenance_of(data["windows"], group_id)
@@ -656,7 +669,8 @@ async def annotate_rows(rows: list[dict], readable: frozenset[int] | None) -> No
 
 
 async def host_health(host: Mapping[str, Any], scope: dict, readable: frozenset[int] | None) -> dict[str, Any]:
-    """The whole health of one host (``id`` and ``group_id``) for a caller
+    """The whole health of one host (``id``, ``group_id`` and ``ip_address``,
+    which the answer repeats: a host not polled yet has no other) for a caller
     with the object scope ``scope`` (``group_filter``) who reads
     ``readable`` hosts."""
     row: dict[str, Any] = {"host_id": int(host["id"]), "group_id": host.get("group_id")}
@@ -667,4 +681,4 @@ async def host_health(host: Mapping[str, Any], scope: dict, readable: frozenset[
     # health header); the list rows' summaries do not carry it.
     for reason in health.get("reasons") or []:
         reason["guidance"] = alert_guidance.alert_guidance(reason)
-    return health
+    return {**health, "ip_address": host.get("ip_address") or ""}

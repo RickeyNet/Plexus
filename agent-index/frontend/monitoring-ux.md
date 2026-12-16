@@ -1,14 +1,8 @@
 # Monitoring UX: rules, target layout, surface map
 
-The guide of the **Monitoring Clarity & Drill-down** backlog (`DONE.md`;
-open work: MP-xx). Read it before making a monitoring row, tile or detail
-clickable, adding a reason line, or moving a monitoring tab.
-Paths are under `netcontrol/static/frontend/src/`. Shared parts:
-[shared-ui.md](shared-ui.md); page conventions: [overview.md](overview.md);
-the journeys: [verify-plexus features](../../.claude/skills/verify-plexus/features/README.md).
-
-A change to a surface updates its row; a fact the next item needs (a
-component, an endpoint shape) goes under **Decisions**.
+Paths are under `netcontrol/static/frontend/src/`. See [shared UI](shared-ui.md),
+[page conventions](overview.md) and [browser journeys](../../.claude/skills/verify-plexus/features/README.md).
+Update changed surface rows and their **Decisions**.
 
 ## Rules
 
@@ -78,6 +72,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
 | /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule; page: Top talkers | badges, reason line | - | - |
 | /monitoring/alerts/<id> | AlertDetail.tsx, AlertCommands.tsx | command run | View Output: dialog | reason line, run note | - | - |
+| /monitoring/alerts/<id> | RouteSnapshotsModal.tsx | route snapshots | device name: device Overview; View: route table dialog | - | - | - |
 | /monitoring/incidents/<id> | IncidentDetail.tsx, IncidentsPanel.tsx | incident, alert | title, device, metric | reason line | - | - |
 | /monitoring/alerts?source= | AlertSourceEntriesPanel.tsx, AlertFeedPanel.tsx, CatoCheckPanel.tsx | feed entry, finding | device; entry, resource: `?entity=` | how alerted | - | - |
 | /monitoring/configure?kind=feed | AlertFeedsTab.tsx | feed, check | Poll, Run | status | - | - |
@@ -112,8 +107,8 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 
 | URL | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
-| /topology | MerakiDetails.tsx | collected section row of an integration device | Expand | vendor values | names no inventory device; the device's entity view is linked above (NodeDetails) | - |
-| /inventory | Inventory.tsx, AddressConfirmation.tsx | host | side panel | awaiting-confirmation badge | - | - |
+| /topology | NodeDetails.tsx, MerakiDetails.tsx | collected sections | entity view; Expand: dialog, Escape restores focus | vendor values | names no inventory device | - |
+| /inventory | Inventory.tsx, HostPanel.tsx, AddressConfirmation.tsx | virtualized host row | name: device Overview (Monitoring access); row: side panel | address confirmation, panel health reason | - | - |
 | /floor-plan/map | SiteMap.tsx, SiteFlaggedModal.tsx | site marker, device | `?site=<id>`; device and reason links with Monitoring access | scoped counts, `reasonLine` with Monitoring access | - | - |
 
 ## Decisions
@@ -188,8 +183,8 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   | (new) up / down of host and interfaces | Timeline, Kind Up / down |
 - 2026-12-11 (MC-06): a list keeps filters and page in the URL
   (Devices: `devicesList.ts`, page via `useFilterOffsetParam`). `GET
-  /api/monitoring/polls` takes `problems=true` (health not `ok`, paged after
-  the health of every match; lean columns) and `down` (`POLL_DOWN_SQL`).
+  /api/monitoring/polls`: `down` (`POLL_DOWN_SQL`), `problems=true` (live
+  health not `ok`, scoped ids first, lean poll rows for the page only).
   Links inside a clickable card stop propagation. Strip counts link;
   averages and up / route totals stay text. A row detail's URL is a parameter of the
   page listing it: `?ap=<id>`, `?cert=<key>` (`scan:<id>`, `manual:<id>`,
@@ -249,8 +244,8 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   (`CONFIGURE_TABS`): Rules (`ConfigureRulesTab.tsx`, `?kind=`
   `metric|syslog|trap|feed`; the feeds are a Kind, not a sixth sub-tab),
   Suppressions, SLA Targets, OID Profiles, Graphs (`GraphsTab.tsx`,
-  sections). A `MOVED_MONITORING_PATHS` `to` may carry a query or hash
-  (`lib/redirectTarget.ts`). Counts: `GET
+  sections; hash scroll waits for the lists through its target). Redirects
+  may add a query or hash (`lib/redirectTarget.ts`). Counts: `GET
   /api/monitoring/alert-counts/by-rule` (`{by_rule, by_metric}`,
   unacknowledged, object scope; `RuleAlertCount`): an alert rule by id
   (Alerts `?rule=<id>`), a syslog or trap rule by metric (`?metric=`; no
@@ -259,10 +254,10 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   `netcontrol/alert_guidance.py` gives alert detail and health reasons
   `guidance`, list rows `guidance_key` (`/api/monitoring/alert-guidance`);
   UI: `WhatToCheck`.
-- 2026-12-12 (MC-18): `pages/Monitoring/monitoringRules.test.tsx` tests
-  rules 1, 2, 5 and 8, one `SURFACES` row per surface; a
-  `pages/Monitoring/` component naming a device in no row (nor
-  `NOT_RENDERED`) fails it. A changed surface updates its row.
+- MC-18 / MP-14: `pages/Monitoring/monitoringRules.test.tsx` checks rules
+  1, 2, 5 and 8; device-naming Monitoring components must be in `SURFACES`
+  or `NOT_RENDERED`. It also checks Inventory rows and the Meraki entity
+  link; live journeys cover scrolling, keys and dialog focus.
 - 2026-12-12 (MC-19): a link in a clickable row stops only Enter and
   Space (`stopActivationKey`), never Escape.
 - 2026-12-12 (MC-20): scoped callers: `behind` names their root causes

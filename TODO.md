@@ -627,7 +627,7 @@ not queued (each needs a choice first).
   `docs/floor-plan.md`, `agent-index/frontend/monitoring-ux.md`, `CHANGELOG.md`.*
   Left: the outline is hand-picked points; a detailed one needs a map data
   package (a dependency choice).
-- [ ] **MP-14 [S]: Drill-down remnants** - left by MC-06, MC-14, MC-18:
+- [x] **MP-14 [S]: Drill-down remnants** - left by MC-06, MC-14, MC-18:
   `RouteSnapshotsModal` names its device only in the dialog title, unlinked
   (rule 1); an old Graph Templates, Host Templates or Graph Trees link
   scrolls to its section of Configure > Graphs before the lazy lists above
@@ -639,6 +639,40 @@ not queued (each needs a choice first).
   `agent-index/frontend/monitoring-ux.md` hold everywhere or the next
   surface copies the exception.* Extends: **Playwright E2E suite** (the live
   check of the unsuited rows).
+  *Part 1 of 4 done 2026-12-16: the Route Snapshots dialog links the device
+  name to its Overview; files: `netcontrol/static/frontend/src/pages/Monitoring/`
+  `RouteSnapshotsModal.tsx`, `monitoringRules.test.tsx`, `docs/monitoring.md`,
+  `agent-index/frontend/monitoring-ux.md`, `CHANGELOG.md`.*
+  *Part 2 of 4 done 2026-12-16: old Graph Templates, Host Templates and
+  Graph Trees links scroll to their headings after the target and earlier
+  lists settle; files: `netcontrol/static/frontend/src/App.tsx`,
+  `pages/Monitoring/GraphsTab.tsx`, `configureTabs.ts`, `ConfigureTab.test.tsx`,
+  `monitoringRoutes.test.tsx`, `pages/GraphTemplates/GraphTemplatesTab.tsx`,
+  `HostTemplatesTab.tsx`, `GraphTreesTab.tsx`, `docs/graph-templates.md`,
+  `agent-index/frontend/monitoring-ux.md`, `CHANGELOG.md`.*
+  *Part 3 of 4 done 2026-12-16: the rules checks cover virtualized Inventory
+  rows and the Meraki-only topology pane. In a running app, scrolling mounts
+  the target host row, Enter opens its inventory panel and its name opens the
+  device Overview with Monitoring access. Meraki's expanded view keeps its
+  filter and returns focus on Escape; its entity link opens state, why and
+  history. Files: `pages/Inventory/Inventory.tsx`, `pages/Topology/MerakiDetails.tsx`,
+  `pages/Monitoring/monitoringRules.test.tsx` (under `netcontrol/static/frontend/src/`),
+  `.claude/skills/verify-plexus/features/monitoring-drilldown.md`,
+  `agent-index/frontend/monitoring-ux.md`, `docs/core-concepts.md`,
+  `docs/meraki-topology.md`, `CHANGELOG.md`.*
+  *Done 2026-12-16: part 4 of 4. Problems only checks live reasons on
+  scoped host and group ids and fetches poll values only for the page.
+  On 30,000 invented hosts (one poll each, 600 with a warning), median of
+  five warm requests alternating old and new: `problems=true` 911 to 274 ms,
+  with `all_hosts` and `with_total` 910 to 214 ms; scoped to 15,000 hosts
+  at offset 150, 660 to 346 ms. Responses matched, including totals and
+  order. The page costs one extra query, not one per host. The covering
+  guidance scan distinguishes channel-only notices (including reports)
+  from stored alerts. Files: `routes/db/monitoring.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/host_health.py`,
+  `tests/test_host_health.py`, `tests/test_alert_guidance.py`, `docs/monitoring.md`,
+  `agent-index/frontend/monitoring-ux.md`, `agent-index/known-issues.md`,
+  `CHANGELOG.md`.*
 
 ### Bugs (second review)
 

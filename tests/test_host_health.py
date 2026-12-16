@@ -431,9 +431,9 @@ def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     # other-01 is a member of a down service: it is flagged too.
     assert flagged == {ids["core"], ids["dist"], ids["acc"], ids["other"]}
     assert page["total"] == 4
-    assert all(r["health"]["state"] != "ok" for r in page["polls"])
+    assert page["polls"] == [r for r in _ok(admin.get(POLLS)) if r["health"]["state"] != "ok"]
     second = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true", "limit": 2, "offset": 2}))
-    assert len(second["polls"]) == 2 and second["total"] == 4
+    assert second == {"polls": page["polls"][2:], "total": 4}
     searched = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true", "q": "core"}))
     assert [r["host_id"] for r in searched["polls"]] == [ids["core"]]
 
@@ -441,6 +441,56 @@ def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     mine = _ok(viewer.get(POLLS, params={"problems": "true", "with_total": "true"}))
     # The service's down member in group A is not theirs to read: nothing flagged.
     assert mine == {"polls": [], "total": 0}
+
+
+def test_problems_page_reads_poll_columns_only_for_visible_matches(admin, monkeypatch):
+    ids = admin.raw.portal.call(_world)
+    viewer = user_client(admin, "health-a-problems", features=["monitoring"], read_groups=[ids["a"]])
+    params = {"problems": True, "with_total": True, "limit": 1, "offset": 1, "include_details": True}
+    expected = _ok(viewer.get(POLLS))
+    assert [row["host_id"] for row in expected] == [ids["acc"], ids["core"], ids["dist"]]
+    reads = []
+    original = db.get_latest_monitoring_polls
+
+    async def measured(*args, **kwargs):
+        rows = await original(*args, **kwargs)
+        reads.append([(row["host_id"], set(row)) for row in rows])
+        return rows
+
+    monkeypatch.setattr(db, "get_latest_monitoring_polls", measured)
+    assert _ok(viewer.get(POLLS, params=params)) == {"polls": expected[1:2], "total": 3}
+    keys, page = reads
+    assert keys == [(row["host_id"], {"host_id", "group_id"}) for row in expected]
+    assert [host for host, _ in page] == [ids["core"]]
+    assert _ok(viewer.get(POLLS, params={**params, "offset": 3})) == {"polls": [], "total": 3}
+    assert _ok(viewer.get(POLLS, params={**params, "group_id": ids["b"]})) == {"polls": [], "total": 0}
+
+
+def test_problems_uses_live_reasons_even_without_polls_or_alerts(admin, monkeypatch):
+    ids = admin.raw.portal.call(_world)
+    call = admin.raw.portal.call
+    host = call(db.add_host, ids["b"], "new-01", "192.0.2.6")
+    call(db.set_host_vendor_status, host, apc_snmp.STATUS_KIND, {"output_status": 3, "battery_status": 2})
+    call(db.create_monitoring_alert, ids["clean"], None, "threshold", "cpu", "CPU reading", "info")
+    quiet = call(db.add_host, ids["b"], "quiet-01", "192.0.2.7")
+    built = []
+    empty_health = hh._empty_health
+
+    def record_health(host_id):
+        built.append(host_id)
+        return empty_health(host_id)
+
+    monkeypatch.setattr(hh, "_empty_health", record_health)
+    params = {"group_id": ids["b"], "problems": True}
+    assert [r["host_id"] for r in _ok(admin.get(POLLS, params=params))] == [ids["other"]]
+    params.update(all_hosts=True, monitored_by="poll")
+    rows = _ok(admin.get(POLLS, params=params))
+    assert [r["host_id"] for r in rows] == [host, ids["other"]]
+    assert rows[0]["health"]["top_reason"]["kind"] == "vendor" and rows[0]["id"] is None
+    assert host in built and quiet not in built
+    assert _ok(admin.get(POLLS, params={**params, "down": "if_down"})) == []
+    call(db.set_host_vendor_status, host, apc_snmp.STATUS_KIND, {"output_status": 2, "battery_status": 2})
+    assert [r["host_id"] for r in _ok(admin.get(POLLS, params=params))] == [ids["other"]]
 
 
 def test_down_filter_keeps_the_hosts_with_a_down_interface(admin):
@@ -485,12 +535,15 @@ def test_list_routes_read_a_fixed_number_of_statements(admin, monkeypatch):
     ids = admin.raw.portal.call(_world)
     admin.raw.portal.call(_more_hosts, ids["b"], 10, 2)
     few = _measured(admin, monkeypatch, POLLS)
+    problems_few = _measured(admin, monkeypatch, POLLS + "?problems=true&limit=1")
     dash_few = _measured(admin, monkeypatch, "/api/dashboard")
     admin.raw.portal.call(_more_hosts, ids["b"], 20, 12)
     many = _measured(admin, monkeypatch, POLLS)
+    problems_many = _measured(admin, monkeypatch, POLLS + "?problems=true&limit=1")
     dash_many = _measured(admin, monkeypatch, "/api/dashboard")
     assert len(_ok(admin.get(POLLS))) == 5 + 2 + 12
     assert len(many) == len(few)
+    assert len(problems_many) == len(problems_few) == len(few) + 1
     assert len(dash_many) == len(dash_few)
 
 
