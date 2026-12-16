@@ -34,9 +34,10 @@ HTTP 400).
   delete its sub-groups or move them to another parent first.
 
 #### Host details panel
-Click a host's row on the Inventory page (not its checkbox or buttons) to
-open its details beside the groups. The panel stays in view while the
-groups scroll, and holds:
+With Monitoring access, select a host's name on the Inventory page to open
+its device **Overview** directly. Select elsewhere on the row (not a checkbox,
+button or link), or focus the row and press Enter, to open the inventory details
+beside the groups. The panel stays in view while the groups scroll, and holds:
 
 - **Open device page**, **Show on map** and **Edit**. **Show on map** opens
   the Topology map zoomed in on the device with its details pane open

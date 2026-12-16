@@ -2486,7 +2486,8 @@ has a host is on that host and follows it.
    egress check** or **Cato shared hosts check**. A vendor feed or Cato check
    adds its own entries under the alerts (see [Vendor alerts](#vendor-alerts)). **Route churn** shows only route table change
    alerts; the **Route history** button of their alert page lists the
-   stored route snapshots.
+   stored route snapshots. Select the device name in the dialog to open
+   that device's **Overview**.
    Every filter runs on the server over all alerts. The list shows 200
    alerts a page, newest first; **Newer** and **Older** move between pages.
    Every filter is kept in the page address, so a filtered list can be

@@ -316,7 +316,10 @@ ports, SVIs, routing and stack membership; all devices show LLDP/CDP
 neighbors. Use the filter box to narrow long tables. Tables wider than the
 panel scroll sideways (the scrollbar stays visible), the panel's left edge can
 be dragged to widen it (double-click the edge to reset; the width is
-remembered), and **Expand** opens the tab in a large modal.
+remembered), and **Expand** opens the tab in a large modal. Press Escape to
+return to **Expand**; the details keep the filter you entered in the modal.
+For a device that is only in Meraki, the link above the tabs opens its state,
+reason and history under **Monitoring > Availability & SLA > Integrations**.
 
 ### Search
 
