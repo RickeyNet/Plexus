@@ -21,7 +21,7 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from netcontrol import wireless_health as wh
-from netcontrol.object_scope import readable_host_ids, require_host, scoped
+from netcontrol.object_scope import group_filter, readable_host_ids, require_host, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 
 router = APIRouter()
@@ -223,7 +223,9 @@ async def wireless_clients(
     org_refs = {int(r["org_ref"]) for r in rows if r.get("org_ref") is not None}
     aps = await db.list_wireless_aps(org_refs=org_refs) if org_refs else []
     by_serial = {(a.get("org_ref"), a.get("serial")): a for a in aps if a.get("serial")}
-    locations = await db.get_mac_endpoint_locations([r.get("mac_address") or "" for r in rows])
+    locations = await db.get_mac_endpoint_locations(
+        [r.get("mac_address") or "" for r in rows], **await group_filter(request)
+    )
     clients = [
         _client_entry(
             r, by_serial.get((r.get("org_ref"), r.get("device_serial"))), locations.get(r.get("mac_address") or "")

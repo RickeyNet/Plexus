@@ -24,7 +24,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/wireless.py`: `wireless_clients`
 - Routes (9): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+3)
 - Requested by (5): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py`, `tests/test_reporting_network_docs.py` (+10)
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py`, `tests/test_reporting_network_docs.py` (+11)
 
 ## `mac_known_addresses`
 
@@ -47,7 +47,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/mac_tracking.py:acknowledge_mac_move_event` uses `acknowledge_mac_move_event` · `POST /api/mac-tracking/moves/{event_id}/acknowledge` ← `api/networkTools.ts:useAcknowledgeMacMove` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_move_event_history` uses `get_mac_move_event_history` · `GET /api/mac-tracking/moves/{event_id}/history` ← `api/networkTools.ts:useMacMoveEventHistory` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
-- Candidate tests: `tests/test_batched_writes.py`, `tests/test_mac_tracking.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`
+- Candidate tests: `tests/test_batched_writes.py`, `tests/test_mac_tracking.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`, `tests/test_wireless_health.py`
 
 ## `mac_move_events`
 
@@ -62,7 +62,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/mac_tracking.py:list_mac_move_events` uses `get_mac_move_events` · `GET /api/mac-tracking/moves` ← `api/networkTools.ts:useMacMoveEvents` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_move_event_summary` uses `get_mac_move_event_summary` · `GET /api/mac-tracking/moves/summary` ← `api/networkTools.ts:useMacMoveSummary` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_batched_writes.py`, `tests/test_retention_latest_rows.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py` (+1)
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_batched_writes.py`, `tests/test_retention_latest_rows.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py` (+2)
 
 ## `mac_new_rules`
 
@@ -90,7 +90,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
   - `netcontrol/routes/path_details.py:_end_access` uses `get_mac_endpoint_locations`
   - `netcontrol/routes/wireless.py:wireless_clients` uses `get_mac_endpoint_locations` · `GET /api/monitoring/wireless/clients`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_retention_latest_rows.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_retention_latest_rows.py`, `tests/test_wireless_health.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`
 
 ## `mac_watches`
 

@@ -942,3 +942,50 @@ def test_client_search_resolves_the_ap_and_hides_clients_from_a_scoped_caller(ad
     assert scoped.get(f"{API}/clients").json()["clients"] == []
     outsider = user_client(admin, "wl-clients-outsider", features=["inventory"])
     assert outsider.get(f"{API}/clients").status_code == 403
+
+
+def test_client_search_joins_the_wired_port_from_mac_tracking(admin):
+    group, other = _group(admin, "wl-wired"), _group(admin, "wl-wired-other")
+    switch = _host(admin, group, "acc-sw-wired", "192.0.2.72")
+    known, unknown = "aa:bb:cc:00:01:01", "aa:bb:cc:00:01:02"
+
+    def meraki_client(mac: str, name: str) -> dict:
+        return {
+            "network_id": "N1", "network_name": "Branch", "mac_address": mac, "ip_address": "192.0.2.81",
+            "ip6_address": "", "vlan": 10, "device_serial": "Q2AA-AAAA-0009", "device_name": "", "port_name": "",
+            "description": name, "manufacturer": "", "ssid": "Staff", "status": "Online",
+            "first_seen": "2026-01-01 00:00:00", "last_seen": "2026-01-02 00:00:00",
+        }  # fmt: skip
+
+    async def store() -> None:
+        org = await db.create_meraki_org(name="Wired Org")
+        await db.upsert_meraki_clients(
+            org["id"], [meraki_client(known, "wired-known"), meraki_client(unknown, "wired-unknown")]
+        )
+        seen = {
+            "mac": known,
+            "vlan": 10,
+            "port_name": "Gi1/0/7",
+            "port_index": 7,
+            "entry_type": "dynamic",
+            "is_uplink": False,
+        }
+        await db.record_mac_sightings_batch(switch, [seen])
+
+    admin.raw.portal.call(store)
+    clients = {c["name"]: c for c in admin.get(f"{API}/clients").json()["clients"]}
+    wired = clients["wired-known"]["wired"]
+    assert (wired["host_id"], wired["hostname"], wired["port_name"], wired["vlan"]) == (
+        switch,
+        "acc-sw-wired",
+        "Gi1/0/7",
+        10,
+    )
+    assert clients["wired-unknown"]["wired"] is None
+
+    # A switch outside the caller's groups is no port to show.
+    async def lookup(groups: set[int]) -> dict:
+        return await db.get_mac_endpoint_locations([known], group_ids=groups)
+
+    assert admin.raw.portal.call(lookup, {other}) == {}
+    assert known in admin.raw.portal.call(lookup, {group})

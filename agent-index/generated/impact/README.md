@@ -22,7 +22,7 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [i-l-2.md](i-l-2.md) | Tables from i to l (part 2 of 4) | 15.3 |
 | [i-l-3.md](i-l-3.md) | Tables from i to l (part 3 of 4) | 15.8 |
 | [i-l-4.md](i-l-4.md) | Tables from i to l (part 4 of 4) | 5.3 |
-| [m-o-1.md](m-o-1.md) | Tables from m to o (part 1 of 4) | 14.6 |
+| [m-o-1.md](m-o-1.md) | Tables from m to o (part 1 of 4) | 14.7 |
 | [m-o-2.md](m-o-2.md) | Tables from m to o (part 2 of 4) | 15.3 |
 | [m-o-3.md](m-o-3.md) | Tables from m to o (part 3 of 4) | 15.2 |
 | [m-o-4.md](m-o-4.md) | Tables from m to o (part 4 of 4) | 6.0 |
