@@ -9,8 +9,9 @@ import {
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
+import { useCustomMetricOptions } from '@/pages/Monitoring/useCustomMetricOptions';
 
-import { MIN_PANEL_ROWS, parsePanelQuery } from './helpers';
+import { MIN_PANEL_ROWS, panelQueryJson, parsePanelQuery } from './helpers';
 
 interface Props {
   isOpen: boolean;
@@ -21,18 +22,9 @@ interface Props {
 
 const CHART_TYPES = ['line', 'bar', 'gauge', 'heatmap', 'table'] as const;
 
-const DEFAULTS: PanelPayload = {
-  title: '',
-  chart_type: 'line',
-  metric_query_json: JSON.stringify({ metric: 'cpu_percent', host: '*' }),
-  grid_w: 6,
-  grid_h: 4,
-  grid_x: 0,
-  grid_y: 0,
-};
-
 export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
   const formId = useId();
+  const customMetrics = useCustomMetricOptions(isOpen);
   const create = useCreatePanel(dashboardId);
   const update = useUpdatePanel(dashboardId);
   const editing = panel != null;
@@ -46,10 +38,10 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
   const [gridH, setGridH] = useState('4');
   const [saveError, setSaveError] = useState('');
 
-  // Seed form fields when the modal opens or the edited panel changes.
+  // Seed form fields when the modal opens (mounted open too) or the edited panel changes.
   const [prevSeed, setPrevSeed] = useState<{ isOpen: boolean; panel?: DashboardPanel | null }>({
-    isOpen,
-    panel,
+    isOpen: false,
+    panel: null,
   });
   if (prevSeed.isOpen !== isOpen || prevSeed.panel !== panel) {
     setPrevSeed({ isOpen, panel });
@@ -77,16 +69,15 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError('');
+    // An edit keeps what the form does not show: the query's group and the
+    // panel's place on the grid (a new panel starts at the top left).
     const payload: PanelPayload = {
-      ...DEFAULTS,
       title: title.trim() || 'Untitled',
       chart_type: chartType,
-      metric_query_json: JSON.stringify({
-        metric: metric.trim() || 'cpu_percent',
-        host: host.trim() || '*',
-      }),
+      metric_query_json: panelQueryJson(panel?.metric_query_json, metric, host),
       grid_w: parseBoundedInt(gridW, 1, 12, 6),
       grid_h: parseBoundedInt(gridH, MIN_PANEL_ROWS, 12, 4),
+      ...(editing ? {} : { grid_x: 0, grid_y: 0 }),
     };
 
     const onError = (err: unknown) => {
@@ -157,7 +148,11 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
             value={metric}
             onChange={(e) => setMetric(e.target.value)}
             placeholder="e.g. cpu_percent"
+            list={`${formId}-metrics`}
           />
+          <datalist id={`${formId}-metrics`}>
+            {customMetrics.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </datalist>
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-host`}>Host (ID, &quot;*&quot;, or &quot;$host&quot;)</label>

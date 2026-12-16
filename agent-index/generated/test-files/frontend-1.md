@@ -149,6 +149,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`
+- `customPanels.test.tsx`: Custom dashboard panels, rendered without a DOM with invented data: a `$host` panel asks for the variable's default before a host is picked…
 - `dashboardLinks.test.ts`
 - `deviceReason.test.ts`
 - `helpers.test.ts`
