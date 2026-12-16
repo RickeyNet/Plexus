@@ -604,6 +604,13 @@ not queued (each needs a choice first).
   `host_health`), and a site opens no list of its flagged devices. *Why: SolarWinds'
   worldwide map is the NOC's first screen for multi-site networks.* Extends:
   **Geolocation and floor plan mapping**.
+  Part 1 of 3 done 2026-12-16: `GET /api/geo/overview` states each site by the
+  health of its readable hosts (`health_state`, `health_counts`; the pin counts
+  follow it); files: `netcontrol/routes/geolocation.py`,
+  `routes/db/geolocation.py`, `tests/test_geolocation.py`, `docs/floor-plan.md`,
+  `CHANGELOG.md`.
+  Left: the map that draws the sites with their state, and a site's list of
+  flagged devices.
 - [ ] **MP-14 [S]: Drill-down remnants** - left by MC-06, MC-14, MC-18:
   `RouteSnapshotsModal` names its device only in the dialog title, unlinked
   (rule 1); an old Graph Templates, Host Templates or Graph Trees link

@@ -6,12 +6,15 @@ import asyncio
 import importlib
 
 import netcontrol.app as app_module
+import netcontrol.routes.state as state
 import pytest
 import routes.database as db_module
 from netcontrol import floor_images
 from netcontrol.routes import geolocation as geolocation_routes
+from netcontrol.routes.monitoring import _track_availability_from_poll
 
 import pg_raw
+from mcp_helpers import admin_client, user_client
 
 
 class _AuthClient:
@@ -292,6 +295,93 @@ def test_geo_overview_counts_pins_only(geo_client):
         counts = {key: int(rows[site_id][key] or 0) for key in ("online_count", "offline_count", "unknown_count")}
         assert counts == {"online_count": 0, "offline_count": 0, "unknown_count": 0}
         assert int(rows[site_id]["placed_device_count"]) == 0
+
+
+def test_geo_overview_states_readable_host_health(monkeypatch, request):
+    """A site is stated by the health of the readable hosts standing in it,
+    pinned or not: a host that answers with a warning open stays online, an
+    empty site has no state and a host outside the caller's groups counts
+    for nothing."""
+    admin = admin_client(monkeypatch, request)
+
+    async def _world() -> dict[str, int]:
+        mine = await db_module.create_group("geo-mine")
+        other = await db_module.create_group("geo-other")
+        ids = {"mine": mine}
+        for key, group, address in (
+            ("warn", mine, "192.0.2.11"),
+            ("silent", mine, "192.0.2.12"),
+            ("hidden", other, "192.0.2.13"),
+        ):
+            ids[key] = await db_module.add_host(group, f"{key}-01", address, address_confirmed=True)
+        for key in ("warn", "hidden"):
+            await db_module.create_monitoring_poll(ids[key], poll_status="ok")
+        await db_module.create_monitoring_alert(
+            ids["warn"], None, "threshold", "cpu", "CPU 95%", "warning", dedup_key=f"{ids['warn']}:cpu:threshold"
+        )
+        await db_module.create_monitoring_alert(
+            ids["hidden"], None, "threshold", "cpu", "CPU 99%", "critical", dedup_key=f"{ids['hidden']}:cpu:threshold"
+        )
+        return ids
+
+    ids = admin.raw.portal.call(_world)
+    site = admin.post("/api/geo/sites", json={"name": "Health Site"}).json()["id"]
+    empty = admin.post("/api/geo/sites", json={"name": "Health Empty Site"}).json()["id"]
+    floor = admin.post(f"/api/geo/sites/{site}/floors", json={"name": "Ground"}).json()["id"]
+    for key in ("warn", "hidden"):
+        placed = admin.put(f"/api/geo/floors/{floor}/placements/{ids[key]}", json={"x_pct": 0.5, "y_pct": 0.5})
+        assert placed.status_code == 200, placed.text
+
+    async def _assign() -> None:
+        await pg_raw.execute("UPDATE hosts SET site_id = $1 WHERE id = $2", site, ids["silent"])
+
+    admin.raw.portal.call(_assign)
+
+    def _rows(client) -> dict[int, dict]:
+        response = client.get("/api/geo/overview")
+        assert response.status_code == 200, response.text
+        return {row["id"]: row for row in response.json()}
+
+    def _counts(**found: int) -> dict[str, int]:
+        return {state: found.get(state, 0) for state in ("down", "unreachable", "critical", "warning", "ok", "unknown")}
+
+    rows = _rows(admin)
+    assert rows[site]["health_state"] == "critical"
+    assert rows[site]["health_counts"] == _counts(critical=1, warning=1, unknown=1)
+    assert (rows[site]["online_count"], rows[site]["offline_count"], rows[site]["unknown_count"]) == (2, 0, 0)
+
+    viewer = user_client(admin, "geo-viewer", features=["floor-plan"], read_groups=[ids["mine"]])
+    seen = _rows(viewer)
+    assert seen[site]["health_state"] == "warning"
+    assert seen[site]["health_counts"] == _counts(warning=1, unknown=1)
+    assert (seen[site]["online_count"], seen[site]["offline_count"], seen[site]["placed_device_count"]) == (1, 0, 1)
+
+    assert rows[empty]["health_state"] is None
+    assert rows[empty]["health_counts"] == _counts()
+    assert (rows[empty]["online_count"], rows[empty]["offline_count"], rows[empty]["unknown_count"]) == (0, 0, 0)
+
+
+def test_geo_overview_counts_a_down_host_offline(monkeypatch, request):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "host_down_after_polls", 2)
+    admin = admin_client(monkeypatch, request)
+
+    async def _world() -> int:
+        group = await db_module.create_group("geo-down")
+        host = await db_module.add_host(group, "dead-01", "192.0.2.21", address_confirmed=True)
+        for _ in range(2):
+            poll = await db_module.create_monitoring_poll(host, poll_status="error")
+            await _track_availability_from_poll({"host_id": host, "poll_status": "error", "if_details": []}, poll)
+        return host
+
+    host = admin.raw.portal.call(_world)
+    site = admin.post("/api/geo/sites", json={"name": "Down Site"}).json()["id"]
+    floor = admin.post(f"/api/geo/sites/{site}/floors", json={"name": "Ground"}).json()["id"]
+    placed = admin.put(f"/api/geo/floors/{floor}/placements/{host}", json={"x_pct": 0.5, "y_pct": 0.5})
+    assert placed.status_code == 200, placed.text
+
+    row = next(r for r in admin.get("/api/geo/overview").json() if r["id"] == site)
+    assert row["health_state"] == "down" and row["health_counts"]["down"] == 1
+    assert (row["online_count"], row["offline_count"], row["unknown_count"]) == (0, 1, 0)
 
 
 # ── Floor plans (several per floor) ───────────────────────────────────────────

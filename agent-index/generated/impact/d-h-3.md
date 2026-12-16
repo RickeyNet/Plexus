@@ -147,8 +147,8 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
 ## `geo_floors`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (27):
-  - `routes/db/geolocation.py` (14): `_lock_floor`, `_scoped_geo_sites`, `_sync_floor_image` (+11)
+- Queries (28):
+  - `routes/db/geolocation.py` (15): `_lock_floor`, `_scoped_geo_sites`, `_sync_floor_image` (+12)
   - `routes/db/dcim.py` (8): `_check_floor`, `_delete`, `_merged` (+5)
   - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `list_pending_geo_aps`, `resolve_geo_ap_alert`
   - `routes/db/object_scope.py`: `get_group_scope_keys`
@@ -168,8 +168,8 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
 ## `geo_placements`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (11):
-  - `routes/db/geolocation.py` (9): `_insert_plan`, `_scoped_geo_sites`, `delete_geo_floor_plan` (+6)
+- Queries (12):
+  - `routes/db/geolocation.py` (10): `_insert_plan`, `_scoped_geo_sites`, `delete_geo_floor_plan` (+7)
   - `routes/db/object_scope.py`: `get_group_scope_keys`
   - `routes/db/organization.py`: `get_location_tree`
 - Callers (20 in 9 files):

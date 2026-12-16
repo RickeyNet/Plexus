@@ -138,9 +138,13 @@ Under each site name, the left panel shows:
 | `N floors` | Floors in the site. |
 | `N pinned` | Pins on all plans of all floors of the site. A host pinned on two plans counts twice, here and in the dots. |
 | `N hosts` | Inventory hosts whose **Site** is this site, placed or not. |
-| Green dot and number | Pins whose host is `up`. |
-| Red dot and number | Pins whose host is `down`. |
-| Gray dot and number | Pins whose host has another status or none. |
+| Green dot and number | Pins whose host answers, also one with a warning or critical problem open. |
+| Red dot and number | Pins whose host is down, or unreachable behind a down device. |
+| Gray dot and number | Pins whose host nothing monitors (never polled, monitoring off, or no state from its source) and that has no problem open. |
+
+The dots use the same host health as **Monitoring > Devices**, over the hosts
+you may see. The pin colors on a plan use the host status (table above), so
+the two can differ for a while.
 
 A number in brackets after a floor name is the number of pins on all plans of
 that floor.
@@ -217,6 +221,15 @@ GET    /api/geo/floors/{floor_id}/placements?plan_id={plan_id}
 PUT    /api/geo/floors/{floor_id}/placements/{host_id}
 DELETE /api/geo/floors/{floor_id}/placements/{host_id}?plan_id={plan_id}
 ```
+
+`GET /api/geo/overview` returns every site you may see with its health. It
+covers the hosts you may see that stand in the site: hosts whose **Site** is
+the site, hosts in one of its racks and hosts pinned on one of its floor
+plans, each once. `health_counts` counts them by state (`down`,
+`unreachable`, `critical`, `warning`, `ok`, `unknown`) and `health_state` is
+the worst of those in that order (`null` for a site with no host). `unknown`
+is a host that nothing monitors and that has no problem open. `online_count`,
+`offline_count` and `unknown_count` count pins.
 
 Create a site:
 

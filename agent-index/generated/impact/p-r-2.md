@@ -7,19 +7,20 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 ## `racks`
 
 - Created in: 0102_add_dcim
-- Queries (14):
+- Queries (15):
   - `routes/db/dcim.py` (13): `_check_power_feed`, `_delete`, `_lock_rack` (+10)
+  - `routes/db/geolocation.py`: `get_geo_site_hosts`
   - `routes/db/object_scope.py`: `get_group_scope_keys`
-- Callers (41 in 6 files):
+- Callers (42 in 6 files):
   - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
   - `netcontrol/object_scope.py`: `ObjectScope.reach`
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
   - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/routes/geolocation.py`: `delete_geo_site_api`
+  - `netcontrol/routes/geolocation.py`: `delete_geo_site_api`, `geo_overview_api`
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_delete`, `_next_prefix_target` (+19)
-- Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces`, `PUT /api/dcim/hosts/{host_id}/placement` (+18)
-- Requested by (8): `api/dcim.ts:useDcimHostInterfaces`, `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:usePlaceHost`, `api/dcim.ts:useRackPower` (+2)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_csrf_session_binding.py`, `tests/test_dcim.py`, `tests/test_geolocation.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py` (+7)
+- Routes (25): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces`, `PUT /api/dcim/hosts/{host_id}/placement` (+19)
+- Requested by (9): `api/dcim.ts:useDcimHostInterfaces`, `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:usePlaceHost`, `api/dcim.ts:useRackPower` (+3)
+- Candidate tests: `tests/test_geolocation.py`, `tests/test_ap_planner.py`, `tests/test_csrf_session_binding.py`, `tests/test_dcim.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py` (+7)
 
 ## `rear_ports`
 

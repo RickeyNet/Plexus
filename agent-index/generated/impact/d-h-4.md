@@ -7,9 +7,9 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
 ## `geo_sites`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (40):
+- Queries (41):
+  - `routes/db/geolocation.py` (9): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+6)
   - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
-  - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
   - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
   - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`

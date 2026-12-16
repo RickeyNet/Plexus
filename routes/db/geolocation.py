@@ -55,6 +55,7 @@ __all__ = [
     "upsert_geo_placement",
     "delete_geo_placement",
     "get_geo_overview",
+    "get_geo_site_hosts",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -812,8 +813,9 @@ async def delete_geo_placement(floor_id: int, host_id: int, plan_id: int | None 
 
 
 async def get_geo_overview(group_ids: Iterable[int] | None = None) -> list:
-    """Return all sites enriched with floor count and device status counts;
-    ``group_ids``: the counts cover the hosts of those inventory groups only."""
+    """Every site with its ``floor_count`` and ``placed_device_count``;
+    ``group_ids``: the pins counted are those of the hosts of those
+    inventory groups only."""
     placement_scope, params = "", ()
     if group_ids is not None:
         scope_sql, params = group_ids_condition("group_id", group_ids)
@@ -824,20 +826,48 @@ async def get_geo_overview(group_ids: Iterable[int] | None = None) -> list:
             """SELECT s.id, s.name, s.description, s.address, s.lat, s.lng,
                       s.created_by, s.created_at, s.updated_at,
                       COUNT(DISTINCT f.id)   AS floor_count,
-                      COUNT(DISTINCT p.id)   AS placed_device_count,
-                      SUM(CASE WHEN h.status = 'up'      THEN 1 ELSE 0 END) AS online_count,
-                      SUM(CASE WHEN h.status = 'down'    THEN 1 ELSE 0 END) AS offline_count,
-                      SUM(CASE WHEN p.id IS NOT NULL
-                                    AND (h.status NOT IN ('up','down') OR h.status IS NULL)
-                               THEN 1 ELSE 0 END) AS unknown_count
+                      COUNT(DISTINCT p.id)   AS placed_device_count
                FROM geo_sites s
                LEFT JOIN geo_floors f    ON f.site_id = s.id
                LEFT JOIN geo_placements p ON p.floor_id = f.id"""
             + placement_scope
             + """
-               LEFT JOIN hosts h          ON h.id = p.host_id
                GROUP BY s.id
                ORDER BY s.name""",
+            params,
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_geo_site_hosts(group_ids: Iterable[int] | None = None) -> list[dict]:
+    """The hosts standing in each site (their own site, their rack's or a
+    floor plan pin's, as ``get_group_scope_keys``), one row per site and
+    host: ``site_id``, ``host_id``, ``group_id``, ``pins`` (its pins on the
+    site's floor plans) and ``polled`` (it has a monitoring poll).
+    ``group_ids``: the hosts of those inventory groups only."""
+    where, params = "", ()
+    if group_ids is not None:
+        scope_sql, params = group_ids_condition("h.group_id", group_ids)
+        where = f" WHERE {scope_sql}"
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT m.site_id, h.id AS host_id, h.group_id, SUM(m.pin) AS pins,
+                      CASE WHEN EXISTS (SELECT 1 FROM monitoring_polls mp WHERE mp.host_id = h.id)
+                           THEN 1 ELSE 0 END AS polled
+               FROM (SELECT site_id, id AS host_id, 0 AS pin FROM hosts
+                     UNION ALL
+                     SELECT r.site_id, rh.id, 0 FROM hosts rh JOIN racks r ON r.id = rh.rack_id
+                     UNION ALL
+                     SELECT f.site_id, p.host_id, 1
+                     FROM geo_placements p JOIN geo_floors f ON f.id = p.floor_id) m
+               JOIN geo_sites s ON s.id = m.site_id
+               JOIN hosts h ON h.id = m.host_id"""
+            + where
+            + """
+               GROUP BY m.site_id, h.id, h.group_id""",  # nosec B608 - constant condition
             params,
         )
         return rows_to_list(await cursor.fetchall())

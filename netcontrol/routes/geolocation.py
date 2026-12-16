@@ -10,11 +10,15 @@ its hosts, or one its tenant or a scope rule grants, and changes one through
 its tenant or a writable rule); a floor's plans follow the floor; device
 counts cover its hosts, and a placement follows its host: it is listed when
 the host is readable and placed or removed when the host is writable.
+
+``GET /api/geo/overview`` states the health of each site from that of the
+readable hosts standing in it (``netcontrol.host_health``).
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +26,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.datastructures import UploadFile
 
+from netcontrol import host_health, monitored_hosts
 from netcontrol.floor_images import (
     ALLOWED_CONTENT_TYPES,
     MAX_IMAGE_BYTES as _MAX_IMAGE_BYTES,
@@ -57,6 +62,7 @@ from netcontrol.organization import (
     clean_text,
     clean_time_zone,
 )
+from netcontrol.routes.monitoring import annotate_host_reachability
 from netcontrol.routes.shared import FILE_UPLOAD_OPENAPI, _audit, _corr_id, _get_session, uploaded_file
 from netcontrol.telemetry import configure_logging
 
@@ -230,15 +236,77 @@ async def _require_floor(
     return floor
 
 
+# A site's state is the first of these that one of its hosts is in.
+_SITE_STATES = (*host_health.STATES, "unknown")
+
+
+async def _host_states(request: Request | None, members: list[dict]) -> dict[int, str]:
+    """The health state of each host of ``members``
+    (``db.get_geo_site_hosts`` rows), by host id. A host with nothing open
+    that nothing monitors (never polled, monitoring off, no known source
+    state) is ``unknown``, not ``ok``."""
+    hosts = {int(m["host_id"]): {"host_id": int(m["host_id"]), "group_id": m["group_id"]} for m in members}
+    if not hosts:
+        return {}
+    scope_kwargs = await group_filter(request)
+    polls = [dict(hosts[h]) for h in {int(m["host_id"]) for m in members if m["polled"]}]
+    await annotate_host_reachability(polls, scope_kwargs)
+    # The monitoring modes, as the Dashboard counts them.
+    monitored = {
+        int(row["host_id"]): row
+        for row in await monitored_hosts.apply_to_dashboard(polls, **scope_kwargs)
+        if int(row["host_id"]) in hosts
+    }
+    health = await host_health.health_for_hosts(
+        [monitored.get(host_id, row) for host_id, row in hosts.items()], await readable_host_ids(request)
+    )
+    states: dict[int, str] = {}
+    for host_id, found in health.items():
+        row = monitored.get(host_id)
+        known = row is not None and (row.get("source") or {}).get("state") != "unknown"
+        states[host_id] = "unknown" if found["state"] == "ok" and not known else found["state"]
+    return states
+
+
+def _site_health(members: Iterable[dict], states: dict[int, str]) -> dict:
+    """The counts of one site: its hosts by health state, the worst state
+    (``None``: no host), and its pins by whether their host answers."""
+    by_state = dict.fromkeys(_SITE_STATES, 0)
+    pins = {"online_count": 0, "offline_count": 0, "unknown_count": 0}
+    for member in members:
+        state = states.get(int(member["host_id"]))
+        if state is None:
+            continue
+        by_state[state] += 1
+        key = (
+            "offline_count"
+            if state in ("down", "unreachable")
+            else "unknown_count"
+            if state == "unknown"
+            else "online_count"
+        )
+        pins[key] += int(member["pins"] or 0)
+    return {
+        **pins,
+        "health_state": next((s for s in _SITE_STATES if by_state[s]), None),
+        "health_counts": by_state,
+    }
+
+
 @router.get("/api/geo/overview")
 @scoped("list")
 async def geo_overview_api(request: Request = None):  # type: ignore[assignment]
     scope_kwargs = await group_filter(request)
     overview = await db.get_geo_overview(**scope_kwargs)
-    if not scope_kwargs:
-        return overview
-    readable = {int(site["id"]) for site in await _readable_sites(request)}
-    return [site for site in overview if int(site["id"]) in readable]
+    if scope_kwargs:
+        readable = {int(site["id"]) for site in await _readable_sites(request)}
+        overview = [site for site in overview if int(site["id"]) in readable]
+    members = await db.get_geo_site_hosts(**scope_kwargs)
+    states = await _host_states(request, members)
+    by_site: dict[int, list[dict]] = {}
+    for member in members:
+        by_site.setdefault(int(member["site_id"]), []).append(member)
+    return [{**site, **_site_health(by_site.get(int(site["id"]), ()), states)} for site in overview]
 
 
 # ── Sites ─────────────────────────────────────────────────────────────────────

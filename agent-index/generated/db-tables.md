@@ -200,7 +200,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/reporting, db/syslog_rules, db/topology_overlay
 - `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
-- `monitoring_polls`: created in base schema; used by db/host_health, db/metrics, db/monitoring, db/reporting, db/services
+- `monitoring_polls`: created in base schema; used by db/geolocation, db/host_health, db/metrics, db/monitoring, db/reporting, db/services
 - `notification_outbox`: created in base schema, 0197_notification_outbox; used by db/notification_outbox
 - `object_changes`: created in 0095_add_object_changes; used by db/object_changes
 - `oncall_rotations`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
@@ -227,7 +227,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `qos_snapshots`: created in base schema, 0161_qos_snapshots; used by db/qos
 - `rack_reservations`: created in 0102_add_dcim; used by db/dcim
 - `rack_roles`: created in 0102_add_dcim; used by db/dcim
-- `racks`: created in 0102_add_dcim; used by db/dcim, db/object_scope
+- `racks`: created in 0102_add_dcim; used by db/dcim, db/geolocation, db/object_scope
 - `rear_ports`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `regions`: created in 0098_add_regions_and_tenancy; used by db/geolocation, db/ipam_model, db/organization
 - `relationship_links`: created in 0109_add_custom_data_everywhere; used by db/custom_fields
