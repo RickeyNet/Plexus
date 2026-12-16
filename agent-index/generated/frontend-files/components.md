@@ -42,6 +42,7 @@
 - `ExportTemplatesMenu.tsx`: "Export ▾" with one item per export template bound to `objectType`; each renders the template with the objects the caller may read, after `…
 - `ExternalReferenceFields.tsx`: Stored value or external reference: the toggle above a secret's fields.
 - `FieldError.tsx`: The one inline validation message: a line of danger-coloured text under the field it describes (`.form-error`).
+- `FlaggedHostItem.tsx`: One device of a flagged-devices list: its state, name and why it is flagged.
 - `GitOwnedBadge.tsx`: The "Git: <source> @ <commit>" pill on a template, playbook or config context a Git source owns; nothing for a record written in Plexus.
 - `GuideLink.tsx`: A link to a Help guide.
 - `IdleTimeoutWatcher.tsx`: exports IdleTimeoutWatcher

@@ -1,16 +1,10 @@
-import { Link } from 'react-router';
-
 import { type GeoFlaggedHost, useGeoSiteFlagged } from '@/api/floorPlan';
-import { Badge } from '@/components/Badge';
-import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
+import { FlaggedHostItem } from '@/components/FlaggedHostItem';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
-import { deviceLabel } from '@/lib/devicePath';
 import { countLabel } from '@/lib/formatCount';
-import { healthState, reasonLine, reasonLink } from '@/lib/healthReason';
-import { ALERT_SOURCES } from '@/pages/Monitoring/helpers';
 
 import { siteCounts } from './siteGeography';
 
@@ -44,32 +38,18 @@ export function FlaggedList({ counts, hosts }: { counts: Record<string, number>;
         {`${countLabel(hosts.length, 'flagged device', 'flagged devices')}. Devices at this site: ${all}.`}
       </p>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {hosts.map((host) => {
-          const state = healthState(host.state);
-          const reason = host.monitoring?.top_reason;
-          const link = reason ? reasonLink(reason, host.host_id) : null;
-          const more = (host.monitoring?.reason_count ?? 0) - 1;
-          return (
-            <li key={host.host_id} style={{ padding: '0.4rem 0', borderBottom: '1px solid var(--border)' }}>
-              <Badge tone={state.tone} size="sm">{state.label}</Badge>{' '}
-              {host.monitoring ? (
-                <DeviceLink hostId={host.host_id} name={host.hostname} address={host.ip_address} />
-              ) : deviceLabel(host.host_id, host.hostname, host.ip_address)}
-              {reason && (
-                <div className="text-muted">
-                  {reasonLine(reason, { sources: ALERT_SOURCES })}
-                  {more > 0 && ` · ${countLabel(more, 'more reason', 'more reasons')}`}
-                  {link && (
-                    <>
-                      {' · '}
-                      <Link to={link.to}>{link.label}</Link>
-                    </>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
+        {hosts.map((host) => (
+          <FlaggedHostItem
+            key={host.host_id}
+            hostId={host.host_id}
+            hostname={host.hostname}
+            address={host.ip_address}
+            state={host.state}
+            reason={host.monitoring?.top_reason}
+            moreReasons={(host.monitoring?.reason_count ?? 0) - 1}
+            canOpen={!!host.monitoring}
+          />
+        ))}
       </ul>
     </>
   );

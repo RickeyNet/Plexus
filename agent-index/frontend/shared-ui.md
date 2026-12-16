@@ -44,6 +44,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `ChangelogPanel`, `ChangelogTimeline`, `ChangeEntry`, `ChangeDiff` | Object change history. `ChangelogPanel` per object (`objectId` or `objectLabel`); `ChangelogTimeline {filter, pageSize, showObject}` |
 | `ObjectDataPanel` | Tags, custom fields, computed fields and relationships of one object with edit. `objectType`, `objectId` |
 | `InterfaceAddressesTable` | A device's interface IPs. `hostId`, `dense` |
+| `FlaggedHostItem` | One `<li>` of a flagged-devices list: state badge, device link (`canOpen`), reason line and its link (Dashboard Site Health, Site map) |
 | `DeviceLink` | The one link to a device page: text is the device's name (`name`, else `address`), `tab`, `children` for a button's text; no `hostId` renders plain text. Never hand-build `/devices/${id}` (`device-link` rule) |
 | `CatalogueParts`: `CardHeader {title, sub, actions}`, `CatalogueBody {query, what, rows, empty}`, `RowActions {label, onEdit, onDelete, deleting}`, `Dash`, `DescriptionInput`, `SaveFailure {what, message}` | Building blocks of record catalogue pages (device model, VRFs, VLANs, intended config) |
 

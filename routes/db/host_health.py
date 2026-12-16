@@ -217,10 +217,13 @@ async def get_host_health_rollup_rows(host_ids: Iterable[int] | None, start: dat
     """What the group and site roll-up of the health history is worked out
     from, for the hosts Plexus polls (``POLLED_HOST_SQL``) that have a poll,
     of these hosts (None: every host): ``hosts`` (``host_id``, ``group_id``,
-    ``group_name``, ``site_id``, ``site_name``, ``address_confirmed``, and
-    ``carried_state``: the state of the newest change before ``start``, None:
-    none) and ``changes`` (``host_id``, ``new_state``, ``transition_at`` of
-    each change from ``start`` on, oldest first). Two statements for any
+    ``group_name``, ``site_id``, ``site_name``, ``device_type``, ``hostname``,
+    ``ip_address``,
+    ``address_confirmed``, and ``carried_state``, ``carried_reason`` and
+    ``carried_at``: the state, top reason and time of the newest change before
+    ``start``, None: none) and ``changes`` (``host_id``, ``new_state``,
+    ``top_reason``, ``transition_at`` of each change from ``start`` on, oldest
+    first). Two statements for any
     number of hosts."""
     clause = _hosts_clause("h.id", host_ids)
     if clause is None:
@@ -229,12 +232,13 @@ async def get_host_health_rollup_rows(host_ids: Iterable[int] | None, start: dat
     polled = f"{POLLED_HOST_SQL} AND EXISTS (SELECT 1 FROM monitoring_polls p WHERE p.host_id = h.id){where}"
     hosts = await _rows(
         f"""SELECT h.id AS host_id, h.group_id, g.name AS group_name, h.site_id, s.name AS site_name,
-                   h.address_confirmed, c.new_state AS carried_state
+                   h.device_type, h.hostname, h.ip_address, h.address_confirmed, c.new_state AS carried_state,
+                   c.top_reason AS carried_reason, c.transition_at AS carried_at
             FROM hosts h
             JOIN inventory_groups g ON g.id = h.group_id
             LEFT JOIN geo_sites s ON s.id = h.site_id
             LEFT JOIN LATERAL (
-                SELECT x.new_state FROM host_health_transitions x
+                SELECT x.new_state, x.top_reason, x.transition_at FROM host_health_transitions x
                 WHERE x.host_id = h.id AND x.transition_at < ? ORDER BY x.id DESC LIMIT 1
             ) c ON TRUE
             WHERE {polled}
@@ -242,7 +246,7 @@ async def get_host_health_rollup_rows(host_ids: Iterable[int] | None, start: dat
         (start, *params),
     )
     changes = await _rows(
-        f"""SELECT t.host_id, t.new_state, t.transition_at
+        f"""SELECT t.host_id, t.new_state, t.top_reason, t.transition_at
             FROM host_health_transitions t
             JOIN hosts h ON h.id = t.host_id
             WHERE t.transition_at >= ? AND {polled}

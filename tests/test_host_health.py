@@ -552,7 +552,24 @@ def test_health_rollup_route_counts_only_the_hosts_of_the_callers_groups_and_sit
     mine = _ok(viewer.get(url, params={"by": "site"}))["buckets"]
     # other-01 (South, critical) and clean-01 (no site, nothing stored); core-01's North is not theirs.
     assert {b["name"]: b["hosts"] for b in mine} == {"Route South": 1, "No site": 1}
+    # The drill-down lists exactly what their counts name, from their group only.
+    listed = {b["name"]: [h["hostname"] for h in b["flagged"]] for b in mine}
+    assert listed == {"Route South": ["other-01"], "No site": []}
+    assert [b["current"]["critical"] for b in mine if b["name"] == "Route South"] == [1]
+    types = _ok(viewer.get(url, params={"by": "device_type"}))["buckets"]
+    assert [(b["id"], b["hosts"]) for b in types] == [("cisco_ios", 2)]
+    assert [h["hostname"] for h in types[0]["flagged"]] == ["other-01"]
     groups = _ok(viewer.get(url))["buckets"]
     assert [b["id"] for b in groups] == [ids["b"]]
     assert admin.get(url, params={"by": "region"}).status_code == 422
     assert admin.get(url, params={"hours": 0}).status_code == 422
+
+    trend = "/api/monitoring/health-trend"
+    everyone = _ok(admin.get(trend))
+    assert (everyone["known"], everyone["healthy"], everyone["score"]) == (2, 1, 50.0)
+    theirs = _ok(viewer.get(trend))
+    # Their group only: other-01 (critical) and clean-01 (nothing stored).
+    assert (theirs["hosts"], theirs["known"], theirs["score"]) == (2, 1, 0.0)
+    assert admin.get(trend, params={"hours": 721}).status_code == 422
+    outsider = user_client(admin, "health-no-monitoring", features=["inventory"], read_groups=[ids["b"]])
+    assert outsider.get(trend).status_code == 403

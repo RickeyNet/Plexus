@@ -13,6 +13,9 @@ reason at the same state is not a change.
 ``history`` reads one host's line over a window for the device Overview
 (``GET /api/monitoring/hosts/{id}/health-history``): the state carried in at
 the left edge, the changes inside it, and how far the host is tracked.
+``trend`` is the Dashboard's network health figure and its line over time
+(``GET /api/monitoring/health-trend``); ``rollup`` is the same history per
+group, site or device type.
 
 Covered: the hosts Plexus polls (monitoring mode ``full`` or ``ping``, address
 confirmed) that have a poll. Nothing is recorded while polling is off.
@@ -157,13 +160,130 @@ async def history(host_id: int, hours: int, readable: frozenset[int] | None, now
 
 # Worst last: the order a bucket's worst state is taken in.
 STATE_ORDER = tuple(reversed(host_health.STATES))
-ROLLUP_BY = ("group", "site")
+ROLLUP_BY = ("group", "site", "device_type")
+
+
+def _host_segments(
+    data: Mapping[str, Any], start: datetime, now: datetime
+) -> list[tuple[dict, list[tuple[datetime, str]]]]:
+    """The ``(since, state)`` segments of each host of
+    ``get_host_health_rollup_rows`` that is polled now (confirmed address,
+    polling on), as its line runs to ``now``. A segment lasts until the next
+    one. A host with no state at ``start`` begins at its first change, and one
+    with no stored change at all has no segment."""
+    if not state.MONITORING_CONFIG.get("enabled"):
+        return []
+    changes: dict[int, list[tuple[datetime, str]]] = {}
+    for row in data["changes"]:
+        at = parse_utc(row["transition_at"])
+        if at is not None:
+            changes.setdefault(int(row["host_id"]), []).append((min(at, now), row["new_state"]))
+    lines = []
+    for host in data["hosts"]:
+        if not address_confirmed(host):
+            continue
+        opening = [(start, host["carried_state"])] if host["carried_state"] else []
+        lines.append((host, opening + changes.get(int(host["host_id"]), [])))
+    return lines
+
+
+# Points of a health trend, whatever the window.
+TREND_POINTS = 30
+
+
+def _trend_points(lines: list[tuple[dict, list[tuple[datetime, str]]]], start: datetime, now: datetime) -> list[dict]:
+    """The window from ``start`` to ``now`` cut into ``TREND_POINTS`` equal
+    stretches for the hosts of ``lines`` (``_host_segments``), oldest first:
+    ``at`` (the stretch's end), ``score`` (the percentage of the host time with
+    a known state that was ``ok``; None: none known) and ``hosts`` (how many
+    had a known state in it)."""
+    width = (now - start) / TREND_POINTS
+    ok_seconds = [0.0] * TREND_POINTS
+    known_seconds = [0.0] * TREND_POINTS
+    seen = [0] * TREND_POINTS
+    for _host, segments in lines:
+        in_stretch: set[int] = set()
+        for index, (since, segment_state) in enumerate(segments):
+            until = segments[index + 1][0] if index + 1 < len(segments) else now
+            if segment_state not in STATE_ORDER or until <= since:
+                continue
+            first = max(int((since - start) / width), 0)
+            for point in range(first, TREND_POINTS):
+                left = start + width * point
+                if left >= until:
+                    break
+                seconds = (min(until, left + width) - max(since, left)).total_seconds()
+                if seconds <= 0:
+                    continue
+                in_stretch.add(point)
+                known_seconds[point] += seconds
+                if segment_state == "ok":
+                    ok_seconds[point] += seconds
+        for point in in_stretch:
+            seen[point] += 1
+    return [
+        {
+            "at": iso_z(start + width * (point + 1)),
+            "score": round(100 * ok_seconds[point] / known_seconds[point], 1) if known_seconds[point] else None,
+            "hosts": seen[point],
+        }
+        for point in range(TREND_POINTS)
+    ]
+
+
+async def trend(hours: int, readable: frozenset[int] | None, now: datetime | None = None) -> dict:
+    """The network health figure and its trend over the last ``hours`` for the
+    hosts the caller reads (``readable``; None: every host) that are polled
+    now.
+
+    ``score`` is the percentage of the hosts with a stored state that are
+    ``ok`` now (None: no host has one). ``hosts`` counts the polled hosts,
+    ``known`` those with a stored state and ``healthy`` those ``ok``;
+    ``current`` is hosts per state (``unknown``: none stored yet). ``points``
+    cuts the window into ``TREND_POINTS`` equal stretches, oldest first:
+    ``at`` (the stretch's end), ``score`` (the percentage of the host time
+    with a known state that was ``ok``; None: none known) and ``hosts`` (how
+    many had a known state in it)."""
+    now = now or datetime.now(UTC)
+    start = now - timedelta(hours=hours)
+    lines = _host_segments(await db.get_host_health_rollup_rows(readable, start), start, now)
+    current = dict.fromkeys((*STATE_ORDER, UNKNOWN), 0)
+    for _host, segments in lines:
+        latest = segments[-1][1] if segments else UNKNOWN
+        current[latest if latest in current else UNKNOWN] += 1
+    known = len(lines) - current[UNKNOWN]
+    return {
+        "hours": hours,
+        "start": iso_z(start),
+        "end": iso_z(now),
+        "hosts": len(lines),
+        "known": known,
+        "healthy": current["ok"],
+        "score": round(100 * current["ok"] / known, 1) if known else None,
+        "current": current,
+        "points": _trend_points(lines, start, now),
+    }
+
+
+def _latest_changes(data: Mapping[str, Any]) -> dict[int, tuple[Any, str | None]]:
+    """``(at, top_reason)`` of the newest stored change of each host of
+    ``get_host_health_rollup_rows``: the one its current state comes from."""
+    latest = {
+        int(host["host_id"]): (host["carried_at"], host["carried_reason"])
+        for host in data["hosts"]
+        if host["carried_state"]
+    }
+    for row in data["changes"]:
+        latest[int(row["host_id"])] = (row["transition_at"], row["top_reason"])
+    return latest
 
 
 async def rollup(by: str, hours: int, readable: frozenset[int] | None, now: datetime | None = None) -> dict:
     """The stored health of the hosts the caller reads (``readable``; None:
     every host) over the last ``hours``, rolled up by inventory group
-    (``by="group"``) or site (``"site"``; hosts with no site are one bucket).
+    (``by="group"``), site (``"site"``; hosts with no site are one bucket) or
+    device type (``"device_type"``: ``id`` and ``name`` are the stored type,
+    such as ``cisco_ios``).
 
     Only hosts Plexus polls now (confirmed address, polling on) are counted,
     as their line runs to the window's end. Per bucket: ``hosts``, ``current``
@@ -171,22 +291,26 @@ async def rollup(by: str, hours: int, readable: frozenset[int] | None, now: date
     current state), ``seconds`` (host time in each state; a host counts from
     its state at the window's start, or its first stored change) and
     ``share`` (those as a percentage of the host time with a known state,
-    None when there is none). Worst buckets first."""
+    None when there is none), ``points`` (the bucket's trend, as ``trend``'s)
+    and ``flagged``: the hosts that are not ``ok`` now, worst first, the very
+    hosts ``current`` counts in those states, each with ``host_id``,
+    ``hostname``, ``ip_address``, ``state``, ``since`` (when it changed to
+    that state) and ``reason`` (the top reason then; a ``service`` reason the
+    caller may not read is blanked). Worst buckets first."""
     now = now or datetime.now(UTC)
     start = now - timedelta(hours=hours)
     data = await db.get_host_health_rollup_rows(readable, start)
-    changes: dict[int, list[tuple[datetime, str]]] = {}
-    for row in data["changes"]:
-        at = parse_utc(row["transition_at"])
-        if at is not None:
-            changes.setdefault(int(row["host_id"]), []).append((min(at, now), row["new_state"]))
-    buckets: dict[int | None, dict] = {}
-    recording = bool(state.MONITORING_CONFIG.get("enabled"))
-    for host in data["hosts"]:
-        if not recording or not address_confirmed(host):
-            continue
-        key = host["group_id"] if by == "group" else host["site_id"]
-        name = host["group_name"] if by == "group" else (host["site_name"] or "No site")
+    buckets: dict[int | str | None, dict] = {}
+    lines: dict[int | str | None, list] = {}
+    changed = _latest_changes(data)
+    cache: dict[int, bool] = {}
+    for host, segments in _host_segments(data, start, now):
+        if by == "group":
+            key, name = host["group_id"], host["group_name"]
+        elif by == "site":
+            key, name = host["site_id"], host["site_name"] or "No site"
+        else:
+            key = name = host["device_type"]
         bucket = buckets.setdefault(
             key,
             {
@@ -195,20 +319,35 @@ async def rollup(by: str, hours: int, readable: frozenset[int] | None, now: date
                 "hosts": 0,
                 "current": dict.fromkeys((*STATE_ORDER, UNKNOWN), 0),
                 "seconds": dict.fromkeys(STATE_ORDER, 0.0),
+                "flagged": [],
             },
         )
+        lines.setdefault(key, []).append((host, segments))
         bucket["hosts"] += 1
-        host_changes = changes.get(int(host["host_id"]), [])
-        # (since, state) segments; a host with no state at the start begins at its first change.
-        segments = ([(start, host["carried_state"])] if host["carried_state"] else []) + host_changes
         current = segments[-1][1] if segments else UNKNOWN
         bucket["current"][current if current in bucket["current"] else UNKNOWN] += 1
+        if current in STATE_ORDER and current != "ok":
+            at, reason = changed[int(host["host_id"])]
+            bucket["flagged"].append(
+                {
+                    "host_id": int(host["host_id"]),
+                    "hostname": host["hostname"],
+                    "ip_address": host["ip_address"],
+                    "state": current,
+                    "since": iso_z(at),
+                    "reason": await _readable_reason(reason, readable, cache),
+                }
+            )
         for index, (since, segment_state) in enumerate(segments):
             until = segments[index + 1][0] if index + 1 < len(segments) else now
             if segment_state in bucket["seconds"]:
                 bucket["seconds"][segment_state] += max((until - since).total_seconds(), 0.0)
     rows = []
-    for bucket in buckets.values():
+    for key, bucket in buckets.items():
+        bucket["points"] = _trend_points(lines[key], start, now)
+        bucket["flagged"].sort(
+            key=lambda h: (-STATE_ORDER.index(h["state"]), str(h["hostname"] or h["ip_address"]).lower(), h["host_id"])
+        )
         total = sum(bucket["seconds"].values())
         bucket["share"] = {s: round(100 * v / total, 1) for s, v in bucket["seconds"].items()} if total else None
         bucket["seconds"] = {s: round(v) for s, v in bucket["seconds"].items()}

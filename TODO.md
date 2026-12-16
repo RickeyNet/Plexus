@@ -1845,6 +1845,29 @@ not queued (each needs a choice first).
   page rolls health up by inventory group only. **Finish:** a network health
   figure and its trend, rolled up by site and device type, each opening its
   flagged devices.
+  *Part 1 of 3 done 2026-12-16: the Dashboard's Network Health panel shows the
+  share of polled devices that are `ok` now and, over the page's time range,
+  the share of device time that was `ok`
+  (`GET /api/monitoring/health-trend`), counting only the hosts the caller
+  reads. Files: netcontrol/health_history.py, netcontrol/routes/monitoring.py,
+  tests/test_health_history.py, tests/test_host_health.py,
+  netcontrol/static/frontend/src/api/dashboard.ts,
+  src/pages/Dashboard/Dashboard.tsx, NetworkHealthPanel.tsx,
+  NetworkHealthPanel.test.tsx, docs/dashboard.md, docs/monitoring.md,
+  docs/api-reference.md, CHANGELOG.md, agent-index/backend/monitoring.md.*
+  *Part 2 of 3 done 2026-12-16: a **Site Health** panel on the Dashboard shows
+  each site's share healthy now, its trend and its flagged devices, which open
+  with their reasons; `health-rollup` buckets carry `points` and `flagged`, so
+  count and list come from one response (tested for a restricted user).
+  Files: netcontrol/health_history.py, netcontrol/routes/monitoring.py,
+  routes/db/host_health.py, tests/test_health_history.py,
+  tests/test_host_health.py, netcontrol/static/frontend/src/api/dashboard.ts,
+  src/components/FlaggedHostItem.tsx, src/pages/Dashboard/Dashboard.tsx,
+  SiteHealthPanel.tsx, SiteHealthPanel.test.tsx,
+  src/pages/FloorPlan/SiteFlaggedModal.tsx, docs/dashboard.md,
+  docs/monitoring.md, docs/api-reference.md, CHANGELOG.md,
+  agent-index/backend/monitoring.md.*
+  Left: the roll-up and flagged devices by device type.
 - [ ] **MP-58 [M]: Charts and time range** - charts have no zoom, export or
   statistics (`lib/echart-core.ts`), the device Overview and interface
   charts carry no alert or change marks, and the time range is in local

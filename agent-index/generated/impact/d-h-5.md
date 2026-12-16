@@ -84,10 +84,11 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0222_host_health_transitions
 - Queries (5):
   - `routes/db/host_health.py`: `delete_old_host_health_transitions`, `get_host_health_history`, `get_host_health_rollup_rows`, `list_host_health_states`, `record_host_health_transitions`
-- Callers (4):
+- Callers (5):
   - `netcontrol/health_history.py:history` uses `get_host_health_history`
   - `netcontrol/health_history.py:record` uses `list_host_health_states`, `record_host_health_transitions`
   - `netcontrol/health_history.py:rollup` uses `get_host_health_rollup_rows`
+  - `netcontrol/health_history.py:trend` uses `get_host_health_rollup_rows`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_host_health_transitions`
 - Candidate tests: `tests/test_health_history.py`, `tests/test_host_health.py`
 

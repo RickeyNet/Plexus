@@ -41,6 +41,8 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 
 - `useDashboard`: `GET /api/dashboard` → `netcontrol/app.py:dashboard` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Monitoring/AlertsRightNow.tsx`
 - `useDashboardChecks`: `GET /api/dashboard/checks` → `netcontrol/routes/dashboards.py:dashboard_checks_api` · used by `pages/Dashboard/ChecksPanel.tsx`
+- `useNetworkHealth`: `GET /api/monitoring/health-trend` → `netcontrol/routes/monitoring.py:monitoring_health_trend` · used by `pages/Dashboard/NetworkHealthPanel.tsx`
+- `useHealthRollup`: `GET /api/monitoring/health-rollup` → `netcontrol/routes/monitoring.py:monitoring_health_rollup` · used by `pages/Dashboard/SiteHealthPanel.tsx`
 - `useCustomDashboards`: `GET /api/dashboards` → `netcontrol/routes/dashboards.py:list_dashboards_api` · used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardSwitcher.tsx`
 - `useCustomDashboard`: `GET /api/dashboards/{id}` → `netcontrol/routes/dashboards.py:get_dashboard_api` · used by `pages/Dashboard/DashboardViewer.tsx`
 - `useCreateCustomDashboard`: `POST /api/dashboards` → `netcontrol/routes/dashboards.py:create_dashboard_api` · used by `pages/Dashboard/CreateDashboardModal.tsx`

@@ -392,6 +392,22 @@ async def test_rollup_by_site_has_a_bucket_for_hosts_with_no_site(readings):
     assert sites["No site"]["id"] is None and sites["No site"]["share"] is None
 
 
+async def test_rollup_by_device_type_mixes_groups_and_sites_and_lists_nothing_for_a_healthy_type(readings):
+    ids = await _rollup_world()
+    for name, device_type in (("a2", "apc_ups"), ("b2", "apc_ups"), ("b1", "cisco_ios")):
+        await pg_raw.execute("UPDATE hosts SET device_type = $1 WHERE id = $2", device_type, ids[name])
+    types = _by_name(await health_history.rollup("device_type", 24, None))
+    assert set(types) == {"cisco_ios", "apc_ups"}
+    ios, ups = types["cisco_ios"], types["apc_ups"]
+    assert (ios["id"], ios["hosts"], ios["worst"]) == ("cisco_ios", 2, "down")
+    assert [h["host_id"] for h in ios["flagged"]] == [ids["a1"], ids["b1"]]
+    assert (ups["hosts"], ups["worst"], ups["flagged"]) == (2, "ok", [])
+    assert ups["current"]["unknown"] == 1 and ups["share"]["ok"] == 100.0
+    assert len(ups["points"]) == health_history.TREND_POINTS
+    mine = _by_name(await health_history.rollup("device_type", 24, frozenset({ids["a2"]})))
+    assert {n: b["hosts"] for n, b in mine.items()} == {"apc_ups": 1}
+
+
 async def test_rollup_counts_only_the_hosts_the_caller_reads(readings):
     ids = await _rollup_world()
     readable = frozenset({ids["a2"], ids["b1"]})  # one host of each group, both in South
@@ -401,6 +417,26 @@ async def test_rollup_counts_only_the_hosts_the_caller_reads(readings):
     sites = _by_name(await health_history.rollup("site", 24, readable))
     assert set(sites) == {"Rollup South"} and sites["Rollup South"]["hosts"] == 2
     assert (await health_history.rollup("site", 24, frozenset()))["buckets"] == []
+
+
+async def test_rollup_flags_the_hosts_its_counts_name_and_draws_each_trend(readings):
+    ids = await _rollup_world()
+    for readable in (None, frozenset({ids["a2"], ids["b1"], ids["b2"]})):
+        for by in ("group", "site"):
+            for bucket in (await health_history.rollup(by, 24, readable))["buckets"]:
+                states = [h["state"] for h in bucket["flagged"]]
+                assert {s: states.count(s) for s in set(states)} == {
+                    s: n for s, n in bucket["current"].items() if n and s not in ("ok", "unknown")
+                }
+                assert readable is None or {h["host_id"] for h in bucket["flagged"]} <= readable
+                assert len(bucket["points"]) == health_history.TREND_POINTS
+    everyone = (await health_history.rollup("site", 24, None))["buckets"]
+    flagged = {h["host_id"]: h for b in everyone for h in b["flagged"]}
+    assert flagged and all(h["since"] and h["hostname"] and h["ip_address"] for h in flagged.values())
+    assert ids["a1"] in flagged
+    mine = (await health_history.rollup("site", 24, frozenset({ids["a2"]})))["buckets"]
+    assert [b["flagged"] for b in mine] == [[]]
+    assert {p["score"] for p in mine[0]["points"]} <= {None, 100.0}
 
 
 async def test_rollup_counts_an_unreachable_host_in_its_state_time_and_worst_state(readings):
@@ -429,3 +465,44 @@ async def test_rollup_leaves_out_a_host_that_is_not_polled(readings):
     await pg_raw.execute("UPDATE hosts SET monitoring_mode = 'off' WHERE id = $1", ids["a1"])
     a = _by_name(await health_history.rollup("group", 24, None))["rollup-a"]
     assert a["hosts"] == 1 and a["worst"] == "ok"
+
+
+# ── the network health figure and trend ──────────────────────────────────────
+
+
+async def test_trend_follows_changing_health_and_counts_missing_history_apart(readings):
+    ids = await _rollup_world()
+    result = await health_history.trend(24, None)
+    # Now: a2 ok, a1 down, b1 warning; b2 has no stored state.
+    assert (result["hosts"], result["known"], result["healthy"], result["score"]) == (4, 3, 1, 33.3)
+    assert result["current"]["unknown"] == 1
+    points = result["points"]
+    assert len(points) == health_history.TREND_POINTS and points[-1]["at"] == result["end"]
+    # 18+ h ago: a1 and a2 ok, b1 not yet known.
+    assert (points[0]["score"], points[0]["hosts"]) == (100.0, 2)
+    assert (points[-1]["score"], points[-1]["hosts"]) == (33.3, 3)
+    await _store(ids["a1"], "ok", 0.01, old="down")
+    assert (await health_history.trend(24, None))["score"] == 66.7
+
+
+async def test_trend_counts_only_the_hosts_the_caller_reads(readings):
+    ids = await _rollup_world()
+    mine = await health_history.trend(24, frozenset({ids["a2"], ids["b2"]}))
+    assert (mine["hosts"], mine["known"], mine["score"]) == (2, 1, 100.0)
+    assert {p["score"] for p in mine["points"]} == {100.0}
+    nothing = await health_history.trend(24, frozenset())
+    assert (nothing["hosts"], nothing["score"]) == (0, None)
+
+
+async def test_trend_has_no_score_where_nothing_is_stored(readings, monkeypatch):
+    group = await db.create_group("trend-new")
+    host = await _site_host(group, "trend-n1", 61, None)
+    empty = await health_history.trend(24, None)
+    assert (empty["hosts"], empty["known"], empty["score"]) == (1, 0, None)
+    assert {p["score"] for p in empty["points"]} == {None}
+    # A first change half way through: the stretches before it stay unknown.
+    await _store(host, "critical", 12, old="unknown")
+    line = [p["score"] for p in (await health_history.trend(24, None))["points"]]
+    assert line[:14] == [None] * 14 and line[15:] == [0.0] * 15
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", False)
+    assert (await health_history.trend(24, None))["hosts"] == 0

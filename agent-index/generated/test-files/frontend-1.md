@@ -147,6 +147,8 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Dashboard/
 
 - `AlertsSection.test.tsx`: The Dashboard's Active Alerts card, rendered without a DOM: each alert row's device opens its page and its message the alert's detail page,…
+- `NetworkHealthPanel.test.tsx`: The Dashboard's Network Health panel, rendered without a DOM with invented data: the figure, a changing trend, and missing history.
+- `SiteHealthPanel.test.tsx`: The Dashboard's Site Health and Device Type Health panels and their flagged-device list, rendered without a DOM with invented data.
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`

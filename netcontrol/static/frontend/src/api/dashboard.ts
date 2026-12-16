@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
-import type { HostHealthSummary } from './monitoring';
+import type { HealthReason, HostHealth, HostHealthSummary } from './monitoring';
 
 export interface DashboardStats {
   total_hosts?: number;
@@ -239,6 +239,74 @@ export function useDashboardChecks(enabled = true) {
  */
 export function useDashboardPendingAps(enabled: boolean) {
   return useQuery({ ...pendingApsQueryOptions(), enabled, refetchInterval: DASHBOARD_REFRESH_MS });
+}
+
+// ── Network health (GET /api/monitoring/health-trend) ──────────────────────
+
+export interface NetworkHealth {
+  hours: number;
+  start: string;
+  end: string;
+  /** Devices polled now that the caller reads. */
+  hosts: number;
+  /** Those with a stored health state. */
+  known: number;
+  /** Those `ok` now. */
+  healthy: number;
+  /** Percentage of `known` that is `ok` now; null when `known` is 0. */
+  score: number | null;
+  /** Devices per state now; `unknown` has no stored state yet. */
+  current: Record<string, number>;
+  /** Oldest first. `score` is null for a stretch with no stored state. */
+  points: { at: string; score: number | null; hosts: number }[];
+}
+
+/** The network health figure and trend (the `monitoring` feature: pass `enabled` from it). */
+export function useNetworkHealth(hours: number, enabled: boolean) {
+  return useQuery<NetworkHealth>({
+    queryKey: ['network-health', hours],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/health-trend?hours=${hours}`, { signal }),
+    enabled,
+    refetchInterval: DASHBOARD_REFRESH_MS,
+  });
+}
+
+// ── Health by site or device type (GET /api/monitoring/health-rollup) ────────
+
+/** A device of a bucket that is not `ok` now. */
+export interface RollupFlaggedHost {
+  host_id: number;
+  hostname: string | null;
+  ip_address: string | null;
+  state: HostHealth['state'];
+  /** When it changed to that state. */
+  since: string;
+  /** The top reason then; null when none was stored. */
+  reason: HealthReason | null;
+}
+
+export interface HealthBucket {
+  /** The site, or the device type's key; null for devices with no site. */
+  id: number | string | null;
+  name: string;
+  hosts: number;
+  /** Devices per state now; `unknown` has no stored state yet. */
+  current: Record<string, number>;
+  /** As `NetworkHealth.points`, for this bucket's devices. */
+  points: NetworkHealth['points'];
+  /** The devices `current` counts as not `ok`, worst first. */
+  flagged: RollupFlaggedHost[];
+}
+
+export type HealthRollupBy = 'site' | 'device_type';
+
+/** Health rolled up by site or device type, worst first (the `monitoring` feature). */
+export function useHealthRollup(by: HealthRollupBy, hours: number) {
+  return useQuery<{ buckets: HealthBucket[] }>({
+    queryKey: ['health-rollup', by, hours],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/health-rollup?by=${by}&hours=${hours}`, { signal }),
+    refetchInterval: DASHBOARD_REFRESH_MS,
+  });
 }
 
 // ── Custom dashboards ──────────────────────────────────────────────────────

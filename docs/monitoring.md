@@ -1952,15 +1952,26 @@ unknown host or one outside it; `hours` 1 to 720): `start`, `end`,
 service you may not read (every member on a host in your groups) keeps its
 kind and severity and loses the service's name.
 
-The same history rolls up by inventory group and by site.
-`GET /api/monitoring/health-rollup?by=group&hours=24` (`by` is `group` or
-`site`, `hours` 1 to 720; `monitoring` feature) returns one bucket per group
-or site, worst first: `hosts`, `current` (devices per state now: `ok`,
+The [Dashboard](dashboard.md)'s **Network Health** panel draws the same
+history for all the devices you may read: the percentage healthy now and over
+time. `GET /api/monitoring/health-trend?hours=24` returns it. Its **Site
+Health** and **Device Type Health** panels draw the roll-up below by site and
+by device type, with each one's trend and flagged devices.
+
+The same history rolls up by inventory group, by site and by device type.
+`GET /api/monitoring/health-rollup?by=group&hours=24` (`by` is `group`,
+`site` or `device_type`, `hours` 1 to 720; `monitoring` feature) returns one
+bucket per group, site or device type, worst first: `hosts`, `current` (devices per state now: `ok`,
 `warning`, `critical`, `unreachable`, `down`; `unknown` is a device with no
 change stored yet), `worst` (the worst state now),
 `seconds` (device time in each state over the window) and `share` (those as
-a percentage of the device time whose state is known; null when none is).
-A device with no site is one bucket named **No site**. A device counts from
+a percentage of the device time whose state is known; null when none is),
+`points` (the bucket's trend, as the network health trend's) and `flagged`
+(the devices not `ok` now, worst first: `host_id`, `hostname`, `ip_address`,
+`state`, `since`, and the `reason` stored when the state began, a service you
+may not read unnamed).
+A device with no site is one bucket named **No site**. A device type's bucket
+has the stored type, such as `cisco_ios`, as its `id` and `name`. A device counts from
 its state at the start of the window, or from its first stored change, and
 only while Plexus polls it: a device in monitoring mode **Source** or
 **Off**, or with an address awaiting confirmation, is left out. You see only

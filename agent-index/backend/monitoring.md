@@ -40,7 +40,7 @@ Vendor collection: [integrations.md](integrations.md). Route list and gates:
 | A poll that did not happen | `netcontrol/routes/monitoring.py`: `failed_poll_result`, `poll_failure_text`, `_store_failed_poll`, `_backoff_skip_text`; `netcontrol/poll_staleness.py` (`not_polled` alert, `evaluate`); `routes/db/poll_intervals.py` `get_last_poll_states` |
 | Own poller health, `poller_behind` | `netcontrol/poller_health.py` |
 | Incidents (root cause, site, window) | `netcontrol/incidents.py` (`group_new_alert`: `db.set_alert_grouping_hook`), `routes/db/incidents.py` |
-| Host health | `netcontrol/host_health.py`, `health_history.py`, `routes/db/host_health.py`; `/api/monitoring/hosts/{id}/health`, `/health-history`, `/api/monitoring/health-rollup`, `health` of poll and Dashboard rows, alert `reason` |
+| Host health | `netcontrol/host_health.py`, `health_history.py`, `routes/db/host_health.py`; `/api/monitoring/hosts/{id}/health`, `/health-history`, `/health-rollup`, `/health-trend`, `health` of poll and Dashboard rows, alert `reason` |
 
 Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`, `syslog-rules.md`,
 `flow-collector.md`, `alert-notification-channels.md`, `webhooks.md`,

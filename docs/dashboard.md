@@ -34,6 +34,9 @@ device detail page and Network Tools, Traffic Analysis.
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
 | **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), devices breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
+| **Network Health** | **Healthy now**: the percentage of polled devices whose stored health is healthy (not warning, critical, unreachable or down), with how many of how many. The line shows, over the selected time range in 30 equal stretches, the share of device time that was healthy. Devices with no stored health history yet are counted apart, and time before the first stored change is left off the line rather than drawn as 0%. Only the devices you may read are counted. Needs Monitoring access | [Stored health history](monitoring.md#health-reasons) |
+| **Site Health** | One row per site, worst first, with devices that have no site together as **No site**: **Healthy now** (percentage of the devices with stored health), the share of device time that was healthy over the selected time range as a small trend line, and **Flagged devices**, the number that are warning, critical, unreachable or down now. The number opens those devices, worst first, each with its state and why it took that state (the reason stored when it changed; the device page has the current reasons). Only the devices you may read are counted and listed. Needs Monitoring access | [Stored health history](monitoring.md#health-reasons) |
+| **Device Type Health** | As **Site Health**, one row per device type (the device's **Device type** in Inventory, such as Cisco IOS or Fortinet FortiOS), worst first. A type with nothing flagged shows 0 and has no list to open. Only the devices you may read are counted and listed. Needs Monitoring access | [Stored health history](monitoring.md#health-reasons) |
 | **Overall Health** | A donut of polled devices per health bucket. Under it, a line counts the devices that answer ping only | Latest poll of each device |
 | **Group Health** | One tile per inventory group with polled devices | Latest poll of each device |
 | **Availability** | The average uptime of the inventory devices over the last 24 hours and the last 7 days, the number of outages in those 7 days, and the devices that are down now. When none is down: the 5 devices with the least uptime in the last 7 days | Availability history (from the poll results), latest poll of each device |
@@ -53,7 +56,7 @@ A panel whose prerequisite is missing is not drawn. It is listed on the
 
 | Panels | Need |
 |---|---|
-| Overall Health, Group Health, Availability, Average Response Time, Busiest Interfaces, Devices | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
+| Network Health, Site Health, Device Type Health, Overall Health, Group Health, Availability, Average Response Time, Busiest Interfaces, Devices | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
 | Busiest Interfaces, when devices are polled but none has SNMP data | An SNMP profile assigned to an inventory group |
 | Top Talkers | The NetFlow / sFlow collector switched on |
 | Backup Status | A configuration backup policy |
@@ -286,9 +289,15 @@ The dashboard switcher in the header (**Overview**, your dashboards, and
 The metric names are the ones the monitoring poller records; see
 [Metrics collected](monitoring.md#metrics-collected). With a `$host`
 variable, the header shows a host list (**All Hosts** or one host) and a
-panel whose host is `$host` follows it. The `$group` list (**All Groups**)
-only filters panels whose saved query has a group, which the panel dialog
-does not set; set it through the API.
+panel whose host is `$host` follows it. Until you pick one, a variable
+takes its default (**All Hosts**, **All Groups**); a panel naming a
+variable its dashboard does not have charts every host. The `$group` list
+(**All Groups**) only filters panels whose saved query has a group, which
+the panel dialog does not set; set it through the API. Editing such a panel
+in the dialog keeps its group, and keeps the panel in its place on the grid.
+
+A custom dashboard's panels refresh every 60 seconds, the line charts'
+markers with them, like the Dashboard itself.
 
 There is no drag-and-drop layout: each panel has a width and height on a
 12-column grid and the panels fill the grid one after another.

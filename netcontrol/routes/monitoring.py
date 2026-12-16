@@ -4011,16 +4011,28 @@ async def monitoring_host_health_history(request: Request, host_id: int, hours: 
 @scoped("host")
 async def monitoring_health_rollup(
     request: Request,
-    by: Literal["group", "site"] = Query(default="group"),
+    by: Literal["group", "site", "device_type"] = Query(default="group"),
     hours: int = Query(default=24, ge=1, le=720),
 ):
     """The stored health of the polled hosts over the last ``hours`` rolled up
-    by inventory group or site: hosts per state now and the share of host time
-    in each state, worst bucket first (``netcontrol.health_history.rollup``).
-    Only hosts the caller can read are counted."""
+    by inventory group, site or device type: hosts per state now and the share of host time
+    in each state, the bucket's trend and its devices that are not ``ok``,
+    worst bucket first (``netcontrol.health_history.rollup``). Only hosts the
+    caller can read are counted or listed."""
     from netcontrol import health_history
 
     return await health_history.rollup(by, hours, await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/health-trend")
+@scoped("host")
+async def monitoring_health_trend(request: Request, hours: int = Query(default=24, ge=1, le=720)):
+    """The network health figure (share of polled hosts healthy now) and its
+    trend over the last ``hours`` (``netcontrol.health_history.trend``). Only
+    hosts the caller can read are counted."""
+    from netcontrol import health_history
+
+    return await health_history.trend(hours, await readable_host_ids(request))
 
 
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")

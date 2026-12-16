@@ -23,12 +23,14 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `EventsFeedPanel.tsx`: exports EventsFeedPanel
 - `GroupHealthPanel.tsx`: exports GroupHealthPanel
 - `IntegrationsSection.tsx`: One card per connected integration source: collection health, the state of what it collects per entity type, and links to its map and avail…
+- `NetworkHealthPanel.tsx`: The Dashboard's network health figure and its trend: the share of the polled devices the caller reads that are healthy now, and over the se…
 - `OverviewPanels.tsx`: The "Overall Health" card: the canonical global device-health count.
 - `Panel.tsx`: exports Panel
 - `PanelModal.tsx`: exports PanelModal
 - `PanelStates.tsx`: What a Dashboard panel shows in place of its chart.
 - `ResponseTimePanel.tsx`: exports ResponseTimePanel
 - `SetupGuideCard.tsx`: The first-run checklist: each step with why it matters and where to do it.
+- `SiteHealthPanel.tsx`: The Dashboard's health by site and by device type: for the polled devices the caller reads, each one's share healthy now, its trend over th…
 - `StatRings.tsx`: exports StatRings
 - `TopDevicesPanel.tsx`: The Top 5 row: CPU, memory and interface errors side by side.
 - `TopTalkersPanel.tsx`: exports TopTalkersPanel

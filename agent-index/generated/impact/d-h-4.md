@@ -15,7 +15,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
   - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
   - (+6 files)
-- Callers (102 in 22 files):
+- Callers (103 in 22 files):
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
   - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
