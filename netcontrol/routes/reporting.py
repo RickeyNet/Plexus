@@ -21,7 +21,7 @@ import logging
 import math
 import os
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from xml.sax.saxutils import escape as _xml_escape
 
 import routes.database as db
@@ -105,6 +105,7 @@ _REPORT_DAY_PARAMS = {
     "interface": ("days", 30),
     "sla": ("days", 30),
     "alert": ("days", 30),
+    "capacity": ("days", 90),
     "ipam_forecast": ("lookback_days", 30),
     "ipam_history": ("days", 90),
 }
@@ -393,6 +394,90 @@ def _report_days(report_type: str, params: dict) -> int:
     return days
 
 
+# Most interfaces a capacity report lists (the ones nearest their threshold).
+CAPACITY_REPORT_MAX_ROWS = 500
+
+
+def _capacity_threshold(params: dict) -> float:
+    """The utilization % a capacity report estimates a time-to-reach for
+    (default 80); 422 outside 0 to 1000."""
+    raw = params.get("threshold_pct")
+    try:
+        value = 80.0 if raw in (None, "") else float(raw)
+    except TypeError, ValueError:
+        value = math.nan
+    if not 0 < value <= 1000:
+        raise HTTPException(status_code=422, detail="threshold_pct must be a number above 0 and up to 1000")
+    return value
+
+
+async def _capacity_report_rows(params: dict, visible_hosts: frozenset[int] | None) -> list[dict]:
+    """Capacity report: one row per interface with two days or more of daily
+    utilization history in the last ``days``, a straight line through its
+    daily 95th percentile and when that line reaches ``threshold_pct``, the
+    interfaces nearest it first (the estimate of ``/api/metrics/interface-capacity``).
+    A scoped caller's report holds only the hosts they may read."""
+    from netcontrol.routes.metrics_engine import interface_capacity_estimate
+
+    days = _report_days("capacity", params)
+    threshold = _capacity_threshold(params)
+    group_id = _int_or_none(params.get("group_id"))
+    host_id = _int_or_none(params.get("host_id"))
+    host_ids: set[int] | None = None if visible_hosts is None else set(visible_hosts)
+    if host_id is not None:
+        host_ids = {host_id} if host_ids is None else host_ids & {host_id}
+    if group_id is not None:
+        in_group = {int(h["id"]) for h in await db.get_hosts_for_group(group_id)}
+        host_ids = in_group if host_ids is None else host_ids & in_group
+    if host_ids is not None and not host_ids:
+        return []
+    now = datetime.now(UTC)
+    trends = await db.interface_utilization_trends(
+        (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S+00"),
+        host_ids=None if host_ids is None else sorted(host_ids),
+    )
+    rows = []
+    for t in trends:
+        est = interface_capacity_estimate(t, threshold, now)
+        slope = t.get("slope")
+        current = (
+            None if slope is None or t.get("intercept") is None else slope * now.timestamp() / 86400 + t["intercept"]
+        )
+        if est is not None:
+            status = "at threshold" if est["reached"] else "heading for threshold"
+        else:
+            status = "not heading for threshold"
+        rows.append(
+            {
+                "host_id": t["host_id"],
+                "hostname": t.get("hostname") or f"host-{t['host_id']}",
+                "if_index": t["if_index"],
+                "if_name": t.get("if_name") or f"ifIndex {t['if_index']}",
+                "if_speed_mbps": t.get("if_speed_mbps") or "",
+                "days_of_history": t["days"],
+                "latest_day": t.get("latest_day") or "",
+                "latest_utilization_pct": "" if t.get("latest") is None else round(t["latest"], 2),
+                "peak_utilization_pct": "" if t.get("peak") is None else round(t["peak"], 2),
+                "trend_utilization_pct": "" if current is None else round(current, 2),
+                "slope_pct_per_day": "" if slope is None else round(slope, 4),
+                "threshold_pct": threshold,
+                "status": status,
+                "days_until_threshold": "" if est is None or est["days_until"] is None else est["days_until"],
+                "threshold_date": "" if est is None or est["date"] is None else est["date"],
+            }
+        )
+    order = {"at threshold": 0, "heading for threshold": 1, "not heading for threshold": 2}
+    rows.sort(
+        key=lambda r: (
+            order[r["status"]],
+            r["days_until_threshold"] if r["days_until_threshold"] != "" else float("inf"),
+            r["hostname"],
+            r["if_name"],
+        )
+    )
+    return rows[:CAPACITY_REPORT_MAX_ROWS]
+
+
 async def _generate_report_rows(
     report_type: str, params: dict, visible_hosts: frozenset[int] | None = None
 ) -> list[dict]:
@@ -413,6 +498,8 @@ async def _generate_report_rows(
         )
         # A scoped caller's report holds only the hosts they may read; alerts of no host are left out.
         return rows if visible_hosts is None else [r for r in rows if r["host_id"] in visible_hosts]
+    if report_type == "capacity":
+        return await _capacity_report_rows(params, visible_hosts)
     if report_type == "compliance":
         return await db.generate_compliance_report_data(group_id)
     if report_type == "interface":

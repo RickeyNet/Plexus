@@ -500,7 +500,7 @@ not queued (each needs a choice first).
   `add-playbook-or-driver` and `verify-plexus`
   (`features/alerts-and-alert-detail.md`). Left: devices only a remote poller
   reaches are not read (as MP-51).*
-- [ ] **MP-10 [M]: Reports a NOC hands on** - report types are
+- [x] **MP-10 [M]: Reports a NOC hands on** - report types are
   availability, compliance, interface, network documentation and IPAM
   (`netcontrol/routes/reporting.py`); schedules exist only through the API
   (`docs/reports.md`: "The web UI has no schedule editor") and nothing mails
@@ -527,9 +527,13 @@ not queued (each needs a choice first).
   Slice 5 done 2026-12-15: the **Alerts** report type
   (`generate_alert_report_data`, per-source count, MTTR, unresolved, top 50;
   scoped callers see readable hosts only; `tests/test_report_alerts.py`).
+  Slice 6 done 2026-12-15: the **Capacity** report type
+  (`_capacity_report_rows`: per-interface daily p95 line and time to
+  `threshold_pct`, reusing `interface_capacity_estimate`; scoped callers see
+  readable hosts; `tests/test_report_capacity.py`).
   Left: a channel picker in the Schedules editor (the channel list is
   admin-only, so it needs a list a `reports` user may read), delivery
-  shown in History, capacity report type.*
+  shown in History.*
 - [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in

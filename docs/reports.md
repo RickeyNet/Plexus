@@ -3,7 +3,7 @@
 The Reports page turns data Plexus already collects into tables you can
 read on screen and download. It has four tabs:
 
-- **Generate** runs a report now: availability, SLA, alerts, compliance, interface
+- **Generate** runs a report now: availability, SLA, alerts, capacity, compliance, interface
   utilization or network documentation.
 - **History** lists past report runs and their downloads.
 - **Schedules** runs a report on its own every hour, day, week or month.
@@ -28,7 +28,7 @@ covers what is common to all reports and the other report types.
 1. Open **Reports** and stay on the **Generate** tab.
 2. Choose a **Report Type**.
 3. Choose a **Group**, or keep **All Groups**.
-4. For **Availability**, **SLA**, **Alerts** and **Interface Utilization**, set **Days** (the
+4. For **Availability**, **SLA**, **Alerts**, **Capacity** and **Interface Utilization**, set **Days** (the
    look-back window; default 30). Compliance and network documentation have
    no **Days** field.
 5. Choose **Generate**.
@@ -47,6 +47,7 @@ the selected criteria." and offers no download.
 | **Availability** | Host in the scope | host id, hostname, IP address, platform (`device_type`), group, total polls, OK polls, `uptime_pct`, average and maximum latency (ms), average packet loss, average CPU, average memory, `outage_count` |
 | **SLA** | Polled host in the scope with polls in the window | host id, hostname, IP address, group id, `window_start` and `window_end` (UTC), `uptime_pct`, `down_seconds`, `unknown_seconds`, average latency (ms), jitter (ms), average packet loss, total polls, `sla_target_status` |
 | **Alerts** | Source of alerts (a host, or a probe, path test, service or other subject) with alerts created in the window; the 50 sources with the most alerts, most first | `source_type` (`host` or the subject kind), `host_id` (empty for a non-host source), `source_ref`, `source_name`, group id, `window_start` and `window_end` (UTC), `alert_count`, `resolved_count`, `unresolved_count`, `avg_mttr_minutes`, `oldest_unresolved_at` |
+| **Capacity** | Interface with two days or more of daily utilization history in the window; at most 500, the ones nearest the threshold first | host id, hostname, `if_index`, `if_name`, `if_speed_mbps`, `days_of_history`, `latest_day`, `latest_utilization_pct`, `peak_utilization_pct`, `trend_utilization_pct`, `slope_pct_per_day`, `threshold_pct`, `status`, `days_until_threshold`, `threshold_date` |
 | **Compliance** | Stored compliance scan result | host id, hostname, IP address, platform, group, profile id and name, status, total, passed and failed rules, scan time |
 | **Interface Utilization** | Interface that has samples in the window | hostname, IP address, interface index, name and speed (Mbps), samples, average and peak in/out (bps), average and peak utilization (%) |
 | **Network Documentation** | Section entry | See [network-documentation-usage.md](network-documentation-usage.md) |
@@ -74,6 +75,16 @@ What the numbers mean:
   neither, alerts of no host are included. A scoped user must pick a group or
   host in their scope and gets only the hosts they may read, never alerts of
   no host.
+- **Capacity** fits a straight line through each interface's daily 95th
+  percentile of utilization over the last **Days** (API default 90) and says
+  when it reaches `threshold_pct` (API parameter; default 80). `status` is
+  `at threshold` (the line is there already), `heading for threshold` (it is
+  rising; `days_until_threshold` and `threshold_date` say when) or `not
+  heading for threshold` (flat or falling; both are empty). An interface with
+  fewer than two days of history is left out, so a window of 1 day, or a group
+  with no history, gives no rows. Choosing a group or host narrows it; a
+  scoped user must pick a group or host in their scope and gets only the hosts
+  they may read. It is the same estimate as Monitoring's interface capacity.
 - **`outage_count`** counts transitions of the host to `down` in the window.
 - **Compliance** rows are every stored scan result for the hosts in scope,
   newest first, not only the latest scan per host.
@@ -108,7 +119,7 @@ how often they run, the last run and who saved them.
 
 1. Choose **New Schedule**.
 2. Enter a **Name**, a **Report Type**, a **Group** (or **All Groups**) and,
-   for availability, SLA, alert and interface reports, **Days** (1 to 3650).
+   for availability, SLA, alert, capacity and interface reports, **Days** (1 to 3650).
 3. Pick **Runs**: **Every hour**, **Every day**, **Every week**, **Every
    month** or **Off (never runs by itself)**.
 4. Choose **Create**.
