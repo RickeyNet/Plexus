@@ -19,6 +19,7 @@ import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { ProgressBar } from '@/components/ProgressBar';
 import { TabBar } from '@/components/TabBar';
+import { TracePathLink } from '@/components/TracePathLink';
 import { formatBackendDateTime } from '@/lib/datetime';
 import {
   DEFAULT_DEVICE_TAB,
@@ -31,6 +32,7 @@ import {
 } from '@/lib/devicePath';
 import { lazyNamed } from '@/lib/lazyNamed';
 import { utilizationTone } from '@/lib/severity';
+import { tracePath } from '@/lib/tracePath';
 import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
 import { useBaselineBand } from '@/lib/useBaselineBand';
 import { useTimeRange } from '@/lib/timeRange-context';
@@ -40,6 +42,7 @@ import {
   MetricQueryResult,
   MonitoringPoll,
   useComplianceResults,
+  useHostHealth,
   useInterfaceTimeSeries,
   useIpamAddressContext,
   useMetricQuery,
@@ -47,12 +50,16 @@ import {
   useVendorStatus,
 } from '@/api/deviceDetail';
 
+import { CustomValuesCard } from './CustomValuesCard';
 import { DeviceHealthHeader } from './DeviceHealthHeader';
 import { DeviceInfoBar } from './DeviceInfoBar';
+import { HealthLineCard } from './HealthLineCard';
+import { flowTalkersPath } from './flowView';
 import { HostDependencies } from './HostDependencies';
 import { SynologyStatusCard } from './SynologyStatusCard';
 import { UpsStatusCard } from './UpsStatusCard';
 import { IpsecPeersSection } from './IpsecPeersSection';
+import { MeasuredValuesSection } from './MeasuredValuesSection';
 
 // Overview, the tab a device opens on, ships with the page; the larger tabs
 // are their own chunks, fetched when first opened.
@@ -72,7 +79,7 @@ type TabId = DeviceTab;
 const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   overview: {
     title: 'Device Health at a Glance',
-    text: 'CPU, memory, response time, and packet loss for this device over the selected range. The first place to look when triaging an alert. Below, the newest polls with what each read.',
+    text: 'CPU, memory, response time, and packet loss for this device over the selected range. The first place to look when triaging an alert. Below, the round-trip time, jitter, loss and MOS of each IP SLA operation and the temperature, voltage and current sensors, when the device has them, then the newest polls with what each read.',
   },
   interfaces: {
     title: 'Per-Interface Metrics',
@@ -192,6 +199,9 @@ function DevicePage() {
     (polls.data?.polls && polls.data.polls[0]) || null;
   const ip = latestPoll?.ip_address || null;
   const vrf = latestPoll?.vrf_name || null;
+  // A device that was never polled still has its inventory address.
+  const health = useHostHealth(hostId);
+  const traceAddress = ip ?? health.data?.ip_address;
   const ipamCtx = useIpamAddressContext(ip, vrf);
 
   if (hostId == null || Number.isNaN(hostId)) {
@@ -224,6 +234,16 @@ function DevicePage() {
           </button>
           <h2 className="page-title">{title}</h2>
         </div>
+        {traceAddress && (
+          <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <TracePathLink to={tracePath({ src: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace from ${traceAddress} to an address you add`}>
+              Trace from here
+            </TracePathLink>
+            <TracePathLink to={tracePath({ dst: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace to ${traceAddress} from an address you add`}>
+              Trace to here
+            </TracePathLink>
+          </div>
+        )}
       </div>
 
       <div className="stack stack-sm" style={{ marginBottom: 'var(--space-4)' }}>
@@ -261,6 +281,7 @@ function DevicePage() {
                 onClose={() => setFocusMetric(null)}
               />
             )}
+            <HealthLineCard hostId={hostId} range={range} />
             {isUps ? (
               <UpsOverviewTab
                 battery={battery}
@@ -277,6 +298,8 @@ function DevicePage() {
             ) : (
               <OverviewTab hostId={hostId} cpu={cpu} mem={mem} rt={rt} pl={pl} focus={focusCharted ? focusMetric : null} />
             )}
+            <MeasuredValuesSection hostId={hostId} range={range} />
+            <CustomValuesCard hostId={hostId} />
             <PollHistory hostId={hostId} />
             </div>
           )}
@@ -291,6 +314,7 @@ function DevicePage() {
                   ifData={ifData.data}
                   latestPoll={latestPoll}
                   closeTo={devicePath(hostId, 'interfaces')}
+                  flowTo={flowHidden ? null : flowTalkersPath(hostId, openInterface)}
                 />
               )}
               <InterfaceTab

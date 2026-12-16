@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
-import type { AvailabilityTransition, HostHealth } from './monitoring';
+import type { AvailabilityTransition, HealthReason, HostHealth } from './monitoring';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -307,6 +307,42 @@ export function useHostHealth(hostId: number | null) {
     queryKey: ['device-health', hostId],
     queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/health`, { signal }),
     enabled: hostId != null,
+    retry: false,
+  });
+}
+
+/** One change inside the window, as the server sends it. */
+export interface HealthHistoryChange {
+  at: string;
+  old_state: string;
+  new_state: string;
+  reason: HealthReason | null;
+}
+
+export interface HealthHistory {
+  host_id: number;
+  start: string;
+  end: string;
+  /** The host is polled now. */
+  polled: boolean;
+  /** How far the line may be drawn: the end while polled, else its newest poll (null: never). */
+  tracked_until: string | null;
+  /** The state the window opens with (the newest change before it); null: none stored. */
+  state_at_start: string | null;
+  reason_at_start: HealthReason | null;
+  changes: HealthHistoryChange[];
+}
+
+/**
+ * The host's stored health changes over the last `hours` and the state the
+ * window opens with (`netcontrol/health_history.py`); 404 for a host the
+ * caller cannot read.
+ */
+export function useHostHealthHistory(hostId: number | null, hours: number, enabled = true) {
+  return useQuery<HealthHistory>({
+    queryKey: ['device-health-history', hostId, hours],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/health-history?hours=${hours}`, { signal }),
+    enabled: hostId != null && enabled,
     retry: false,
   });
 }

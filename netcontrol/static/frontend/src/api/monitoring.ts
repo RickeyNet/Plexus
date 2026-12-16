@@ -310,6 +310,8 @@ export interface HealthReason {
 /** `GET /api/monitoring/hosts/{id}/health`. */
 export interface HostHealth {
   host_id: number;
+  /** Its inventory address (the device page's answer only). */
+  ip_address?: string;
   state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
   reachability: string;
   reasons: HealthReason[];

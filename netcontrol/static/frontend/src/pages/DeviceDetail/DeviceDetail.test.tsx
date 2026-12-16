@@ -28,7 +28,8 @@ vi.mock('react-router', async (importOriginal) => {
   };
 });
 
-vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { feature_visibility_hidden: ['traffic-analysis'] } }) }));
+const auth = vi.hoisted(() => ({ feature_access: [] as string[] }));
+vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { ...auth, feature_visibility_hidden: ['traffic-analysis'] } }) }));
 vi.mock('@/pages/Routing/routingHooks', () => ({ useCanReadRouting: () => false }));
 vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '24h' }) }));
 vi.mock('@/api/deviceDetail', () => ({
@@ -56,8 +57,10 @@ vi.mock('@/pages/Monitoring/WirelessApsPanel', () => ({ WirelessApsPanel: () => 
 vi.mock('@/pages/Software/DeviceLifecycle', () => ({ DeviceLifecycle: () => null }));
 vi.mock('@/pages/Virtualization/HostClusters', () => ({ HostClusters: () => null }));
 vi.mock('./DeviceInfoBar', () => ({ DeviceInfoBar: () => null }));
+vi.mock('./HealthLineCard', () => ({ HealthLineCard: () => null }));
 vi.mock('./HostDependencies', () => ({ HostDependencies: () => null }));
 vi.mock('./PollHistory', () => ({ PollHistory: () => null }));
+vi.mock('./CustomValuesCard', () => ({ CustomValuesCard: () => null }));
 
 function render(entries: string[]) {
   return renderToStaticMarkup(
@@ -136,6 +139,15 @@ describe('DeviceDetail', () => {
     expect(render(['/devices/5'])).not.toContain('Shaded:');
     overview.cpu = undefined;
     overview.band = undefined;
+  });
+
+  it('opens a trace from or to the device, for a user who has the map', () => {
+    expect(render(['/devices/5'])).not.toContain('/topology');
+    auth.feature_access = ['topology'];
+    const html = render(['/devices/5']);
+    auth.feature_access = [];
+    expect(html).toContain('href="/topology?trace_src=192.0.2.10"');
+    expect(html).toContain('href="/topology?trace_dst=192.0.2.10"');
   });
 
   it('Back returns to the page it came from, else to Devices', () => {
