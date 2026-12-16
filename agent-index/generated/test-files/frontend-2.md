@@ -4,6 +4,14 @@
 
 Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
+## netcontrol/static/frontend/src/pages/Software/
+
+- `AdvisoryModal.test.tsx`
+- `EntryIds.test.tsx`
+- `LifecycleModals.test.tsx`
+- `connectivity.test.tsx`
+- `helpers.test.ts`
+
 ## netcontrol/static/frontend/src/pages/StateCaptures/
 
 - `stateCaptures.test.tsx`: State Captures: the list, one capture, a comparison, the state section of a deployment and the helpers behind them.

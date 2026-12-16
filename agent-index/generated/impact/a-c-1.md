@@ -134,7 +134,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
 - Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
 - Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+22)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+23)
 
 ## `arp_table`
 

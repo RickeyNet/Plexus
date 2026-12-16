@@ -369,6 +369,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `SecurityCheckTab.test.tsx`
 - `ServerAgentsSection.test.tsx`
 - `Settings.test.tsx`
+- `SystemHealthSection.test.tsx`: Settings > System > System health: the poll loop line and its behind warning, the recent sweeps, the background jobs, the receivers' drops…
 - `TagModal.test.tsx`
 - `UpdateProgressPanel.test.tsx`
 - `UserModals.test.tsx`
@@ -383,11 +384,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `skipTypes.test.ts`
 - `validationRules.test.ts`
 - `webhookForm.test.ts`
-
-## netcontrol/static/frontend/src/pages/Software/
-
-- `AdvisoryModal.test.tsx`
-- `EntryIds.test.tsx`
-- `LifecycleModals.test.tsx`
-- `connectivity.test.tsx`
-- `helpers.test.ts`

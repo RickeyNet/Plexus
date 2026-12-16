@@ -90,6 +90,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `SkipTypesField.tsx`: The interface types left out of the poll, typed as ifType numbers separated by commas.
 - `StatusLine.tsx`: exports FormStatus, StatusLine
 - `SyslogTlsSection.tsx`: Settings > Syslog & Traps: the server certificate of the syslog TLS receiver (generate, upload, remove) and the client CA of mutual TLS.
+- `SystemHealthSection.tsx`: Plexus's own poller: sweeps, background loops, receivers and queues.
 - `SystemTab.tsx`: exports SystemTab
 - `TagModal.tsx`: Creates a tag (`tag` null) or renames, recolors and redescribes one.
 - `TokenExpiryField.tsx`: The expiry date of an MCP token: today up to `expiryMaxDays` ahead (UTC).
@@ -111,6 +112,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `oidcSettings.ts`: exports OIDC_CALLBACK_PATH, OIDC_MAX_GROUP_MAPPINGS, OIDC_BUTTON_LABEL_MAX, oidcRedirectUri, parseGroupLines, updateMapping, removeMapping, oidcProblem, SAML_MAX_CERTS, samlProblem (+2)
 - `securityCheck.ts`: A setting as plain text: booleans as Yes / No, lists joined, nested objects as "key: value" pairs.
 - `skipTypes.ts`: The ifType numbers (1 to 1000) in a comma- or space-separated text, sorted, without repeats.
+- `systemHealth.ts`: exports LOOP_TASK_LABELS, QUEUE_KIND_LABELS, formatSeconds, pollLoopSummary, receiverDropped
 - `unsaved-context.ts`: exports UnsavedRegistry, UnsavedContext, isDirty, useUnsavedRegistry, useReportUnsaved
 - `updateSteps.ts`: exports UpdateStepState, UpdateStepView, UpdateStepsModel, UPDATE_STAGE_LABELS, updateStepsModel
 - `useSavedDraft.ts`: Editable copy of a server value for a Settings form that saves on demand.

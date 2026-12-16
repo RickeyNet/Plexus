@@ -67,6 +67,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/poller_health.py:record_sweep` uses `record_poll_sweep`
   - `netcontrol/poller_health.py:snapshot` uses `list_poll_sweeps`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_poll_sweeps`
+- Candidate tests: `tests/test_poller_health.py`
 
 ## `power_feeds`
 
