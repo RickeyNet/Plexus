@@ -77,3 +77,4 @@
 - `0221_endpoint_tracking.py`: Migration 0221: endpoint tracking (``netcontrol/routes/endpoint_tracking.py``, ``routes/db/endpoint_tracking.py``).
 - `0222_host_health_transitions.py`: Migration 0222: the host health history (``netcontrol/health_history.py``, ``routes/db/host_health.py``).
 - `0223_report_delivery.py`: Migration 0223: a scheduled report run keeps how its delivery went.
+- `0224_meraki_client_signal.py`: Migration 0224: Meraki clients, the signal the vendor reported.

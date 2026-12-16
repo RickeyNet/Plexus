@@ -11,6 +11,8 @@ import ipaddress
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.integrations.meraki.wireless import SIGNAL_KEY
+
 _STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -60,6 +62,44 @@ def _global_ipv6(raw: Any) -> str:
     return str(addr)
 
 
+# The client list (``networks/{id}/clients``) carries no signal. Meraki gives
+# it in the beta organization read ``wireless/devices/signalQuality/byClient``
+# (``wireless.SIGNAL_PATH``): rows of ``{"client": {"mac"}, "network": {"id"},
+# "rssi", "snr"}``. A reading outside this range is not a signal strength.
+_SIGNAL_RANGE = (-120, -1)
+
+
+def signal_by_client(pages: Any) -> dict[tuple[str, str], int]:
+    """``{(network id, MAC): rssi dBm}`` from the signal quality by client
+    read (rows, or pages with ``items``). A row with no readable ``rssi``, or
+    one outside -120..-1 dBm, is left out: its client's signal is unknown."""
+    rows: list[Any] = []
+    for page in pages if isinstance(pages, list) else [pages]:
+        if isinstance(page, dict) and isinstance(page.get("items"), list):
+            rows.extend(page["items"])
+        else:
+            rows.append(page)
+    out: dict[tuple[str, str], int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        client: Any = row.get("client")
+        network: Any = row.get("network")
+        if not isinstance(client, dict) or not isinstance(network, dict):
+            continue
+        mac = normalize_mac(client.get("mac"))
+        raw = row.get("rssi")
+        if not mac or not network.get("id") or raw is None or isinstance(raw, bool):
+            continue
+        try:
+            value = round(float(raw))
+        except TypeError, ValueError, OverflowError:
+            continue
+        if _SIGNAL_RANGE[0] <= value <= _SIGNAL_RANGE[1]:
+            out[(str(network["id"]), mac)] = value
+    return out
+
+
 def search_entry(row: dict[str, Any]) -> dict[str, Any]:
     """A stored client in the shape of a MAC tracking search result.
 
@@ -101,10 +141,13 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
     keeps its most recent sighting. ``ip_address`` is Meraki's ``ip`` (IPv4)
     and ``ip6_address`` its ``ip6``, the global IPv6 address
     (``_global_ipv6``); the link-local ``ip6Local`` is not kept.
+    ``signal_dbm`` is the client's rssi from the organization's signal
+    quality read (``signal_by_client``), ``None`` when it has none.
     """
     now = (collected_at or datetime.now(UTC)).astimezone(UTC).strftime(_STAMP_FORMAT)
     network_names = {n.get("id"): n.get("name") for n in raw.get("networks") or [] if isinstance(n, dict)}
     device_names = {d.get("serial"): d.get("name") for d in raw.get("devices") or [] if isinstance(d, dict)}
+    signals = signal_by_client((raw.get("org") or {}).get(SIGNAL_KEY))
     records: dict[tuple[str, str], dict[str, Any]] = {}
     for net_id, detail in (raw.get("networks_detail") or {}).items():
         for client in (detail or {}).get("clients") or []:
@@ -128,6 +171,7 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
                 "manufacturer": _text(client.get("manufacturer")),
                 "ssid": _text(client.get("ssid")),
                 "status": _text(client.get("status")),
+                "signal_dbm": signals.get((_text(net_id), mac)),
                 "first_seen": _stamp(client.get("firstSeen"), now),
                 "last_seen": _stamp(client.get("lastSeen"), now),
             }

@@ -759,6 +759,54 @@ async def test_meraki_collection_without_the_beta_radio_status(refusal, recorded
     assert calls == []
 
 
+async def test_meraki_collection_reads_the_signal_by_client_and_joins_it():
+    """The signal quality read is early access (a refusal is no warning) and
+    its rows join the client list by network and MAC."""
+    path = "organizations/1/wireless/devices/signalQuality/byClient"
+    payloads = {
+        "organizations/1": {"id": "1", "name": "Example Org"},
+        "organizations/1/networks": [{"id": "N_1", "name": "Branch 1", "productTypes": ["wireless"]}],
+        "organizations/1/devices": [
+            {"serial": "Q2AA-AAAA-0001", "model": "MR46", "networkId": "N_1", "productType": "wireless"}
+        ],
+        "networks/N_1/clients": [
+            {"mac": "aa:bb:cc:00:03:01", "ssid": "Staff", "description": "with"},
+            {"mac": "aa:bb:cc:00:03:02", "ssid": "Staff", "description": "without"},
+        ],
+    }
+    refused = False
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called = request.url.path.removeprefix("/api/v1/")
+        if called == path:
+            seen.append(dict(request.url.params))
+            if refused:
+                return httpx.Response(403, json={"errors": ["refused"]})
+            row = {"client": {"id": "k", "mac": "AA:BB:CC:00:03:01"}, "network": {"id": "N_1"}, "rssi": -58, "snr": 35}
+            return httpx.Response(200, json={"items": [row]})
+        if called in payloads:
+            return httpx.Response(200, json=payloads[called])
+        return httpx.Response(404, json={"errors": ["n/a"]})
+
+    async def collect() -> dict:
+        async with MerakiClient(
+            "test-key", transport=httpx.MockTransport(handler), requests_per_second=10, max_retries=0
+        ) as meraki:
+            return await collect_organization(meraki, "1", {})
+
+    from netcontrol.integrations.meraki.clients import client_records
+
+    raw = await collect()
+    assert seen[0]["timespan"] == "3600"
+    assert {r["description"]: r["signal_dbm"] for r in client_records(raw)} == {"with": -58, "without": None}
+    refused = True
+    raw = await collect()
+    assert meraki_wireless.SIGNAL_KEY not in raw["org"]
+    assert not [e for e in raw["errors"] if e["path"] == path]
+    assert {r["signal_dbm"] for r in client_records(raw)} == {None}
+
+
 def test_meraki_sample_radios_are_off_in_the_planner_and_in_wireless_alike():
     raw = build_sample_raw(16)
     section = {a["serial"]: a for a in meraki_wireless.access_points(raw)}
@@ -989,3 +1037,79 @@ def test_client_search_joins_the_wired_port_from_mac_tracking(admin):
 
     assert admin.raw.portal.call(lookup, {other}) == {}
     assert known in admin.raw.portal.call(lookup, {group})
+
+
+def test_client_signal_is_the_vendor_reading_and_unknown_when_missing(admin):
+    from netcontrol.integrations.meraki.clients import client_records
+
+    def client(mac: str, name: str) -> dict:
+        return {"mac": mac, "ssid": "Staff", "description": name}
+
+    # The client list has no signal; the organization's signalQuality/byClient
+    # read (paged, rows under ``items``) does.
+    def reading(mac: str, rssi: object, network: str = "N1") -> dict:
+        return {
+            "client": {"id": "k1", "mac": mac},
+            "network": {"id": network, "name": "Branch"},
+            "rssi": rssi,
+            "snr": 30,
+        }
+
+    raw = {
+        "networks": [{"id": "N1", "name": "Branch"}, {"id": "N2", "name": "Other"}],
+        "devices": [],
+        "org": {
+            meraki_wireless.SIGNAL_KEY: [
+                {
+                    "items": [
+                        reading("AA:BB:CC:00:02:01", -61),
+                        reading("aa:bb:cc:00:02:03", 0),
+                        reading("aa:bb:cc:00:02:05", "n/a"),
+                        reading("aa:bb:cc:00:02:06", -55, network="N2"),
+                    ]
+                },
+                reading("aa:bb:cc:00:02:04", -70.4),
+            ]
+        },
+        "networks_detail": {
+            "N1": {
+                "clients": [
+                    client("aa:bb:cc:00:02:01", "sig-with"),
+                    client("aa:bb:cc:00:02:02", "sig-without"),
+                    client("aa:bb:cc:00:02:03", "sig-zero"),
+                    client("aa:bb:cc:00:02:04", "sig-float"),
+                    client("aa:bb:cc:00:02:05", "sig-junk"),
+                    client("aa:bb:cc:00:02:06", "sig-other-network"),
+                ]
+            }
+        },
+    }  # fmt: skip
+    records = {r["description"]: r["signal_dbm"] for r in client_records(raw)}
+    assert records == {
+        "sig-with": -61,
+        "sig-without": None,
+        "sig-zero": None,
+        "sig-float": -70,
+        "sig-junk": None,
+        "sig-other-network": None,
+    }
+    # No signal read at all (not wireless, or the beta read refused): all unknown.
+    no_read = {**raw, "org": {}}
+    assert {r["signal_dbm"] for r in client_records(no_read)} == {None}
+
+    async def store(rows: list[dict]) -> int:
+        org = await db.create_meraki_org(name="Signal Org")
+        await db.upsert_meraki_clients(org["id"], rows)
+        return int(org["id"])
+
+    admin.raw.portal.call(store, client_records(raw))
+    found = {c["name"]: c for c in admin.get(f"{API}/clients").json()["clients"]}
+    assert found["sig-with"]["signal_dbm"] == -61
+    assert found["sig-without"]["signal_dbm"] is None and found["sig-zero"]["signal_dbm"] is None
+
+    # A later collection without a reading clears it: never a stale signal.
+    later = [dict(r, signal_dbm=None) for r in client_records(raw) if r["description"] == "sig-with"]
+    org_ref = found["sig-with"]["org_ref"]
+    admin.raw.portal.call(db.upsert_meraki_clients, org_ref, later)
+    again = {c["name"]: c for c in admin.get(f"{API}/clients").json()["clients"]}
+    assert again["sig-with"]["signal_dbm"] is None

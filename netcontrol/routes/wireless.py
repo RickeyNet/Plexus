@@ -179,8 +179,9 @@ async def wireless_ap_history(
 
 def _client_entry(row: dict, ap: dict | None, wired: dict | None) -> dict[str, Any]:
     """A Meraki wireless client with the AP it last used and, when MAC
-    tracking learned it on an access port, the wired port. Signal strength
-    and onboarding failures are not collected, so they are ``None``."""
+    tracking learned it on an access port, the wired port. ``signal_dbm`` is
+    the vendor-reported signal, ``None`` (unknown) when it gave none;
+    onboarding failures are not collected, so they are ``None``."""
     return {
         "mac_address": row.get("mac_address") or "",
         "ip_address": row.get("ip_address") or "",
@@ -200,7 +201,7 @@ def _client_entry(row: dict, ap: dict | None, wired: dict | None) -> dict[str, A
         "ap_name": (ap or {}).get("name") or row.get("device_name") or "",
         "ap_id": (ap or {}).get("id"),
         "ap_state": (ap or {}).get("state"),
-        "signal_dbm": None,
+        "signal_dbm": row.get("signal_dbm"),
         "failures": None,
         "wired": wired,
     }

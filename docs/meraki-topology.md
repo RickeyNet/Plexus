@@ -887,7 +887,7 @@ organization.
 
 With the **Wireless** option (`include_wireless`, on by default) and at
 least one MR (or CW) access point in the organization, each collection
-makes five more organization calls and one per network with an RF profile
+makes six more organization calls and one per network with an RF profile
 in use, never one per AP:
 
 - `GET /organizations/{organizationId}/wireless/clients/overview/byDevice`
@@ -909,6 +909,14 @@ in use, never one per AP:
   `DOWN_ADMIN`, `DOWN_AUTO`, `DOWN_FAILURE` or `NO_SSID` shows as off. An
   organization without early API access refuses this call, which is no
   collection warning: its radios that are down then show as before;
+- `GET /organizations/{organizationId}/wireless/devices/signalQuality/byClient`
+  (`getOrganizationWirelessDevicesSignalQualityByClient`, **beta**, `perPage`
+  1000, `timespan` 3600): per wireless client its `rssi` (dBm, averaged over
+  the last hour), joined to the client by network and MAC. The client list
+  has no signal, so this feeds the wireless client search
+  (`GET /api/monitoring/wireless/clients`); a client missing from it, or an
+  organization without early API access (refused, no collection warning),
+  has an unknown signal;
 - `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice`
   (`getOrganizationWirelessRfProfilesAssignmentsByDevice`, `perPage`
   1000): the RF profile of each AP, and then for each network where an AP
@@ -1262,7 +1270,7 @@ it shows. The selector appears only when the export includes an integration.
 | `GET` | `/api/topology` | Topology graph; Meraki nodes carry `source: "meraki"` and a `meraki` reference |
 | `GET` | `/api/topology/search/deep?q=` | Search collected Meraki detail; returns node references and snippets |
 | `GET` | `/api/topology/export.html` | Interactive HTML map (`?group_id=`, `?download=1` to save, `?path=` the Path Mode picks and traffic as JSON, to embed the path and its traces, `?engine=0` to leave out the offline path tracer) |
-| `GET` | `/api/topology/path?source=&destination=` | Trace a flow hop by hop across every device on the map, request and replies. Optional `source_node`, `destination_node` (map node ids of the ends), `protocol` (`tcp`, `udp`, `icmp`, empty for any traffic), `port`, `destination_app` and `source_user` (the user the flow is from); see [path-trace.md](path-trace.md#api-reference) |
+| `GET` | `/api/topology/path?source=&destination=` | Trace a flow hop by hop across every device on the map, request and replies. Optional `source_node`, `destination_node` (map node ids of the ends), `protocol` (`tcp`, `udp`, `icmp`, empty for any traffic), `port`, `destination_app`, `source_user` (the user the flow is from) and `as_of` (a past date); see [path-trace.md](path-trace.md#api-reference) |
 | `GET` | `/api/topology/reachability?destination=` | Reachability sweep: the same trace from every source network the filters keep (`kinds`, `vlans`, `name`, `exclude`, `sites`, `within`, `in_vpn`, `sources`, `providers`), as JSON, a spreadsheet with fitted columns, a Summary tab of the counts by verdict and a tab per verdict (`format=xlsx`) or `format=csv` (the counts after the rows), a file download narrowed to one `verdict`; see [path-trace.md](path-trace.md#reachability-sweep) |
 | `GET` | `/api/sources/nodes?org_ref=&node_id=` | Detail sections for one Meraki node |
 | `GET` | `/api/sources` | List organizations and default collection options |
