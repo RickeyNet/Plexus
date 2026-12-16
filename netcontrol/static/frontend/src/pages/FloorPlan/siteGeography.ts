@@ -81,7 +81,7 @@ export function siteState(site: GeoSiteSummary): { label: string; tone: Tone } {
 }
 
 /** "2 down, 1 warning, 4 OK": the site's hosts by state, worst first; empty with no host. */
-export function siteCounts(site: GeoSiteSummary): string {
+export function siteCounts(site: Pick<GeoSiteSummary, 'health_counts'>): string {
   return SEVERITY.filter((state) => (site.health_counts?.[state] ?? 0) > 0)
     .map((state) => `${site.health_counts?.[state]} ${state === 'ok' ? 'OK' : state}`)
     .join(', ');

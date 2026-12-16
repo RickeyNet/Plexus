@@ -596,7 +596,7 @@ not queued (each needs a choice first).
   `tests/test_remote_poller_checks.py` (new), `tests/test_remote_pollers.py`,
   `docs/remote-pollers.md`, `docs/service-monitoring.md`, `docs/path-tests.md`,
   `docs/api-reference.md`, `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
-- [ ] **MP-13 [M]: Geographic site map** - sites store `lat` / `lng` and
+- [x] **MP-13 [M]: Geographic site map** - sites store `lat` / `lng` and
   `GET /api/geo/overview` counts their devices up and down
   (`routes/db/geolocation.py`), but nothing draws them: the topology and
   floor plans place devices, no page places sites on a map with their
@@ -615,8 +615,18 @@ not queued (each needs a choice first).
   `pages/FloorPlan/SiteMap.tsx`, `siteGeography.ts`, `worldOutline.ts`,
   `SiteMap.test.tsx`, `FloorPlan.tsx`, `api/floorPlan.ts`,
   `lib/breadcrumbs.ts`, `App.tsx`, `docs/floor-plan.md`, `CHANGELOG.md`.
-  Left: a site's list of flagged devices. The outline is hand-picked points; a
-  detailed one needs a map data package (a dependency choice).
+  *Done 2026-12-16 (part 3 of 3): a site's marker or listed name opens its
+  down, unreachable, critical and warning devices (`?site=<id>`), from
+  `GET /api/geo/sites/{site_id}/flagged-hosts`, which evaluates health as the
+  map counts do and includes reasons only with Monitoring access. The same
+  permission gates links to the device and the reason; files: `netcontrol/routes/geolocation.py`,
+  `routes/db/geolocation.py`, `tests/test_geolocation.py`,
+  `netcontrol/static/frontend/src/` `pages/FloorPlan/SiteFlaggedModal.tsx`,
+  `SiteMap.tsx`, `siteGeography.ts`, `SiteMap.test.tsx`, `api/floorPlan.ts`,
+  `lib/clickable.ts`, `components/Modal.tsx` (focus returns to the marker),
+  `docs/floor-plan.md`, `agent-index/frontend/monitoring-ux.md`, `CHANGELOG.md`.*
+  Left: the outline is hand-picked points; a detailed one needs a map data
+  package (a dependency choice).
 - [ ] **MP-14 [S]: Drill-down remnants** - left by MC-06, MC-14, MC-18:
   `RouteSnapshotsModal` names its device only in the dialog title, unlinked
   (rule 1); an old Graph Templates, Host Templates or Graph Trees link

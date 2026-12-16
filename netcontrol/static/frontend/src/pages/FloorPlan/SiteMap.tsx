@@ -1,8 +1,11 @@
 import { Badge } from '@/components/Badge';
 import { EmptyState } from '@/components/EmptyState';
+import { clickableProps } from '@/lib/clickable';
 import type { GeoSiteSummary } from '@/api/floorPlan';
 import type { Tone } from '@/lib/severity';
+import { useDetailParam } from '@/lib/useLinkedParam';
 
+import { SiteFlaggedModal } from './SiteFlaggedModal';
 import { mapView, placeSites, siteCounts, siteState } from './siteGeography';
 import { WORLD_PATH } from './worldOutline';
 
@@ -15,8 +18,20 @@ const TONE_COLOR: Record<Tone, string> = {
   neutral: 'var(--text-muted)',
 };
 
-/** Sites on a world map in the color of their health, with the same sites listed below. */
+/** The site whose flagged devices are open, so Back from a device returns to them. */
+const SITE_PARAM = 'site';
+
+function parseSiteId(value: string | null): number | null {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Sites on a world map in the color of their health, with the same sites
+ * listed below. A marker or a listed name opens the site's flagged devices.
+ */
 export function SiteMap({ sites }: { sites: readonly GeoSiteSummary[] }) {
+  const detail = useDetailParam(SITE_PARAM, parseSiteId);
   if (sites.length === 0) {
     return <EmptyState message="No sites yet" description="Add a site with a latitude and longitude to see it on the map." />;
   }
@@ -35,7 +50,7 @@ export function SiteMap({ sites }: { sites: readonly GeoSiteSummary[] }) {
       ) : (
         <svg
           viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
-          role="img"
+          role="group"
           aria-label={`Map of ${located.length} site${located.length === 1 ? '' : 's'}`}
           style={{
             width: '100%',
@@ -55,7 +70,13 @@ export function SiteMap({ sites }: { sites: readonly GeoSiteSummary[] }) {
             const state = siteState(site);
             const counts = siteCounts(site);
             return (
-              <g key={site.id} data-site={site.id}>
+              <g
+                key={site.id}
+                data-site={site.id}
+                aria-label={`Flagged devices of ${site.name}: ${state.label}`}
+                style={{ cursor: 'pointer' }}
+                {...clickableProps(() => detail.open(site.id))}
+              >
                 <title>{`${site.name}: ${state.label}${counts ? ` (${counts})` : ''}`}</title>
                 <circle
                   cx={x}
@@ -72,17 +93,29 @@ export function SiteMap({ sites }: { sites: readonly GeoSiteSummary[] }) {
           })}
         </svg>
       )}
-      <SiteList title="On the map" sites={located.map((l) => l.site)} />
+      <SiteList title="On the map" sites={located.map((l) => l.site)} onOpen={detail.open} />
       <SiteList
         title="Not on the map"
         note="These sites have no latitude and longitude."
         sites={unlocated}
+        onOpen={detail.open}
       />
+      {detail.value != null && <SiteFlaggedModal key={detail.value} siteId={detail.value} onClose={detail.close} />}
     </div>
   );
 }
 
-function SiteList({ title, note, sites }: { title: string; note?: string; sites: readonly GeoSiteSummary[] }) {
+function SiteList({
+  title,
+  note,
+  sites,
+  onOpen,
+}: {
+  title: string;
+  note?: string;
+  sites: readonly GeoSiteSummary[];
+  onOpen: (siteId: number) => void;
+}) {
   if (sites.length === 0) return null;
   return (
     <section className="card" aria-label={title}>
@@ -95,7 +128,14 @@ function SiteList({ title, note, sites }: { title: string; note?: string; sites:
           return (
             <li key={site.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', padding: '0.2rem 0' }}>
               <Badge tone={state.tone} size="sm">{state.label}</Badge>
-              <strong>{site.name}</strong>
+              <button
+                type="button"
+                className="btn-link"
+                aria-label={`Flagged devices of ${site.name}`}
+                onClick={() => onOpen(site.id)}
+              >
+                {site.name}
+              </button>
               {counts && <span className="text-muted">{counts}</span>}
             </li>
           );

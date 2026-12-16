@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Floor plans: on the **Site map**, selecting a site's marker or name lists its down, unreachable, critical and warning devices. With Monitoring access, the list also shows why each device is flagged and links to its device page.
 - Floor plans: a new **Site map** tab draws each site with a latitude and longitude on a world map, colored by the worst health of its devices, and lists the sites that have no location.
 - Fixed: Floor plans: the green, red and gray counts under each site now follow the same device health as **Monitoring > Devices**, so devices that are unreachable behind a down device show red. `GET /api/geo/overview` also gives each site's worst health state and device counts by state (`health_state`, `health_counts`), over the devices you may see.
 - Wireless: **Monitoring > Devices > Wireless clients** searches the Meraki wireless clients by MAC, IP, name or access point and shows each one's access point, signal, failed joins over 24 hours and the switch port it was found on. What Meraki or MAC tracking did not give reads as not read, not reported or not found, never zero.

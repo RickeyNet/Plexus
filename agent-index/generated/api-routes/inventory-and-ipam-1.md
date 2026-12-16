@@ -44,6 +44,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 - `GET /api/geo/floors/{floor_id}/plans/{plan_id}/image` → `get_floor_plan_image_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/floors/{floor_id}` → `get_geo_floor_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/overview` → `geo_overview_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `GET /api/geo/sites/{site_id}/flagged-hosts` → `get_geo_site_flagged_hosts_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/sites/{site_id}` → `get_geo_site_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/sites` → `list_geo_sites_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `POST /api/geo/floors/{floor_id}/image` → `upload_floor_image_api` · deps: `require_auth`, `require_feature_method('floor-plan')`

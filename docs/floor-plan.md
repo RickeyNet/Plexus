@@ -64,6 +64,16 @@ both a latitude and a longitude is not drawn; it is listed under **Not on the
 map**. Set both when you add the site; to change them on a site that exists,
 use the API (`PUT /api/geo/sites/{site_id}`).
 
+Select a marker, or a site's name in the lists below the map (from the
+keyboard: Tab to it, then Enter), to see its flagged devices: those that are
+**Down**, **Unreachable**, **Critical** or **Warning**, worst first, among the
+devices you may see. With access to **Monitoring**, each row links to its
+device page and says why it is flagged. Otherwise you see the device names,
+health states and counts, without reasons or links. Devices that are OK or
+Unknown are not listed; the counts above the list are the same as the marker's.
+A site with nothing flagged says so. The page address keeps the open site
+(`?site=<id>`), so **Back** from a device returns to the list.
+
 The map zooms to fit the located sites. Its outline is a rough sketch of the
 continents, meant for orientation only, and loads nothing from outside your
 server.
@@ -231,6 +241,7 @@ POST   /api/geo/sites
 GET    /api/geo/sites/{site_id}
 PUT    /api/geo/sites/{site_id}
 DELETE /api/geo/sites/{site_id}
+GET    /api/geo/sites/{site_id}/flagged-hosts
 POST   /api/geo/sites/{site_id}/floors
 GET    /api/geo/floors/{floor_id}
 PUT    /api/geo/floors/{floor_id}
@@ -255,6 +266,13 @@ plans, each once. `health_counts` counts them by state (`down`,
 the worst of those in that order (`null` for a site with no host). `unknown`
 is a host that nothing monitors and that has no problem open. `online_count`,
 `offline_count` and `unknown_count` count pins.
+
+`GET /api/geo/sites/{site_id}/flagged-hosts` returns `{site_id, name,
+health_counts, hosts}`: the same counts for one site, and its hosts that are
+`down`, `unreachable`, `critical` or `warning`, worst first. Each host carries
+`host_id`, `hostname`, `ip_address` and `state`. With the `monitoring` feature,
+each also carries `monitoring: {top_reason, reason_count}`, as in the health
+summary of `GET /api/monitoring/polls`. A site you may not see gives `404`.
 
 Create a site:
 

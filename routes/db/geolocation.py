@@ -841,20 +841,26 @@ async def get_geo_overview(group_ids: Iterable[int] | None = None) -> list:
         await db.close()
 
 
-async def get_geo_site_hosts(group_ids: Iterable[int] | None = None) -> list[dict]:
+async def get_geo_site_hosts(group_ids: Iterable[int] | None = None, *, site_id: int | None = None) -> list[dict]:
     """The hosts standing in each site (their own site, their rack's or a
     floor plan pin's, as ``get_group_scope_keys``), one row per site and
-    host: ``site_id``, ``host_id``, ``group_id``, ``pins`` (its pins on the
-    site's floor plans) and ``polled`` (it has a monitoring poll).
-    ``group_ids``: the hosts of those inventory groups only."""
-    where, params = "", ()
+    host: ``site_id``, ``host_id``, ``group_id``, ``hostname``,
+    ``ip_address``, ``pins`` (its pins on the site's floor plans) and
+    ``polled`` (it has a monitoring poll). ``group_ids``: the hosts of those
+    inventory groups only; ``site_id``: the hosts of that site only."""
+    conditions: list[str] = []
+    params: tuple = ()
     if group_ids is not None:
         scope_sql, params = group_ids_condition("h.group_id", group_ids)
-        where = f" WHERE {scope_sql}"
+        conditions.append(scope_sql)
+    if site_id is not None:
+        conditions.append("m.site_id = ?")
+        params = (*params, int(site_id))
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT m.site_id, h.id AS host_id, h.group_id, SUM(m.pin) AS pins,
+            """SELECT m.site_id, h.id AS host_id, h.group_id, h.hostname, h.ip_address, SUM(m.pin) AS pins,
                       CASE WHEN EXISTS (SELECT 1 FROM monitoring_polls mp WHERE mp.host_id = h.id)
                            THEN 1 ELSE 0 END AS polled
                FROM (SELECT site_id, id AS host_id, 0 AS pin FROM hosts
@@ -867,7 +873,7 @@ async def get_geo_site_hosts(group_ids: Iterable[int] | None = None) -> list[dic
                JOIN hosts h ON h.id = m.host_id"""
             + where
             + """
-               GROUP BY m.site_id, h.id, h.group_id""",  # nosec B608 - constant condition
+               GROUP BY m.site_id, h.id, h.group_id, h.hostname, h.ip_address""",  # nosec B608 - constant conditions
             params,
         )
         return rows_to_list(await cursor.fetchall())

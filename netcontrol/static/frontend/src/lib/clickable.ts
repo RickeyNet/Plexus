@@ -4,7 +4,7 @@ export interface ClickableProps {
   role?: 'button';
   tabIndex: 0;
   onClick: () => void;
-  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
+  onKeyDown: (e: KeyboardEvent<Element>) => void;
 }
 
 /** True for the keys that activate a button: Enter and Space. */

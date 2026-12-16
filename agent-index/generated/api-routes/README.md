@@ -11,7 +11,7 @@ Built-in FastAPI routes: method, full path, handler (router variable when not `r
 | [config-and-jobs-1.md](config-and-jobs-1.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows (part 1 of 2) | 14.7 |
 | [config-and-jobs-2.md](config-and-jobs-2.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows (part 2 of 2) | 6.0 |
 | [compliance-and-software.md](compliance-and-software.md) | Compliance, software versions, end of life, CVE feeds | 10.2 |
-| [inventory-and-ipam-1.md](inventory-and-ipam-1.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 2) | 12.7 |
+| [inventory-and-ipam-1.md](inventory-and-ipam-1.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 2) | 12.9 |
 | [inventory-and-ipam-2.md](inventory-and-ipam-2.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 2) | 13.3 |
 | [dcim-1.md](dcim-1.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 1 of 2) | 13.6 |
 | [dcim-2.md](dcim-2.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 2 of 2) | 6.5 |

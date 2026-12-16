@@ -312,21 +312,32 @@ def test_geo_overview_states_readable_host_health(monkeypatch, request):
             ("warn", mine, "192.0.2.11"),
             ("silent", mine, "192.0.2.12"),
             ("hidden", other, "192.0.2.13"),
+            ("elsewhere", other, "192.0.2.14"),
         ):
             ids[key] = await db_module.add_host(group, f"{key}-01", address, address_confirmed=True)
-        for key in ("warn", "hidden"):
+        for key in ("warn", "hidden", "elsewhere"):
             await db_module.create_monitoring_poll(ids[key], poll_status="ok")
-        await db_module.create_monitoring_alert(
+        ids["alert"] = await db_module.create_monitoring_alert(
             ids["warn"], None, "threshold", "cpu", "CPU 95%", "warning", dedup_key=f"{ids['warn']}:cpu:threshold"
         )
         await db_module.create_monitoring_alert(
             ids["hidden"], None, "threshold", "cpu", "CPU 99%", "critical", dedup_key=f"{ids['hidden']}:cpu:threshold"
+        )
+        await db_module.create_monitoring_alert(
+            ids["elsewhere"],
+            None,
+            "threshold",
+            "cpu",
+            "CPU 98%",
+            "critical",
+            dedup_key=f"{ids['elsewhere']}:cpu:threshold",
         )
         return ids
 
     ids = admin.raw.portal.call(_world)
     site = admin.post("/api/geo/sites", json={"name": "Health Site"}).json()["id"]
     empty = admin.post("/api/geo/sites", json={"name": "Health Empty Site"}).json()["id"]
+    elsewhere = admin.post("/api/geo/sites", json={"name": "Health Elsewhere Site"}).json()["id"]
     floor = admin.post(f"/api/geo/sites/{site}/floors", json={"name": "Ground"}).json()["id"]
     for key in ("warn", "hidden"):
         placed = admin.put(f"/api/geo/floors/{floor}/placements/{ids[key]}", json={"x_pct": 0.5, "y_pct": 0.5})
@@ -334,6 +345,7 @@ def test_geo_overview_states_readable_host_health(monkeypatch, request):
 
     async def _assign() -> None:
         await pg_raw.execute("UPDATE hosts SET site_id = $1 WHERE id = $2", site, ids["silent"])
+        await pg_raw.execute("UPDATE hosts SET site_id = $1 WHERE id = $2", elsewhere, ids["elsewhere"])
 
     admin.raw.portal.call(_assign)
 
@@ -355,6 +367,49 @@ def test_geo_overview_states_readable_host_health(monkeypatch, request):
     assert seen[site]["health_state"] == "warning"
     assert seen[site]["health_counts"] == _counts(warning=1, unknown=1)
     assert (seen[site]["online_count"], seen[site]["offline_count"], seen[site]["placed_device_count"]) == (1, 0, 1)
+
+    def _flagged(client, site_id: int) -> dict:
+        response = client.get(f"/api/geo/sites/{site_id}/flagged-hosts")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # The list is the site's own flagged hosts and agrees with the map counts:
+    # a flagged host of another site is not on it, nor is one with an unknown state.
+    operator = user_client(admin, "geo-operator", features=["floor-plan", "monitoring"], read_groups=[ids["mine"]])
+    admin_list = _flagged(admin, site)
+    assert [(h["host_id"], h["state"]) for h in admin_list["hosts"]] == [
+        (ids["hidden"], "critical"),
+        (ids["warn"], "warning"),
+    ]
+    assert admin_list["health_counts"] == rows[site]["health_counts"]
+    assert admin_list["name"] == "Health Site"
+
+    viewer_list = _flagged(viewer, site)
+    assert viewer_list["health_counts"] == seen[site]["health_counts"]
+    assert viewer_list["hosts"] == [
+        {"host_id": ids["warn"], "hostname": "warn-01", "ip_address": "192.0.2.11", "state": "warning"}
+    ]
+    operator_list = _flagged(operator, site)
+    assert operator_list["health_counts"] == _rows(operator)[site]["health_counts"]
+    assert len(operator_list["hosts"]) == 1
+    operator_host = dict(operator_list["hosts"][0])
+    details = operator_host.pop("monitoring")
+    assert operator_host == viewer_list["hosts"][0]
+    assert details["reason_count"] == 1
+    assert details["top_reason"]["alert_id"] == ids["alert"]
+    assert details["top_reason"]["message"] == "CPU 95%"
+    assert _flagged(admin, empty) == {
+        "site_id": empty,
+        "name": "Health Empty Site",
+        "health_counts": _counts(),
+        "hosts": [],
+    }
+    assert [h["host_id"] for h in _flagged(admin, elsewhere)["hosts"]] == [ids["elsewhere"]]
+    # A site with none of the caller's hosts reads like one that does not exist.
+    missing = viewer.get("/api/geo/sites/999999/flagged-hosts")
+    outside = viewer.get(f"/api/geo/sites/{elsewhere}/flagged-hosts")
+    assert missing.status_code == outside.status_code == 404
+    assert missing.json() == outside.json()
 
     assert rows[empty]["health_state"] is None
     assert rows[empty]["health_counts"] == _counts()
@@ -382,6 +437,10 @@ def test_geo_overview_counts_a_down_host_offline(monkeypatch, request):
     row = next(r for r in admin.get("/api/geo/overview").json() if r["id"] == site)
     assert row["health_state"] == "down" and row["health_counts"]["down"] == 1
     assert (row["online_count"], row["offline_count"], row["unknown_count"]) == (0, 1, 0)
+    listed = admin.get(f"/api/geo/sites/{site}/flagged-hosts").json()
+    assert [(h["host_id"], h["state"], h["monitoring"]["top_reason"]["kind"]) for h in listed["hosts"]] == [
+        (host, "down", "host_down")
+    ]
 
 
 # ── Floor plans (several per floor) ───────────────────────────────────────────

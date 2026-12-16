@@ -9,6 +9,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `FloorCanvas.tsx`: Renders one plan of a floor (its image) with that plan's device pins overlaid on top.
 - `FloorPlan.tsx`: exports FloorPlan
 - `PlanStrip.tsx`: The plan strip of the Floor Plans page, between the toolbar and the canvas: one tab per plan of the floor (the main plan marked "Main") and…
+- `SiteFlaggedModal.tsx`: The devices of one site that are down, unreachable, critical or warning, with why.
 - `SiteMap.tsx`: Sites on a world map in the color of their health, with the same sites listed below.
 - `modals.tsx`: exports EditableSite, SiteModal, AddSiteModal, AddFloorModal, EditFloorModal, UploadImageModal, ImageFileModal, FieldRow, ErrorBox
 - `planModals.tsx`: Dialogs for the plans of a floor on the Floor Plans page: upload several images as new plans (one request per file, in order, with progress…

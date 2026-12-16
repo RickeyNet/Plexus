@@ -65,12 +65,9 @@ Tab sources: `pages/Monitoring/Monitoring.tsx` (TABS),
 
 ## Surface map
 
-One row per component file that renders a host name, a monitored entity's
-name or a status badge. "Click" is
-what a row opens. Forms and pickers (rule, probe, service, path test, OID profile,
-certificate and inventory modals, the custom dashboard host variable) list
-hosts only to choose one and have no row; nor do the OID profile list, the
-dashboard list and switcher, the setup guide and Top Talkers (flow addresses).
+Components that show device or entity names or states. "Click" is what a
+row opens. Excludes forms and pickers (names for selection only), OID profile
+lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses).
 
 ### Monitoring (`pages/Monitoring/`)
 
@@ -111,12 +108,13 @@ dashboard list and switcher, the setup guide and Top Talkers (flow addresses).
 | Hardware | HardwareTab.tsx, DeviceCertificates.tsx (`#certificates`) | component, certificate | certificate, its reason: `?cert=<key>` | state badges, certificate reason line | - | - |
 | Overview | DeviceDetail.tsx, PollHistory.tsx (`#poll-history`) | poll, chart | nothing; `?metric=`: see MC-13 | status (error text in the title) | - | - |
 
-### Topology details pane and Inventory
+### Topology, Inventory and Floor Plans
 
 | URL | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
 | /topology | MerakiDetails.tsx | collected section row of an integration device | Expand | vendor values | names no inventory device; the device's entity view is linked above (NodeDetails) | - |
 | /inventory | Inventory.tsx, AddressConfirmation.tsx | host | side panel | awaiting-confirmation badge | - | - |
+| /floor-plan/map | SiteMap.tsx, SiteFlaggedModal.tsx | site marker, device | `?site=<id>`; device and reason links with Monitoring access | scoped counts, `reasonLine` with Monitoring access | - | - |
 
 ## Decisions
 
