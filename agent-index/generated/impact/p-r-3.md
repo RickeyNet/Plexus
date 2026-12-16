@@ -4,6 +4,21 @@
 
 Tables from p to r (part 3 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `rest_pollers`
+
+- Created in: base schema, 0214_rest_pollers
+- Queries (5):
+  - `routes/db/metrics.py`: `create_rest_poller`, `delete_rest_poller`, `get_rest_poller`, `list_rest_pollers`, `update_rest_poller`
+- Callers (7):
+  - `netcontrol/rest_pollers.py:_load_pollers` uses `list_rest_pollers`
+  - `netcontrol/routes/rest_pollers.py:create_rest_poller_api` uses `create_rest_poller` · `POST /api/rest-pollers` ← `api/restPollers.ts:useCreateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
+  - `netcontrol/routes/rest_pollers.py:delete_rest_poller_api` uses `delete_rest_poller` · `DELETE /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useDeleteRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
+  - `netcontrol/routes/rest_pollers.py:get_rest_poller_api` uses `get_rest_poller` · `GET /api/rest-pollers/{poller_id}`
+  - `netcontrol/routes/rest_pollers.py:list_rest_pollers_api` uses `list_rest_pollers` · `GET /api/rest-pollers` ← `api/restPollers.ts:useRestPollers` (used by `pages/Monitoring/RestPollersPanel.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`)
+  - `netcontrol/routes/rest_pollers.py:test_rest_poller_api` uses `get_rest_poller` · `POST /api/rest-pollers/{poller_id}/test` ← `api/restPollers.ts:useTestRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
+  - `netcontrol/routes/rest_pollers.py:update_rest_poller_api` uses `get_rest_poller`, `update_rest_poller` · `PUT /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useUpdateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
+- Candidate tests: `tests/test_rest_pollers.py`
+
 ## `rirs`
 
 - Created in: 0110_add_ipam_and_device_model_gaps

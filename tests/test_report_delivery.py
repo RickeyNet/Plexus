@@ -144,3 +144,146 @@ def test_saving_a_report_checks_its_channel(monkeypatch, request):
     assert save("").status_code == 201
     assert save("nope").status_code == 422
     assert save(5).status_code == 422
+
+
+# ── Email delivery, checked against a local SMTP test sender ────────────────
+
+
+class _SmtpSink:
+    """A tiny SMTP server on 127.0.0.1 that keeps what it is sent."""
+
+    def __init__(self) -> None:
+        self.envelopes: list[dict] = []
+
+    async def _handle(self, reader, writer) -> None:
+        env: dict = {"to": [], "from": ""}
+        writer.write(b"220 sink ready\r\n")
+        while line := await reader.readline():
+            cmd = line.decode().strip()
+            verb = cmd.upper()
+            if verb.startswith(("EHLO", "HELO")):
+                writer.write(b"250 sink\r\n")
+            elif verb.startswith("MAIL FROM:"):
+                env["from"] = cmd[10:].strip().strip("<>")
+                writer.write(b"250 ok\r\n")
+            elif verb.startswith("RCPT TO:"):
+                env["to"].append(cmd[8:].strip().strip("<>"))
+                writer.write(b"250 ok\r\n")
+            elif verb == "DATA":
+                writer.write(b"354 go\r\n")
+                await writer.drain()
+                data = b""
+                while not data.endswith(b"\r\n.\r\n"):
+                    data += await reader.readline()
+                env["data"] = data[:-5]
+                self.envelopes.append(env)
+                writer.write(b"250 queued\r\n")
+            elif verb == "QUIT":
+                writer.write(b"221 bye\r\n")
+                await writer.drain()
+                break
+            else:
+                writer.write(b"250 ok\r\n")
+            await writer.drain()
+        writer.close()
+
+
+@pytest.fixture
+async def smtp_sink(monkeypatch):
+    import asyncio
+
+    sink = _SmtpSink()
+    server = await asyncio.start_server(sink._handle, "127.0.0.1", 0)
+    sink.port = server.sockets[0].getsockname()[1]
+    # The test server is on loopback, which the outbound guard refuses.
+    monkeypatch.setattr(nc, "check_smtp_host", AsyncMock(return_value=None))
+    yield sink
+    server.close()
+    await server.wait_closed()
+
+
+def _email_channel(port: int) -> nc.ChannelConfig:
+    cfg = nc.sanitize_channel(
+        {
+            "id": "noc-mail",
+            "name": "NOC mail",
+            "type": "email",
+            "smtp_host": "127.0.0.1",
+            "smtp_port": port,
+            "smtp_use_tls": False,
+            "mail_from": "plexus@example.com",
+            "mail_to": "noc@example.com, oncall@example.com",
+        }
+    )
+    assert cfg is not None
+    return cfg
+
+
+async def test_email_delivery_attaches_the_files_to_the_right_recipients(monkeypatch, smtp_sink, channels):
+    from email import message_from_bytes, policy
+
+    monkeypatch.setattr(state, "NOTIFICATION_CHANNELS", [_channel(), _email_channel(smtp_sink.port)])
+    monkeypatch.setattr(
+        reporting_module.db,
+        "get_report_artifact",
+        AsyncMock(
+            side_effect=[
+                {"file_name": "availability_x.csv", "media_type": "text/csv", "content_text": "host,up\nr1,99.9\n"},
+                {"file_name": "availability_x.pdf", "media_type": "application/pdf", "content_blob": b"%PDF-1.4 test"},
+            ]
+        ),
+    )
+    outcome = {
+        "run_id": 41,
+        "row_count": 1,
+        "artifacts": [
+            {"id": 1, "file_name": "availability_x.csv"},
+            {"id": 2, "file_name": "availability_x.pdf"},
+        ],
+    }
+
+    assert await reporting_module._deliver_report_run(_DEF, "availability", {"channel_id": "noc-mail"}, outcome)
+
+    channels.assert_awaited_once_with(41, "sent", "NOC mail")
+    (env,) = smtp_sink.envelopes
+    assert env["from"] == "plexus@example.com"
+    assert env["to"] == ["noc@example.com", "oncall@example.com"]
+    msg = message_from_bytes(env["data"], policy=policy.default)
+    assert msg["Subject"] == "[Plexus] Report ready: Weekly availability"
+    assert "Rows: 1" in msg.get_body(("plain",)).get_content()
+    assert "The files are attached." in msg.get_body(("plain",)).get_content()
+    files = {p.get_filename(): p.get_content() for p in msg.iter_attachments()}
+    assert files["availability_x.csv"] == "host,up\nr1,99.9\n"
+    assert files["availability_x.pdf"] == b"%PDF-1.4 test"
+
+
+async def test_email_delivery_leaves_off_files_that_are_too_large(monkeypatch, smtp_sink, channels):
+    monkeypatch.setattr(state, "NOTIFICATION_CHANNELS", [_email_channel(smtp_sink.port)])
+    monkeypatch.setattr(reporting_module, "_REPORT_MAIL_MAX_BYTES", 10)
+    monkeypatch.setattr(
+        reporting_module.db,
+        "get_report_artifact",
+        AsyncMock(return_value={"file_name": "big.csv", "media_type": "text/csv", "content_text": "x" * 50}),
+    )
+    outcome = {"run_id": 5, "row_count": 3, "artifacts": [{"id": 9, "file_name": "big.csv"}]}
+
+    assert await reporting_module._deliver_report_run(_DEF, "availability", {"channel_id": "noc-mail"}, outcome)
+
+    from email import message_from_bytes, policy
+
+    msg = message_from_bytes(smtp_sink.envelopes[0]["data"], policy=policy.default)
+    assert list(msg.iter_attachments()) == []
+    body = msg.get_body(("plain",)).get_content()
+    assert "too large to attach" in body
+    assert "Reports > History" in body
+
+
+async def test_a_refused_mail_server_fails_the_delivery(monkeypatch, channels):
+    monkeypatch.setattr(state, "NOTIFICATION_CHANNELS", [_email_channel(1)])
+    monkeypatch.setattr(nc, "check_smtp_host", AsyncMock(return_value=None))
+    monkeypatch.setattr(reporting_module.db, "get_report_artifact", AsyncMock(return_value=None))
+
+    assert not await reporting_module._deliver_report_run(
+        _DEF, "availability", {"channel_id": "noc-mail"}, {"run_id": 6, "artifacts": []}
+    )
+    assert channels.await_args.args[1:3] == ("failed", "NOC mail")

@@ -517,10 +517,13 @@ not queued (each needs a choice first).
   `netcontrol/routes/reporting.py`, `routes/db/reporting.py`,
   `routes/database.py`, `routes/migrations/0223_report_delivery.py`,
   `tests/test_report_delivery.py`, `docs/reports.md`, `CHANGELOG.md`).
+  Slice 3 done 2026-12-15: an email channel attaches the run's files
+  (`_report_mail_files`, 8 MB cap, `attachments` on
+  `notification_channels.deliver`); checked against a local SMTP sink in
+  `tests/test_report_delivery.py`.
   Left: a channel picker in the Schedules editor (the channel list is
   admin-only, so it needs a list a `reports` user may read), delivery
-  shown in History, email with the files attached, SLA, alert and capacity
-  report types.*
+  shown in History, SLA, alert and capacity report types.*
 - [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
   count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
   serves controllers, APs and AP history), signal is read only in

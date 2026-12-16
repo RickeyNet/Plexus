@@ -573,7 +573,35 @@ async def _execute_report_run(
         raise HTTPException(status_code=500, detail="Report generation failed - see server logs")
 
 
-def _report_notice(report_def: dict, report_type: str, outcome: dict) -> dict:
+# The most file bytes one report email carries; larger runs are sent without
+# the files and say so (mail servers commonly refuse about 10 MB or more).
+_REPORT_MAIL_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _report_mail_files(outcome: dict) -> tuple[list[tuple[str, str, bytes]], str]:
+    """The files a run kept, as (name, media type, bytes) for an email, and
+    a note when they were left off for size."""
+    files: list[tuple[str, str, bytes]] = []
+    for kept in outcome.get("artifacts") or []:
+        full = await db.get_report_artifact(int(kept["id"])) if kept.get("id") else None
+        if not full:
+            continue
+        blob = full.get("content_blob")
+        if isinstance(blob, memoryview):
+            blob = blob.tobytes()
+        data = (
+            bytes(blob)
+            if isinstance(blob, (bytes, bytearray)) and len(blob) > 0
+            else str(full.get("content_text") or "").encode("utf-8")
+        )
+        name = os.path.basename(str(full.get("file_name") or f"artifact_{kept['id']}.txt"))
+        files.append((name, str(full.get("media_type") or "application/octet-stream"), data))
+    if sum(len(f[2]) for f in files) > _REPORT_MAIL_MAX_BYTES:
+        return [], "The files are too large to attach."
+    return files, ""
+
+
+def _report_notice(report_def: dict, report_type: str, outcome: dict, attached: bool = False, note: str = "") -> dict:
     """The notice a scheduled report's run is delivered as: shaped like an
     alert, so every channel type sends it (``notification_channels.deliver``)."""
     name = str(report_def.get("name") or report_type)
@@ -585,7 +613,9 @@ def _report_notice(report_def: dict, report_type: str, outcome: dict) -> dict:
     ]
     if files:
         lines.append(f"Files: {files}")
-    lines.append("Open Reports > History in Plexus to download them.")
+    if note:
+        lines.append(note)
+    lines.append("The files are attached." if attached else "Open Reports > History in Plexus to download them.")
     return {
         "event": "report",
         "alert_id": None,
@@ -619,7 +649,15 @@ async def _deliver_report_run(report_def: dict, report_type: str, params: dict, 
         await db.set_report_run_delivery(run_id, "failed", label, error)
         return False
     try:
-        await notification_channels.deliver(cfg, _report_notice(report_def, report_type, outcome))
+        files: list[tuple[str, str, bytes]] = []
+        note = ""
+        if cfg.type == "email":
+            files, note = await _report_mail_files(outcome)
+        notice = _report_notice(report_def, report_type, outcome, attached=bool(files), note=note)
+        if files:
+            await notification_channels.deliver(cfg, notice, files)
+        else:
+            await notification_channels.deliver(cfg, notice)
     except Exception as exc:
         # The text drops the channel's stored secrets (``_error_text``).
         error = notification_channels._error_text(cfg, exc)

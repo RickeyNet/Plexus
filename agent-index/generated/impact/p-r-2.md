@@ -106,12 +106,13 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 - Created in: base schema, 0010_add_report_artifacts_binary_payload
 - Queries (3):
   - `routes/db/reporting.py`: `create_report_artifact`, `get_report_artifact`, `get_report_artifacts`
-- Callers (4):
+- Callers (5):
   - `netcontrol/routes/reporting.py:_persist_report_artifacts` uses `create_report_artifact`
+  - `netcontrol/routes/reporting.py:_report_mail_files` uses `get_report_artifact`
   - `netcontrol/routes/reporting.py:download_report_artifact` uses `get_report_artifact` · `GET /api/reports/artifacts/{artifact_id}` ← `api/reports.ts:reportArtifactUrl` (used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`)
   - `netcontrol/routes/reporting.py:export_report_run_csv` uses `get_report_artifact`, `get_report_artifacts` · `GET /api/reports/runs/{run_id}/csv` ← `pages/Reports/GenerateReportTab.tsx:ResultBlock`, `pages/Reports/HistoryTab.tsx:HistoryTab`
   - `netcontrol/routes/reporting.py:list_report_run_artifacts` uses `get_report_artifacts` · `GET /api/reports/runs/{run_id}/artifacts` ← `api/reports.ts:useReportRunArtifacts` (used by `pages/Reports/ArtifactsModal.tsx`)
-- Candidate tests: `tests/test_offloop_cpu_work.py`, `tests/test_reporting_network_docs.py`
+- Candidate tests: `tests/test_offloop_cpu_work.py`, `tests/test_report_delivery.py`, `tests/test_reporting_network_docs.py`
 
 ## `report_definitions`
 
@@ -140,18 +141,3 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py:download_report_artifact` uses `get_report_run` · `GET /api/reports/artifacts/{artifact_id}` ← `api/reports.ts:reportArtifactUrl` (used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`)
   - `netcontrol/routes/reporting.py:list_report_runs` uses `get_report_runs` · `GET /api/reports/runs` ← `api/reports.ts:useReportRuns` (used by `pages/Reports/HistoryTab.tsx`)
 - Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_reporting_network_docs.py`, `tests/test_offloop_cpu_work.py`, `tests/test_report_delivery.py`, `tests/test_db_error_responses.py`
-
-## `rest_pollers`
-
-- Created in: base schema, 0214_rest_pollers
-- Queries (5):
-  - `routes/db/metrics.py`: `create_rest_poller`, `delete_rest_poller`, `get_rest_poller`, `list_rest_pollers`, `update_rest_poller`
-- Callers (7):
-  - `netcontrol/rest_pollers.py:_load_pollers` uses `list_rest_pollers`
-  - `netcontrol/routes/rest_pollers.py:create_rest_poller_api` uses `create_rest_poller` · `POST /api/rest-pollers` ← `api/restPollers.ts:useCreateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
-  - `netcontrol/routes/rest_pollers.py:delete_rest_poller_api` uses `delete_rest_poller` · `DELETE /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useDeleteRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
-  - `netcontrol/routes/rest_pollers.py:get_rest_poller_api` uses `get_rest_poller` · `GET /api/rest-pollers/{poller_id}`
-  - `netcontrol/routes/rest_pollers.py:list_rest_pollers_api` uses `list_rest_pollers` · `GET /api/rest-pollers` ← `api/restPollers.ts:useRestPollers` (used by `pages/Monitoring/RestPollersPanel.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`)
-  - `netcontrol/routes/rest_pollers.py:test_rest_poller_api` uses `get_rest_poller` · `POST /api/rest-pollers/{poller_id}/test` ← `api/restPollers.ts:useTestRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
-  - `netcontrol/routes/rest_pollers.py:update_rest_poller_api` uses `get_rest_poller`, `update_rest_poller` · `PUT /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useUpdateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
-- Candidate tests: `tests/test_rest_pollers.py`

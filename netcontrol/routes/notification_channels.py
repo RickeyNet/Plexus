@@ -1057,14 +1057,20 @@ def _escalated_note(alert: dict) -> str:
     return f" (escalated from {before})" if before else " (escalated)"
 
 
-def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
-    """Build the MIME message for an email channel."""
+def build_email(
+    alert: dict, cfg: ChannelConfig, attachments: list[tuple[str, str, bytes]] | None = None
+) -> EmailMessage:
+    """Build the MIME message for an email channel (``attachments``: file
+    name, media type and bytes of each file sent with it)."""
     msg = EmailMessage()
     msg["Subject"] = alert_summary(alert)
     msg["From"] = cfg.mail_from
     msg["To"] = ", ".join(_parse_recipients(cfg.mail_to))
     msg["Date"] = formatdate(localtime=True)
     msg.set_content("\n".join([*notice_lines(alert), "", "-- Plexus Network Management Platform"]))
+    for name, media_type, data in attachments or []:
+        maintype, _, subtype = (media_type or "application/octet-stream").partition("/")
+        msg.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=name)
     return msg
 
 
@@ -1206,16 +1212,19 @@ async def check_smtp_host(cfg: ChannelConfig) -> None:
         raise OutboundRequestError(f"SMTP server refused by the outbound address guard: {exc}") from None
 
 
-async def _deliver_email(cfg: ChannelConfig, alert: dict) -> None:
-    msg = build_email(alert, cfg)
+async def _deliver_email(
+    cfg: ChannelConfig, alert: dict, attachments: list[tuple[str, str, bytes]] | None = None
+) -> None:
+    msg = build_email(alert, cfg, attachments)
     await check_smtp_host(cfg)
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, _send_email_blocking, cfg, msg)
 
 
-async def deliver(cfg: ChannelConfig, alert: dict) -> None:
+async def deliver(cfg: ChannelConfig, alert: dict, attachments: list[tuple[str, str, bytes]] | None = None) -> None:
     """Format and send one alert through one channel (with the channel's
-    notice templates, ``templated_notice``). Raises on failure."""
+    notice templates, ``templated_notice``). Raises on failure. Only an email
+    channel sends ``attachments`` (file name, media type, bytes)."""
     alert = templated_notice(cfg, alert)
     if cfg.type in CHAT_TYPES:
         # Imported here: the ChatOps package imports the MCP tools.
@@ -1223,7 +1232,7 @@ async def deliver(cfg: ChannelConfig, alert: dict) -> None:
 
         await deliver_chat_alert(cfg.type, cfg.chat_channel, alert)
     elif cfg.type == "email":
-        await _deliver_email(cfg, alert)
+        await _deliver_email(cfg, alert, attachments)
     elif cfg.type == "pagerduty":
         await _deliver_pagerduty(cfg, alert)
     elif cfg.type == "webhook":

@@ -124,9 +124,14 @@ A schedule made through the API can name a notification channel: put
 yet). After each scheduled run Plexus sends one notice through that channel
 (email, webhook, Teams, Slack, Webex, PagerDuty and the other channel
 types): the report's name and type, its row count, the run number and the
-names of the files it kept. The files themselves are not attached; download
-them from **History**. The channel's severity floor and rate limit do not
-apply to these notices.
+names of the files it kept. The channel's severity floor and rate limit do
+not apply to these notices.
+
+An **email** channel also attaches the files the run kept (CSV, PDF, SVG,
+draw.io) to the message, and sends it to the channel's recipients (the
+channel's `mail_to`). When the files together are over 8 MB they are left
+off and the message says so; download them from **History**. Other channel
+types send the notice only; download the files from **History**.
 
 A failed delivery does not fail the run. The run stays `completed`, and its
 `delivery_status` (`sent` or `failed`), `delivery_channel` and
