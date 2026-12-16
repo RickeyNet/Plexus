@@ -16,6 +16,14 @@ const state = vi.hoisted(() => ({
   polls: [] as unknown[],
 }));
 
+// The signed-in user: an administrator unless a test makes them read-only.
+const auth = vi.hoisted(() => ({ current: { role: 'admin' } as Record<string, unknown> }));
+const READ_ONLY = { role: 'viewer', feature_access: ['monitoring'] };
+vi.mock('@/api/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/auth')>()),
+  useAuthStatus: () => ({ data: auth.current }),
+}));
+
 vi.mock('@/lib/useDebouncedValue', () => ({ useDebouncedValue: (v: unknown) => v }));
 vi.mock('@/components/Pager', () => ({
   Pager: (props: Record<string, unknown>) => {
@@ -105,6 +113,7 @@ beforeEach(() => {
   state.pager = null;
   state.total = 450;
   state.polls = [POLL];
+  auth.current = { role: 'admin' };
 });
 
 describe('DevicesTab', () => {
@@ -183,5 +192,13 @@ describe('DevicesTab', () => {
     expect(html).toContain('title="Show the devices with a VPN tunnel down"');
     expect(html).toContain('title="Show the open alerts"');
     expect(html).toContain('title="Show every device"');
+  });
+
+  it('offers Poll Now only to a user who may change monitoring', () => {
+    expect(render()).toContain('Poll Now');
+    auth.current = { role: 'viewer', feature_access: ['monitoring', 'monitoring.write'] };
+    expect(render()).toContain('Poll Now');
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('Poll Now');
   });
 });

@@ -4,6 +4,41 @@
 
 Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
+## netcontrol/static/frontend/src/pages/Settings/
+
+- `AccessGroupModal.test.tsx`
+- `CredentialsList.test.tsx`
+- `ExportTemplatesTab.test.tsx`
+- `HostMonitorSection.test.tsx`
+- `LabImagesTab.test.tsx`
+- `ListenerSourcesTab.test.tsx`
+- `McpTokenExpiryModal.test.tsx`
+- `McpTokenModal.test.tsx`
+- `MonitoringTab.test.tsx`: Settings > Monitoring: the poll fan-out and the per-device poll timeout are settings with their bounds.
+- `NotificationRoutesSection.test.tsx`
+- `OsCveFeedStatus.test.tsx`
+- `PublicUrlSection.test.tsx`
+- `RemotePollersSection.test.tsx`
+- `SecretsProvidersTab.test.tsx`
+- `SecurityCheckTab.test.tsx`
+- `ServerAgentsSection.test.tsx`
+- `Settings.test.tsx`
+- `SystemHealthSection.test.tsx`: Settings > System > System health: the poll loop line and its behind warning, the recent sweeps, the background jobs, the receivers' drops…
+- `TagModal.test.tsx`
+- `UpdateProgressPanel.test.tsx`
+- `UserModals.test.tsx`
+- `aiAccess.test.ts`
+- `escalationPolicies.test.ts`
+- `eventReceivers.test.ts`
+- `gitSources.test.ts`
+- `ldapSettings.test.tsx`
+- `notificationRoutes.test.ts`: Settings > Notifications, Routing rules: the pure helpers.
+- `oidcSettings.test.tsx`
+- `samlSettings.test.tsx`
+- `skipTypes.test.ts`
+- `validationRules.test.ts`
+- `webhookForm.test.ts`
+
 ## netcontrol/static/frontend/src/pages/Software/
 
 - `AdvisoryModal.test.tsx`

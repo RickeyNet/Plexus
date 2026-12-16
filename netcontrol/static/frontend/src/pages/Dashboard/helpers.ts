@@ -1,4 +1,4 @@
-import type { DashboardGroup, DeviceHealth, MetricSample } from '@/api/dashboard';
+import type { DashboardGroup, DashboardVariable, DeviceHealth, MetricSample } from '@/api/dashboard';
 import { parseJsonObject } from '@/lib/json';
 import { compareDate, compareNumber, compareText, type Comparator, type SortDir } from '@/lib/useTableSort';
 
@@ -257,6 +257,44 @@ export interface PanelMetricQuery {
 /** A panel's stored query; empty when the text is missing or holds no JSON object. */
 export function parsePanelQuery(json: string | null | undefined): PanelMetricQuery {
   return parseJsonObject<PanelMetricQuery>(json);
+}
+
+/**
+ * The query a panel form saves: the stored query with the form's metric and
+ * host over it, so a key the form does not edit (`group`) is kept.
+ */
+export function panelQueryJson(stored: string | null | undefined, metric: string, host: string): string {
+  return JSON.stringify({ ...parsePanelQuery(stored), metric: metric.trim() || 'cpu_percent', host: host.trim() || '*' });
+}
+
+/**
+ * The value of each dashboard variable: the one picked, else the variable's
+ * default, else `*` (every host or group). Panels read these from the first
+ * render, so a `$host` panel never asks for `host=$host`.
+ */
+export function dashboardVariableValues(
+  variables: readonly DashboardVariable[],
+  picked: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const v of variables) values[v.name] = picked[v.name] ?? (v.default || '*');
+  return values;
+}
+
+/**
+ * `$name` references in a panel value replaced by the variables' values; a
+ * reference to a variable the dashboard does not have gives `fallback`, so
+ * the server is never asked for a literal `$host`.
+ */
+export function resolvePanelValue(value: string | undefined, vars: Readonly<Record<string, string>>, fallback: string): string {
+  if (!value) return fallback;
+  let unresolved = false;
+  const out = value.replace(/\$([a-zA-Z_][a-zA-Z0-9_]*)/g, (ref: string, name: string) => {
+    if (Object.prototype.hasOwnProperty.call(vars, name)) return vars[name];
+    unresolved = true;
+    return ref;
+  });
+  return unresolved || !out ? fallback : out;
 }
 
 /** A metric sample's value (the bucket average when there is one), or null when it carries none. */

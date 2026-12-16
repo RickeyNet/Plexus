@@ -15,6 +15,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { useTimeRange } from '@/lib/timeRange-context';
 
 import { DashboardSwitcher } from './DashboardSwitcher';
+import { dashboardVariableValues } from './helpers';
 import { Panel } from './Panel';
 import { PanelModal } from './PanelModal';
 
@@ -43,12 +44,14 @@ export function DashboardViewer() {
   const [editing, setEditing] = useState(false);
   const [showAddPanel, setShowAddPanel] = useState(false);
   const [editPanel, setEditPanel] = useState<DashboardPanel | null>(null);
-  const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+  // The values picked in the variables bar; an unpicked variable takes its default.
+  const [picked, setPicked] = useState<Record<string, string>>({});
 
   const variables = useMemo(
     () => parseVariables(dashQuery.data?.variables_json),
     [dashQuery.data?.variables_json],
   );
+  const variableValues = useMemo(() => dashboardVariableValues(variables, picked), [variables, picked]);
   // A host variable needs the full listing; a group variable alone only the
   // groups-only one; no variable, neither.
   const needsHosts = variables.some((v) => v.type === 'host');
@@ -126,7 +129,7 @@ export function DashboardViewer() {
         <VariablesBar
           variables={variables}
           values={variableValues}
-          onChange={setVariableValues}
+          onChange={setPicked}
           groups={groupsQuery.data ?? []}
         />
         {editing && (

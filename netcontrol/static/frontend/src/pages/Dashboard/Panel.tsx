@@ -4,6 +4,7 @@ import {
   type Annotation,
   type DashboardPanel,
   type MetricSample,
+  DASHBOARD_REFRESH_MS,
   useAnnotations,
   useMetricsQuery,
 } from '@/api/dashboard';
@@ -14,14 +15,14 @@ import { formatBackendDateTime, formatBackendTime } from '@/lib/datetime';
 import { BarChart, GaugeChart, HeatmapChart, TimeSeriesChart } from '@/lib/echart';
 import type { TimeRangePreset } from '@/lib/timeRange-context';
 
-import { MIN_PANEL_ROWS, meanSampleValue, panelHosts, parsePanelQuery, sampleValue } from './helpers';
-
-function resolveVariables(value: string | undefined, vars: Record<string, string>): string {
-  if (!value) return '';
-  return value.replace(/\$([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, name) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : `$${name}`,
-  );
-}
+import {
+  MIN_PANEL_ROWS,
+  meanSampleValue,
+  panelHosts,
+  parsePanelQuery,
+  resolvePanelValue,
+  sampleValue,
+} from './helpers';
 
 interface PanelProps {
   panel: DashboardPanel;
@@ -34,9 +35,9 @@ interface PanelProps {
 
 export function Panel({ panel, variables, range, editing, onEdit, onDelete }: PanelProps) {
   const raw = parsePanelQuery(panel.metric_query_json);
-  const metric = resolveVariables(raw.metric ?? 'cpu_percent', variables) || 'cpu_percent';
-  const host = resolveVariables(raw.host ?? '*', variables) || '*';
-  const group = raw.group ? resolveVariables(raw.group, variables) : null;
+  const metric = resolvePanelValue(raw.metric, variables, 'cpu_percent');
+  const host = resolvePanelValue(raw.host, variables, '*');
+  const group = raw.group ? resolvePanelValue(raw.group, variables, '*') : null;
   const groupNum = group && group !== '*' ? Number(group) : null;
 
   const query = useMetricsQuery({
@@ -44,6 +45,8 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
     host,
     range,
     group: groupNum != null && Number.isFinite(groupNum) ? groupNum : null,
+    // A custom panel refreshes on the Dashboard's interval.
+    refetchInterval: DASHBOARD_REFRESH_MS,
   });
 
   // Legacy parity: deployment/config/alert markers only overlay line charts.
@@ -52,6 +55,7 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
     host,
     range,
     enabled: isLine,
+    refetchInterval: isLine ? DASHBOARD_REFRESH_MS : false,
   });
 
   const items = query.data?.data ?? [];
