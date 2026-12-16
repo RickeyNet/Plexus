@@ -4,6 +4,12 @@
 
 Modules imported mostly by `pages-admin` files (part 2 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/serverAgents.ts
+
+- `useServerAgents`: `GET /api/admin/server-agents` → `netcontrol/routes/server_agents.py:list_agents` · used by `pages/Settings/ServerAgentsSection.tsx`
+- `useServerAgent`: `GET /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:agent_detail` · used by `pages/Settings/ServerAgentsSection.tsx`
+- `useChangeServerAgent`: `DELETE /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:revoke_agent`; `POST /api/admin/server-agents/{hostId}/token` → `netcontrol/routes/server_agents.py:rotate_agent`; `POST /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:enroll_agent` · used by `pages/Settings/ServerAgentsSection.tsx`
+
 ## netcontrol/static/frontend/src/api/settings.ts
 
 - `useAdminCapabilities`: `GET /api/admin/capabilities` → `netcontrol/routes/admin.py:admin_capabilities` · used by `pages/Settings/Settings.tsx`

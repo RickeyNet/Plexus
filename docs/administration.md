@@ -609,6 +609,9 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
 - **Topology Discovery:** **Enable scheduled topology discovery** and
   **Interval (seconds)**, then **Save Schedule**. **Run Now** runs one
   discovery.
+- **MAC Tracking:** **Collect MAC and ARP tables on a schedule** and
+  **Interval (seconds)** (default 1800), then **Save Schedule**. See
+  [Collect on a schedule](network-tools.md#collect-on-a-schedule).
 - **Discovery Crawl:** the seed groups and devices, **Hop limit**,
   **Address ranges**, **Device limit** and **Crawl on a schedule**, then
   **Save Crawl**; **Crawl Now** crawls once. **Crawl finds** lists the
@@ -621,7 +624,7 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
   Bridge ID** (for example `32768.aabb.ccdd.eeff`) and **Expected
   Hostname**, then **Save Policy**.
 
-Both schedules are off by default with a 3600-second interval. The server
+The topology and STP schedules are off by default with a 3600-second interval. The server
 keeps both intervals between 300 and 86400 seconds, even though the form
 accepts 60.
 

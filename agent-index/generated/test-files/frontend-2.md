@@ -8,6 +8,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 - `AccessGroupModal.test.tsx`
 - `CredentialsList.test.tsx`
+- `DiscoveryCrawlSection.test.tsx`
 - `ExportTemplatesTab.test.tsx`
 - `HostMonitorSection.test.tsx`
 - `LabImagesTab.test.tsx`

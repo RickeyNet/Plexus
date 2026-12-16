@@ -52,6 +52,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `DeviceCredentialsSections.tsx`: Device logins tasks connect with, and the secret variables instructions reference.
 - `DeviceModelModals.tsx`: Creates or edits a role (`kind` "role") or a lifecycle status (`kind` "status", which adds the Default checkbox).
 - `DeviceModelTab.tsx`: Settings tab where admins curate the manufacturer, device type, role and lifecycle status catalogues.
+- `DiscoveryCrawlSection.tsx`: The crawl's setting: seeds, hop limit, address ranges, schedule.
 - `DiscoveryTab.tsx`: exports DiscoveryTab
 - `EscalationPoliciesSection.tsx`: Settings > Notifications: escalation policies (steps of channels and an on-call rotation, repeated while an alert stays unacknowledged) and…
 - `EventReceiversTab.tsx`: exports EventReceiversTab
@@ -103,6 +104,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `WebhooksTab.tsx`: exports WebhooksTab
 - `accessGroupScope.ts`: Device access of an access group (object-level permissions): either every device, or only the granted inventory groups, each read only or r…
 - `aiAccess.ts`: exports MCP_PATH, DATA_NOTICE, CATEGORY_HELP, endpointUrl, ConnectionSnippet, connectionSnippets, TokenStatus, tokenStatus, utcDateAfter, TokenForm (+5)
+- `discoveryCrawl.ts`: The settings form's values from the saved setting: seed devices by name.
 - `escalationPolicies.ts`: Settings > Notifications > Escalation policies: the drafts the editors keep and what they send (EscalationPoliciesSection.tsx).
 - `eventReceivers.ts`: exports ReceiverKind, RECEIVER_KINDS, RECEIVER_LABEL, RECEIVER_PROTOCOL, RECEIVER_DEFAULT_PORT, isStreamKind, listenerError, receiverSettings, filterlogSummary, validateReceiverPorts (+17)
 - `gitSources.ts`: Pure helpers of the Git sources tab.

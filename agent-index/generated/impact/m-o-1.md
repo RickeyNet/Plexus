@@ -72,10 +72,10 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
 - Callers (6):
   - `netcontrol/endpoint_watch.py:evaluate` uses `list_mac_new_rules`
   - `netcontrol/routes/endpoint_tracking.py:_rule_or_404` uses `get_mac_new_rule`
-  - `netcontrol/routes/endpoint_tracking.py:create_new_rule_api` uses `count_mac_new_rules`, `create_mac_new_rule` · `POST /api/mac-tracking/new-address-rules`
-  - `netcontrol/routes/endpoint_tracking.py:delete_new_rule_api` uses `delete_mac_new_rule` · `DELETE /api/mac-tracking/new-address-rules/{rule_id}`
-  - `netcontrol/routes/endpoint_tracking.py:list_new_rules_api` uses `list_mac_new_rules` · `GET /api/mac-tracking/new-address-rules`
-  - `netcontrol/routes/endpoint_tracking.py:update_new_rule_api` uses `mac_new_rule_name_taken`, `update_mac_new_rule` · `PUT /api/mac-tracking/new-address-rules/{rule_id}`
+  - `netcontrol/routes/endpoint_tracking.py:create_new_rule_api` uses `count_mac_new_rules`, `create_mac_new_rule` · `POST /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useSaveNewAddressRule`
+  - `netcontrol/routes/endpoint_tracking.py:delete_new_rule_api` uses `delete_mac_new_rule` · `DELETE /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useDeleteNewAddressRule`
+  - `netcontrol/routes/endpoint_tracking.py:list_new_rules_api` uses `list_mac_new_rules` · `GET /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useNewAddressRules`
+  - `netcontrol/routes/endpoint_tracking.py:update_new_rule_api` uses `mac_new_rule_name_taken`, `update_mac_new_rule` · `PUT /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useSaveNewAddressRule`
 - Candidate tests: `tests/test_endpoint_tracking.py`
 
 ## `mac_tracking_history`
@@ -101,10 +101,10 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/endpoint_watch.py:_judge_watch` uses `update_mac_watch`
   - `netcontrol/endpoint_watch.py:evaluate` uses `list_mac_watches`
   - `netcontrol/routes/endpoint_tracking.py:_watch_or_404` uses `get_mac_watch`
-  - `netcontrol/routes/endpoint_tracking.py:create_watch_api` uses `count_mac_watches`, `create_mac_watch` · `POST /api/mac-tracking/watches`
-  - `netcontrol/routes/endpoint_tracking.py:delete_watch_api` uses `delete_mac_watch` · `DELETE /api/mac-tracking/watches/{watch_id}`
-  - `netcontrol/routes/endpoint_tracking.py:list_watches_api` uses `list_mac_watches` · `GET /api/mac-tracking/watches`
-  - `netcontrol/routes/endpoint_tracking.py:update_watch_api` uses `update_mac_watch` · `PUT /api/mac-tracking/watches/{watch_id}`
+  - `netcontrol/routes/endpoint_tracking.py:create_watch_api` uses `count_mac_watches`, `create_mac_watch` · `POST /api/mac-tracking/watches` ← `api/endpointTracking.ts:useSaveMacWatch`
+  - `netcontrol/routes/endpoint_tracking.py:delete_watch_api` uses `delete_mac_watch` · `DELETE /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useDeleteMacWatch`
+  - `netcontrol/routes/endpoint_tracking.py:list_watches_api` uses `list_mac_watches` · `GET /api/mac-tracking/watches` ← `api/endpointTracking.ts:useMacWatches`
+  - `netcontrol/routes/endpoint_tracking.py:update_watch_api` uses `update_mac_watch` · `PUT /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useSaveMacWatch`
 - Candidate tests: `tests/test_endpoint_tracking.py`
 
 ## `maintenance_window_scopes`
@@ -138,21 +138,3 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/maintenance_windows.py:update_window` uses `get_maintenance_window`, `update_maintenance_window` · `PUT /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useUpdateMaintenanceWindow`
   - `netcontrol/routes/topology_monitoring.py:monitoring_overlay` uses `list_maintenance_windows`
 - Candidate tests: `tests/test_maintenance_windows.py`, `tests/test_monitoring_api.py`, `tests/test_host_health.py`, `tests/test_topology_monitoring_overlay.py`
-
-## `manufacturers`
-
-- Created in: 0085_add_device_model
-- Queries (11):
-  - `routes/db/device_model.py` (8): `create_manufacturer`, `get_device_display_objects`, `get_device_type` (+5)
-  - `routes/db/hardware_lifecycle.py`: `get_hardware_notice`, `lifecycle_hosts`, `list_hardware_notices`
-- Callers (29 in 7 files):
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/routes/device_model.py` (11): `_check_manufacturer`, `attach_device_data`, `create_component_template` (+8)
-  - `netcontrol/routes/hardware_lifecycle.py` (8): `_notice_values`, `choices`, `delete_notice` (+5)
-  - `netcontrol/routes/intended_config.py`: `build_variables`
-  - `netcontrol/routes/inventory.py`: `update_host_category`
-  - `netcontrol/sync/adapters/plexus.py` (6): `PlexusAdapter._load_device_types`, `PlexusAdapter._load_devices`, `PlexusAdapter._load_manufacturers` (+3)
-- Routes (16): `POST /api/dcim/component-templates`, `GET /api/dcim/device-types`, `DELETE /api/dcim/device-types/{device_type_id}`, `PUT /api/dcim/device-types/{device_type_id}`, `GET /api/dcim/device-types/{device_type_id}/components`, `GET /api/dcim/manufacturers` (+10)
-- Requested by (15): `api/dcim.ts:useSaveDcimRecord`, `api/deviceModel.ts:useCreateManufacturer`, `api/deviceModel.ts:useDeleteDeviceType`, `api/deviceModel.ts:useDeleteManufacturer`, `api/deviceModel.ts:useDeviceTypes`, `api/deviceModel.ts:useManufacturers` (+9)
-- Candidate tests: `tests/test_device_model_db.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_hardware_lifecycle.py`, `tests/test_device_categories.py`, `tests/test_device_model_api.py` (+4)

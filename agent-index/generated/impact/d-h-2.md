@@ -73,8 +73,8 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/discovery_crawl.py:run_crawl` uses `prune_discovery_crawl_finds`, `upsert_discovery_crawl_finds`
   - `netcontrol/routes/discovery_crawl.py:_require_finds` uses `get_discovery_crawl_finds`
   - `netcontrol/routes/discovery_crawl.py:_set_status` uses `set_discovery_crawl_find_status`
-  - `netcontrol/routes/discovery_crawl.py:add_finds` uses `set_discovery_crawl_find_status` · `POST /api/admin/discovery-crawl/finds/add`
-  - `netcontrol/routes/discovery_crawl.py:list_finds` uses `list_discovery_crawl_finds` · `GET /api/admin/discovery-crawl/finds`
+  - `netcontrol/routes/discovery_crawl.py:add_finds` uses `set_discovery_crawl_find_status` · `POST /api/admin/discovery-crawl/finds/add` ← `api/discoveryCrawl.ts:useAddCrawlFinds` (used by `pages/Settings/DiscoveryCrawlSection.tsx`), `api/discoveryCrawl.ts:useSetCrawlFindsStatus` (used by `pages/Settings/DiscoveryCrawlSection.tsx`)
+  - `netcontrol/routes/discovery_crawl.py:list_finds` uses `list_discovery_crawl_finds` · `GET /api/admin/discovery-crawl/finds` ← `api/discoveryCrawl.ts:useCrawlFinds` (used by `pages/Settings/DiscoveryCrawlSection.tsx`)
 - Candidate tests: `tests/test_discovery_crawl.py`
 
 ## `dynamic_groups`
@@ -174,12 +174,3 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/flow_collector.py:api_list_app_definitions` uses `list_flow_app_definitions` · `GET /api/flows/applications/definitions` ← `api/networkTools.ts:useFlowAppDefinitions` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
   - `netcontrol/routes/flow_collector.py:api_update_app_definition` uses `update_flow_app_definition` · `PUT /api/admin/flows/applications/definitions/{def_id}`
 - Candidate tests: `tests/test_flow_depth.py`
-
-## `flow_applications`
-
-- Created in: base schema, 0211_flow_depth
-- Queries (2):
-  - `routes/db/flows.py`: `get_flow_application_names`, `upsert_flow_application_names`
-- Callers (2):
-  - `netcontrol/routes/flow_collector.py:_flush_application_names` uses `upsert_flow_application_names`
-  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_application_names`

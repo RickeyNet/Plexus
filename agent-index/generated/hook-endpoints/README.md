@@ -20,8 +20,8 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 | [pages-config-1.md](pages-config-1.md) | Modules imported mostly by `pages-config` files (part 1 of 3) | 11.7 |
 | [pages-config-2.md](pages-config-2.md) | Modules imported mostly by `pages-config` files (part 2 of 3) | 15.5 |
 | [pages-config-3.md](pages-config-3.md) | Modules imported mostly by `pages-config` files (part 3 of 3) | 12.5 |
-| [pages-admin-1.md](pages-admin-1.md) | Modules imported mostly by `pages-admin` files (part 1 of 3) | 12.9 |
-| [pages-admin-2.md](pages-admin-2.md) | Modules imported mostly by `pages-admin` files (part 2 of 3) | 13.8 |
+| [pages-admin-1.md](pages-admin-1.md) | Modules imported mostly by `pages-admin` files (part 1 of 3) | 15.1 |
+| [pages-admin-2.md](pages-admin-2.md) | Modules imported mostly by `pages-admin` files (part 2 of 3) | 14.6 |
 | [pages-admin-3.md](pages-admin-3.md) | Modules imported mostly by `pages-admin` files (part 3 of 3) | 5.1 |
 | [pages-other.md](pages-other.md) | Modules imported mostly by `pages-other` files | 1.5 |
 | [components.md](components.md) | Modules imported mostly by `components` files | 1.2 |

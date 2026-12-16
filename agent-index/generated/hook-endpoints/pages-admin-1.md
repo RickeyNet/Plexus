@@ -29,6 +29,29 @@ Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src
 - `useDeleteChatJobPreset`: `DELETE /api/admin/chatops/presets/{id}` → `netcontrol/routes/chatops.py:chatops_delete_preset` · used by `pages/Settings/ChatOpsPresets.tsx`
 - `useChatCommandLog`: `GET /api/admin/chatops/log` → `netcontrol/routes/chatops.py:chatops_command_log` · used by `pages/Settings/ChatOpsLog.tsx`
 
+## netcontrol/static/frontend/src/api/discoveryCrawl.ts
+
+- `useDiscoveryCrawl`: `GET /api/admin/discovery-crawl` → `netcontrol/routes/discovery_crawl.py:get_crawl` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useUpdateDiscoveryCrawl`: `PUT /api/admin/discovery-crawl` → `netcontrol/routes/discovery_crawl.py:update_crawl` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useRunDiscoveryCrawl`: `POST /api/admin/discovery-crawl/run-now` → `netcontrol/routes/discovery_crawl.py:run_crawl_now` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useCrawlFinds`: `GET /api/admin/discovery-crawl/finds` → `netcontrol/routes/discovery_crawl.py:list_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useAddCrawlFinds`: `POST /api/admin/discovery-crawl/finds/add` → `netcontrol/routes/discovery_crawl.py:add_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useSetCrawlFindsStatus`: `POST /api/admin/discovery-crawl/finds/{action}` → `netcontrol/routes/discovery_crawl.py:add_finds` or `netcontrol/routes/discovery_crawl.py:dismiss_finds` or `netcontrol/routes/discovery_crawl.py:restore_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+
+## netcontrol/static/frontend/src/api/endpointTracking.ts
+
+- `useMacWatches`: `GET /api/mac-tracking/watches` → `netcontrol/routes/endpoint_tracking.py:list_watches_api`
+- `useSaveMacWatch`: `POST /api/mac-tracking/watches` → `netcontrol/routes/endpoint_tracking.py:create_watch_api`; `PUT /api/mac-tracking/watches/{id}` → `netcontrol/routes/endpoint_tracking.py:update_watch_api`
+- `useDeleteMacWatch`: `DELETE /api/mac-tracking/watches/{id}` → `netcontrol/routes/endpoint_tracking.py:delete_watch_api`
+- `useNewAddressRules`: `GET /api/mac-tracking/new-address-rules` → `netcontrol/routes/endpoint_tracking.py:list_new_rules_api`
+- `useSaveNewAddressRule`: `POST /api/mac-tracking/new-address-rules` → `netcontrol/routes/endpoint_tracking.py:create_new_rule_api`; `PUT /api/mac-tracking/new-address-rules/{id}` → `netcontrol/routes/endpoint_tracking.py:update_new_rule_api`
+- `useDeleteNewAddressRule`: `DELETE /api/mac-tracking/new-address-rules/{id}` → `netcontrol/routes/endpoint_tracking.py:delete_new_rule_api`
+- `useFreePorts`: `GET /api/mac-tracking/free-ports` → `netcontrol/routes/endpoint_tracking.py:list_free_ports_api`
+- `useSwitchPorts`: `GET /api/mac-tracking/free-ports/{hostId}` → `netcontrol/routes/endpoint_tracking.py:get_switch_ports_api`
+- `freePortsExportUrl`: `/api/mac-tracking/free-ports/export` (link) → `netcontrol/routes/endpoint_tracking.py:export_free_ports_api`
+- `useMacTrackingSchedule`: `GET /api/admin/mac-tracking` → `netcontrol/routes/endpoint_tracking.py:get_mac_tracking_schedule_api` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useUpdateMacTrackingSchedule`: `PUT /api/admin/mac-tracking` → `netcontrol/routes/endpoint_tracking.py:update_mac_tracking_schedule_api` · used by `pages/Settings/DiscoveryTab.tsx`
+
 ## netcontrol/static/frontend/src/api/exportTemplates.ts
 
 - `useExportTemplates`: `GET /api/export-templates` → `netcontrol/routes/export_templates.py:list_templates` · used by `components/ExportTemplatesMenu.tsx`, `pages/Settings/ExportTemplatesTab.tsx`
@@ -99,9 +122,3 @@ Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src
 - `useUpdateSecretsProvider`: `PUT /api/secrets-providers/{id}` → `netcontrol/routes/secrets_providers.py:update_provider` · used by `pages/Settings/SecretsProviderModal.tsx`
 - `useDeleteSecretsProvider`: `DELETE /api/secrets-providers/{id}` → `netcontrol/routes/secrets_providers.py:delete_provider` · used by `pages/Settings/SecretsProvidersTab.tsx`
 - `useTestSecretsProvider`: `POST /api/secrets-providers/{id}/test` → `netcontrol/routes/secrets_providers.py:test_reference` · used by `pages/Settings/SecretsProvidersTab.tsx`
-
-## netcontrol/static/frontend/src/api/serverAgents.ts
-
-- `useServerAgents`: `GET /api/admin/server-agents` → `netcontrol/routes/server_agents.py:list_agents` · used by `pages/Settings/ServerAgentsSection.tsx`
-- `useServerAgent`: `GET /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:agent_detail` · used by `pages/Settings/ServerAgentsSection.tsx`
-- `useChangeServerAgent`: `DELETE /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:revoke_agent`; `POST /api/admin/server-agents/{hostId}/token` → `netcontrol/routes/server_agents.py:rotate_agent`; `POST /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:enroll_agent` · used by `pages/Settings/ServerAgentsSection.tsx`
