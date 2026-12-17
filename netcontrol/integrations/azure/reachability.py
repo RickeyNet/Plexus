@@ -1008,6 +1008,10 @@ class Reachability:
         the virtual machines (``pathtrace.cloud.public_addresses``)."""
         return self._address_owner
 
+    def network_ranges(self) -> dict[str, list[str]]:
+        """VNet id -> its address space, which holds more than its subnets do."""
+        return {rid: [str(prefix) for prefix in prefixes] for rid, prefixes in self.vnets.items()}
+
     def services(self) -> list[dict]:
         """The indexed rows of the managed services (``normalize.SERVICE_TYPES``),
         for ``pathtrace.services``."""

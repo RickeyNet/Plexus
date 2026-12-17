@@ -432,11 +432,28 @@ router. The route then names the next device:
   tables take over. A device that is also an instance there (a Meraki vMX,
   whose one interface is its uplink, an FTDv) looks in its own VPC or VNet
   first, so a range that several VPCs use, as every default VPC does, still
-  leads to the right one. The networks a Meraki site exports into AutoVPN
+  leads to the right one. A device the map links to a VPC or VNet, itself or
+  through a cloud gateway (the AWS VPN gateway a Cato IPsec site's tunnel
+  ends on), looks in that one next. The networks a Meraki site exports into AutoVPN
   that are not its VLANs or static routes (a vMX's VPC ranges) are routed by
   its uplink, ahead of the same range advertised by another site, so two vMXs
   in one VPC do not hand the flow back and forth
 - a default route out of a WAN uplink goes to the Internet
+
+When several VPCs or VNets use the destination's range, the routes decide
+which one the flow reaches, not the server's name. A Cato user's trace to a
+server in one AWS account, when Cato routes the range to the site of another
+account, ends as *unreachable*: "traffic to 10.99.1.10 reaches Prod /
+prod-vpc (us-east-1), not the server asked about in Dev / dev-vpc
+(us-east-1)". When it does reach the right one, a note names the account and
+network. A VPC counts as using the address when its range has it, even with
+no collected subnet there. The result is *unknown*, never *allowed*, when:
+
+- several Cato sites that lead to different networks have the same range:
+  which one Cato prefers is not collected
+- nothing ties the site to a VPC or VNet: its public address is not that of a
+  collected instance or VPN gateway
+- the VPC behind the site has no range or subnet with the address
 
 A connected route that holds the destination delivers the flow there. A
 next hop that is none of the above is *unknown*, and the trace stops at that

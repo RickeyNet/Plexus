@@ -24,7 +24,8 @@ and VNets (``cloud``) and the blocks built for inventory hosts
      (``Flow.src_unknown``), never the private source it came in with
   6. a policy-based VPN whose protected networks hold both ends, matched
      on the source as NAT left it (as on an ASA or FTD)
-  7. the link on the map to the next device (out of an interface with
+  7. the link on the map to the next device (a connected range that is a
+     VPC's or VNet's: the one the device is in, or the map links it to; out of an interface with
      ``behind_ip``: the device that answers on that public address, or the
      one that holds the placed address's subnet, with no link on the map)
 
@@ -256,6 +257,7 @@ class _Arrival:
     via_ip: str = ""  # the next-hop address the previous device sent it to
     interface: str = ""  # the ingress interface, when the way it arrives names it
     address: str = ""  # the previous device's address towards this hop
+    network: str = ""  # the id of the VPC or VNet a cloud gateway hands the flow to
     prev: Any = None
 
 
@@ -750,12 +752,16 @@ class Tracer:
 
         # Links that carry traffic, by pair, and the AutoVPN tunnels of each organization.
         self.between: dict[frozenset, list[dict]] = {}
+        self.linked: dict[Any, list[Any]] = {}  # node -> the nodes those links join it to
         self.adjacency: dict[Any, list[tuple[Any, int, dict]]] = {}
         self.tunnels: dict[int, dict[Any, list[tuple[Any, dict]]]] = {}
         for edge in graph.get("edges") or []:
             a, b = edge.get("from"), edge.get("to")
             if a == b or a not in self.nodes or b not in self.nodes or edge.get("protocol") in _NO_TRAFFIC:
                 continue
+            if _pair(a, b) not in self.between:
+                self.linked.setdefault(a, []).append(b)
+                self.linked.setdefault(b, []).append(a)
             self.between.setdefault(_pair(a, b), []).append(edge)
             if self._down(edge):
                 continue
@@ -872,31 +878,102 @@ class Tracer:
         return None
 
     def _cloud_holding(self, address: Any, near: Any = None) -> tuple[CloudAdapter, str] | None:
-        """The cloud whose collected subnets hold ``address``, and the graph
-        node of its VPC or VNet. For ``near``, a device that is an instance
-        in a cloud, its own VPC or VNet is looked in first: a range that
-        several VPCs use (every default VPC has the same subnets) is
-        ambiguous anywhere else."""
-        home = self._home_network(near) if near is not None else None
-        if home is not None:
-            adapter, network = home
-            try:
-                place = adapter.locate(address, adapter.network_id(network))
-            except ValueError:
-                place = {"subnet": None}
-            gid = self.graph_of.get((adapter.org_ref, network))
-            if place["subnet"] is not None and gid is not None:
-                return adapter, gid
+        """The cloud that holds ``address``, and the graph node of its VPC or
+        VNet. For ``near``, a device, the networks it is in or leads to come
+        first (``_own_networks``), by their whole range: one that has the
+        address keeps it, with or without a subnet for it. Else the one
+        whose collected subnets hold it. A range that several VPCs use
+        (every default VPC has the same one) is ambiguous anywhere else,
+        whichever of them has a subnet there: none of them is the answer."""
+        own = self._own_holding(address, near)
+        if own:
+            return own[0] if len(own) == 1 else None
+        network = net(address if isinstance(address, str) else show(address))
+        if network is None or len(self._networks_holding(network)) > 1:
+            return None
+        found: list[tuple[CloudAdapter, str]] = []
         for adapter in self.clouds.values():
             try:
                 place = adapter.locate(address)
             except ValueError:
                 continue
+            if place["ambiguous"]:
+                return None
             if place["subnet"] is not None:
                 gid = self.graph_of.get((adapter.org_ref, adapter.network_node(place)))
                 if gid is not None:
-                    return adapter, gid
-        return None
+                    found.append((adapter, gid))
+        return found[0] if len(found) == 1 else None
+
+    def _own_holding(self, address: Any, near: Any) -> list[tuple[CloudAdapter, Any]]:
+        """Those of the networks the device ``near`` is in or leads to that
+        have ``address``: the one it is in alone, when that has it."""
+        home = self._home_network(near) if near is not None else None
+        if home is not None:
+            adapter, node_id = home
+            gid = self.graph_of.get((adapter.org_ref, node_id))
+            if gid is not None and adapter.covers(address, adapter.network_id(node_id)):
+                return [(adapter, gid)]
+        return [
+            (adapter, gid)
+            for gid, (adapter, network, _gateway) in self._linked_networks(near).items()
+            if adapter.covers(address, network)
+        ]
+
+    def _own_networks(self, gid: Any) -> list[Any]:
+        """The VPCs and VNets the device ``gid`` is in or leads to."""
+        home = self._home_network(gid)
+        inside = self.graph_of.get((home[0].org_ref, home[1])) if home is not None else None
+        return list(dict.fromkeys([*([inside] if inside is not None else []), *self._linked_networks(gid)]))
+
+    def _linked_networks(self, gid: Any) -> dict[Any, tuple[CloudAdapter, str, Any]]:
+        """The VPCs and VNets the map links the device ``gid`` to, itself or
+        through a cloud gateway (the VPN gateway the tunnel of an IPsec site
+        ends on): ``{graph node: (cloud, network id, node it enters by)}``."""
+        found: dict[Any, tuple[CloudAdapter, str, Any]] = {}
+        for near in self.linked.get(gid, []):
+            cloud = self._cloud_of(near)
+            if cloud is None:
+                continue
+            for far in [near] if cloud[0].network_id(cloud[1]) else self.linked.get(near, []):
+                own = self._cloud_of(far)
+                network = own[0].network_id(own[1]) if own is not None else ""
+                if own is not None and network and own[0] is cloud[0]:
+                    found.setdefault(far, (own[0], network, near))
+        return found
+
+    def _network_asked(self, gid: Any, address: Network) -> Any:
+        """``gid`` when it is a VPC or VNet that has ``address``: the
+        network an end was placed in, which other networks with the same
+        range do not stand for. Else ``None``."""
+        cloud = self._cloud_of(gid)
+        network = cloud[0].network_id(cloud[1]) if cloud is not None else ""
+        return gid if cloud is not None and network and cloud[0].covers(address, network) else None
+
+    def _cato_sites_sharing(self, org_ref: int | None, route: dict, address: Network) -> str:
+        """The Cato sites that all have the range of ``route`` and lead to
+        different networks, named with the VPC or VNet behind each; ``""``
+        when the range is one site's, or every site of it leads to the same
+        place. Only a network the map ties to the site counts: where the
+        address is elsewhere says nothing about the site."""
+        if org_ref is None or (self.snapshots.get(org_ref) or {}).get("provider") != "cato":
+            return ""
+        prefix = net(route.get("prefix"))
+        sites: dict[Any, Any] = {}
+        for (ref, _site), node_id in self.gateways.items():
+            gid = self.graph_of.get((ref, node_id)) if ref == org_ref else None
+            routes = (self.forwarding(gid)[0] or {}).get("routes") or [] if gid is not None else []
+            if any(r.get("kind") == "connected" and net(r.get("prefix")) == prefix for r in routes):
+                own = self._own_holding(address, gid)
+                sites[gid] = own[0][1] if len(own) == 1 else None
+        if len(set(sites.values())) < 2:
+            return ""
+        return ", ".join(
+            sorted(
+                f"{self.label(gid)} ({self._place_names([network])})" if network is not None else self.label(gid)
+                for gid, network in sites.items()
+            )
+        )
 
     def label(self, gid: Any) -> str:
         if gid is None:
@@ -1694,6 +1771,14 @@ class Tracer:
                 items.append(item(ROUTE, BLOCKED, "Route table", f"No route to {far}."))
             return self._stop(walk, ctx)
         source = str(route.get("source") or "Route table")
+        shared = "" if walk.reply or not route.get("peer") else self._cato_sites_sharing(org_ref, route, flow.dst)
+        if shared:
+            text = (
+                f"{route['prefix']} is a range of several Cato sites: {shared}. "
+                f"Which of them Cato sends {far} to is not collected."
+            )
+            items.append(item(ROUTE, UNKNOWN, "Network ranges", text))
+            return self._stop(walk, ctx)
         if route.get("kind") == "blackhole":
             items.append(item(ROUTE, BLOCKED, source, f"{route['prefix']} is a blackhole route: the flow is dropped."))
             return self._stop(walk, ctx)
@@ -1719,12 +1804,34 @@ class Tracer:
                 egress = next((i for i in interfaces if net(i.get("cidr")) == prefix), None)
             name = (egress or {}).get("name") or route.get("interface") or route["prefix"]
             cloud = self._cloud_holding(flow.dst, gid) if self._cloud_of(gid) is None else None
+            asked = None if walk.reply else self._network_asked(walk.dest, flow.dst)
+            behind = [] if walk.reply or self._cloud_of(gid) is not None else self._own_networks(gid)
+            elsewhere = cloud[1] if cloud is not None else asked
+            if behind and elsewhere not in (None, gid, *behind) and not self._own_holding(flow.dst, gid):
+                text = (
+                    f"{route['prefix']} is connected on {name}: the traffic reaches {self._place_names(behind)}, where no "
+                    f"collected range or subnet has {show(flow.dst)}. Whether it goes on to "
+                    f"{self._place_names([elsewhere])} is not known."
+                )
+                items.append(item(ROUTE, UNKNOWN, source, text))
+                return self._stop(walk, ctx)
             if cloud is not None and cloud[1] != gid:
                 text = f"{route['prefix']} is connected on {name}: {show(flow.dst)} is in {self.label(cloud[1])}, "
                 items.append(item(ROUTE, OK, source, text + "whose router takes it."))
                 self._route_info(route_notes, walk, ctx)
-                target = {"node": cloud[1], "out": name, "out_kind": "lan", "address": (egress or {}).get("ip") or ""}
+                adapter, network, gateway = self._linked_networks(gid).get(cloud[1], (None, "", cloud[1]))
+                target = {"node": gateway, "out": name, "out_kind": "lan", "address": (egress or {}).get("ip") or ""}
+                if adapter is not None:
+                    target["network"] = network
                 return self._leave(at, walk, block, ctx, egress, target, route)
+            if asked is not None and asked != gid:
+                text = (
+                    f"{route['prefix']} is connected on {name}, but which of the networks that use this address is "
+                    f"behind {self.label(gid)} is not known, so neither is whether the traffic reaches "
+                    f"{self._place_names([asked])}."
+                )
+                items.append(item(ROUTE, UNKNOWN, source, text))
+                return self._stop(walk, ctx)
             items.append(item(ROUTE, OK, source, f"{route['prefix']} is connected: delivered on {name}."))
             self._route_info(route_notes, walk, ctx)
             current["out"] = name
@@ -2181,6 +2288,7 @@ class Tracer:
             via_ip=target.get("via_ip", ""),
             interface=target.get("interface", ""),
             address=target.get("address", ""),
+            network=target.get("network", ""),
             prev=gid,
         )
 
@@ -2788,12 +2896,33 @@ class Tracer:
             for org_ref, ref_node, _provider in self.refs_of.get(walk.dest, []):
                 if org_ref == adapter.org_ref:
                     dest_hint = adapter.network_id(ref_node)
+        entered = at.network or adapter.network_id(node_id)
+        if entered and not at.first and not walk.reply and adapter.covers(walk.flow.dst, entered):
+            # The network the flow came into has the address in its range: it
+            # stays there, and does not go on to another one with that range.
+            dest_hint = entered
+            reached = self.graph_of.get((adapter.org_ref, adapter.node_of(entered)))
+            asked = self._network_asked(walk.dest, walk.flow.dst)
+            if asked is not None and reached is not None and asked != reached:
+                text = (
+                    f"Several networks use this address range: traffic to {show(walk.flow.dst)} reaches "
+                    f"{self._place_names([reached])}, not the server asked about in {self._place_names([asked])}."
+                )
+                self._ends_in(at, walk, reached, item(ROUTE, BLOCKED, "Destination", text))
+                return None
+            if reached is not None and not adapter.holds(walk.flow.dst, entered):
+                text = (
+                    f"Traffic to {show(walk.flow.dst)} reaches {self._place_names([reached])}: the address is in its "
+                    "range, but in no collected subnet of it."
+                )
+                self._ends_in(at, walk, reached, item(ROUTE, UNKNOWN, "Destination", text))
+                return None
         result = adapter.cross(
             walk.flow,
             reply=walk.reply,
             first=at.first,
             entry_address=at.address,
-            entry_network=adapter.network_id(node_id),
+            entry_network=entered,
             src_network=adapter.network_id(node_id) if at.first else "",
             dst_network=dest_hint,
         )
@@ -2852,6 +2981,11 @@ class Tracer:
                     return None
                 return _Arrival(node=device, edge=edge_id, via_ip=show(walk.flow.dst), prev=last["node"])
             walk.delivered = True
+            if not walk.reply and len(self._networks_holding(walk.flow.dst)) > 1:
+                where = self._place_names([last["node"]])
+                walk.notes.append(
+                    f"{show(walk.flow.dst)} is in the range of several networks: this traffic reaches {where}."
+                )
             return None
         if result["kind"] != "exit":
             walk.ended = True
@@ -2871,6 +3005,9 @@ class Tracer:
         if not passable:
             walk.ended = True
             return None
+        device = None if address else self._behind_peer(last["node"], target, walk)
+        if device is not None:
+            target, edge_id = device, self.between[_pair(last["node"], device)][0].get("id")
         return _Arrival(
             node=target,
             edge=edge_id,
@@ -2879,6 +3016,46 @@ class Tracer:
             via_ip=address,
             prev=last["node"],
         )
+
+    def _networks_holding(self, address: Network) -> set[Any]:
+        """The VPCs and VNets that have ``address`` in their range or in a
+        collected subnet."""
+        found = {
+            self.graph_of.get((adapter.org_ref, adapter.node_of(network)))
+            for adapter in self.clouds.values()
+            for network, ranges in adapter.ranges.items()
+            if any(contains(cidr, address) for cidr in ranges)
+        }
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr")) if entry.get("kind") in _CLOUD_SUBNET_KINDS else None
+            if cidr is not None and contains(cidr, address):
+                found.add(self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))))
+        return found - {None}
+
+    def _ends_in(self, at: _Arrival, walk: _Walk, reached: Any, why: dict) -> None:
+        """The end of a flow that came into the network ``reached`` (through
+        a cloud gateway, or not) and is not delivered there, with ``why``."""
+        current = self._new_hop(at.node, at.edge, at.label)
+        walk.hops.append(current)
+        if at.node != reached:
+            edges = self.between.get(_pair(at.node, reached), [])
+            current = self._new_hop(reached, edges[0].get("id") if edges else None)
+            walk.hops.append(current)
+        current["items"].append(why)
+        walk.ended = True
+
+    def _behind_peer(self, gateway: Any, peer: Any, walk: _Walk) -> Any:
+        """The device whose VPN tunnel ends on the cloud ``gateway``, when
+        the cloud knows the far end only as ``peer``, a node with nothing
+        collected: a Cato IPsec site, whose peer address is the PoP's. Only
+        when a single device is linked to the gateway (for the replies, of
+        those the request passed)."""
+        if self.forwarding(peer)[0] is not None or self._cloud_of(peer) is not None:
+            return None
+        devices = [g for g in self.linked.get(gateway, []) if self.forwarding(g)[0] is not None]
+        if walk.reply:
+            devices = [g for g in devices if g in walk.request_nodes]
+        return devices[0] if len(devices) == 1 else None
 
     def _public_reply(self, adapter: CloudAdapter, walk: _Walk, items: list[dict]) -> None:
         """A reply leaving a cloud to the internet from an instance whose

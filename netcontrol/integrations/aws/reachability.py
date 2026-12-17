@@ -185,6 +185,10 @@ def _longest(routes: list[dict], net: _Network) -> tuple[dict | None, list[dict]
     return best, narrower, prefix_lists
 
 
+def _blocks(vpc: dict, key: str) -> list[Any]:
+    return vpc["meta"].get(key) or []
+
+
 class Reachability:
     """Index of one or more discovered AWS accounts, for ``check``."""
 
@@ -832,6 +836,13 @@ class Reachability:
         ``locate`` reads, for the public addresses of the instances
         (``pathtrace.cloud.public_addresses``)."""
         return self._address_owner
+
+    def network_ranges(self) -> dict[str, list[str]]:
+        """VPC id -> every range of it, which hold more than its subnets do."""
+        return {
+            rid: [_text(c) for c in (vpc.get("cidr"), *_blocks(vpc, "cidr_blocks"), *_blocks(vpc, "ipv6_cidr_blocks"))]
+            for rid, vpc in self.vpcs.items()
+        }
 
     def services(self) -> list[dict]:
         """The indexed rows of the managed services (``normalize.SERVICE_TYPES``),

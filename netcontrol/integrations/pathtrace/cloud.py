@@ -65,7 +65,9 @@ from netcontrol.integrations.pathtrace.model import (
     ROUTE,
     SECURITY_GROUP,
     UNKNOWN,
+    contains,
     item,
+    net,
     show,
     worst,
 )
@@ -148,6 +150,12 @@ class CloudAdapter:
         # The public addresses of the instances, but those of a device the
         # trace follows itself (its own block says what it does with them).
         self.public = public_addresses(owners() if callable(owners) else {}, set(self.carriers))
+        # VPC or VNet id -> its ranges. A GCP network has none of its own: its subnets are all it holds.
+        ranges = getattr(engine, "network_ranges", None)
+        self.ranges = {
+            rid: [c for c in map(net, cidrs) if c is not None]
+            for rid, cidrs in (ranges() if callable(ranges) else {}).items()
+        }
         # The managed services, and the public frontends delivered to one of their private addresses.
         self.services = managed.index(engine)
         for public, private, service in self.services.paired():
@@ -189,6 +197,15 @@ class CloudAdapter:
             return self.locate(network, network_id)["subnet"] is not None
         except ValueError:
             return False
+
+    def covers(self, network: Any, network_id: str) -> bool:
+        """Whether the VPC or VNet has the address or network: in its range,
+        where its own routes keep it even when no subnet has it, or in a
+        collected subnet."""
+        address = net(network if isinstance(network, str) else show(network))
+        if address is not None and any(contains(c, address) for c in self.ranges.get(network_id, [])):
+            return True
+        return self.holds(network, network_id)
 
     def _public_place(self, network: Any) -> dict | None:
         """The place of the private address a public address of an instance

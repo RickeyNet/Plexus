@@ -19,6 +19,8 @@ from netcontrol.integrations.aws.sample import build_sample as aws_sample
 from netcontrol.integrations.azure.normalize import build_snapshot as build_azure
 from netcontrol.integrations.azure.reachability import Reachability as AzureReachability
 from netcontrol.integrations.azure.sample import build_sample as azure_sample
+from netcontrol.integrations.cato import sample as cato
+from netcontrol.integrations.cato.normalize import build_snapshot as build_cato
 from netcontrol.integrations.gcp.normalize import build_snapshot as build_gcp
 from netcontrol.integrations.gcp.reachability import Reachability as GcpReachability
 from netcontrol.integrations.gcp.sample import build_sample as gcp_sample
@@ -331,6 +333,259 @@ def test_a_dns_name_that_services_in_two_vpcs_share_asks_which():
         assert picked["destination"]["node"] == node and "several networks" not in picked["summary"]
         picked = tracer.trace("db.example.com", _INTERNET, source_node=node)
         assert picked["source"]["node"] == node and "several networks" not in picked["summary"]
+
+
+# ── A Cato user to a server whose range two AWS accounts use ────────────────
+
+_SIDES = {"dev": 11, "prod": 12}  # side -> the id of its AWS account
+_USER = "10.88.0.11"
+_SERVER = "db.dev.example.com"
+# Their public addresses: what ties a Cato site to AWS must be a global
+# address, which the documentation ranges are not.
+_LINKED = {"dev": "8.8.4.4", "prod": "8.8.8.8"}
+_PLACES = {side: f"{side.title()} / {side}-vpc (us-east-1)" for side in _SIDES}
+
+
+def _account_rows(kind: str, prod: str) -> tuple[list[dict], list[dict]]:
+    """An account per side, each a VPC of the same range with a database
+    (the dev one is ``_SERVER``) in a subnet, ``prod`` the address of the
+    prod one: the same or one of a subnet dev has not; a vSocket in a
+    subnet of its own, and the gateway of a site-to-site VPN. The way in
+    of ``kind`` has the public address ``_LINKED`` gives."""
+    resources: list[dict] = []
+    connections: list[dict] = []
+    for n, (side, account) in enumerate(_SIDES.items(), start=1):
+        vpc, data, edge = f"vpc-{side}", f"subnet-{side}", f"subnet-{side}-edge"
+        address = prod if side == "prod" else _TWIN_ADDRESS
+        instance_ip = _LINKED[side] if kind == "vsocket" else f"203.0.113.{n}"
+        tunnel_ip = _LINKED[side] if kind == "ipsec" else f"198.51.100.{n}"
+
+        def row(resource_type: str, rid: str, name: str, cidr: str = "", /, *, account: int = account, **meta) -> None:
+            resources.append(
+                {
+                    "resource_uid": f"aws:{resource_type}:{rid}",
+                    "resource_type": resource_type,
+                    "name": name,
+                    "region": "us-east-1",
+                    "cidr": cidr,
+                    "status": "available",
+                    "account_id": account,
+                    "metadata": meta,
+                }
+            )
+
+        net16 = address.rsplit(".", 2)[0]
+        row("vpc", vpc, f"{side}-vpc", f"{net16}.0.0/16", cidr_blocks=[f"{net16}.0.0/16"])
+        row("subnet", data, f"data-{side}", f"{address.rsplit('.', 1)[0]}.0/24", subnet_id=data, vpc_id=vpc)
+        row("subnet", edge, f"edge-{side}", f"{net16}.9.0/24", subnet_id=edge, vpc_id=vpc)
+        everywhere = [
+            {"rule_number": 100, "egress": out, "action": "allow", "protocol": "all", "cidr": "0.0.0.0/0"}
+            for out in (False, True)
+        ]
+        row("network_acl", f"acl-{side}", "open", vpc_id=vpc, subnet_ids=[data, edge], entries=everywhere)
+        row(
+            "instance",
+            f"i-{side}",
+            f"vsocket-{side}",
+            vpc_id=vpc,
+            subnet_id=edge,
+            private_ip=f"{net16}.9.10",
+            public_ip=instance_ip,
+            source_dest_check=False,
+            interfaces=[{"id": f"eni-{side}", "private_ips": [f"{net16}.9.10"], "public_ip": instance_ip}],
+        )
+        row(
+            "rds_db_instance",
+            f"db-{side}",
+            f"db-{side}",
+            kind="RDS instance",
+            vpc_id=vpc,
+            subnet_ids=[data],
+            endpoints=[{"dns_name": f"db.{side}.example.com", "port": 5432, "ip_addresses": [address]}],
+        )
+        row("vpn_gateway", f"vgw-{side}", f"vgw-{side}", vpc_ids=[vpc])
+        row("customer_gateway", f"cgw-{side}", f"cgw-{side}", ip_address=f"192.0.2.{n}")
+        row(
+            "vpn_connection",
+            f"vpn-{side}",
+            f"vpn-{side}",
+            customer_gateway_id=f"cgw-{side}",
+            vpn_gateway_id=f"vgw-{side}",
+            tunnels=[{"outside_ip": tunnel_ip, "status": "UP"}],
+        )
+        for src, dst, joins in (
+            (f"vpn_gateway:vgw-{side}", f"vpc:{vpc}", "vpn_gateway_attachment"),
+            (f"vpn_connection:vpn-{side}", f"vpn_gateway:vgw-{side}", "vpn_attachment"),
+            (f"vpn_connection:vpn-{side}", f"customer_gateway:cgw-{side}", "customer_gateway_attachment"),
+        ):
+            connections.append(
+                {
+                    "source_resource_uid": f"aws:{src}",
+                    "target_resource_uid": f"aws:{dst}",
+                    "connection_type": joins,
+                    "state": "available",
+                    "metadata": {},
+                }
+            )
+    return resources, connections
+
+
+def _cato_site(side: str, kind: str, public: str) -> dict:
+    n = list(_SIDES).index(side) + 1
+    name, pop = f"AWS-{side.title()}", "Ashburn"
+    if kind == "ipsec":
+        tunnel = {"isPrimary": True, "catoIP": f"192.0.2.{n}", "remoteIP": public, "ikeVersion": "2"}
+        return cato._site(f"200{n}", name, pop=pop, city=pop, conn_type="IPSEC_V2", ipsec=[tunnel])
+    wan = cato._iface("1", "WAN 01", pop=pop, ip=public, provider="AWS", role="wan_1", up=100, down=100)
+    socket = cato._socket(f"600{n}", name, f"VSOCKET-{n}", "AWS1500", pop=pop, wans=[wan])
+    return cato._site(f"200{n}", name, pop=pop, city=pop, conn_type="SOCKET_AWS1500", devices=[socket])
+
+
+def _cato_aws_tracer(
+    kind: str, ranges: dict[str, list[str]], *, linked: bool = True, prod: str = _TWIN_ADDRESS
+) -> Tracer:
+    """A Cato user's way into the accounts of ``_account_rows`` over a site
+    each, a vSocket or an IPsec tunnel; ``ranges`` are the ranges each
+    site has in Cato. Not ``linked``: nothing ties a site to its VPC."""
+    raw = cato.build_sample_raw()
+    raw["sites"] = [_cato_site(side, kind, _LINKED[side] if linked else "") for side in _SIDES]
+    raw["interfaces"] = []
+    raw["ranges"] = [
+        cato._range(f"AWS-{side.title()}", "LAN 01", f"VPC {cidr}", cidr)
+        for side, held in ranges.items()
+        for cidr in held
+    ]
+    raw["wan_firewall"]["rules"] = [cato._fw_rule(1, "Allow all", "ALLOW")]
+    resources, connections = _account_rows(kind, prod)
+    for side in _SIDES:
+        target = f"eni-{side}" if kind == "vsocket" else f"vgw-{side}"
+        routes = [
+            {"destination": "10.99.0.0/16", "target": "local", "state": "active"},
+            {"destination": "10.88.0.0/16", "target": target, "state": "active"},
+        ]
+        table = {"vpc_id": f"vpc-{side}", "main": True, "associated_subnet_ids": [], "routes": routes}
+        resources.append(
+            {
+                "resource_uid": f"aws:route_table:rtb-{side}",
+                "resource_type": "route_table",
+                "name": f"rtb-{side}",
+                "region": "us-east-1",
+                "account_id": _SIDES[side],
+                "metadata": table,
+            }
+        )
+    accounts = [{**ACCOUNT, "id": account, "name": side.title()} for side, account in _SIDES.items()]
+    snapshots = {3: build_cato(raw), -1: build_aws(accounts, resources, connections)}
+    nodes: dict = {}
+    edges: list = []
+    merge_meraki_into_graph(
+        nodes, edges, list(snapshots.items()), host_node=lambda _h: None, resolve_external=lambda _n, _i: None
+    )
+    subnets = [
+        {"org_ref": ref, "provider": snapshot["provider"], **row}
+        for ref, snapshot in snapshots.items()
+        for row in subnet_index(snapshot)
+    ]
+    engine = AwsReachability(resources, connections)
+    return Tracer({"nodes": list(nodes.values()), "edges": edges}, snapshots, {-1: engine}, {}, subnets)
+
+
+_SHARED_RANGE = "10.99.0.0/16"
+# An address of the shared range in a subnet only the prod VPC has, which has none at the dev server's.
+_PROD_ONLY = "10.99.2.10"
+
+
+def _routed_to(side: str) -> dict[str, list[str]]:
+    """Both sites have the shared range; ``side`` has the server's subnet too, so Cato sends it there."""
+    return {each: [_SHARED_RANGE, "10.99.1.0/24"] if each == side else [_SHARED_RANGE] for each in _SIDES}
+
+
+@pytest.mark.parametrize("prod", [_TWIN_ADDRESS, _PROD_ONLY], ids=["same_subnet", "other_subnet"])
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+@pytest.mark.parametrize("ranges", [{"dev": [_SHARED_RANGE]}, _routed_to("dev")], ids=["only", "narrower"])
+def test_a_cato_user_reaches_the_named_server_when_cato_routes_its_range_to_its_account(kind, ranges, prod):
+    tracer = _cato_aws_tracer(kind, ranges, prod=prod)
+    result = tracer.trace(_USER, _SERVER, protocol="tcp", port=5432)
+    dev, prod = (tracer.graph_of[(-1, f"vpc:vpc-{side}")] for side in ("dev", "prod"))
+    assert result["destination"]["node"] == dev
+    visited = [hop["node"] for hop in result["request"]["hops"]]
+    assert visited[-1] == dev and prod not in visited
+    assert result["verdict"] == "allowed", result["summary"]
+    assert (
+        f"{_TWIN_ADDRESS} is in the range of several networks: this traffic reaches {_PLACES['dev']}."
+        in result["notes"]
+    )
+
+
+@pytest.mark.parametrize("prod", [_TWIN_ADDRESS, _PROD_ONLY], ids=["same_subnet", "other_subnet"])
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+@pytest.mark.parametrize("ranges", [{"prod": [_SHARED_RANGE]}, _routed_to("prod")], ids=["only", "narrower"])
+def test_a_cato_user_does_not_reach_the_named_server_when_cato_routes_its_range_to_another_account(kind, ranges, prod):
+    tracer = _cato_aws_tracer(kind, ranges, prod=prod)
+    result = tracer.trace(_USER, _SERVER, protocol="tcp", port=5432)
+    dev, prod = (tracer.graph_of[(-1, f"vpc:vpc-{side}")] for side in ("dev", "prod"))
+    assert result["destination"]["node"] == dev
+    visited = [hop["node"] for hop in result["request"]["hops"]]
+    assert visited[-1] == prod and dev not in visited
+    assert result["verdict"] == "unreachable", result["summary"]
+    assert (
+        f"traffic to {_TWIN_ADDRESS} reaches {_PLACES['prod']}, not the server asked about in {_PLACES['dev']}"
+        in result["summary"]
+    )
+    # No port of the dev server is called open, and no reply comes from it.
+    assert result["ports"]["allowed"] == {}
+    assert result["reply"]["hops"] == []
+    # Asked about the prod server, the same way is allowed, unless only the range both sites have holds it.
+    other = tracer.trace(_USER, "db.prod.example.com", protocol="tcp", port=5432)
+    if other["destination"]["address"] == _PROD_ONLY and len(ranges) == 2:
+        assert other["verdict"] == "unknown" and "is a range of several Cato sites" in other["summary"]
+        return
+    assert other["verdict"] == "allowed", other["summary"]
+    assert f"this traffic reaches {_PLACES['prod']}." in " ".join(other["notes"])
+
+
+@pytest.mark.parametrize("prod", [_TWIN_ADDRESS, _PROD_ONLY], ids=["same_subnet", "other_subnet"])
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+@pytest.mark.parametrize("server", [_SERVER, "db.prod.example.com"])
+def test_a_range_two_cato_sites_have_alike_leaves_the_account_reached_unknown(kind, server, prod):
+    result = _cato_aws_tracer(kind, {side: [_SHARED_RANGE] for side in _SIDES}, prod=prod).trace(
+        _USER, server, protocol="tcp", port=5432
+    )
+    assert result["verdict"] == "unknown"
+    for side, place in _PLACES.items():
+        assert f"AWS-{side.title()} ({place})" in result["summary"]
+    assert result["reply"]["hops"] == []
+
+
+@pytest.mark.parametrize("prod", [_TWIN_ADDRESS, _PROD_ONLY], ids=["same_subnet", "other_subnet"])
+@pytest.mark.parametrize("server", [_SERVER, "db.prod.example.com"])
+def test_a_cato_site_with_no_link_to_a_vpc_does_not_stand_for_the_named_server(server, prod):
+    tracer = _cato_aws_tracer("ipsec", {"prod": [_SHARED_RANGE]}, linked=False, prod=prod)
+    result = tracer.trace(_USER, server, protocol="tcp", port=5432)
+    assert result["verdict"] == "unknown"
+    assert "which of the networks that use this address is behind AWS-Prod is not known" in result["summary"]
+
+
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+def test_a_range_cato_sends_to_a_vpc_that_does_not_have_it_names_that_vpc(kind):
+    ranges = {"prod": [_SHARED_RANGE]}
+    tracer = _cato_aws_tracer(kind, ranges, prod="10.98.1.10")
+    result = tracer.trace(_USER, _SERVER, protocol="tcp", port=5432)
+    assert result["verdict"] == "unknown"
+    assert f"the traffic reaches {_PLACES['prod']}, where no collected range or subnet has" in result["summary"]
+    # Both sites alike: the dev VPC is not taken for the one behind the prod site.
+    both = _cato_aws_tracer(kind, {side: [_SHARED_RANGE] for side in _SIDES}, prod="10.98.1.10")
+    result = both.trace(_USER, _SERVER, protocol="tcp", port=5432)
+    assert result["verdict"] == "unknown" and "is a range of several Cato sites" in result["summary"]
+
+
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+def test_an_address_in_a_vpcs_range_but_no_subnet_of_it_is_not_called_reached(kind):
+    tracer = _cato_aws_tracer(kind, {"prod": [_SHARED_RANGE]}, prod=_PROD_ONLY)
+    prod = tracer.graph_of[(-1, "vpc:vpc-prod")]
+    result = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=prod, protocol="tcp", port=5432)
+    assert result["verdict"] == "unknown" and result["request"]["hops"][-1]["node"] == prod
+    assert f"reaches {_PLACES['prod']}: the address is in its range, but in no collected subnet" in result["summary"]
 
 
 # ── Names that were looked up ───────────────────────────────────────────────
