@@ -46,6 +46,19 @@ Interfaces by Utilization** are the newest samples, except with 90d, 365d or
 dates in the past: there they are each interface's last average in the range,
 and a line above them says so.
 
+On a device's **Overview** and **Interfaces** tabs the bar also has **Compare
+with previous**. It draws the period just before the range, of the same
+length, as dashed lines on the same time axis (the line under a chart gives
+that period's dates): CPU, memory, response time, packet loss, UPS, IP SLA
+and sensor charts, interface traffic (on the tab and in an interface's
+detail) and QoS class history. A chart with nothing stored for that period,
+or for one line of it, draws no dashed line and, when there is none at all,
+says so. Older periods have less detail, as above. Not compared: **Health
+over the last ...**, the normal range band, the utilization bars and tables,
+error and discard counts, and flows. It is part of the page address
+(`?compare=previous`) and is not remembered in your browser; turning it on or
+off does not add a step to **Back**.
+
 ## The panels, top to bottom
 
 | Panel | What it shows | Data source |

@@ -60,6 +60,9 @@ def test_resolution_follows_how_old_the_window_is():
     auto = metrics_engine._auto_resolution
     day = timedelta(days=1)
     assert auto(day, 1, age=day)[0] == "raw"
+    # The period before a 24 h range, asked for a moment ago.
+    assert auto(day, 1, age=timedelta(hours=48, seconds=2))[0] == "raw"
+    assert auto(day, 1, age=timedelta(hours=49)) == ("hourly", 0)
     assert auto(day, 1, age=timedelta(days=10)) == ("hourly", 0)
     assert auto(day, 1, age=timedelta(days=100)) == ("daily", 0)
     source = metrics_engine._interface_window_source

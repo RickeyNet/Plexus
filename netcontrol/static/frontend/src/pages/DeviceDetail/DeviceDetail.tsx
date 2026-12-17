@@ -33,6 +33,8 @@ import {
 import { lazyNamed } from '@/lib/lazyNamed';
 import { utilizationTone } from '@/lib/severity';
 import { tracePath } from '@/lib/tracePath';
+import { ChartNote } from '@/components/ChartNote';
+import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
 import { useBaselineBand } from '@/lib/useBaselineBand';
 import { useTimeRange } from '@/lib/timeRange-context';
@@ -131,7 +133,7 @@ function DevicePage() {
   const location = useLocation();
   const parsedHostId = hostIdParam ? parseInt(hostIdParam, 10) : NaN;
   const hostId = Number.isFinite(parsedHostId) ? parsedHostId : null;
-  const { range } = useTimeRange();
+  const { range, compare } = useTimeRange();
 
   const auth = useAuthStatus();
   const canReadRouting = useCanReadRouting();
@@ -178,21 +180,21 @@ function DevicePage() {
   // A Synology NAS keeps the CPU and memory charts and adds its state card.
   const isNas = polls.data?.polls?.[0]?.device_type === 'synology_dsm';
   const vendor = useVendorStatus(hostId, isUps || isNas);
-  const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps);
-  const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps);
-  const battery = useMetricQuery('ups_battery_capacity_pct', hostId, range, loadOverview && isUps);
-  const load = useMetricQuery('ups_output_load_pct', hostId, range, loadOverview && isUps);
-  const runtime = useMetricQuery('ups_runtime_minutes', hostId, range, loadOverview && isUps);
-  const inVolts = useMetricQuery('ups_input_voltage_v', hostId, range, loadOverview && isUps);
-  const outVolts = useMetricQuery('ups_output_voltage_v', hostId, range, loadOverview && isUps);
-  const inHertz = useMetricQuery('ups_input_frequency_hz', hostId, range, loadOverview && isUps);
-  const batteryTemp = useMetricQuery('ups_battery_temperature_c', hostId, range, loadOverview && isUps);
-  const probeTemp = useMetricQuery('ups_probe_temperature_c', hostId, range, loadOverview && isUps);
-  const rt = useMetricQuery('response_time_ms', hostId, range, loadOverview);
-  const pl = useMetricQuery('packet_loss_pct', hostId, range, loadOverview);
+  const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps, compare);
+  const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps, compare);
+  const battery = useMetricQuery('ups_battery_capacity_pct', hostId, range, loadOverview && isUps, compare);
+  const load = useMetricQuery('ups_output_load_pct', hostId, range, loadOverview && isUps, compare);
+  const runtime = useMetricQuery('ups_runtime_minutes', hostId, range, loadOverview && isUps, compare);
+  const inVolts = useMetricQuery('ups_input_voltage_v', hostId, range, loadOverview && isUps, compare);
+  const outVolts = useMetricQuery('ups_output_voltage_v', hostId, range, loadOverview && isUps, compare);
+  const inHertz = useMetricQuery('ups_input_frequency_hz', hostId, range, loadOverview && isUps, compare);
+  const batteryTemp = useMetricQuery('ups_battery_temperature_c', hostId, range, loadOverview && isUps, compare);
+  const probeTemp = useMetricQuery('ups_probe_temperature_c', hostId, range, loadOverview && isUps, compare);
+  const rt = useMetricQuery('response_time_ms', hostId, range, loadOverview, compare);
+  const pl = useMetricQuery('packet_loss_pct', hostId, range, loadOverview, compare);
   const focusCharted = !isUps && (focusMetric === 'cpu_percent' || focusMetric === 'memory_percent');
-  const focused = useMetricQuery(focusMetric ?? '', hostId, range, loadOverview && focusMetric != null && !focusCharted);
-  const ifData = useInterfaceTimeSeries(hostId, range, loadInterfaces);
+  const focused = useMetricQuery(focusMetric ?? '', hostId, range, loadOverview && focusMetric != null && !focusCharted, compare);
+  const ifData = useInterfaceTimeSeries(hostId, range, loadInterfaces, compare);
   const compliance = useComplianceResults(hostId, 20, loadCompliance);
 
   const latestPoll: MonitoringPoll | null =
@@ -298,7 +300,7 @@ function DevicePage() {
             ) : (
               <OverviewTab hostId={hostId} cpu={cpu} mem={mem} rt={rt} pl={pl} focus={focusCharted ? focusMetric : null} />
             )}
-            <MeasuredValuesSection hostId={hostId} range={range} />
+            <MeasuredValuesSection hostId={hostId} range={range} compare={compare} />
             <CustomValuesCard hostId={hostId} />
             <PollHistory hostId={hostId} />
             </div>
@@ -312,6 +314,7 @@ function DevicePage() {
                   range={range}
                   name={openInterface}
                   ifData={ifData.data}
+                  previous={ifData.previous}
                   latestPoll={latestPoll}
                   closeTo={devicePath(hostId, 'interfaces')}
                   flowTo={flowHidden ? null : flowTalkersPath(hostId, openInterface)}
@@ -319,6 +322,7 @@ function DevicePage() {
               )}
               <InterfaceTab
                 ifData={ifData.data}
+                previous={ifData.previous}
                 latestPoll={latestPoll}
                 loading={ifData.isLoading}
                 hostId={hostId}
@@ -463,21 +467,37 @@ function OverviewTab({
         gap: 'var(--space-3)',
       }}
     >
-      <ChartCard title="CPU %" query={cpu} series={cpuSeries} focused={focus === 'cpu_percent'}>
-        <TimeSeriesChart series={cpuSeries} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} />
-        <BandCaption text={cpuBand.caption} />
+      <ChartCard title="CPU %" query={cpu} name="CPU %" focused={focus === 'cpu_percent'}>
+        {(series) => (
+          <>
+            <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} />
+            <ChartNote text={cpuBand.caption} />
+          </>
+        )}
       </ChartCard>
-      <ChartCard title="Memory %" query={mem} series={memSeries} focused={focus === 'memory_percent'}>
-        <TimeSeriesChart series={memSeries} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} />
-        <BandCaption text={memBand.caption} />
+      <ChartCard title="Memory %" query={mem} name="Memory %" focused={focus === 'memory_percent'}>
+        {(series) => (
+          <>
+            <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} />
+            <ChartNote text={memBand.caption} />
+          </>
+        )}
       </ChartCard>
-      <ChartCard title="Response Time (ms)" query={rt} series={rtSeries}>
-        <TimeSeriesChart series={rtSeries} area yAxisName="ms" band={rtBand.band} />
-        <BandCaption text={rtBand.caption} />
+      <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
+        {(series) => (
+          <>
+            <TimeSeriesChart series={series} area yAxisName="ms" band={rtBand.band} />
+            <ChartNote text={rtBand.caption} />
+          </>
+        )}
       </ChartCard>
-      <ChartCard title="Packet Loss (%)" query={pl} series={plSeries}>
-        <TimeSeriesChart series={plSeries} area yAxisName="%" yMin={0} band={plBand.band} />
-        <BandCaption text={plBand.caption} />
+      <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
+        {(series) => (
+          <>
+            <TimeSeriesChart series={series} area yAxisName="%" yMin={0} band={plBand.band} />
+            <ChartNote text={plBand.caption} />
+          </>
+        )}
       </ChartCard>
     </div>
   );
@@ -506,25 +526,6 @@ function UpsOverviewTab({
   rt: MetricQuery;
   pl: MetricQuery;
 }) {
-  const batterySeries = useMemo(() => extractSeries(battery.data, 'Battery %'), [battery.data]);
-  const loadSeries = useMemo(() => extractSeries(load.data, 'Load %'), [load.data]);
-  const runtimeSeries = useMemo(() => extractSeries(runtime.data, 'Runtime'), [runtime.data]);
-  const voltageSeries = useMemo(
-    () => [...extractSeries(inVolts.data, 'Input'), ...extractSeries(outVolts.data, 'Output')],
-    [inVolts.data, outVolts.data],
-  );
-  const hertzSeries = useMemo(() => extractSeries(inHertz.data, 'Input frequency'), [inHertz.data]);
-  const tempSeries = useMemo(
-    // Most cards have no probe: leave its empty line out of the legend.
-    () =>
-      [...extractSeries(batteryTemp.data, 'Battery'), ...extractSeries(probeTemp.data, 'Probe')].filter(
-        (s) => s.data.length > 0,
-      ),
-    [batteryTemp.data, probeTemp.data],
-  );
-  const rtSeries = useMemo(() => extractSeries(rt.data, 'Response Time'), [rt.data]);
-  const plSeries = useMemo(() => extractSeries(pl.data, 'Packet Loss'), [pl.data]);
-
   return (
     <div
       style={{
@@ -533,29 +534,29 @@ function UpsOverviewTab({
         gap: 'var(--space-3)',
       }}
     >
-      <ChartCard title="Battery Capacity %" query={battery} series={batterySeries}>
-        <TimeSeriesChart series={batterySeries} area yAxisName="%" yMin={0} yMax={100} />
+      <ChartCard title="Battery Capacity %" query={battery} name="Battery %">
+        {(series) => <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} />}
       </ChartCard>
-      <ChartCard title="Output Load %" query={load} series={loadSeries}>
-        <TimeSeriesChart series={loadSeries} area yAxisName="%" yMin={0} yMax={100} />
+      <ChartCard title="Output Load %" query={load} name="Load %">
+        {(series) => <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} />}
       </ChartCard>
-      <ChartCard title="Runtime Left (min)" query={runtime} series={runtimeSeries}>
-        <TimeSeriesChart series={runtimeSeries} area yAxisName="min" yMin={0} />
+      <ChartCard title="Runtime Left (min)" query={runtime} name="Runtime">
+        {(series) => <TimeSeriesChart series={series} area yAxisName="min" yMin={0} />}
       </ChartCard>
-      <ChartCard title="Input / Output Voltage (V)" query={inVolts} series={voltageSeries}>
-        <TimeSeriesChart series={voltageSeries} yAxisName="V" />
+      <ChartCard title="Input / Output Voltage (V)" query={inVolts} name="Input" second={{ query: outVolts, name: 'Output' }}>
+        {(series) => <TimeSeriesChart series={series} yAxisName="V" />}
       </ChartCard>
-      <ChartCard title="Input Frequency (Hz)" query={inHertz} series={hertzSeries}>
-        <TimeSeriesChart series={hertzSeries} yAxisName="Hz" />
+      <ChartCard title="Input Frequency (Hz)" query={inHertz} name="Input frequency">
+        {(series) => <TimeSeriesChart series={series} yAxisName="Hz" />}
       </ChartCard>
-      <ChartCard title="Temperature (°C)" query={batteryTemp} series={tempSeries}>
-        <TimeSeriesChart series={tempSeries} yAxisName="°C" />
+      <ChartCard title="Temperature (°C)" query={batteryTemp} name="Battery" second={{ query: probeTemp, name: 'Probe' }}>
+        {(series) => <TimeSeriesChart series={series} yAxisName="°C" />}
       </ChartCard>
-      <ChartCard title="Response Time (ms)" query={rt} series={rtSeries}>
-        <TimeSeriesChart series={rtSeries} area yAxisName="ms" />
+      <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
+        {(series) => <TimeSeriesChart series={series} area yAxisName="ms" />}
       </ChartCard>
-      <ChartCard title="Packet Loss (%)" query={pl} series={plSeries}>
-        <TimeSeriesChart series={plSeries} area yAxisName="%" yMin={0} />
+      <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
+        {(series) => <TimeSeriesChart series={series} area yAxisName="%" yMin={0} />}
       </ChartCard>
     </div>
   );
@@ -566,6 +567,8 @@ interface MetricQuery {
   data?: MetricQueryResult;
   isLoading: boolean;
   error: Error | null;
+  /** The period before the range, while comparing. */
+  previous?: PreviousQuery<MetricQueryResult>;
 }
 
 // Matches the TimeSeriesChart default height, so a card keeps its size when
@@ -576,20 +579,27 @@ const CHART_PLACEHOLDER_HEIGHT = 240;
 function ChartCard({
   title,
   query,
-  series,
+  name,
+  second,
   children,
   focused = false,
 }: {
   title: string;
   query: MetricQuery;
-  series: TimeSeries[];
-  children: React.ReactNode;
+  /** The line's name in the legend and tooltip. */
+  name: string;
+  /** A second metric drawn on the same chart. */
+  second?: { query: MetricQuery; name: string };
+  children: (series: TimeSeries[]) => React.ReactNode;
   /** The chart a link opened (`?metric=`): outlined and marked current. */
   focused?: boolean;
 }) {
+  const { series, note } = useMetricChart(query, name, second);
   const hasPoints = series.some((s) => s.data.length > 0);
-  let body = children;
-  if (!hasPoints) {
+  let body: React.ReactNode;
+  if (hasPoints) {
+    body = children(series);
+  } else {
     body = (
       <div
         style={{
@@ -626,18 +636,36 @@ function ChartCard({
         {title}
       </div>
       {body}
+      <ChartNote text={note} />
     </div>
   );
 }
 
-/** Under a chart that shades the learned normal range: what the shading is (`baselineBandCaption`). */
-function BandCaption({ text }: { text: string | null }) {
-  if (!text) return null;
-  return (
-    <p className="text-muted" style={{ fontSize: 'var(--text-xs)', margin: 'var(--space-1) 0 0' }}>
-      {text}
-    </p>
-  );
+/** A card's lines: its metric, a second one when given, and the period before while comparing. */
+function useMetricChart(query: MetricQuery, name: string, second?: { query: MetricQuery; name: string }) {
+  const data = query.data;
+  const before = query.previous?.data;
+  const failed = query.previous?.error;
+  const comparing = query.previous != null;
+  const secondData = second?.query.data;
+  const secondBefore = second?.query.previous?.data;
+  const secondFailed = second?.query.previous?.error;
+  const secondName = second?.name;
+  return useMemo(() => {
+    const lines = (first?: MetricQueryResult, other?: MetricQueryResult) => {
+      const all = [...extractSeries(first, name), ...(secondName ? extractSeries(other, secondName) : [])];
+      // Most cards have no probe: leave a second metric's empty line out of the legend.
+      return secondName ? all.filter((s) => s.data.length > 0) : all;
+    };
+    const ready = before && (!secondName || secondBefore);
+    const previous = comparing
+      ? {
+          data: ready ? { ...before, result: [before.result, secondBefore?.result] as const } : undefined,
+          error: failed || secondFailed,
+        }
+      : undefined;
+    return compareSeries(lines(data, secondData), { data, previous }, ([first, other]) => lines(first, other));
+  }, [name, secondName, data, secondData, comparing, before, secondBefore, failed, secondFailed]);
 }
 
 /** The chart of a metric a Capacity row opened that Overview does not chart itself. */
@@ -652,11 +680,10 @@ function FocusedMetricChart({
   query: MetricQuery;
   onClose: () => void;
 }) {
-  const series = useMemo(() => extractSeries(query.data, label), [query.data, label]);
   return (
     <section aria-label={`${label} chart`} className="stack stack-sm">
-      <ChartCard title={label} query={query} series={series} focused>
-        <TimeSeriesChart series={series} area yAxisName={unit || undefined} unit={unit || undefined} />
+      <ChartCard title={label} query={query} name={label} focused>
+        {(series) => <TimeSeriesChart series={series} area yAxisName={unit || undefined} unit={unit || undefined} />}
       </ChartCard>
       <div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>

@@ -2651,6 +2651,10 @@ async def metrics_query(
 # ``run_retention_cleanup``) bucketed on the server up to that span, hourly
 # rollups (kept 30 d) when they give few enough points, else daily rollups.
 _RAW_SAMPLE_SPAN = timedelta(hours=48)
+# A window starting this little past a limit still reads the finer source: the
+# period before a 24 h range starts 48 h before the browser asked, and a moment
+# has passed since.
+_WINDOW_AGE_SLACK = timedelta(minutes=5)
 _HOURLY_ROLLUP_SPAN = timedelta(days=30)
 # Points per series step=auto aims for, and the most it allows.
 _QUERY_TARGET_POINTS = 360
@@ -2672,7 +2676,7 @@ def _auto_resolution(delta: timedelta, series: int, *, age: timedelta | None = N
     target = max(1, min(_QUERY_TARGET_POINTS, per_series))
     most = max(1, min(_QUERY_MAX_POINTS, per_series))
     span = delta.total_seconds()
-    if age <= _RAW_SAMPLE_SPAN:
+    if age <= _RAW_SAMPLE_SPAN + _WINDOW_AGE_SLACK:
         wanted = span / target
         width = next((w for w in _QUERY_BUCKET_WIDTHS if w >= wanted), _QUERY_BUCKET_WIDTHS[-1])
         return "raw", width

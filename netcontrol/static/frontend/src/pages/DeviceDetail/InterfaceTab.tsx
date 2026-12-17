@@ -6,6 +6,8 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
+import { ChartNote } from '@/components/ChartNote';
+import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { TimeSeriesChart, BarChart } from '@/lib/echart';
 import { parseJsonArray } from '@/lib/json';
 import { canWriteFeature } from '@/lib/tabGating';
@@ -42,6 +44,7 @@ import {
   isVlan,
 } from './format';
 import { InterfaceChoicesCard } from './InterfaceChoicesCard';
+import { interfaceRows, trafficSeries } from './interfaceTraffic';
 import { typeLabel } from './interfaceChoices';
 
 interface MergedInterface {
@@ -62,6 +65,8 @@ interface MergedInterface {
 
 interface Props {
   ifData: InterfaceTimeSeriesResult | undefined;
+  /** The period before the range, while comparing. */
+  previous?: PreviousQuery<InterfaceTimeSeriesResult>;
   latestPoll: MonitoringPoll | null;
   /** The interface time series is still being fetched. */
   loading?: boolean;
@@ -135,7 +140,7 @@ const SUMMARY_BAR_HEIGHT = 24;
 
 const formatPercent = (v: number) => `${v}%`;
 
-export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = null, linkFor, selected = null }: Props) {
+export function InterfaceTab({ ifData, previous, latestPoll, loading = false, hostId = null, linkFor, selected = null }: Props) {
   const critical = useCriticalControl(hostId);
   const control = critical.control;
   const choices = useInterfaceChoices(hostId);
@@ -341,33 +346,23 @@ export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = nul
               gap: 'var(--space-3)',
             }}
           >
-            {trafficCharts.map(({ ifIndex, name, data }) => (
-              <div key={ifIndex} className="card-inset">
-                <div
-                  className="card-title"
-                  style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2)' }}
-                >
-                  {name}
+            {trafficCharts.map(({ ifIndex, name, data }) => {
+              const { series, note } = compareSeries(trafficSeries(data), { data: tsInterfaces, previous }, (before) =>
+                trafficSeries(interfaceRows(before, ifIndex)),
+              );
+              return (
+                <div key={ifIndex} className="card-inset">
+                  <div
+                    className="card-title"
+                    style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2)' }}
+                  >
+                    {name}
+                  </div>
+                  <TimeSeriesChart height={180} area yAxisName="bps" series={series} />
+                  <ChartNote text={note} />
                 </div>
-                <TimeSeriesChart
-                  height={180}
-                  area
-                  yAxisName="bps"
-                  series={[
-                    {
-                      name: 'In (bps)',
-                      data: data.map((d) => ({ time: d.sampled_at, value: d.in_rate_bps || 0 })),
-                      color: 'var(--info)',
-                    },
-                    {
-                      name: 'Out (bps)',
-                      data: data.map((d) => ({ time: d.sampled_at, value: d.out_rate_bps || 0 })),
-                      color: 'var(--warning)',
-                    },
-                  ]}
-                />
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : loading ? (

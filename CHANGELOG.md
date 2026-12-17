@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Charts: **Compare with previous** on a device's **Overview** and **Interfaces** tabs draws the period just before the time range, of the same length, as dashed lines, and says when nothing was stored for it. See [Dashboard](docs/dashboard.md).
 - Charts: the time range bar now has **90d**, **365d** and **Custom** dates, and the range is part of the page address, so a reload, a shared link and Back keep it. Views that only show the latest data say which range they show. See [Dashboard](docs/dashboard.md).
 - Dashboard: a new **Device Type Health** panel lists each device type (Cisco IOS, Fortinet FortiOS and so on) with the percentage of its devices healthy now, its trend over the selected time range and the number of flagged devices, which opens them with why each is flagged. Only the devices you may read are counted and listed; needs Monitoring access. `GET /api/monitoring/health-rollup` now also takes `by=device_type`.
 - Dashboard: a new **Site Health** panel lists each site (devices with no site together) with the percentage of its devices healthy now, its trend over the selected time range and the number of flagged devices, which opens them with why each is flagged. Only the devices you may read are counted and listed; needs Monitoring access. `GET /api/monitoring/health-rollup` now also returns each group's or site's `points` and `flagged` devices.

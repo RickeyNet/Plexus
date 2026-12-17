@@ -18,7 +18,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from netcontrol import qos_health
 from netcontrol.object_scope import HOST_NOT_FOUND, readable_host_ids, require_object_host, scoped
-from netcontrol.routes.metrics_engine import _HOURLY_ROLLUP_SPAN, _RAW_SAMPLE_SPAN
+from netcontrol.routes.metrics_engine import (
+    _HOURLY_ROLLUP_SPAN,
+    _RAW_SAMPLE_SPAN,
+    _WINDOW_AGE_SLACK,
+)
 from netcontrol.routes.shared import custom_window
 
 router = APIRouter()
@@ -115,7 +119,7 @@ async def get_host_qos_history(
     else:
         range = "custom"
         span = window[1] - window[0]
-        source = _source(datetime.now(UTC) - window[0])
+        source = _source(datetime.now(UTC) - window[0] - _WINDOW_AGE_SLACK)
     labels = qos_health.series_labels(if_name, direction, policy, class_name, parent)
     rows = await db.query_qos_class_series(
         host_id, labels, HISTORY_METRICS, int(span.total_seconds()), source, window=window

@@ -58,6 +58,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `circuits.test.ts`
 - `clickable.test.ts`
 - `cloudProviderTerms.test.ts`
+- `compare.test.ts`
 - `componentTemplates.test.ts`
 - `credentialChoice.test.ts`
 - `credentialUsage.test.ts`

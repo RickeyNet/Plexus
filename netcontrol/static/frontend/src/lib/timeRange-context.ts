@@ -12,6 +12,9 @@ export type TimeRange = TimeRangePreset | CustomRange;
 export interface TimeRangeContextValue {
   range: TimeRange;
   setRange: (range: TimeRange) => void;
+  /** Line charts that can also draw the period before the range. */
+  compare: boolean;
+  setCompare: (compare: boolean) => void;
 }
 
 export const TimeRangeContext = createContext<TimeRangeContextValue | null>(null);

@@ -28,6 +28,11 @@ export function hasTimeRange(pathname: string): boolean {
   );
 }
 
+/** The device tabs whose line charts can draw the period before: Overview and Interfaces. */
+export function comparesOn(pathname: string): boolean {
+  return /^\/devices\/[^/]+(\/(overview|interfaces))?\/?$/.test(pathname);
+}
+
 /** The presets the health history holds (`hours=` up to 720). */
 export const HEALTH_RANGES = ['1h', '6h', '24h', '7d', '30d'] as const;
 
@@ -73,6 +78,22 @@ export function rangeQuery(range: string): Record<string, string> {
   const bounds = customBounds(range);
   if (!bounds) return { range };
   return { start: bounds.start.toISOString(), end: bounds.end.toISOString() };
+}
+
+/**
+ * The period before a range: as long as the range and ending where it starts.
+ * `shiftMs` moves its samples onto the range's time axis; `query` asks a
+ * chart endpoint for it.
+ */
+export function previousWindow(range: string, now = new Date()) {
+  const shown = customBounds(range, now) ?? {
+    start: new Date(now.getTime() - PRESET_HOURS[isTimeRangePreset(range) ? range : DEFAULT_TIME_RANGE] * HOUR_MS),
+    end: now,
+  };
+  const shiftMs = shown.end.getTime() - shown.start.getTime();
+  const start = new Date(shown.start.getTime() - shiftMs);
+  const end = shown.start;
+  return { start, end, shiftMs, query: { start: start.toISOString(), end: end.toISOString() } };
 }
 
 export function isTimeRangePreset(value: unknown): value is TimeRangePreset {

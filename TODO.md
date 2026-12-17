@@ -1924,9 +1924,17 @@ not queued (each needs a choice first).
   `lib/timeRange.tsx`, `lib/timeRangeMap.ts`, `components/TimeRangeBar.tsx`,
   `routes/metrics_engine.py`, `routes/qos.py`,
   `DeviceDetail/InterfaceTab.tsx`. Left: drag zoom, PNG and CSV
-  export, per-series statistics, chart marks, compare-with-previous; views
+  export, per-series statistics, chart marks; views
   that end now (health, top interfaces, flows, error counts) have no custom
   window.
+  Slice 2 of 8 done 2026-12-16: **Compare with previous** (`?compare=previous`)
+  on the device Overview and Interfaces line charts, the equal period before
+  drawn dashed; files: `lib/compare.ts`, `lib/timeRange.tsx`,
+  `lib/timeRangeMap.ts`, `components/TimeRangeBar.tsx`,
+  `DeviceDetail/DeviceDetail.tsx`, `InterfaceTab.tsx`, `InterfaceDetail.tsx`,
+  `QosTab.tsx`, `MeasuredValuesSection.tsx`, `routes/metrics_engine.py`,
+  `routes/qos.py`. Compare left out: custom
+  dashboard panels, the alert detail chart, flows and error trends do not compare.
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

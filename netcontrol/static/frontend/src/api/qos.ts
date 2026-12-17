@@ -6,6 +6,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
+import { usePreviousPeriod } from '@/lib/compare';
 import { rangeQuery } from '@/lib/timeRangeMap';
 
 export interface QosClass {
@@ -91,22 +92,27 @@ export function useHostQos(hostId: number | null) {
   });
 }
 
-export function useQosClassHistory(hostId: number | null, cls: QosClass | null, range: string) {
-  return useQuery<QosClassHistory>({
-    queryKey: ['host-qos-history', hostId, cls?.labels ?? null, range],
-    queryFn: ({ signal }) => {
-      const params = new URLSearchParams({
-        if_name: cls!.interface,
-        direction: cls!.direction,
-        policy: cls!.policy,
-        class: cls!.class,
-        parent: cls!.parent,
-        ...rangeQuery(range),
-      });
-      return apiRequest<QosClassHistory>(`/monitoring/hosts/${hostId}/qos/history?${params.toString()}`, { signal });
-    },
-    enabled: hostId != null && cls != null,
+export function useQosClassHistory(hostId: number | null, cls: QosClass | null, range: string, compare = false) {
+  const queryKey = ['host-qos-history', hostId, cls?.labels ?? null, range];
+  const readWindow = (window: Record<string, string>, signal: AbortSignal) => {
+    const params = new URLSearchParams({
+      if_name: cls!.interface,
+      direction: cls!.direction,
+      policy: cls!.policy,
+      class: cls!.class,
+      parent: cls!.parent,
+      ...window,
+    });
+    return apiRequest<QosClassHistory>(`/monitoring/hosts/${hostId}/qos/history?${params.toString()}`, { signal });
+  };
+  const on = hostId != null && cls != null;
+  const current = useQuery<QosClassHistory>({
+    queryKey,
+    queryFn: ({ signal }) => readWindow(rangeQuery(range), signal),
+    enabled: on,
   });
+  const previous = usePreviousPeriod(queryKey, range, on && compare, readWindow);
+  return { ...current, previous: compare ? previous : undefined };
 }
 
 export function useQosTopDrops(limit = 20) {

@@ -4,10 +4,10 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { invalidateMetricQueries } from '@/lib/invalidateMetricQueries';
 import { TIME_RANGE_PRESETS, useTimeRange, type TimeRange, type TimeRangePreset } from '@/lib/timeRange-context';
-import { isCustomRange, isTimeRangePreset } from '@/lib/timeRangeMap';
+import { comparesOn, isCustomRange, isTimeRangePreset } from '@/lib/timeRangeMap';
 
 export function TimeRangeBar() {
-  const { range, setRange } = useTimeRange();
+  const { range, setRange, compare, setCompare } = useTimeRange();
   const qc = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
@@ -18,10 +18,11 @@ export function TimeRangeBar() {
   // reload, a copied link and Back all show it, and drop an invalid one.
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (params.get('range') === range) return;
+    if (params.get('range') === range && (!compare || params.get('compare') === 'previous')) return;
     params.set('range', range);
+    if (compare) params.set('compare', 'previous');
     navigate({ search: `?${params}`, hash: location.hash }, { replace: true, state: location.state });
-  }, [location, navigate, range]);
+  }, [location, navigate, range, compare]);
 
   return (
     <div className="time-range-bar">
@@ -51,6 +52,17 @@ export function TimeRangeBar() {
         </button>
       </div>
       {(custom || open) && <CustomDates key={range} range={range} onApply={setRange} />}
+      {comparesOn(location.pathname) && (
+        <button
+          type="button"
+          className={`time-range-btn${compare ? ' active' : ''}`}
+          aria-pressed={compare}
+          title="Also draw the period before, of the same length, on the line charts"
+          onClick={() => setCompare(!compare)}
+        >
+          Compare with previous
+        </button>
+      )}
       <button
         type="button"
         className="btn btn-sm btn-secondary time-range-refresh"

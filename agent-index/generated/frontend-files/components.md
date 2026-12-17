@@ -19,6 +19,7 @@
 - `CatalogueParts.tsx`: Shared parts of the record catalogues (device model, VRFs, VLANs, intended configuration templates and contexts): the card header, the tabl…
 - `ChangePasswordModal.tsx`: exports ChangePasswordModal
 - `ChangelogPanel.tsx`: exports ChangeDiff, ChangeEntry, ChangelogTimeline, ChangelogPanel
+- `ChartNote.tsx`: A muted line under a chart: what its shading or dashed lines are.
 - `CheckList.tsx`: A labelled, scrollable checkbox list with a tri-state "Select all" over the enabled items.
 - `ConfirmDialog.tsx`: exports ConfirmDialogProps, ConfirmDialog
 - `CopyButton.tsx`: A copy-to-clipboard button whose label confirms the copy, or reports that it failed.

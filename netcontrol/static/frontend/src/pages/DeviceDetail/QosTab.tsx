@@ -2,15 +2,17 @@ import { useMemo, useState } from 'react';
 
 import { type QosClass, useHostQos, useQosClassHistory } from '@/api/qos';
 import { Callout } from '@/components/Callout';
+import { ChartNote } from '@/components/ChartNote';
 import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBpsValue } from '@/lib/chartFormat';
 import { clickableProps } from '@/lib/clickable';
+import { compareSeries } from '@/lib/compare';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
-import type { TimeRange } from '@/lib/timeRange-context';
+import { useTimeRange, type TimeRange } from '@/lib/timeRange-context';
 
 import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctText, rateText } from './qos';
 
@@ -131,9 +133,18 @@ function ClassRow({
 }
 
 function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRange }) {
-  const history = useQosClassHistory(hostId, cls, range);
-  const rates = historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']);
-  const pct = historySeries(history.data, ['qos_class_drop_pct']);
+  const { compare } = useTimeRange();
+  const history = useQosClassHistory(hostId, cls, range, compare);
+  const { series: rates, note } = compareSeries(
+    historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']),
+    history,
+    (before) => historySeries(before, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']),
+  );
+  const { series: pct } = compareSeries(
+    historySeries(history.data, ['qos_class_drop_pct']),
+    history,
+    (before) => historySeries(before, ['qos_class_drop_pct']),
+  );
   const title = `${cls.interface} ${cls.direction}: ${cls.parent ? `${cls.parent} / ` : ''}${cls.policy} / ${cls.class}`;
   return (
     <section className="card stack stack-sm" aria-label={`History of ${title}`}>
@@ -143,11 +154,15 @@ function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; r
       ) : history.isPending ? (
         <LoadingState text="Loading history…" />
       ) : rates.length === 0 ? (
-        <EmptyState compact message="No samples in this range" description="A class has samples from its second read on." />
+        <>
+          <EmptyState compact message="No samples in this range" description="A class has samples from its second read on." />
+          <ChartNote text={note} />
+        </>
       ) : (
         <>
           <TimeSeriesChart series={rates} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
           {pct.length > 0 && <TimeSeriesChart series={pct} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
+          <ChartNote text={note} />
         </>
       )}
     </section>

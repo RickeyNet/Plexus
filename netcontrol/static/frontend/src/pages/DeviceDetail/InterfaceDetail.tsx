@@ -5,7 +5,10 @@ import { type InterfaceTimeSeriesResult, type MonitoringPoll, useInterfaceErrorS
 import { useHostQos } from '@/api/qos';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
+import { ChartNote } from '@/components/ChartNote';
+import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { TimeSeriesChart } from '@/lib/echart';
+import { interfaceRows, trafficSeries } from './interfaceTraffic';
 import { TIME_RANGE_PRESETS, type TimeRange } from '@/lib/timeRange-context';
 import { clampPreset, toDays } from '@/lib/timeRangeMap';
 
@@ -23,6 +26,7 @@ export function InterfaceDetail({
   range,
   name,
   ifData,
+  previous,
   latestPoll,
   closeTo,
   flowTo,
@@ -31,6 +35,8 @@ export function InterfaceDetail({
   range: TimeRange;
   name: string;
   ifData: InterfaceTimeSeriesResult | undefined;
+  /** The period before the range, while comparing. */
+  previous?: PreviousQuery<InterfaceTimeSeriesResult>;
   latestPoll: MonitoringPoll | null;
   /** The Interfaces tab without this detail. */
   closeTo: string;
@@ -46,13 +52,13 @@ export function InterfaceDetail({
     qos: qos.data?.classes,
   });
   const status = pollInterfaces(latestPoll).find((i) => i.if_index === ifIndex)?.status;
-  const traffic = useMemo(() => {
-    const rows = (ifData?.data || ifData?.interfaces || []).filter((d) => d.if_index === ifIndex);
-    return [
-      { name: 'In (bps)', data: rows.map((d) => ({ time: d.sampled_at, value: d.in_rate_bps || 0 })), color: 'var(--info)' },
-      { name: 'Out (bps)', data: rows.map((d) => ({ time: d.sampled_at, value: d.out_rate_bps || 0 })), color: 'var(--warning)' },
-    ];
-  }, [ifData, ifIndex]);
+  const { series: traffic, note } = useMemo(
+    () =>
+      compareSeries(trafficSeries(interfaceRows(ifData, ifIndex)), { data: ifData, previous }, (before) =>
+        trafficSeries(interfaceRows(before, ifIndex)),
+      ),
+    [ifData, ifIndex, previous],
+  );
 
   const stillLoading = ifIndex == null && (errors.isLoading || qos.isLoading);
   return (
@@ -88,13 +94,14 @@ export function InterfaceDetail({
         <>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Traffic</div>
-            {traffic[0].data.length ? (
+            {traffic.some((s) => s.data.length > 0) ? (
               <TimeSeriesChart height={180} area yAxisName="bps" series={traffic} />
             ) : (
               <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                 No traffic samples in this range.
               </p>
             )}
+            <ChartNote text={note} />
           </div>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Errors and discards</div>

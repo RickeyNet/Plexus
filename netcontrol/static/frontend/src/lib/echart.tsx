@@ -17,6 +17,8 @@ export interface TimeSeries {
   color?: string;
   /** Dashed line, for projected or estimated values. */
   dashed?: boolean;
+  /** Overrides the chart's `area` for this series. */
+  area?: boolean;
 }
 
 /** A horizontal reference line at one y value (a capacity threshold, an SLA target). */
@@ -203,7 +205,7 @@ export function TimeSeriesChart({
           sampling: 'lttb',
           itemStyle: s.color ? { color: s.color } : undefined,
           lineStyle: { width: 1.5, type: s.dashed ? ('dashed' as const) : ('solid' as const) },
-          areaStyle: area ? { opacity: 0.2 } : undefined,
+          areaStyle: (s.area ?? area) ? { opacity: 0.2 } : undefined,
           data: s.data.map((p) => [chartTime(p.time), p.value]),
           markLine:
             i === 0 && markLineData.length

@@ -59,3 +59,17 @@ describe("another page's ?range=", () => {
     expect(html).toBe('<output>6h</output>');
   });
 });
+
+describe('compare with previous', () => {
+  const toggle = (html: string) => /aria-pressed="(true|false)"[^>]*>Compare with previous</.exec(html)?.[1];
+
+  it.each(['/devices/1', '/devices/1/overview', '/devices/1/interfaces'])('is offered on %s', (path) => {
+    expect(toggle(draw(path))).toBe('false');
+    expect(toggle(draw(`${path}?compare=previous`))).toBe('true');
+    expect(toggle(draw(`${path}?compare=off`))).toBe('false');
+  });
+
+  it.each(['/', '/devices/1/flow', '/devices/1/timeline', '/network-tools/traffic'])('is not offered on %s', (path) => {
+    expect(toggle(draw(`${path}?compare=previous`))).toBeUndefined();
+  });
+});

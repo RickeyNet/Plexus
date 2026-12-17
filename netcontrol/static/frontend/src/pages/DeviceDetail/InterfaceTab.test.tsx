@@ -220,6 +220,22 @@ describe('InterfaceTab', () => {
   });
 });
 
+describe('InterfaceTab compare with previous', () => {
+  const window = { start: new Date('2026-01-03T00:00:00Z'), end: new Date('2026-01-04T00:00:00Z'), shiftMs: 86_400_000 };
+
+  it('says under each traffic chart whether that interface has samples in the period before', () => {
+    const data = [point({ if_index: 1, if_name: 'Gi1/0/1' }), point({ if_index: 2, if_name: 'Gi1/0/2' })];
+    const previous = { error: null, data: { ...window, result: { data: [point({ if_index: 1, if_name: 'Gi1/0/1' })] } } };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <InterfaceTab ifData={{ data }} previous={previous} latestPoll={null} />
+      </MemoryRouter>,
+    );
+    expect(html.match(/Dashed: the period before, /g)).toHaveLength(1);
+    expect(html.match(/No samples in the period before, /g)).toHaveLength(1);
+  });
+});
+
 describe('InterfaceTab critical interfaces', () => {
   it('adds a Critical column to the physical and port-channel tables, not to VLANs', () => {
     const html = renderDevice();

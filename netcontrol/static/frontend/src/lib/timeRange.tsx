@@ -33,6 +33,24 @@ export function TimeRangeProvider({ children }: { children: ReactNode }) {
   const [held, setHeld] = useState<TimeRange>(readStoredRange);
   if (fromUrl && fromUrl !== held) setHeld(fromUrl);
   const range = fromUrl ?? held;
+  // `?compare=previous` or `off`, held the same way; never remembered.
+  const compareParam = hasTimeRange(location.pathname)
+    ? new URLSearchParams(location.search).get('compare')
+    : null;
+  const urlCompare = compareParam === 'previous' ? true : compareParam === 'off' ? false : null;
+  const [heldCompare, setHeldCompare] = useState(false);
+  if (urlCompare != null && urlCompare !== heldCompare) setHeldCompare(urlCompare);
+  const compare = urlCompare ?? heldCompare;
+
+  // Replaces the history entry: a view switch, not a place to go Back to.
+  const setCompare = useCallback(
+    (next: boolean) => {
+      const params = new URLSearchParams(location.search);
+      params.set('compare', next ? 'previous' : 'off');
+      navigate({ search: `?${params}`, hash: location.hash }, { replace: true, state: location.state });
+    },
+    [location, navigate],
+  );
 
   const setRange = useCallback(
     (next: TimeRange) => {
@@ -49,7 +67,10 @@ export function TimeRangeProvider({ children }: { children: ReactNode }) {
     [location, navigate],
   );
 
-  const value = useMemo<TimeRangeContextValue>(() => ({ range, setRange }), [range, setRange]);
+  const value = useMemo<TimeRangeContextValue>(
+    () => ({ range, setRange, compare, setCompare }),
+    [range, setRange, compare, setCompare],
+  );
 
   return <TimeRangeContext.Provider value={value}>{children}</TimeRangeContext.Provider>;
 }

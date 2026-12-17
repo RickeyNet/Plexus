@@ -93,7 +93,7 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
 - Breadcrumb labels: `LABELS` in `lib/breadcrumbs.ts` (`breadcrumbTrail`), not `App.tsx`. `/page/<tab>` falls back to `/page`.
 - Sidebar: `NAV` in `components/Sidebar.tsx`: Dashboard, groups Assets / Observe / Change, then Help, Settings;
   plugin pages are inserted before Settings. Each entry `{ label, icon, to, feature?, altFeature?, visKey? }`.
-- Metric time range bar shows only on `/`, `/dashboards*`, `/devices/*`, `/network-tools/traffic*` (`hasTimeRange` in `lib/timeRangeMap.ts`); read it with `useTimeRange()` (`lib/timeRange-context.ts`). On those pages only, the range is `?range=` in the URL (a preset or `YYYY-MM-DD..YYYY-MM-DD`): `rangeQuery` for chart endpoints (`range` or `start`/`end`), `clampPreset` for views that end now.
+- Metric time range bar shows only on `/`, `/dashboards*`, `/devices/*`, `/network-tools/traffic*` (`hasTimeRange` in `lib/timeRangeMap.ts`); read it with `useTimeRange()` (`lib/timeRange-context.ts`). On those pages only, the range is `?range=` in the URL (a preset or `YYYY-MM-DD..YYYY-MM-DD`): `rangeQuery` for chart endpoints (`range` or `start`/`end`), `clampPreset` for views that end now. `?compare=previous` (same context, `compare`; toggle only where `comparesOn`): a query hook takes `compare` and returns `previous` (`usePreviousPeriod`), and the chart merges it with `compareSeries` (`lib/compare.ts`).
 
 ### Tabs in the URL
 - `const [tab, selectTab] = usePathTab(base, TAB_KEYS, defaultTab, allowed?, nested?)` (`lib/usePathTab.ts`):

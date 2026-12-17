@@ -20,6 +20,7 @@
 - `circuits.ts`: exports CIRCUIT_NAME_MAX, CIRCUIT_CID_MAX, CIRCUIT_TEXT_MAX, CIRCUIT_DESCRIPTION_MAX, CIRCUIT_COMMENTS_MAX, KBPS_MAX, TERM_SIDES, CIRCUIT_STATUSES, circuitStatusLabel, circuitStatusTone (+11)
 - `clickable.ts`: True for the keys that activate a button: Enter and Space.
 - `cloudProviderTerms.ts`: The words the Cloud Visibility pages use for each provider, so that an Azure subscription is never called an account or a VNet a VPC.
+- `compare.ts`: Compare with previous: a chart's period before, drawn dashed on the same time axis.
 - `componentTemplates.ts`: Device type component templates: labels and the summary of an instantiation.
 - `credentialChoice.ts`: Choosing the credential an SSH read signs in with: the Plexus service credential Settings names by default, or a credential the user picks.
 - `credentialUsage.ts`: exports CREDENTIAL_USAGE_ROUTES, CREDENTIAL_EFFECT_HEADINGS, CredentialDeleteState, credentialDeleteState, credentialUsageText
@@ -84,7 +85,7 @@
 - `themeColors.ts`: Theme colors for canvas renderers.
 - `timeRange-context.ts`: exports TIME_RANGE_PRESETS, TimeRangePreset, CustomRange, TimeRange, TimeRangeContextValue, TimeRangeContext, useTimeRange
 - `timeRange.tsx`: The range is `?range=` in the URL of a `hasTimeRange` page.
-- `timeRangeMap.ts`: exports DEFAULT_TIME_RANGE, TIME_RANGE_STORAGE_KEY, hasTimeRange, HEALTH_RANGES, customBounds, isCustomRange, parseTimeRange, rangeQuery, isTimeRangePreset, toHours (+6)
+- `timeRangeMap.ts`: exports DEFAULT_TIME_RANGE, TIME_RANGE_STORAGE_KEY, hasTimeRange, comparesOn, HEALTH_RANGES, customBounds, isCustomRange, parseTimeRange, rangeQuery, previousWindow (+8)
 - `tracePath.ts`: The URLs of a path trace and of a path test run on the Topology map: /topology?trace_src=<address>&trace_dst=<address, network or name>&tra…
 - `tree.ts`: Generic helpers for flat lists that encode a tree through a parent id (inventory groups, graph tree nodes).
 - `updateBanner.ts`: What the shell's update banner says, from the version polls alone: announced -> restarting (polls fail) -> updated (a new build answers), o…
