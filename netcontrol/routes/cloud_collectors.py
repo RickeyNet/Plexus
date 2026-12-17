@@ -503,7 +503,12 @@ AWS_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "msk_bootstrap_brokers": ("MSK bootstrap brokers", ("kafka:GetBootstrapBrokers",)),
     "msk_nodes": ("MSK broker addresses", ("kafka:ListNodes",)),
     "redshift_clusters": ("Redshift clusters", ("redshift:DescribeClusters",)),
+    "redshift_endpoints": ("Redshift-managed VPC endpoints", ("redshift:DescribeEndpointAccess",)),
     "redshift_serverless_workgroups": ("Redshift Serverless workgroups", ("redshift-serverless:ListWorkgroups",)),
+    "redshift_serverless_endpoints": (
+        "Redshift Serverless-managed VPC endpoints",
+        ("redshift-serverless:ListEndpointAccess",),
+    ),
     aws_link_metrics.SECTION: (aws_link_metrics.TITLE, aws_link_metrics.ACTIONS),
 }
 # The base sections: discovery fails without them (``ec2:DescribeRegions``
@@ -922,8 +927,20 @@ def _collect_aws_map_detail(
             for workgroup in _aws_list_all(client("redshift-serverless"), "list_workgroups", "workgroups"):
                 add(aws_detail.redshift_workgroup_resource(workgroup, region))
 
-        optional("redshift_clusters", clusters)
-        optional("redshift_serverless_workgroups", workgroups)
+        def cluster_endpoints() -> None:
+            for item in _aws_list_all(client("redshift"), "describe_endpoint_access", "EndpointAccessList"):
+                add(aws_detail.redshift_endpoint_resource(item, region))
+
+        def workgroup_endpoints() -> None:
+            for item in _aws_list_all(client("redshift-serverless"), "list_endpoint_access", "endpoints"):
+                add(aws_detail.redshift_serverless_endpoint_resource(item, region))
+
+        # Asked for even with no cluster or workgroup read: an endpoint can
+        # lead to one of another account.
+        if optional("redshift_clusters", clusters) != UNAVAILABLE:
+            optional("redshift_endpoints", cluster_endpoints)
+        if optional("redshift_serverless_workgroups", workgroups) != UNAVAILABLE:
+            optional("redshift_serverless_endpoints", workgroup_endpoints)
 
     readers = (map_detail, fsx, rds, load_balancers, vpc_endpoints, efs, elasticache, opensearch, msk, redshift)
     for label, read in zip(_AWS_MAP_DETAIL_STEPS, readers, strict=True):

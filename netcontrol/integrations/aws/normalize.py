@@ -116,6 +116,7 @@ OPENSEARCH_TYPE = "opensearch_domain"
 MSK_TYPE = "msk_cluster"
 REDSHIFT_TYPE = "redshift_cluster"
 REDSHIFT_WORKGROUP_TYPE = "redshift_serverless_workgroup"
+REDSHIFT_ENDPOINT_TYPE = "redshift_vpc_endpoint"
 
 
 _RDS_DETAILS = (("Class", "instance_class"), ("Multi-AZ", "multi_az"), ("Public", "publicly_accessible"))
@@ -125,6 +126,9 @@ SERVICES: tuple[Service, ...] = (
     Service(RDS_CLUSTER_TYPE, "RDS cluster", "RDS and Aurora databases", (("Mode", "engine_mode"), *_RDS_DETAILS)),
     Service(RDS_PROXY_TYPE, "RDS proxy", "RDS and Aurora databases", (("Requires TLS", "require_tls"),)),
     Service(LOAD_BALANCER_TYPE, "Load balancer", "Load balancers", (("Scheme", "scheme"), ("Ports", "listener_ports"))),
+    # Before the VPC endpoints: EC2 can list the same endpoint with the same
+    # address, and the first record of an address names it in Path Mode.
+    Service(REDSHIFT_ENDPOINT_TYPE, "Redshift-managed VPC endpoint", "Redshift", (("Connects to", "target_name"),)),
     Service(
         VPC_ENDPOINT_TYPE,
         "VPC endpoint",

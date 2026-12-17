@@ -35,6 +35,7 @@ from netcontrol.integrations.aws.normalize import (
     RDS_CLUSTER_TYPE,
     RDS_INSTANCE_TYPE,
     RDS_PROXY_TYPE,
+    REDSHIFT_ENDPOINT_TYPE,
     REDSHIFT_TYPE,
     REDSHIFT_WORKGROUP_TYPE,
     VPC_ENDPOINT_TYPE,
@@ -1234,6 +1235,80 @@ def redshift_workgroup_resource(workgroup: dict, region: str) -> dict | None:
         namespace=_t(workgroup.get("namespaceName")),
         base_capacity=workgroup.get("baseCapacity"),
         publicly_accessible=bool(workgroup.get("publiclyAccessible")),
+    )
+
+
+def _redshift_endpoint(
+    resource_id: str, name: str, region: str, status: str, vpc_endpoint: dict, *, own: dict | None, **fields: Any
+) -> dict:
+    """The record of one Redshift-managed VPC endpoint, in the VPC it was
+    created in, which need not be its cluster's or workgroup's."""
+    return service_resource(
+        REDSHIFT_ENDPOINT_TYPE,
+        resource_id,
+        name=name,
+        region=region,
+        status=status,
+        engine="Redshift",
+        endpoints=[own],
+        vpc_endpoint_id=_t(vpc_endpoint.get("VpcEndpointId") or vpc_endpoint.get("vpcEndpointId")),
+        **fields,
+    )
+
+
+def redshift_endpoint_resource(item: dict, region: str) -> dict | None:
+    """A Redshift-managed VPC endpoint of a provisioned cluster
+    (``redshift:DescribeEndpointAccess``). It has no ARN: its VPC endpoint ID
+    identifies it."""
+    name = _t(item.get("EndpointName"))
+    status = _t(item.get("EndpointStatus"))
+    if not name or _gone(status):
+        return None
+    vpce = item.get("VpcEndpoint") or {}
+    interfaces = [ni for ni in vpce.get("NetworkInterfaces") or [] if isinstance(ni, dict)]
+    addresses = [[ni.get("PrivateIpAddress"), ni.get("Ipv6Address")] for ni in interfaces]
+    return _redshift_endpoint(
+        _t(vpce.get("VpcEndpointId")) or f"{region}/{name}",
+        name,
+        region,
+        status,
+        vpce,
+        own=endpoint("Endpoint", item.get("Address"), item.get("Port"), addresses),
+        kind="Redshift-managed VPC endpoint",
+        vpc_id=_t(vpce.get("VpcId")),
+        subnet_ids=_ids(interfaces, "SubnetId"),
+        security_group_ids=_ids(item.get("VpcSecurityGroups"), "VpcSecurityGroupId"),
+        network_interface_ids=_ids(interfaces, "NetworkInterfaceId"),
+        target_name=_t(item.get("ClusterIdentifier")),
+        target_type="Redshift cluster",
+        subnet_group=_t(item.get("SubnetGroupName")),
+    )
+
+
+def redshift_serverless_endpoint_resource(item: dict, region: str) -> dict | None:
+    """A Redshift-managed VPC endpoint of a Serverless workgroup
+    (``redshift-serverless:ListEndpointAccess``)."""
+    name = _t(item.get("endpointName"))
+    status = _t(item.get("endpointStatus"))
+    if not name or _gone(status):
+        return None
+    vpce = item.get("vpcEndpoint") or {}
+    interfaces = [ni for ni in vpce.get("networkInterfaces") or [] if isinstance(ni, dict)]
+    addresses = [[ni.get("privateIpAddress"), ni.get("ipv6Address")] for ni in interfaces]
+    return _redshift_endpoint(
+        _t(item.get("endpointArn")) or _t(vpce.get("vpcEndpointId")) or f"{region}/{name}",
+        name,
+        region,
+        status,
+        vpce,
+        own=endpoint("Endpoint", item.get("address"), item.get("port"), addresses),
+        kind="Redshift Serverless-managed VPC endpoint",
+        vpc_id=_t(vpce.get("vpcId")),
+        subnet_ids=_ids(item.get("subnetIds")) or _ids(interfaces, "subnetId"),
+        security_group_ids=_ids(item.get("vpcSecurityGroups"), "vpcSecurityGroupId"),
+        network_interface_ids=_ids(interfaces, "networkInterfaceId"),
+        target_name=_t(item.get("workgroupName")),
+        target_type="Redshift Serverless workgroup",
     )
 
 

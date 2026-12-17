@@ -143,7 +143,9 @@ refuses skips only the piece that needs it.
 | MSK | `kafka:GetBootstrapBrokers` | Optional | No bootstrap broker endpoints |
 | MSK | `kafka:ListNodes` | Optional | No broker addresses |
 | Redshift | `redshift:DescribeClusters` | Optional | No provisioned Redshift clusters |
+| Redshift | `redshift:DescribeEndpointAccess` | Optional | No Redshift-managed VPC endpoints of provisioned clusters |
 | Redshift Serverless | `redshift-serverless:ListWorkgroups` | Optional | No Redshift Serverless workgroups |
+| Redshift Serverless | `redshift-serverless:ListEndpointAccess` | Optional | No Redshift-managed VPC endpoints of Serverless workgroups |
 | CloudWatch | `cloudwatch:GetMetricData` | Optional | No traffic history of the site-to-site VPN and Direct Connect connections ([VPN and Direct Connect traffic](#vpn-and-direct-connect-traffic)) |
 
 The AWS managed read-only policies that cover them:
@@ -213,7 +215,9 @@ optional ones you do not want collected):
         "kafka:GetBootstrapBrokers",
         "kafka:ListNodes",
         "redshift:DescribeClusters",
+        "redshift:DescribeEndpointAccess",
         "redshift-serverless:ListWorkgroups",
+        "redshift-serverless:ListEndpointAccess",
         "cloudwatch:GetMetricData"
       ],
       "Resource": "*"
@@ -302,7 +306,8 @@ Aurora DB instances, clusters and proxies (Neptune and DocumentDB too,
 named by their engine), Application, Network, Gateway and Classic Load
 Balancers, VPC endpoints, EFS file systems, ElastiCache replication groups,
 clusters and serverless caches, OpenSearch domains, MSK clusters, Redshift
-clusters and Redshift Serverless workgroups. Each service has a table in
+clusters, Redshift Serverless workgroups and the Redshift-managed VPC
+endpoints of both, each in the VPC it was created in. Each service has a table in
 its VPC's details (name, ID or ARN, kind, engine, version, state, endpoints
 as `host:port`, addresses, subnets, security groups) and every endpoint is
 a row of the **Service endpoints** table with its DNS name, port and
@@ -561,6 +566,7 @@ check.
 | OpenSearch Service domains (public, VPC, dual-stack and custom endpoints, VPC options, engine version; of fine-grained access control only whether it is on) | `es:ListDomainNames`, `es:DescribeDomains` (five domains a call) |
 | MSK clusters (client subnets, security groups, Kafka version), their bootstrap brokers and their broker endpoints and addresses | `kafka:ListClustersV2`, `kafka:GetBootstrapBrokers` and `kafka:ListNodes` (one call each per active cluster) |
 | Redshift clusters (endpoint, managed VPC endpoints, node addresses, version) and Redshift Serverless workgroups (endpoint, VPC endpoint addresses) | `redshift:DescribeClusters`, `redshift-serverless:ListWorkgroups` |
+| Redshift-managed VPC endpoints of clusters and Serverless workgroups (name, DNS name, port, private addresses, VPC, subnets, security groups, the cluster or workgroup they lead to) | `redshift:DescribeEndpointAccess`, `redshift-serverless:ListEndpointAccess` |
 | Direct Connect connections, virtual interfaces, gateways | `DescribeConnections`, `DescribeVirtualInterfaces`, `DescribeDirectConnectGateways`, `DescribeDirectConnectGatewayAssociations` |
 
 Not collected: prefix lists, load balancer listeners and target groups,
@@ -611,7 +617,7 @@ terminated offline. vCPUs and memory are not collected. See
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the instances drawn on the map, the transit, VPN, NAT and Direct Connect gateways and the Direct Connect connections (devices), site-to-site VPN connections (up when a tunnel is UP), Direct Connect connections, virtual interfaces and gateway associations (circuits), VPC peerings, transit gateway and VPN gateway attachments (links), and the services listed in the VPC details (RDS / Aurora instances, clusters and proxies, load balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift and Redshift Serverless) as services, by their state: for example a load balancer `active` is up, `active_impaired` degraded, `provisioning` unknown and `failed` down; a database `available` or `backing-up` is up and `stopped` down (see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPCs, customer gateways and Classic Load Balancers (they report no state) are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the instances drawn on the map, the transit, VPN, NAT and Direct Connect gateways and the Direct Connect connections (devices), site-to-site VPN connections (up when a tunnel is UP), Direct Connect connections, virtual interfaces and gateway associations (circuits), VPC peerings, transit gateway and VPN gateway attachments (links), and the services listed in the VPC details (RDS / Aurora instances, clusters and proxies, load balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift, Redshift Serverless and Redshift-managed VPC endpoints) as services, by their state: for example a load balancer `active` is up, `active_impaired` degraded, `provisioning` unknown and `failed` down; a database `available` or `backing-up` is up and `stopped` down (see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPCs, customer gateways and Classic Load Balancers (they report no state) are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ### VPN and Direct Connect traffic
 

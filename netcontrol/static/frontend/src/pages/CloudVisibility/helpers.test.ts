@@ -220,6 +220,7 @@ describe('topologyResourceTypeLabel of AWS services', () => {
   it('names the services whose endpoints are collected', () => {
     expect(topologyResourceTypeLabel('rds_db_cluster', 'aws')).toBe('RDS DB cluster');
     expect(topologyResourceTypeLabel('redshift_serverless_workgroup', 'aws')).toBe('Redshift Serverless workgroup');
+    expect(topologyResourceTypeLabel('redshift_vpc_endpoint', 'aws')).toBe('Redshift-managed VPC endpoint');
     expect(topologyResourceTypeLabel('vpc_endpoint', 'aws')).toBe('VPC endpoint');
   });
 
