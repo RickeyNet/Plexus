@@ -1875,7 +1875,7 @@ not queued (each needs a choice first).
 
 ### User interface (second review)
 
-- [ ] **MP-57 [M]: Health score by site and role** - needs MP-04. The home
+- [x] **MP-57 [M]: Health score by site and role** - needs MP-04. The home
   page rolls health up by inventory group only. **Finish:** a network health
   figure and its trend, rolled up by site and device type, each opening its
   flagged devices.
@@ -1901,7 +1901,17 @@ not queued (each needs a choice first).
   src/pages/FloorPlan/SiteFlaggedModal.tsx, docs/dashboard.md,
   docs/monitoring.md, docs/api-reference.md, CHANGELOG.md,
   agent-index/backend/monitoring.md.*
-  Left: the roll-up and flagged devices by device type.
+  *Part 3 of 3 done 2026-12-16: a **Device Type Health** panel on the
+  Dashboard shows each device type's share healthy now, its trend and its
+  flagged devices (`health-rollup?by=device_type`); a type with nothing
+  flagged shows 0 and opens no list. Checked with mixed types in the tests
+  and in the running app. Files: netcontrol/health_history.py,
+  netcontrol/routes/monitoring.py, routes/db/host_health.py,
+  tests/test_health_history.py, tests/test_host_health.py,
+  netcontrol/static/frontend/src/api/dashboard.ts, src/lib/deviceTypes.ts,
+  src/pages/Dashboard/Dashboard.tsx, SiteHealthPanel.tsx,
+  SiteHealthPanel.test.tsx, docs/dashboard.md, docs/monitoring.md,
+  docs/api-reference.md, CHANGELOG.md, TODO.md.*
 - [ ] **MP-58 [M]: Charts and time range** - charts have no zoom, export or
   statistics (`lib/echart-core.ts`), the device Overview and interface
   charts carry no alert or change marks, and the time range is in local
