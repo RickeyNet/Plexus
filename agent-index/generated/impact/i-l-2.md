@@ -24,7 +24,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/metrics_engine.py:interface_capacity` uses `interface_utilization_trends` · `GET /api/metrics/interface-capacity` ← `api/monitoring.ts:useInterfaceCapacity` (used by `pages/Monitoring/InterfaceCapacityPanel.tsx`)
   - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`)
   - `netcontrol/routes/reporting.py:_capacity_report_rows` uses `interface_utilization_trends`
-- Candidate tests: `tests/test_interface_history_tiers.py`
+- Candidate tests: `tests/test_interface_history_tiers.py`, `tests/test_custom_time_window.py`
 
 ## `inventory_groups`
 
@@ -47,7 +47,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+42 files)
 - Routes (61): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+55)
 - Requested by (54): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+48)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+267)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+268)
 
 ## `ipam_allocations`
 

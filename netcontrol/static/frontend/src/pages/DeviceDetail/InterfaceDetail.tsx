@@ -6,8 +6,8 @@ import { useHostQos } from '@/api/qos';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
-import { toDays } from '@/lib/timeRangeMap';
+import { TIME_RANGE_PRESETS, type TimeRange } from '@/lib/timeRange-context';
+import { clampPreset, toDays } from '@/lib/timeRangeMap';
 
 import { InterfaceErrors } from './ErrorTrendingTab';
 import { pollInterfaces, resolveIfIndex } from './interfaceParts';
@@ -28,7 +28,7 @@ export function InterfaceDetail({
   flowTo,
 }: {
   hostId: number;
-  range: TimeRangePreset;
+  range: TimeRange;
   name: string;
   ifData: InterfaceTimeSeriesResult | undefined;
   latestPoll: MonitoringPoll | null;
@@ -37,7 +37,7 @@ export function InterfaceDetail({
   /** The Flow tab cut to this interface (its top talkers); null when flow analysis is hidden. */
   flowTo?: string | null;
 }) {
-  const errors = useInterfaceErrorSummary(hostId, toDays(range));
+  const errors = useInterfaceErrorSummary(hostId, toDays(clampPreset(range, TIME_RANGE_PRESETS)));
   const qos = useHostQos(hostId);
   const ifIndex = resolveIfIndex(name, {
     poll: latestPoll,

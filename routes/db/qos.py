@@ -108,8 +108,11 @@ async def query_qos_class_series(
     seconds: int,
     source: str = "raw",
     limit: int = 5000,
+    *,
+    window: tuple[datetime, datetime] | None = None,
 ) -> list[dict]:
-    """The points of one class's series over the last ``seconds``, oldest
+    """The points of one class's series over the last ``seconds`` (or inside
+    ``window``, a start and end), oldest
     first: ``metric_name``, ``at`` (UTC text) and ``value``. ``source``
     ``raw`` reads the samples, ``hourly`` or ``daily`` the rollups
     (``value`` their mean)."""
@@ -117,21 +120,24 @@ async def query_qos_class_series(
     if not names:
         return []
     placeholders = ",".join("?" for _ in names)
+    now = datetime.now(UTC)
+    # Without a window the end stays open: a cut to whole seconds would drop the newest point.
+    since, until = window or (now - timedelta(seconds=int(seconds)), now + timedelta(days=1))
+    since_text, until_text = (t.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S") for t in (since, until))
     if source == "raw":
         sql = f"""SELECT metric_name, to_char(sampled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS at, value
                   FROM metric_samples
                   WHERE host_id = ? AND labels_json = ? AND metric_name IN ({placeholders})
-                    AND sampled_at >= NOW() - make_interval(secs => CAST(? AS INTEGER))
+                    AND sampled_at >= CAST(? AS TIMESTAMPTZ) AND sampled_at <= CAST(? AS TIMESTAMPTZ)
                   ORDER BY sampled_at LIMIT ?"""  # nosec B608 - placeholders only
-        params: tuple = (host_id, labels_json, *names, int(seconds), limit)
+        params: tuple = (host_id, labels_json, *names, since_text, until_text, limit)
     else:
         sql = f"""SELECT metric_name, period_start AS at, val_avg AS value
                   FROM metric_rollups
                   WHERE host_id = ? AND labels_json = ? AND metric_name IN ({placeholders})
-                    AND time_window = ? AND period_start >= ?
+                    AND time_window = ? AND period_start >= ? AND period_start <= ?
                   ORDER BY period_start LIMIT ?"""  # nosec B608 - placeholders only
-        since = (datetime.now(UTC) - timedelta(seconds=int(seconds))).strftime("%Y-%m-%d %H:%M:%S")
-        params = (host_id, labels_json, *names, source, since, limit)
+        params = (host_id, labels_json, *names, source, since_text, until_text, limit)
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(sql, params)

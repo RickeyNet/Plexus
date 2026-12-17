@@ -26,7 +26,7 @@ from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -68,7 +68,7 @@ from netcontrol.object_scope import (
 )
 from netcontrol.payload_cache import PayloadCache
 from netcontrol.routes import opnsense_filterlog
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, supervise_task
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, custom_window, supervise_task
 from netcontrol.routes.snmp import trap_community_matches
 from netcontrol.sample_history import history_complete
 from netcontrol.snmp_trap_codec import decode_snmp_trap, decode_trap_batch, snmp_inform_response
@@ -2547,6 +2547,8 @@ async def metrics_query(
     range: str = Query(default="6h", description="Time range: 1h, 6h, 24h, 7d, 30d"),
     step: str = Query(default="auto", description="Resolution: raw, hourly, daily, or auto"),
     group: int | None = Query(default=None, description="Filter by inventory group ID"),
+    start: Annotated[str | None, Query(description="ISO 8601 start of a custom window, with end")] = None,
+    end: Annotated[str | None, Query(description="ISO 8601 end of a custom window, with start")] = None,
 ) -> dict:
     """Structured metrics query - no PromQL needed.
     Returns time-series data for the requested metric across hosts, newest
@@ -2554,7 +2556,8 @@ async def metrics_query(
     samples averaged into buckets sized to the range, or the hourly or
     daily rollups); ``raw``, ``hourly`` and ``daily`` return the stored rows.
     ``limit`` is the row cap and ``truncated`` says when it cut the oldest
-    rows."""
+    rows. ``start`` and ``end`` replace ``range`` (``range`` in the response
+    is then ``custom``)."""
 
     # Parse host filter
     host_ids = None
@@ -2585,12 +2588,19 @@ async def metrics_query(
         "90d": timedelta(days=90),
         "365d": timedelta(days=365),
     }
-    delta = range_map.get(range)
-    if not delta:
-        raise HTTPException(400, f"Invalid range - use one of: {', '.join(range_map.keys())}")
+    window = custom_window(start, end)
+    if window is None:
+        delta = range_map.get(range)
+        if not delta:
+            raise HTTPException(400, f"Invalid range - use one of: {', '.join(range_map.keys())}")
+        since, until = now - delta, now
+    else:
+        since, until = window
+        delta = until - since
+        range = "custom"
 
-    start_time = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
-    end_time = now.strftime("%Y-%m-%d %H:%M:%S")
+    start_time = since.strftime("%Y-%m-%d %H:%M:%S")
+    end_time = until.strftime("%Y-%m-%d %H:%M:%S")
 
     # Resolution: step=auto buckets on the server (_auto_resolution); an
     # explicit raw, hourly or daily step returns the stored rows, capped.
@@ -2598,7 +2608,10 @@ async def metrics_query(
     cap = _QUERY_EXPLICIT_CAP
     if step == "auto":
         series = len(host_ids) if host_ids else await db.count_hosts()
-        step, bucket_seconds = _auto_resolution(delta, series)
+        if window is None:
+            step, bucket_seconds = _auto_resolution(delta, series)
+        else:
+            step, bucket_seconds = _auto_resolution(delta, series, age=now - since)
         cap = _QUERY_AUTO_CAP
 
     if step == "raw":
@@ -2649,19 +2662,21 @@ _QUERY_EXPLICIT_CAP = 10_000
 _QUERY_BUCKET_WIDTHS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
 
 
-def _auto_resolution(delta: timedelta, series: int) -> tuple[str, int]:
+def _auto_resolution(delta: timedelta, series: int, *, age: timedelta | None = None) -> tuple[str, int]:
     """``(step, bucket_seconds)`` of a step=auto query over ``delta`` for
     about ``series`` series (hosts): the points per series shrink when
-    many series would pass the row cap."""
+    many series would pass the row cap. ``age`` is how long ago the window
+    starts when it does not end now: it decides what is still kept."""
+    age = delta if age is None else age
     per_series = _QUERY_AUTO_CAP // max(1, series)
     target = max(1, min(_QUERY_TARGET_POINTS, per_series))
     most = max(1, min(_QUERY_MAX_POINTS, per_series))
     span = delta.total_seconds()
-    if delta <= _RAW_SAMPLE_SPAN:
+    if age <= _RAW_SAMPLE_SPAN:
         wanted = span / target
         width = next((w for w in _QUERY_BUCKET_WIDTHS if w >= wanted), _QUERY_BUCKET_WIDTHS[-1])
         return "raw", width
-    if delta <= _HOURLY_ROLLUP_SPAN and span / 3600 <= most:
+    if age <= _HOURLY_ROLLUP_SPAN and span / 3600 <= most:
         return "hourly", 0
     return "daily", 0
 
@@ -2973,6 +2988,19 @@ _INTERFACE_TS_RANGES: dict[str, tuple[timedelta, int]] = {
 _INTERFACE_TIER_RANGES = {"90d": "hourly", "365d": "daily"}
 
 
+def _interface_window_source(span: timedelta, age: timedelta) -> tuple[str | None, int]:
+    """``(tier, bucket_seconds)`` of a custom window ``span`` wide that starts
+    ``age`` ago: the tier by what is still kept that far back, the bucket by
+    the width. A detail window is always bucketed: the raw read keeps each
+    interface's newest samples, which may all be after the window."""
+    widest = max((b for d, b in _INTERFACE_TS_RANGES.values() if d <= span), default=0)
+    if age <= _INTERFACE_TS_RANGES["30d"][0]:
+        return None, max(widest, 60)
+    if age <= _INTERFACE_TS_RANGES["90d"][0]:
+        return "hourly", max(widest, 3600)
+    return "daily", 86400
+
+
 @router.get("/api/metrics/interfaces/{host_id}")
 @scoped("host")
 async def interface_timeseries(
@@ -2980,6 +3008,8 @@ async def interface_timeseries(
     host_id: int,
     if_index: int | None = Query(default=None),
     range: str = Query(default="6h"),
+    start: Annotated[str | None, Query()] = None,
+    end: Annotated[str | None, Query()] = None,
 ):
     """Get per-interface utilization time-series for a host.
 
@@ -2993,15 +3023,28 @@ async def interface_timeseries(
     interface's newest raw sample in the range (none for a tier range).
     ``p95`` holds each interface's 95th percentile of the in and out rate
     over the range: of the samples, or of the tier's hourly or daily
-    averages (``p95_basis``).
+    averages (``p95_basis``). ``start`` and ``end`` (ISO 8601) replace
+    ``range`` (``custom`` in the response); ``latest`` is then empty unless
+    the window reaches now.
     """
     await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
     now = datetime.now(UTC)
-    if range not in _INTERFACE_TS_RANGES:
-        range = "6h"
-    delta, bucket_seconds = _INTERFACE_TS_RANGES[range]
-    start = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
-    tier = _INTERFACE_TIER_RANGES.get(range)
+    window = custom_window(start, end)
+    until = None
+    if window is None:
+        if range not in _INTERFACE_TS_RANGES:
+            range = "6h"
+        delta, bucket_seconds = _INTERFACE_TS_RANGES[range]
+        start = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
+        tier = _INTERFACE_TIER_RANGES.get(range)
+    else:
+        since, stop = window
+        range = "custom"
+        tier, bucket_seconds = _interface_window_source(stop - since, now - since)
+        start = since.strftime("%Y-%m-%d %H:%M:%S")
+        # A window that ends now is left open, so the newest sample shows.
+        if now - stop > timedelta(minutes=1):
+            until = stop.strftime("%Y-%m-%d %H:%M:%S")
 
     if tier is None:
         series = await db.query_interface_ts_series(
@@ -3011,12 +3054,16 @@ async def interface_timeseries(
             if_index=if_index,
         )
         data, latest = series["data"], series["latest"]
+        if until is not None:
+            data, latest = [row for row in data if str(row["sampled_at"]) < until], []
     else:
         data = await db.query_interface_tier_series(
             host_id, tier, start, bucket_seconds=bucket_seconds, if_index=if_index
         )
+        if until is not None:
+            data = [row for row in data if str(row["sampled_at"]) < until]
         latest = []
-    p95 = await db.interface_window_p95(host_id, start, tier=tier, if_index=if_index)
+    p95 = await db.interface_window_p95(host_id, start, tier=tier, if_index=if_index, end=until)
     return {
         "host_id": host_id,
         "if_index": if_index,

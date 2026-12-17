@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
 import type { HealthReason, HostHealth, HostHealthSummary } from './monitoring';
+import { customBounds, rangeQuery } from '@/lib/timeRangeMap';
 
 export interface DashboardStats {
   total_hosts?: number;
@@ -482,7 +483,7 @@ export function useMetricsQuery({
   return useQuery<MetricsQueryResponse>({
     queryKey: ['metrics-query', metric, host, range, step, group],
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ metric, host, range, step });
+      const params = new URLSearchParams({ metric, host, ...rangeQuery(range), step });
       if (group != null) params.set('group', String(group));
       return apiRequest(`/metrics/query?${params.toString()}`, { signal });
     },
@@ -511,6 +512,14 @@ interface AnnotationsResponse {
   annotations?: Annotation[];
 }
 
+// Custom dates, else the preset back from now.
+function annotationWindow(range: string): { start: Date; end: Date } {
+  const custom = customBounds(range);
+  if (custom) return custom;
+  const end = new Date();
+  return { start: new Date(end.getTime() - rangeToMs(range)), end };
+}
+
 // Legacy uses h/d only (app.js rangeToMs); default 24h, same as legacy.
 function rangeToMs(range: string): number {
   const m = /^(\d+)([hd])$/.exec(range);
@@ -530,8 +539,7 @@ export function useAnnotations({ host = '*', range = '24h', enabled = true, refe
   return useQuery<Annotation[]>({
     queryKey: ['annotations', host, range],
     queryFn: async ({ signal }) => {
-      const end = new Date();
-      const start = new Date(end.getTime() - rangeToMs(range));
+      const { start, end } = annotationWindow(range);
       const params = new URLSearchParams({
         start: start.toISOString(),
         end: end.toISOString(),

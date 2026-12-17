@@ -144,10 +144,14 @@ export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = nul
     () => ifData?.data || ifData?.interfaces || [],
     [ifData],
   );
+  // No newest samples for 90d, 365d and dates in the past: the last point of
+  // the range stands in, and `averageNote` says it is not a current rate.
+  const hasLatest = !!ifData?.latest?.length;
   const latest = useMemo(
-    () => ifData?.latest ?? lastPerInterface(tsInterfaces),
-    [ifData, tsInterfaces],
+    () => (hasLatest ? (ifData?.latest ?? []) : lastPerInterface(tsInterfaces, polledInterfaces(latestPoll))),
+    [hasLatest, ifData, tsInterfaces, latestPoll],
   );
+  const averageNote = !hasLatest && latest.length > 0 && bucketLabel(ifData?.bucket_seconds);
   const merged = useMemo(() => mergeInterfaces(latest, latestPoll), [latest, latestPoll]);
 
   // Summary bar chart of top 20 interfaces by utilization
@@ -263,6 +267,13 @@ export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = nul
       )}
       {control && missing.length > 0 && <MissingCritical items={missing} control={control} />}
       {hostId != null && <InterfaceChoicesCard hostId={hostId} canWrite={control?.canWrite ?? false} />}
+
+      {averageNote && (
+        <p className="text-muted" role="note" style={{ margin: 0, fontSize: '0.85rem' }}>
+          In, Out and Util are each interface&apos;s last {averageNote} average in this time range, not current rates.
+          Status is from the latest poll.
+        </p>
+      )}
 
       {summaryData.length > 0 && (
         <div className="card-inset">
@@ -701,23 +712,36 @@ function MissingCritical({
 }
 
 /** The last row of each interface in time-ordered rows (a response without `latest`). */
-function lastPerInterface(rows: InterfaceTimeSeriesEntry[]): InterfaceTimeSeriesEntry[] {
+/** The last row of each interface. One the latest poll no longer lists is left
+ *  out: an old range still holds removed interfaces, which have no status. */
+function lastPerInterface(rows: InterfaceTimeSeriesEntry[], polled: PollIfDetail[]): InterfaceTimeSeriesEntry[] {
+  const known = new Set(polled.map((i) => i.if_index));
   const byIndex = new Map<number, InterfaceTimeSeriesEntry>();
-  rows.forEach((d) => byIndex.set(d.if_index, d));
+  rows.forEach((d) => {
+    if (!known.size || known.has(d.if_index)) byIndex.set(d.if_index, d);
+  });
   return [...byIndex.values()];
+}
+
+/** "6-hour", "5-minute": the width of a bucket average; '' for raw samples. */
+function bucketLabel(seconds = 0): string {
+  if (!seconds) return '';
+  return seconds % 3600 ? `${seconds / 60}-minute` : `${seconds / 3600}-hour`;
+}
+
+/** The interfaces of a poll: stored as JSON text or sent parsed; anything but a list reads as none. */
+function polledInterfaces(poll: MonitoringPoll | null): PollIfDetail[] {
+  const details = poll?.if_details;
+  if (typeof details === 'string') return parseJsonArray<PollIfDetail>(details);
+  return Array.isArray(details) ? details : [];
 }
 
 function mergeInterfaces(
   latest: InterfaceTimeSeriesEntry[],
   latestPoll: MonitoringPoll | null,
 ): MergedInterface[] {
-  // Stored as JSON text or sent parsed; anything but a list reads as no interfaces.
-  const details = latestPoll?.if_details;
-  const pollInterfaces: PollIfDetail[] =
-    typeof details === 'string' ? parseJsonArray<PollIfDetail>(details) : Array.isArray(details) ? details : [];
-
   const ifMap = new Map<string, MergedInterface>();
-  pollInterfaces.forEach((iface) => {
+  polledInterfaces(latestPoll).forEach((iface) => {
     const idx = String(iface.if_index);
     ifMap.set(idx, {
       if_index: iface.if_index,

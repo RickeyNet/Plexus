@@ -6,6 +6,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
+import { rangeQuery } from '@/lib/timeRangeMap';
 
 export interface QosClass {
   if_index: number;
@@ -100,7 +101,7 @@ export function useQosClassHistory(hostId: number | null, cls: QosClass | null, 
         policy: cls!.policy,
         class: cls!.class,
         parent: cls!.parent,
-        range,
+        ...rangeQuery(range),
       });
       return apiRequest<QosClassHistory>(`/monitoring/hosts/${hostId}/qos/history?${params.toString()}`, { signal });
     },

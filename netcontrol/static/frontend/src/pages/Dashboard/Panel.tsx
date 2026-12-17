@@ -13,7 +13,7 @@ import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { formatBackendDateTime, formatBackendTime } from '@/lib/datetime';
 import { BarChart, GaugeChart, HeatmapChart, TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import type { TimeRange } from '@/lib/timeRange-context';
 
 import {
   MIN_PANEL_ROWS,
@@ -27,7 +27,7 @@ import {
 interface PanelProps {
   panel: DashboardPanel;
   variables: Record<string, string>;
-  range: TimeRangePreset;
+  range: TimeRange;
   editing: boolean;
   onEdit: (panel: DashboardPanel) => void;
   onDelete: (panel: DashboardPanel) => void;

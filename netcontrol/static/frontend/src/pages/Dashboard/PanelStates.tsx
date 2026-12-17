@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { EmptyState } from '@/components/EmptyState';
 import { type FailedQuery, QueryError } from '@/components/QueryError';
 import { type TimeRangePreset, useTimeRange } from '@/lib/timeRange-context';
-import { describePreset, widerPreset } from '@/lib/timeRangeMap';
+import { describePreset, describeRange, widerPreset } from '@/lib/timeRangeMap';
 
 // What a Dashboard panel shows in place of its chart. Each says why the
 // panel is empty and offers the one thing that fixes it. A panel whose data
@@ -46,7 +46,7 @@ export function PanelRangeEmpty({ what, shown, allowed, hint }: PanelRangeEmptyP
   const wider = widerPreset(current, allowed);
   return (
     <PanelEmpty
-      message={`No ${what} in ${describePreset(current)}`}
+      message={`No ${what} in ${describeRange(current)}`}
       description={wider ? 'There may be some in a longer time range.' : hint}
       action={
         wider && (

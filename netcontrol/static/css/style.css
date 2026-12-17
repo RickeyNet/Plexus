@@ -4921,6 +4921,7 @@ code {
 
 .time-range-presets {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-1);
 }
 
@@ -4950,6 +4951,31 @@ code {
 
 .time-range-refresh {
     margin-left: auto;
+}
+
+.time-range-custom {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+}
+
+.time-range-custom label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin: 0;
+}
+
+.time-range-custom .form-input {
+    width: auto;
+    height: var(--control-h-sm);
+    padding-block: 0;
+}
+
+.time-range-error {
+    color: var(--danger);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════

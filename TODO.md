@@ -1919,6 +1919,14 @@ not queued (each needs a choice first).
   export, minimum, average, maximum and 95th percentile per series, marks
   for alerts, config changes and deployments, the range in the URL with a
   custom range, 90 and 365 days and compare-with-previous.
+  Slice 1 of 8 done 2026-12-16: the range is in the URL (`?range=`), with
+  90d, 365d and custom dates; chart endpoints take `start`/`end`; files:
+  `lib/timeRange.tsx`, `lib/timeRangeMap.ts`, `components/TimeRangeBar.tsx`,
+  `routes/metrics_engine.py`, `routes/qos.py`,
+  `DeviceDetail/InterfaceTab.tsx`. Left: drag zoom, PNG and CSV
+  export, per-series statistics, chart marks, compare-with-previous; views
+  that end now (health, top interfaces, flows, error counts) have no custom
+  window.
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

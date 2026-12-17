@@ -12,6 +12,7 @@ import { StarfieldCanvas } from '@/components/StarfieldCanvas';
 import { IdleTimeoutWatcher } from '@/components/IdleTimeoutWatcher';
 import { Sidebar } from '@/components/Sidebar';
 import { TimeRangeBar } from '@/components/TimeRangeBar';
+import { hasTimeRange } from '@/lib/timeRangeMap';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { UserMenu } from '@/components/UserMenu';
 import { breadcrumbTrail } from '@/lib/breadcrumbs';
@@ -96,13 +97,7 @@ function Breadcrumb() {
 // history selector), so the bar is not shown there.
 function MetricTimeRangeBar() {
   const { pathname } = useLocation();
-  const show =
-    pathname === '/' ||
-    pathname.startsWith('/dashboards') ||
-    pathname.startsWith('/devices/') ||
-    pathname === '/network-tools/traffic' ||
-    pathname.startsWith('/network-tools/traffic/');
-  if (!show) return null;
+  if (!hasTimeRange(pathname)) return null;
   return <TimeRangeBar />;
 }
 

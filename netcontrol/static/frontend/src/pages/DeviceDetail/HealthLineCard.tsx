@@ -3,8 +3,8 @@ import { isNotAvailable } from '@/api/client';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { healthState, reasonLine } from '@/lib/healthReason';
 import { toneColor } from '@/lib/severity';
-import { toHours } from '@/lib/timeRangeMap';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import { HEALTH_RANGES, clampPreset, toHours } from '@/lib/timeRangeMap';
+import type { TimeRange } from '@/lib/timeRange-context';
 
 import { healthSegments, NO_HISTORY, NOT_TRACKED, windowLabel, type HealthSegment } from './healthLine';
 
@@ -36,8 +36,8 @@ function segmentTitle(segment: HealthSegment): string {
  * it; "No history" is time before the first stored change, and "Not tracked"
  * time after the device left polling.
  */
-export function HealthLineCard({ hostId, range }: { hostId: number; range: TimeRangePreset }) {
-  const hours = toHours(range);
+export function HealthLineCard({ hostId, range }: { hostId: number; range: TimeRange }) {
+  const hours = toHours(clampPreset(range, HEALTH_RANGES));
   const history = useHostHealthHistory(hostId, hours);
   const title = `Health over the last ${windowLabel(hours)}`;
   if (history.isLoading) {

@@ -8,7 +8,7 @@ import { TabBar } from '@/components/TabBar';
 import { ClampedRangeHint } from '@/components/TimeRangeBar';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { BarChart, TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import type { TimeRange } from '@/lib/timeRange-context';
 import { devicePath } from '@/lib/devicePath';
 import { clampPreset, toHours } from '@/lib/timeRangeMap';
 import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
@@ -48,7 +48,7 @@ import {
 
 interface Props {
   hostId: number;
-  range: TimeRangePreset;
+  range: TimeRange;
 }
 
 /** What every flow view of the tab reads: the device, the window and the interface it is cut to. */

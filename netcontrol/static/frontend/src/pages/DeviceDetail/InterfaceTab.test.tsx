@@ -165,6 +165,35 @@ describe('InterfaceTab', () => {
     expect(charts.indexOf('Gi1/0/2')).toBeLessThan(charts.indexOf('Gi1/0/1'));
   });
 
+  // 90d, 365d and custom dates in the past: the server sends no newest samples.
+  it.each([
+    ['90d', 21600, '6-hour'],
+    ['365d', 86400, '24-hour'],
+    ['past dates', 300, '5-minute'],
+  ])('shows the last average of the range, labelled, when `latest` is empty (%s)', (_range, bucket_seconds, label) => {
+    const data = [
+      point({ sampled_at: '2026-01-01 00:00:00', in_rate_bps: 1000 }),
+      point({ sampled_at: '2026-01-02 00:00:00', in_rate_bps: 3_000_000, out_rate_bps: 7000, utilization_pct: 12.5 }),
+      point({ if_index: 99, if_name: 'Gi9/0/99', in_rate_bps: 8_000_000 }),
+    ];
+    const html = renderToStaticMarkup(<InterfaceTab ifData={{ bucket_seconds, data, latest: [] }} latestPoll={POLL} />);
+    expect(html).toContain('3.00 Mbps');
+    expect(html).toContain('7.0 Kbps');
+    expect(html).toContain('12.5%');
+    expect(html).toContain('Top Interfaces by Utilization');
+    expect(html).toContain(`last ${label} average in this time range, not current rates`);
+    // Removed since: charted, but not listed as an interface of the device.
+    expect(html).toContain('5 Interfaces');
+
+    const unpolled = render({ bucket_seconds, data, latest: [] });
+    expect(unpolled).toContain('2 Interfaces');
+    expect(unpolled).toContain('3.00 Mbps');
+  });
+
+  it('does not label the newest samples as averages', () => {
+    expect(render(BUCKETED)).not.toContain('not current rates');
+  });
+
   it('falls back to the last ordered row per interface without `latest`', () => {
     const html = render({ data: BUCKETED.data });
     expect(html).toContain('2.0 Kbps');

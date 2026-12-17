@@ -31,7 +31,10 @@ vi.mock('react-router', async (importOriginal) => {
 const auth = vi.hoisted(() => ({ feature_access: [] as string[] }));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { ...auth, feature_visibility_hidden: ['traffic-analysis'] } }) }));
 vi.mock('@/pages/Routing/routingHooks', () => ({ useCanReadRouting: () => false }));
-vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '24h' }) }));
+vi.mock('@/lib/timeRange-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/timeRange-context')>()),
+  useTimeRange: () => ({ range: '24h' }),
+}));
 vi.mock('@/api/deviceDetail', () => ({
   useComplianceResults: () => empty,
   useHostHealth: () => ({ ...empty, data: { host_id: 5, state: 'ok', reasons: [], alerts_open: 0, alerts_acked: 0, suppressed: false, suppressed_metrics: [], maintenance: [] } }),

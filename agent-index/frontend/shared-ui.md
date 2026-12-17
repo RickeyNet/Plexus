@@ -123,7 +123,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `useCustomDataDraft` / `saveCustomDataDraft` | Draft of tags + custom fields for an object form |
 | `useCredentialChoice`, `useDependsOnDraft`, `usePolledByDraft`, `useNameField` | Form drafts behind the matching fields above |
 | `useObjectScope`, `useCanWriteGroup` (`objectScope.ts`) | Inventory-group write permission of the signed-in account |
-| `useTimeRange` (`timeRange-context.ts`) | Global metric range preset (`1h`…`30d`); helpers `toHours`, `toDays`, `clampPreset` in `timeRangeMap.ts` |
+| `useTimeRange` (`timeRange-context.ts`) | Global metric range: preset (`1h`…`365d`) or custom dates, kept in `?range=`; helpers `rangeQuery`, `clampPreset`, `toHours`, `toDays` in `timeRangeMap.ts` |
 | `useWideDetail` (`wideDetail.ts`) | `[wide, toggle]` persisted; `splitGridStyle(wide)`, `DETAIL_STACK_STYLE`, `bringIntoView` |
 | `useMediaQuery`, `useMountedRef`, `useScrollToHash`, `useSecondsSince`, `useThemeName` | Small utilities (media query, mounted flag, scroll to `#hash` when ready, live seconds counter, theme switch) |
 

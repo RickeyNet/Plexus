@@ -14,8 +14,8 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
-import { toDays } from '@/lib/timeRangeMap';
+import { TIME_RANGE_PRESETS, type TimeRange } from '@/lib/timeRange-context';
+import { clampPreset, toDays } from '@/lib/timeRangeMap';
 
 import { ErrorChart } from './ErrorChart';
 import { ERROR_METRIC_LABELS, ERROR_METRICS, type ErrorMetric, errorsQosRows } from './interfaceParts';
@@ -44,10 +44,10 @@ export function ErrorsQosSummary({
   linkFor,
 }: {
   hostId: number;
-  range: TimeRangePreset;
+  range: TimeRange;
   linkFor: (name: string) => string;
 }) {
-  const days = toDays(range);
+  const days = toDays(clampPreset(range, TIME_RANGE_PRESETS));
   const summary = useInterfaceErrorSummary(hostId, days);
   const events = useInterfaceErrorEvents(hostId);
   const qos = useHostQos(hostId);
@@ -128,8 +128,8 @@ export function ErrorsQosSummary({
 }
 
 /** One interface's error counts in the range, its error chart and its error events. */
-export function InterfaceErrors({ hostId, range, ifIndex }: { hostId: number; range: TimeRangePreset; ifIndex: number }) {
-  const days = toDays(range);
+export function InterfaceErrors({ hostId, range, ifIndex }: { hostId: number; range: TimeRange; ifIndex: number }) {
+  const days = toDays(clampPreset(range, TIME_RANGE_PRESETS));
   const summary = useInterfaceErrorSummary(hostId, days);
   const events = useInterfaceErrorEvents(hostId);
   const ack = useAcknowledgeErrorEvent();

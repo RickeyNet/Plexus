@@ -25,6 +25,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_command_runs.py`: The command runner: the per-driver allow list, a run stored per host, two runs compared, and who may start and read one.
 - `test_conftest_db_guard.py`: Guard: the test suite must only ever run against a throwaway Postgres database.
 - `test_cpu_memory_reads.py`: CPU and memory as the poll reads them, per vendor family of ``VENDOR_OID_DEFAULTS``, against the invented SNMP agent of ``snmp_health_fakes…
+- `test_custom_time_window.py`: Custom ``start``/``end`` windows of the chart endpoints: metric series, interface series and QoS class history.
 - `test_db_error_responses.py`: Input the database refuses answers a client error, not 500.
 - `test_db_like.py`: The shared LIKE substring helpers (``routes.db.like``).
 - `test_db_savepoint_elision.py`: SQLite-style failure semantics of the Postgres compat layer, on a real database, after the per-statement savepoint was dropped where it is…

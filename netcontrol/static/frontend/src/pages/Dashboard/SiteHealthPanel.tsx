@@ -12,8 +12,9 @@ import { FlaggedHostItem } from '@/components/FlaggedHostItem';
 import { Modal } from '@/components/Modal';
 import { deviceTypeName } from '@/lib/deviceTypes';
 import { countLabel } from '@/lib/formatCount';
+import { ClampedRangeHint } from '@/components/TimeRangeBar';
 import { useTimeRange } from '@/lib/timeRange-context';
-import { describePreset, toHours } from '@/lib/timeRangeMap';
+import { HEALTH_RANGES, clampPreset, describePreset, toHours } from '@/lib/timeRangeMap';
 
 import { PANEL_BODY_STYLE } from './helpers';
 import { PanelEmpty, PanelError } from './PanelStates';
@@ -105,7 +106,8 @@ const PANELS: Record<HealthRollupBy, PanelText> = {
 
 export function HealthRollupPanel({ by }: { by: HealthRollupBy }) {
   const text = PANELS[by];
-  const { range } = useTimeRange();
+  const { range: globalRange } = useTimeRange();
+  const range = clampPreset(globalRange, HEALTH_RANGES);
   const query = useHealthRollup(by, toHours(range));
   // undefined: closed; null is the "No site" bucket.
   const [openId, setOpenId] = useState<HealthBucket['id'] | undefined>(undefined);
@@ -116,6 +118,7 @@ export function HealthRollupPanel({ by }: { by: HealthRollupBy }) {
     <section className="glass-card card dashboard-overview-card" aria-label={text.title}>
       <div className="dashboard-overview-header">
         <h3 className="dashboard-overview-title">{text.title}</h3>
+        <ClampedRangeHint requested={globalRange} shown={range} />
       </div>
 
       {query.isPending ? (

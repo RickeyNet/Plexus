@@ -10,7 +10,7 @@ import { formatBpsValue } from '@/lib/chartFormat';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import type { TimeRange } from '@/lib/timeRange-context';
 
 import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctText, rateText } from './qos';
 
@@ -21,7 +21,7 @@ import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctTex
  * the last read, and the history of the class picked. Renders nothing on an
  * interface without a policy when the device has classes elsewhere.
  */
-export function InterfaceQos({ hostId, range, ifIndex }: { hostId: number; range: TimeRangePreset; ifIndex: number }) {
+export function InterfaceQos({ hostId, range, ifIndex }: { hostId: number; range: TimeRange; ifIndex: number }) {
   const qos = useHostQos(hostId);
   const [picked, setPicked] = useState<string | null>(null);
   const classes = useMemo(() => (qos.data?.classes ?? []).filter((c) => c.if_index === ifIndex), [qos.data?.classes, ifIndex]);
@@ -130,7 +130,7 @@ function ClassRow({
   );
 }
 
-function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRangePreset }) {
+function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRange }) {
   const history = useQosClassHistory(hostId, cls, range);
   const rates = historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']);
   const pct = historySeries(history.data, ['qos_class_drop_pct']);

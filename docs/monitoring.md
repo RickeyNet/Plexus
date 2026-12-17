@@ -394,8 +394,11 @@ The interface API (`GET /api/metrics/interfaces/{host_id}`) reads the
 samples for the ranges `1h` to `30d`, the hourly level for `90d` (6-hour
 points) and the daily level for `365d` (one point a day), and returns each
 interface's 95th percentile over the range (`p95`): of the samples, or of
-the hourly or daily averages for the two long ranges (`p95_basis`). The
-device page's charts offer the ranges up to 30 days.
+the hourly or daily averages for the two long ranges (`p95_basis`).
+`start` and `end` (ISO 8601, both) replace `range` for a custom window.
+`latest` (each interface's newest sample) is empty for `90d`, `365d` and a
+window in the past; the device page then shows the last average of the range
+as the interface rates, and says so.
 
 **How the samples are stored.** The per-poll samples are stored in one
 table part per UTC day, created three days ahead. Retention removes a
@@ -1936,7 +1939,7 @@ long as the SLA history (400 days by default; `sla_retention_days`).
 
 The device page's **Overview** shows them as **Health over the last ...**,
 one bar over the time range chosen at the top of the page (1 hour to 30
-days): each stretch is coloured by the state the device was in (**OK**,
+days, ending now): each stretch is coloured by the state the device was in (**OK**,
 **Warning**, **Critical**, **Unreachable**, **Down**) and holds the top
 reason it began with on hover. The bar opens with the state the device was
 in just before its left edge, so a day that starts in the middle of an

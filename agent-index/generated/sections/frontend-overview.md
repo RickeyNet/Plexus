@@ -4,13 +4,13 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Frontend overview: line 1, 201 lines, 17.8 KB
+- Frontend overview: line 1, 201 lines, 18.0 KB
 - Stack: line 14, 7 lines, 0.4 KB
 - Layout (`netcontrol/static/frontend/`): line 21, 18 lines, 2.1 KB
 - API layer: line 39, 38 lines, 3.3 KB
   - `src/api/client.ts`: line 43, 17 lines, 1.5 KB
   - Module conventions (model: `api/certificates.ts`): line 60, 17 lines, 1.7 KB
-- Routing: line 77, 37 lines, 3.5 KB
+- Routing: line 77, 37 lines, 3.7 KB
   - Tabs in the URL: line 98, 16 lines, 1.5 KB
 - Permissions and feature gating (UI side only; the server enforces): line 114, 14 lines, 1.2 KB
 - Styling: line 128, 19 lines, 1.9 KB

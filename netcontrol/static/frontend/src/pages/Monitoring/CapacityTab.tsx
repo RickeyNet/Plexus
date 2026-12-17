@@ -97,7 +97,7 @@ export function CapacityTab() {
             <option key={k} value={k}>{m.label}</option>
           ))}
         </select>
-        {/* Trend projection needs 30d-365d of history; the global bar tops out at 30d. */}
+        {/* Trend projection needs 30d-365d of history, chosen apart from the global bar. */}
         <label className="text-muted" htmlFor="capacity-history">History:</label>
         <select
           id="capacity-history"

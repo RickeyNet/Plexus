@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 import type { AvailabilityTransition, HealthReason, HostHealth } from './monitoring';
+import { rangeQuery } from '@/lib/timeRangeMap';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -284,7 +285,7 @@ export function useMetricQuery(
       const p = new URLSearchParams({
         metric,
         host: String(hostId ?? '*'),
-        range,
+        ...rangeQuery(range),
         step: 'auto',
       });
       return apiRequest(`/metrics/query?${p}`, { signal });
@@ -354,7 +355,7 @@ export function useInterfaceTimeSeries(
 ) {
   return useQuery<InterfaceTimeSeriesResult>({
     queryKey: ['interface-timeseries', hostId, range],
-    queryFn: ({ signal }) => apiRequest(`/metrics/interfaces/${hostId}?range=${range}`, { signal }),
+    queryFn: ({ signal }) => apiRequest(`/metrics/interfaces/${hostId}?${new URLSearchParams(rangeQuery(range))}`, { signal }),
     enabled: hostId != null && enabled,
   });
 }

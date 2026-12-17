@@ -325,7 +325,7 @@ A device's **Flow** tab keeps its view, window and interface in the URL:
 `/devices/<id>/flow?view=talkers&window=24h&if=GigabitEthernet0/1`
 (`view`: `talkers`, `applications`, `conversations`, `interfaces` or
 `timeline`; `window`: `1h`, `6h`, `24h`, `7d` or `30d`, else the page's
-range; `if`: an interface name, or `if_index`: the number the flow records
+range (at most 30 days); `if`: an interface name, or `if_index`: the number the flow records
 carry, for an interface with no name). With an interface, every view shows
 only the flows that entered or left on it, and a line above them names it
 with **Show all interfaces** to go back to the whole device. In the

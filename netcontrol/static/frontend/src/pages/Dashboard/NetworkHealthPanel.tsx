@@ -8,14 +8,16 @@ import { useMemo } from 'react';
 
 import { useNetworkHealth } from '@/api/dashboard';
 import { TimeSeriesChart } from '@/lib/echart';
+import { ClampedRangeHint } from '@/components/TimeRangeBar';
 import { useTimeRange } from '@/lib/timeRange-context';
-import { describePreset, toHours } from '@/lib/timeRangeMap';
+import { HEALTH_RANGES, clampPreset, describePreset, toHours } from '@/lib/timeRangeMap';
 
 import { PANEL_BODY_HEIGHT, PANEL_BODY_STYLE } from './helpers';
 import { PanelEmpty, PanelError } from './PanelStates';
 
 export function NetworkHealthPanel() {
-  const { range } = useTimeRange();
+  const { range: globalRange } = useTimeRange();
+  const range = clampPreset(globalRange, HEALTH_RANGES);
   const query = useNetworkHealth(toHours(range), true);
   const data = query.data;
 
@@ -31,6 +33,7 @@ export function NetworkHealthPanel() {
     <section className="glass-card card dashboard-overview-card" aria-label="Network health">
       <div className="dashboard-overview-header">
         <h3 className="dashboard-overview-title">Network Health</h3>
+        <ClampedRangeHint requested={globalRange} shown={range} />
       </div>
 
       {data && (

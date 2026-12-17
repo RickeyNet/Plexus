@@ -21,9 +21,30 @@ build your own dashboards with metric charts.
   [Monitoring](monitoring.md) for how polling is set up.
 
 The time range bar at the top right of the page has the presets **1h**,
-**6h**, **24h**, **7d** and **30d**. The default is 6h and your choice is
-remembered in your browser. The same range is used by custom dashboards, the
-device detail page and Network Tools, Traffic Analysis.
+**6h**, **24h**, **7d**, **30d**, **90d** and **365d**, and **Custom** for a
+first and last date (whole days in your browser's time, up to today). The
+same range is used by custom dashboards, the device detail page and Network
+Tools, Traffic Analysis.
+
+The range is part of the page address (`?range=90d`, or
+`?range=2026-10-01..2026-10-31`), so a reload, a copied link and the
+browser's Back button show the same range. An address with no range, or one
+that is not valid, keeps the range you were looking at. The default is 6h and
+your last preset is remembered in your browser; custom dates are not. The
+time filters on **Monitoring > Events** and **Capacity** are separate and do
+not change this range.
+
+With custom dates, the metric and interface charts, QoS class history, custom
+dashboard panels and **Events** show those dates. How much detail there is
+depends on how old the first date is: samples for 48 hours, hourly values for
+30 days, daily values before that (interface charts: the detail samples for
+30 days, hourly to 90 days, daily before that). Panels and views that always
+end now (health, busiest and error interfaces, flows, error counts) show the
+shortest range that reaches back to the first date, or their longest, and say
+which. On a device's **Interfaces** tab, **In**, **Out**, **Util** and **Top
+Interfaces by Utilization** are the newest samples, except with 90d, 365d or
+dates in the past: there they are each interface's last average in the range,
+and a line above them says so.
 
 ## The panels, top to bottom
 
@@ -324,8 +345,9 @@ There is no drag-and-drop layout: each panel has a width and height on a
   selected it shows 24 hours and says so.
 - **Response time** comes from ICMP when it is available, else from the
   time the poll took. See [Monitoring](monitoring.md).
-- **Busiest Interfaces** and **Top Talkers** support 1h to 7d. With **30d**
-  selected they show 7 days and say so.
+- **Busiest Interfaces** supports 1h to 7d and **Top Talkers**, **Network
+  Health**, **Site Health** and **Device Type Health** 1h to 30d. With a
+  longer range selected they show their longest and say so.
 - **Metric resolution.** Custom dashboard panels read raw samples for ranges
   up to 2 hours, hourly rollups up to 2 days, and daily rollups beyond.
 - **Custom dashboards are personal.** A non-admin user sees and changes only
@@ -373,7 +395,7 @@ API. The full list is in [API reference](api-reference.md).
 | `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers. `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
 | `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards |
 | `POST /api/dashboards/{id}/panels`, `PUT/DELETE /api/dashboards/{id}/panels/{panel_id}` | Panels |
-| `GET /api/metrics/query?metric=&host=&range=&step=&group=` | The data of a panel |
+| `GET /api/metrics/query?metric=&host=&range=&step=&group=` | The data of a panel. `start` and `end` (ISO 8601, both) replace `range` |
 
 Create a dashboard with a host variable and add a panel:
 

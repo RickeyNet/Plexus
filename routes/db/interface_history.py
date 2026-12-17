@@ -361,12 +361,17 @@ async def interface_window_p95(
     *,
     tier: str | None = None,
     if_index: int | None = None,
+    end: str | None = None,
 ) -> dict[int, dict]:
     """The 95th percentile of each interface's in and out rate since
-    ``start``: of the raw samples when ``tier`` is ``None`` (the detail
+    ``start`` (and before ``end``, when given): of the raw samples when ``tier`` is ``None`` (the detail
     tier), otherwise of the tier's hourly or daily averages. Interface
     index -> ``{"in_rate_bps", "out_rate_bps", "samples"}``."""
     index_sql, index_params = ("", ()) if if_index is None else (" AND if_index = ?", (int(if_index),))
+    if end is not None:
+        column = "sampled_at" if tier is None else "bucket_start"
+        index_sql += f" AND {column} < CAST(? AS TIMESTAMPTZ)"
+        index_params = (*index_params, end)
     if tier is None:
         sql = f"""SELECT if_index,
                          percentile_cont(0.95) WITHIN GROUP (ORDER BY in_rate_bps) AS in_rate_bps,
