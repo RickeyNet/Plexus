@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { usePathTrace, type PathDirection, type PathEnd, type PathHop, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
+import { usePathTrace, type PathDirection, type PathEnd, type PathHop, type PathItem, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
 import type { PathLogEvidence } from '@/api/opnsenseRules';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { asUserText } from '@/lib/sourceUser';
@@ -26,6 +26,8 @@ import {
 
 const MUTED = 'var(--text-muted)';
 const WARNING = 'var(--warning)';
+/** The longest ports line an item shows without being opened. */
+const SHORT_PORTS = 60;
 
 type TraceQuery = ReturnType<typeof usePathTrace>;
 
@@ -79,6 +81,44 @@ function Direction({
   );
 }
 
+/**
+ * One step of a hop: the sentence naming the deciding rule, and, closed until
+ * opened, the other matching rules and a ports line too long to show beside it.
+ */
+function HopItem({ item }: { item: PathItem }) {
+  const mark = statusMark(item.status);
+  const ports = portsText(item.ports);
+  const longPorts = !!ports && ports.length > SHORT_PORTS;
+  const rules = item.rules ?? [];
+  return (
+    <div style={{ display: 'flex', gap: '0.4rem', marginLeft: '1.4rem' }}>
+      <span aria-label={item.status} style={{ color: mark.color, minWidth: '1em', textAlign: 'center' }}>
+        {mark.mark}
+      </span>
+      <div>
+        <span className="text-muted">{stageLabel(item.stage)} · </span>
+        <strong>{itemWhere(item)}:</strong> {item.text}
+        {ports && !longPorts ? <span className="text-muted"> Ports: {ports}.</span> : null}
+        {rules.length || longPorts ? (
+          <details>
+            <summary className="text-muted" style={{ cursor: 'pointer' }}>
+              {rules.length ? `Other matching rules (${rules.length})` : 'All ports'}
+            </summary>
+            {rules.length ? (
+              <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                {rules.map((rule, index) => (
+                  <li key={index}>{itemRuleText(rule)}</li>
+                ))}
+              </ul>
+            ) : null}
+            {longPorts ? <div className="text-muted">Ports: {ports}.</div> : null}
+          </details>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** The hops of a path, numbered, each with what it applies and the state of its interfaces. */
 function HopList({ hops }: { hops: PathHop[] }) {
   if (!hops.length) return null;
@@ -94,33 +134,9 @@ function HopList({ hops }: { hops: PathHop[] }) {
               </span>
               <span style={{ fontWeight: 600 }}>{hopTitle(hop, index)}</span>
             </div>
-            {hop.items.map((item, itemIndex) => {
-              const mark = statusMark(item.status);
-              return (
-                <div key={itemIndex} style={{ display: 'flex', gap: '0.4rem', marginLeft: '1.4rem' }}>
-                  <span aria-label={item.status} style={{ color: mark.color, minWidth: '1em', textAlign: 'center' }}>
-                    {mark.mark}
-                  </span>
-                  <span>
-                    <span className="text-muted">{stageLabel(item.stage)} · </span>
-                    <strong>{itemWhere(item)}:</strong> {item.text}
-                    {item.ports ? <span className="text-muted"> Ports: {portsText(item.ports)}.</span> : null}
-                    {item.rules?.length ? (
-                      <details>
-                        <summary className="text-muted" style={{ cursor: 'pointer' }}>
-                          Other matching rules ({item.rules.length})
-                        </summary>
-                        <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-                          {item.rules.map((rule, ruleIndex) => (
-                            <li key={ruleIndex}>{itemRuleText(rule)}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    ) : null}
-                  </span>
-                </div>
-              );
-            })}
+            {hop.items.map((item, itemIndex) => (
+              <HopItem key={itemIndex} item={item} />
+            ))}
             {interfaceLines(hop.interfaces).map((line) => (
               <div
                 key={line.text}

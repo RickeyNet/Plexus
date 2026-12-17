@@ -81,6 +81,49 @@ describe('a typed name on the Path Mode page', () => {
     expect(one([{ ...item, rules: undefined }])).not.toContain('Other matching rules');
   });
 
+  describe('a hop item', () => {
+    const rule = (port: number) => ({ rule: `web: tcp ${port}`, action: 'allow', applies: 'other_traffic' });
+    const long = 'allowed tcp 22, 80, 443, 3389, 8000-8080, 8443 · udp 53, 123, 161-162 · icmp';
+    const ports = (text: string) => ({ allowed: {}, partial: {}, unknown: {}, text });
+    const draw = (extra: object) => {
+      const item = { stage: 'security_group', status: 'ok', where: 'web', text: 'Allowed by web: tcp 443.', ...extra };
+      const request = { verdict: 'allowed', summary: '', hops: [{ ...hop, items: [item] }], ports: null };
+      return show(answer({ request: request as unknown as PathTraceResult['request'] }));
+    };
+    /** The part of the item that is read without opening anything. */
+    const visible = (html: string) => html.replace(/<details>.*?<\/details>/g, '');
+
+    it.each([1, 3])('keeps %i other matching rules in a closed section', (count) => {
+      const html = draw({ rules: Array.from({ length: count }, (_, n) => rule(1000 + n)), ports: ports('allowed tcp 443') });
+      expect(html).toContain(`Other matching rules (${count})</summary>`);
+      expect(html.match(/<li>/g)).toHaveLength(count);
+      expect(html).not.toMatch(/<details[^>]* open/);
+      expect(visible(html)).toContain('Allowed by web: tcp 443.');
+      expect(visible(html)).toContain('Ports: allowed tcp 443.');
+      expect(visible(html)).not.toContain('web: tcp 1000');
+    });
+
+    it('has no section without other rules or a long ports line', () => {
+      const html = draw({ ports: ports('allowed tcp 443') });
+      expect(html).not.toContain('<details>');
+      expect(html).toContain('Ports: allowed tcp 443.');
+    });
+
+    it('closes a long ports line away with the other rules', () => {
+      const html = draw({ rules: [rule(22)], ports: ports(long) });
+      expect(visible(html)).not.toContain(long);
+      expect(html).toContain(`Ports: ${long}.</div></details>`);
+    });
+
+    it('closes a long ports line away when there are no other rules', () => {
+      const html = draw({ ports: ports(long) });
+      expect(html).toContain('All ports</summary>');
+      expect(html).not.toContain('Other matching rules');
+      expect(visible(html)).not.toContain(long);
+      expect(html).toContain(long);
+    });
+  });
+
   it('is an internet application when the trace says so', () => {
     const app = { name: NAME, domain: NAME, address: '203.0.113.7', categories: [] };
     const html = show(answer({ destination_app: app }));

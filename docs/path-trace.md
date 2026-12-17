@@ -307,7 +307,9 @@ any hop that is not ok, in place of the path drawn over the links; then:
    deny of a network ACL, Azure's default rules, GCP's implied rules) only
    when they decide. An item that states
    the decision of a rule set ends with **Ports:** and the ports that rule
-   set lets through. Every hop and item is listed; nothing is folded away.
+   set lets through. A long ports line is closed away instead, under
+   **Other matching rules**, or under **All ports** when the item has no other
+   rules. Every hop and item is listed.
    The replies are numbered from the destination back. A direction whose
    ports differ from the end-to-end line shows its own after its verdict.
    Under the items of an inventory device, **Interface** lines show the
