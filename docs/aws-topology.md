@@ -679,7 +679,7 @@ or higher) and raised as alerts on the entity they name. See
 | `GET` | `/api/topology` | AWS nodes carry `source: "meraki"` and a `meraki` reference whose `provider` is `aws` and whose `org_ref` is `-1` (all AWS accounts share one reference) |
 | `GET` | `/api/sources/nodes?org_ref=-1&node_id=…` | Detail sections of one AWS node |
 | `GET` | `/api/sources/subnets` | Includes the subnets of every VPC (`provider: "aws"`, `site_id` is the VPC ID) |
-| `GET` | `/api/sources/aws/reachability?source=&destination=` | The AWS check of a flow. `source` / `destination` are IP addresses or networks; optional `protocol` (`tcp`, `udp`, `icmp`), `port`, and `source_vpc` / `destination_vpc` for a range that exists in several VPCs. Returns `applies`, `verdict` (`allowed`, `blocked`, `partial`, `unknown`), `summary` and `steps` |
+| `GET` | `/api/sources/aws/reachability?source=&destination=` | The AWS check of a flow. `source` / `destination` are IP addresses or networks; optional `protocol` (`tcp`, `udp`, `icmp`), `port`, and `source_vpc` / `destination_vpc` for a range that exists in several VPCs. Returns `applies`, `verdict` (`allowed`, `blocked`, `partial`, `unknown`), `summary` and `steps`. A network ACL or security group step names one rule in its `text`; `rules` lists the others that match both ends (`rule`, `action`, `applies`: `all`, `part` or `other_traffic`) and is absent when there are none |
 
 ## The Sources dialog
 

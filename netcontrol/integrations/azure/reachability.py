@@ -65,6 +65,8 @@ from netcontrol.integrations.aws.reachability import (
     _show,
     _traffic_cover,
     is_public_net,
+    listed_rule,
+    name_one,
     peer_cidr_cover,
 )
 from netcontrol.integrations.azure.normalize import SERVICE_TYPES, _meta, _rid, _short, _text, _value, next_hop_name
@@ -72,6 +74,8 @@ from netcontrol.integrations.pathtrace import ports as port_sets
 
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 _LOAD_BALANCER_PROBE = "168.63.129.16"
+# Azure's default rules, in every network security group, start here.
+_DEFAULT_RULE_PRIORITY = 65000
 # Routes come from a user-defined table, the VNet's gateway, or Azure itself.
 _ORIGIN_RANK = {"user": 0, "gateway": 1, "system": 2}
 
@@ -816,12 +820,22 @@ class Reachability:
         rules.sort(key=lambda r: priority if (priority := _int(r.get("priority"))) is not None else 1 << 20)
         decided: dict | None = None
         partly: list[dict] = []
+        # The rules that match both ends, with what they cover of the traffic.
+        matching: list[tuple[dict, int]] = []
         here = addressed if addressed is not None else place
-        for rule in rules:
-            own, far = (here, peer) if outbound else (peer, here)
-            cover = min(
+        own, far = (here, peer) if outbound else (peer, here)
+        end_covers = [
+            min(
                 self._selector_cover(rule.get("source_selector"), own, place["vnet_id"], place["subnet"]),
                 self._selector_cover(rule.get("destination_selector"), far, place["vnet_id"], place["subnet"]),
+            )
+            for rule in rules
+        ]
+        for rule, end_cover in zip(rules, end_covers, strict=True):
+            if end_cover == _NONE:
+                continue
+            cover = min(
+                end_cover,
                 max(
                     (
                         _traffic_cover(_rule_protocol(rule), low, high, protocol, ports)
@@ -830,14 +844,15 @@ class Reachability:
                     default=_NONE,
                 ),
             )
+            matching.append((rule, cover))
+            if decided is not None:
+                continue
             if cover == _FULL:
                 decided = rule
-                break
-            if cover == _PART:
+            elif cover == _PART:
                 partly.append(rule)
 
         name = _nsg_rule_name
-        own, far = (here, peer) if outbound else (peer, here)
 
         def why(rule: dict) -> str:
             """Why the rule's ``VirtualNetwork`` tag takes an end that is not
@@ -855,15 +870,12 @@ class Reachability:
 
         matches = [
             port_sets.Match(
-                cover=min(
-                    self._selector_cover(rule.get("source_selector"), own, place["vnet_id"], place["subnet"]),
-                    self._selector_cover(rule.get("destination_selector"), far, place["vnet_id"], place["subnet"]),
-                ),
+                cover=end_cover,
                 protocol=_rule_protocol(rule),
                 ports=_ports_of(rule.get("port_expression")),
                 action=_rule_action(rule),
             )
-            for rule in rules
+            for rule, end_cover in zip(rules, end_covers, strict=True)
         ]
         # No rule deciding is not known: the default rules were not collected.
         allowed = port_sets.first_match(matches, port_sets.Asked(protocol, ports), "unknown")
@@ -873,26 +885,37 @@ class Reachability:
             "where": where,
             "ports": port_sets.to_json(allowed),
         }
+
+        def others(named: dict | None) -> list[dict[str, str]]:
+            """The other rules that match both ends. A default rule is in
+            every group: listed only when it decides the rest."""
+            return [
+                listed_rule(name(rule), _rule_action(rule), cover, why(rule).strip())
+                for rule, cover in matching
+                if rule is not named and (rule is decided or (_int(rule.get("priority")) or 0) < _DEFAULT_RULE_PRIORITY)
+            ]
+
         if decided is None:
-            return {
-                **result,
-                "status": UNKNOWN,
-                "text": "No rule matches and the default rules were not collected.",
-            }, None
+            text = "No rule matches and the default rules were not collected."
+            closest = max(matching, key=lambda m: m[1])[0] if matching else None
+            if closest is not None:
+                text = (
+                    "No rule decides and the default rules were not collected. "
+                    f"The closest is {name(closest)} ({_rule_action(closest)})."
+                )
+            return name_one({**result, "status": UNKNOWN, "text": text}, others(closest)), None
         action = _rule_action(decided)
         other = [r for r in partly if _rule_action(r) != action]
         if other:
-            first = ", ".join(name(r) for r in other[:4])
-            rest = "denied" if action == "deny" else "allowed"
-            verb = "allow" if action == "deny" else "deny"
-            return {
-                **result,
-                "status": PARTIAL,
-                "text": f"{first} {verb}(s) part of it; the rest is {rest} by {name(decided)}.{why(decided)}",
-            }, decided
-        if action == "allow":
-            return {**result, "status": OK, "text": f"Allowed by {name(decided)}.{why(decided)}"}, decided
-        return {**result, "status": BLOCKED, "text": f"Denied by {name(decided)}.{why(decided)}"}, decided
+            named = other[0]
+            verb, rest = ("allows", "denied") if action == "deny" else ("denies", "allowed")
+            status, text = PARTIAL, f"{name(named)} {verb} part of it; the rest is {rest}."
+        else:
+            named = decided
+            status, text = (
+                (OK, f"Allowed by {name(named)}.") if action == "allow" else (BLOCKED, f"Denied by {name(named)}.")
+            )
+        return name_one({**result, "status": status, "text": text + why(named)}, others(named)), decided
 
     def _nsg_levels(self, place: dict) -> list[tuple[dict | None, str]]:
         """The network security groups at ``place`` (``None``: none applied)

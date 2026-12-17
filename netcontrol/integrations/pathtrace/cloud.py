@@ -567,7 +567,8 @@ def _for_unknown_source(found: list[dict], unknown: str) -> list[dict]:
     """The network ACL and security group items of a flow whose source is a
     public address nobody reported (``unknown`` says why). Only a rule for
     every address decides it; one that passes part of the public address
-    space leaves it unknown, and the item lists the rules that would decide."""
+    space leaves it unknown; the item names the closest one and lists the
+    others in ``rules``."""
     lead = unknown.rstrip(".")
     shown: list[dict] = []
     for entry in found:
@@ -612,11 +613,11 @@ def _merged_item(entry: dict, each: list[dict], sources: list[str]) -> dict:
     statuses = [e["status"] for e in each]
     allowed = [s for s, status in zip(sources, statuses, strict=True) if status == OK]
     refused = [(s, e) for s, e in zip(sources, each, strict=True) if e["status"] != OK]
-    found = {k: v for k, v in entry.items() if k != "ports"}
+    found = {k: v for k, v in entry.items() if k not in ("ports", "rules")}
     listed = ", ".join(sources)
     if not refused:
         found["text"] = f"Every address the flow may leave with ({listed}) is allowed. {entry['text']}"
-        return found
+        return _with_rules(found, [entry])
     first, why = refused[0]
     if allowed:
         found["status"] = PARTIAL
@@ -624,13 +625,21 @@ def _merged_item(entry: dict, each: list[dict], sources: list[str]) -> dict:
             f"Allowed from {', '.join(allowed)} only, not from {', '.join(s for s, _e in refused)}, "
             f"so it depends on which address the flow leaves with. For {first}: {why['text']}"
         )
-        return found
+        return _with_rules(found, [why])
     found["status"] = worst(statuses)
     if all(status == BLOCKED for status in statuses):
         found["text"] = f"None of the addresses the flow may leave with ({listed}) is allowed. {why['text']}"
-    else:
-        found["text"] = " ".join(f"For {s}: {e['text']}" for s, e in zip(sources, each, strict=True))
-    return found
+        return _with_rules(found, [why])
+    found["text"] = " ".join(f"For {s}: {e['text']}" for s, e in zip(sources, each, strict=True))
+    return _with_rules(found, each)
+
+
+def _with_rules(found: dict, quoted: list[dict]) -> dict:
+    """``found`` with the other matching rules of the items its text quotes."""
+    rules: list[dict] = []
+    for entry in quoted:
+        rules += [rule for rule in entry.get("rules") or [] if rule not in rules]
+    return {**found, "rules": rules} if rules else found
 
 
 def _item(step: dict) -> dict:
@@ -642,4 +651,6 @@ def _item(step: dict) -> dict:
     )
     if step.get("ports") is not None:
         found["ports"] = step["ports"]
+    if step.get("rules"):
+        found["rules"] = step["rules"]
     return found

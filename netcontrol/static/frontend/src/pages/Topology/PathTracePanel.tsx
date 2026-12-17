@@ -10,6 +10,7 @@ import {
   destinationAppText,
   hopTitle,
   interfaceLines,
+  itemRuleText,
   itemWhere,
   portsText,
   stageLabel,
@@ -104,6 +105,18 @@ function HopList({ hops }: { hops: PathHop[] }) {
                     <span className="text-muted">{stageLabel(item.stage)} · </span>
                     <strong>{itemWhere(item)}:</strong> {item.text}
                     {item.ports ? <span className="text-muted"> Ports: {portsText(item.ports)}.</span> : null}
+                    {item.rules?.length ? (
+                      <details>
+                        <summary className="text-muted" style={{ cursor: 'pointer' }}>
+                          Other matching rules ({item.rules.length})
+                        </summary>
+                        <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                          {item.rules.map((rule, ruleIndex) => (
+                            <li key={ruleIndex}>{itemRuleText(rule)}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
                   </span>
                 </div>
               );

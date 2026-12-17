@@ -4,6 +4,7 @@ import type {
   PathHop,
   PathInterface,
   PathItem,
+PathItemRule,
   PathItemStage,
   PathPorts,
   PathTraceQuery,
@@ -208,6 +209,17 @@ export function traceWay(direction: PathDirection | null | undefined): string {
  */
 export function itemWhere(item: PathItem): string {
   return item.where;
+}
+
+const RULE_APPLIES: Record<PathItemRule['applies'], string> = {
+  all: 'all of this traffic',
+  part: 'part of this traffic',
+  other_traffic: 'other traffic only',
+};
+
+/** One of an item's other matching rules: the rule, what it does and to how much of the traced traffic. */
+export function itemRuleText(rule: PathItemRule): string {
+  return `${rule.rule} · ${rule.action} · ${RULE_APPLIES[rule.applies]}${rule.note ? `. ${rule.note}` : ''}`;
 }
 
 /** Errors or drops of both directions together, per second; null when neither was measured. */

@@ -65,6 +65,22 @@ describe('a typed name on the Path Mode page', () => {
     expect(html).not.toMatch(/internet/i);
   });
 
+  it('lists the other matching rules of a cloud filter step apart from its text', () => {
+    const item = {
+      stage: 'security_group',
+      status: 'ok',
+      where: 'Security groups of instance app-1, inbound',
+      text: 'Allowed by web: tcp 443 from 10.0.0.0/8.',
+      rules: [{ rule: 'web: tcp 22 from 10.0.0.0/8', action: 'allow', applies: 'other_traffic', note: 'A note.' }],
+    };
+    const one = (items: unknown[]) =>
+      show(answer({ request: { verdict: 'allowed', summary: '', hops: [{ ...hop, items }], ports: null } as unknown as PathTraceResult['request'] }));
+    const html = one([item]);
+    expect(html).toContain('Other matching rules (1)');
+    expect(html).toContain('<li>web: tcp 22 from 10.0.0.0/8 · allow · other traffic only. A note.</li>');
+    expect(one([{ ...item, rules: undefined }])).not.toContain('Other matching rules');
+  });
+
   it('is an internet application when the trace says so', () => {
     const app = { name: NAME, domain: NAME, address: '203.0.113.7', categories: [] };
     const html = show(answer({ destination_app: app }));

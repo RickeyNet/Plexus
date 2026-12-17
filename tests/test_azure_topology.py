@@ -1065,6 +1065,66 @@ def test_reachability_blocks_a_port_the_group_does_not_open(reach):
     assert result["verdict"] == "blocked" and "nsg-db" in result["summary"]
 
 
+@pytest.mark.parametrize(
+    ("protocol", "port", "status", "text", "rules"),
+    [
+        (
+            "tcp",
+            22,
+            "ok",
+            "Allowed by rule AllowSshFromMgmt (110).",
+            [("AllowHttpsFromCorp (100)", "allow", "other_traffic"), ("DenyVnetInBound (200)", "deny", "all")],
+        ),
+        (
+            "",
+            None,
+            "partial",
+            "rule AllowHttpsFromCorp (100) allows part of it; the rest is denied.",
+            [("AllowSshFromMgmt (110)", "allow", "part"), ("DenyVnetInBound (200)", "deny", "all")],
+        ),
+        (
+            "tcp",
+            5432,
+            "blocked",
+            "Denied by rule DenyVnetInBound (200).",
+            [
+                ("AllowHttpsFromCorp (100)", "allow", "other_traffic"),
+                ("AllowSshFromMgmt (110)", "allow", "other_traffic"),
+            ],
+        ),
+    ],
+)
+def test_reachability_names_one_nsg_rule_and_lists_the_others(reach, protocol, port, status, text, rules):
+    def inbound(source: str) -> tuple[str, dict]:
+        result = _check(reach, source, "10.231.10.0/24", protocol=protocol, port=port)
+        where = "Network security group nsg-app on subnet app"
+        return result["verdict"], next(s for s in result["steps"] if s["where"].startswith(where))
+
+    verdict, step = inbound("10.230.2.0/24")
+    assert (verdict, step["status"]) == ({"ok": "allowed"}.get(status, status), status)
+    assert step["text"].startswith(text)
+    assert step["text"].endswith(" 2 other rules match all or part of this source and destination.")
+    assert [(r["rule"], r["action"], r["applies"]) for r in step["rules"]] == [
+        (f"rule {name}", action, applies) for name, action, applies in rules
+    ]
+    # AllowSshFromMgmt is for the mgmt subnet: not named or listed for another source.
+    assert "AllowSshFromMgmt" not in str(inbound("10.10.5.5")[1])
+
+
+def test_reachability_names_the_closest_nsg_rule_when_the_default_rules_are_missing():
+    resources, connections = build_sample()
+    group = next(r for r in resources if r["name"] == "nsg-app")
+    group["metadata"]["policy_rules"] = [
+        r for r in group["metadata"]["policy_rules"] if r["rule_name"] == "AllowHttpsFromCorp"
+    ]
+    steps = _check(Reachability(resources, connections), "10.10.5.5", "10.231.10.0/24", port=22)["steps"]
+    step = next(s for s in steps if s["where"].startswith("Network security group nsg-app on subnet app"))
+    assert step["status"] == "unknown"
+    assert step["text"] == (
+        "No rule decides and the default rules were not collected. The closest is rule AllowHttpsFromCorp (100) (allow)."
+    )
+
+
 def test_reachability_lists_the_ports_each_network_security_group_allows(reach):
     steps = _check(reach, "10.231.10.21", "10.231.20.31", protocol="")["steps"]
     ports = {s["where"]: s["ports"] for s in steps if s["stage"] == "security_group"}
@@ -1111,7 +1171,8 @@ def test_virtual_network_tag_counts_the_prefixes_of_the_subnets_user_routes(reac
     # the source (the hub's gateway learns routes over BGP, so it is in part).
     steps = _check(reach, "192.168.77.5", "10.230.2.5", port=443)["steps"]
     inbound = next(s for s in steps if s["where"].startswith("Network security group nsg-mgmt on subnet"))
-    assert inbound["status"] == "partial" and "DenyAllInBound" in inbound["text"]
+    assert inbound["status"] == "partial" and "DenyAllInBound" not in inbound["text"]
+    assert "rule DenyAllInBound (65500)" in [r["rule"] for r in inbound["rules"]]
     # An end in a peered VNet is in the tag through the peering, and the item says so.
     steps = _check(reach, "10.230.2.5", "10.231.20.31", port=5432)["steps"]
     inbound = next(s for s in steps if s["where"].startswith("Network security group nsg-db on subnet db"))

@@ -297,7 +297,15 @@ any hop that is not ok, in place of the path drawn over the links; then:
    the items the device applied under it. Each item has a mark (✓ ok,
    ✕ blocked, ◐ partly, ? unknown, i for information), the kind of step
    (Policy, ACL, Security group, NAT, Route, Link, Note), the rule set or
-   table, and what was found, naming the matching rule. An item that states
+   table, and what was found, naming the matching rule. An AWS, Azure or GCP
+   filter item names one rule: the one that decides, the first that lets
+   through or stops part of the traffic, or, when no rule of an AWS security
+   group allows it, the closest one. It counts the other rules that match all
+   or part of the source and destination, and **Other matching rules** opens
+   them, each with how much of the traced traffic it applies to. Rules for
+   other addresses are not shown, and the catch-all default rules (the final
+   deny of a network ACL, Azure's default rules, GCP's implied rules) only
+   when they decide. An item that states
    the decision of a rule set ends with **Ports:** and the ports that rule
    set lets through. Every hop and item is listed; nothing is folded away.
    The replies are numbered from the destination back. A direction whose

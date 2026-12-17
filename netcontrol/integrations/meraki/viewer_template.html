@@ -1061,6 +1061,11 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     });
     return box;
   }
+  // Same words as itemRuleText of the Topology page.
+  var RULE_APPLIES = { all: 'all of this traffic', part: 'part of this traffic', other_traffic: 'other traffic only' };
+  function itemRuleText(rule) {
+    return rule.rule + ' · ' + rule.action + ' · ' + RULE_APPLIES[rule.applies] + (rule.note ? '. ' + rule.note : '');
+  }
   function traceHops(box, hops) {
     (hops || []).forEach(function (hop, index) {
       var mark = statusMark(hop.status), line = el('div', 't-hop');
@@ -1074,6 +1079,12 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         text.appendChild(el('strong', null, (item.where || '') + ':'));
         text.appendChild(document.createTextNode(' ' + (item.text || '')));
         if (item.ports) text.appendChild(el('span', 'c-muted', ' Ports: ' + portsText(item.ports) + '.'));
+        if (item.rules && item.rules.length) {
+          var others = el('details'), list = el('ul');
+          others.appendChild(el('summary', 'c-muted', 'Other matching rules (' + item.rules.length + ')'));
+          item.rules.forEach(function (rule) { list.appendChild(el('li', null, itemRuleText(rule))); });
+          others.appendChild(list); text.appendChild(others);
+        }
         row.appendChild(text); box.appendChild(row);
       });
     });

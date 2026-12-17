@@ -15,6 +15,7 @@ from netcontrol.integrations.cato.normalize import build_snapshot as build_cato_
 from netcontrol.integrations.cato.sample import _endpoint, _ref, build_sample_raw, network_rule
 from netcontrol.integrations.meraki.forwarding import nat
 from netcontrol.integrations.meraki.unified import merge_meraki_into_graph
+from netcontrol.integrations.pathtrace.cloud import _merged_item
 from netcontrol.integrations.pathtrace.engine import Tracer
 
 _SQL = "203.0.113.60"  # sql-public-1, the AWS sample's public SQL server (10.210.0.40)
@@ -123,9 +124,12 @@ def test_a_bare_ip_from_a_remote_user_leaves_from_the_pops_shared_address_and_is
     assert group["status"] == "unknown"
     assert group["text"] == (
         "The flow leaves Cato from the shared address of its PoP, which Cato does not report, so whether this "
-        "lets it in is not known. Only part of it is allowed: sql-public: tcp 1433 from 192.0.2.101/32; "
-        "sql-public: tcp 1433 from 192.0.2.102/32."
+        "lets it in is not known. Only part of it is allowed: sql-public: tcp 1433 from 192.0.2.101/32. "
+        "1 other rule matches all or part of this source and destination."
     )
+    assert group["rules"] == [
+        {"rule": "sql-public: tcp 1433 from 192.0.2.102/32", "action": "allow", "applies": "part"}
+    ]
     # Never checked against the user's private address.
     assert not any("10.88.0.11" in i["text"] for h in request["hops"][3:] for i in h["items"])
     assert result["verdict"] == "unknown"
@@ -157,6 +161,22 @@ def test_several_allocated_ips_are_each_checked():
     assert result["verdict"] == "partial"
     nat = _item(result["request"], "nat", "Cato egress address")
     assert "becomes one of 192.0.2.101" in nat["text"] and "192.0.2.109" in nat["text"]
+
+
+def test_merged_sources_keep_the_other_rules_of_the_sources_their_text_quotes():
+    def step(status: str, *rules: str) -> dict:
+        listed = [{"rule": r, "action": "allow", "applies": "part"} for r in rules]
+        return {"stage": "security_group", "status": status, "where": "w", "text": "t.", "rule": None, "rules": listed}
+
+    def merged(*each: dict) -> list[str]:
+        found = _merged_item(each[0], list(each), ["192.0.2.101", "192.0.2.109"])
+        return [r["rule"] for r in found.get("rules", [])]
+
+    assert merged(step("ok", "a"), step("ok", "b")) == ["a"]
+    assert merged(step("ok", "a"), step("blocked", "b")) == ["b"]
+    assert merged(step("ok", "a"), step("blocked")) == []
+    assert merged(step("blocked", "a"), step("blocked", "b")) == ["a"]
+    assert merged(step("partial", "a", "b"), step("unknown", "b", "c")) == ["a", "b", "c"]
 
 
 def test_the_user_asked_about_takes_the_egress_its_users_group_gets():

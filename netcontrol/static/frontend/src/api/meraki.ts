@@ -531,6 +531,18 @@ export interface PathPorts {
   text: string;
 }
 
+/**
+ * A cloud filter rule that matches the traced source and destination but is
+ * not the one the item's text names. `applies`: how much of the traced
+ * protocol and ports it covers; `other_traffic` is none of it.
+ */
+export interface PathItemRule {
+  rule: string;
+  action: string;
+  applies: "all" | "part" | "other_traffic";
+  note?: string;
+}
+
 /** One policy, ACL, security group, NAT rule, route lookup or link a flow hits at a hop. */
 export interface PathItem {
   stage: PathItemStage;
@@ -542,6 +554,8 @@ export interface PathItem {
   rule?: number | null;
   /** The ports the rule set lets through, on the item that states its decision. */
   ports?: PathPorts;
+  /** The other rules that match both ends (AWS, Azure and GCP filter steps); absent when none. */
+  rules?: PathItemRule[];
 }
 
 /** One device (or the Internet) the flow passes, with what it applies, in order. */

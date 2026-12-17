@@ -30,6 +30,10 @@ takes a *carrier* for it: an object with a ``name`` and a
 whether the appliance's VPN carries traffic between an address in AWS and
 one outside. The walk then goes on through the appliance.
 
+A network ACL or security group step names one rule in its text: the one that
+decides, or the closest one. The other rules that match the two ends are
+counted there and listed in the step's ``rules`` (``name_one``).
+
 A step is ``ok``, ``blocked``, ``partial`` (only some of the traffic asked
 about is allowed), ``unknown`` (not collected, or handed to something AWS
 does not describe, such as a firewall instance) or ``info``. Nothing is
@@ -56,6 +60,8 @@ EPHEMERAL_PORTS = (1024, 65535)
 ALL_PORTS = (0, 65535)
 # Transit gateways crossed in one direction (peered gateways chain).
 MAX_TRANSIT_HOPS = 6
+# The number AWS gives the last entry of every network ACL.
+_FINAL_DENY = 32767
 
 _FULL, _PART, _NONE = 2, 1, 0
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -152,6 +158,28 @@ def _traffic_text(rule: dict) -> str:
     """What a security group rule lets through: ``all traffic`` or ``tcp 443``."""
     protocol = _text(rule.get("protocol"))
     return "all traffic" if protocol == "all" else f"{protocol} {_text(rule.get('port_expression'))}"
+
+
+# How much of the traffic asked about a listed rule applies to. One that
+# matches the two ends but another protocol or port is ``other_traffic``.
+_APPLIES = {_FULL: "all", _PART: "part", _NONE: "other_traffic"}
+
+
+def listed_rule(rule: str, action: str, cover: int, note: str = "") -> dict[str, str]:
+    """An entry of a filter step's ``rules``: a rule that matches both ends."""
+    found = {"rule": rule, "action": action, "applies": _APPLIES[cover]}
+    return {**found, "note": note} if note else found
+
+
+def name_one(step: dict[str, Any], others: list[dict[str, str]]) -> dict[str, Any]:
+    """The filter step ``step``, whose text names one rule, with the other
+    rules that match both ends (``listed_rule``) counted in the text and
+    listed in ``rules``. Shared by the AWS, Azure and GCP engines."""
+    if not others:
+        return step
+    count = "1 other rule matches" if len(others) == 1 else f"{len(others)} other rules match"
+    text = f"{step['text']} {count} all or part of this source and destination."
+    return {**step, "text": text, "rules": others}
 
 
 def _int(value: Any) -> int | None:
@@ -654,9 +682,14 @@ class Reachability:
         entries.sort(key=lambda e: _int(e.get("rule_number")) or 0)
         decided: dict | None = None
         partly: list[dict] = []
+        # The entries that match the far end, with what they cover of the traffic.
+        matching: list[tuple[dict, int]] = []
         for entry in entries:
+            peer_cover = peer_cidr_cover(entry.get("cidr"), peer)
+            if peer_cover == _NONE:
+                continue
             cover = min(
-                peer_cidr_cover(entry.get("cidr"), peer),
+                peer_cover,
                 _traffic_cover(
                     _text(entry.get("protocol")),
                     _int(entry.get("port_from")),
@@ -665,28 +698,35 @@ class Reachability:
                     ports,
                 ),
             )
+            matching.append((entry, cover))
+            if decided is not None:
+                continue
             if cover == _FULL:
                 decided = entry
-                break
-            if cover == _PART:
+            elif cover == _PART:
                 partly.append(entry)
 
         def rule(entry: dict) -> str:
             number = entry.get("rule_number")
-            return "the final deny" if number == 32767 else f"rule {number}"
+            return "the final deny" if number == _FINAL_DENY else f"rule {number}"
+
+        def described(entry: dict) -> str:
+            low, high = _int(entry.get("port_from")), _int(entry.get("port_to"))
+            traffic = _text(entry.get("protocol"))
+            traffic = "all traffic" if traffic in ("all", "-1", "") else traffic
+            if low is not None and (low, high) != ALL_PORTS:
+                traffic += f" {low}" if high in (None, low) else f" {low}-{high}"
+            return f"{rule(entry)}: {traffic} {'to' if egress else 'from'} {_text(entry.get('cidr'))}"
 
         action = _text(decided.get("action")) if decided else "deny"
         final = rule(decided) if decided else "no rule matches"
         # Earlier rules that take part of the traffic the other way.
         other = [e for e in partly if _text(e.get("action")) != action]
+        named = decided
         if other:
-            first = ", ".join(rule(e) for e in other[:4])
-            verb = (
-                ("allow" if action == "deny" else "deny")
-                if len(other) > 1
-                else ("allows" if action == "deny" else "denies")
-            )
-            text = f"{first} {verb} part of it; the rest is {'denied' if action == 'deny' else 'allowed'} by {final}."
+            named = other[0]
+            verb, rest = ("allows", "denied") if action == "deny" else ("denies", "allowed")
+            text = f"{rule(named)} {verb} part of it; the rest is {rest}."
             status = PARTIAL
         elif action == "allow":
             status, text = OK, f"Allowed by {final}."
@@ -706,7 +746,13 @@ class Reachability:
                 for entry in entries
             ]
             found["ports"] = port_sets.to_json(port_sets.first_match(matches, port_sets.Asked(protocol, ports), "deny"))
-        return found
+        # The final deny is in every ACL: listed only when it decides the rest.
+        others = [
+            listed_rule(described(entry), _text(entry.get("action")), cover)
+            for entry, cover in matching
+            if entry is not named and (entry is decided or entry.get("rule_number") != _FINAL_DENY)
+        ]
+        return name_one(found, others)
 
     # ── Security groups ────────────────────────────────────────────────────
 
@@ -765,55 +811,49 @@ class Reachability:
             result["ports"] = port_sets.to_json(port_sets.uniform(UNKNOWN, port_sets.Asked(protocol, ports)))
             return {**result, "status": UNKNOWN, "where": where, "text": "Its security groups were not collected."}
         peer_groups = {g["rid"] for g in self._groups_of(peer)[0]} if peer["instance"] is not None else set()
-        allowing: list[str] = []
-        partly: list[str] = []
+        # The rules that match the far end: ``(closeness, cover, text)``.
+        matching: list[tuple[tuple[int, int, bool], int, str]] = []
         matches: list[port_sets.Match] = []
         for group in groups:
             for rule in group["meta"].get("policy_rules") or []:
                 if not isinstance(rule, dict) or _text(rule.get("direction")) != way:
                     continue
                 selector = _text(rule.get("destination_selector" if outbound else "source_selector"))
+                rule_protocol, rule_ports = _text(rule.get("protocol")), _port_range(rule.get("port_expression"))
+                peer_cover = self._peer_cover(selector, peer, peer_groups)
                 matches.append(
-                    port_sets.Match(
-                        cover=self._peer_cover(selector, peer, peer_groups),
-                        protocol=_text(rule.get("protocol")),
-                        ports=_port_range(rule.get("port_expression")),
-                        action="allow",
-                    )
+                    port_sets.Match(cover=peer_cover, protocol=rule_protocol, ports=rule_ports, action="allow")
                 )
-                cover = min(
-                    self._peer_cover(selector, peer, peer_groups),
-                    _traffic_cover(
-                        _text(rule.get("protocol")), *_port_range(rule.get("port_expression")), protocol, ports
-                    ),
+                traffic_cover = _traffic_cover(rule_protocol, *rule_ports, protocol, ports)
+                head = (
+                    f"{_text(group.get('name')) or group['rid']}: {_traffic_text(rule)} {'to' if outbound else 'from'}"
                 )
-                if cover == _NONE:
-                    continue
-                shown = (
-                    f"{_text(group.get('name')) or group['rid']}: {_traffic_text(rule)} "
-                    f"{'to' if outbound else 'from'} {selector}"
-                )
-                (allowing if cover == _FULL else partly).append(shown)
+                # A collected rule joins every range and group with the same
+                # ports; AWS keeps a rule for each, and only some match.
+                for end in (part.strip() for part in selector.split(",")):
+                    end_cover = self._peer_cover(end, peer, peer_groups)
+                    if end_cover != _NONE:
+                        cover = min(end_cover, traffic_cover)
+                        matching.append(((cover, end_cover, rule_protocol == protocol), cover, f"{head} {end}"))
         names = ", ".join(_text(g.get("name")) or g["rid"] for g in groups)
         asked = port_sets.Asked(protocol, ports)
         result["ports"] = port_sets.to_json(port_sets.allow_list(matches, asked, missing=bool(missing)))
-        if allowing:
-            return {**result, "status": OK, "where": where, "text": f"Allowed by {allowing[0]}."}
-        if partly:
-            return {
-                **result,
-                "status": PARTIAL,
-                "where": where,
-                "text": f"Only part of it is allowed: {'; '.join(partly[:4])}.",
-            }
-        if missing:
-            return {
-                **result,
-                "status": UNKNOWN,
-                "where": where,
-                "text": f"No rule of {names} allows it; {', '.join(missing)} was not collected.",
-            }
-        return {**result, "status": BLOCKED, "where": where, "text": f"No rule of {names} allows it."}
+        # Every rule allows, so the one that covers most decides (the first of equals).
+        closest = max(matching, key=lambda m: m[0], default=None)
+        best, named = (closest[1], closest[2]) if closest else (_NONE, "")
+        if best == _FULL:
+            status, text = OK, f"Allowed by {named}."
+        elif best == _PART:
+            status, text = PARTIAL, f"Only part of it is allowed: {named}."
+        else:
+            status, text = BLOCKED, f"No rule of {names} allows it."
+            if missing:
+                status = UNKNOWN
+                text = f"No rule of {names} allows it; {', '.join(missing)} was not collected."
+            if named:
+                text += f" The closest rule is {named}."
+        others = [listed_rule(m[2], "allow", m[1]) for m in matching if m is not closest]
+        return name_one({**result, "status": status, "where": where, "text": text}, others)
 
     # ── One direction at a time (path tracing) ─────────────────────────────
     # Thin public wrappers over the walk ``check`` uses, so a trace across

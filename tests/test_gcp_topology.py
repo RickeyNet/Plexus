@@ -676,6 +676,72 @@ def test_reachability_blocks_a_port_the_firewall_denies(reach):
     assert result["verdict"] == "blocked" and "prod-deny-ssh" in result["summary"]
 
 
+@pytest.mark.parametrize(
+    ("protocol", "port", "verdict", "text", "rules"),
+    [
+        (
+            "tcp",
+            443,
+            "allowed",
+            "Allowed by rule prod-allow-https-public (priority 1000).",
+            [
+                ("rule prod-deny-ssh (priority 900)", "deny", "other_traffic"),
+                ("rule prod-allow-from-hub (priority 1000)", "allow", "all"),
+            ],
+        ),
+        (
+            "",
+            None,
+            "partial",
+            "rule prod-allow-https-public (priority 1000) allows part of it; the rest is denied.",
+            [
+                ("rule prod-deny-ssh (priority 900)", "deny", "part"),
+                ("rule prod-allow-from-hub (priority 1000)", "allow", "part"),
+                ("the implied deny ingress rule", "deny", "all"),
+            ],
+        ),
+        (
+            "tcp",
+            5432,
+            "blocked",
+            "Denied by the implied deny ingress rule.",
+            [
+                ("rule prod-deny-ssh (priority 900)", "deny", "other_traffic"),
+                ("rule prod-allow-https-public (priority 1000)", "allow", "other_traffic"),
+                ("rule prod-allow-from-hub (priority 1000)", "allow", "other_traffic"),
+            ],
+        ),
+    ],
+)
+def test_reachability_names_one_firewall_rule_and_lists_the_others(reach, protocol, port, verdict, text, rules):
+    def ingress(source: str) -> tuple[str, dict]:
+        result = _check(reach, source, APP, protocol=protocol, port=port)
+        return result["verdict"], next(
+            s for s in result["steps"] if s["stage"] == "security_group" and s["where"].endswith("app-1, ingress")
+        )
+
+    found, step = ingress("10.240.1.0/24")
+    assert found == verdict and step["status"] == {"allowed": "ok"}.get(verdict, verdict)
+    assert step["text"] == f"{text} {len(rules)} other rules match all or part of this source and destination."
+    assert [(r["rule"], r["action"], r["applies"]) for r in step["rules"]] == rules
+    # prod-allow-from-hub is for the hub's range: not named or listed for another source.
+    assert "prod-allow-from-hub" not in str(ingress("10.10.5.5")[1])
+
+
+def test_reachability_a_rule_for_some_instances_is_listed_not_named(reach):
+    steps = _check(reach, "10.10.5.5", "10.241.10.0/24", port=443)["steps"]
+    step = next(s for s in steps if s["stage"] == "security_group" and s["status"] == "partial")
+    assert step["text"].startswith(
+        "Denied by the implied deny ingress rule. For some instances it is allowed by another rule."
+    )
+    assert {
+        "rule": "rule prod-allow-https-public (priority 1000)",
+        "action": "allow",
+        "applies": "part",
+        "note": "Applies only to instances with given network tags or service accounts.",
+    } in step["rules"]
+
+
 def test_reachability_lists_the_ports_the_firewall_rules_allow(reach):
     steps = _check(reach, APP, DB, protocol="")["steps"]
     ingress = next(s for s in steps if s["stage"] == "security_group" and s["where"].endswith("ingress"))
@@ -707,6 +773,9 @@ def test_reachability_a_deny_wins_a_priority_tie():
     )[0]
     result = _check(Reachability(resources, connections), APP, DB, port=22)
     assert result["verdict"] == "blocked" and "On a tie a deny rule wins" in result["summary"]
+    step = next(s for s in result["steps"] if s["status"] == "blocked")
+    assert "prod-allow-ssh-tie" not in step["text"]
+    assert "rule prod-allow-ssh-tie (priority 900)" in [r["rule"] for r in step["rules"]]
 
 
 def test_reachability_a_tagged_route_applies_only_to_a_tagged_instance(reach):

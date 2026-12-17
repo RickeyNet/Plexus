@@ -1169,9 +1169,77 @@ def test_reachability_of_any_traffic_is_partial_when_only_some_ports_are_open(re
     result = reach.check("10.200.10.0/24", "10.200.20.0/24")
     assert result["verdict"] == "partial" and result["traffic"] == "any traffic"
     partial = next(s for s in result["steps"] if s["status"] == "partial")
-    assert "rule 100, rule 120 allow part of it" in partial["text"]
+    assert partial["text"] == (
+        "rule 100 allows part of it; the rest is denied. "
+        "2 other rules match all or part of this source and destination."
+    )
+    assert [(r["rule"], r["action"], r["applies"]) for r in partial["rules"]] == [
+        ("rule 120: tcp 1024-65535 from 0.0.0.0/0", "allow", "part"),
+        ("the final deny: all traffic from 0.0.0.0/0", "deny", "all"),
+    ]
     # Whole subnets have no security groups to check, and the result says so.
     assert [s["stage"] for s in result["steps"] if s["status"] == "info"] == ["security_group", "security_group"]
+
+
+@pytest.mark.parametrize(
+    ("protocol", "port", "verdict", "status", "text", "rules"),
+    [
+        (
+            "tcp",
+            443,
+            "allowed",
+            "ok",
+            "Allowed by core-app: tcp 443 from 10.0.0.0/8. 2 other rules match all or part of this source and destination.",
+            [("core-app: tcp 443 from 10.210.2.0/24", "all"), ("core-app: tcp 22 from 10.210.2.0/24", "other_traffic")],
+        ),
+        (
+            "",
+            None,
+            "partial",
+            "partial",
+            "Only part of it is allowed: core-app: tcp 443 from 10.0.0.0/8. "
+            "2 other rules match all or part of this source and destination.",
+            [("core-app: tcp 443 from 10.210.2.0/24", "part"), ("core-app: tcp 22 from 10.210.2.0/24", "part")],
+        ),
+        (
+            "tcp",
+            5432,
+            "blocked",
+            "blocked",
+            "No rule of core-app allows it. The closest rule is core-app: tcp 443 from 10.0.0.0/8. "
+            "2 other rules match all or part of this source and destination.",
+            [
+                ("core-app: tcp 443 from 10.210.2.0/24", "other_traffic"),
+                ("core-app: tcp 22 from 10.210.2.0/24", "other_traffic"),
+            ],
+        ),
+    ],
+)
+def test_reachability_names_one_security_group_rule_and_lists_the_others(protocol, port, verdict, status, text, rules):
+    resources, connections = build_sample()
+    group = next(r for r in resources if r["resource_type"] == "security_group" and r["name"] == "core-app")
+    https = next(
+        r
+        for r in group["metadata"]["policy_rules"]
+        if r["direction"] == "inbound" and r["port_expression"] == "443" and r["source_selector"] == "10.0.0.0/8"
+    )
+    # One collected rule joins the ranges of the same port; 198.51.100.0/24 is not the traced source.
+    https["source_selector"] = "198.51.100.0/24, 10.0.0.0/8, 10.210.2.0/24"
+    result = Reachability(resources, connections).check("10.210.2.0/24", APP, protocol=protocol, port=port)
+    step = next(s for s in result["steps"] if s["where"] == "Security groups of instance app-server-1, inbound")
+    assert (result["verdict"], step["status"], step["text"]) == (verdict, status, text)
+    assert [(r["rule"], r["applies"]) for r in step["rules"]] == rules
+    assert "198.51.100" not in str(result["steps"])
+
+
+def test_reachability_names_no_security_group_rule_when_none_matches_the_source(reach):
+    step = next(
+        s
+        for s in reach.check("198.51.100.99", APP, protocol="tcp", port=443)["steps"]
+        if s["where"] == "Security groups of instance app-server-1, inbound"
+    )
+    assert (step["status"], step["text"]) == ("blocked", "No rule of core-app allows it.")
+    assert "rules" not in step
 
 
 def test_reachability_lists_the_ports_the_acls_and_groups_allow(reach):
