@@ -153,7 +153,7 @@ class CloudAdapter:
         for public, private, service in self.services.paired():
             self.public.setdefault(public, (private, service.network, managed.owner(service, public)))
 
-    def _node_of(self, network: str) -> str:
+    def node_of(self, network: str) -> str:
         return f"vnet:{network}" if self.azure else f"vpc:{network}"
 
     def public_networks(self) -> dict[str, tuple[str, str]]:
@@ -162,17 +162,17 @@ class CloudAdapter:
         public addresses of the instances, of the managed services and of
         the Azure Firewalls."""
         found = {
-            public: (self._node_of(network), str(owner.get("label") or owner.get("name") or owner.get("rid")))
+            public: (self.node_of(network), str(owner.get("label") or owner.get("name") or owner.get("rid")))
             for public, (_private, network, owner) in self.public.items()
         }
         for public, service in self.services.frontends.items():
             if service.network and public not in found:
-                found[public] = (self._node_of(service.network), service.label)
+                found[public] = (self.node_of(service.network), service.label)
         for public, firewall in self.services.dnat.items():
             network = str((firewall.get("meta") or {}).get("vnet_id") or "")
             if network and public not in found:
                 name = firewall.get("name") or firewall.get("rid")
-                found[public] = (self._node_of(network), f"Azure Firewall {name}")
+                found[public] = (self.node_of(network), f"Azure Firewall {name}")
         return found
 
     # ── Places ─────────────────────────────────────────────────────────────
@@ -288,9 +288,9 @@ class CloudAdapter:
         if reply and first and src["subnet"] is None and _host(flow.src):
             # The replies of a public frontend the request ended at.
             service = self.services.frontends.get(show(flow.src))
-            if service is not None and service.network and self._node_of(service.network) in self._nodes:
+            if service is not None and service.network and self.node_of(service.network) in self._nodes:
                 text = f"Replies leave {service.label} from its public frontend {show(flow.src)}, to the internet."
-                segment(self._node_of(service.network)).append(item(ROUTE, INFO, service.label, text))
+                segment(self.node_of(service.network)).append(item(ROUTE, INFO, service.label, text))
                 return {"segments": segments, "kind": "exit", "next": {"internet": True}, "address": ""}
 
         origin = None
@@ -319,7 +319,7 @@ class CloudAdapter:
                 if firewall is not None:
                     return self._dnat(flow, firewall, src, segment, segments)
                 service = self.services.frontends.get(show(flow.dst))
-                if service is not None and service.network and self._node_of(service.network) in self._nodes:
+                if service is not None and service.network and self.node_of(service.network) in self._nodes:
                     return self._frontend(flow, service, segment, segments)
             if dst["subnet"] is None:
                 text = (
@@ -370,7 +370,7 @@ class CloudAdapter:
     def _frontend(self, flow: Any, service: managed.Managed, segment: Any, segments: list) -> dict[str, Any]:
         """A flow from outside to a public frontend of a service that no
         private address of it stands for: it ends at the service, in its network."""
-        home = segment(self._node_of(service.network))
+        home = segment(self.node_of(service.network))
         text = f"{show(flow.dst)} is the public frontend of {service.label}: {self.term} answers on it."
         home.append(item(ROUTE, OK, f"{self.term} {service.kind or 'service'}", text))
         taken = managed.listener_item(service, flow.protocol, flow.dst_ports, public=True)
@@ -385,7 +385,7 @@ class CloudAdapter:
         own private address, which the filters at the destination see."""
         meta = firewall.get("meta") or {}
         vnet = str(meta.get("vnet_id") or "")
-        home = segment(self._node_of(vnet) if self._node_of(vnet) in self._nodes else next(iter(self._nodes), ""))
+        home = segment(self.node_of(vnet) if self.node_of(vnet) in self._nodes else next(iter(self._nodes), ""))
         source = "" if src.get("public_unknown") else show(flow.src)
         rule, status, text = managed.dnat_match(meta, show(flow.dst), source, flow.protocol, flow.dst_ports)
         if rule is None:

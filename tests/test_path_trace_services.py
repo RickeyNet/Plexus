@@ -8,6 +8,9 @@ Firewall's public address meets its DNAT rules."""
 
 from __future__ import annotations
 
+import json
+
+import pytest
 from netcontrol.integrations.aws.normalize import build_snapshot as build_aws
 from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample as aws_sample
@@ -129,6 +132,133 @@ def test_an_unknown_name_is_still_an_error():
         assert "is not an IP address or network" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("expected ValueError")
+
+
+# ── One private address in two networks ─────────────────────────────────────
+
+_TWIN_ADDRESS = "10.99.1.10"
+_TWIN_CLIENT = {"a": "10.99.2.5", "b": "10.99.3.5"}
+_INTERNET = "198.51.100.7"
+
+
+def _twin_name(side: str) -> str:
+    return f"db-{side}.example.com"
+
+
+def _twin_rows(shared_name: str = "") -> tuple[list[dict], list[dict]]:
+    """Two VPCs with the same range, each with a database at the same private
+    address and a subnet of its own (``_TWIN_CLIENT``); ``shared_name`` is a
+    DNS name both databases have too."""
+
+    def row(uid: str, resource_type: str, name: str, cidr: str = "", **meta) -> dict:
+        return {
+            "resource_uid": f"aws:{uid}",
+            "resource_type": resource_type,
+            "name": name,
+            "region": "us-east-1",
+            "cidr": cidr,
+            "status": "available",
+            "metadata": meta,
+        }
+
+    resources = []
+    for side in ("a", "b"):
+        vpc = f"vpc-{side}"
+        names = [_twin_name(side), shared_name] if shared_name else [_twin_name(side)]
+        resources += [
+            row(f"vpc:{vpc}", "vpc", f"twin-{side}", "10.99.0.0/16", cidr_blocks=["10.99.0.0/16"]),
+            row(
+                f"subnet:subnet-{side}",
+                "subnet",
+                f"data-{side}",
+                "10.99.1.0/24",
+                subnet_id=f"subnet-{side}",
+                vpc_id=vpc,
+            ),
+            row(
+                f"subnet:subnet-{side}-app",
+                "subnet",
+                f"app-{side}",
+                f"{_TWIN_CLIENT[side].rsplit('.', 1)[0]}.0/24",
+                subnet_id=f"subnet-{side}-app",
+                vpc_id=vpc,
+            ),
+            row(
+                f"rds_db_instance:{side}",
+                "rds_db_instance",
+                f"db-{side}",
+                kind="RDS instance",
+                vpc_id=vpc,
+                subnet_ids=[f"subnet-{side}"],
+                endpoints=[{"dns_name": n, "port": 5432, "ip_addresses": [_TWIN_ADDRESS]} for n in names],
+            ),
+        ]
+    return resources, []
+
+
+def _offline_tracer(rows: tuple[list[dict], list[dict]], tmp_path) -> tuple:
+    """The offline tracer over the same map as ``_tracer``, and its session."""
+    live = _tracer("aws", rows)
+    snapshot = build_aws([ACCOUNT], *rows)
+    clouds = {-1: {"provider": "aws", "resources": rows[0], "connections": rows[1]}}
+    exported = {"nodes": [{"id": n} for n in live.nodes], "edges": []}
+    path = tmp_path / "inputs.json"
+    graph = {"nodes": list(live.nodes.values()), "edges": []}
+    path.write_text(
+        offline.dumps(offline.inputs(graph, {-1: snapshot}, clouds, {}, live.subnets, exported)), encoding="utf-8"
+    )
+    return offline.build(json.loads(path.read_text(encoding="utf-8"))), offline.open_session(str(path))
+
+
+@pytest.mark.parametrize("mode", ["live", "offline", "session"])
+def test_a_dns_name_keeps_its_vpc_when_another_uses_the_same_address(mode, tmp_path):
+    rows = _twin_rows()
+    live = _tracer("aws", rows)
+    built, run = _offline_tracer(rows, tmp_path)
+
+    def trace(source: str, destination: str) -> dict:
+        asked = {"source": source, "destination": destination, "protocol": "tcp", "port": 5432}
+        if mode == "session":
+            return json.loads(run(json.dumps(asked)))
+        return (live if mode == "live" else built).trace(**asked)
+
+    def node(side: str):
+        gid = live.graph_of[(-1, f"vpc:vpc-{side}")]
+        return str(gid) if mode == "session" else gid
+
+    for side, other in (("a", "b"), ("b", "a")):
+        inbound = trace(_TWIN_CLIENT[side], _twin_name(side))
+        outbound = trace(_twin_name(side), _TWIN_CLIENT[side])
+        for end, result, start in (("destination", inbound, "app"), ("source", outbound, "data")):
+            assert result[end]["address"] == _TWIN_ADDRESS
+            assert result[end]["node"] == node(side), result["summary"]
+            # The walk starts in this VPC's subnet and reads none of the other's.
+            walked = str(result["request"]["hops"])
+            assert f"{start}-{side}" in walked
+            assert f"data-{other}" not in walked and f"app-{other}" not in walked
+            visited = {hop["node"] for hop in result["request"]["hops"]}
+            assert node(side) in visited and node(other) not in visited
+    both = trace(_twin_name("a"), _twin_name("b"))
+    assert (both["source"]["node"], both["destination"]["node"]) == (node("a"), node("b"))
+    # The address itself still names no one network.
+    assert "is in several places" in trace(_INTERNET, _TWIN_ADDRESS)["summary"]
+
+
+def test_a_dns_name_that_services_in_two_vpcs_share_asks_which():
+    tracer = _tracer("aws", _twin_rows("db.example.com"))
+    a, b = (tracer.graph_of[(-1, f"vpc:vpc-{side}")] for side in ("a", "b"))
+    for source, destination in ((_INTERNET, "db.example.com"), ("db.example.com", _INTERNET)):
+        result = tracer.trace(source, destination)
+        assert "db.example.com is the DNS name of services in several networks" in result["summary"]
+        assert "Which do you mean?" in result["summary"]
+        assert tracer.label(a) in result["summary"] and tracer.label(b) in result["summary"]
+        assert result["request"]["hops"] == []
+    # The node the caller gives says which.
+    for node in (a, b):
+        picked = tracer.trace(_INTERNET, "db.example.com", destination_node=node)
+        assert picked["destination"]["node"] == node and "several networks" not in picked["summary"]
+        picked = tracer.trace("db.example.com", _INTERNET, source_node=node)
+        assert picked["source"]["node"] == node and "several networks" not in picked["summary"]
 
 
 # ── Public frontends ────────────────────────────────────────────────────────

@@ -636,9 +636,13 @@ Private Service Connect endpoints, databases and caches with an address;
 - a DNS name discovery reported with addresses (an endpoint's own, or for
   a service whose endpoints carry none, its network interfaces': an AWS
   load balancer, a VPC endpoint) can be typed as the source or destination
-  instead of an address. The trace uses the first address and a note says
-  which name it stood for and its other addresses. Nothing is looked up in
-  DNS for it
+  instead of an address. The trace uses the first address, in the VPC or
+  VNet of the service that has the name (another network may use the same
+  private address), and a note says which name it stood for and its other
+  addresses. A name that services in several networks have (an interface
+  endpoint's regional name) is not traced: the result names those networks
+  and asks which, unless `source_node` or `destination_node` already says.
+  Nothing is looked up in DNS for it
 - a public frontend delivered to a private address of the service (a
   public address on an AWS load balancer's network interface, a service
   with exactly one public and one private frontend such as an NLB with one

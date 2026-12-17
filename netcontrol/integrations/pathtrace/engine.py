@@ -919,12 +919,22 @@ class Tracer:
 
     # ── Where an end is ────────────────────────────────────────────────────
 
-    def _locate(self, network: Network, given: Any) -> dict[str, Any]:
-        place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
+    def _node_id(self, given: Any) -> Any:
         if isinstance(given, str) and given.lstrip("-").isdigit() and given not in self.nodes:
-            given = int(given)  # an inventory host's id, as a query string carries it
+            return int(given)  # an inventory host's id, as a query string carries it
+        return given
+
+    def _locate(self, network: Network, given: Any, home: Any = None) -> dict[str, Any]:
+        """Where ``network`` is: on ``given``, the node the caller named,
+        else on ``home``, the network of the service whose DNS name was
+        typed, else wherever it is collected."""
+        place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
+        given = self._node_id(given)
         if given is not None and given in self.nodes:
             place["node"] = given
+            return place
+        if home is not None:
+            place["node"] = home
             return place
         owners = self._holders(network)
         if len(owners) > 1:
@@ -987,21 +997,41 @@ class Tracer:
             self._app_catalog = trace_apps.catalog_of(self.snapshots.values())
         return trace_apps.target(text, self._app_catalog)
 
-    def _service_name(self, text: Any) -> tuple[str, str]:
+    def _service_name(self, text: Any, given: Any = None) -> tuple[str, str, Any, str]:
         """``text`` as an address: a DNS name a cloud collector reported for
-        a managed service (``services.ServiceIndex.named``) becomes the
-        first address it stands for, with a note saying so. Anything else
-        is returned as it is, with no note."""
+        a managed service (``services.ServiceIndex.named``) becomes an
+        address it stands for, with a note saying so, and the graph node of
+        that service's VPC or VNet, as other networks may use the address
+        too. ``given``, the node the caller named for the end, chooses among
+        the networks of a name several of them use; without one the last
+        value says so and asks which. Anything else is returned as it is."""
         raw = str(text or "").strip()
         if not raw or net(raw) is not None:
-            return raw, ""
-        found = [hit for adapter in self.clouds.values() for hit in adapter.services.named(raw)]
+            return raw, "", None, ""
+        found = [
+            (self.graph_of.get((adapter.org_ref, adapter.node_of(service.network))), service, address)
+            for adapter in self.clouds.values()
+            for service, address in adapter.services.named(raw)
+        ]
         if not found:
-            return raw, ""
-        service, address = found[0]
-        others = sorted({a for _s, a in found[1:] if a != address})
+            return raw, "", None, ""
+        given = self._node_id(given)
+        if given in self.nodes:
+            found = [hit for hit in found if hit[0] == given] or found
+        home, service, address = next((hit for hit in found if hit[0] is not None), found[0])
+        homes = {gid: f"{self.label(gid)} ({a})" for gid, _s, a in reversed(found) if gid is not None}
+        if len(homes) > 1 and given not in self.nodes:
+            where = ", ".join(sorted(homes.values()))
+            question = (
+                f"{raw} is the DNS name of services in several networks: {where}. "
+                "Which do you mean? Pick the subnet of that one."
+            )
+            return address, "", None, question
+        others = sorted({a for _g, _s, a in found if a != address})
         also = f" It also stands for {', '.join(others)}." if others else ""
-        return address, f"{raw} is the DNS name of {service.label}: traced to {address}, as collected.{also}"
+        note = f"{raw} is the DNS name of {service.label}: traced to {address}, as collected.{also}"
+        # A public address is one network's alone: it is placed as a typed one is.
+        return address, note, None if address in service.public else home, ""
 
     def trace(
         self,
@@ -1041,8 +1071,10 @@ class Tracer:
             raise ValueError(f"protocol must be one of {', '.join(PROTOCOLS)}")
         app = self.app_target(destination_app) if destination_app is not None else None
         unknown = ""
-        source, named_source = self._service_name(source)
-        destination, named_destination = self._service_name(destination)
+        source, named_source, source_home, which_source = self._service_name(source, source_node)
+        destination, named_destination, destination_home, which_destination = self._service_name(
+            destination, destination_node
+        )
         src, dst = net(source), net(destination)
         if app is not None and not str(destination or "").strip() and src is not None:
             dst = ipaddress.ip_network("::/0" if src.version == 6 else "0.0.0.0/0")
@@ -1059,14 +1091,14 @@ class Tracer:
         user = trace_apps.user_key(source_user)
         flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 
-        start = self._locate(src, source_node)
+        start = self._locate(src, source_node, source_home)
         if app is not None and unknown:
             # Nowhere on the map, unless the page names the node it is for.
             end: dict[str, Any] = {"address": app.name, "node": None, "ambiguous": []}
             if destination_node is not None:
                 end["node"] = self._locate(dst, destination_node)["node"]
         else:
-            end = self._locate(dst, destination_node)
+            end = self._locate(dst, destination_node, destination_home)
         result: dict[str, Any] = {
             "applies": True,
             "traffic": "any traffic" if not protocol else protocol + (f"/{port}" if ports else ""),
@@ -1084,6 +1116,10 @@ class Tracer:
             result["destination_app"] = app.summary(None if unknown else show(dst))
         if user:
             result["source_user"] = str(source_user).strip()
+        which = which_source or which_destination
+        if which:
+            result["summary"] = which
+            return result
         for place in (start, end):
             if place["ambiguous"]:
                 where = ", ".join(sorted(self.label(g) for g in place["ambiguous"]))
