@@ -40,7 +40,10 @@ picks is a leg of the path.
   rather than the whole subnet. The private address of a virtual machine in
   an AWS VPC, an Azure VNet or a GCP network counts as a network of its own,
   so typing it picks that network even when a Meraki vMX site or a Cato
-  site declares the same range.
+  site declares the same range. Cloud networks are not ranked against each
+  other: when two VPCs, VNets or GCP networks hold the address, **is at**
+  lists both with their account and network name, even when only one has a
+  collected machine with that address.
 - **Inventory devices are in the list.** The VLAN interfaces (SVIs, named
   `VLAN <id> <description>`), connected networks and static routes of every
   inventory device on the map are listed with the device's inventory group
@@ -591,7 +594,10 @@ cloud virtual machine is one, as is the address of a remote user), then a
 device that has the address on an interface, then a device whose 1:1 or
 static NAT publishes it. An address in several places at the same length is
 not traced, except that a device holding the subnet (a VPN pool, a connected
-subnet) wins over one that only has a static route to it. An address
+subnet) wins over one that only has a static route to it. When a cloud
+network wins, every other cloud network that holds the address counts as a
+place too, whatever the size of its subnet; the result names them with their
+accounts and asks which one you mean. An address
 that is in no collected subnet but is public starts or ends at the Internet:
 a flow from the internet reaches the destination's device on its uplink,
 where its NAT and inbound rules decide. Documentation ranges such as

@@ -324,6 +324,29 @@ export function subnetOptionLabel(subnet: MerakiSubnet): string {
   return `${subnet.cidr} - ${site} - ${subnet.name}`;
 }
 
+/**
+ * Where a subnet is, for choosing among several: its site, for a cloud
+ * network with its account, as two accounts may name a VPC alike.
+ */
+export function subnetPlace(subnet: MerakiSubnet): string {
+  const { account, site_name: site } = subnet;
+  return account && site && !site.startsWith(`${account} / `) ? `${account} / ${site}` : site;
+}
+
+/** Text of a subnet in an "is at" picker: the picker entry, with the account of a cloud network. */
+export function subnetChoiceLabel(subnet: MerakiSubnet): string {
+  return subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) });
+}
+
+/** What Path Mode says when the typed address or network is at several places. */
+export function severalPlacesNote(typed: string, found: MerakiSubnet[]): string {
+  const places = [...new Set(found.map((s) => subnetPlace(s) || s.name))];
+  const listed = `${places.slice(0, 4).join(', ')}${places.length > 4 ? ', ...' : ''}`;
+  // Cloud networks may hold it in ranges of different sizes.
+  const where = found.every((s) => s.cidr === found[0].cidr) ? `in ${found[0].cidr}, which exists at` : 'at';
+  return `${typed.trim()} is ${where} ${found.length} places (${listed}) - pick the one you mean in "is at".`;
+}
+
 /** The Path Mode prompt, naming the site and subnet inputs that are shown. */
 export function pathModeHint(hasSites: boolean, hasSubnets: boolean): string {
   const extra = hasSites && hasSubnets
@@ -355,6 +378,16 @@ export function isAddressText(text: string): boolean {
   return parseV4(text) !== null;
 }
 
+/** Whether a subnet is a cloud network's: a subnet of a VPC or VNet, or the private address of a machine or service in one. */
+function isCloudSubnet(subnet: MerakiSubnet): boolean {
+  return subnet.kind === 'subnet' || subnet.kind === 'host';
+}
+
+/** The device or cloud network that owns a subnet. */
+function networkKey(subnet: MerakiSubnet): string {
+  return `${subnet.org_ref}|${subnet.node_id}`;
+}
+
 function prefix(addr: number, len: number): number {
   return len === 0 ? 0 : addr >>> (32 - len);
 }
@@ -362,7 +395,12 @@ function prefix(addr: number, len: number): number {
 /**
  * Subnets `text` stands for: the picker entry it spells out, else the most
  * specific subnets containing the typed IPv4 address or network (several when
- * sites overlap).
+ * sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
+ * another: when one of them wins, the best subnet of every other that holds
+ * the address comes back too, since a collected host in one says nothing
+ * about the same address in another. A cloud host still beats the range a
+ * Cato or Meraki site or a static route declares. The server's trace does
+ * the same (`Tracer._holders`).
  */
 export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
   const wanted = text.trim();
@@ -373,9 +411,13 @@ export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet
   if (!query) return [];
   let best = -1;
   let found: MerakiSubnet[] = [];
+  const clouds = new Map<string, { len: number; subnet: MerakiSubnet }>();
   for (const subnet of subnets) {
     const net = parseV4(subnet.cidr);
     if (!net || net.len > query.len || prefix(net.addr, net.len) !== prefix(query.addr, net.len)) continue;
+    if (isCloudSubnet(subnet) && net.len > (clouds.get(networkKey(subnet))?.len ?? -1)) {
+      clouds.set(networkKey(subnet), { len: net.len, subnet });
+    }
     if (net.len > best) {
       best = net.len;
       found = [subnet];
@@ -383,7 +425,9 @@ export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet
       found.push(subnet);
     }
   }
-  return found;
+  if (!found.some(isCloudSubnet)) return found;
+  const held = new Set(found.map(networkKey));
+  return [...found, ...[...clouds].filter(([key]) => !held.has(key)).map(([, hit]) => hit.subnet)];
 }
 
 /** A host offered for the name being typed, with the DNS name of its that matched (empty: its own name did). */

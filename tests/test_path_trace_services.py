@@ -250,6 +250,72 @@ def test_a_dns_name_keeps_its_vpc_when_another_uses_the_same_address(mode, tmp_p
     assert "is in several places" in trace(_INTERNET, _TWIN_ADDRESS)["summary"]
 
 
+def _one_host_rows() -> tuple[list[dict], list[dict]]:
+    """The twin VPCs with the database of the first only: the second holds
+    its address in a plain subnet."""
+    resources, connections = _twin_rows()
+    kept = [r for r in resources if r["resource_uid"] != "aws:rds_db_instance:b"]
+    return [{**r, "account_id": ACCOUNT["id"]} for r in kept], connections
+
+
+@pytest.mark.parametrize("mode", ["live", "offline"])
+def test_a_collected_host_does_not_hide_another_vpc_with_its_address(mode, tmp_path):
+    rows = _one_host_rows()
+    live = _tracer("aws", rows)
+    tracer = live if mode == "live" else _offline_tracer(rows, tmp_path)[0]
+    a, b = (live.graph_of[(-1, f"vpc:vpc-{side}")] for side in ("a", "b"))
+    assert sum(s["cidr"] == f"{_TWIN_ADDRESS}/32" for s in live.subnets) == 1
+    for source, destination in ((_INTERNET, _TWIN_ADDRESS), (_TWIN_ADDRESS, _INTERNET)):
+        result = tracer.trace(source, destination)
+        assert result["summary"] == (
+            f"{_TWIN_ADDRESS} is in several places (Prod / twin-a (us-east-1), Prod / twin-b (us-east-1)). "
+            "Pick the subnet of the one you mean."
+        )
+        assert result["verdict"] == "unknown" and result["request"]["hops"] == []
+    # The node the caller gives says which, the plain subnet's included.
+    for node, side, other in ((a, "a", "b"), (b, "b", "a")):
+        picked = tracer.trace(_TWIN_CLIENT[side], _TWIN_ADDRESS, destination_node=node)
+        assert picked["destination"]["node"] == node and "several places" not in picked["summary"]
+        walked = str(picked["request"]["hops"])
+        assert f"app-{side}" in walked and f"app-{other}" not in walked
+
+
+def test_two_vpcs_with_ranges_of_different_sizes_are_both_offered():
+    resources, connections = _one_host_rows()
+    for row in resources:
+        if row["resource_uid"] == "aws:subnet:subnet-b":
+            row["cidr"] = "10.99.0.0/23"
+    tracer = _tracer("aws", (resources, connections))
+    assert "is in several places" in tracer.trace(_INTERNET, "10.99.1.77")["summary"]
+    # An address only one of them holds is still traced there.
+    only = tracer.trace(_INTERNET, "10.99.0.5")
+    assert only["destination"]["node"] == tracer.graph_of[(-1, "vpc:vpc-b")]
+
+
+@pytest.mark.parametrize("kind", ["range", "vlan", "static"])
+def test_a_cloud_host_beats_a_site_that_declares_its_range(kind):
+    resources, connections = _one_host_rows()
+    only_a = [r for r in resources if "-b" not in r["resource_uid"]]
+    tracer = _tracer("aws", (only_a, connections))
+    tracer.graph_of[(1, "site-gateway")] = site = "meraki:1:site-gateway"
+    tracer.nodes[site] = {"id": site, "label": "Branch"}
+    declared = {"org_ref": 1, "node_id": "site-gateway", "site_name": "Branch", "name": "Same range", "kind": kind}
+    tracer.subnets.insert(0, {**declared, "cidr": "10.99.1.0/24"})
+    vpc = tracer.graph_of[(-1, "vpc:vpc-a")]
+    assert tracer.trace(_INTERNET, _TWIN_ADDRESS)["destination"]["node"] == vpc
+    # A site's narrower range still beats a cloud subnet with no host on the address.
+    tracer.subnets.insert(0, {**declared, "cidr": "10.99.1.64/26"})
+    assert tracer.trace(_INTERNET, "10.99.1.77")["destination"]["node"] == site
+
+
+@pytest.mark.parametrize("provider", list(_CLOUDS))
+def test_the_subnet_index_names_the_account_of_a_cloud_network(provider):
+    resources, connections = _CLOUDS[provider][2]()
+    stored = [{**r, "account_id": ACCOUNT["id"]} for r in resources]
+    rows = [row for row in _tracer(provider, (stored, connections)).subnets if row["kind"] in ("subnet", "host")]
+    assert rows and {row["account"] for row in rows} == {"Prod"}
+
+
 def test_a_dns_name_that_services_in_two_vpcs_share_asks_which():
     tracer = _tracer("aws", _twin_rows("db.example.com"))
     a, b = (tracer.graph_of[(-1, f"vpc:vpc-{side}")] for side in ("a", "b"))

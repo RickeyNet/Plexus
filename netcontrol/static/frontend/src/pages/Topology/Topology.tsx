@@ -108,7 +108,7 @@ import { MonitoringLegend } from './MonitoringLegend';
 import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
-import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
+import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, subnetChoiceLabel, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
 import { OffMapLegNote, PathTrace } from './PathTracePanel';
 import { RunOnMapCard } from './RunOnMapCard';
 import { SavedPathFormModal } from './SavedPathFormModal';
@@ -2108,13 +2108,12 @@ export function Topology() {
       // The choices stand until the text changes or one is picked.
       setPathSubnetChoices(typed && found.length > 1 ? found : []);
       if (typed && value.trim()) {
-        const sites = [...new Set(found.map((s) => s.site_name || s.name))];
         const addresses = found.map(hostAddress);
         setPathNote(
           named.length
             ? `${named[0].name} has ${named.length} addresses (${addresses.slice(0, 4).join(', ')}${addresses.length > 4 ? ', ...' : ''}) - pick the one to trace in "is at".`
             : found.length
-              ? `${value.trim()} is in ${found[0].cidr}, which exists at ${found.length} places (${sites.slice(0, 4).join(', ')}${sites.length > 4 ? ', ...' : ''}) - pick the one you mean in "is at".`
+              ? severalPlacesNote(value, found)
               : subnetsQuery.isPending
                 ? 'Subnets are still loading - try again in a moment.'
                 : appCandidate(value, pathSubnets.list)
@@ -2843,7 +2842,7 @@ export function Topology() {
                     >
                       <option value="">{pathSubnetInput.trim()} is at…</option>
                       {pathSubnetChoices.map((s) => (
-                        <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={`${s.org_ref}|${s.node_id}|${s.cidr}`}>{subnetOptionLabel(s)}</option>
+                        <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={`${s.org_ref}|${s.node_id}|${s.cidr}`}>{subnetChoiceLabel(s)}</option>
                       ))}
                     </select>
                   )}

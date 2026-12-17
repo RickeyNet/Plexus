@@ -16,6 +16,8 @@ import {
   pathModeHint,
   pathSites,
   pickEnd,
+  severalPlacesNote,
+  subnetChoiceLabel,
   subnetOptionLabel,
   suggestHosts,
   subnetPick,
@@ -155,6 +157,48 @@ describe('path mode', () => {
       expect(suggestHosts(typed, all), typed).toEqual([]);
     }
     expect([' 10.2.0.57 ', '10.1.0.0/16', 'Site 10', '10.2.0', '300.1.1.1'].map(isAddressText)).toEqual([true, true, false, false, false]);
+  });
+
+  it('offers every cloud network that holds an address, whatever the size of its range', () => {
+    const cloud = (cidr: string, vpc: string, part: Partial<MerakiSubnet> = {}) =>
+      subnet(cidr, `vpc:${vpc}`, vpc, { org_ref: -1, provider: 'aws', kind: 'subnet', name: `data-${vpc}`, site_name: `shared (${vpc})`, account: 'Prod', ...part });
+    const host = cloud('192.0.2.10/32', 'a', { kind: 'host', name: 'Instance db' });
+    const own = cloud('192.0.2.0/24', 'a');
+    const other = cloud('192.0.2.0/25', 'b', { account: 'Lab', site_name: 'Lab / shared (b)' });
+    const wide = cloud('192.0.0.0/16', 'b', { name: 'wide-b' });
+    const azure = cloud('192.0.2.0/24', 'a', { org_ref: -2, provider: 'azure' });
+    // A collected host in one, only a subnet in the others: each comes back once, its best range.
+    const all = [wide, own, other, host, azure];
+    const found = findSubnets('192.0.2.10', all);
+    expect(found).toEqual([host, other, azure]);
+    expect(found.map(subnetChoiceLabel)).toEqual([
+      '192.0.2.10/32 - Prod / shared (a) - Instance db',
+      '192.0.2.0/25 - Lab / shared (b) - data-b',
+      '192.0.2.0/24 - Prod / shared (a) - data-a',
+    ]);
+    expect(severalPlacesNote(' 192.0.2.10 ', [host, other])).toBe(
+      '192.0.2.10 is at 2 places (Prod / shared (a), Lab / shared (b)) - pick the one you mean in "is at".',
+    );
+    // Two plain subnets of different sizes are no different.
+    expect(findSubnets('192.0.2.11', [wide, own])).toEqual([own, wide]);
+    // One network holding it twice is one place.
+    expect(findSubnets('192.0.2.10', [own, host])).toEqual([host]);
+  });
+
+  it('keeps a cloud host ahead of a Cato, Meraki or static range with the same addresses', () => {
+    const host = subnet('192.0.2.10/32', 'vpc:a', 'a', { org_ref: -1, kind: 'host', name: 'Instance db' });
+    const ranges = [
+      subnet('192.0.2.0/24', 'vmx', 'V'),
+      subnet('192.0.2.0/24', 'cato', 'C', { org_ref: 2, kind: 'range' }),
+      subnet('192.0.2.0/25', 'mx', 'M', { kind: 'static' }),
+    ];
+    expect(findSubnets('192.0.2.10', [...ranges, host])).toEqual([host]);
+    // Nor does a wider cloud subnet join a site's range that beats it.
+    const cloud = subnet('192.0.0.0/16', 'vpc:a', 'a', { org_ref: -1, kind: 'subnet' });
+    expect(findSubnets('192.0.2.11', [...ranges.slice(0, 2), cloud])).toEqual(ranges.slice(0, 2));
+    expect(severalPlacesNote('192.0.2.11', ranges.slice(0, 2))).toBe(
+      '192.0.2.11 is in 192.0.2.0/24, which exists at 2 places (Site V, Site C) - pick the one you mean in "is at".',
+    );
   });
 
   it('traces subnets between their owners and treats one device as local', () => {

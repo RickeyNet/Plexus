@@ -401,6 +401,8 @@ export interface MerakiSubnet {
   kind: string;
   site_id: string;
   site_name: string;
+  /** Account of a cloud subnet or host's network (VPC or VNet); '' when the snapshot does not say, absent for any other kind. */
+  account?: string;
   node_id: string;
   /** Whether the site advertises the subnet into the VPN; null when unknown. */
   in_vpn: boolean | null;

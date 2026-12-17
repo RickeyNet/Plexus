@@ -697,6 +697,11 @@ def graph_refs(
     return graph_of, refs_of
 
 
+# The kinds of the subnet index only a cloud network (a VPC or VNet) has:
+# one of its subnets, and the private address of a machine or service in it.
+_CLOUD_SUBNET_KINDS = ("subnet", "host")
+
+
 class Tracer:
     """A path tracer over one merged topology graph."""
 
@@ -898,6 +903,19 @@ class Tracer:
             return "Internet"
         return str((self.nodes.get(gid) or {}).get("label") or gid)
 
+    def _place_names(self, owners: list[Any]) -> str:
+        """The places an address may be at, to choose from: a VPC or VNet
+        with its account, as its name alone may be in several accounts."""
+        names = {gid: self.label(gid) for gid in owners}
+        for entry in self.subnets:
+            if entry.get("kind") not in _CLOUD_SUBNET_KINDS or not entry.get("site_name"):
+                continue
+            gid = self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or "")))
+            if gid in names:
+                account, site = str(entry.get("account") or ""), str(entry["site_name"])
+                names[gid] = site if not account or site.startswith(f"{account} / ") else f"{account} / {site}"
+        return ", ".join(sorted(names.values()))
+
     def _site(self, gid: Any) -> str:
         node = self.nodes.get(gid) or {}
         ref = node.get("meraki") or {}
@@ -948,16 +966,28 @@ class Tracer:
         prefix wins; on a tie a device that holds it beats one that only
         has a static route to it, as a GlobalProtect pool's gateway beats
         the branch that routes the pool to it), else, for an address, those
-        that answer on it."""
+        that answer on it.
+
+        Cloud networks (a VPC or VNet) are not ranked against one another:
+        each has an address space of its own, so a collected host in one
+        says nothing about the same address in another. When one of them
+        wins, every other that holds ``network`` is a holder too, after the
+        winners. A cloud host still beats the range a Cato or Meraki site or
+        a static route declares."""
         owners: list[Any] = []
         routed: dict[Any, bool] = {}
         longest = -1
+        clouds: dict[Any, int] = {}  # cloud network -> its longest prefix that holds ``network``
         for entry in self.subnets:
             cidr = net(entry.get("cidr"))
             if cidr is None or not contains(cidr, network):
                 continue
             gid = self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or "")))
-            if gid is None or cidr.prefixlen < longest:
+            if gid is None:
+                continue
+            if entry.get("kind") in _CLOUD_SUBNET_KINDS:
+                clouds[gid] = max(clouds.get(gid, -1), cidr.prefixlen)
+            if cidr.prefixlen < longest:
                 continue
             if cidr.prefixlen > longest:
                 owners, routed, longest = [], {}, cidr.prefixlen
@@ -966,6 +996,8 @@ class Tracer:
             routed[gid] = routed.get(gid, True) and entry.get("kind") == "static"
         if any(routed.values()) and not all(routed.values()):
             owners = [g for g in owners if not routed[g]]
+        if longest in clouds.values():
+            owners += [g for g in clouds if g not in owners]
         if not owners and network.prefixlen == network.max_prefixlen:
             owners = list(self.ip_owner.get(show(network), []))
             if not owners:
@@ -1170,7 +1202,7 @@ class Tracer:
             return result
         for place in (start, end):
             if place["ambiguous"]:
-                where = ", ".join(sorted(self.label(g) for g in place["ambiguous"]))
+                where = self._place_names(place["ambiguous"])
                 result["summary"] = (
                     f"{place['address']} is in several places ({where}). Pick the subnet of the one you mean."
                 )

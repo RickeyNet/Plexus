@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Path Mode: when two cloud networks (VPCs, VNets or GCP networks) hold the same private address, the trace now asks which one you mean and names both with their account, instead of silently using the one with a collected machine at that address or the smaller subnet. A cloud machine still wins over a Cato, Meraki or static range with the same addresses. Also in the HTML export. `GET /api/sources/subnets` now gives each cloud entry its `account`. See [Path trace](docs/path-trace.md#picking-the-ends).
 - Fixed: Path Mode: a private server's name is no longer called an internet application. A cloud service's name with no collected address is traced in that service's VPC or VNet at the address it was looked up at.
 - Fixed: Path Mode: a cloud service's DNS name now stays in that service's VPC or VNet when another network uses the same private address, and a name that services in several networks share asks which one you mean instead of picking.
 - AWS: Redshift-managed VPC endpoints, of clusters and of Serverless workgroups, are now collected with their own DNS name, port, private addresses, VPC and security groups, so search and Path Mode find them by name. Add `redshift:DescribeEndpointAccess` and `redshift-serverless:ListEndpointAccess` to the account's policy; without them the rest of the discovery is unchanged and the report names the missing permission. See [AWS topology](docs/aws-topology.md#permissions).

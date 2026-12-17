@@ -1356,15 +1356,23 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     return { addr: ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0, len: len };
   }
   function v4Prefix(addr, len) { return len === 0 ? 0 : addr >>> (32 - len); }
-  // The most specific subnets containing the typed address or network.
+  // The most specific subnets containing the typed address or network; when
+  // one is a cloud network's (a VPC or VNet), the best of every other cloud
+  // network that holds it too (findSubnets of the Topology page).
+  function isCloudSubnet(s) { return s.kind === 'subnet' || s.kind === 'host'; }
   function findSubnets(text) {
-    var q = parseV4(text), best = -1, found = [];
+    var q = parseV4(text), best = -1, found = [], clouds = {}, held = {};
     if (!q) return found;
     subnets.forEach(function (s) {
       var net = parseV4(s.cidr);
       if (!net || net.len > q.len || v4Prefix(net.addr, net.len) !== v4Prefix(q.addr, net.len)) return;
+      if (isCloudSubnet(s) && (!clouds[s.node_id] || net.len > clouds[s.node_id].len)) clouds[s.node_id] = { len: net.len, s: s };
       if (net.len > best) { best = net.len; found = [s]; } else if (net.len === best) found.push(s);
     });
+    if (found.some(isCloudSubnet)) {
+      found.forEach(function (s) { held[s.node_id] = true; });
+      Object.keys(clouds).forEach(function (id) { if (!held[id]) found.push(clouds[id].s); });
+    }
     return found;
   }
   // The host of a pasted URL, UNC path, NFS mount or host:port, else the text
@@ -1408,6 +1416,23 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     });
     return first.concat(rest).slice(0, 12);
   }
+  // Where a subnet is, a cloud network with its account (subnetPlace of the Topology page).
+  function subnetPlace(s) {
+    var site = s.site_name || '';
+    return s.account && site && site.indexOf(s.account + ' / ') !== 0 ? s.account + ' / ' + site : site || 'VPN peer';
+  }
+  // The places a typed address is at, each picked with a click (the subnet
+  // list only matches the text typed, so it cannot offer them).
+  function showPlaces(found, typed) {
+    var box = $('p-hosts');
+    box.textContent = ''; $('p-subnet').removeAttribute('list');
+    found.forEach(function (s) {
+      var row = el('div', '', subnetPlace(s));
+      row.appendChild(el('small', '', s.cidr + ' · ' + s.name));
+      row.addEventListener('mousedown', function (ev) { ev.preventDefault(); addSubnetPick(s, typed); });
+      box.appendChild(row);
+    });
+  }
   // The offered hosts under the subnet box, each picked with a click; they
   // take the place of the subnet list while there are some.
   function showHostSuggestions() {
@@ -1438,7 +1463,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     pathMessage = named.length ? named[0].name + ' has ' + named.length + ' addresses (' +
         named.slice(0, 6).map(function (s) { return s.cidr.replace(/\/32$/, ''); }).join(', ') + (named.length > 6 ? ', ...' : '') +
         ') - pick the one to trace below the box.' :
-      found.length ? text + ' exists at ' + found.length + ' sites - pick the one you mean from the list.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+      found.length ? text + ' exists at ' + found.length + ' places - pick the one you mean below the box.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+    if (found.length && !named.length) showPlaces(found, text);
     showPath();
   });
   // The internet application or domain typed text can be traced to, as on
