@@ -222,6 +222,22 @@ export function TraceResult({ result, query }: { result: PathTraceResult; query:
 }
 
 /**
+ * Why a leg with an end off the map draws no path, for a trace with no hops.
+ * A typed name (`app`) is said to go out to the internet only once its trace
+ * (`query`) answers that it is an internet application: before that, or for a
+ * server's name, it may be on the map.
+ */
+export function OffMapLegNote({ app, query }: { app: boolean; query: PathTraceQuery | null }) {
+  const trace = usePathTrace(app ? query : null);
+  if (app && !trace.data?.destination_app) return null;
+  return (
+    <span className="text-muted">
+      {app ? 'out to the internet; an application is not on the map.' : 'no path drawn; an end is in no collected subnet.'}
+    </span>
+  );
+}
+
+/**
  * The flow of one Path Mode leg traced hop by hop by the server: the verdict,
  * the same traffic the other way round as a new connection (Reverse), then at
  * every device the policies, ACLs, security groups, NAT rules and routes it

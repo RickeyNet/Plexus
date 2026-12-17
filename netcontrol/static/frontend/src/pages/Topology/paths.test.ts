@@ -388,7 +388,7 @@ describe('an internet application as the destination', () => {
   it('offers the server matches, then always the typed text', () => {
     expect(appOptions(null, [{ name: 'YouTube', kind: 'application', source: 'catalog' }])).toEqual([]);
     expect(appOptions('youtube', [])).toEqual([
-      { name: 'youtube', title: 'Internet application or domain: youtube', detail: 'Traced to the internet as the destination of its legs' },
+      { name: 'youtube', title: 'Application or domain: youtube', detail: 'Looked up and traced to as the destination of its legs' },
     ]);
     const offered = appOptions('youtube', [
       { name: 'YouTube', kind: 'application', source: 'catalog' },
@@ -399,13 +399,13 @@ describe('an internet application as the destination', () => {
     expect(offered.map((o) => [o.name, o.detail])).toEqual([
       ['YouTube', 'Internet application · catalog'],
       ['youtube.com', 'Domain'],
-      ['youtube', 'Traced to the internet as the destination of its legs'],
+      ['youtube', 'Looked up and traced to as the destination of its legs'],
     ]);
   });
 
   it('is a pick with no map device, whose legs have no drawn path', () => {
     const app = appPick(' YouTube ');
-    expect(app).toEqual({ key: 'a:youtube', label: 'Internet application: YouTube', app: 'YouTube' });
+    expect(app).toEqual({ key: 'a:youtube', label: 'YouTube', app: 'YouTube' });
     expect(pickEnd(app)).toBe('YouTube');
     const source: PathPick = { key: 's:192.0.2.0/24:mx-a', node: 'mx-a', label: '192.0.2.0/24 · Branch 01', subnet: lan };
     const device: PathPick = { key: 'n:hub', node: 'hub', label: 'hub' };

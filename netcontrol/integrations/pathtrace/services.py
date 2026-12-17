@@ -103,6 +103,8 @@ class Managed:
     # DNS name (lower case) -> the addresses the collector reported for it.
     names: dict[str, list[str]] = field(default_factory=dict)
     listeners: list[Listener] = field(default_factory=list)
+    # Every DNS name of its endpoints, one with no address included.
+    endpoint_names: frozenset[str] = frozenset()
 
     @property
     def label(self) -> str:
@@ -203,6 +205,7 @@ def managed(row: dict) -> Managed:
         pairs=pairs,
         names=names,
         listeners=listeners(meta),
+        endpoint_names=frozenset(_t(e.get("dns_name")).rstrip(".").lower() for e in endpoints) - {""},
     )
 
 
@@ -240,6 +243,12 @@ class ServiceIndex:
         """``(public address, private address, service)`` of every public
         frontend the provider delivers to a private address of the service."""
         return [(public, private, s) for s in self.services for public, private in s.pairs.items()]
+
+    def holding(self, text: Any) -> list[Managed]:
+        """The services with a collected DNS name ``text``, those with no
+        collected address for it (``named`` leaves them out) included."""
+        name = _t(text).rstrip(".").lower()
+        return [s for s in self.services if name in s.endpoint_names]
 
     def named(self, text: Any) -> list[tuple[Managed, str]]:
         """``(service, address)`` of every address a collected DNS name

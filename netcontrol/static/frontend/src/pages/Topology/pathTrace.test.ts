@@ -294,7 +294,7 @@ describe('a trace to an internet application', () => {
     expect(uncheckedTraceNote(mx, app)).toBe(
       'YouTube is traced from a subnet or IP address: add Branch 01 MX with the subnet box instead (one of its subnets, or an IP address).',
     );
-    expect(uncheckedTraceNote(app, appPick('example.com'))).toContain('Two internet applications');
+    expect(uncheckedTraceNote(app, appPick('example.com'))).toContain('Two applications or domains');
     expect(uncheckedTraceNote(pick(lan), app)).toBeNull();
   });
 

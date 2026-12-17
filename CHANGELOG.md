@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Path Mode: a private server's name is no longer called an internet application. A cloud service's name with no collected address is traced in that service's VPC or VNet at the address it was looked up at.
 - Fixed: Path Mode: a cloud service's DNS name now stays in that service's VPC or VNet when another network uses the same private address, and a name that services in several networks share asks which one you mean instead of picking.
 - AWS: Redshift-managed VPC endpoints, of clusters and of Serverless workgroups, are now collected with their own DNS name, port, private addresses, VPC and security groups, so search and Path Mode find them by name. Add `redshift:DescribeEndpointAccess` and `redshift-serverless:ListEndpointAccess` to the account's policy; without them the rest of the discovery is unchanged and the report names the missing permission. See [AWS topology](docs/aws-topology.md#permissions).
 - Fixed: AWS: a Redshift cluster's DNS name now leads to the cluster's private address (its leader or only node), so searching the map and Path Mode find the right cluster and VPC by name. Takes effect at the next discovery of the account.

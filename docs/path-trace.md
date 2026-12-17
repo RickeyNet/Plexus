@@ -688,6 +688,16 @@ being *unknown* whenever they match:
   *partial*), a rule or NAT rule that names internet addresses may match
   it (*partial*), one that names private ranges only does not, and the
   replies are not traced.
+- **A server's name.** A domain is not called an internet application when
+  a collected cloud service has it as a DNS name, or when its address is
+  private: the result then carries `destination_name` (`name`, `address`) in
+  place of `destination_app`, and a note says which address the name gave.
+  Rules that name domains are still decided against the name. A service's
+  private address is placed in that service's VPC or VNet, also when the
+  collector reported no address for the name (an RDS endpoint); services in
+  several networks that share the name ask which one you mean. A private
+  address no such service explains, held by several networks, is answered
+  "is in several places".
 - **How a criterion is decided.** An application name matches when it is
   the same name (case, spaces and punctuation do not count) and does not
   when it is another; a name that holds the other (PAN-OS `youtube-base`

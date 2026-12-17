@@ -312,7 +312,7 @@ export function destinationAppText(app: PathDestinationApp): string {
  */
 export function uncheckedTraceNote(from: PathPick, to: PathPick): string | null {
   if (from.app && to.app) {
-    return 'Two internet applications are not traced to each other: an application is traced from a subnet or IP address.';
+    return 'Two applications or domains are not traced to each other: each is traced from a subnet or IP address.';
   }
   // Both subnets: traced. Both devices: there is no address to trace.
   const devices = [from, to].filter((p) => !p.subnet && !p.address && !p.app);

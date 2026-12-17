@@ -90,7 +90,8 @@ def fingerprint(result: dict[str, Any]) -> str:
     """A digest of what a result says. The address an application's name was
     looked up at is left out: it changes from one lookup to the next."""
     text = json.dumps(result, sort_keys=True, default=str)
-    address = str((result.get("destination_app") or {}).get("address") or "")
+    looked_up = result.get("destination_app") or result.get("destination_name") or {}
+    address = str(looked_up.get("address") or "")
     if address:
         text = text.replace(address, "-")
     return hashlib.sha256(text.encode()).hexdigest()[:32]

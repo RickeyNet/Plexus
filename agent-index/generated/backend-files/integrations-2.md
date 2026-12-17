@@ -12,7 +12,7 @@
 - `asa_config.py`: The running configuration of a Cisco ASA / FTD, read for path tracing.
 - `cloud.py`: The AWS, Azure and GCP hops of a path trace.
 - `device_config.py`: What a device's running configuration says about forwarding, in one shape for every platform.
-- `engine.py` **[large: ~2k lines]**: The tracer: a flow between two addresses, hop by hop, both ways.
+- `engine.py` **[large: ~3k lines]**: The tracer: a flow between two addresses, hop by hop, both ways.
 - `fortios_config.py`: The running configuration of a Fortinet FortiGate (FortiOS), read for path tracing.
 - `inventory.py`: Forwarding data of a Plexus inventory host, built at trace time.
 - `ios_config.py`: The running configuration of a Cisco IOS / IOS-XE, NX-OS, IOS-XR or Arista EOS device, read for path tracing.

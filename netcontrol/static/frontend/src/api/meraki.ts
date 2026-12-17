@@ -655,8 +655,10 @@ export interface PathTrace {
   request?: PathDirection;
   reply?: PathDirection;
   notes?: string[];
-  /** Only when the query asked for `destination_app`. */
+  /** Only when the query asked for `destination_app` and it is not a server's name (a collected service's, or a private address). */
   destination_app?: PathDestinationApp | null;
+  /** In place of `destination_app` for a server's name: the address it gave. */
+  destination_name?: { name: string; address: string } | null;
   /** The user the request was traced for, as asked; only when the query named one (`source_user`). */
   source_user?: string;
   /** The past time it was traced as of; only when the query named one. */

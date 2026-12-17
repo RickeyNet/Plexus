@@ -8,9 +8,11 @@ Firewall's public address meets its DNAT rules."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
+from netcontrol import trace_compare
 from netcontrol.integrations.aws.normalize import build_snapshot as build_aws
 from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample as aws_sample
@@ -24,6 +26,7 @@ from netcontrol.integrations.meraki.subnets import subnet_index
 from netcontrol.integrations.meraki.unified import merge_meraki_into_graph
 from netcontrol.integrations.pathtrace import offline, services
 from netcontrol.integrations.pathtrace.engine import Tracer
+from netcontrol.routes import meraki_topology
 
 ACCOUNT = {"id": 1, "name": "Prod", "last_sync_at": "2026-10-01T12:00:00+00:00", "last_sync_status": "success"}
 _CLOUDS = {
@@ -145,10 +148,11 @@ def _twin_name(side: str) -> str:
     return f"db-{side}.example.com"
 
 
-def _twin_rows(shared_name: str = "") -> tuple[list[dict], list[dict]]:
+def _twin_rows(shared_name: str = "", *, addressed: bool = True) -> tuple[list[dict], list[dict]]:
     """Two VPCs with the same range, each with a database at the same private
     address and a subnet of its own (``_TWIN_CLIENT``); ``shared_name`` is a
-    DNS name both databases have too."""
+    DNS name both databases have too. Not ``addressed``: the collector
+    reported no address for their names."""
 
     def row(uid: str, resource_type: str, name: str, cidr: str = "", **meta) -> dict:
         return {
@@ -190,7 +194,9 @@ def _twin_rows(shared_name: str = "") -> tuple[list[dict], list[dict]]:
                 kind="RDS instance",
                 vpc_id=vpc,
                 subnet_ids=[f"subnet-{side}"],
-                endpoints=[{"dns_name": n, "port": 5432, "ip_addresses": [_TWIN_ADDRESS]} for n in names],
+                endpoints=[
+                    {"dns_name": n, "port": 5432, "ip_addresses": [_TWIN_ADDRESS] if addressed else []} for n in names
+                ],
             ),
         ]
     return resources, []
@@ -259,6 +265,75 @@ def test_a_dns_name_that_services_in_two_vpcs_share_asks_which():
         assert picked["destination"]["node"] == node and "several networks" not in picked["summary"]
         picked = tracer.trace("db.example.com", _INTERNET, source_node=node)
         assert picked["source"]["node"] == node and "several networks" not in picked["summary"]
+
+
+# ── Names that were looked up ───────────────────────────────────────────────
+
+
+def _looked_up(tracer: Tracer, source: str, name: str, address: str, monkeypatch, **asked) -> dict:
+    """``trace_flow`` of a typed name that the lookup finds at ``address``."""
+
+    async def lookup(_domain: str, _version: int) -> str:
+        return address
+
+    monkeypatch.setattr(meraki_topology, "_app_address", lookup)
+    flow = meraki_topology.trace_flow(tracer, source, None, destination_app=name, **asked)
+    result, traced = asyncio.run(flow)
+    assert traced == address
+    return result
+
+
+def test_a_service_name_with_no_address_is_traced_in_its_vpc(monkeypatch):
+    tracer = _tracer("aws", _twin_rows(addressed=False))
+    for side in ("a", "b"):
+        node = tracer.graph_of[(-1, f"vpc:vpc-{side}")]
+        result = _looked_up(tracer, _INTERNET, _twin_name(side), _TWIN_ADDRESS, monkeypatch)
+        assert result["destination"] == {**result["destination"], "address": _TWIN_ADDRESS, "node": node}
+        assert "destination_app" not in result
+        assert result["destination_name"] == {"name": _twin_name(side), "address": _TWIN_ADDRESS}
+        assert f"traced to {_TWIN_ADDRESS}, as looked up." in " ".join(result["notes"])
+        assert "several places" not in result["summary"]
+
+
+def test_a_service_name_with_no_address_in_two_vpcs_asks_which(monkeypatch):
+    tracer = _tracer("aws", _twin_rows("db.example.com", addressed=False))
+    result = _looked_up(tracer, _INTERNET, "db.example.com", _TWIN_ADDRESS, monkeypatch)
+    assert "db.example.com is the DNS name of services in several networks" in result["summary"]
+    assert result["request"]["hops"] == [] and "destination_app" not in result
+    node = tracer.graph_of[(-1, "vpc:vpc-b")]
+    picked = _looked_up(tracer, _INTERNET, "db.example.com", _TWIN_ADDRESS, monkeypatch, destination_node=node)
+    assert picked["destination"]["node"] == node and "several networks" not in picked["summary"]
+
+
+def test_a_private_server_name_is_not_an_internet_application(monkeypatch):
+    tracer = _tracer("aws", _twin_rows())
+    note = "files.example.com gives the private address {}, so it is not taken for an internet application."
+    # One no network holds, from a placed and from an unplaced source.
+    for source in (_TWIN_CLIENT["a"], _INTERNET):
+        result = _looked_up(tracer, source, "files.example.com", "10.123.0.9", monkeypatch)
+        assert "destination_app" not in result
+        assert note.format("10.123.0.9") in result["notes"]
+    assert not result["applies"] and note.format("10.123.0.9") in result["summary"]
+    # One several networks hold.
+    result = _looked_up(tracer, _INTERNET, "files.example.com", _TWIN_ADDRESS, monkeypatch)
+    assert f"{_TWIN_ADDRESS} is in several places" in result["summary"]
+    assert note.format(_TWIN_ADDRESS) in result["notes"] and "destination_app" not in result
+
+
+def test_a_public_domain_is_still_an_internet_application(monkeypatch):
+    tracer = _tracer("aws", _twin_rows())
+    result = _looked_up(tracer, _TWIN_CLIENT["a"], "www.example.com", "93.184.216.34", monkeypatch)
+    assert result["destination_app"]["domain"] == "www.example.com"
+    assert result["destination_app"]["address"] == "93.184.216.34"
+    assert "destination_name" not in result
+    assert not any("private address" in note for note in result["notes"])
+
+
+def test_a_server_names_looked_up_address_does_not_change_the_fingerprint():
+    first, second = (
+        {"destination_name": {"address": a}, "summary": f"Traced to {a}."} for a in ("10.1.0.1", "10.1.0.2")
+    )
+    assert trace_compare.fingerprint(first) == trace_compare.fingerprint(second)
 
 
 # ── Public frontends ────────────────────────────────────────────────────────

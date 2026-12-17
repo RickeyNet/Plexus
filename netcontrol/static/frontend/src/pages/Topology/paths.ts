@@ -467,7 +467,7 @@ export function appCandidate(text: string, subnets: MerakiSubnet[]): string | nu
 /** The pick of the internet application or domain `name` (from `appCandidate` or the server's list). */
 export function appPick(name: string): PathPick {
   const app = name.trim();
-  return { key: `a:${app.toLowerCase()}`, label: `Internet application: ${app}`, app };
+  return { key: `a:${app.toLowerCase()}`, label: app, app };
 }
 
 /** An internet application or domain offered under the subnet box. */
@@ -505,8 +505,8 @@ export function appOptions(candidate: string | null, suggestions: PathAppSuggest
     ...found,
     {
       name: candidate,
-      title: `Internet application or domain: ${candidate}`,
-      detail: 'Traced to the internet as the destination of its legs',
+      title: `Application or domain: ${candidate}`,
+      detail: 'Looked up and traced to as the destination of its legs',
     },
   ];
 }

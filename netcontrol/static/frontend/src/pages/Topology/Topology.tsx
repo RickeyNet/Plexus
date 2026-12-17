@@ -109,7 +109,7 @@ import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
 import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
-import { PathTrace } from './PathTracePanel';
+import { OffMapLegNote, PathTrace } from './PathTracePanel';
 import { RunOnMapCard } from './RunOnMapCard';
 import { SavedPathFormModal } from './SavedPathFormModal';
 import { SavedPathsModal } from './SavedPathsModal';
@@ -2118,7 +2118,7 @@ export function Topology() {
               : subnetsQuery.isPending
                 ? 'Subnets are still loading - try again in a moment.'
                 : appCandidate(value, pathSubnets.list)
-                  ? `Hosts on the map have names holding "${value.trim()}" - pick one below, or the internet application at the end of the list.`
+                  ? `Hosts on the map have names holding "${value.trim()}" - pick one below, or the name as typed at the end of the list.`
                   : `No collected subnet contains ${value.trim()}, and no collected host has that DNS name.`,
         );
       }
@@ -2918,7 +2918,10 @@ export function Topology() {
                 ))}
               </div>
             )}
-            {pathResult.legs.map((leg) => (
+            {pathResult.legs.map((leg) => {
+              const today = trafficFilter && tracedUserOk ? pathTraceQuery(leg.from, leg.to, trafficFilter, tracedUser) : null;
+              const query = today && tracedAsOf ? { ...today, as_of: tracedAsOf } : today;
+              return (
               <div key={legKey(leg)} style={{ marginTop: '0.35rem' }}>
                 {(leg.from.subnet || leg.to.subnet || leg.internet) && (
                   <strong>{pickEnd(leg.from)} ↔ {pickEnd(leg.to)}: </strong>
@@ -2926,11 +2929,7 @@ export function Topology() {
                 {/* A traced leg lists the hops of its trace (PathTrace below) instead of the drawn path. */}
                 {leg.internet ? (
                   traceHighlights[legKey(leg)]?.nodeIds.size ? null : (
-                    <span className="text-muted">
-                      {leg.from.app || leg.to.app
-                        ? 'out to the internet; an application is not on the map.'
-                        : 'no path drawn; an end is in no collected subnet.'}
-                    </span>
+                    <OffMapLegNote app={Boolean(leg.from.app || leg.to.app)} query={query} />
                   )
                 ) : leg.sameDevice ? (
                   <>Same device - routed locally by {pathLabel(leg.from.node)}.</>
@@ -2949,9 +2948,7 @@ export function Topology() {
                 ))}
                 {(() => {
                   const key = legKey(leg);
-                  const today = trafficFilter && tracedUserOk ? pathTraceQuery(leg.from, leg.to, trafficFilter, tracedUser) : null;
-                  if (today) {
-                    const query = tracedAsOf ? { ...today, as_of: tracedAsOf } : today;
+                  if (today && query) {
                     return (
                       <>
                         <PathTrace
@@ -2971,7 +2968,8 @@ export function Topology() {
                   return note && <div className="text-muted">ⓘ {note}</div>;
                 })()}
               </div>
-            ))}
+              );
+            })}
             {pathResult.legs.length > 0 && (
               <div className="text-muted" style={{ marginTop: '0.35rem', fontSize: '0.78rem' }}>
                 The path drawn is the shortest way over the cables, uplinks and VPN tunnels on the map that are up: it shows how

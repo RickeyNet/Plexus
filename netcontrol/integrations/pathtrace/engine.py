@@ -1033,6 +1033,40 @@ class Tracer:
         # A public address is one network's alone: it is placed as a typed one is.
         return address, note, None if address in service.public else home, ""
 
+    def _looked_up_name(self, domain: str, address: Network, given: Any = None) -> tuple[bool, str, Any, str]:
+        """What the address ``domain`` was looked up at says about it, as
+        ``(server, note, home, question)``. ``server``: it is a server's name,
+        not an internet application, as a collected cloud service has it or
+        the address is private. ``home`` is the graph node of that service's
+        VPC or VNet for a private address; ``question`` asks which when
+        services in several networks have the name and ``given``, the node
+        the caller named, is none of them."""
+        found = [
+            (self.graph_of.get((adapter.org_ref, adapter.node_of(service.network))), service)
+            for adapter in self.clouds.values()
+            for service in adapter.services.holding(domain)
+        ]
+        shown = show(address)
+        if not found:
+            if _public(address):
+                return False, "", None, ""
+            note = f"{domain} gives the private address {shown}, so it is not taken for an internet application."
+            return True, note, None, ""
+        given = self._node_id(given)
+        if given in self.nodes:
+            found = [hit for hit in found if hit[0] == given] or found
+        home, service = next((hit for hit in found if hit[0] is not None), found[0])
+        homes = {gid: self.label(gid) for gid, _s in found if gid is not None}
+        if len(homes) > 1 and given not in self.nodes:
+            question = (
+                f"{domain} is the DNS name of services in several networks: {', '.join(sorted(homes.values()))}. "
+                "Which do you mean? Pick the subnet of that one."
+            )
+            return True, "", None, question
+        note = f"{domain} is the DNS name of {service.label}: traced to {shown}, as looked up."
+        # A public address is one network's alone: it is placed as a typed one is.
+        return True, note, None if _public(address) else home, ""
+
     def trace(
         self,
         source: str,
@@ -1064,7 +1098,10 @@ class Tracer:
         the address it was found at, or ``""`` when none was: the flow goes
         to an internet address that is not known (``Flow.dst_unknown``), so
         a rule that names destination addresses may match it in part, and
-        the replies are not traced."""
+        the replies are not traced. A domain that a collected cloud service
+        has, or that was found at a private address, is a server's name
+        (``_looked_up_name``): the result then carries ``destination_name``
+        in place of ``destination_app``."""
         protocol = str(protocol or "").strip().lower()
         protocol = "" if protocol in ("any", "all") else protocol
         if protocol and protocol not in PROTOCOLS:
@@ -1091,6 +1128,14 @@ class Tracer:
         user = trace_apps.user_key(source_user)
         flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 
+        # A name that was looked up may be a server's own, not an internet
+        # application's: rules still read the name, the result does not call it one.
+        server, looked_up = False, ""
+        if app is not None and not unknown and trace_apps.host(destination_app):
+            server, looked_up, home, question = self._looked_up_name(app.domain, dst, destination_node)
+            destination_home = destination_home or home
+            which_destination = which_destination or question
+
         start = self._locate(src, source_node, source_home)
         if app is not None and unknown:
             # Nowhere on the map, unless the page names the node it is for.
@@ -1110,9 +1155,12 @@ class Tracer:
             "request": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "reply": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "ports": None,
-            "notes": [n for n in (named_source, named_destination) if n],
+            "notes": [n for n in (named_source, named_destination, looked_up) if n],
         }
-        if app is not None:
+        if server:
+            assert app is not None
+            result["destination_name"] = {"name": app.name, "address": show(dst)}
+        elif app is not None:
             result["destination_app"] = app.summary(None if unknown else show(dst))
         if user:
             result["source_user"] = str(source_user).strip()
@@ -1130,6 +1178,9 @@ class Tracer:
         if start["node"] is None and end["node"] is None:
             result["applies"] = False
             result["summary"] = "Neither address is in a collected subnet or on a device of the map."
+            if looked_up:
+                # A result that does not apply shows its summary alone.
+                result["summary"] += f" {looked_up}"
             return result
         if start["node"] is None and not _public(src):
             result["summary"] = f"{start['address']} is not in a collected subnet, so the trace has no place to start."
