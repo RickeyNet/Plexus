@@ -49,7 +49,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `routes/seed.py`: `database_is_fresh`, `seed`
 - Routes (21): `POST /api/admin/chatops/presets`, `GET /api/git-sources`, `DELETE /api/git-sources/{source_id}`, `GET /api/git-sources/{source_id}`, `PUT /api/git-sources/{source_id}`, `GET /api/git-sources/{source_id}/objects` (+15)
 - Requested by (15): `api/chatops.ts:useCreateChatJobPreset`, `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/jobs.ts:useCreatePlaybook`, `api/jobs.ts:useDeletePlaybook` (+9)
-- Candidate tests: `tests/test_job_approvals.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_inputs.py`, `tests/test_secret_reference_authoring.py`, `tests/test_git_sources.py`, `tests/test_secret_variable_usable_by.py` (+24)
+- Candidate tests: `tests/test_job_approvals.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_inputs.py`, `tests/test_secret_reference_authoring.py`, `tests/test_git_sources.py`, `tests/test_secret_variable_usable_by.py` (+25)
 
 ## `plugin_schema_migrations`
 

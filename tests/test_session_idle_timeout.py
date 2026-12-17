@@ -175,6 +175,10 @@ async def test_active_session_refreshes_cookie(monkeypatch):
 async def test_recently_refreshed_cookie_is_not_reissued(monkeypatch):
     monkeypatch.setattr(app_module, "APP_API_TOKEN", "")
     monkeypatch.setitem(state.LOGIN_RULES, "session_idle_timeout", 1800)
+    # The clock stands still: a second passing between minting the cookie and
+    # checking it would make a 5 second old cookie 6 seconds old, and due.
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
 
     async def fake_get_user_by_id(uid):
         return {"id": uid, "username": "carol", "role": "user", "must_change_password": 0, "session_never_expires": 0}

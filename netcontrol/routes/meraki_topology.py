@@ -953,6 +953,12 @@ def _start_build_job(org: dict) -> str:
     return str(job["job_id"])
 
 
+def _release_build(org_ref: int, job_id: str) -> None:
+    """Let the source be collected again, unless a later job already holds it."""
+    if _running_builds.get(org_ref) == job_id:
+        _running_builds.pop(org_ref, None)
+
+
 async def collect_source_now(org: dict, user: str) -> str | None:
     """Collect one source now, through the path the schedule and "Collect
     now" use (snapshot stored, the provider's after-collection steps,
@@ -1677,6 +1683,9 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         result = await _store_snapshot(org, snapshot, user=user, started=started)
         if provider == PROVIDER_MERAKI:
             result["clients_tracked"] = await _track_clients(org, raw)
+        # Released with no await before the job reads as finished: a caller
+        # that saw it finish may start the next collection at once.
+        _release_build(org_ref, job_id)
         background_jobs.finish_job(job_id, "partial" if result["warning_count"] else "completed", result=result)
         await _audit(
             "meraki_topology",
@@ -1711,7 +1720,7 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         error = "Topology build failed; see the server log for details"
         LOGGER.exception("meraki: build crashed for org %s: %s", org["name"], type(exc).__name__)
     finally:
-        _running_builds.pop(org_ref, None)
+        _release_build(org_ref, job_id)
 
     await db.update_meraki_org(
         org_ref,
