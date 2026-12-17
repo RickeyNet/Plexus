@@ -33,6 +33,7 @@ from netcontrol.integrations.aws.normalize import build_snapshot
 from netcontrol.integrations.aws.sample import build_sample
 from netcontrol.integrations.meraki.subnets import subnet_index, subnets_containing
 from netcontrol.integrations.meraki.unified import build_search_index, search_index
+from netcontrol.integrations.pathtrace import services
 
 ACCOUNT = {"id": 1, "name": "Prod", "last_sync_at": "2026-10-01T12:00:00+00:00", "last_sync_status": "success"}
 SECRET = "TOP-SECRET"
@@ -456,9 +457,8 @@ def test_redshift_resources_keep_no_admin_user_or_secret():
     meta = cluster["metadata"]
     assert meta["engine_version"] == "1.0 (revision 12345)"
     assert [(e["role"], e.get("port"), e["ip_addresses"]) for e in meta["endpoints"]] == [
-        ("Cluster", 5439, []),
+        ("Cluster", 5439, ["10.0.1.50"]),
         ("VPC endpoint vpce-r1", None, ["10.0.2.50"]),
-        ("Shared node", None, ["10.0.1.50"]),
     ]
     assert meta["public_ips"] == ["203.0.113.50"]
     workgroup = collect.redshift_workgroup_resource(
@@ -852,6 +852,51 @@ def test_live_discovery_succeeds_with_every_optional_section_denied(monkeypatch)
 
 
 # ── The map ──────────────────────────────────────────────────────────────────
+
+
+def _redshift(name: str, vpc: str, roles: tuple[str, ...]) -> dict:
+    """An invented cluster whose nodes hold 10.200.20.50 upwards, in ``roles``' order."""
+    return collect.redshift_cluster_resource(
+        {
+            "ClusterIdentifier": name,
+            "ClusterStatus": "available",
+            "VpcId": vpc,
+            "Endpoint": {"Address": f"{name}.c0example.us-east-1.redshift.amazonaws.com", "Port": 5439},
+            "ClusterNodes": [
+                {"NodeRole": role, "PrivateIPAddress": f"10.200.20.{50 + at}"} for at, role in enumerate(roles)
+            ],
+        },
+        "us-east-1",
+    )
+
+
+def test_redshift_dns_name_leads_to_its_own_cluster_and_vpc():
+    clusters = {
+        "vpc-0c0re00001": _redshift("alpha-dw", "vpc-0c0re00001", ("LEADER", "COMPUTE-0", "COMPUTE-1")),
+        "vpc-0a9950003": _redshift("beta-dw", "vpc-0a9950003", ("SHARED",)),
+    }
+    for cluster in clusters.values():
+        listed = [a for e in cluster["metadata"]["endpoints"] for a in e["ip_addresses"]]
+        assert len(listed) == len(set(listed))
+    resources, connections = _records()
+    resources = [r for r in resources if r["resource_type"] != "redshift_cluster"]
+    built = build_snapshot([ACCOUNT], [*resources, *[{**c, "account_id": 1} for c in clusters.values()]], connections)
+    index = subnet_index(built)
+    paths = services.ServiceIndex(
+        [services.managed({**c, "rid": c["resource_uid"], "meta": c["metadata"]}) for c in clusters.values()]
+    )
+    for vpc, cluster in clusters.items():
+        dns_name = f"{cluster['name']}.c0example.us-east-1.redshift.amazonaws.com"
+        hosts = [s for s in index if f"{dns_name}:5439" in s.get("dns_names", ()) or dns_name in s.get("dns_names", ())]
+        assert [(s["cidr"], s["node_id"], s["name"]) for s in hosts] == [
+            ("10.200.20.50/32", f"vpc:{vpc}", f"Redshift cluster {cluster['name']}")
+        ]
+        hits = search_index(build_search_index(built), [dns_name], 10)
+        assert [h["node_id"] for h in hits] == [f"vpc:{vpc}"]
+        assert [(s.name, s.network, address) for s, address in paths.named(dns_name)] == [
+            (cluster["name"], vpc, "10.200.20.50")
+        ]
+        assert paths.at(vpc, "10.200.20.50").name == cluster["name"]
 
 
 def _records() -> tuple[list[dict], list[dict]]:

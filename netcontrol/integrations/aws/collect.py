@@ -1157,7 +1157,10 @@ def _vpc_endpoint_addresses(vpc_endpoints: Any, keys: tuple[str, str, str, str])
 def redshift_cluster_resource(cluster: dict, region: str) -> dict | None:
     """A provisioned Redshift cluster with its endpoint, its managed VPC
     endpoints and the private addresses of its nodes. The master user name,
-    the master password secret and the KMS key are not read."""
+    the master password secret and the KMS key are not read.
+
+    The cluster's DNS name leads to the leader (or only) node, so that node's
+    private address is the ``Cluster`` endpoint's and has no row of its own."""
     identifier = _t(cluster.get("ClusterIdentifier"))
     status = _t(cluster.get("ClusterStatus"))
     if not identifier or _gone(status):
@@ -1167,6 +1170,9 @@ def redshift_cluster_resource(cluster: dict, region: str) -> dict | None:
         own.get("VpcEndpoints"), ("VpcEndpointId", "VpcId", "NetworkInterfaces", "PrivateIpAddress")
     )
     nodes = [n for n in cluster.get("ClusterNodes") or [] if isinstance(n, dict)]
+    leader = next((n for n in nodes if _t(n.get("NodeRole")).upper() == "LEADER"), None)
+    if leader is None and len(nodes) == 1:
+        leader = nodes[0]
     version = _t(cluster.get("ClusterVersion"))
     revision = _t(cluster.get("ClusterRevisionNumber"))
     return service_resource(
@@ -1181,13 +1187,14 @@ def redshift_cluster_resource(cluster: dict, region: str) -> dict | None:
         vpc_id=_t(cluster.get("VpcId")),
         security_group_ids=_ids(cluster.get("VpcSecurityGroups"), "VpcSecurityGroupId"),
         endpoints=[
-            endpoint("Cluster", own.get("Address"), own.get("Port")),
+            endpoint("Cluster", own.get("Address"), own.get("Port"), [(leader or {}).get("PrivateIPAddress")]),
             *managed,
             *[
                 endpoint(
                     f"{_t(n.get('NodeRole')).capitalize() or 'Cluster'} node", "", None, [n.get("PrivateIPAddress")]
                 )
                 for n in nodes
+                if n is not leader
             ],
         ],
         public_ips=_addresses(*[n.get("PublicIPAddress") for n in nodes]),
