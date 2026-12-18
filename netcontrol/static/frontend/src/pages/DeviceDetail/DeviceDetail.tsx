@@ -32,11 +32,13 @@ import {
 } from '@/lib/devicePath';
 import { lazyNamed } from '@/lib/lazyNamed';
 import { utilizationTone } from '@/lib/severity';
+import { deviceMapPath } from '@/lib/mapPath';
 import { tracePath } from '@/lib/tracePath';
 import { ChartNote } from '@/components/ChartNote';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { TimeSeries } from '@/lib/echart';
 import { HostChart } from './HostChart';
+import { GraphTemplatesSection } from './GraphTemplatesSection';
 import { useBaselineBand } from '@/lib/useBaselineBand';
 import { useTimeRange } from '@/lib/timeRange-context';
 import { useParamFilter } from '@/lib/useLinkedParam';
@@ -63,6 +65,7 @@ import { HostDependencies } from './HostDependencies';
 import { SynologyStatusCard } from './SynologyStatusCard';
 import { UpsStatusCard } from './UpsStatusCard';
 import { IpsecPeersSection } from './IpsecPeersSection';
+import { NeighborsSection } from './NeighborsSection';
 import { MeasuredValuesSection } from './MeasuredValuesSection';
 import { PollNowButton } from './PollNowButton';
 
@@ -244,6 +247,9 @@ function DevicePage() {
           <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
             Compare metrics
           </Link>
+          <TracePathLink to={deviceMapPath(hostId, true)} className="btn btn-sm btn-secondary" title="Open the Topology map zoomed in on this device and its neighbors">
+            Show on map
+          </TracePathLink>
           {traceAddress && (
             <>
               <TracePathLink to={tracePath({ src: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace from ${traceAddress} to an address you add`}>
@@ -313,6 +319,7 @@ function DevicePage() {
             )}
             <MeasuredValuesSection hostId={hostId} range={range} compare={compare} />
             <CustomValuesCard hostId={hostId} />
+            <GraphTemplatesSection hostId={hostId} range={range} />
             <PollHistory hostId={hostId} />
             </div>
           )}
@@ -350,6 +357,7 @@ function DevicePage() {
                 </div>
               )}
               <IpsecPeersSection hostId={hostId} />
+              <NeighborsSection hostId={hostId} />
               <div className="card-inset" style={{ minWidth: 0 }}>
                 <DeviceCircuits hostId={hostId} />
               </div>

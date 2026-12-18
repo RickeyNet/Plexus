@@ -84,6 +84,10 @@ __all__ = [
     "get_topology_positions",
     "save_topology_positions",
     "delete_topology_positions",
+    "TOPOLOGY_SAVED_VIEWS_MAX",
+    "list_topology_saved_views",
+    "save_topology_saved_view",
+    "delete_topology_saved_view",
     "create_config_baseline",
     "get_config_baseline",
     "get_config_baseline_for_host",
@@ -1308,6 +1312,81 @@ async def delete_topology_positions() -> int:
         cursor = await db.execute("DELETE FROM topology_node_positions")
         await db.commit()
         return cursor.rowcount
+    finally:
+        await db.close()
+
+
+# ── Saved map views ──────────────────────────────────────────────────────────
+
+# How many saved map views one user may keep.
+TOPOLOGY_SAVED_VIEWS_MAX = 50
+
+
+async def list_topology_saved_views(user_id: int) -> list[dict]:
+    """A user's saved map views by name: ``id``, ``name``, ``state`` (the
+    decoded dict) and ``created_at``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id, name, state, created_at FROM topology_saved_views WHERE user_id = ? ORDER BY LOWER(name), id",
+            (int(user_id),),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    for row in rows:
+        try:
+            state = json.loads(row.get("state") or "{}")
+        except ValueError:
+            state = {}
+        row["state"] = state if isinstance(state, dict) else {}
+    return rows
+
+
+async def save_topology_saved_view(user_id: int, name: str, state: dict) -> int | None:
+    """Store a user's view under ``name``; one of the same name is replaced.
+    Returns its id, or None when the user already keeps
+    ``TOPOLOGY_SAVED_VIEWS_MAX`` others."""
+    text = json.dumps(state, sort_keys=True)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "SELECT id FROM topology_saved_views WHERE user_id = ? AND name = ?",
+            (int(user_id), name),
+        )
+        row = await cursor.fetchone()
+        if row:
+            await db.execute(
+                "UPDATE topology_saved_views SET state = ?, created_at = datetime('now') WHERE id = ? AND user_id = ?",
+                (text, row["id"], int(user_id)),
+            )
+            await db.commit()
+            return int(row["id"])
+        cursor = await db.execute("SELECT COUNT(*) AS n FROM topology_saved_views WHERE user_id = ?", (int(user_id),))
+        count = await cursor.fetchone()
+        if count and int(count["n"] or 0) >= TOPOLOGY_SAVED_VIEWS_MAX:
+            return None
+        cursor = await db.execute(
+            "INSERT INTO topology_saved_views (user_id, name, state) VALUES (?, ?, ?) RETURNING id",
+            (int(user_id), name, text),
+        )
+        inserted = await cursor.fetchone()
+        await db.commit()
+        return int(inserted["id"])
+    finally:
+        await db.close()
+
+
+async def delete_topology_saved_view(user_id: int, view_id: int) -> bool:
+    """Delete one of a user's saved views; False when the user has none with that id."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "DELETE FROM topology_saved_views WHERE id = ? AND user_id = ?",
+            (int(view_id), int(user_id)),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
     finally:
         await db.close()
 

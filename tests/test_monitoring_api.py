@@ -1596,3 +1596,58 @@ def test_host_alert_marks_follow_object_scope(monkeypatch, request):
         params={"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"},
     )
     assert resp.status_code == 404
+
+
+def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+
+    async def _seed() -> dict[str, int]:
+        hidden_group = await db.create_group("neighbors-hidden")
+        conn = await pg_raw.connect()
+        try:
+            hidden = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'hidden-sw', '192.0.2.77') RETURNING id",
+                hidden_group,
+            )
+        finally:
+            await conn.close()
+        # one -> two (resolved), one -> hidden (other group), one -> phone (not in inventory),
+        # hidden -> one (seen from the other side), two lists one back.
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/1", w["two"], "192.0.2.32", "marks-two", "Gi0/2", "cdp"
+        )
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/3", hidden, "192.0.2.77", "hidden-sw", "Gi0/9", "cdp"
+        )
+        await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/4", None, "192.0.2.90", "phone-1", "eth0", "lldp")
+        await db.upsert_topology_link(
+            hidden, "192.0.2.77", "Gi0/8", w["one"], "192.0.2.31", "marks-one", "Gi0/5", "cdp"
+        )
+        await db.upsert_topology_link(
+            w["two"], "192.0.2.32", "Gi0/2", w["one"], "192.0.2.31", "marks-one", "Gi0/1", "cdp"
+        )
+        return {"hidden": hidden}
+
+    ids = asyncio.run(_seed())
+    url = f"/api/monitoring/hosts/{w['one']}/neighbors"
+
+    rows = admin.get(url).json()["neighbors"]
+    by_name = {r["neighbor_name"]: r for r in rows}
+    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1"}
+    assert by_name["marks-two"]["neighbor_host_id"] == w["two"]
+    assert by_name["marks-two"]["local_interface"] == "Gi0/1" and by_name["marks-two"]["neighbor_interface"] == "Gi0/2"
+    assert by_name["phone-1"]["neighbor_host_id"] is None
+    assert [r["neighbor_name"] for r in rows if r["neighbor_name"] == "hidden-sw"] and len(rows) == 4
+
+    reader = user_client(admin, "neighbors-reader", features=["monitoring"], read_groups=[w["group"]])
+    scoped_rows = reader.get(url).json()["neighbors"]
+    assert {r["neighbor_name"] for r in scoped_rows} == {"marks-two", "phone-1"}
+    assert ids["hidden"] not in {r["neighbor_host_id"] for r in scoped_rows}
+    assert "192.0.2.77" not in reader.get(url).text
+
+    other = user_client(
+        admin, "neighbors-other", features=["monitoring"], read_groups=[asyncio.run(db.create_group("nb-else"))]
+    )
+    assert other.get(url).status_code == 404
+    assert admin.get("/api/monitoring/hosts/999999/neighbors").status_code == 404

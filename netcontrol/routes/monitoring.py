@@ -4275,6 +4275,29 @@ async def monitoring_health_trend(request: Request, hours: int = Query(default=2
     return await health_history.trend(hours, await readable_host_ids(request))
 
 
+@router.get("/api/monitoring/hosts/{host_id}/neighbors")
+@scoped("host")
+async def monitoring_host_neighbors(request: Request, host_id: int):
+    """The CDP / LLDP neighbors of a device (``netcontrol.device_neighbors``),
+    one row per neighbor port; a neighbor in an inventory group the caller may
+    not read is left out. A host the caller cannot read is a 404."""
+    await _require_critical_host(request, host_id)
+    from netcontrol import device_neighbors
+
+    links = await db.get_topology_links_for_host(host_id)
+    ends = {
+        int(v)
+        for link in links
+        for v in (link.get("source_host_id"), link.get("target_host_id"))
+        if v is not None and int(v) != host_id
+    }
+    readable = await readable_host_ids(request)
+    if readable is not None:
+        ends &= readable
+    names = {int(h["id"]): h for h in await db.get_hosts_by_ids(sorted(ends))}
+    return {"host_id": host_id, "neighbors": device_neighbors.neighbor_rows(host_id, links, names, readable)}
+
+
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")
 @scoped("host")
 async def monitoring_vendor_status(request: Request, host_id: int):

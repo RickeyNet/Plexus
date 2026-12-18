@@ -7,32 +7,29 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `dashboard_panels`
 
 - Created in: base schema
-- Queries (4):
-  - `routes/db/metrics.py`: `create_dashboard_panel`, `delete_dashboard_panel`, `get_dashboard`, `update_dashboard_panel`
-- Callers (6):
-  - `netcontrol/routes/dashboards.py:create_panel_api` uses `create_dashboard_panel`, `get_dashboard` · `POST /api/dashboards/{dashboard_id}/panels` ← `api/dashboard.ts:useCreatePanel` (used by `pages/Dashboard/PanelModal.tsx`)
-  - `netcontrol/routes/dashboards.py:delete_dashboard_api` uses `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useDeleteCustomDashboard` (used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardViewer.tsx`)
-  - `netcontrol/routes/dashboards.py:delete_panel_api` uses `delete_dashboard_panel`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useDeletePanel` (used by `pages/Dashboard/DashboardViewer.tsx`)
-  - `netcontrol/routes/dashboards.py:get_dashboard_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useCustomDashboard` (used by `pages/Dashboard/DashboardViewer.tsx`)
-  - `netcontrol/routes/dashboards.py:update_dashboard_api` uses `get_dashboard` · `PUT /api/dashboards/{dashboard_id}`
-  - `netcontrol/routes/dashboards.py:update_panel_api` uses `get_dashboard`, `update_dashboard_panel` · `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useUpdatePanel` (used by `pages/Dashboard/PanelModal.tsx`)
-- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_batch_b_authz.py`
+- Queries (5):
+  - `routes/db/metrics.py`: `create_dashboard_panel`, `delete_dashboard_panel`, `get_dashboard`, `import_dashboard`, `update_dashboard_panel`
+- Callers (8):
+  - `netcontrol/routes/dashboards.py:create_panel_api` uses `create_dashboard_panel`, `get_dashboard` · `POST /api/dashboards/{dashboard_id}/panels` ← `api/dashboard.ts:useCreatePanel`
+  - `netcontrol/routes/dashboards.py:dashboard_share_options_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}/share-options` ← `api/dashboard.ts:useDashboardShareOptions`
+  - `netcontrol/routes/dashboards.py:delete_dashboard_api` uses `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useDeleteCustomDashboard`
+  - `netcontrol/routes/dashboards.py:delete_panel_api` uses `delete_dashboard_panel`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useDeletePanel`
+  - `netcontrol/routes/dashboards.py:get_dashboard_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useCustomDashboard`
+  - `netcontrol/routes/dashboards.py:import_dashboard_api` uses `import_dashboard` · `POST /api/dashboards/import` ← `api/dashboard.ts:useImportDashboard`
+  - `netcontrol/routes/dashboards.py:update_dashboard_api` uses `get_dashboard` · `PUT /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useShareDashboard`
+  - `netcontrol/routes/dashboards.py:update_panel_api` uses `get_dashboard`, `update_dashboard_panel` · `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useUpdatePanel`
+- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_dashboard_import_export.py`, `tests/test_dashboard_sharing.py`, `tests/test_batch_b_authz.py`
 
 ## `dashboards`
 
 - Created in: base schema
-- Queries (8):
-  - `routes/db/metrics.py`: `create_dashboard`, `create_dashboard_panel`, `delete_dashboard`, `delete_dashboard_panel`, `get_dashboard`, `list_dashboards`, `update_dashboard`, `update_dashboard_panel`
-- Callers (8):
-  - `netcontrol/routes/dashboards.py:create_dashboard_api` uses `create_dashboard` · `POST /api/dashboards` ← `api/dashboard.ts:useCreateCustomDashboard`
-  - `netcontrol/routes/dashboards.py:create_panel_api` uses `create_dashboard_panel`, `get_dashboard` · `POST /api/dashboards/{dashboard_id}/panels` ← `api/dashboard.ts:useCreatePanel`
-  - `netcontrol/routes/dashboards.py:delete_dashboard_api` uses `delete_dashboard`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useDeleteCustomDashboard`
-  - `netcontrol/routes/dashboards.py:delete_panel_api` uses `delete_dashboard_panel`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useDeletePanel`
-  - `netcontrol/routes/dashboards.py:get_dashboard_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useCustomDashboard`
-  - `netcontrol/routes/dashboards.py:list_dashboards_api` uses `list_dashboards` · `GET /api/dashboards` ← `api/dashboard.ts:useCustomDashboards`
-  - `netcontrol/routes/dashboards.py:update_dashboard_api` uses `get_dashboard`, `update_dashboard` · `PUT /api/dashboards/{dashboard_id}`
-  - `netcontrol/routes/dashboards.py:update_panel_api` uses `get_dashboard`, `update_dashboard_panel` · `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useUpdatePanel`
-- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_batch_b_authz.py`, `tests/test_postgres_compat.py`
+- Queries (9):
+  - `routes/db/metrics.py` (9): `create_dashboard`, `create_dashboard_panel`, `delete_dashboard` (+6)
+- Callers (10 in 1 files):
+  - `netcontrol/routes/dashboards.py` (10): `create_dashboard_api`, `create_panel_api`, `dashboard_share_options_api` (+7)
+- Routes (10): `GET /api/dashboards`, `POST /api/dashboards`, `POST /api/dashboards/import`, `DELETE /api/dashboards/{dashboard_id}`, `GET /api/dashboards/{dashboard_id}`, `PUT /api/dashboards/{dashboard_id}` (+4)
+- Requested by (10): `api/dashboard.ts:useCreateCustomDashboard`, `api/dashboard.ts:useCreatePanel`, `api/dashboard.ts:useCustomDashboard`, `api/dashboard.ts:useCustomDashboards`, `api/dashboard.ts:useDashboardShareOptions`, `api/dashboard.ts:useDeleteCustomDashboard` (+4)
+- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_dashboard_import_export.py`, `tests/test_dashboard_sharing.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_batch_b_authz.py`, `tests/test_postgres_compat.py`
 
 ## `data_source_profiles`
 
@@ -161,3 +158,14 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/lease_feed.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `replace_dhcp_server_snapshot`
 - Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+4)
+
+## `dhcp_pool_samples`
+
+- Created in: base schema, 0163_dhcp_pools
+- Queries (3):
+  - `routes/db/dhcp_pools.py`: `list_dhcp_pool_samples`, `purge_dhcp_pool_samples`, `save_dhcp_pools`
+- Callers (3):
+  - `netcontrol/dhcp_pools.py:apply_pools` uses `save_dhcp_pools`
+  - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `list_dhcp_pool_samples` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_dhcp_pool_samples`
+- Candidate tests: `tests/test_dhcp_pools.py`

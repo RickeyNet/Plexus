@@ -61,6 +61,8 @@ import { incidentCounts, incidentLink } from './incidents';
 import { WhatToCheck } from './WhatToCheck';
 import { CreateSuppressionModal } from './SuppressionsTab';
 import { DeviceLink } from '@/components/DeviceLink';
+import { TracePathLink } from '@/components/TracePathLink';
+import { deviceMapPath } from '@/lib/mapPath';
 
 const SECTION_HEADING = { marginBottom: '0.5rem' } as const;
 const TWO_COLUMNS = {
@@ -169,6 +171,9 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
             <DeviceLink className="btn btn-sm btn-secondary" hostId={alert.host_id}>
               Open device
             </DeviceLink>
+            <TracePathLink to={deviceMapPath(alert.host_id)} className="btn btn-sm btn-secondary" title="Open the Topology map zoomed in on this device">
+              Show on map
+            </TracePathLink>
             {flowLink && (
               <Link className="btn btn-sm btn-secondary" to={flowLink}>
                 Top talkers on {detail.interface}

@@ -1,25 +1,59 @@
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 
-import { useCustomDashboards, useDeleteCustomDashboard } from '@/api/dashboard';
+import { useCustomDashboards, useDeleteCustomDashboard, useImportDashboard } from '@/api/dashboard';
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { PageHeader } from '@/components/PageHeader';
 import { formatBackendDate } from '@/lib/datetime';
 
 import { CreateDashboardModal } from './CreateDashboardModal';
+import { importErrorText, parseDashboardFile } from './dashboardFile';
 import { DashboardSwitcher } from './DashboardSwitcher';
+import { sharingNote } from './helpers';
 
 export function CustomDashboards() {
   const { confirm, alert } = useDialogs();
   const { data: dashboards = [], isPending, error } = useCustomDashboards();
   const deleteMutation = useDeleteCustomDashboard();
   const [showCreate, setShowCreate] = useState(false);
+  const importMutation = useImportDashboard();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const made = await importMutation.mutateAsync(parseDashboardFile(await file.text()));
+      void navigate(`/dashboards/${made.id}`);
+    } catch (e) {
+      void alert({ title: 'Dashboard not imported', message: importErrorText(e), variant: 'error' });
+    }
+  };
 
   return (
     <>
       <PageHeader title="Dashboards">
         <DashboardSwitcher current={null} />
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          aria-label="Dashboard file to import"
+          onChange={(e) => {
+            void handleFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={importMutation.isPending}
+          onClick={() => fileInput.current?.click()}
+        >
+          Import
+        </button>
         <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
           + New Dashboard
         </button>
@@ -75,11 +109,16 @@ export function CustomDashboards() {
               <p className="text-muted" style={{ fontSize: '0.85rem', margin: '0.25rem 0' }}>
                 {d.description || 'No description'}
               </p>
+              {sharingNote(d) && (
+                <p className="text-muted" style={{ fontSize: '0.75rem', margin: 0 }}>
+                  {sharingNote(d)}
+                </p>
+              )}
               <div className="dashboard-card-footer">
                 <span className="text-muted" style={{ fontSize: '0.75rem' }}>
                   {d.updated_at ? formatBackendDate(d.updated_at) : ''}
                 </span>
-                <DeleteButton
+                {d.can_edit !== false && <DeleteButton
                   aria-label={`Delete dashboard ${d.name}`}
                   busy={deleteMutation.isPending && deleteMutation.variables === d.id}
                   onClick={async () => {
@@ -97,7 +136,7 @@ export function CustomDashboards() {
                       },
                     });
                   }}
-                />
+                />}
               </div>
             </div>
           ))}

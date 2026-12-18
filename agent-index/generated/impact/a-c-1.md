@@ -9,7 +9,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (5):
   - `routes/db/users.py`: `create_access_group`, `get_access_group`, `get_all_access_groups`, `get_user_effective_features`, `update_access_group`
-- Callers (8):
+- Callers (9):
   - `netcontrol/job_inputs.py:unknown_access_groups` uses `get_all_access_groups`
   - `netcontrol/routes/admin.py:admin_create_access_group` uses `create_access_group`, `get_access_group` · `POST /api/admin/access-groups` ← `api/settings.ts:useCreateAccessGroup` (used by `pages/Settings/AccessGroupModal.tsx`)
   - `netcontrol/routes/admin.py:admin_delete_access_group` uses `get_access_group` · `DELETE /api/admin/access-groups/{group_id}` ← `api/settings.ts:useDeleteAccessGroup` (used by `pages/Settings/AccessGroupsTab.tsx`)
@@ -17,8 +17,9 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/admin.py:admin_update_access_group` uses `get_access_group`, `update_access_group` · `PUT /api/admin/access-groups/{group_id}` ← `api/settings.ts:useUpdateAccessGroup` (used by `pages/Settings/AccessGroupModal.tsx`)
   - `netcontrol/routes/auth.py:_existing_access_group_ids` uses `get_all_access_groups`
   - `netcontrol/routes/auth.py:_get_user_features` uses `get_user_effective_features`
+  - `netcontrol/routes/dashboards.py:_shareable_groups` uses `get_all_access_groups`
   - `netcontrol/routes/scope_rules.py:_require_access_group` uses `get_access_group`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_db.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_features.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+32)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_db.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_features.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+33)
 
 ## `access_group_inventory_scopes`
 
@@ -46,7 +47,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Queries (9):
   - `routes/db/object_scope.py`: `get_user_scope_rules`, `set_access_group_scope_rules`
   - `routes/db/users.py`: `_replace_inventory_scopes`, `create_access_group`, `delete_access_group`, `get_access_group`, `get_all_access_groups`, `get_user_object_scope`, `update_access_group`
-- Callers (9):
+- Callers (10):
   - `netcontrol/job_inputs.py:unknown_access_groups` uses `get_all_access_groups`
   - `netcontrol/object_scope.py:_load_scope_parts` uses `get_user_object_scope`, `get_user_scope_rules`
   - `netcontrol/routes/admin.py:admin_create_access_group` uses `create_access_group`, `get_access_group` · `POST /api/admin/access-groups` ← `api/settings.ts:useCreateAccessGroup`
@@ -54,9 +55,10 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/admin.py:admin_list_access_groups` uses `get_all_access_groups` · `GET /api/admin/access-groups` ← `api/settings.ts:useAccessGroups`
   - `netcontrol/routes/admin.py:admin_update_access_group` uses `get_access_group`, `update_access_group` · `PUT /api/admin/access-groups/{group_id}` ← `api/settings.ts:useUpdateAccessGroup`
   - `netcontrol/routes/auth.py:_existing_access_group_ids` uses `get_all_access_groups`
+  - `netcontrol/routes/dashboards.py:_shareable_groups` uses `get_all_access_groups`
   - `netcontrol/routes/scope_rules.py:_require_access_group` uses `get_access_group`
   - `netcontrol/routes/scope_rules.py:put_access_group_scope_rules` uses `set_access_group_scope_rules` · `PUT /api/admin/access-groups/{group_id}/scope-rules` ← `api/settings.ts:useSaveAccessGroupScopeRules`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_deployment_lab_access.py` (+32)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_dashboard_sharing.py` (+33)
 
 ## `aggregates`
 
@@ -165,7 +167,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dashboards.py:get_annotations_api` uses `get_annotations_in_range` · `GET /api/annotations` ← `api/dashboard.ts:useAnnotations` (used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_audit_events_for_deployment` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/shared.py:_audit` uses `add_audit_event`
-- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+62)
+- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+63)
 
 ## `audit_findings`
 

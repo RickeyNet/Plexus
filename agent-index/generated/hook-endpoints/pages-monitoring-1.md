@@ -39,18 +39,23 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 4). Each exported
 
 ## netcontrol/static/frontend/src/api/dashboard.ts
 
-- `useDashboard`: `GET /api/dashboard` → `netcontrol/app.py:dashboard` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Monitoring/AlertsRightNow.tsx`
+- `useDashboard`: `GET /api/dashboard` → `netcontrol/app.py:dashboard` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Dashboard/Panel.tsx`, `pages/Monitoring/AlertsRightNow.tsx`
 - `useDashboardChecks`: `GET /api/dashboard/checks` → `netcontrol/routes/dashboards.py:dashboard_checks_api` · used by `pages/Dashboard/ChecksPanel.tsx`
 - `useNetworkHealth`: `GET /api/monitoring/health-trend` → `netcontrol/routes/monitoring.py:monitoring_health_trend` · used by `pages/Dashboard/NetworkHealthPanel.tsx`
 - `useHealthRollup`: `GET /api/monitoring/health-rollup` → `netcontrol/routes/monitoring.py:monitoring_health_rollup` · used by `pages/Dashboard/SiteHealthPanel.tsx`
-- `useCustomDashboards`: `GET /api/dashboards` → `netcontrol/routes/dashboards.py:list_dashboards_api` · used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardSwitcher.tsx`
+- `useCustomDashboards`: `GET /api/dashboards` → `netcontrol/routes/dashboards.py:list_dashboards_api` · used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardSwitcher.tsx`, `pages/Dashboard/DashboardViewer.tsx`
 - `useCustomDashboard`: `GET /api/dashboards/{id}` → `netcontrol/routes/dashboards.py:get_dashboard_api` · used by `pages/Dashboard/DashboardViewer.tsx`
 - `useCreateCustomDashboard`: `POST /api/dashboards` → `netcontrol/routes/dashboards.py:create_dashboard_api` · used by `pages/Dashboard/CreateDashboardModal.tsx`
+- `exportDashboard`: `GET /api/dashboards/{id}/export` → `netcontrol/routes/dashboards.py:export_dashboard_api` · used by `pages/Dashboard/DashboardViewer.tsx`
+- `useImportDashboard`: `POST /api/dashboards/import` → `netcontrol/routes/dashboards.py:import_dashboard_api` · used by `pages/Dashboard/CustomDashboards.tsx`
+- `useDashboardShareOptions`: `GET /api/dashboards/{id}/share-options` → `netcontrol/routes/dashboards.py:dashboard_share_options_api` · used by `pages/Dashboard/ShareDashboardModal.tsx`
+- `useShareDashboard`: `PUT /api/dashboards/{id}` → `netcontrol/routes/dashboards.py:update_dashboard_api` · used by `pages/Dashboard/ShareDashboardModal.tsx`
 - `useDeleteCustomDashboard`: `DELETE /api/dashboards/{id}` → `netcontrol/routes/dashboards.py:delete_dashboard_api` · used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardViewer.tsx`
 - `useCreatePanel`: `POST /api/dashboards/{dashboardId}/panels` → `netcontrol/routes/dashboards.py:create_panel_api` · used by `pages/Dashboard/PanelModal.tsx`
 - `useUpdatePanel`: `PUT /api/dashboards/{dashboardId}/panels/{panelId}` → `netcontrol/routes/dashboards.py:update_panel_api` · used by `pages/Dashboard/PanelModal.tsx`
 - `useDeletePanel`: `DELETE /api/dashboards/{dashboardId}/panels/{panelId}` → `netcontrol/routes/dashboards.py:delete_panel_api` · used by `pages/Dashboard/DashboardViewer.tsx`
 - `useMetricsQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)
+- `useExtraMetricsQueries`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/Dashboard/Panel.tsx`, `pages/DeviceDetail/GraphTemplatesSection.tsx`
 - `useAnnotations`: `GET /api/annotations` → `netcontrol/routes/dashboards.py:get_annotations_api` · used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`
 - `hostAlertMarksQuery`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks`
 - `useHostAlertMarks`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks` · used by `pages/DeviceDetail/HostChart.tsx`

@@ -35,6 +35,7 @@ vi.mock('@/api/dashboard', async (importOriginal) => ({
   useAnnotations: () => ({ data: data.annotations, isPending: false, error: null }),
   useTopInterfaces: () => ({ data: data.interfaces, isPending: false, error: null }),
   useMetricsQuery: () => ({ data: { data: data.samples }, isPending: false, error: null }),
+  useExtraMetricsQueries: (metrics: string[]) => metrics.map(() => ({ data: { data: [] } })),
   useDashboardPendingAps: () => ({ data: undefined }),
 }));
 vi.mock('@/lib/timeRange-context', async (importOriginal) => ({

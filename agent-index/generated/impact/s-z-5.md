@@ -131,17 +131,17 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `routes/db/endpoint_tracking.py`: `list_switch_links`
   - `routes/db/reporting.py`: `generate_network_documentation_report_data`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
-- Callers (28 in 12 files):
+- Callers (29 in 12 files):
   - `netcontrol/routes/topology.py` (10): `_build_topology`, `_compute_util_map_and_links`, `_discovery_follow_up` (+7)
   - `netcontrol/routes/reporting.py` (4): `_build_network_doc_topology`, `_generate_report_rows`, `export_network_documentation_csv` (+1)
+  - `netcontrol/routes/monitoring.py`: `_current_host_reachability`, `_load_critical_sets`, `monitoring_host_neighbors`
   - `netcontrol/routes/routing.py`: `_observed`, `compliance_report`, `suggestions`
   - `netcontrol/routes/audit.py`: `PortHygieneRule.evaluate`, `VlanConsistencyRule.evaluate`
-  - `netcontrol/routes/monitoring.py`: `_current_host_reachability`, `_load_critical_sets`
   - `netcontrol/endpoint_watch.py`: `locate`
   - (+6 files)
-- Routes (9): `GET /api/reports/export/network_documentation`, `GET /api/reports/export/network_documentation.pdf`, `GET /api/routing/suggestions`, `POST /api/topology/discover`, `POST /api/topology/discover/stream`, `POST /api/topology/discover/{group_id}` (+3)
-- Requested by (4): `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-- Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_object_scope_features.py` (+25)
+- Routes (10): `GET /api/monitoring/hosts/{host_id}/neighbors`, `GET /api/reports/export/network_documentation`, `GET /api/reports/export/network_documentation.pdf`, `GET /api/routing/suggestions`, `POST /api/topology/discover`, `POST /api/topology/discover/stream` (+4)
+- Requested by (5): `api/deviceNeighbors.ts:useDeviceNeighbors`, `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
+- Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_monitoring_api.py` (+26)
 
 ## `topology_mutes`
 
@@ -155,13 +155,3 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:list_topology_mutes_api` uses `list_topology_mutes` · `GET /api/availability/topology/mutes`
   - `netcontrol/routes/topology_availability.py:_drop_site_mutes_of_gone_sites` uses `delete_topology_site_mutes_except`
 - Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`
-
-## `topology_node_positions`
-
-- Created in: base schema
-- Queries (3):
-  - `routes/db/topology.py`: `delete_topology_positions`, `get_topology_positions`, `save_topology_positions`
-- Callers (3):
-  - `netcontrol/routes/topology.py:delete_topology_positions` uses `delete_topology_positions`, `get_topology_positions`, `save_topology_positions` · `DELETE /api/topology/positions` ← `api/topology.ts:useDeleteTopologyPositions` (used by `pages/Topology/Topology.tsx`)
-  - `netcontrol/routes/topology.py:get_topology_positions` uses `get_topology_positions` · `GET /api/topology/positions` ← `api/topology.ts:useTopologyPositions` (used by `pages/Topology/Topology.tsx`)
-  - `netcontrol/routes/topology.py:save_topology_positions` uses `save_topology_positions` · `PUT /api/topology/positions` ← `api/topology.ts:useSaveTopologyPositions` (used by `pages/Topology/Topology.tsx`)

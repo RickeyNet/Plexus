@@ -752,7 +752,7 @@ FG_HW_SENSOR_ALARM = "1.3.6.1.4.1.12356.101.4.3.2.1.4"
 FG_ALARM_STATES: dict[int, tuple[str, str]] = {0: ("normal", OK), 1: ("in alarm", DOWN)}
 
 # The table gives a name, a reading and an alarm flag per sensor, and no
-# type: the kind of a sensor in alarm is told from its name. A fan sensor
+# type, because the kind of a sensor in alarm is told from its name. A fan sensor
 # of a power supply ("PS1 Fan 1") is a fan; voltage and other sensors are
 # none of the three.
 _FG_FAN = re.compile(r"\bfan", re.IGNORECASE)

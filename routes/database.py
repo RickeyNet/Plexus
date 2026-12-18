@@ -53,6 +53,7 @@ Tables:
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
+    topology_saved_views   - a user's named views of the topology map (migration 0226)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -784,6 +785,17 @@ CREATE TABLE IF NOT EXISTS topology_node_positions (
     x                   REAL    NOT NULL DEFAULT 0,
     y                   REAL    NOT NULL DEFAULT 0,
     updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- A user's named map views (migration 0226): state is the JSON of the map's
+-- group, layout and overlays. The node layout stays shared (above).
+CREATE TABLE IF NOT EXISTS topology_saved_views (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    state           TEXT    NOT NULL DEFAULT '{}',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, name)
 );
 
 CREATE TABLE IF NOT EXISTS config_baselines (
@@ -2333,6 +2345,8 @@ CREATE TABLE IF NOT EXISTS dashboards (
     is_default      INTEGER NOT NULL DEFAULT 0,
     layout_json     TEXT    NOT NULL DEFAULT '{}',
     variables_json  TEXT    NOT NULL DEFAULT '[]',
+    -- Who else may view it (migration 0227): a JSON {"roles", "groups"} rule; '' is nobody.
+    shared_with     TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );

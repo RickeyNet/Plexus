@@ -28,11 +28,12 @@
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
 - `customData.ts`: Custom fields and tags: admin-defined fields and tags on every object type of the server's registry (hosts, groups, prefixes, VRFs, VLANs,…
-- `dashboard.ts`: exports DashboardStats, DashboardGroup, InterfaceDownScope, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology (+64)
+- `dashboard.ts`: exports DashboardStats, DashboardGroup, InterfaceDownScope, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology (+69)
 - `dcim.ts`: Physical DCIM under /api/dcim: rack roles, racks, reservations, patch panel ports, modules, power panels / feeds / ports / outlets (one set…
 - `deployments.ts`: exports DeploymentStatus, DeploymentSummary, ApprovalStatus, Deployment, DeploymentCheckpoint, DeploymentSnapshot, DeploymentDetail, DeploymentJobStartResult, DeploymentCreatePayload, DeploymentDriftEvent (+21)
 - `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+32)
 - `deviceModel.ts`: Device model: the manufacturer, device type, role and lifecycle status catalogues under /api/dcim, and bulk edit of those values (plus site…
+- `deviceNeighbors.ts`: The CDP / LLDP neighbors of a device (`GET /api/monitoring/hosts/{id}/neighbors`).
 - `dhcpPools.ts`: DHCP pool utilization (docs/monitoring.md#dhcp-pool-utilization): the pools of Cisco IOS DHCP servers, Meraki appliances and IPAM DHCP serv…
 - `discoveryCrawl.ts`: Discovery crawl API - the CDP / LLDP crawl from seed devices, its setting, last summary and the review list of what it found (admin only).
 - `dynamicGroups.ts`: Dynamic groups: named, saved host filters (/api/dynamic-groups) that resolve to the hosts matching them whenever they are used.

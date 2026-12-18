@@ -468,6 +468,7 @@ from netcontrol.routes.topology import (
     router as topology_router,
 )
 from netcontrol.routes.topology_availability import dashboard_topology_summary
+from netcontrol.routes.topology_views import router as topology_views_router
 from netcontrol.routes.upgrades import (
     init_upgrades,
     rehydrate_scheduled_upgrades,
@@ -3157,6 +3158,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("inventory"))],
 )
 # Topology + admin
+# A user's own saved map views: read access to topology is enough to keep them.
+app.include_router(
+    topology_views_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("topology"))],
+)
 app.include_router(
     topology_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],

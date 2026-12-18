@@ -101,6 +101,7 @@ __all__ = [
     "list_dashboards",
     "get_dashboard",
     "create_dashboard",
+    "import_dashboard",
     "update_dashboard",
     "delete_dashboard",
     "create_dashboard_panel",
@@ -2412,10 +2413,15 @@ async def delete_event_saved_search(user_id: int, search_id: int) -> bool:
 
 
 async def list_dashboards(owner: str | None = None) -> list[dict]:
+    """Every dashboard, or with ``owner`` those of that user plus every shared
+    one (a ``shared_with`` rule is set): the caller keeps the shared ones whose
+    rule allows the viewer."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        if owner:
-            cursor = await db.execute("SELECT * FROM dashboards WHERE owner = ? ORDER BY updated_at DESC", (owner,))
+        if owner is not None:
+            cursor = await db.execute(
+                "SELECT * FROM dashboards WHERE owner = ? OR shared_with <> '' ORDER BY updated_at DESC", (owner,)
+            )
         else:
             cursor = await db.execute("SELECT * FROM dashboards ORDER BY updated_at DESC")
         return rows_to_list(await cursor.fetchall())
@@ -2463,8 +2469,52 @@ async def create_dashboard(
         await db.close()
 
 
+async def import_dashboard(
+    name: str,
+    description: str,
+    owner: str,
+    layout_json: str,
+    variables_json: str,
+    panels: list[dict],
+) -> dict:
+    """Create a dashboard and all its panels in one transaction: a failure on
+    any panel leaves nothing behind. Returns the dashboard with its panels."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """INSERT INTO dashboards (name, description, owner, layout_json, variables_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (name, description, owner, layout_json, variables_json),
+        )
+        new_id = cursor.lastrowid
+        for p in panels:
+            await db.execute(
+                """INSERT INTO dashboard_panels
+                   (dashboard_id, title, chart_type, metric_query_json, grid_x, grid_y, grid_w, grid_h, options_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_id,
+                    p["title"],
+                    p["chart_type"],
+                    p["metric_query_json"],
+                    p["grid_x"],
+                    p["grid_y"],
+                    p["grid_w"],
+                    p["grid_h"],
+                    p["options_json"],
+                ),
+            )
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+    return await get_dashboard(int(new_id))
+
+
 async def update_dashboard(dashboard_id: int, **kwargs) -> dict | None:
-    allowed = {"name", "description", "layout_json", "variables_json", "is_default"}
+    allowed = {"name", "description", "layout_json", "variables_json", "is_default", "shared_with"}
     updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
     if not updates:
         return await get_dashboard(dashboard_id)

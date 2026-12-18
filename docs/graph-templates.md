@@ -7,11 +7,16 @@ device when the device is added. A graph tree is an outline you build by
 hand to group devices and their graphs. Use them to define one standard set
 of graphs for every device of a kind.
 
-In this version Plexus stores the templates, the host templates, the graphs
-they create on each device (host graphs) and the trees, but no page draws
-host graphs yet. To see the charts of a device today, use the device detail
-page ([Monitoring](monitoring.md#the-device-detail-page)) or a custom
-dashboard ([Dashboard](dashboard.md#custom-dashboards)).
+The device page draws the graphs a device's templates created: **Graph
+templates** on its Overview ([Monitoring](monitoring.md#the-device-detail-page)),
+one chart per device-scope graph over the page's time range, with the
+template's series, colours and Y-axis label. A series whose metric has no
+samples in the range is left out and named under the chart; if none has,
+the card says nothing is recorded yet. A device with no graphs shows **No
+graph template applies to this device**. The section needs the
+`graph-templates` feature and is hidden without it. Interface-scope graphs
+are not drawn on the device page yet. A custom dashboard
+([Dashboard](dashboard.md#custom-dashboards)) charts any metric too.
 
 ## Where it is and what you need
 

@@ -75,7 +75,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_templates.py:create_host_graph_api` uses `create_host_graph` · `POST /api/host-graphs`
   - `netcontrol/routes/graph_templates.py:delete_host_graph_api` uses `delete_host_graph`, `get_host_graph` · `DELETE /api/host-graphs/{host_graph_id}`
   - `netcontrol/routes/graph_templates.py:get_host_graph_api` uses `get_host_graph` · `GET /api/host-graphs/{host_graph_id}`
-  - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/DeviceDetail/GraphTemplatesSection.tsx`, `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
   - `netcontrol/routes/graph_templates.py:update_host_graph_api` uses `get_host_graph`, `update_host_graph` · `PUT /api/host-graphs/{host_graph_id}`
 - Candidate tests: `tests/test_graph_export.py`, `tests/test_api_hardening.py`, `tests/test_batched_writes.py`, `tests/test_csp_headers.py`, `tests/test_sql_scope_paging.py`, `tests/test_graphs_ignored_insert.py`
 
@@ -177,4 +177,4 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+169)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+171)

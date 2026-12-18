@@ -225,6 +225,23 @@ describe('InterfaceTab', () => {
   });
 });
 
+describe('InterfaceTab trend', () => {
+  it('draws a trend for an interface with history and a dash for one without, from the samples already loaded', () => {
+    const html = render({
+      bucket_seconds: 0,
+      data: [
+        point({ if_index: 1, sampled_at: '2026-01-01 00:00:00', in_rate_bps: 1000 }),
+        point({ if_index: 1, sampled_at: '2026-01-01 01:00:00', in_rate_bps: 2000 }),
+        point({ if_index: 2, if_name: 'Gi1/0/2', sampled_at: '2026-01-01 00:00:00', in_rate_bps: 5 }),
+      ],
+      latest: BUCKETED.latest,
+    });
+    expect(html).toContain('<th>Trend</th>');
+    expect(html.match(/aria-label="Traffic trend:/g)).toHaveLength(1);
+    expect(html).toContain('No traffic history in this range');
+  });
+});
+
 describe('InterfaceTab compare with previous', () => {
   const window = { start: new Date('2026-01-03T00:00:00Z'), end: new Date('2026-01-04T00:00:00Z'), shiftMs: 86_400_000 };
 
@@ -390,13 +407,16 @@ describe('InterfaceTab polling choices', () => {
     ],
   };
 
-  it('shows each interface alias and type under its name', () => {
+  it('shows each interface alias in its own column and the type under its name', () => {
     state.choices = CHOICES;
     const poll: MonitoringPoll = {
       if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000, alias: 'uplink to core', if_type: 6 }],
     };
     const html = renderToStaticMarkup(<InterfaceTab ifData={{ data: [] }} latestPoll={poll} hostId={7} />);
-    expect(html).toContain('uplink to core · ethernetCsmacd (6)');
+    expect(html).toContain('ethernetCsmacd (6)');
+    expect(html).toContain('<td>uplink to core</td>');
+    expect(html).toContain('aria-label="Search interfaces"');
+    expect(html).toContain('aria-sort="ascending"');
   });
 
   it('lists the interfaces left out with their choice and bandwidth', () => {

@@ -210,6 +210,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.upgrades:ws_router",
     # Topology, tracking, software and lifecycle.
     "netcontrol.routes.topology:router",
+    "netcontrol.routes.topology_views:router",
     "netcontrol.routes.meraki_topology:router",
     "netcontrol.routes.saved_paths:router",
     "netcontrol.routes.tool_history:router",

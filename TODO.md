@@ -1971,8 +1971,13 @@ not queued (each needs a choice first).
   `netcontrol/routes/deployments.py`, `tests/test_host_change_marks.py`,
   `lib/alertMarks.ts`, `alertMarks.test.ts`, `DeviceDetail/HostChart.tsx`,
   `HostChart.test.tsx`, `api/dashboard.ts`, `docs/dashboard.md`,
-  `docs/api-reference.md`, `CHANGELOG.md`. Left: drag zoom (not done in any
-  slice; the item stays open).
+  `docs/api-reference.md`, `CHANGELOG.md`.
+  Slice 3 of 8 done 2026-12-18: **drag zoom** on every shared line chart
+  (drag selects a time stretch, **Reset zoom** returns to the selected outer
+  range, kept across data refreshes). Files: `lib/chartZoom.ts`,
+  `lib/chartZoom.test.ts`, `lib/echart.tsx`, `lib/echart-core.ts`,
+  `docs/dashboard.md`, `CHANGELOG.md`. Left: nothing named; the parent stays
+  open for a final review.
 - [x] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the
@@ -2095,23 +2100,112 @@ not queued (each needs a choice first).
   `pages/DeviceDetail/PollNowButton.tsx`, `PollNowButton.test.tsx`, `DeviceDetail.tsx`, `DeviceDetail.test.tsx`,
   `docs/monitoring.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left: neighbors list, map
   link, interface search / sort / alias / trend, interface utilization percent, optic levels, connected device.
-- [ ] **MP-63 [M]: The map has a URL** - group, layout, overlay and focus
+  Slice 2 of 6 done 2026-12-18: **neighbors list and map links**: `GET /api/monitoring/hosts/{host_id}/neighbors`
+  (feature `monitoring`, object scoped; both ends of the CDP / LLDP links, a neighbor in an unreadable group left out,
+  one outside the inventory kept by its announced name); **Neighbors** table on the device Overview linking each
+  neighbor to its device page and `/topology?host=`; **Show on map** on the device header, alert details and alert
+  list (hidden without the `topology` feature); files: `netcontrol/device_neighbors.py`, `netcontrol/routes/monitoring.py`,
+  `tests/test_monitoring_api.py`, `api/deviceNeighbors.ts`, `lib/mapPath.ts`, `pages/DeviceDetail/NeighborsSection.tsx`,
+  `DeviceDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`, `AlertDetail.tsx`, `pages/Inventory/HostPanel.tsx`, `docs/monitoring.md`,
+  `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left: interface search / sort / alias / trend,
+  interface utilization percent, optic levels, connected device.
+  Slice 3 of 6 done 2026-12-18: **interface search, sort and alias**: search box on the device Interfaces tab (name, alias,
+  status; every word must match), sortable headers on every interface table, **Alias** column; files:
+  `pages/DeviceDetail/InterfaceTab.tsx`, `InterfaceTab.test.tsx`, `interfaceTable.ts`, `interfaceTable.test.ts`,
+  `docs/monitoring.md`, `CHANGELOG.md`. Left: interface trend, utilization percent, optic levels, connected device.
+  Slice 4 of 6 done 2026-12-18: **interface trend**: **Trend** column (in plus out, from the samples the tab holds, no request
+  per row; a dash under two readings) on the physical, port-channel and tunnel tables; files: `pages/DeviceDetail/InterfaceTab.tsx`,
+  `InterfaceTab.test.tsx`, `interfaceTrend.ts`, `interfaceTrend.test.ts`, `TrendCell.tsx`, `docs/monitoring.md`, `CHANGELOG.md`.
+  Left: interface utilization percent, optic levels, connected device.
+  Slice 5 of 6 done 2026-12-18: **interface utilization percent and optic levels**: interface detail shows speed (Unknown
+  and no percent when the device reports none), utilization now and at its peak in the range, the in and out rates, and
+  the open `optic_level_alarm` alerts of that interface (levels within thresholds are not collected, said in the section);
+  files: `pages/DeviceDetail/InterfaceDetail.tsx`, `InterfaceDetail.test.tsx`, `interfaceLevels.ts`, `interfaceLevels.test.ts`,
+  `docs/monitoring.md`, `CHANGELOG.md`. Left: connected device; a stored optic level reading for every optic (needs a
+  collector and a table).
+  Slice 6 of 6 done 2026-12-18: **connected device on interface detail**: **Connected device** section from the device's
+  neighbors (port name matched short or long; a readable inventory neighbor links to its page, an unknown peer shows its
+  announced name, an unreadable peer is left out by the server); files: `pages/DeviceDetail/InterfaceDetail.tsx`,
+  `InterfaceDetail.test.tsx`, `interfaceLevels.ts`, `docs/monitoring.md`, `CHANGELOG.md`. Left: a stored optic level
+  reading for every optic (needs a collector and a table).
+- [x] **MP-63 [M]: The map has a URL** - group, layout, overlay and focus
   are component state; one `topology_node_positions` layout serves every
   user. **Finish:** the map state in the URL, named views per user with the
   shared layout kept as the default, and a link that opens a device with
   its neighbors.
-- [ ] **MP-64 [L]: Dashboards and graph templates** - needs MP-25. Custom
+  Slice 1 of 3 done 2026-12-18: **map state in the URL**: `?group=`, `?layout=`, `?overlay=`
+  and `?host=` round-trip and survive a reload; a group the account cannot see or a device
+  not on the map is dropped; files: `pages/Topology/mapUrl.ts`, `mapUrl.test.ts`, `Topology.tsx`,
+  `api/topology.ts`, `docs/core-concepts.md`, `CHANGELOG.md`. Left: named views per user, the link with neighbors.
+  Slice 2 of 3 done 2026-12-18: **named map views per user**: `topology_saved_views` (migration 0226), `GET|POST /api/topology/views`,
+  `DELETE /api/topology/views/{id}` (own views only, read access to the map is enough), **Saved views** and **Save view** on the
+  toolbar, the shared `topology_node_positions` layout left as the default; files: `netcontrol/routes/topology_views.py`,
+  `routes/db/topology.py`, `pages/Topology/SavedViews.tsx`, `mapUrl.ts`, `tests/test_topology_saved_views.py`,
+  `docs/api-reference.md`. Left: the link that opens a device with its neighbors.
+  Slice 3 of 3 done 2026-12-18: **link with neighbors**: `/topology?host=<id>&neighbors=1` zooms in on the device and lights it
+  with the devices linked to it by the drawn edges (what the account can see), the rest dimmed; the device page's **Show on map**
+  uses it; a missing or filtered-out device is reported and the parameters dropped; files: `pages/Topology/mapUrl.ts`,
+  `mapUrl.test.ts`, `Topology.tsx`, `lib/mapPath.ts`, `mapPath.test.ts`, `pages/DeviceDetail/DeviceDetail.tsx`,
+  `docs/core-concepts.md`, `CHANGELOG.md`. Left: none.
+- [x] **MP-64 [L]: Dashboards and graph templates** - needs MP-25. Custom
   panels are line, bar, gauge, heatmap and table of one metric; a dashboard
   is its owner's only; graph templates are stored and drawn nowhere
   (`docs/graph-templates.md`). **Finish:** top list, alert list, status and
   text panels, several metrics per panel, a metric picker, sharing by role,
   import and export, a wall mode (full screen, rotation) and the device page
   drawing its graph templates. Closes **NOC wall dashboard mode**.
+  Slice 1 of 10 done 2026-12-18: **top list panel** (chart type Top list: hosts ranked by mean of the metric,
+  Hosts shown 1-25, Rank, Host group scope; stored in `metric_query_json`, no migration); files:
+  `pages/Dashboard/{Panel.tsx,PanelModal.tsx,helpers.ts,customPanels.test.tsx}`, `docs/dashboard.md`, `CHANGELOG.md`.
+  Left: alert list, status and text panels, several metrics per panel, metric picker, sharing by role, import and
+  export, wall mode, device page graph templates.
+  Slice 2 of 10 done 2026-12-18: **alert list panel** (chart type Alert list: Severity, Alerts state, Alerts shown 1-25, host;
+  reads `GET /api/monitoring/alerts`, so group scope is the server's; stored in `metric_query_json`, no migration; no host
+  group field, the alerts list has no group filter); files: `pages/Dashboard/{Panel.tsx,PanelModal.tsx,helpers.ts,
+  customPanels.test.tsx}`, `docs/dashboard.md`, `CHANGELOG.md`. Left: status and text panels, several metrics per panel,
+  metric picker, sharing by role, import and export, wall mode, device page graph templates.
+  Slice 3 of 10 done 2026-12-18: **status panel** (chart type Status: current health of the devices of one host and group,
+  count per status and worst devices first, Devices shown 1-25; reads the Dashboard summary's device health, rated as the
+  Devices panel rates it, so a polled device with no health known shows as Unknown and a never polled one is not listed; stored in `metric_query_json`, no migration); files:
+  `pages/Dashboard/{Panel.tsx,PanelModal.tsx,helpers.ts,customPanels.test.tsx}`, `docs/dashboard.md`, `CHANGELOG.md`.
+  Left: never polled devices in the status panel (the summary omits them), text panels, several metrics per panel, metric picker, sharing by role, import and export, wall mode, device
+  page graph templates.
+  Slice 4 of 10 done 2026-12-18: **text panel** (chart type Text: a note up to 2000 characters in `metric_query_json.text`, no migration; shown as plain
+  React text with line breaks kept, so markup is inert and `$host` is not replaced; no metric, host or group fields); files:
+  `pages/Dashboard/{Panel.tsx,PanelModal.tsx,helpers.ts,customPanels.test.tsx}`, `docs/dashboard.md`, `CHANGELOG.md`. Left: several metrics per
+  panel, metric picker, sharing by role, import and export, wall mode, device page graph templates.
+  Slice 5 of 10 done 2026-12-18: **metric picker** (panel editor Metric is a select of readable built-in names plus custom OID/REST metrics; a stored metric not in the list is appended so older panels keep it; no migration); files: `pages/Dashboard/{PanelModal.tsx,helpers.ts,customPanels.test.tsx}`, `docs/dashboard.md`, `CHANGELOG.md`. Left: sharing by role, import and export, wall mode, device page graph templates.
+  Slice 6 of 10 done 2026-12-18: **several metrics per panel** (Line panels only: `metrics` list of up to 3 further metrics in `metric_query_json`, no migration, same host/group/range; series named host · metric; older panels have none; other types drop them on save); files: `api/dashboard.ts` (`useExtraMetricsQueries`), `pages/Dashboard/{Panel.tsx,PanelModal.tsx,helpers.ts,customPanels.test.tsx,panelLinks.test.tsx}`, `docs/dashboard.md`, `CHANGELOG.md`. Left: sharing by role, import and export, wall mode, device page graph templates.
+  Slice 7 of 10 done 2026-12-18: **sharing by role** (`dashboards.shared_with`, migration 0227: a `{roles, groups}` rule as secret variables use, empty = private; **Share** for the owner and admins, view only for the rest; a non-admin owner picks only their own access groups; `GET /api/dashboards/{id}/share-options`; panel data stays scoped to the viewer; changes audited); files: `netcontrol/routes/dashboards.py`, `routes/db/metrics.py`, `tests/test_dashboard_sharing.py`, `api/dashboard.ts`, `lib/accessGroups.ts`, `components/{AccessRuleChecks,AccessGroupChecks}.tsx`, `pages/Dashboard/{ShareDashboardModal,DashboardViewer,CustomDashboards,dashboardSharing.test}.tsx`, `helpers.ts`, `docs/dashboard.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left: import and export, wall mode, device page graph templates.
+  Slice 8 of 10 done 2026-12-18: **import and export** (`GET /api/dashboards/{id}/export` for anyone who may open it; `POST /api/dashboards/import` makes a private dashboard of the caller's, all or nothing in one transaction; the whole file is checked first with a `detail.fields` answer, host and group ids checked for existence and the caller's read scope with one answer for both; audited `dashboard.import`; no migration); files: `netcontrol/routes/dashboards.py`, `routes/db/metrics.py`, `tests/test_dashboard_import_export.py`, `api/dashboard.ts`, `pages/Dashboard/{CustomDashboards,DashboardViewer}.tsx`, `dashboardFile.ts`, `dashboardFile.test.ts`, `dashboardSharing.test.tsx`, `docs/dashboard.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left: wall mode, device page graph templates.
+  Slice 9 of 10 done 2026-12-18: **wall mode** (**Wall** button on the viewer: full screen where allowed, else the window; rotation off or 15 s to 5 min over `GET /api/dashboards` so only dashboards the account may open; a missing current one goes to the first; Esc or **Exit wall** leaves; client only, no migration, rotation not saved); files: `pages/Dashboard/{DashboardViewer.tsx,wall.ts,wall.test.tsx}`, `css/style.css`, `docs/dashboard.md`, `CHANGELOG.md`. Left: device page graph templates.
+  Slice 10 of 10 done 2026-12-18: **device page graph templates** (Overview card **Graph templates**: one chart per enabled device-scope host graph from `GET /api/host-graphs?host_id=` and the template's series, over the page range; metric with no samples named under the chart; no graphs shows an empty message; hidden on 403; client only, no migration); files: `pages/DeviceDetail/{GraphTemplatesSection.tsx,graphTemplateCharts.ts,GraphTemplatesSection.test.tsx,DeviceDetail.tsx,DeviceDetail.test.tsx}`, `api/graphTemplates.ts`, `docs/graph-templates.md`, `CHANGELOG.md`. Left: interface-scope host graphs on the interface page.
 
 - [ ] **MP-65 [M]: Final check and close** - as MP-34 for everything since
   MP-50; then every MP item is ticked or carries its `Left:`, finished items
   move to `DONE.md`, and the final report holds one commit message per
   stage.
+  Part 1 of 4 done 2026-12-18 (backend): `ruff check .` clean; `build_agent_index.py --check`,
+  `check_rules.py` and `build_wiki.py --check` pass; the 77 pytest files covering
+  the changed Python files ran against a scratch Postgres (2171 passed, 1 failed;
+  the failing file passes after the fix, 16 passed); frontend `npm run lint`
+  (0 errors), `typecheck` clean, `vitest related` 1233 passed (135 files).
+  Fixed: day windows in `tests/test_interface_history_tiers.py` and
+  `tests/test_report_capacity.py` that only held early in the UTC day; two
+  prose comments in `netcontrol/environment_health.py` and
+  `netcontrol/routes/export_templates.py` that older mypy read as type comments.
+  Left: `bandit` (the local one crashes on Python 3.14), `mypy netcontrol
+  templates` (48 local errors from missing stubs and an older mypy, none in files
+  changed since MP-50), the full suite and coverage gate, pip-audit, secret scan
+  and the Docker/systemd checks, all for CI; MP-58 and MP-62 are still unticked.
+  Part 2 of 4 done 2026-12-18 (frontend): `npm run lint`, `typecheck`,
+  `build` clean; `vitest related` on the 54 changed frontend files 1296
+  passed (144 files). Walked in the running app on a scratch Postgres: sign-in
+  and Dashboard, all seven Monitoring tabs and sub-tabs, a custom dashboard
+  with Wall mode in and out, device page, Top Lists, Availability Export CSV
+  (0 console and HTTP errors). Not walked (needs seeded data): Topology map
+  with nodes and Path Mode, chart and panel content. `npm run audit:gate`
+  and the full vitest suite left to CI.
 
 ### Not queued
 
@@ -2377,6 +2471,7 @@ per-page **H** items.
 - [x] **L: Circuit create and edit forms differ** (`CircuitFormModal.tsx:95`, `:186`).
 - [x] **L: Code and JSON boxes use a proportional font while prose fields get monospace** (`Compliance/ProfileModals.tsx:410`, `RiskAnalysis/NewAnalysisModal.tsx:149`).
 - [ ] **L: Number fields snap back to a default when cleared** (`Compliance/ProfileModals.tsx:305`, `Software/SettingsModal.tsx:81`, `Reports/GenerateReportTab.tsx:86`).
+- [ ] **M: Topology map device icons are squeezed sideways.** Reported 2026-12-18: on the live map (`/topology`) a device's icon is drawn narrower than its shape inside the node circle (seen on a firewall: a tall, thin shield), after map changes of the past few weeks. Find the change (node image sizing in `pages/Topology/Topology.tsx`, the icon files' aspect ratio, the Tidy tree restyle) and keep each icon's own proportions at every zoom level and in the HTML export.
 
 ## Performance Audit (2026-11-25)
 

@@ -6,7 +6,7 @@
 
 ## netcontrol/static/frontend/src/lib/
 
-- `accessGroups.ts`: exports missingGroupIds, accessGroupLabels, toggleGroupId, isAdminsOnly, accessRuleSummary
+- `accessGroups.ts`: exports AccessGroupName, missingGroupIds, accessGroupLabels, toggleGroupId, isAdminsOnly, accessRuleSummary
 - `addSource.ts`: What the Add source action offers this user.
 - `alertCorrelation.ts`: The alerts tied to the one shown in the correlation dialog through a dead device: for a neighbor's routing / interface alert, the host down…
 - `alertMarks.ts`: exports alertMarks, configChangeMarks, deploymentMarks, marksWithin
@@ -21,6 +21,7 @@
 - `chartLayout.ts`: The layout and time decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`).
 - `chartStats.ts`: exports SeriesStats, seriesStats, chartStats, formatStat
 - `chartSync.ts`: Put `chart` in a cursor group, or take it out (`group` undefined).
+- `chartZoom.ts`: Drag zoom on the shared line charts.
 - `chatops.ts`: exports CHAT_PLATFORM_LABEL, CHAT_ID_HINT, inboundUrl, OutcomeTone, outcomeTone, toggleCommand, BotForm, BotFormErrors, validateBotForm, MappingForm (+5)
 - `circuits.ts`: exports CIRCUIT_NAME_MAX, CIRCUIT_CID_MAX, CIRCUIT_TEXT_MAX, CIRCUIT_DESCRIPTION_MAX, CIRCUIT_COMMENTS_MAX, KBPS_MAX, TERM_SIDES, CIRCUIT_STATUSES, circuitStatusLabel, circuitStatusTone (+11)
 - `clickable.ts`: True for the keys that activate a button: Enter and Space.
@@ -58,6 +59,7 @@
 - `lazyNamed.ts`: The named export of a loaded module as the `{ default }` React.lazy wants.
 - `lifecycle.ts`: exports PART_NUMBER_MAX, PROVIDER_MAX, CONTRACT_ID_MAX, SUPPORT_LEVEL_MAX, URL_MAX, DESCRIPTION_MAX, COMMENTS_MAX, WARN_DAYS_MAX, LifecycleStage, CoverageState (+21)
 - `logBuffer.ts`: exports LOG_BUFFER_CAP, LogView, FrameScheduler, LogBuffer, LogBufferOptions, createLogBuffer, useBufferedLog
+- `mapPath.ts`: The Topology map zoomed in on one device (`?host=<id>`, with `&neighbors=1` the devices linked to it lit and the rest dimmed, read by pages…
 - `metricCompare.ts`: exports CompareSeries, InterfaceField, COMPARE_CURSOR_GROUP, MAX_COMPARE_SERIES, COMPARE_METRICS, INTERFACE_FIELDS, seriesKey, parseSeries, parseSelection, seriesUnit (+14)
 - `metricPoints.ts`: Metric query rows (newest first, raw samples or rollups) as chart points, oldest first.
 - `monitoringMode.ts`: Monitoring modes of inventory groups and hosts (the backend's `netcontrol.monitoring_mode`): `full` pings and reads SNMP and SSH, `ping` on…
