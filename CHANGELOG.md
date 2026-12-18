@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Search: the header search box also finds sites by name or address, the devices, uplinks and other entities your integrations track (when they are matched to a device you may read), and cloud accounts and their discovered resources, each listed only when you may read it and hold the feature that shows it. A site opens Organization, a tracked entity opens its availability detail, a cloud account or resource opens Cloud Visibility.
 - Search: the header search box also finds interfaces by name, IP addresses and MAC addresses, each listed only when you may read its device and hold the feature that shows it. An interface opens its device, an address or MAC address opens the device or the MAC Tracking search.
 - Search: the header now has a search box that finds devices by name, address or model. Press Ctrl+K (or / outside a text field) to open it, use the arrow keys to move through the results and Enter to open a device. It lists only devices you may read.
 - Monitoring: **Compare metrics** buttons on a device, an interface's detail and an alert open the Compare Metrics page with that device's, interface's or alert's metrics already chosen, so the same link can be shared.

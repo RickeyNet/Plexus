@@ -2020,6 +2020,14 @@ not queued (each needs a choice first).
   `netcontrol/routes/global_search.py`, `routes/db/inventory.py`, `routes/db/mac_tracking.py`,
   `tests/test_global_search.py`, `components/HeaderSearch.tsx`, `api/search.ts`, `docs/dashboard.md`,
   `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts, sites and integration entities.
+  Slice 3 of 4 done 2026-12-18: **sites and integration entities**: kinds `site` (feature
+  `organization`, only readable sites, detail is region and address: no counts or tenant) and
+  `integration` (tracked vendor entities from `topology_entity_state`, feature `monitoring`, only when
+  matched to a readable host, opening their availability detail; and cloud accounts and discovered
+  resources, `cloud-visibility`, hidden from callers limited to inventory groups); files:
+  `netcontrol/routes/global_search.py`, `routes/db/geolocation.py`, `routes/db/cloud.py`,
+  `routes/db/topology_availability.py`, `tests/test_global_search.py`, `components/HeaderSearch.tsx`, `api/search.ts`,
+  `docs/dashboard.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts.
 - [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
   memory, errors and peak rate. **Finish:** a top list page with a chosen
   count for utilization percent, loss, response time, flapping interfaces

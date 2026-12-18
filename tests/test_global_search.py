@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from netcontrol.routes import state
 
-from mcp_helpers import CsrfClient, admin_client, user_client
+from mcp_helpers import CsrfClient, admin_client, scope_rule_client, user_client
 
 
 @pytest.fixture(autouse=True)
@@ -198,3 +198,156 @@ def test_a_deleted_host_leaves_no_results(admin, seeded):
     resp = admin.delete(f"/api/hosts/{seeded['visible']}")
     assert resp.status_code in (200, 204), resp.text
     assert admin.get("/api/search", params={"q": "GigabitEthernet1/0/7"}).json()["results"] == []
+
+
+# ── Sites and integration entities ──────────────────────────────────────────
+
+
+async def _seed_entities() -> dict:
+    import routes.database as db
+
+    mine = await db.create_geo_site("gs-site-north", address="1 Example Way")
+    other = await db.create_geo_site("gs-site-south", address="2 Example Way")
+    account = await db.create_cloud_account("aws", "gs-cloud-prod", account_identifier="111122223333")
+    conn = await db.get_db()
+    try:
+        await conn.execute(
+            "INSERT INTO cloud_resources (account_id, provider, resource_uid, resource_type, name, cidr)"
+            " VALUES (?, 'aws', 'vpc-0abc', 'vpc', 'gs-core-vpc', '10.99.0.0/16')",
+            (account["id"],),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+    return {"mine": int(mine["id"]), "other": int(other["id"]), "account": int(account["id"])}
+
+
+@pytest.fixture
+def entities(admin):
+    import asyncio
+
+    return asyncio.run(_seed_entities())
+
+
+def test_finds_sites_and_integration_entities(admin, entities):
+    sites = _rows(admin.get("/api/search", params={"q": "gs-site"}), "site")
+    assert [(r["title"], r["detail"], r["path"]) for r in sites] == [
+        ("gs-site-north", "1 Example Way", "/organization/sites"),
+        ("gs-site-south", "2 Example Way", "/organization/sites"),
+    ]
+    got = _rows(admin.get("/api/search", params={"q": "gs-cloud"}), "integration")
+    assert [(r["title"], r["detail"], r["path"]) for r in got] == [
+        ("gs-cloud-prod", "AWS · account", "/cloud-visibility/accounts")
+    ]
+    assert [r["title"] for r in _rows(admin.get("/api/search", params={"q": "111122223333"}), "integration")] == [
+        "gs-cloud-prod"
+    ]
+    res = _rows(admin.get("/api/search", params={"q": "10.99.0"}), "integration")
+    assert [(r["title"], r["detail"], r["path"]) for r in res] == [
+        ("gs-core-vpc", "AWS · vpc · gs-cloud-prod", "/cloud-visibility/topology")
+    ]
+    assert "gs-site-north" not in _titles(admin.get("/api/search", params={"q": "gs-site-n_"}))
+
+
+def test_a_site_scoped_user_sees_only_readable_sites_and_no_counts(admin, entities):
+    user = scope_rule_client(
+        admin,
+        "gs-site-reader",
+        [{"model": "site", "attribute": "site", "value_id": entities["mine"]}],
+        features=["organization", "cloud-visibility"],
+    )
+    found = user.get("/api/search", params={"q": "gs-"}).json()["results"]
+    assert [r["title"] for r in found] == ["gs-site-north"]
+    assert set(found[0]) == {"kind", "id", "title", "detail", "path"}
+    assert user.get("/api/search", params={"q": "gs-site-south"}).json()["results"] == []
+    assert user.get("/api/search", params={"q": "2 Example"}).json()["results"] == []
+
+
+def test_cloud_accounts_hidden_from_group_limited_users_and_need_their_features(admin, entities):
+    group = _group(admin, "gs-cloud-group")
+    limited = user_client(admin, "gs-limited", features=["organization", "cloud-visibility"], read_groups=[group])
+    assert limited.get("/api/search", params={"q": "gs-cloud"}).json()["results"] == []
+    assert limited.get("/api/search", params={"q": "gs-core-vpc"}).json()["results"] == []
+    no_cloud = user_client(admin, "gs-no-cloud", features=["organization"])
+    assert _titles(no_cloud.get("/api/search", params={"q": "gs-cloud"})) == []
+    assert _titles(no_cloud.get("/api/search", params={"q": "gs-site-north"})) == ["gs-site-north"]
+    no_org = user_client(admin, "gs-no-org", features=["cloud-visibility"])
+    assert _titles(no_org.get("/api/search", params={"q": "gs-site"})) == []
+    assert _titles(no_org.get("/api/search", params={"q": "gs-cloud"})) == ["gs-cloud-prod"]
+
+
+def test_a_deleted_site_and_account_leave_no_results(admin, entities):
+    import asyncio
+
+    import routes.database as db
+
+    assert _titles(admin.get("/api/search", params={"q": "gs-site-north"})) == ["gs-site-north"]
+    asyncio.run(db.delete_geo_site(entities["mine"]))
+    assert admin.get("/api/search", params={"q": "gs-site-north"}).json()["results"] == []
+    assert _titles(admin.get("/api/search", params={"q": "gs-site-south"})) == ["gs-site-south"]
+    asyncio.run(db.delete_cloud_account(entities["account"]))
+    assert admin.get("/api/search", params={"q": "gs-cloud"}).json()["results"] == []
+    assert admin.get("/api/search", params={"q": "gs-core-vpc"}).json()["results"] == []
+
+
+# ── Tracked integration entities ────────────────────────────────────────────
+
+
+async def _seed_tracked(rows: list[tuple]) -> None:
+    import routes.database as db
+
+    conn = await db.get_db()
+    try:
+        for entity_id, name, host_id, missing in rows:
+            await conn.execute(
+                "INSERT INTO topology_entity_state (provider, org_ref, entity_type, entity_id, name, site, host_id,"
+                " missing) VALUES ('meraki', 9, 'device', ?, ?, 'Example Campus', ?, ?)",
+                (entity_id, name, host_id, missing),
+            )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def tracked(admin, seeded):
+    import asyncio
+
+    asyncio.run(
+        _seed_tracked(
+            [
+                ("d:GS-AAA", "gs-ent-mapped-mine", seeded["visible"], 0),
+                ("d:GS-BBB", "gs-ent-mapped-other", seeded["hidden"], 0),
+                ("d:GS-CCC", "gs-ent-unmapped", None, 0),
+                ("d:GS-DDD", "gs-ent-gone", seeded["visible"], 1),
+            ]
+        )
+    )
+    return seeded
+
+
+def test_finds_tracked_entities_with_a_link_to_their_view(admin, tracked):
+    found = _rows(admin.get("/api/search", params={"q": "gs-ent"}), "integration")
+    assert [r["title"] for r in found] == ["gs-ent-mapped-mine", "gs-ent-mapped-other", "gs-ent-unmapped"]
+    first = found[0]
+    assert first["detail"] == "Meraki · device · Example Campus"
+    assert first["path"] == "/monitoring/availability/integrations?entity=meraki%3A9%3Adevice%3Ad%3AGS-AAA"
+    assert _rows(admin.get("/api/search", params={"q": "GS-AAA"}), "integration")[0]["title"] == "gs-ent-mapped-mine"
+    summary = admin.get(
+        "/api/availability/topology/entity",
+        params={"provider": "meraki", "org_ref": 9, "entity_type": "device", "entity_id": "d:GS-AAA"},
+    )
+    assert summary.status_code in (200, 404)  # the link's target route exists (404: no collected data yet)
+
+
+def test_a_scoped_user_finds_only_entities_mapped_to_a_readable_host(admin, tracked):
+    user = user_client(admin, "gs-ent-user", features=["monitoring"], read_groups=[tracked["mine"]])
+    got = user.get("/api/search", params={"q": "gs-ent"}).json()["results"]
+    assert [r["title"] for r in got] == ["gs-ent-mapped-mine"]
+    for query in ("gs-ent-mapped-other", "gs-ent-unmapped", "GS-BBB", "GS-CCC"):
+        assert user.get("/api/search", params={"q": query}).json()["results"] == [], query
+
+
+def test_tracked_entities_need_the_monitoring_feature(admin, tracked):
+    plain = user_client(admin, "gs-ent-plain", features=["inventory"])
+    assert _rows(plain.get("/api/search", params={"q": "gs-ent"}), "integration") == []

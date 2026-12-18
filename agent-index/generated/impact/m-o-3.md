@@ -100,7 +100,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+28 files)
 - Routes (20): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+14)
 - Requested by (20): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+14)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+75)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+76)
 
 ## `monitoring_incidents`
 

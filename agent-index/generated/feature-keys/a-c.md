@@ -27,6 +27,7 @@ Keys from a to c. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav, hidden by default. Permissions: `cloud-visibility`, `cloud-visibility.write`.
 - Routes: `netcontrol/routes/cloud_visibility.py` 33 routes `/api/cloud` (`require_feature_method`)
+- Checks: `netcontrol/routes/global_search.py`: `search`
 - Frontend: `components/Sidebar.tsx`: nav `/cloud-visibility`; `lib/addSource.ts`: `canUseFeature`; `pages/Topology/SourcesModal.tsx`: `canUseFeature`
 
 ## `compliance` (Compliance)

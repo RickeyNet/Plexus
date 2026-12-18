@@ -316,17 +316,24 @@ the interface errors are on its **Errors** tab.
 
 The box at the top of every page finds devices by name, IP address or model, interfaces by name, IP addresses
 (the addresses of a device's interfaces and the ARP entries its switches and routers learned) and MAC addresses
-(at least two characters; a MAC address needs four hex digits, written with or without `:`, `-` or `.`).
+(at least two characters; a MAC address needs four hex digits, written with or without `:`, `-` or `.`),
+sites (by name, description or address) and integration entities (the devices, sites, uplinks and other entities
+Meraki, Cato, OPNsense and the other integrations track, by name, site, model or id; cloud accounts by name or
+account identifier; and the resources discovered in them by name, resource id or CIDR).
 An interface opens its device's Interfaces tab, a device address opens the device, and an ARP or MAC address opens
-the MAC Tracking search for it.
+the MAC Tracking search for it. A tracked entity opens its detail under Monitoring > Availability > Integrations. A site opens Organization > Sites, a cloud account opens Cloud Visibility >
+Accounts and a cloud resource opens its Topology tab. A site shows only its region and address, never a device
+count or tenant.
 Press **Ctrl+K** (**Cmd+K** on a Mac), or **/** when no text field has focus, to jump into it. Type, move through
 the matches with the **Up** and **Down** arrow keys, press **Enter** to open the device, or **Esc** to close the list.
 Matches that start with what you typed come first; the list shows at most eight of each kind.
 
 You see only what you may read: a user limited to some inventory groups never gets a device, interface, address
 or MAC address of a device in another group. Each kind also needs its feature: Inventory for devices and device
-addresses, Monitoring for interfaces, MAC Tracking for ARP and MAC addresses. Alerts, sites and integration
-entities are not searched yet.
+addresses, Monitoring for interfaces, MAC Tracking for ARP and MAC addresses, Organization for sites, Monitoring for tracked
+entities and Cloud Visibility for cloud accounts. A tracked entity is listed only when it is matched to a device you
+may read. Sites are limited to those your access groups let you read; cloud accounts
+are hidden from a user limited to some inventory groups, as on the Cloud Visibility page. Alerts are not searched yet.
 
 ## Compare Metrics
 

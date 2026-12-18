@@ -38,5 +38,5 @@ Keys from l to o. What each feature key gates and where it is enforced; grep ``^
 - Registry: gateable, read only (no `.write`); in nav. Permissions: `organization`.
 - Note: Regions, sites and tenants (docs/locations-and-tenancy.md): read with the key, changed by admins like the other admin catalogues.
 - Routes: `netcontrol/routes/organization.py` 8 routes `/api/organization` (`require_feature`)
-- Checks: `netcontrol/graphql_api/models.py`: `Aggregate.tenant`, `AutonomousSystem.tenant`, `Cable.tenant`, `Circuit.tenant` +27 more; `netcontrol/graphql_api/schema.py`: `Host.site`, `Host.tenant`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
+- Checks: `netcontrol/graphql_api/models.py`: `Aggregate.tenant`, `AutonomousSystem.tenant`, `Cable.tenant`, `Circuit.tenant` +27 more; `netcontrol/graphql_api/schema.py`: `Host.site`, `Host.tenant`; `netcontrol/routes/global_search.py`: `search`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
 - Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/organization`; `components/TenantSelect.tsx`: `canUseFeature`; `pages/FloorPlan/modals.tsx`: `canUseFeature`
