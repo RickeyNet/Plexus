@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tools: `tools/load_scratch.py` fills an empty scratch database with an invented company of any size and keeps polls, syslog messages and flow records coming, to size a server before a rollout. It refuses a database whose name does not have the word `scratch` in it.
 - Fixed: Path Mode: when two cloud accounts use the same private address, the switch port line under a trace now names the resource in the VPC or VNet asked about, not the one collected last.
 - Fixed: Path Mode: a public name that is only set on a load balancer or application gateway, while DNS points it at another address, is no longer called that resource's DNS name; the note says the address is not one of its own.
 - Topology: the **Tidy tree** map now looks like the HTML export: plain site boxes with a status dot, straight links, a solid background, and less detail the further you zoom out.

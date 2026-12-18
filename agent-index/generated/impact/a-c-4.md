@@ -37,7 +37,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/virtualization.py` (7): `_cloud_link`, `_require_vm`, `_sync_account` (+4)
 - Routes (17): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+11)
 - Requested by (12): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull` (+6)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+13)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+14)
 
 ## `cloud_traffic_metric_sync_cursors`
 

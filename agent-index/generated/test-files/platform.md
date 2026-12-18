@@ -39,6 +39,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_hot_handler_json_path.py`: The largest list and graph responses go through FastAPI's direct-to-JSON path: a handler with a return annotation is serialized by pydantic…
 - `test_incidents.py`: One incident for one event (``netcontrol.incidents``, ``routes.db.incidents``).
 - `test_key_widening.py`: 64-bit keys for the tables that grow with every poll or event.
+- `test_load_scratch.py`: tools/load_scratch.py: the invented company it makes, and the databases it refuses.
 - `test_measured_values.py`: IP SLA operation statistics and sensor readings as series (netcontrol/measured_values.py): the reads, the series and rule metrics, and the…
 - `test_offloop_cpu_work.py`: CPU work moved off the event loop keeps its results.
 - `test_pagination_limits.py`: Negative-limit rejection on capped list endpoints.
