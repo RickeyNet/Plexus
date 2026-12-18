@@ -795,3 +795,34 @@ export function useTopInterfaceUtilization({ period, count }: { period: string; 
     },
   });
 }
+
+// ── Top lists: devices by packet loss and by response time ────────────────
+
+/** One device of a Top lists ranking: the average, peak and count of the polls that measured the value. */
+export interface TopDevicePollMetric {
+  host_id: number;
+  hostname: string | null;
+  ip_address: string | null;
+  value: number;
+  peak_value: number;
+  sample_count: number;
+}
+
+interface TopDevicesResponse {
+  range: string;
+  devices: TopDevicePollMetric[];
+}
+
+function useTopDevices(kind: 'loss' | 'response-time', { period, count }: { period: string; count: number }) {
+  return useQuery<TopDevicePollMetric[]>({
+    queryKey: ['top-device', kind, period, count],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range: period, limit: String(count) });
+      const res = await apiRequest<TopDevicesResponse>(`/dashboard/top-device-${kind}?${params.toString()}`, { signal });
+      return res?.devices ?? [];
+    },
+  });
+}
+
+export const useTopDeviceLoss = (args: { period: string; count: number }) => useTopDevices('loss', args);
+export const useTopDeviceResponseTime = (args: { period: string; count: number }) => useTopDevices('response-time', args);

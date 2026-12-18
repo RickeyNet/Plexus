@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatSpeed, formatUtilization, parseTopCount, parseTopPeriod } from './topList';
+import { formatLoss, formatResponseTime, formatSpeed, formatUtilization, parseTopCount, parseTopPeriod } from './topList';
 
 describe('top list address values', () => {
   it('keeps an offered count and falls back to 10 for anything else', () => {
@@ -29,5 +29,19 @@ describe('top list figures', () => {
     expect(formatSpeed(100)).toBe('100 Mbps');
     expect(formatSpeed(0)).toBe('-');
     expect(formatSpeed(null)).toBe('-');
+  });
+});
+
+describe('loss and response time formats', () => {
+  it('shows loss with one decimal and a floor for a trace', () => {
+    expect(formatLoss(12.54)).toBe('12.5%');
+    expect(formatLoss(100)).toBe('100.0%');
+    expect(formatLoss(0.01)).toBe('<0.1%');
+  });
+  it('shows milliseconds, seconds from 1000 ms and a floor under one', () => {
+    expect(formatResponseTime(42.4)).toBe('42 ms');
+    expect(formatResponseTime(0.4)).toBe('<1 ms');
+    expect(formatResponseTime(0)).toBe('0 ms');
+    expect(formatResponseTime(1500)).toBe('1.5 s');
   });
 });

@@ -30,3 +30,13 @@ export function formatSpeed(mbps: number | null | undefined): string {
   if (!mbps || mbps <= 0) return '-';
   return mbps >= 1000 ? `${Number((mbps / 1000).toPrecision(3))} Gbps` : `${mbps} Mbps`;
 }
+
+/** Packet loss percent with one decimal: "12.5%"; a value under 0.05 shows "<0.1%". */
+export const formatLoss = formatUtilization;
+
+/** A response time in milliseconds: "42 ms", "1.5 s" from 1000 ms, "<1 ms" under one. */
+export function formatResponseTime(ms: number): string {
+  if (ms >= 1000) return `${Number((ms / 1000).toPrecision(3))} s`;
+  if (ms > 0 && ms < 1) return '<1 ms';
+  return `${Math.round(ms)} ms`;
+}

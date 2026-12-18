@@ -8,6 +8,10 @@ const state = vi.hoisted(() => ({
     { host_id: 2, hostname: 'core-rtr1', if_index: 7, if_name: 'eth0', if_speed_mbps: 10000, utilization_pct: 75, peak_utilization_pct: 100, sample_count: 4 },
     { host_id: 1, hostname: 'edge-sw1', if_index: 1, if_name: 'Gi0/1', if_speed_mbps: 1000, utilization_pct: 40.04, peak_utilization_pct: 60, sample_count: 2 },
   ] as unknown[],
+  loss: [
+    { host_id: 5, hostname: 'wan-rtr1', ip_address: '192.0.2.5', value: 12.54, peak_value: 40, sample_count: 3 },
+  ] as unknown[],
+  response: [] as unknown[],
 }));
 
 vi.mock('@/api/dashboard', () => ({
@@ -15,6 +19,8 @@ vi.mock('@/api/dashboard', () => ({
     state.asked.push(a);
     return { isPending: false, error: null, data: state.rows };
   },
+  useTopDeviceLoss: () => ({ isPending: false, error: null, data: state.loss }),
+  useTopDeviceResponseTime: () => ({ isPending: false, error: null, data: state.response }),
 }));
 
 import { TopLists } from './TopLists';
@@ -34,6 +40,14 @@ describe('TopLists', () => {
     expect(html).toContain('40.0%');
     expect(html).toContain('10 Gbps');
     expect(state.asked.at(-1)).toEqual({ period: '6h', count: 10 });
+  });
+  it('ranks the devices by loss and says so when nobody has a response time', () => {
+    const html = render('/top-lists');
+    expect(html).toContain('Devices by packet loss');
+    expect(html).toContain('wan-rtr1');
+    expect(html).toContain('12.5%');
+    expect(html).toContain('192.0.2.5');
+    expect(html).toContain('No response times in this period');
   });
   it('reads the count and period from the address, with a fallback for bad values', () => {
     render('/top-lists?count=50&period=24h');

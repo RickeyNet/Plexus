@@ -18,4 +18,4 @@ Pages in no named group. One line per source file under `netcontrol/static/front
 
 ## netcontrol/static/frontend/src/pages/TopLists/
 
-- `TopLists.tsx`: Top lists: the busiest interfaces by utilization percent, for a chosen count and period.
+- `TopLists.tsx`: Top lists: the busiest interfaces by utilization percent and the devices with the most packet loss and the slowest responses, for a chosen…

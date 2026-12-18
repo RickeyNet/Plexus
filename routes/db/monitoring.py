@@ -54,6 +54,7 @@ __all__ = [
     "parse_entity_key",
     "create_monitoring_poll",
     "get_latest_monitoring_polls",
+    "get_top_hosts_by_poll_metric",
     "count_latest_monitoring_polls",
     "get_monitoring_poll_history",
     "get_host_alert_marks",
@@ -558,6 +559,52 @@ async def get_host_alert_marks(host_id: int, start: datetime, end: datetime, lim
                ORDER BY created_at DESC
                LIMIT ?""",  # nosec B608 - fragments come from _time_compare on trusted column names
             (host_id, *made_args, *made_to_args, *cleared_args, *cleared_to_args, limit),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+TOP_POLL_METRICS = {"loss": "packet_loss_pct", "response_time": "response_time_ms"}
+
+
+async def get_top_hosts_by_poll_metric(
+    metric: str,
+    start: str,
+    limit: int = 10,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The hosts with the highest average ``loss`` (percent of packets lost)
+    or ``response_time`` (milliseconds) over the polls stored from ``start``
+    (a stored UTC time) until now. Only polls that measured the value count
+    (a poll with no value is skipped, not read as 0); a host with none is
+    left out, and so is a ``loss`` average of 0. Ties by host id.
+    ``group_ids`` keeps the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``ip_address``, ``value`` (average),
+    ``peak_value`` and ``sample_count`` (the polls that measured it)."""
+    column = TOP_POLL_METRICS[metric]
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    having = " HAVING AVG(p.packet_loss_pct) > 0" if metric == "loss" else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT p.host_id,
+                      MAX(h.hostname) AS hostname,
+                      MAX(h.ip_address) AS ip_address,
+                      AVG(p.{column}) AS value,
+                      MAX(p.{column}) AS peak_value,
+                      COUNT(p.{column}) AS sample_count
+               FROM monitoring_polls p
+               JOIN hosts h ON h.id = p.host_id
+               WHERE p.polled_at >= ?
+                 AND p.{column} IS NOT NULL{scope_where}
+               GROUP BY p.host_id{having}
+               ORDER BY value DESC, p.host_id
+               LIMIT ?""",  # nosec B608 - column from a fixed map, placeholders only
+            (start, *scope_params, int(limit)),
         )
         return rows_to_list(await cursor.fetchall())
     finally:

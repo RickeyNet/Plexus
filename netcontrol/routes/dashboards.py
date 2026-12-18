@@ -324,6 +324,42 @@ async def dashboard_top_interface_utilization_api(
     return {"range": range, "interfaces": interfaces}
 
 
+@router.get("/api/dashboard/top-device-loss")
+@scoped("list")
+async def dashboard_top_device_loss_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N devices by average packet loss percent over `range` (1h, 6h or
+    24h; anything else is 6h), for the Top lists page. A device with no loss
+    is left out. Within the caller's inventory groups only."""
+    return await _top_devices_by_poll_metric("loss", request, range, limit)
+
+
+@router.get("/api/dashboard/top-device-response-time")
+@scoped("list")
+async def dashboard_top_device_response_time_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N devices by average poll response time (milliseconds) over
+    `range` (1h, 6h or 24h; anything else is 6h), for the Top lists page.
+    Within the caller's inventory groups only."""
+    return await _top_devices_by_poll_metric("response_time", request, range, limit)
+
+
+async def _top_devices_by_poll_metric(metric: str, request: Request, range: str, limit: int) -> dict:
+    if range not in _ERROR_RANGE_HOURS:
+        range = "6h"
+    from datetime import UTC, datetime, timedelta
+
+    start = (datetime.now(UTC) - timedelta(hours=_ERROR_RANGE_HOURS[range])).strftime("%Y-%m-%d %H:%M:%S")
+    devices = await db.get_top_hosts_by_poll_metric(metric, start=start, limit=limit, **await group_filter(request))
+    return {"range": range, "devices": devices}
+
+
 # ── Annotations ──────────────────────────────────────────────────────────────
 
 

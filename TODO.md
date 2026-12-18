@@ -2045,6 +2045,14 @@ not queued (each needs a choice first).
   `pages/TopLists/TopLists.tsx`, `lib/topList.ts`, `api/dashboard.ts`, `App.tsx`, `Sidebar.tsx`,
   `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left:
   loss, response time, flapping interfaces and most alerts lists; CSV export of the five lists.
+  Slice 2 of 6 done 2026-12-18: **loss and response time lists**: the page gains "Devices by packet loss"
+  and "Devices by response time" (average and peak of the stored polls, `value` in percent or
+  milliseconds; a poll with no measurement is skipped, a device with none is left out, a loss average of
+  0 is left out; object scoped; ties by host id) from `GET /api/dashboard/top-device-loss` and
+  `/top-device-response-time`; files: `routes/db/monitoring.py`, `netcontrol/routes/dashboards.py`,
+  `tests/test_dashboard_top_device_loss_response.py`, `pages/TopLists/TopLists.tsx`, `lib/topList.ts`,
+  `api/dashboard.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`,
+  `CHANGELOG.md`. Left: flapping interfaces and most alerts lists; CSV export of the five lists.
 - [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
   neighbors list, no link to the map from a device or an alert; the
   interface table has no search, sort, alias or trend; the interface detail

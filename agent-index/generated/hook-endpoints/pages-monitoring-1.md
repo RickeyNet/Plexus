@@ -61,6 +61,8 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useTopInterfaces`: `GET /api/dashboard/top-interfaces` → `netcontrol/routes/dashboards.py:dashboard_top_interfaces_api` · used by `pages/Dashboard/BandwidthTrendPanel.tsx`
 - `useTopInterfaceErrors`: `GET /api/dashboard/top-interface-errors` → `netcontrol/routes/dashboards.py:dashboard_top_interface_errors_api` · used by `pages/Dashboard/TopDevicesPanel.tsx`
 - `useTopInterfaceUtilization`: `GET /api/dashboard/top-interface-utilization` → `netcontrol/routes/dashboards.py:dashboard_top_interface_utilization_api` · used by `pages/TopLists/TopLists.tsx`
+- `useTopDeviceLoss`: `GET /api/dashboard/top-device-loss` → `netcontrol/routes/dashboards.py:dashboard_top_device_loss_api` · used by `pages/TopLists/TopLists.tsx`
+- `useTopDeviceResponseTime`: `GET /api/dashboard/top-device-response-time` → `netcontrol/routes/dashboards.py:dashboard_top_device_response_time_api` · used by `pages/TopLists/TopLists.tsx`
 
 ## netcontrol/static/frontend/src/api/dhcpPools.ts
 

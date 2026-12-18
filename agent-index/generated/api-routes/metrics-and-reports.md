@@ -23,6 +23,8 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `DELETE /api/dashboards/{dashboard_id}` → `delete_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/annotations` → `get_annotations_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/checks` → `dashboard_checks_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-loss` → `dashboard_top_device_loss_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-response-time` → `dashboard_top_device_response_time_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interface-errors` → `dashboard_top_interface_errors_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interface-utilization` → `dashboard_top_interface_utilization_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interfaces` → `dashboard_top_interfaces_api` · deps: `require_auth`, `require_feature('dashboard')`
