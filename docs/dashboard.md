@@ -335,6 +335,10 @@ entities and Cloud Visibility for cloud accounts. A tracked entity is listed onl
 may read. Sites are limited to those your access groups let you read; cloud accounts
 are hidden from a user limited to some inventory groups, as on the Cloud Visibility page. An alert is listed only when you may read it: the alert of a device you may read, and an alert with no device (such as one about a service) only for a user with no inventory group limit; unresolved alerts come before resolved ones.
 
+## Top lists
+
+**Observe > Top Lists** (feature `dashboard`) ranks the interfaces of the devices you may read by their **average utilization percent** (the busier direction's share of the link speed, as each poll stores it) over the last 1, 6 or 24 hours. **Show** picks how many to list: 5, 10, 20, 50 or 100. The table gives the rank, device, interface, link speed and the average and peak percent; equal averages sort by device and interface. The count and period are the `count=` and `period=` values of the address, so a copied link shows the same list; a value that is not offered falls back to 10 and 6 hours. An interface with no stored utilization (no link speed, or no rate yet) is not listed. A user limited to selected inventory groups sees only interfaces of devices in those groups.
+
 ## Compare Metrics
 
 **Observe > Compare Metrics** puts the metrics of several devices and interfaces
@@ -470,6 +474,7 @@ API. The full list is in [API reference](api-reference.md).
 | `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring` (with `interface_down_alert_scope`, the setting), `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`, and `if_down_alert_count`: the down interfaces that setting counts, `if_down_count` or only the critical ones), `open_alerts` (the newest 50 unacknowledged, each with its `id`), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
 | `GET /api/dashboard/top-interfaces?range=6h&limit=5` | Busiest interfaces with their samples; `range` 1h, 6h, 24h or 7d; `limit` 1-20 |
 | `GET /api/dashboard/top-interface-errors?range=6h&limit=5` | The interfaces with the highest average error rate (in plus out, per second); `range` 1h, 6h or 24h; `limit` 1-20 |
+| `GET /api/dashboard/top-interface-utilization?range=6h&limit=10` | The interfaces with the highest average utilization percent (the Top lists page); `range` 1h, 6h or 24h; `limit` 1-100 |
 | `GET /api/geo/aps/pending` | The imported access points that need a location, per site (the Needs attention rows); needs `floor-plan`. See [AP planner](ap-planner.md#api) |
 | `GET /api/dashboard/checks` | Counts per state of services, synthetic probes and path tests, SLA compliance by host, and devices with open advisories. A section whose feature the caller lacks (`monitoring`; `software`) is left out |
 | `POST /api/monitoring/alerts/{alert_id}/acknowledge` | Acknowledge one alert (**Acknowledge** in Active Alerts) |

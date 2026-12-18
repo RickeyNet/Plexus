@@ -15,3 +15,7 @@ Pages in no named group. One line per source file under `netcontrol/static/front
 - `StateCapturesTab.tsx`: State Captures: the captures, one of them (`?capture=<id>`) or two side by side (`?capture=<earlier>&compare=<later>`).
 - `StateHostDiffs.tsx`: What differs on each device between two captures, the worst first.
 - `stateCaptures.ts`: Pure helpers of the State Captures tab and of a deployment's state: what a capture is called, what a difference says, and the limits of the…
+
+## netcontrol/static/frontend/src/pages/TopLists/
+
+- `TopLists.tsx`: Top lists: the busiest interfaces by utilization percent, for a chosen count and period.

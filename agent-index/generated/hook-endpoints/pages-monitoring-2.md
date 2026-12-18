@@ -4,6 +4,13 @@
 
 Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/merakiAlerts.ts
+
+- `useMerakiAlerts`: `GET /api/monitoring/meraki-alerts` → `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` · used by `pages/Monitoring/MerakiAlertsPanel.tsx`
+- `useMerakiAlertSettings`: `GET /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:get_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
+- `useUpdateMerakiAlertSettings`: `PUT /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:update_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
+- `usePollMerakiAlerts`: `POST /api/monitoring/meraki-alerts/poll` → `netcontrol/routes/meraki_alerts.py:poll_meraki_alerts_now_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
+
 ## netcontrol/static/frontend/src/api/monitoring.ts
 
 - `useMonitoringSummary`: `GET /api/monitoring/summary` → `netcontrol/routes/monitoring.py:monitoring_summary` · used by `pages/Monitoring/DevicesTab.tsx`
@@ -79,15 +86,3 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
 - `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
-
-## netcontrol/static/frontend/src/api/remotePollers.ts
-
-- `useRemotePollers`: `GET /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:list_pollers` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useCreateRemotePoller`: `POST /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:create_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useUpdateRemotePoller`: `PUT /api/admin/remote-pollers/{id}` → `netcontrol/routes/remote_pollers.py:update_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useRotateRemotePollerToken`: `POST /api/admin/remote-pollers/{id}/token` → `netcontrol/routes/remote_pollers.py:rotate_poller_token` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useDeleteRemotePoller`: `DELETE /api/admin/remote-pollers/{id}` → `netcontrol/routes/remote_pollers.py:delete_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `usePollerChoices`: `GET /api/remote-pollers` → `netcontrol/routes/remote_pollers.py:poller_choices` · used by `lib/usePolledByDraft.ts`, `pages/Monitoring/RunFromField.tsx`
-- `useHostPoller`: `GET /api/hosts/{hostId}/poller` → `netcontrol/routes/remote_pollers.py:get_host_poller` · used by `lib/usePolledByDraft.ts`
-- `useGroupPoller`: `GET /api/inventory/{groupId}/poller` → `netcontrol/routes/remote_pollers.py:get_group_poller` · used by `lib/usePolledByDraft.ts`
-- `useSavePolledBy`: `PUT /api/inventory/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_group_poller`; `PUT /api/hosts/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_host_poller` · used by `lib/usePolledByDraft.ts`

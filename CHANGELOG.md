@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: a new **Top Lists** page (Observe) ranks the interfaces you may see by average utilization percent over the last 1, 6 or 24 hours, and you choose how many to list (5, 10, 20, 50 or 100). The count and period are in the address, so a link shows the same list. See [Top lists](docs/dashboard.md#top-lists).
 - Search: the header search box also finds alerts by message, metric or device name, listed only when you hold the Monitoring feature and may read the alert's device; unresolved alerts come first and an alert opens its alert page.
 - Search: the header search box also finds sites by name or address, the devices, uplinks and other entities your integrations track (when they are matched to a device you may read), and cloud accounts and their discovered resources, each listed only when you may read it and hold the feature that shows it. A site opens Organization, a tracked entity opens its availability detail, a cloud account or resource opens Cloud Visibility.
 - Search: the header search box also finds interfaces by name, IP addresses and MAC addresses, each listed only when you may read its device and hold the feature that shows it. An interface opens its device, an address or MAC address opens the device or the MAC Tracking search.

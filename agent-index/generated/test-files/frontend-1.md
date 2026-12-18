@@ -117,6 +117,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `themeColors.test.ts`
 - `timeRange.test.tsx`
 - `timeRangeMap.test.ts`
+- `topList.test.ts`
 - `tracePath.test.ts`
 - `updateBanner.test.ts`
 - `useFilterOffset.test.ts`

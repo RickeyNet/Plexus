@@ -60,6 +60,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useHostDeploymentMarks`: `GET /api/deployments/hosts/{hostId}/marks` → `netcontrol/routes/deployments.py:host_deployment_marks` · used by `pages/DeviceDetail/HostChart.tsx`
 - `useTopInterfaces`: `GET /api/dashboard/top-interfaces` → `netcontrol/routes/dashboards.py:dashboard_top_interfaces_api` · used by `pages/Dashboard/BandwidthTrendPanel.tsx`
 - `useTopInterfaceErrors`: `GET /api/dashboard/top-interface-errors` → `netcontrol/routes/dashboards.py:dashboard_top_interface_errors_api` · used by `pages/Dashboard/TopDevicesPanel.tsx`
+- `useTopInterfaceUtilization`: `GET /api/dashboard/top-interface-utilization` → `netcontrol/routes/dashboards.py:dashboard_top_interface_utilization_api` · used by `pages/TopLists/TopLists.tsx`
 
 ## netcontrol/static/frontend/src/api/dhcpPools.ts
 
@@ -100,10 +101,3 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useCreateGraphTreeNode`: `POST /api/graph-trees/{treeId}/nodes` → `netcontrol/routes/graph_templates.py:create_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
 - `useUpdateGraphTreeNode`: `PUT /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
 - `useDeleteGraphTreeNode`: `DELETE /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:delete_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`
-
-## netcontrol/static/frontend/src/api/merakiAlerts.ts
-
-- `useMerakiAlerts`: `GET /api/monitoring/meraki-alerts` → `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` · used by `pages/Monitoring/MerakiAlertsPanel.tsx`
-- `useMerakiAlertSettings`: `GET /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:get_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
-- `useUpdateMerakiAlertSettings`: `PUT /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:update_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
-- `usePollMerakiAlerts`: `POST /api/monitoring/meraki-alerts/poll` → `netcontrol/routes/meraki_alerts.py:poll_meraki_alerts_now_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`

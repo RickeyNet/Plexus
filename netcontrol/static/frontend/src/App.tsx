@@ -52,6 +52,7 @@ const Sync = lazy(() => pageLoaders.sync().then(m => ({ default: m.Sync })));
 const Software = lazy(() => pageLoaders.software().then(m => ({ default: m.Software })));
 const Jobs = lazy(() => pageLoaders.jobs().then(m => ({ default: m.Jobs })));
 const Lab = lazy(() => pageLoaders.lab().then(m => ({ default: m.Lab })));
+const TopLists = lazy(() => pageLoaders.topLists().then(m => ({ default: m.TopLists })));
 const MetricCompare = lazy(() => pageLoaders.metricCompare().then(m => ({ default: m.MetricCompare })));
 const Monitoring = lazy(() => pageLoaders.monitoring().then(m => ({ default: m.Monitoring })));
 const NetworkTools = lazy(() => pageLoaders.networkTools().then(m => ({ default: m.NetworkTools })));
@@ -210,6 +211,7 @@ export function App() {
           <Route path={DEVICE_ROUTE} element={<DeviceDetail />} />
           <Route path="/lab" element={<Lab />} />
           <Route path="/metric-compare" element={<MetricCompare />} />
+          <Route path="/top-lists" element={<TopLists />} />
           {/* Network Tools: MAC Tracking (default) and Traffic Analysis tabs.
               Their old standalone paths redirect to the matching tab. */}
           {/* Network Tools: /network-tools/<tab>, and /network-tools/traffic/<view>

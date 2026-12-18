@@ -300,6 +300,30 @@ async def dashboard_top_interface_errors_api(
     return {"range": range, "interfaces": interfaces}
 
 
+# ── Top list: interfaces by utilization percent ─────────────────────────────
+
+TOP_LIST_LIMIT_MAX = 100
+
+
+@router.get("/api/dashboard/top-interface-utilization")
+@scoped("list")
+async def dashboard_top_interface_utilization_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N interfaces network-wide by average utilization percent over
+    `range` (1h, 6h or 24h; anything else is 6h), for the Top lists page.
+    Within the caller's inventory groups only."""
+    if range not in _ERROR_RANGE_HOURS:
+        range = "6h"
+    from datetime import UTC, datetime, timedelta
+
+    start = (datetime.now(UTC) - timedelta(hours=_ERROR_RANGE_HOURS[range])).strftime("%Y-%m-%d %H:%M:%S")
+    interfaces = await db.get_top_interfaces_by_utilization(start=start, limit=limit, **await group_filter(request))
+    return {"range": range, "interfaces": interfaces}
+
+
 # ── Annotations ──────────────────────────────────────────────────────────────
 
 

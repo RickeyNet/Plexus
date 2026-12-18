@@ -2037,6 +2037,14 @@ not queued (each needs a choice first).
   count for utilization percent, loss, response time, flapping interfaces
   and most alerts, and CSV export of the Devices, Alerts, Events,
   Availability and SLA lists, filtered as shown.
+  Slice 1 of 6 done 2026-12-18: **top list page with utilization percent**: page `/top-lists`
+  (Observe, feature `dashboard`) with a count (5 to 100) and period (1h, 6h, 24h) in the address, and
+  `GET /api/dashboard/top-interface-utilization` (average of the stored per-sample utilization, object
+  scoped; order and limit tested with known values); files: `routes/db/metrics.py`,
+  `netcontrol/routes/dashboards.py`, `tests/test_dashboard_top_interface_utilization.py`,
+  `pages/TopLists/TopLists.tsx`, `lib/topList.ts`, `api/dashboard.ts`, `App.tsx`, `Sidebar.tsx`,
+  `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left:
+  loss, response time, flapping interfaces and most alerts lists; CSV export of the five lists.
 - [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
   neighbors list, no link to the map from a device or an alert; the
   interface table has no search, sort, alias or trend; the interface detail

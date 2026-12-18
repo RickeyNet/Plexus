@@ -80,6 +80,7 @@ __all__ = [
     "get_interface_error_summary",
     "get_interface_error_trending",
     "get_top_interfaces_by_errors",
+    "get_top_interfaces_by_utilization",
     "delete_old_interface_error_events",
     "get_trap_syslog_events_in_range",
     "get_topology_changes_in_range",
@@ -1906,6 +1907,48 @@ async def get_top_interfaces_by_errors(
         row["errors_per_sec"] = row["in_errors_per_sec"] + row["out_errors_per_sec"]
         out.append(row)
     return out
+
+
+async def get_top_interfaces_by_utilization(
+    start: str,
+    limit: int = 5,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces network-wide with the highest average utilization
+    percent (the larger direction's share of the link speed the poll stores
+    per sample) from ``start`` (a stored UTC time) until now. Only samples
+    with a utilization; ties by host id and interface index. ``group_ids``
+    keeps the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index``, ``if_name``,
+    ``if_speed_mbps``, ``utilization_pct`` (average), ``peak_utilization_pct``
+    and ``sample_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT t.host_id,
+                      t.if_index,
+                      MAX(t.if_name) AS if_name,
+                      MAX(t.if_speed_mbps) AS if_speed_mbps,
+                      MAX(h.hostname) AS hostname,
+                      AVG(t.utilization_pct) AS utilization_pct,
+                      MAX(t.utilization_pct) AS peak_utilization_pct,
+                      COUNT(*) AS sample_count
+               FROM interface_ts t
+               JOIN hosts h ON h.id = t.host_id
+               WHERE t.sampled_at >= ?
+                 AND t.utilization_pct IS NOT NULL{scope_where}
+               GROUP BY t.host_id, t.if_index
+               ORDER BY utilization_pct DESC, t.host_id, t.if_index
+               LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
 
 
 async def delete_old_interface_error_events(retention_days: int = 90) -> int:

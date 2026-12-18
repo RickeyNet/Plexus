@@ -54,6 +54,7 @@ const LABELS: Record<string, string> = {
   '/playbooks': 'Delegator · Tasks',
   '/templates': 'Delegator · Instructions',
   '/metric-compare': 'Observe · Compare metrics',
+  '/top-lists': 'Observe · Top lists',
   '/monitoring': 'Monitoring',
   // A tab's sub-tabs (/monitoring/devices/wireless) fall back to the tab's label.
   '/monitoring/devices': 'Monitoring · Devices',

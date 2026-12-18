@@ -762,3 +762,36 @@ export function useTopInterfaceErrors({
     refetchInterval,
   });
 }
+
+// ── Top lists: interfaces by utilization percent ──────────────────────────
+
+/** One interface of the Top lists page, with its utilization percent averaged over the period. */
+export interface TopInterfaceUtilization {
+  host_id: number;
+  hostname: string | null;
+  if_index: number | null;
+  if_name: string;
+  if_speed_mbps: number | null;
+  utilization_pct: number;
+  peak_utilization_pct: number;
+  sample_count: number;
+}
+
+interface TopInterfaceUtilizationResponse {
+  range: string;
+  interfaces: TopInterfaceUtilization[];
+}
+
+export function useTopInterfaceUtilization({ period, count }: { period: string; count: number }) {
+  return useQuery<TopInterfaceUtilization[]>({
+    queryKey: ['top-interface-utilization', period, count],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range: period, limit: String(count) });
+      const res = await apiRequest<TopInterfaceUtilizationResponse>(
+        `/dashboard/top-interface-utilization?${params.toString()}`,
+        { signal },
+      );
+      return res?.interfaces ?? [];
+    },
+  });
+}

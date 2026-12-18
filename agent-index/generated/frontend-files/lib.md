@@ -93,6 +93,7 @@
 - `timeRange-context.ts`: exports TIME_RANGE_PRESETS, TimeRangePreset, CustomRange, TimeRange, TimeRangeContextValue, TimeRangeContext, useTimeRange
 - `timeRange.tsx`: The range is `?range=` in the URL of a `hasTimeRange` page.
 - `timeRangeMap.ts`: exports DEFAULT_TIME_RANGE, TIME_RANGE_STORAGE_KEY, hasTimeRange, comparesOn, HEALTH_RANGES, customBounds, isCustomRange, parseTimeRange, rangeQuery, previousWindow (+8)
+- `topList.ts`: The Top lists page: the chosen count and period live in the address, so a copied link shows the same list.
 - `tracePath.ts`: The URLs of a path trace and of a path test run on the Topology map: /topology?trace_src=<address>&trace_dst=<address, network or name>&tra…
 - `tree.ts`: Generic helpers for flat lists that encode a tree through a parent id (inventory groups, graph tree nodes).
 - `updateBanner.ts`: What the shell's update banner says, from the version polls alone: announced -> restarting (polls fail) -> updated (a new build answers), o…

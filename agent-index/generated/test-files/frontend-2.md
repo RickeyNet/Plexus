@@ -80,6 +80,10 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 - `stateCaptures.test.tsx`: State Captures: the list, one capture, a comparison, the state section of a deployment and the helpers behind them.
 
+## netcontrol/static/frontend/src/pages/TopLists/
+
+- `TopLists.test.tsx`
+
 ## netcontrol/static/frontend/src/pages/Topology/
 
 - `MonitoringSummary.test.tsx`
