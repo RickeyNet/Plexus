@@ -77,20 +77,20 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `deployments`
 
 - Created in: base schema
-- Queries (12):
+- Queries (13):
   - `routes/db/credentials.py`: `_usage_sources`
   - `routes/db/maintenance.py`: `set_deployment_approval`
   - `routes/db/metrics.py`: `get_annotations_in_range`, `get_deployments_for_host_in_range`
   - `routes/db/state_captures.py`: `_captures`
-  - `routes/db/topology.py` (7): `claim_deployment_for_execute`, `create_deployment`, `delete_deployment` (+4)
-- Callers (18 in 4 files):
+  - `routes/db/topology.py` (8): `claim_deployment_for_execute`, `create_deployment`, `delete_deployment` (+5)
+- Callers (19 in 4 files):
   - `netcontrol/routes/dashboards.py`: `get_annotations_api`
-  - `netcontrol/routes/deployments.py` (15): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+12)
+  - `netcontrol/routes/deployments.py` (16): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+13)
   - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
-- Routes (11): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}`, `POST /api/deployments/{deployment_id}/approve` (+5)
-- Requested by (9): `api/dashboard.ts:useAnnotations`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment`, `api/deployments.ts:useDeploymentSummary`, `api/deployments.ts:useDeployments` (+3)
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+14)
+- Routes (12): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/hosts/{host_id}/marks`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}` (+6)
+- Requested by (10): `api/dashboard.ts:useAnnotations`, `api/dashboard.ts:useHostDeploymentMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment`, `api/deployments.ts:useDeploymentSummary` (+4)
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+15)
 
 ## `device_component_templates`
 

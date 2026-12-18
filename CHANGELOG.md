@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: the charts on a device's Overview and Interfaces now also mark when a configuration change was detected on that device and when a deployment to it started, within the chosen time range.
 - Monitoring: the charts on a device's Overview and Interfaces now mark when the alerts of that device were raised and cleared, as dashed lines, within the chosen time range.
 - Monitoring: line charts now have a **Stats** button that shows the minimum, average, maximum and 95th percentile of each series.
 - Fixed: Path Mode: when two cloud accounts use the same private address, the switch port line under a trace now names the resource in the VPC or VNet asked about, not the one collected last.

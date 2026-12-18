@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { HostAlertMark } from '@/api/dashboard';
 
-import { alertMarks, marksWithin } from './alertMarks';
+import { alertMarks, configChangeMarks, deploymentMarks, marksWithin } from './alertMarks';
 
 const alert = (over: Partial<HostAlertMark>): HostAlertMark => ({
   id: 1,
@@ -28,6 +28,24 @@ describe('alertMarks', () => {
   it('drops times that cannot be read and gives nothing without a feed', () => {
     expect(alertMarks([alert({ created_at: 'soon' })])).toEqual([]);
     expect(alertMarks(undefined)).toEqual([]);
+  });
+});
+
+describe('configChangeMarks and deploymentMarks', () => {
+  it('mark a change at its detection time and a deployment at its start', () => {
+    expect(
+      configChangeMarks([
+        { id: 1, status: 'open', diff_lines_added: 4, diff_lines_removed: 2, detected_at: '2026-01-02 10:00:00' },
+        { id: 2, status: 'open', diff_lines_added: 0, diff_lines_removed: 0, detected_at: 'soon' },
+      ]),
+    ).toEqual([{ timestamp: '2026-01-02 10:00:00', category: 'config', title: 'Config change (+4 -2)' }]);
+    expect(
+      deploymentMarks([
+        { id: 1, name: 'Core upgrade', status: 'failed', started_at: '2026-01-02 11:00:00', finished_at: null },
+      ]),
+    ).toEqual([{ timestamp: '2026-01-02 11:00:00', category: 'deployment', title: 'Deployment: Core upgrade (failed)' }]);
+    expect(configChangeMarks(undefined)).toEqual([]);
+    expect(deploymentMarks(undefined)).toEqual([]);
   });
 });
 

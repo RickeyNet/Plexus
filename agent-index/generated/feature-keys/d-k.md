@@ -21,7 +21,7 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 ## `deployments` (Deployments)
 
 - Registry: gateable, writable; in nav. Permissions: `deployments`, `deployments.write`.
-- Routes: `netcontrol/routes/deployments.py` 14 routes `/api/deployments` (`require_feature_method`); `netcontrol/routes/maintenance_windows.py` 6 routes `/api/maintenance-windows` (`require_feature_method`); `netcontrol/routes/state_captures.py` 5 routes `/api/state-captures` (`require_feature_method`)
+- Routes: `netcontrol/routes/deployments.py` 15 routes `/api/deployments` (`require_feature_method`); `netcontrol/routes/maintenance_windows.py` 6 routes `/api/maintenance-windows` (`require_feature_method`); `netcontrol/routes/state_captures.py` 5 routes `/api/state-captures` (`require_feature_method`)
 - Checks: `netcontrol/routes/compliance_remediation.py`: `EDIT_COMMANDS_FEATURES` (`deployments`, `deployments.write`); `netcontrol/routes/deployments.py`: `ws_deployment`; `netcontrol/routes/lab.py`: `promote_run` (`deployments`, `deployments.write`)
 - Frontend: `components/Sidebar.tsx`: nav `/change-management`; `pages/ChangeManagement/ChangeManagement.tsx`: tab `deployments`, tab `maintenance`, tab `state`; `pages/Configuration/IntendedRemediation.tsx`: `canUseFeature`; `pages/StateCaptures/StateCapturesTab.tsx`: `canWriteFeature` (`deployments.write`)
 

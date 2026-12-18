@@ -1,4 +1,4 @@
-import type { HostAlertMark } from '@/api/dashboard';
+import type { HostAlertMark, HostConfigChangeMark, HostDeploymentMark } from '@/api/dashboard';
 
 import { chartTime } from './chartLayout';
 import type { ChartAnnotation } from './echart';
@@ -24,6 +24,28 @@ export function alertMarks(alerts: readonly HostAlertMark[] | undefined): ChartA
     }
   }
   return marks;
+}
+
+/** The detection time of a device's config changes as chart marks ("Config change (+3 -1)"). */
+export function configChangeMarks(changes: readonly HostConfigChangeMark[] | undefined): ChartAnnotation[] {
+  return (changes ?? [])
+    .filter((c) => c.detected_at && typeof chartTime(c.detected_at) === 'number')
+    .map((c) => ({
+      timestamp: c.detected_at,
+      category: 'config',
+      title: `Config change (+${c.diff_lines_added} -${c.diff_lines_removed})`,
+    }));
+}
+
+/** The start of the deployments that targeted a device as chart marks ("Deployment: name (status)"). */
+export function deploymentMarks(deployments: readonly HostDeploymentMark[] | undefined): ChartAnnotation[] {
+  return (deployments ?? [])
+    .filter((d) => d.started_at && typeof chartTime(d.started_at) === 'number')
+    .map((d) => ({
+      timestamp: d.started_at,
+      category: 'deployment',
+      title: `Deployment: ${d.name} (${d.status})`,
+    }));
 }
 
 /**

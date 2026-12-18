@@ -1961,8 +1961,18 @@ not queued (each needs a choice first).
   `tests/test_monitoring_api.py`, `lib/alertMarks.ts`, `lib/alertMarks.test.ts`,
   `DeviceDetail/HostChart.tsx`, `HostChart.test.tsx`, `DeviceDetail.tsx`,
   `InterfaceTab.tsx`, `InterfaceDetail.tsx`, `api/dashboard.ts`,
-  `docs/dashboard.md`, `CHANGELOG.md`. Left: drag zoom, marks for config
-  changes and deployments.
+  `docs/dashboard.md`, `CHANGELOG.md`.
+  Slice 8 of 8 done 2026-12-17: **config change and deployment marks** on the
+  same device charts: a line at each config change detected on that device
+  (`GET /api/config-drift/hosts/{id}/change-marks`) and at the start of each
+  deployment that targeted it (`GET /api/deployments/hosts/{id}/marks`), each
+  answering only for a host the caller may read and a feature the caller
+  holds. Files: `routes/db/topology.py`, `netcontrol/routes/config_drift.py`,
+  `netcontrol/routes/deployments.py`, `tests/test_host_change_marks.py`,
+  `lib/alertMarks.ts`, `alertMarks.test.ts`, `DeviceDetail/HostChart.tsx`,
+  `HostChart.test.tsx`, `api/dashboard.ts`, `docs/dashboard.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: drag zoom (not done in any
+  slice; the item stays open).
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

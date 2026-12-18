@@ -4,6 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   args: [] as unknown[][],
   events: [] as Record<string, unknown>[],
+  changes: [] as Record<string, unknown>[],
+  deployments: [] as Record<string, unknown>[],
+  changeArgs: [] as unknown[][],
+  deploymentArgs: [] as unknown[][],
   annotations: [] as unknown[][],
 }));
 
@@ -11,6 +15,14 @@ vi.mock('@/api/dashboard', () => ({
   useHostAlertMarks: (...args: unknown[]) => {
     state.args.push(args);
     return { data: state.events };
+  },
+  useHostConfigChangeMarks: (...args: unknown[]) => {
+    state.changeArgs.push(args);
+    return { data: state.changes };
+  },
+  useHostDeploymentMarks: (...args: unknown[]) => {
+    state.deploymentArgs.push(args);
+    return { data: state.deployments };
   },
 }));
 vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '7d' }) }));
@@ -47,6 +59,10 @@ describe('HostChart', () => {
     state.args = [];
     state.annotations = [];
     state.events = [];
+    state.changes = [];
+    state.deployments = [];
+    state.changeArgs = [];
+    state.deploymentArgs = [];
   });
 
   it('asks for the alerts of this device over the page range', () => {
@@ -64,6 +80,24 @@ describe('HostChart', () => {
       'Raised cpu (critical)',
       'Cleared cpu (critical)',
       'Cleared cpu (critical)',
+    ]);
+  });
+
+  it('marks config changes and deployments of this device at their times, inside the span only', () => {
+    state.changes = [
+      { id: 1, status: 'open', diff_lines_added: 3, diff_lines_removed: 1, detected_at: '2026-01-02 09:00:00' },
+      { id: 2, status: 'open', diff_lines_added: 1, diff_lines_removed: 0, detected_at: '2026-01-01 09:00:00' },
+    ];
+    state.deployments = [
+      { id: 5, name: 'Upgrade', status: 'completed', started_at: '2026-01-02 11:00:00', finished_at: null },
+      { id: 6, name: 'Late', status: 'completed', started_at: '2026-01-03 11:00:00', finished_at: null },
+    ];
+    renderToStaticMarkup(<HostChart hostId={7} series={SERIES} />);
+    expect(state.changeArgs[0]).toEqual([7, '7d']);
+    expect(state.deploymentArgs[0]).toEqual([7, '7d']);
+    expect(state.annotations[0]).toEqual([
+      { timestamp: '2026-01-02 09:00:00', category: 'config', title: 'Config change (+3 -1)' },
+      { timestamp: '2026-01-02 11:00:00', category: 'deployment', title: 'Deployment: Upgrade (completed)' },
     ]);
   });
 

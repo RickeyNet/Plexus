@@ -587,6 +587,69 @@ export function useHostAlertMarks(hostId: number | null | undefined, range: stri
   });
 }
 
+/** One config change detected on a device. */
+export interface HostConfigChangeMark {
+  id: number;
+  status: string;
+  diff_lines_added: number;
+  diff_lines_removed: number;
+  detected_at: string;
+}
+
+/**
+ * The config changes detected on one device inside `range`, for the marks on
+ * its charts. Empty for a user without Config Drift access (no retry).
+ */
+export function useHostConfigChangeMarks(hostId: number | null | undefined, range: string) {
+  return useQuery<HostConfigChangeMark[]>({
+    queryKey: ['annotations', 'host-config-changes', hostId, range],
+    queryFn: async ({ signal }) => {
+      const { start, end } = annotationWindow(range);
+      const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+      const res = await apiRequest<{ changes?: HostConfigChangeMark[] }>(
+        `/config-drift/hosts/${hostId}/change-marks?${params.toString()}`,
+        { signal },
+      );
+      return res?.changes ?? [];
+    },
+    enabled: hostId != null,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
+/** One deployment that targets a device. */
+export interface HostDeploymentMark {
+  id: number;
+  name: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+/**
+ * The deployments that targeted one device and started inside `range`, for
+ * the marks on its charts. Empty for a user without Deployments access (no
+ * retry).
+ */
+export function useHostDeploymentMarks(hostId: number | null | undefined, range: string) {
+  return useQuery<HostDeploymentMark[]>({
+    queryKey: ['annotations', 'host-deployments', hostId, range],
+    queryFn: async ({ signal }) => {
+      const { start, end } = annotationWindow(range);
+      const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+      const res = await apiRequest<{ deployments?: HostDeploymentMark[] }>(
+        `/deployments/hosts/${hostId}/marks?${params.toString()}`,
+        { signal },
+      );
+      return res?.deployments ?? [];
+    },
+    enabled: hostId != null,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
 // ── Top interfaces by bandwidth (dashboard panel) ─────────────────────────
 
 export interface BandwidthSample {
