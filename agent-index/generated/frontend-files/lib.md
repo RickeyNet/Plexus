@@ -6,7 +6,7 @@
 
 ## netcontrol/static/frontend/src/lib/
 
-- `accessGroups.ts`: exports missingGroupIds, accessGroupLabels, toggleGroupId, isAdminsOnly, accessRuleSummary
+- `accessGroups.ts`: exports AccessGroupName, missingGroupIds, accessGroupLabels, toggleGroupId, isAdminsOnly, accessRuleSummary
 - `addSource.ts`: What the Add source action offers this user.
 - `alertCorrelation.ts`: The alerts tied to the one shown in the correlation dialog through a dead device: for a neighbor's routing / interface alert, the host down…
 - `alertMarks.ts`: exports alertMarks, configChangeMarks, deploymentMarks, marksWithin

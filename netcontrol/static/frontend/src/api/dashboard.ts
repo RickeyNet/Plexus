@@ -1,7 +1,8 @@
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
+import type { JobPermissionRule } from './jobs';
 import type { HealthReason, HostHealth, HostHealthSummary } from './monitoring';
 import { customBounds, rangeQuery } from '@/lib/timeRangeMap';
 
@@ -341,6 +342,10 @@ export interface CustomDashboard {
   created_at?: string;
   updated_at?: string;
   panels?: DashboardPanel[];
+  /** Whether the caller may change it (its owner or an admin); false when it is only shared with them. */
+  can_edit?: boolean;
+  /** Who else may view it; nothing named is nobody. Sent only to those who may change it. */
+  shared_with?: JobPermissionRule;
 }
 
 interface DashboardsListResponse {
@@ -380,6 +385,42 @@ export function useCreateCustomDashboard() {
     mutationFn: (data: DashboardCreatePayload) =>
       apiRequest<CustomDashboard>('/dashboards', { method: 'POST', body: data }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['custom-dashboards'] }),
+  });
+}
+
+/** The dashboard as an importable file (anyone who may open it). */
+export function exportDashboard(id: number): Promise<Record<string, unknown>> {
+  return apiRequest<Record<string, unknown>>(`/dashboards/${id}/export`);
+}
+
+/** Creates a private dashboard of the caller's from an exported file; nothing is stored when any part is refused. */
+export function useImportDashboard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (document: Record<string, unknown>) =>
+      apiRequest<CustomDashboard>('/dashboards/import', { method: 'POST', body: document }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['custom-dashboards'] }),
+  });
+}
+
+/** The access groups the caller may share a dashboard with (its owner or an admin only). */
+export function useDashboardShareOptions(id: number) {
+  return useQuery<{ groups: { id: number; name: string }[] }>({
+    queryKey: ['custom-dashboard', id, 'share-options'],
+    queryFn: ({ signal }) => apiRequest(`/dashboards/${id}/share-options`, { signal }),
+  });
+}
+
+export function useShareDashboard(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (shared_with: JobPermissionRule) =>
+      apiRequest<CustomDashboard>(`/dashboards/${id}`, { method: 'PUT', body: { shared_with } }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['custom-dashboards'] }),
+        qc.invalidateQueries({ queryKey: ['custom-dashboard', id] }),
+      ]),
   });
 }
 
@@ -480,16 +521,33 @@ export function useMetricsQuery({
   enabled = true,
   refetchInterval = false,
 }: MetricsQueryArgs) {
-  return useQuery<MetricsQueryResponse>({
+  return useQuery<MetricsQueryResponse>(metricsQueryOptions({ metric, host, range, step, group, enabled, refetchInterval }));
+}
+
+function metricsQueryOptions({
+  metric,
+  host = '*',
+  range = '6h',
+  step = 'auto',
+  group = null,
+  enabled = true,
+  refetchInterval = false,
+}: MetricsQueryArgs) {
+  return {
     queryKey: ['metrics-query', metric, host, range, step, group],
-    queryFn: ({ signal }) => {
+    queryFn: ({ signal }: { signal: AbortSignal }): Promise<MetricsQueryResponse> => {
       const params = new URLSearchParams({ metric, host, ...rangeQuery(range), step });
       if (group != null) params.set('group', String(group));
       return apiRequest(`/metrics/query?${params.toString()}`, { signal });
     },
     enabled,
     refetchInterval,
-  });
+  };
+}
+
+/** The samples of each extra metric of a multi-metric panel, in the order given (same query as the first metric). */
+export function useExtraMetricsQueries(metrics: readonly string[], args: Omit<MetricsQueryArgs, 'metric'>) {
+  return useQueries({ queries: metrics.map((metric) => metricsQueryOptions({ ...args, metric })) });
 }
 
 // ── Chart annotations ──────────────────────────────────────────────────────

@@ -6246,6 +6246,27 @@ code {
     text-align: center;
 }
 
+.dashboard-wall {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    overflow: auto;
+    padding: var(--space-4);
+    background: var(--bg);
+}
+
+.dashboard-wall-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+}
+
+.dashboard-wall-title {
+    flex: 1;
+    margin: 0;
+}
+
 .dashboard-variables {
     display: flex;
     gap: var(--space-2);

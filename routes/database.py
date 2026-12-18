@@ -2345,6 +2345,8 @@ CREATE TABLE IF NOT EXISTS dashboards (
     is_default      INTEGER NOT NULL DEFAULT 0,
     layout_json     TEXT    NOT NULL DEFAULT '{}',
     variables_json  TEXT    NOT NULL DEFAULT '[]',
+    -- Who else may view it (migration 0227): a JSON {"roles", "groups"} rule; '' is nobody.
+    shared_with     TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );

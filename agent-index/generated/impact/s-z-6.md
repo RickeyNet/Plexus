@@ -149,16 +149,17 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Queries (7):
   - `routes/db/object_scope.py`: `get_user_scope_rules`
   - `routes/db/users.py` (6): `get_access_group`, `get_all_access_groups`, `get_user_effective_features` (+3)
-- Callers (16 in 6 files):
+- Callers (17 in 7 files):
   - `netcontrol/chatops/commands.py`: `_launch`
   - `netcontrol/job_inputs.py`: `_role_and_groups`, `unknown_access_groups`
   - `netcontrol/object_scope.py`: `_load_scope_parts`
   - `netcontrol/routes/admin.py` (7): `_admin_user_payload`, `admin_create_access_group`, `admin_create_user` (+4)
   - `netcontrol/routes/auth.py` (4): `_assign_default_groups`, `_existing_access_group_ids`, `_get_user_features` (+1)
+  - `netcontrol/routes/dashboards.py`: `_shareable_groups`
   - `netcontrol/routes/scope_rules.py`: `_require_access_group`
 - Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
 - Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+42)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+43)
 
 ## `user_inventory_group_order`
 

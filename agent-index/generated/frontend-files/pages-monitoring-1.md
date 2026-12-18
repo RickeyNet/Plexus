@@ -30,6 +30,7 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `PanelStates.tsx`: What a Dashboard panel shows in place of its chart.
 - `ResponseTimePanel.tsx`: exports ResponseTimePanel
 - `SetupGuideCard.tsx`: The first-run checklist: each step with why it matters and where to do it.
+- `ShareDashboardModal.tsx`: Share a custom dashboard by role: the user role and the access groups that may view it.
 - `SiteHealthPanel.tsx`: The Dashboard's health by site and by device type: for the polled devices the caller reads, each one's share healthy now, its trend over th…
 - `StatRings.tsx`: exports StatRings
 - `TopDevicesPanel.tsx`: The Top 5 row: CPU, memory and interface errors side by side.
@@ -38,15 +39,17 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `backupRollup.ts`: Pure backup-status roll-up shared by BackupStatusPanel and the dashboard's CriticalIssuesBanner.
 - `checks.ts`: The Dashboard checks row (ChecksPanel): one tile per kind of check the caller has (GET /api/dashboard/checks), each showing how many are in…
 - `criticalIssues.ts`: What the Dashboard's Needs attention card lists, and the monitoring rows of it that Monitoring > Alerts shows as Right now (monitoringIssue…
+- `dashboardFile.ts`: The file name an exported dashboard is saved under.
 - `dashboardLinks.ts`: exports DEVICES_FILTER_PARAM, DEVICES_GROUP_PARAM, BACKUP_STATE_PARAM, DeviceHealthFilter, DEVICE_HEALTH_FILTERS, deviceHealthFilterOf, countDeviceHealthFilters, parseDeviceHealthFilter, BACKUP_STATES, parseBackupState (+10)
 - `deviceReason.ts`: Why a Dashboard device row is listed (monitoring-ux rule 2), one plain line: the server's top reason (`health.top_reason`, written by lib/h…
-- `helpers.ts`: exports ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, DeviceGroupMembers, groupDevices, HealthStatus, HEALTH_COLORS, HEALTH_LABELS, CRITICAL_DOWN_LABEL, PANEL_BODY_HEIGHT (+29)
+- `helpers.ts`: exports ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, DeviceGroupMembers, groupDevices, HealthStatus, HEALTH_COLORS, HEALTH_LABELS, CRITICAL_DOWN_LABEL, PANEL_BODY_HEIGHT (+47)
 - `integrationCards.ts`: The Dashboard's Integrations section: one card per connected source with its collection health and the state of what it collects (the `by_s…
 - `openAlerts.ts`: The open alerts the Dashboard shows, after the user acknowledged some of them here.
 - `setupGuide.ts`: First-run guidance for the Dashboard: the setup checklist (which steps this user sees and which are done) and which panels are left out bec…
 - `sourceHealth.ts`: Health of the topology sources (GET /api/topology/sources) and wording of the down / degraded sites, uplinks, tunnels...
 - `topDevices.ts`: What the Top 5 panels list: the devices with the highest CPU and memory from the dashboard's own device list (the latest poll of every poll…
 - `useSetupGuide.ts`: Gathers what the setup guide reads.
+- `wall.ts`: exports WALL_ROTATIONS, rotationLabel, nextWallDashboard, WallState, WallAction, wallReducer, useDashboardWall
 
 ## netcontrol/static/frontend/src/pages/GraphTemplates/
 

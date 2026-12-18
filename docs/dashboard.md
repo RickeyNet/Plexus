@@ -73,6 +73,8 @@ starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
 **Statistics.** A **Stats** button next to **CSV** opens a table over the bottom of the chart with the minimum, average, maximum and 95th percentile (nearest rank) of each series, in the chart's own units. Samples that are not numbers are skipped; a series with no samples shows "No data". Click **Stats** again to hide it.
 
+**Drag zoom.** Drag across a line chart to zoom the time axis to that stretch. **Reset zoom** (top right, shown while zoomed) goes back to the time range the page selected; the page's range, its URL and the other charts are not changed, and a refresh of the data keeps the zoom. A drag shorter than a second is ignored.
+
 **Alert marks.** The line charts on a device's Overview and Interfaces tabs and on an interface's page draw a dashed line at the time each alert of that device was raised and, once it has cleared, at the time it cleared, inside the plotted time range (the page's range, custom dates included), labelled "Raised" or "Cleared" with the alert's metric and severity. The marks refresh each minute. Alerts of other devices are not marked, and a mark before the first or after the last plotted sample is left out. **Config change marks and deployment marks.** The same charts also mark, inside the plotted range, each config change detected on that device (a line at the time Config Drift found it, labelled with the lines added and removed) and each deployment that targeted that device, including one aimed at the device's whole group (a line at the time it started, labelled with its name and status). Other devices' changes and deployments are not marked, and a user without Config Drift or Deployments access sees no marks of that kind.
 
 ## The panels, top to bottom
@@ -373,18 +375,26 @@ be read is named with an error.
 ## Custom dashboards
 
 The dashboard switcher in the header (**Overview**, your dashboards, and
-**Manage dashboards…**) and the **Manage** button open your own dashboards.
+**Manage dashboards…**) and the **Manage** button open your own dashboards
+and those shared with you.
 
 1. On **Dashboards**, click **+ New Dashboard**.
 2. In **Create Dashboard**, enter a **Name**, an optional **Description**,
    and tick the **Template Variables** you want: `$group` and `$host`.
    **Create** opens the new dashboard.
 3. Click **Edit**, then **+ Add Panel**. Fill in **Panel Title**, **Chart
-   Type** (Line, Bar, Gauge, Heatmap, Table), **Metric** (for example
-   `cpu_percent`), **Host (ID, "\*", or "$host")**, **Width (1-12)** and
+   Type** (Line, Bar, Gauge, Heatmap, Table, Top list, Alert list, Status, Text), **Metric** (picked from a list of readable names such as
+   CPU usage (%), plus your custom OID and REST metrics; a panel saved with another metric keeps it in the list; a Line panel can also chart up to three more metrics with **Also chart metric 2** to **4**, each series named by host and metric, and panels saved earlier keep their one metric), **Host (ID, "\*", or "$host")**, **Host group** (an
+   ID, `$group`, or blank for all), for a Top list **Hosts shown (1-25)** and
+   **Rank** (Highest first or Lowest first), for an Alert list **Severity**,
+   **Alerts** (state) and **Alerts shown (1-25)** (it has no metric or host
+   group), for a Status panel **Devices shown (1-25)** (it has no metric), for a Text panel the **Text** (up to 2000 characters; it has no metric, host or group), **Width (1-12)** and
    **Height (rows, 2-12)**, then **Add Panel**.
 4. Click **Done** to leave edit mode. In edit mode each panel has **Edit**
    and **Remove**, and the header has **Delete Dashboard**.
+5. To let others view it, click **Share**, tick **Every user** or the access
+   groups, and click **Save sharing**. See
+   [Share a dashboard](#share-a-dashboard).
 
 | Chart type | Shows |
 |---|---|
@@ -393,6 +403,10 @@ The dashboard switcher in the header (**Overview**, your dashboards, and
 | Gauge | The average of all samples |
 | Heatmap | Hosts against time |
 | Table | Every sample: host, time, value |
+| Top list | The hosts ranked by their average over the range, highest or lowest first, cut to **Hosts shown**; each opens its device page |
+| Status | The current health of the devices of the chosen host and group, as the Devices panel rates them: a count per status (Healthy, Reachable, Warning, Critical, Down, Unknown) and the worst devices first, cut to **Devices shown**; a polled device with no ping reply and no SNMP health is **Unknown**; a device not polled yet is not listed |
+| Text | A note you type, shown exactly as typed with its line breaks. It is plain text: HTML or markup in it is shown as written and does nothing, and a `$host` or `$group` in it is not replaced. Text past 2000 characters is cut |
+| Alert list | The newest alerts of the chosen severity and state (open and acknowledged, open only, acknowledged only, or resolved), for one host or every host; each shows its severity, device, message and age, and opens its alert page. Only alerts the account may see are listed, as on Monitoring > Alerts |
 
 The metric names are the ones the monitoring poller records; see
 [Metrics collected](monitoring.md#metrics-collected). With a `$host`
@@ -409,6 +423,57 @@ markers with them, like the Dashboard itself.
 
 There is no drag-and-drop layout: each panel has a width and height on a
 12-column grid and the panels fill the grid one after another.
+
+### Share a dashboard
+
+A new dashboard is yours alone. **Share** in its header (shown to its owner
+and to admins) sets who else may view it:
+
+- **Every user (role: user)**: everyone with the `dashboard` feature.
+- **Access group**: the members of that group who have the `dashboard`
+  feature. You can pick the groups you belong to; an admin can pick any.
+- Nothing ticked: nobody but you and admins. Untick everything to stop sharing.
+
+People it is shared with find it in their dashboard list as **Shared by** its
+owner, and can only view it: the owner and admins keep **Share**, **Edit** and
+**Delete**. They see its name, description, panel titles and text notes as
+you wrote them. Panel data is read as the person viewing: each panel shows
+only the devices that person may see, and needs the `monitoring` feature.
+
+### Export and import a dashboard
+
+**Export** in a dashboard's header (shown to everyone who may open it) saves
+the dashboard as a `.json` file: its name, description, variables, layout and
+panels with their queries, options and positions. The file holds no ids,
+owner or sharing.
+
+**Import** on the Dashboards list reads such a file and makes a new dashboard
+that is yours alone (not shared), then opens it. Importing the same file twice
+makes two dashboards. The file is checked whole before anything is stored:
+if any part is refused (wrong format or version, a blank name, a panel type
+that does not exist, a position out of range, more than 100 panels or about
+1 MB) you get a message naming each field and no dashboard is created. A panel
+that points at a device or host group by its number is accepted only when that
+device or group exists here and you may see it; a number that does not exist
+and one you may not see get the same answer. A file exported from another
+Plexus therefore usually needs those panels set to **All hosts** first, since
+device numbers differ between installations.
+
+### Wall mode
+
+**Wall** in a dashboard's header shows that dashboard full screen with only its
+title and panels, for a screen on a wall. Where the browser refuses full
+screen the dashboard fills the window instead. Pick **Rotate dashboards** to
+move on to the next dashboard every 15 s to 5 min; it steps through the custom
+dashboards you may open (your own and those shared with you), wraps round, and
+goes to the first when the one shown is deleted or no longer shared. With one
+dashboard, or **No rotation**, it stays put. Panels keep refreshing as usual.
+**Exit wall** or Esc leaves it; a reload also leaves it, and rotation is not
+saved.
+
+Leaving an access group, or deleting the group, ends the access. Changes of
+sharing are recorded in the audit log. If the owner's account is deleted, the
+dashboard stays shared until an admin changes it.
 
 ## Rules worth knowing
 
@@ -437,11 +502,12 @@ There is no drag-and-drop layout: each panel has a width and height on a
   longer range selected they show their longest and say so.
 - **Metric resolution.** Custom dashboard panels read raw samples for ranges
   up to 2 hours, hourly rollups up to 2 days, and daily rollups beyond.
-- **Custom dashboards are personal.** A non-admin user sees and changes only
-  the dashboards they created. An admin sees all of them. Deleting a
+- **Custom dashboards are personal until shared.** A non-admin user sees the
+  dashboards they created and those [shared](#share-a-dashboard) with them,
+  and changes only their own. An admin sees and changes all of them. Deleting a
   dashboard deletes its panels. A dashboard created with the API token, or
   created before Plexus recorded the creator, has no owner and only admins
-  can open it.
+  can open it, unless an admin shares it.
 - **Panel data needs `monitoring`.** Custom dashboard panels read
   `/api/metrics/query`, which needs the `monitoring` feature.
 
@@ -463,7 +529,10 @@ There is no drag-and-drop layout: each panel has a width and height on a
 | See the access points that need a location (Needs attention) | The `floor-plan` feature; the floors of your object scope |
 | Add source, most setup steps | Admin |
 | Create a custom dashboard | The `dashboard` feature |
-| View, change or delete a custom dashboard | Its owner, or an admin |
+| View a custom dashboard | Its owner, an admin, or the `dashboard` feature and a role or access group it is shared with |
+| Export a custom dashboard | Anyone who may view it |
+| Import a dashboard file | The `dashboard` feature; each device or host group the file names must be one you may see |
+| Change, share or delete a custom dashboard | Its owner, or an admin |
 | See data in custom dashboard panels | The `monitoring` feature |
 
 ## API
@@ -483,7 +552,10 @@ API. The full list is in [API reference](api-reference.md).
 | `GET /api/dashboard/checks` | Counts per state of services, synthetic probes and path tests, SLA compliance by host, and devices with open advisories. A section whose feature the caller lacks (`monitoring`; `software`) is left out |
 | `POST /api/monitoring/alerts/{alert_id}/acknowledge` | Acknowledge one alert (**Acknowledge** in Active Alerts) |
 | `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers. `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
-| `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards |
+| `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards. Each has `can_edit`, and for those who may change it `shared_with`: `{"roles": ["user"], "groups": [3]}` (access group ids; both empty: shared with nobody). Set `shared_with` with `PUT`; leaving it out keeps the sharing. A role that does not exist, or a group you may not share with, is a `422` |
+| `GET /api/dashboards/{id}/export` | The dashboard as a file: `format` `plexus-dashboard`, `version` 1, `name`, `description`, `variables`, `layout` and `panels` (`title`, `chart_type`, `metric_query`, `options`, `grid` x, y, w, h); anyone who may open it |
+| `POST /api/dashboards/import` | Body: an exported file. Makes a private dashboard owned by the caller and answers `201` with it; `422` with `detail.fields` (one entry per failing field) and nothing stored when the file is malformed or names a host or group the caller may not read |
+| `GET /api/dashboards/{id}/share-options` | The access groups you may share it with (`id`, `name`); its owner or an admin |
 | `POST /api/dashboards/{id}/panels`, `PUT/DELETE /api/dashboards/{id}/panels/{panel_id}` | Panels |
 | `GET /api/metrics/query?metric=&host=&range=&step=&group=` | The data of a panel. `start` and `end` (ISO 8601, both) replace `range` |
 
