@@ -64,6 +64,13 @@ top right corner. It saves the chart as it is drawn now, on the page's
 background colour and at twice the screen size, as `<name>.png`. If the image
 cannot be made, hovering the button says so and a click tries again.
 
+**Download as CSV.** Next to **PNG**, a **CSV** button saves the series the
+chart shows as `<name>.csv`: a `Time (UTC)` column in ISO 8601 form (earliest
+first), then one column per series. A time one series has and another lacks
+leaves that cell blank, not 0. Two series with the same name get `(2)`, `(3)`
+after it. The file opens in a spreadsheet as UTF-8, and a series name that
+starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
+
 ## The panels, top to bottom
 
 | Panel | What it shows | Data source |

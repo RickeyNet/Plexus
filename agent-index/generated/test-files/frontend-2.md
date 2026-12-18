@@ -4,6 +4,16 @@
 
 Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
+## netcontrol/static/frontend/src/pages/Reports/
+
+- `CircuitFormModal.test.tsx`
+- `ScheduleFormModal.test.tsx`
+- `helpers.test.ts`
+
+## netcontrol/static/frontend/src/pages/Routing/
+
+- `RoutingModals.test.tsx`
+
 ## netcontrol/static/frontend/src/pages/Settings/
 
 - `AccessGroupModal.test.tsx`

@@ -52,6 +52,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `breadcrumbs.test.ts`
 - `bulkImport.test.ts`
 - `changeTypes.test.ts`
+- `chartCsv.test.ts`: CSV export of a chart's displayed series: UTC timestamps in order, unique headers, blank cells for missing samples, and escaping through th…
 - `chartFormat.test.ts`
 - `chartImage.test.ts`: PNG export of a chart: the saved bytes are a real PNG on the page background, an empty or failed render is refused, and the file name is sa…
 - `chartLayout.test.ts`
@@ -351,13 +352,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Organization/
 
 - `OrganizationModals.test.tsx`
-
-## netcontrol/static/frontend/src/pages/Reports/
-
-- `CircuitFormModal.test.tsx`
-- `ScheduleFormModal.test.tsx`
-- `helpers.test.ts`
-
-## netcontrol/static/frontend/src/pages/Routing/
-
-- `RoutingModals.test.tsx`

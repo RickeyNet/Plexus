@@ -25,8 +25,8 @@ export function lineChartTop(seriesCount: number, yAxisName?: string): number {
   return yAxisName ? LEGEND_ROW + AXIS_NAME_ROOM : AXIS_NAME_ROOM;
 }
 
-// The width the PNG button takes on the top right.
-const DOWNLOAD_BUTTON_ROOM = 64;
+// The width the PNG and CSV buttons take on the top right.
+const DOWNLOAD_BUTTON_ROOM = 112;
 
 /**
  * The legend's right padding in pixels. With the PNG button on the top right

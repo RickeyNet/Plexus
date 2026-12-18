@@ -1942,6 +1942,12 @@ not queued (each needs a choice first).
   `lib/chartImage.ts`, `lib/chartImage.test.ts`, `lib/echart.tsx`,
   `docs/dashboard.md`. Left: drag zoom, CSV export, per-series statistics,
   chart marks on the device charts.
+  Slice 5 of 8 done 2026-12-17: **CSV download** next to the PNG button on
+  every shared line chart: one `Time (UTC)` column, one column per displayed
+  series, blank cells for missing samples, unique headers, escaped text.
+  Files: `lib/chartCsv.ts`, `lib/chartCsv.test.ts`, `lib/echart.tsx`,
+  `lib/chartLayout.ts`, `docs/dashboard.md`. Left: drag zoom, per-series
+  statistics, chart marks on the device charts.
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

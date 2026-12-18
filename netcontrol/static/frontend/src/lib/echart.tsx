@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { downloadChartCsv } from './chartCsv';
 import { downloadChartPng } from './chartImage';
 import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
 import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
@@ -240,6 +241,7 @@ export function TimeSeriesChart({
   }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, canSave, theme]);
 
   const [saveError, setSaveError] = useState(false);
+  const [csvError, setCsvError] = useState(false);
   const savePng = () => {
     const chart = chartRef.current;
     try {
@@ -251,22 +253,41 @@ export function TimeSeriesChart({
     }
   };
 
+  const saveCsv = () => {
+    try {
+      downloadChartCsv(series, downloadName);
+      setCsvError(false);
+    } catch {
+      setCsvError(true);
+    }
+  };
+
   // The plot div keeps its place in the tree whether or not the button shows:
   // useEChart is bound to that element once, at mount.
   return (
     <div style={{ position: 'relative', width: '100%', height }}>
       <div ref={ref} style={{ width: '100%', height: '100%' }} />
       {canSave && (
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          style={{ position: 'absolute', top: 0, right: 0, opacity: 0.7 }}
-          aria-label="Download chart as PNG"
-          title={saveError ? 'The chart could not be saved. Click to try again.' : 'Download chart as PNG'}
-          onClick={savePng}
-        >
-          PNG
-        </button>
+        <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Download chart as PNG"
+            title={saveError ? 'The chart could not be saved. Click to try again.' : 'Download chart as PNG'}
+            onClick={savePng}
+          >
+            PNG
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Download chart data as CSV"
+            title={csvError ? 'The data could not be saved. Click to try again.' : 'Download chart data as CSV'}
+            onClick={saveCsv}
+          >
+            CSV
+          </button>
+        </div>
       )}
     </div>
   );

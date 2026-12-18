@@ -14,6 +14,7 @@
 - `breadcrumbs.ts`: Breadcrumb trail for the shell's top bar.
 - `bulkImport.ts`: Bulk import (CSV / YAML / JSON) - the object types, request building and report helpers the shared ImportDialog uses.
 - `changeTypes.ts`: Change types shared by deployments and risk analyses.
+- `chartCsv.ts`: exports CsvSeries, chartSeriesRows, chartSeriesCsv, downloadChartCsv
 - `chartFormat.ts`: Value formatters shared by the ECharts wrappers (axis ticks and tooltips).
 - `chartImage.ts`: The chart as PNG bytes on the page's own background, so the axis text stays readable in the dark theme (a transparent image would show it o…
 - `chartLayout.ts`: The layout and time decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`).
