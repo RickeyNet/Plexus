@@ -38,7 +38,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+42 files)
 - Routes (60): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+54)
 - Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+274)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+275)
 
 ## `ipam_allocations`
 

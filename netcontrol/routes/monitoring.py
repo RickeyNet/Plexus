@@ -5460,6 +5460,64 @@ async def sla_summary(
     return await db.get_sla_summary(group_id, days, **await group_filter(request))
 
 
+# The SLA list as a CSV: one column per thing the list shows.
+_SLA_CSV_COLUMNS = (
+    "Hostname",
+    "IP address",
+    "Period (days)",
+    "Uptime (%)",
+    "Unknown time (seconds)",
+    "Down time (seconds)",
+    "Average latency (ms)",
+    "Jitter (ms)",
+    "Average packet loss (%)",
+    "SLA status",
+)
+_SLA_STATUS_LABELS = {"met": "Met", "warn": "At risk", "breach": "Missed", "no_data": "No data"}
+
+
+def _sla_csv_row(host: dict, days: int) -> list[Any]:
+    return [
+        host.get("hostname"),
+        host.get("ip_address"),
+        days,
+        host.get("uptime_pct"),
+        host.get("unknown_seconds"),
+        host.get("down_seconds"),
+        host.get("avg_latency_ms"),
+        host.get("jitter_ms"),
+        host.get("avg_packet_loss_pct"),
+        _SLA_STATUS_LABELS.get(host.get("sla_status") or "", "No targets"),
+    ]
+
+
+@router.get("/api/sla/summary/export")
+@scoped("list")
+async def sla_summary_export(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+    q: str = Query(default="", max_length=200),
+):
+    """The SLA list as a CSV file: the devices of ``GET /api/sla/summary``
+    (same ``group_id`` and ``days``) the caller may read, narrowed to those
+    whose name or address holds ``q`` (the list's search), in the list's
+    order, with the columns the list shows."""
+    summary = await db.get_sla_summary(group_id, days, **await group_filter(request))
+    needle = q.strip().lower()
+    hosts = [
+        h
+        for h in summary["hosts"]
+        if not needle or needle in (h.get("hostname") or "").lower() or needle in (h.get("ip_address") or "").lower()
+    ]
+    csv_text = await asyncio.to_thread(csv_document, _SLA_CSV_COLUMNS, [_sla_csv_row(h, days) for h in hosts])
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=sla.csv"},
+    )
+
+
 @router.get("/api/sla/compliance")
 @scoped("list")
 async def sla_compliance(
@@ -5679,6 +5737,58 @@ async def availability_summary_api(
     days: int = Query(default=30, ge=1, le=365),
 ):
     return await db.get_availability_summary(group_id, days, **await group_filter(request))
+
+
+# The Availability list as a CSV: one column per thing the list shows.
+_AVAILABILITY_CSV_COLUMNS = (
+    "Hostname",
+    "IP address",
+    "Period (days)",
+    "State",
+    "Uptime (%)",
+    "Unknown time (seconds)",
+    "Down time (seconds)",
+    "Outages",
+    "Last outage started",
+    "Last outage ended",
+)
+
+
+def _availability_csv_row(host: dict, days: int) -> list[Any]:
+    last = host.get("last_outage") or {}
+    return [
+        host.get("hostname"),
+        host.get("ip_address"),
+        days,
+        host.get("current_state"),
+        host.get("uptime_pct"),
+        host.get("unknown_seconds"),
+        host.get("down_seconds"),
+        host.get("outage_count"),
+        last.get("down_at"),
+        last.get("up_at"),
+    ]
+
+
+@router.get("/api/availability/summary/export")
+@scoped("list")
+async def availability_summary_export(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+):
+    """The Availability list as a CSV file: the devices of
+    ``GET /api/availability/summary`` (same ``group_id`` and ``days``) the
+    caller may read, in the list's order, with the columns the list shows."""
+    summary = await db.get_availability_summary(group_id, days, **await group_filter(request))
+    csv_text = await asyncio.to_thread(
+        csv_document, _AVAILABILITY_CSV_COLUMNS, [_availability_csv_row(h, days) for h in summary["hosts"]]
+    )
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=availability.csv"},
+    )
 
 
 @router.get("/api/availability/transitions")

@@ -1116,6 +1116,16 @@ export function useAvailabilitySummary(
   });
 }
 
+/** GET path of the Availability list as a CSV file: the same period and group. */
+export function availabilityExportPath(groupId: number | null, days: number): string {
+  return `/api/availability/summary/export${queryString({ group_id: groupId, days })}`;
+}
+
+/** GET path of the SLA list as a CSV file: the same period, group and device search. */
+export function slaExportPath(days: number, search = '', groupId: number | null = null): string {
+  return `/api/sla/summary/export${queryString({ group_id: groupId, days, q: search.trim() })}`;
+}
+
 export function useAvailabilityOutages(
   params: { groupId?: number | null; hostId?: number | null; days?: number; limit?: number } = {},
 ) {

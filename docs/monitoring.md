@@ -3337,6 +3337,14 @@ row) opens its outages and state changes (`?host=<id>`), whose
 **Component** column says which: `device`, or the interface, with links to
 the device page and its SLA detail. An outage with no end is **Ongoing**.
 
+**Export CSV** in the toolbar downloads `availability.csv` with the devices the
+table lists for the **Period** and **Group** chosen (you see only those you may
+read): name, address, the period in days, state, uptime, time with no known
+state and down time in seconds, outages, and when the last outage started and
+ended (`GET /api/availability/summary/export`). With no device in the group
+it holds only the column names. Text a spreadsheet could read as a formula is
+prefixed with an apostrophe.
+
 **Integrations** (`/monitoring/availability/integrations`) shows the same
 for what Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP
 report (sites, devices, uplinks, tunnels, cloud connections, each named by

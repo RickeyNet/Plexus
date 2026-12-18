@@ -71,6 +71,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `DELETE /api/sla/targets/{target_id}` → `sla_target_delete` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/admin/monitoring` → `admin_get_monitoring_config` (admin_router) · deps: `require_admin`
 - `GET /api/availability/outages` → `availability_outages_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/availability/summary/export` → `availability_summary_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/summary` → `availability_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/topology/entity` → `topology_availability_entity_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/topology/metrics` → `topology_availability_metrics_api` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -110,6 +111,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/sla/compliance/history` → `sla_compliance_history` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/sla/compliance` → `sla_compliance` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/sla/host/{host_id}` → `sla_host_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/sla/summary/export` → `sla_summary_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/sla/summary` → `sla_summary` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/sla/targets` → `sla_targets_list` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/admin/monitoring/run-now` → `admin_run_monitoring_now` (admin_router) · deps: `require_admin`

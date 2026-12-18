@@ -2032,7 +2032,7 @@ not queued (each needs a choice first).
   name; only alerts of readable hosts, hostless alerts only for unrestricted callers; opens `/monitoring/alerts/<id>`);
   files: `netcontrol/routes/global_search.py`, `routes/db/monitoring.py`, `tests/test_global_search.py`,
   `components/HeaderSearch.tsx`, `api/search.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: none.
-- [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
+- [x] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
   memory, errors and peak rate. **Finish:** a top list page with a chosen
   count for utilization percent, loss, response time, flapping interfaces
   and most alerts, and CSV export of the Devices, Alerts, Events,
@@ -2076,6 +2076,13 @@ not queued (each needs a choice first).
   `netcontrol/routes/monitoring.py`, `netcontrol/routes/metrics_engine.py`, `tests/test_monitoring_list_paging.py`,
   `tests/test_event_viewer.py`, `api/monitoring.ts`, `pages/Monitoring/AlertsTab.tsx`, `EventsTab.tsx` and their tests,
   `docs/monitoring.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: CSV export of the Availability and SLA lists.
+  Slice 6 of 6 done 2026-12-18: **CSV export of the Availability and SLA lists**: `GET /api/availability/summary/export`
+  and `GET /api/sla/summary/export` (feature `monitoring`, object scoped) take the list's period (`days`, 1 to 365) and
+  group, the SLA one also the device search (`q`), and return the readable devices in the list's order (an empty result is
+  the header only; text cells guarded against formulas; the Availability list's outages table is not exported);
+  **Export CSV** on the Availability and SLA tabs with the period, group and search shown; files: `netcontrol/routes/monitoring.py`,
+  `tests/test_availability_sla_export.py`, `api/monitoring.ts`, `pages/Monitoring/AvailabilityTab.tsx`, `SlaTab.tsx` and their
+  tests, `docs/monitoring.md`, `docs/sla-monitoring.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: none.
 - [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
   neighbors list, no link to the map from a device or an alert; the
   interface table has no search, sort, alias or trend; the interface detail

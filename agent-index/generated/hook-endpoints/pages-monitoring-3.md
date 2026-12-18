@@ -25,6 +25,8 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useSlaCompliance`: `GET /api/sla/compliance` → `netcontrol/routes/monitoring.py:sla_compliance` · used by `pages/Monitoring/SlaTab.tsx`
 - `useSlaComplianceHistory`: `GET /api/sla/compliance/history` → `netcontrol/routes/monitoring.py:sla_compliance_history` · used by `pages/Monitoring/SlaTab.tsx`
 - `useAvailabilitySummary`: `GET /api/availability/summary` → `netcontrol/routes/monitoring.py:availability_summary_api` · used by `pages/Dashboard/AvailabilityPanel.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
+- `availabilityExportPath`: `/api/availability/summary/export` (link) → `netcontrol/routes/monitoring.py:availability_summary_export` · used by `pages/Monitoring/AvailabilityTab.tsx`
+- `slaExportPath`: `/api/sla/summary/export` (link) → `netcontrol/routes/monitoring.py:sla_summary_export` · used by `pages/Monitoring/SlaTab.tsx`
 - `useAvailabilityOutages`: `GET /api/availability/outages` → `netcontrol/routes/monitoring.py:availability_outages_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
 - `useAvailabilityTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`
 - `useCapacityPlanning`: `GET /api/metrics/capacity-planning` → `netcontrol/routes/metrics_engine.py:capacity_planning` · used by `pages/Monitoring/CapacityTab.tsx`
@@ -82,15 +84,3 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
 - `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
-
-## netcontrol/static/frontend/src/api/remotePollers.ts
-
-- `useRemotePollers`: `GET /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:list_pollers` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useCreateRemotePoller`: `POST /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:create_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useUpdateRemotePoller`: `PUT /api/admin/remote-pollers/{id}` → `netcontrol/routes/remote_pollers.py:update_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useRotateRemotePollerToken`: `POST /api/admin/remote-pollers/{id}/token` → `netcontrol/routes/remote_pollers.py:rotate_poller_token` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useDeleteRemotePoller`: `DELETE /api/admin/remote-pollers/{id}` → `netcontrol/routes/remote_pollers.py:delete_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `usePollerChoices`: `GET /api/remote-pollers` → `netcontrol/routes/remote_pollers.py:poller_choices` · used by `lib/usePolledByDraft.ts`, `pages/Monitoring/RunFromField.tsx`
-- `useHostPoller`: `GET /api/hosts/{hostId}/poller` → `netcontrol/routes/remote_pollers.py:get_host_poller` · used by `lib/usePolledByDraft.ts`
-- `useGroupPoller`: `GET /api/inventory/{groupId}/poller` → `netcontrol/routes/remote_pollers.py:get_group_poller` · used by `lib/usePolledByDraft.ts`
-- `useSavePolledBy`: `PUT /api/inventory/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_group_poller`; `PUT /api/hosts/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_host_poller` · used by `lib/usePolledByDraft.ts`

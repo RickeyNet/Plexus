@@ -90,17 +90,17 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - (+4 files)
-- Callers (77 in 36 files):
-  - `netcontrol/routes/monitoring.py` (30): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+27)
+- Callers (78 in 36 files):
+  - `netcontrol/routes/monitoring.py` (31): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+28)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
   - (+30 files)
-- Routes (23): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+17)
-- Requested by (23): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+17)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+77)
+- Routes (24): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+18)
+- Requested by (24): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+18)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+78)
 
 ## `monitoring_incidents`
 
@@ -133,17 +133,17 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/poll_intervals.py`: `get_last_poll_states`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - (+2 files)
-- Callers (28 in 12 files):
-  - `netcontrol/routes/monitoring.py` (11): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+8)
+- Callers (29 in 12 files):
+  - `netcontrol/routes/monitoring.py` (12): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+9)
   - `netcontrol/health_history.py` (4): `history`, `record`, `rollup` (+1)
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
   - `netcontrol/routes/geolocation.py`: `geo_overview_api`, `get_geo_site_flagged_hosts_api`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/app.py`: `_build_dashboard`
   - (+6 files)
-- Routes (6): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
-- Requested by (6): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py` (+36)
+- Routes (7): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary` (+1)
+- Requested by (7): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:slaExportPath`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary` (+1)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+37)
 
 ## `notification_outbox`
 
@@ -178,14 +178,3 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_oncall_rotations` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
   - `netcontrol/routes/escalation_policies.py:update_oncall_rotation` uses `update_oncall_rotation` · `PUT /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
 - Candidate tests: `tests/test_escalation_policies.py`
-
-## `opnsense_alias_tables`
-
-- Created in: 0123_add_opnsense_alias_tables
-- Queries (3):
-  - `routes/db/opnsense_alias_tables.py`: `get_opnsense_alias_table_versions`, `get_opnsense_alias_tables`, `replace_opnsense_alias_tables`
-- Callers (3):
-  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_opnsense_alias_table_versions`, `get_opnsense_alias_tables`
-  - `netcontrol/routes/opnsense_collection.py:store_alias_tables` uses `replace_opnsense_alias_tables`
-  - `netcontrol/routes/opnsense_rules.py:alias_tables_for_host` uses `get_opnsense_alias_tables`
-- Candidate tests: `tests/test_opnsense_alias_tables.py`

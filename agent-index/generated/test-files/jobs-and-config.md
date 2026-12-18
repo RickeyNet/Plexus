@@ -8,6 +8,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 
 - `test_ansible_inventory.py`: Tests for the Ansible dynamic inventory provider.
 - `test_ansible_run_dirs.py`: Ansible run directories.
+- `test_availability_sla_export.py`: The Availability and SLA lists as CSV files: the same period, group and search as the lists, the caller's object scope, an empty result as…
 - `test_availability_state_index.py`: The newest availability state per entity is read from an index (``idx_avail_transitions_entity``, migration 0198), not by reading every tra…
 - `test_builtin_templates.py`: Tests for the config templates that ship with Plexus.
 - `test_compliance_bulk_assign.py`: Bulk compliance assignments of host profiles to inventory groups.

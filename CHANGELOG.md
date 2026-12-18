@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: the **Availability** and **SLA** lists (Availability & SLA) each have an **Export CSV** button that downloads the devices you may see for the period and group set (the SLA list also narrowed by its search), with their uptime, outage or latency figures; an empty result downloads just the column names.
 - Monitoring: the **Alerts** list and the **Events** list (syslog and traps) each have an **Export CSV** button that downloads every alert or event matching the filters you set, across all pages and only those you may see.
 - Monitoring: the **Devices** list has an **Export CSV** button that downloads every device matching the search and filters you set, across all pages and only those you may see, with its state, top reason, open alerts, CPU, memory, interface and tunnel counts, uptime and last poll.
 - Monitoring: the **Top Lists** page also ranks the interfaces that changed between up and down most often (with their last change) and the devices with the most alerts raised (with how many are open and critical) over the chosen period, with the same count. An interface's first sighting is not a change, and alerts of no device are not counted. See [Top lists](docs/dashboard.md#top-lists).
