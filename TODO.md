@@ -1946,8 +1946,12 @@ not queued (each needs a choice first).
   every shared line chart: one `Time (UTC)` column, one column per displayed
   series, blank cells for missing samples, unique headers, escaped text.
   Files: `lib/chartCsv.ts`, `lib/chartCsv.test.ts`, `lib/echart.tsx`,
-  `lib/chartLayout.ts`, `docs/dashboard.md`. Left: drag zoom, per-series
-  statistics, chart marks on the device charts.
+  `lib/chartLayout.ts`, `docs/dashboard.md`. Left: drag zoom, chart marks on the device charts.
+  Slice 6 of 8 done 2026-12-17: **Stats** button on every shared line chart
+  opens minimum, average, maximum and 95th percentile (nearest rank) per
+  series; empty series show No data. Files: `lib/chartStats.ts`,
+  `lib/chartStats.test.ts`, `lib/echart.tsx`, `docs/dashboard.md`. Left: drag
+  zoom, chart marks on the device charts.
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

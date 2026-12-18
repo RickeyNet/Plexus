@@ -71,6 +71,8 @@ leaves that cell blank, not 0. Two series with the same name get `(2)`, `(3)`
 after it. The file opens in a spreadsheet as UTF-8, and a series name that
 starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
+**Statistics.** A **Stats** button next to **CSV** opens a table over the bottom of the chart with the minimum, average, maximum and 95th percentile (nearest rank) of each series, in the chart's own units. Samples that are not numbers are skipped; a series with no samples shows "No data". Click **Stats** again to hide it.
+
 ## The panels, top to bottom
 
 | Panel | What it shows | Data source |

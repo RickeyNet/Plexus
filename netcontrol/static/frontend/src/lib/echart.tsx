@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { downloadChartCsv } from './chartCsv';
 import { downloadChartPng } from './chartImage';
-import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
+import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFormat';
+import { chartStats, formatStat } from './chartStats';
 import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
@@ -242,6 +243,7 @@ export function TimeSeriesChart({
 
   const [saveError, setSaveError] = useState(false);
   const [csvError, setCsvError] = useState(false);
+  const [showStats, setShowStats] = useState(false);
   const savePng = () => {
     const chart = chartRef.current;
     try {
@@ -287,6 +289,57 @@ export function TimeSeriesChart({
           >
             CSV
           </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Show chart statistics"
+            aria-pressed={showStats}
+            title="Minimum, average, maximum and 95th percentile per series"
+            onClick={() => setShowStats((v) => !v)}
+          >
+            Stats
+          </button>
+        </div>
+      )}
+      {canSave && showStats && (
+        <div
+          style={{
+            position: 'absolute', left: 8, right: 8, bottom: 8, maxHeight: '60%', overflow: 'auto',
+            background: 'var(--surface, var(--bg))', border: '1px solid var(--border)', borderRadius: 6,
+            padding: '4px 8px', fontSize: 12,
+          }}
+        >
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left' }}>Series</th>
+                <th style={{ textAlign: 'right' }}>Min</th>
+                <th style={{ textAlign: 'right' }}>Avg</th>
+                <th style={{ textAlign: 'right' }}>Max</th>
+                <th style={{ textAlign: 'right' }}>95th</th>
+              </tr>
+            </thead>
+            <tbody>
+              {chartStats(series).map((r, i) => {
+                const fmt = (v: number) => formatStat(v, formatAxisValue ?? (yAxisName === 'bps' ? formatBpsValue : undefined)) + (unit && !formatAxisValue ? unit : '');
+                return (
+                  <tr key={i}>
+                    <td>{r.name}</td>
+                    {r.stats ? (
+                      <>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.min)}</td>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.avg)}</td>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.max)}</td>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.p95)}</td>
+                      </>
+                    ) : (
+                      <td colSpan={4} style={{ textAlign: 'right' }}>No data</td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
