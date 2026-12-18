@@ -161,6 +161,20 @@ def listeners(meta: dict) -> list[Listener]:
     return list(dict.fromkeys(found))
 
 
+def single_ports(service: Managed, *, public: bool = False) -> list[str]:
+    """The ports ``service`` is known to take on its public (``public``) or
+    private frontend, each as the Traffic box of Path Mode takes it
+    (``tcp/5439``). A range, every port or a protocol without ports is none."""
+    scope = "public" if public else "private"
+    found: list[str] = []
+    for entry in service.listeners:
+        if entry.protocol not in ("tcp", "udp") or entry.scope not in ("", scope):
+            continue
+        ranges = _port_ranges(entry.ports) or []
+        found += [f"{entry.protocol}/{low}" for low, high in ranges if low == high and 0 < low <= 65535]
+    return list(dict.fromkeys(found))
+
+
 def managed(row: dict) -> Managed:
     """A service of an engine's index (``rid``, ``name``, ``resource_type``, ``meta``)."""
     raw = row.get("meta")

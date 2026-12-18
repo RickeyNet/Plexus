@@ -107,6 +107,9 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .trace .t-dir { margin-top: 6px; }
 .trace .t-hop, .trace .t-item { display: flex; gap: 6px; margin-top: 3px; }
 .trace .t-item { margin-left: 20px; margin-top: 1px; }
+.trace .t-item details { border: 0; }
+.trace .t-item summary { padding: 0; font-weight: 400; }
+.trace .t-item ul { margin: 0; padding-left: 18px; }
 .trace .t-mark { min-width: 1em; text-align: center; flex: none; }
 .trace .t-btn { margin-left: 8px; padding: 1px 8px; font-size: 12px; white-space: normal; text-align: left; }
 .c-ok { color: var(--online); } .c-bad { color: var(--offline); } .c-warn { color: var(--alerting); } .c-muted { color: var(--muted); }
@@ -1066,6 +1069,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   function itemRuleText(rule) {
     return rule.rule + ' · ' + rule.action + ' · ' + RULE_APPLIES[rule.applies] + (rule.note ? '. ' + rule.note : '');
   }
+  // The longest ports line an item shows without being opened, as on the Topology page.
+  var SHORT_PORTS = 60;
   function traceHops(box, hops) {
     (hops || []).forEach(function (hop, index) {
       var mark = statusMark(hop.status), line = el('div', 't-hop');
@@ -1078,12 +1083,18 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         text.appendChild(el('span', 'c-muted', stageLabel(item.stage) + ' · '));
         text.appendChild(el('strong', null, (item.where || '') + ':'));
         text.appendChild(document.createTextNode(' ' + (item.text || '')));
-        if (item.ports) text.appendChild(el('span', 'c-muted', ' Ports: ' + portsText(item.ports) + '.'));
-        if (item.rules && item.rules.length) {
-          var others = el('details'), list = el('ul');
-          others.appendChild(el('summary', 'c-muted', 'Other matching rules (' + item.rules.length + ')'));
-          item.rules.forEach(function (rule) { list.appendChild(el('li', null, itemRuleText(rule))); });
-          others.appendChild(list); text.appendChild(others);
+        var ports = portsText(item.ports), longPorts = !!ports && ports.length > SHORT_PORTS, rules = item.rules || [];
+        if (ports && !longPorts) text.appendChild(el('span', 'c-muted', ' Ports: ' + ports + '.'));
+        if (rules.length || longPorts) {
+          var others = el('details');
+          others.appendChild(el('summary', 'c-muted', rules.length ? 'Other matching rules (' + rules.length + ')' : 'All ports'));
+          if (rules.length) {
+            var list = el('ul');
+            rules.forEach(function (rule) { list.appendChild(el('li', null, itemRuleText(rule))); });
+            others.appendChild(list);
+          }
+          if (longPorts) others.appendChild(el('div', 'c-muted', 'Ports: ' + ports + '.'));
+          text.appendChild(others);
         }
         row.appendChild(text); box.appendChild(row);
       });
@@ -1204,7 +1215,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         var lit = traced ? markTrace(pathReversed[key] && traced.backward ? traced.backward : traced.forward) : false;
         // An internet application is not on the map: only its trace is shown.
         if (!from.n || !to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: false, internet: true, notes: [], traced: traced, lit: lit, ends: ends }); continue; }
-        if (from.n === to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: true, notes: [], traced: traced, lit: lit }); continue; }
+        if (from.n === to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: true, notes: [], traced: traced, lit: lit, ends: ends }); continue; }
         var reach = reachFrom[from.n.id] || (reachFrom[from.n.id] = shortestFrom(from.n));
         var hops = [], tunnels = 0, at = reach[to.n.id];
         while (at) {

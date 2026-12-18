@@ -2333,3 +2333,147 @@ sampled, not read in full.
 - [x] `flow_type LIKE 'cloud_%'` did fall back to a sequential scan under a collation other than C, the default of the Postgres image (113 ms against 15 ms over 30 days of test rows). *Done: the cloud flow views match the three cloud flow types by equality (`routes/db/flows.py` `_CLOUD_FLOW_TYPES_SQL`).*
 - [x] `get_ipam_overview` took 5.7 s on 19,900 hosts, most of it a rescan of every host per duplicate address and an `ip_network` per host. *Done: 0.39 s, same output.* `get_auth_setting` costs about 0.3 ms a call and runs only for MCP tool calls (two reads) and GraphQL (one); not cached, since the setting writes do not all pass one place that could drop it.
 - [x] Trap BER decode ran on the loop per datagram (`netcontrol/routes/metrics_engine.py`): 0.9 ms for a v2c trap with 5 varbinds, 3.9 ms with 30, so a burst of 1,000 traps a second held the loop. *Done 2026-11-29: a decode budget on the loop (0.2 s of each second, `_TRAP_DECODE_BUDGET_SECONDS`); past it, a bounded backlog decoded by a one-worker spawn process pool (`executors.run_in_process("trap_decode")`, codec in `netcontrol/snmp_trap_codec.py`), drops counted (`trap_decode_dropped`); a trap at a full event queue is not decoded. Loop share at 1,000 v2c traps a second from many sources: 85-91% to 10-11%. Left: one worker handles about 1,000 small (about 250 thirty-varbind) traps a second and the rest is dropped and counted; the batch being decoded when the receiver stops is lost uncounted; while a backlog exists an SNMPv3 datagram of a source can be queued ahead of its earlier deferred v2c traps; the bounded backlog with a batch drain repeats the flow collector's decode queue (`flow_collector._drain_loop`).*
+
+## Topology map at 7,000 devices
+
+Measured 2026-12-17 on a scratch database: an invented map of 70 inventory
+groups of 100 devices each (2 core, 8 distribution, 90 access), 7,000 nodes
+and 13,859 discovered links, tidy layout, monitoring off. Browser: headless
+Edge 159, 1600x900 window, device pixel ratio 1, the live page served by the
+Vite dev server (vis-network runs the same code as in the built bundle). One
+machine, so read the times as ratios. A frame is one redraw of the map, timed
+from inside the page; pan is a 60-step mouse drag, zoom 30 wheel steps.
+"Zoomed in" is about 80 devices in view in both. The live map's canvas was
+1268x487, the export's 1310x848 (the export draws more pixels).
+
+| | Live map (`/topology`) | HTML export |
+|---|---|---|
+| Server response | `/api/topology`: 507 ms cold, 20 ms cached; 4.42 MB (210 kB gzip) | `/api/topology/export.html`: 9.0-16.4 s; 11.1 MB |
+| Page load to first map frame | 2.3-2.5 s (data in at 1.2-1.4 s) | 0.5 s after the file is read |
+| Load to map settled (no redraw for 2 s) | 4.0-4.1 s | 0.5 s |
+| Longest task while loading | 1.05-1.08 s | 0.32 s |
+| Frame while panning, whole map (median / p95) | 56-79 / 70-96 ms (13 fps) | 2.6 / 3.9 ms |
+| Frame while zooming, whole map | 77-83 / 93-103 ms (11 fps) | 2.3 / 7.3 ms |
+| Frame while panning, zoomed in | 22-24 / 27-29 ms | 1.2 / 1.7 ms |
+| Frame while zooming, zoomed in | 22 / 24-30 ms | 1.5 / 2.4 ms |
+| JS heap after load | 94 MB | 37 MB |
+
+The same fixes tried on the running page (patched from the test script, no
+product change), frame medians in ms:
+
+| Variant | Pan, whole map | Zoom, whole map | Pan, zoomed in | Zoom, zoomed in |
+|---|---|---|---|---|
+| As shipped | 78.9 | 78.4 | 22.2 | 22.1 |
+| Off-screen links skipped | 78.7 | 80.5 | 3.3 | 4.8 |
+| + nodes drawn as plain dots | 49.7 | 46.5 | 3.1 | 4.3 |
+| + no links while moving (upper bound only) | 21.8 | 23.4 | 1.6 | 2.0 |
+
+### Causes
+
+1. **Every link is drawn on every frame, in view or not.** vis-network skips
+   nodes outside the view (`_drawNodes`,
+   `netcontrol/static/frontend/node_modules/vis-network/standalone/esm/vis-network.js:16562`)
+   but `_drawEdges` and `_drawArrows` (`:16607`, `:16623`) walk all 13,859
+   links, each time working out its style (`Edge.getFormattingValues`,
+   `getColor`, which parses the colour again) and its curve: the tidy layout
+   gives every link a `cubicBezier` or `curvedCW` curve
+   (`netcontrol/static/frontend/src/pages/Topology/Topology.tsx:977-984`).
+   Zoomed in, link drawing was about 70% of the profile; skipping the off-screen
+   ones took a frame from 22 ms to 3.3 ms. The export tests each link's box
+   against the view first (`netcontrol/integrations/meraki/viewer_template.html:549`, `:561`).
+2. **No lighter drawing when zoomed out.** At the whole-map scale (0.03)
+   every device is still a `circularImage` (`Topology.tsx:727-728`): a save,
+   clip, image draw and restore per node, 24% of the profile, and all links
+   are drawn although each is under a pixel wide. The export switches to
+   plain dots and leaves out the LAN links below scale 0.22
+   (`viewer_template.html:548`, `:557`, `:500-503`). Dots alone took the
+   whole-map frame from 79 ms to 50 ms.
+3. **vis-network has a per-node cost of its own.** With dots and no links,
+   7,000 nodes still took 22 ms a frame (style worked out per node per
+   frame, `vis-network.js:23778`, `:24037`) against 2.6 ms in the export.
+   Options cannot remove it: at that scale the map must draw the dots itself.
+4. **The first draw is one long task.** `renderGraph`
+   (`Topology.tsx:1028-1190`) works out the tidy tree, builds 7,000 vis
+   nodes and 13,859 edges and draws the first frame (160 ms) in one 1.05 s
+   task. 242 ms of it is `compareLabels` (`netcontrol/static/frontend/src/pages/Topology/layout.ts:161-166`):
+   `localeCompare` with options builds a new collator on every comparison.
+5. **The fit after loading costs 1.6 s.** The first fit is animated
+   (`Topology.tsx:1351`, 300 ms), and vis-network counts the animation in
+   frames, assuming 60 a second (`vis-network.js:39516`): 18-19 frames of
+   60-170 ms each before the map settles.
+6. **The export is slow on the server, not in the browser.** 8.0 s of its
+   9 s is the detail of each device read one host at a time
+   (`netcontrol/routes/meraki_topology.py:3490-3494`, `collected_sections`
+   in `netcontrol/integrations/meraki/enrich.py:81`: several queries per
+   host, 7,000 hosts in a row). The layout and page take under 1 s
+   (`graph_to_snapshot` 0.48 s, `render_topology_html` 0.23 s). The live
+   map's own API is not the bottleneck.
+
+### Reuse the export's drawing code?
+
+No, not the code; yes, its two ideas. `draw()` in `viewer_template.html`
+draws the export's own snapshot (kinds, site boxes, routes) and has its own
+hit testing, selection and search; the live page needs vis-network for
+dragging and pinning nodes, selection, tooltips, the hierarchical and physics
+layouts, the DataSet diffs of `networkSync.ts` and the Path Mode dimming.
+The template is a standalone file with no imports, so nothing can be shared
+as a module either. Bring its view test (skip what is off screen) and its
+zoomed-out level of detail (dots, no per-link styling) into the live map's
+renderer, a few dozen lines, as in the fixes below.
+
+### Fixes, in order (one change each)
+
+- [x] **Skip off-screen links.** For each new vis-network instance, replace
+  the renderer's `_drawEdges` and `_drawArrows` with the same loop that first
+  tests the link's box (its two ends, padded for the curve) against the view.
+  It is a private vis-network API: pin the version and cover it with a test.
+  Measured: zoomed-in frames 22 ms to 3.3 ms (pan), 22 to 4.8 ms (zoom).
+  Done 2026-12-17: `src/pages/Topology/edgeCulling.ts`, applied in
+  `networkSync.ts`; vis-network pinned to 10.1.5, and `edgeCulling.test.ts`
+  checks the installed copy still has the two loops. Pads the box by half the
+  link's span (curve), half its label width and 40 units. Same seed and
+  script, on the shipped page; "before" puts vis-network's own loops back on
+  the same instance, two rounds each, frame median / p95 in ms:
+
+  | | Pan, whole map | Zoom, whole map | Pan, zoomed in | Zoom, zoomed in |
+  |---|---|---|---|---|
+  | Before | 78.9-84.8 / 102-109 | 79.3-79.6 / 96-101 | 21.2-21.8 / 24-27 | 22.0-22.4 / 28-30 |
+  | After | 83.0-85.3 / 105-107 | 79.7-80.9 / 95-101 | 5.5-5.7 / 8-9 | 6.9-8.6 / 10-13 |
+
+  Zoomed in, 97-334 of 13,790 links are drawn a frame instead of all. The
+  whole map holds every link in view, so it is unchanged: the dots and
+  batched links below are its fixes. Screenshots with and without the patch
+  at nine views (three places, scales 0.25, 0.62, 1.5) match to within one
+  colour level on at most 36 pixels; selecting and dragging a node work.
+- [x] **Fit a large map without animation.** On the first draw of a map over
+  `LARGE_MAP_NODES`, call `fit` with no animation (`Topology.tsx:1351`).
+  Saves about 1.6 s before the map settles at 7,000 devices.
+  Done 2026-12-17: also covers a map over the link limit, and the fit after
+  a force or hierarchical layout. Same seed and script, three loads each;
+  "before" is the same tree with the animated fit put back:
+
+  | | Before | After |
+  |---|---|---|
+  | Page load to first map frame | 1.6-2.5 s | 1.7-2.2 s |
+  | Load to map settled (no redraw for 2 s) | 3.1-4.2 s | 2.0-2.6 s |
+  | Redraws while loading | 19 | 3 |
+
+  The first view is now the one the **Fit** button gives. The animated fit
+  ended zoomed in too far, with the bottom rows of devices outside the view.
+  A 200-device map still animates.
+- [ ] **One collator for label order.** `compareLabels` (`layout.ts:161`)
+  uses one shared `Intl.Collator({ numeric: true, sensitivity: 'base' })`.
+  About 240 ms off the 1.05 s first-draw task; same order.
+- [ ] **Dots when zoomed out.** On a large map below a scale threshold
+  (labels are not drawn there anyway), the renderer's node pass draws each
+  node as a filled circle in its status colour, batched by colour, and the
+  normal pass comes back above it. Measured with vis-network's own dots: 79
+  to 50 ms; drawing them directly removes the per-node cost of cause 3.
+- [ ] **Batched links when zoomed out.** Below the same threshold, draw the
+  links as straight segments, one path per colour, instead of one styled
+  curve each. Keeps the links on screen while moving (the choice noted at
+  `Topology.tsx:1118`) at a fraction of the cost; hiding them altogether
+  measured 50 to 22 ms, so expect close to that.
+- [ ] **Export: read device detail in bulk.** Replace the per-host
+  `collected_sections` loop with queries over all hosts at once (8.0 s of the
+  9 s export at 7,000 devices).

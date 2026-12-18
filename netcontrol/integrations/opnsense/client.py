@@ -47,7 +47,13 @@ from typing import Any
 
 import httpx
 
-from netcontrol.integrations.http_common import RequestPacer, guard_api_host, retry_delay, validate_https_host
+from netcontrol.integrations.http_common import (
+    RequestPacer,
+    connect_failure,
+    guard_api_host,
+    retry_delay,
+    validate_https_host,
+)
 from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -63,6 +69,11 @@ USER_AGENT = "Plexus-OpnsenseTopology/1.0"
 # is a few megabytes).
 MAX_BODY_BYTES = 32 * 1024 * 1024
 _MAX_DETAIL_CHARS = 300
+
+
+# How error messages name the device and the checkbox of its certificate check.
+DEVICE = "the OPNsense firewall"
+CERTIFICATE_OPTION = "Verify the TLS certificate"
 
 
 class OpnsenseApiError(RuntimeError):
@@ -146,6 +157,8 @@ class OpnsenseClient:
         self._max_retries = max(0, int(max_retries))
         self._transport = transport  # injectable for tests (httpx.MockTransport)
         self._client: httpx.AsyncClient | None = None
+        # Why the last request got no HTTP answer.
+        self._failure = ""
         self._pacer = RequestPacer(requests_per_second)
         self._lock = asyncio.Lock()
         # Counters surfaced in the snapshot's collection report.
@@ -190,7 +203,8 @@ class OpnsenseClient:
                     json=body if method == "POST" else None,
                     headers={"Accept": "application/json, */*"},
                 )
-            except httpx.HTTPError:
+            except httpx.HTTPError as exc:
+                self._failure = connect_failure(exc, DEVICE, CERTIFICATE_OPTION)
                 resp = None
             if resp is not None and resp.status_code < 300:
                 if len(resp.content) > MAX_BODY_BYTES:
@@ -200,9 +214,7 @@ class OpnsenseClient:
             retryable = resp is None or rate_limited or resp.status_code >= 500
             if not retryable or attempt >= self._max_retries:
                 if resp is None:
-                    raise OpnsenseApiError(
-                        f"OPNsense {method} {path} failed: could not reach the firewall", transport=True, path=path
-                    )
+                    raise OpnsenseApiError(f"{self._failure} ({method} {path})", transport=True, path=path)
                 raise OpnsenseApiError(
                     f"OPNsense {method} {path} -> HTTP {resp.status_code}",
                     status_code=resp.status_code,

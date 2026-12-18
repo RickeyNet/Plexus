@@ -25,8 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import socket
-import ssl
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -34,10 +32,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from netcontrol.integrations.http_common import RequestPacer, retry_delay
+from netcontrol.integrations.http_common import RequestPacer, retry_delay, unreachable_kind
 from netcontrol.integrations.software.psirt import _error_detail, _text
 from netcontrol.integrations.software.versions import severity_at_least
-from netcontrol.routes.outbound_http import GuardRefusedError, OutboundRequestError, guarded_transport
+from netcontrol.routes.outbound_http import guarded_transport
 
 NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -348,62 +346,6 @@ def _client(timeout: float, transport: httpx.AsyncBaseTransport | None, url: str
         transport=transport or guarded_transport(url),
         headers={"Accept": "application/json", "User-Agent": "Plexus-SoftwareTracker/1.0"},
     )
-
-
-# What ``unreachable_kind`` calls each failure (the connectivity check keys
-# its hints by them).
-UNREACHABLE_GUARD = "guard"
-UNREACHABLE_PROXY = "proxy"
-UNREACHABLE_DNS = "dns"
-UNREACHABLE_REFUSED = "refused"
-UNREACHABLE_TLS = "tls"
-UNREACHABLE_CONNECT_TIMEOUT = "connect_timeout"
-UNREACHABLE_TIMEOUT = "timeout"
-UNREACHABLE_CONNECT = "connect"
-UNREACHABLE_OTHER = "other"
-
-
-def _causes(exc: BaseException) -> list[BaseException]:
-    """``exc`` and the exceptions it was raised from (httpx wraps httpcore,
-    which wraps the socket or TLS error), at most a few deep."""
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and current not in chain and len(chain) < 6:
-        chain.append(current)
-        current = current.__cause__ or current.__context__
-    return chain
-
-
-def unreachable_kind(exc: BaseException) -> tuple[str, str]:
-    """``(kind, reason)`` of a request that got no HTTP answer, in our own
-    words: the outbound address guard's refusal (its own text, naming the
-    host and the rule), a proxy failure, a name that does not resolve, a
-    refused connection, a TLS failure (an untrusted certificate first), a
-    connection or answer timeout, or another connection failure. ``kind`` is
-    one of the ``UNREACHABLE_*`` names."""
-    if isinstance(exc, GuardRefusedError):
-        return UNREACHABLE_GUARD, str(exc)
-    if isinstance(exc, OutboundRequestError):
-        return UNREACHABLE_GUARD, f"refused by the outbound address guard: {exc}"
-    if isinstance(exc, httpx.ProxyError):
-        return UNREACHABLE_PROXY, "the proxy (HTTPS_PROXY) refused or could not open the connection"
-    chain = _causes(exc)
-    texts = " ".join(str(link).lower() for link in chain)
-    if any(isinstance(link, ssl.SSLCertVerificationError) for link in chain) or "certificate_verify_failed" in texts:
-        return UNREACHABLE_TLS, "the server's TLS certificate is not trusted"
-    if any(isinstance(link, ssl.SSLError) for link in chain):
-        return UNREACHABLE_TLS, "the TLS handshake failed"
-    if any(isinstance(link, socket.gaierror) for link in chain):
-        return UNREACHABLE_DNS, "the host name does not resolve"
-    if any(isinstance(link, ConnectionRefusedError) for link in chain):
-        return UNREACHABLE_REFUSED, "the connection was refused"
-    if isinstance(exc, httpx.ConnectTimeout):
-        return UNREACHABLE_CONNECT_TIMEOUT, "no answer in time (the connection was not accepted)"
-    if isinstance(exc, httpx.TimeoutException | TimeoutError):
-        return UNREACHABLE_TIMEOUT, "no answer in time"
-    if isinstance(exc, httpx.ConnectError | OSError):
-        return UNREACHABLE_CONNECT, "could not connect (check DNS, the firewall and HTTPS_PROXY on the Plexus server)"
-    return UNREACHABLE_OTHER, type(exc).__name__
 
 
 def unreachable_reason(exc: httpx.HTTPError) -> str:

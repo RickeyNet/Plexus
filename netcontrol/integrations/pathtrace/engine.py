@@ -68,7 +68,12 @@ from typing import Any
 
 from netcontrol.integrations.cato import network_rules as cato_network_rules
 from netcontrol.integrations.meraki.subnets import site_gateways
-from netcontrol.integrations.pathtrace import apps as trace_apps, policy_routes, ports as port_sets
+from netcontrol.integrations.pathtrace import (
+    apps as trace_apps,
+    policy_routes,
+    ports as port_sets,
+    services as managed_services,
+)
 from netcontrol.integrations.pathtrace.cloud import CloudAdapter
 from netcontrol.integrations.pathtrace.model import (
     ACL,
@@ -1142,6 +1147,29 @@ class Tracer:
         # A public address is one network's alone: it is placed as a typed one is.
         return address, note, None if address in service.public else home, ""
 
+    def _service_ports(self, address: Network, gid: Any, domain: str = "") -> list[str]:
+        """The single ports the managed service at ``address`` on the graph
+        node ``gid`` is known to take (``services.single_ports``), ``[]`` when
+        there is no such service. ``domain`` is the server's name that was
+        looked up at ``address``: it finds a service collected without one."""
+        if address.prefixlen != address.max_prefixlen:
+            return []
+        for adapter in self.clouds.values():
+            frontend = adapter.services.frontends.get(show(address))
+            if frontend is not None:
+                return managed_services.single_ports(frontend, public=True)
+        named = [(adapter, s) for adapter in self.clouds.values() for s in adapter.services.holding(domain)]
+        if _public(address):
+            return managed_services.single_ports(named[0][1], public=True) if len(named) == 1 else []
+        cloud = self._cloud_of(gid)
+        network = cloud[0].network_id(cloud[1]) if cloud else ""
+        if cloud is None or not network:
+            return []
+        service = cloud[0].locate(address, network).get("service") or next(
+            (s for adapter, s in named if adapter is cloud[0] and s.network == network), None
+        )
+        return managed_services.single_ports(service) if service is not None else []
+
     def _looked_up_name(self, domain: str, address: Network, given: Any = None) -> tuple[bool, str, Any, str]:
         """What the address ``domain`` was looked up at says about it, as
         ``(server, note, home, question)``. ``server``: it is a server's name,
@@ -1173,6 +1201,12 @@ class Tracer:
             )
             return True, "", None, question
         note = f"{domain} is the DNS name of {service.label}: traced to {shown}, as looked up."
+        known = [*service.private, *service.public]
+        if _public(address) and known and shown not in known:
+            note = (
+                f"{domain} is a name set on {service.label}, but DNS gives {shown}, "
+                "which is not one of its addresses: traced there, as looked up."
+            )
         # A public address is one network's alone: it is placed as a typed one is.
         return True, note, None if _public(address) else home, ""
 
@@ -1210,7 +1244,11 @@ class Tracer:
         the replies are not traced. A domain that a collected cloud service
         has, or that was found at a private address, is a server's name
         (``_looked_up_name``): the result then carries ``destination_name``
-        in place of ``destination_app``."""
+        in place of ``destination_app``.
+
+        Asked about any traffic to a managed service with known ports, the
+        result's ``destination`` lists them (``service_ports``), for the
+        caller to offer a trace of one."""
         protocol = str(protocol or "").strip().lower()
         protocol = "" if protocol in ("any", "all") else protocol
         if protocol and protocol not in PROTOCOLS:
@@ -1294,6 +1332,10 @@ class Tracer:
         if start["node"] is None and not _public(src):
             result["summary"] = f"{start['address']} is not in a collected subnet, so the trace has no place to start."
             return result
+        if not protocol and not unknown:
+            service_ports = self._service_ports(dst, end["node"], app.domain if app is not None and server else "")
+            if service_ports:
+                result["destination"]["service_ports"] = service_ports
 
         request, request_paths, result["request"] = self._follow(
             _Arrival(node=start["node"], first=True), flow, reply=False, dest=end["node"], sessions={}, passed=set()
@@ -2938,6 +2980,7 @@ class Tracer:
             last = self._new_hop(gid, edges[0].get("id") if edges else None)
             last["items"].extend(found)
             walk.hops.append(last)
+        walk.not_checked.extend(result.get("not_checked") or [])
         translated = net(result.get("translated_dst"))
         if translated is not None and not walk.reply:
             # A public address of an instance, delivered to its private one:

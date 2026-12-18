@@ -6,6 +6,7 @@
 import { DataSet, Network } from 'vis-network/standalone';
 import type { Edge as VisEdge, Node as VisNode, Options } from 'vis-network';
 
+import { cullOffscreenEdges } from './edgeCulling';
 import type { XY } from './layout';
 
 export type ItemId = number | string;
@@ -151,6 +152,8 @@ export class TopologyNetwork {
     const nodeSet = new DataSet<VisNode>(nodeDiff.add);
     const edgeSet = new DataSet<VisEdge>(edgeDiff.add);
     const network = new Network(container, { nodes: nodeSet, edges: edgeSet }, options());
+    // Draw only the links in view: a large map has thousands.
+    cullOffscreenEdges(network);
     this.parts = { network, nodes: nodeSet, edges: edgeSet };
     this.key = key;
     this.container = container;

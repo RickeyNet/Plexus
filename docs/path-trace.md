@@ -78,7 +78,16 @@ subnet or address ends. It takes `tcp/443`, `udp/53`, `443` (TCP), `icmp`,
 or nothing for any traffic. It applies to every traced leg. With nothing
 typed, a rule that opens only some ports gives *allowed in part*, and the
 trace says which ports those are (see [Which ports are
-allowed](#which-ports-are-allowed)). A text the box cannot read is outlined
+allowed](#which-ports-are-allowed)).
+
+When the box is empty and the destination is a collected cloud service whose
+port is known (5439 for a Redshift cluster, for example), a button such as
+**Trace tcp/5439 only** appears under the verdict, one for each known port (up
+to six). Select it to put that port in the box; the traffic never changes on
+its own. Port ranges are not offered. In the API, a trace of any traffic lists
+these ports as `service_ports` of its `destination`.
+
+A text the box cannot read is outlined
 in red and the legs are not traced until it is fixed.
 
 ## The User name box
@@ -644,6 +653,20 @@ never a private address from before a NAT. The replies leave from the
 public address again. The address of an instance that is a device the
 trace follows itself (a vMX, an FTDv) is left to that device's own data.
 
+A trace to an Azure virtual machine's public IP also says:
+
+- **Source address Azure sees**: the address the network security groups
+  are checked against. For a Cato user or site it is the Cato egress
+  address, not the private one; with several possible addresses each is
+  checked, and one Cato does not report is *not known*
+- the result of the subnet's network security group and of the network
+  interface's, one item each with the rule that decides. Both are shown
+  even when the first one blocks
+- **Access list on virtual machine ... itself**: not collected, so not
+  checked. A firewall or a list of allowed addresses on the machine can
+  still refuse traffic that Azure lets in; the summary repeats this under
+  **Not checked**
+
 #### Managed cloud services
 
 The managed services discovery lists in a VPC's, VNet's or network's
@@ -767,6 +790,151 @@ decided yet: a rule that names one stays *unknown* when it matches.
 **Suggestions** (`GET /api/topology/path/apps`) list the applications and
 categories of the catalogs and every application, category and domain the
 rules of the latest snapshots name.
+
+#### What a typed name leads to
+
+A trace of a typed name or URL that Plexus looks up in DNS also shows:
+
+- every address the name resolved to, and the one traced (the source's IP
+  version first)
+- its canonical name, when DNS reports one that differs
+- the collected cloud resource that owns the traced address: a virtual
+  machine, load balancer, firewall or other resource, with its network and
+  subscription (AWS account, GCP project). A load balancer collected with a
+  DNS name and no address is found by that name. When several resources hold
+  the address (the forwarding rules of one GCP load balancer), each is shown
+- where the name is set, when an Azure account is collected: the zone,
+  subscription and record of each collected Azure DNS zone (public or private)
+  that holds it, a wildcard record included. A CNAME is followed into the other
+  collected zones. A record that points at a different address than the lookup
+  gave is warned about (an alias record holds no address and is not compared).
+  A name, or a CNAME target, that no collected zone holds is said to be managed
+  outside the collected Azure zones
+
+When no collected resource owns a public address, the result says so and lists
+the likely reasons: the account is not collected, the DNS record is old, or
+the public IP was released. The record a cloud keeps of the far end of a VPN
+(an office's own gateway) does not count as an owner. A name that cannot be
+looked up says that. Traces
+as of a past date, and those of a user limited to some inventory groups, read
+no cloud collection: they show the addresses and name no owner and no DNS
+record.
+
+### Why a server in Azure cannot be reached by its URL
+
+Use this when a user says that a web server in Azure does not open by its
+URL, and the server itself is up. The trace follows the same steps a
+request does, so each step below is one place to look. The names are
+examples: `app.example.com` is the URL's host, `web-vm-01` a virtual
+machine in the VNet `vnet-app-example` of the subscription
+`sub-example-prod`, with the public IP `198.51.100.20`.
+
+1. **Pick the source, then type the URL.** Turn on **Path Mode** (the
+   button on the Topology page). In the Path card's box, labelled *Add a
+   subnet, IP address, DNS name or internet application…*, pick the source
+   first: an address or subnet that a collected subnet holds, or the DNS name
+   of a collected host. The box takes no other address: one in no collected
+   subnet (a home or VPN public address, usually) is refused with *No
+   collected subnet contains ...*. For such a source, open the trace by its
+   URL instead (step 5). Then type the full URL,
+   `https://app.example.com/login`, as the second pick. Plexus takes its
+   host, `app.example.com`, as the internet application or domain; the
+   scheme, path and port are not looked up. Once the two ends are set, the
+   **Traffic** box appears: type `tcp/443`. Only the host is looked up, and
+   only for a URL in that box; the trace starts from the source you picked.
+
+2. **Read which address the name leads to.** The trace's result lists every
+   address DNS gave the name, and the one it traced (the source's IP
+   version first). A name with two addresses is traced to the first one
+   only; the other is listed, so check it too if the user reaches the server
+   some other way. The lookup is a DNS query from the Plexus server, not from
+   the user's network, so a name whose answer differs by location can differ
+   from what the user gets.
+
+3. **Read which Azure resource the address leads to.** The owner list names
+   the collected resource that holds the traced public address: here
+   `web-vm-01` in `vnet-app-example` and `sub-example-prod`. If nothing owns
+   it, the result says why it may be so: the subscription is not collected,
+   the DNS record is old, or the public IP was released. Fix that first,
+   because the rest of the trace is about the wrong machine until it is
+   right.
+
+4. **Read where the DNS record is set.** Under the same lookup, the DNS
+   records list each collected Azure DNS zone (public or private) that
+   holds the name, with the zone, subscription and record, and follows a
+   CNAME into the other zones. A warning says a record points at a
+   different address from the one DNS gave, which is what a stale record
+   looks like. A note that the name is managed outside the collected zones
+   means the record is set at another DNS provider; look there.
+
+5. **Read the source address Azure sees.** When a flow crosses the
+   internet to a virtual machine's public IP, the trace adds **Source
+   address Azure sees**: the address the network security groups are checked
+   against. It is not the private address of the user's machine. A user on a
+   VPN or the Cato Client may not leave with the public address of their
+   home connection: the VPN or Cato's cloud can give the traffic another
+   one. An allow rule written for the old address then stops matching, and
+   Azure blocks the user even though the rule looks right. Where the address
+   in the item comes from depends on the source:
+
+   - **A Cato user or site** whose traffic leaves to the internet from
+     Cato's cloud: the Cato network rules decide it. The item shows the
+     address the rule leaves from, or each of them when there are several.
+     When Cato does not report it, the item says the address is not known.
+     To trace as a user, pick the user's own address as the source (a Cato
+     Client user owns a `/32` in the list when the client is collected),
+     then type the user name in **User name (optional)**. That box decides
+     the rules that name users or user groups; it does not place the source.
+   - **A public address in a collected subnet, picked as the source**, is
+     used as it is, unless a NAT on the way changes it.
+   - **A private source behind a collected firewall or appliance with source
+     NAT**: the item shows the address the NAT gives the traffic, when that
+     is a public address the trace knows.
+   - **A private source that no NAT on the way gives a known public
+     address**: the item says the address is not known.
+   - **An Appgate user**: with split tunnel, and no entitlement covering the
+     server's public address, the trace stops at the user with *No route*
+     and never reaches Azure, so there is no such item. The Client sends
+     that traffic from the device's own connection. When an entitlement or a
+     default gateway takes the traffic to a Gateway and the trace gets from
+     there to Azure, the item is shown, by the two NAT cases above.
+
+   When Plexus cannot work out the address a VPN leaves from, or the trace
+   stops before Azure, trace again with the user's current public address as
+   the source. Ask the user which public address their connection shows
+   while the VPN is connected (or while it is not, when this traffic does
+   not use it). The Path card's box refuses that address when no collected
+   subnet holds it, so open the trace by its URL, with `trace_src` set to
+   that address, for example
+   `/topology?trace_src=203.0.113.25&trace_dst=app.example.com&trace_traffic=tcp/443`.
+   The map then traces the address as typed, at the map device that has it
+   when one does (see [The URL of a trace](#the-url-of-a-trace)).
+
+6. **Read the two network security groups.** Azure checks inbound traffic
+   against the subnet's network security group first, then against the
+   network interface's of `web-vm-01`. Each has its own item, with the
+   rule that decides, and both are shown even when the first one blocks.
+   The flow is blocked when either group has no rule that allows it.
+   A subnet or interface with no group reads "None applied: Azure allows
+   it". Note that Azure refuses traffic to a Standard public IP that no
+   group allows, so a machine with a Standard IP and no group at all may be
+   reported as allowed when it is not. Plexus does not collect the public
+   IP's SKU yet, so it cannot tell that case apart.
+
+7. **Check the access list on the machine itself.** Plexus does not collect
+   a firewall or an allowed-address list on the virtual machine, so the
+   trace lists **Access list on virtual machine web-vm-01 itself** as not
+   checked, and the summary repeats it under **Not checked**. A host
+   firewall or an application's own address list can still refuse traffic
+   that the two groups let in. Check it on the machine, then compare the
+   source address from step 5 with that list.
+
+If the trace says *allowed* through all of these and the user still cannot
+connect, the cause is outside the trace: the name resolves to another
+address for the user, the server is not listening on the port, or the
+machine's own firewall refuses the flow. When the trace started from an
+address other than the one the user's traffic leaves with, trace again from
+the address step 5 gives, opened by its URL.
 
 ### User and users group criteria
 

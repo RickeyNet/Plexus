@@ -59,8 +59,27 @@ enough; so is **Network Reader**-style access to `Microsoft.Network/*/read`.
 | Needed | Azure resources read |
 |---|---|
 | Always (discovery fails without them) | Virtual networks with their subnets and peerings, ExpressRoute circuits, virtual network gateways, local network gateways, route tables, network security groups, gateway connections |
+| DNS names (skipped when denied) | Public and private DNS zones, their A, AAAA and CNAME records, private zone virtual network links |
 | For the map (skipped when denied) | Public IP addresses, NAT gateways, network interfaces, Azure Firewalls, firewall policy DNAT rules, resource groups, load balancers, application gateways, private endpoints |
 | For traffic history (skipped when denied) | Azure Monitor metrics of the gateway connections and ExpressRoute circuits |
+
+Every public IP address is also listed as a resource of its own under
+**Cloud Visibility**, with its DNS label and full name and the resource that
+holds it (the virtual machine, for one on a network interface). Unattached
+addresses and ones with no address assigned now are listed too.
+
+### DNS zones and records
+
+Discovery reads the subscription's public and private DNS zones and their A,
+AAAA and CNAME records. They are listed under **Cloud Visibility** as `DNS
+zone` and `DNS record` resources. Each record stores its zone, name, values,
+subscription and, for a private zone, the linked virtual networks. An alias
+record has no address of its own: its value is the ID of the Azure resource it
+points at. Other record types are not collected. The records do not change the
+map or a trace's verdict; Path Mode names the one that sets a typed name (see
+[Path trace](path-trace.md#what-a-typed-name-leads-to)). The Plexus server needs the `azure-mgmt-dns` and
+`azure-mgmt-privatedns` packages (in `requirements-cloud.txt`); without them
+the other sections are read and the report says which package is missing.
 
 With a custom role instead of **Reader**, each section of the map needs one
 action; a section whose action is missing is skipped and the report names
@@ -77,6 +96,9 @@ the action to add:
 | Application gateways | `Microsoft.Network/applicationGateways/read` |
 | Private endpoints | `Microsoft.Network/privateEndpoints/read` |
 | Gateway connection and ExpressRoute traffic (Azure Monitor) | `Microsoft.Insights/Metrics/Read` |
+| Public DNS zones and their records | `Microsoft.Network/dnsZones/read`, `Microsoft.Network/dnsZones/recordsets/read` |
+| Private DNS zones and their records | `Microsoft.Network/privateDnsZones/read`, `Microsoft.Network/privateDnsZones/recordsets/read` |
+| Networks linked to private DNS zones | `Microsoft.Network/privateDnsZones/virtualNetworkLinks/read` |
 
 A section that is denied is skipped, not fatal. It is listed with the Azure
 error code and the action it needs under **Report** in the HTML map and as

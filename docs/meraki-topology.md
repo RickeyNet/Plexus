@@ -96,6 +96,14 @@ proxy resolves it).
 Meraki data appears when the group filter is **All groups** (Meraki devices
 belong to no inventory group).
 
+- The **Tidy tree** looks like the HTML export. Each site is a box with a
+  status dot (its worst device) and its name, and links are straight lines:
+  CDP and LLDP alike, a thicker blue one for a stack, dashed for WAN uplinks
+  and VPN tunnels. What it shows depends on the zoom: at 22% and less each
+  device is a status dot and only VPN tunnels are drawn (a search or path
+  highlight brings the links back); names appear above 42%, the model and
+  address under them above 80%, and, with **View > Labels** on, port names
+  above 105%.
 - The map opens in the **Tidy tree** layout, top to bottom. Each source is
   a region of its own, framed and titled, side by side from left to right: the
   inventory, then Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, AWS, Azure and GCP. Links between

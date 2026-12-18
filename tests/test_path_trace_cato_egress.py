@@ -5,6 +5,7 @@ that address, never against the private address it left the user with."""
 
 from __future__ import annotations
 
+import pytest
 from netcontrol.integrations.aws.normalize import build_snapshot as build_aws_snapshot
 from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample as build_aws_sample
@@ -282,3 +283,106 @@ def test_a_private_source_never_reaches_a_clouds_filters():
     assert crossing["status"] == "info" and "no NAT on the way translated 10.88.0.11" in crossing["text"]
     group = _item(request, "security_group", "Security groups of instance sql-public-1")
     assert group["status"] == "unknown" and "10.88.0.11, a private address, so whether" in group["text"]
+
+
+_MANAGER = "203.0.113.95"  # fw-manager-1, an invented firewall manager (10.232.1.20)
+_TYPED = "198.51.100.7"  # a public address typed as the source
+_ASHBURN = "192.0.2.101"  # the Cato sample's Ashburn allocated IP
+_OTHER = "198.51.100.200"  # an address no trace here comes from
+_HTTPS = {"protocol": "tcp", "port": 443}
+_SUBNET_GROUP = "Network security group nsg-subnet on subnet web"
+_NIC_GROUP = "Network security group nsg-nic on interface fw-manager-1-nic0"
+_MACHINE_LIST = "Access list on virtual machine fw-manager-1 itself"
+
+
+def _manager_tracer(
+    monkeypatch, subnet_source: str, nic_source: str, *, egress: tuple[tuple[str, str], ...] = ()
+) -> Tracer:
+    """A firewall manager with a public IP whose subnet and interface groups
+    each let one source in on tcp/443. Madison's traffic to it leaves Cato
+    from the Ashburn allocated IP, or from ``egress`` (id, name)."""
+    west, prefix = azure_sample.WEST, f"{azure_sample.SUBSCRIPTION}:rg-west"
+
+    def rows() -> tuple[list[dict], list[dict]]:
+        resources, connections = azure_sample.build_sample()
+        machine = f"{prefix}:fw-manager-1"
+        resources.append(azure_sample._vm(machine, west, [("web", "10.232.1.20", _MANAGER)], region="westus2"))
+        for name, source, subnets, nics in (
+            ("nsg-subnet", subnet_source, [f"{west}/web"], []),
+            ("nsg-nic", nic_source, [], [f"{machine}-nic0"]),
+        ):
+            rule = azure_sample._rule(f"Admins-{name}", 100, "inbound", "allow", "tcp", "443", source, "*")
+            resources.append(azure_sample._nsg(f"{prefix}:{name}", [rule], subnets, nics, region="westus2"))
+        return resources, connections
+
+    monkeypatch.setitem(globals(), "_azure_rows", rows)
+    raw = _cato_raw()
+    _madison_rule(raw)["destination"]["ip"] = [_MANAGER]
+    if egress:
+        _madison_rule(raw)["configuration"]["allocationIp"] = [_ref(rid, name) for rid, name in egress]
+    return _tracer(raw)
+
+
+@pytest.mark.parametrize(
+    ("source", "seen", "start"),
+    [(_TYPED, _TYPED, {}), ("10.60.20.5", _ASHBURN, _MADISON)],
+    ids=["typed public address", "cato user"],
+)
+@pytest.mark.parametrize("blocked_at", ["", "subnet", "nic"])
+def test_an_azure_vm_by_its_public_address_names_what_decides(monkeypatch, source, seen, start, blocked_at):
+    subnet_source = _OTHER if blocked_at == "subnet" else seen
+    nic_source = _OTHER if blocked_at == "nic" else seen
+    tracer = _manager_tracer(monkeypatch, subnet_source, nic_source)
+    result = tracer.trace(source, _MANAGER, **start, **_HTTPS)
+    request = result["request"]
+
+    address = _item(request, "nat", "Source address Azure sees")
+    assert address["text"].startswith(f"Azure sees the traffic come from {seen}:")
+    assert "10.60.20.5" not in address["text"]
+
+    for level, where, rule in (("subnet", _SUBNET_GROUP, "nsg-subnet"), ("nic", _NIC_GROUP, "nsg-nic")):
+        group = _item(request, "security_group", where)
+        expected = (
+            ("blocked", "Denied by rule DenyAllInBound (65500).")
+            if blocked_at == level
+            else ("ok", f"Allowed by rule Admins-{rule} (100).")
+        )
+        assert (group["status"], group["text"]) == expected
+
+    machine = _item(request, "note", _MACHINE_LIST)
+    assert machine["status"] == "info" and machine["text"].startswith("Not collected")
+    assert result["summary"].endswith(f"Not checked: {_MACHINE_LIST}.")
+    assert result["verdict"] == ("blocked" if blocked_at else "allowed"), result["summary"]
+    if blocked_at:
+        where = _SUBNET_GROUP if blocked_at == "subnet" else _NIC_GROUP
+        assert result["summary"].startswith(f"Blocked at apps-west-vnet, {where}")
+        assert "DenyAllInBound" in result["summary"]
+
+
+def test_an_unknown_egress_address_leaves_both_azure_groups_undecided(monkeypatch):
+    result = _manager_tracer(monkeypatch, _ASHBURN, _ASHBURN).trace("10.88.0.11", _MANAGER, **_DANA, **_HTTPS)
+    request = result["request"]
+    address = _item(request, "nat", "Source address Azure sees")
+    assert address["text"].endswith("so the public address Azure sees is not known.")
+    assert "0.0.0.0" not in address["text"] and "10.88.0.11" not in address["text"]
+    for where, rule in ((_SUBNET_GROUP, "Admins-nsg-subnet"), (_NIC_GROUP, "Admins-nsg-nic")):
+        group = _item(request, "security_group", where)
+        assert group["status"] == "unknown" and rule in group["text"]
+    assert _item(request, "note", _MACHINE_LIST)
+    assert result["verdict"] == "unknown"
+
+
+def test_several_egress_addresses_are_all_named_as_the_source_azure_sees(monkeypatch):
+    egress = (("aip-1", f"NAT IP Ashburn - {_ASHBURN}"), ("aip-2", "NAT IP New York - 192.0.2.102"))
+    tracer = _manager_tracer(monkeypatch, "192.0.2.0/24", _ASHBURN, egress=egress)
+    result = tracer.trace("10.60.20.5", _MANAGER, **_MADISON, **_HTTPS)
+    address = _item(result["request"], "nat", "Source address Azure sees")
+    assert address["text"].startswith(f"Azure sees the traffic come from one of {_ASHBURN}, 192.0.2.102:")
+    assert _item(result["request"], "security_group", _SUBNET_GROUP)["status"] == "ok"
+    assert _item(result["request"], "security_group", _NIC_GROUP)["status"] == "partial"
+
+
+def test_an_azure_vm_by_its_private_address_says_nothing_of_a_public_source(monkeypatch):
+    result = _manager_tracer(monkeypatch, _ASHBURN, _ASHBURN).trace("10.230.2.5", "10.232.1.20", **_HTTPS)
+    wheres = [i["where"] for h in result["request"]["hops"] for i in h["items"]]
+    assert "Source address Azure sees" not in wheres and _MACHINE_LIST not in wheres

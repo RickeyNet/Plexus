@@ -18,6 +18,7 @@
 - `ios_config.py`: The running configuration of a Cisco IOS / IOS-XE, NX-OS, IOS-XR or Arista EOS device, read for path tracing.
 - `junos_config.py`: The running configuration of a Juniper Junos device, read for path tracing.
 - `model.py`: Statuses, stages and matching helpers of a path trace.
+- `name_owner.py`: The collected cloud resource a looked-up name leads to: the machine, load balancer, firewall or other resource that holds the address, with…
 - `offline.py`: Path tracing inside an exported HTML file, and what the server shares with it.
 - `opnsense_config.py` **[large: ~1k lines]**: The configuration of an OPNsense firewall (``config.xml``), read for path tracing and for the firewall's rule views.
 - `opnsense_routes.py`: The live routing table and interface addresses of an OPNsense firewall, as the route capture of its inventory host.

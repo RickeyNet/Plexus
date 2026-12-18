@@ -633,6 +633,12 @@ export interface PathEnd {
   site: string;
   /** Where it is plugged in; absent for a network, an internet address, or without the MAC tracking feature. */
   access?: PathAccess;
+  /**
+   * The ports the collected service at the destination takes ("tcp/5439"), as
+   * the Traffic box takes them; only when any traffic was asked about and at
+   * least one is known.
+   */
+  service_ports?: string[];
 }
 
 /** The switch and port an address was last seen on; `text` says it, or why it is not known. */
@@ -655,6 +661,48 @@ export interface PathDestinationApp {
   categories: string[];
 }
 
+/** What a typed name or URL resolved to, and the collected cloud resources that own the traced address. */
+export interface PathLookup {
+  name: string;
+  addresses: string[];
+  canonical_name: string | null;
+  /** The address traced; null when the name could not be looked up. */
+  address: string | null;
+  /** Every collected resource holding the address; more than one can. */
+  owners: {
+    provider: string;
+    kind: string;
+    name: string;
+    network: string;
+    /** "subscription", "account" or "project". */
+    account_term: string;
+    account: string;
+    account_id: string;
+  }[];
+  /** When `owners` is empty: why nothing is named; may be empty. */
+  note: string;
+  /** The collected Azure DNS records that set the name; null when none were read. */
+  dns?: {
+    /** In the order followed: a CNAME's target comes after it. */
+    records: {
+      name: string;
+      record: string;
+      type: string;
+      values: string[];
+      /** An alias record: `values` name the Azure resource it points at. */
+      alias: boolean;
+      zone: string;
+      private: boolean;
+      subscription: string;
+      subscription_id: string;
+    }[];
+    /** Records that point elsewhere than the lookup did. */
+    warnings: string[];
+    /** Names no collected zone holds. */
+    notes: string[];
+  } | null;
+}
+
 /** A flow traced hop by hop across every device on the map (`GET /api/topology/path`). */
 export interface PathTrace {
   /** False when neither end could be placed; `summary` says why. */
@@ -675,6 +723,8 @@ export interface PathTrace {
   destination_app?: PathDestinationApp | null;
   /** In place of `destination_app` for a server's name: the address it gave. */
   destination_name?: { name: string; address: string } | null;
+  /** Only when a typed name or URL was looked up. */
+  lookup?: PathLookup;
   /** The user the request was traced for, as asked; only when the query named one (`source_user`). */
   source_user?: string;
   /** The past time it was traced as of; only when the query named one. */

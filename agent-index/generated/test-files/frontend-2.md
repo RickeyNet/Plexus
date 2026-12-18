@@ -61,6 +61,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `SavedPathsModal.test.tsx`
 - `SourceFormModal.test.tsx`
 - `addSourceOptions.test.ts`
+- `edgeCulling.test.ts`
 - `exporters.test.ts`
 - `filterlogEvidence.test.ts`
 - `history.test.ts`
@@ -80,10 +81,12 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `savedPaths.test.ts`
 - `sourceFilter.test.ts`
 - `sourceForm.test.ts`
+- `sourceFormConfigs.test.ts`
 - `sourceSetup.test.ts`
 - `summarizeHelpers.test.ts`
 - `sweep.test.ts`
 - `themeRamps.test.ts`
+- `tidyDetail.test.ts`
 - `toolbarModel.test.ts`
 - `traceUrl.test.ts`
 

@@ -1035,6 +1035,11 @@ class Reachability:
         """VNet id -> its address space, which holds more than its subnets do."""
         return {rid: [str(prefix) for prefix in prefixes] for rid, prefixes in self.vnets.items()}
 
+    def resources(self) -> list[dict]:
+        """Every indexed row (``rid``, ``meta`` and its account), for
+        ``pathtrace.name_owner``."""
+        return [row for rows in self._by_type.values() for row in rows.values()]
+
     def services(self) -> list[dict]:
         """The indexed rows of the managed services (``normalize.SERVICE_TYPES``),
         for ``pathtrace.services``."""

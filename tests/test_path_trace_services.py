@@ -28,7 +28,9 @@ from netcontrol.integrations.meraki.subnets import subnet_index
 from netcontrol.integrations.meraki.unified import merge_meraki_into_graph
 from netcontrol.integrations.pathtrace import offline, services
 from netcontrol.integrations.pathtrace.engine import Tracer
+from netcontrol.integrations.pathtrace.model import net
 from netcontrol.routes import meraki_topology
+from netcontrol.routes.path_details import _cloud_holder_at
 
 ACCOUNT = {"id": 1, "name": "Prod", "last_sync_at": "2026-10-01T12:00:00+00:00", "last_sync_status": "success"}
 _CLOUDS = {
@@ -128,6 +130,54 @@ def test_a_gcp_internal_load_balancer_and_a_psc_endpoint():
     assert status == "ok" and "forwarding rule TCP 5432 takes tcp/5432" in text
     psc = tracer.trace("10.240.1.10", "10.240.1.50", protocol="tcp", port=5432)
     assert "It connects to sample:us-central1:sa-db." in _find(psc["request"], "policy", "Private Service Connect")[1]
+
+
+def _service_rows(**meta) -> tuple[list[dict], list[dict]]:
+    """``_twin_rows`` with the metadata of the service in VPC a changed."""
+    resources, connections = _twin_rows()
+    for row in resources:
+        if row["resource_uid"] == "aws:rds_db_instance:a":
+            row["metadata"] = {**row["metadata"], **meta}
+    return resources, connections
+
+
+def test_a_trace_of_any_traffic_offers_the_one_known_port_of_the_service():
+    tracer = _tracer("aws")
+    cluster = next(s for s in tracer.clouds[-1].services.services if s.resource_type == "redshift_cluster")
+    for end in (cluster.private[0], next(iter(cluster.names))):
+        assert tracer.trace("10.200.10.10", end)["destination"]["service_ports"] == ["tcp/5439"]
+    # Traffic that was asked about is not asked about again.
+    assert "service_ports" not in tracer.trace("10.200.10.10", end, protocol="tcp", port=443)["destination"]
+    assert "service_ports" not in tracer.trace("10.200.10.10", end, protocol="icmp")["destination"]
+    # The rest of the answer is the one of any traffic: nothing is narrowed.
+    assert tracer.trace("10.200.10.10", end)["traffic"] == "any traffic"
+
+
+def test_a_trace_offers_each_of_several_known_ports_once():
+    tracer = _tracer("aws", _service_rows(listener_ports=[80, 443, 80]))
+    for side, ports in (("a", ["tcp/80", "tcp/443"]), ("b", ["tcp/5432"])):
+        # Both VPCs use the address: each answers with the ports of its own service.
+        result = tracer.trace(_TWIN_CLIENT[side], _twin_name(side))
+        assert result["destination"]["service_ports"] == ports
+
+
+def test_a_trace_offers_no_port_it_does_not_know():
+    tracer = _tracer("aws")
+    balancer = "internal-core-api-0c0re0001.us-east-1.elb.amazonaws.com"  # its listeners are not collected
+    for end in (balancer, "10.200.10.10", "10.200.10.0/24", _INTERNET):
+        assert "service_ports" not in tracer.trace("10.200.11.10", end)["destination"], end
+    twins = _tracer("aws", _twin_rows())
+    asks_which = twins.trace(_INTERNET, _TWIN_ADDRESS)
+    assert "several places" in asks_which["summary"] and "service_ports" not in asks_which["destination"]
+
+
+def test_a_port_range_is_not_offered_and_a_frontend_offers_its_own_ports():
+    tracer = _tracer("azure")
+    assert tracer.trace("10.231.10.21", "10.231.10.100")["destination"]["service_ports"] == ["tcp/443"]
+    assert tracer.trace(_INTERNET, "203.0.113.75")["destination"]["service_ports"] == ["tcp/443"]
+    gateway = tracer.clouds[-2].services.frontends["203.0.113.75"]
+    assert services.single_ports(gateway, public=True) == ["tcp/443"]
+    assert services.single_ports(gateway) == []
 
 
 def test_an_unknown_name_is_still_an_error():
@@ -594,8 +644,8 @@ def test_an_address_in_a_vpcs_range_but_no_subnet_of_it_is_not_called_reached(ki
 def _looked_up(tracer: Tracer, source: str, name: str, address: str, monkeypatch, **asked) -> dict:
     """``trace_flow`` of a typed name that the lookup finds at ``address``."""
 
-    async def lookup(_domain: str, _version: int) -> str:
-        return address
+    async def lookup(_domain: str, _version: int):
+        return meraki_topology._Lookup((address,) if address else ())
 
     monkeypatch.setattr(meraki_topology, "_app_address", lookup)
     flow = meraki_topology.trace_flow(tracer, source, None, destination_app=name, **asked)
@@ -614,6 +664,7 @@ def test_a_service_name_with_no_address_is_traced_in_its_vpc(monkeypatch):
         assert result["destination_name"] == {"name": _twin_name(side), "address": _TWIN_ADDRESS}
         assert f"traced to {_TWIN_ADDRESS}, as looked up." in " ".join(result["notes"])
         assert "several places" not in result["summary"]
+        assert result["destination"]["service_ports"] == ["tcp/5432"]
 
 
 def test_a_service_name_with_no_address_in_two_vpcs_asks_which(monkeypatch):
@@ -738,3 +789,28 @@ def test_dnat_match_reads_sources_and_policy_gaps():
     assert services.dnat_match({"firewall_policy": "fwpol"}, "203.0.113.70", "", "tcp", None)[1] == "unknown"
     assert services.dnat_covers(meta["dnat_rules"][0], "198.51.100.9")
     assert not services.dnat_covers(meta["dnat_rules"][0], "192.0.2.9")
+
+
+@pytest.mark.parametrize("side", ["dev", "prod"])
+def test_the_switch_port_line_names_the_resource_of_the_ends_own_account(side):
+    """The newest holder of a reused address may be another account's."""
+    tracer = _cato_aws_tracer("vsocket", _routed_to("dev"))
+    node = tracer.graph_of[(-1, f"vpc:vpc-{side}")]
+    newest = {"name": "db-other"}
+    assert _cloud_holder_at(_TWIN_ADDRESS, node, tracer, newest) == {"name": f"db-{side}"}
+    # An address no resource holds keeps what the stored data says.
+    assert _cloud_holder_at("10.99.200.1", node, tracer, newest) is newest
+    assert _cloud_holder_at(_TWIN_ADDRESS, None, tracer, newest) is newest
+    split = _cato_aws_tracer("vsocket", _routed_to("dev"), prod=_PROD_ONLY)
+    dev = split.graph_of[(-1, "vpc:vpc-dev")]
+    # Held only in the other account's VPC: nothing is named.
+    assert _cloud_holder_at(_PROD_ONLY, dev, split, newest) is None
+
+
+def test_a_listeners_name_that_leads_elsewhere_is_not_called_the_gateways_name():
+    tracer = _tracer("azure")
+    elsewhere = tracer._looked_up_name("app.example.com", net("8.8.8.8"))
+    assert elsewhere[0] is True
+    assert "is a name set on Application gateway agw-hub, but DNS gives 8.8.8.8" in elsewhere[1]
+    own = next(s for s in tracer.clouds[-2].services.holding("app.example.com"))
+    assert "is the DNS name of" in tracer._looked_up_name("app.example.com", net(own.public[0]))[1]

@@ -69,6 +69,21 @@ function toggleFields(toggles: readonly { key: string; label: string; hint: stri
   };
 }
 
+/** The certificate check, next to the login: it must be seen when a sign-in fails on a self-signed certificate. */
+function certificateField(label: string, device: string): SourceFormBlock {
+  return {
+    kind: 'fields',
+    fields: [
+      {
+        name: 'verify_tls',
+        label,
+        type: 'checkbox',
+        help: `Turn off only for ${device} with a self-signed certificate.`,
+      },
+    ],
+  };
+}
+
 const NAME_FIELD = { name: 'name', label: 'Name', required: true } as const;
 
 const MERAKI_KEY_HELP = (
@@ -238,6 +253,7 @@ const FMC: SourceFormConfig = {
         { name: 'secret', label: 'Password', type: 'password', required: 'create' },
       ],
     },
+    certificateField('Verify the FMC certificate', 'an FMC'),
     {
       kind: 'note',
       content:
@@ -299,6 +315,7 @@ const PANORAMA: SourceFormConfig = {
         { name: 'secret', label: 'Password / API key', type: 'password', required: 'create' },
       ],
     },
+    certificateField('Verify the Panorama certificate', 'a Panorama'),
     {
       kind: 'note',
       content:
@@ -364,17 +381,7 @@ const APPGATE: SourceFormConfig = {
         },
       ],
     },
-    {
-      kind: 'fields',
-      fields: [
-        {
-          name: 'verify_tls',
-          label: 'Verify the Controller certificate',
-          type: 'checkbox',
-          help: 'Turn off only for a Controller with a self-signed certificate.',
-        },
-      ],
-    },
+    certificateField('Verify the Controller certificate', 'a Controller'),
     {
       kind: 'note',
       content:
@@ -425,17 +432,7 @@ const OPNSENSE: SourceFormConfig = {
       content:
         'System > Access > Users > API keys. Use a user limited to read privileges. Plexus only reads, never changes anything, and stores the key and secret encrypted; they are never shown again. To keep the stored credential, leave both blank.',
     },
-    {
-      kind: 'fields',
-      fields: [
-        {
-          name: 'verify_tls',
-          label: 'Verify the TLS certificate',
-          type: 'checkbox',
-          help: 'Turn off only for a firewall with a self-signed certificate.',
-        },
-      ],
-    },
+    certificateField('Verify the TLS certificate', 'a firewall'),
     { kind: 'heading', text: 'Data to collect' },
     toggleFields(OPNSENSE_OPTION_TOGGLES),
   ],

@@ -520,15 +520,22 @@ async def _more_hosts(group_id: int, start: int, count: int) -> None:
 def _measured(admin, monkeypatch, url: str) -> list[str]:
     """The statements of one call, after a warm-up call: the session and
     the process-wide caches (the critical interface sets, the schema
-    reads after a cache reset) are read once, not counted."""
+    reads after a cache reset) are read once, not counted.
+
+    Measured twice, the shorter list kept: the app's background loops run
+    during the test and the counter also records their statements, which can
+    only add to one of the two calls."""
     from netcontrol import app as app_module
 
     app_module._dashboard_cache.clear()
     _ok(admin.get(url))
-    app_module._dashboard_cache.clear()
-    with statements_counted(monkeypatch) as seen:
-        _ok(admin.get(url))
-    return seen
+    runs: list[list[str]] = []
+    for _ in range(2):
+        app_module._dashboard_cache.clear()
+        with statements_counted(monkeypatch) as seen:
+            _ok(admin.get(url))
+        runs.append(seen)
+    return min(runs, key=len)
 
 
 def test_list_routes_read_a_fixed_number_of_statements(admin, monkeypatch):

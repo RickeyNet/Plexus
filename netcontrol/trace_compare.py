@@ -87,9 +87,11 @@ def differs(before: dict[str, Any], after: dict[str, Any]) -> bool:
 
 
 def fingerprint(result: dict[str, Any]) -> str:
-    """A digest of what a result says. The address an application's name was
-    looked up at is left out: it changes from one lookup to the next."""
-    text = json.dumps(result, sort_keys=True, default=str)
+    """A digest of what a result says. What DNS answered for a name is left
+    out, the ``lookup`` part and the address traced: it changes from one
+    lookup to the next."""
+    said = {key: value for key, value in result.items() if key != "lookup"}
+    text = json.dumps(said, sort_keys=True, default=str)
     looked_up = result.get("destination_app") or result.get("destination_name") or {}
     address = str(looked_up.get("address") or "")
     if address:

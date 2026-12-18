@@ -121,6 +121,20 @@ def test_fingerprint_sees_the_texts_but_not_a_looked_up_address():
         for ip in ("203.0.113.5", "203.0.113.9")
     ]
     assert tc.fingerprint(apps[0]) == tc.fingerprint(apps[1])
+    # A name with rotating addresses: another set, order and canonical name each time.
+    rotating = [
+        trace(
+            hop("a", items=[f"to {ips[0]}"]),
+            destination_app={"name": "App", "address": ips[0]},
+            lookup={"addresses": ips, "address": ips[0], "canonical_name": alias, "note": f"Nothing owns {ips[0]}."},
+        )
+        for ips, alias in (
+            (["203.0.113.5", "203.0.113.9"], "edge-1.example.net"),
+            (["203.0.113.9", "203.0.113.5"], "edge-1.example.net"),
+            (["198.51.100.20", "198.51.100.21"], "edge-2.example.net"),
+        )
+    ]
+    assert len({tc.fingerprint(result) for result in rotating}) == 1
 
 
 def test_compare_lists_the_hops_side_by_side():
