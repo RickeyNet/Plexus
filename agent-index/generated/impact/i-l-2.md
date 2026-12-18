@@ -22,7 +22,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/interface_history.py:run_retention` uses `delete_old_interface_tier_rows`
   - `netcontrol/interface_history.py:run_tier_rollup` uses `rollup_interface_tier`
   - `netcontrol/routes/metrics_engine.py:interface_capacity` uses `interface_utilization_trends` · `GET /api/metrics/interface-capacity` ← `api/monitoring.ts:useInterfaceCapacity` (used by `pages/Monitoring/InterfaceCapacityPanel.tsx`)
-  - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`)
+  - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/MetricCompare/MetricCompare.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`), `api/metricCompare.ts:useCompareData` (used by `pages/MetricCompare/MetricCompare.tsx`)
   - `netcontrol/routes/reporting.py:_capacity_report_rows` uses `interface_utilization_trends`
 - Candidate tests: `tests/test_interface_history_tiers.py`, `tests/test_custom_time_window.py`
 

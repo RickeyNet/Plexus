@@ -56,6 +56,7 @@
 - `lazyNamed.ts`: The named export of a loaded module as the `{ default }` React.lazy wants.
 - `lifecycle.ts`: exports PART_NUMBER_MAX, PROVIDER_MAX, CONTRACT_ID_MAX, SUPPORT_LEVEL_MAX, URL_MAX, DESCRIPTION_MAX, COMMENTS_MAX, WARN_DAYS_MAX, LifecycleStage, CoverageState (+21)
 - `logBuffer.ts`: exports LOG_BUFFER_CAP, LogView, FrameScheduler, LogBuffer, LogBufferOptions, createLogBuffer, useBufferedLog
+- `metricCompare.ts`: exports CompareSeries, InterfaceField, MAX_COMPARE_SERIES, COMPARE_METRICS, INTERFACE_FIELDS, seriesKey, parseSeries, parseSelection, seriesUnit, seriesLabel (+7)
 - `metricPoints.ts`: Metric query rows (newest first, raw samples or rollups) as chart points, oldest first.
 - `monitoringMode.ts`: Monitoring modes of inventory groups and hosts (the backend's `netcontrol.monitoring_mode`): `full` pings and reads SNMP and SSH, `ping` on…
 - `networkObjects.ts`: Pure helpers for the VRF and VLAN records and interface addresses: the VLAN list query, the site filter's select values, address formatting…

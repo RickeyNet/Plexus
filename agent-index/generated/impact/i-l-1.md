@@ -154,7 +154,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py`: `interface_utilization_summary_api`, `port_detail_api`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
 - Routes (6): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary`, `GET /api/metrics/interfaces/{host_id}`, `GET /api/reports/export/interface`
-- Requested by (3): `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/reports.ts:useBillingPeriodUsage`
+- Requested by (4): `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
 - Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+11)
 
 ## `interface_ts_rollup_coverage`

@@ -4,6 +4,10 @@
 
 Pages in no named group. One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
 
+## netcontrol/static/frontend/src/pages/MetricCompare/
+
+- `MetricCompare.tsx`: Metrics side by side: the metrics of several devices and interfaces on one timeline.
+
 ## netcontrol/static/frontend/src/pages/StateCaptures/
 
 - `NewCaptureModal.tsx`: Take a capture on demand: the devices, the credential and a name.

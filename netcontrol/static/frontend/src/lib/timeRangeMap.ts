@@ -22,6 +22,7 @@ export function hasTimeRange(pathname: string): boolean {
   return (
     pathname === '/' ||
     pathname.startsWith('/dashboards') ||
+    pathname === '/metric-compare' ||
     pathname.startsWith('/devices/') ||
     pathname === '/network-tools/traffic' ||
     pathname.startsWith('/network-tools/traffic/')

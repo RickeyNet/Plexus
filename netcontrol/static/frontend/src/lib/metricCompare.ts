@@ -1,0 +1,154 @@
+import type { TimeSeries } from './echart';
+
+/**
+ * The series of the metric comparison page. A series is one metric of one
+ * device (`m:12:cpu_percent`) or one direction of one interface
+ * (`i:12:3:in`); the page keeps them as repeated `s=` URL parameters.
+ */
+export type CompareSeries =
+  | { kind: 'metric'; hostId: number; metric: string }
+  | { kind: 'interface'; hostId: number; ifIndex: number; field: InterfaceField };
+
+export type InterfaceField = 'in' | 'out' | 'util';
+
+/** The most series on one page: each is a query and a line. */
+export const MAX_COMPARE_SERIES = 12;
+
+/** The device metrics the page offers, with the unit their values are drawn in. */
+export const COMPARE_METRICS: readonly { metric: string; label: string; unit: string }[] = [
+  { metric: 'cpu_percent', label: 'CPU', unit: '%' },
+  { metric: 'memory_percent', label: 'Memory', unit: '%' },
+  { metric: 'response_time_ms', label: 'Response time', unit: ' ms' },
+  { metric: 'packet_loss_pct', label: 'Packet loss', unit: '%' },
+];
+
+export const INTERFACE_FIELDS: readonly { field: InterfaceField; label: string; unit: string }[] = [
+  { field: 'in', label: 'In', unit: 'bps' },
+  { field: 'out', label: 'Out', unit: 'bps' },
+  { field: 'util', label: 'Utilization', unit: '%' },
+];
+
+const METRIC_UNITS = new Map(COMPARE_METRICS.map((m) => [m.metric, m.unit]));
+const FIELD_UNITS = new Map(INTERFACE_FIELDS.map((f) => [f.field, f.unit]));
+
+export function seriesKey(s: CompareSeries): string {
+  return s.kind === 'metric' ? `m:${s.hostId}:${s.metric}` : `i:${s.hostId}:${s.ifIndex}:${s.field}`;
+}
+
+/** The series a URL value names; null for a value that is not one (an old or hand-edited link). */
+export function parseSeries(raw: string): CompareSeries | null {
+  const parts = raw.split(':');
+  const hostId = Number(parts[1]);
+  if (!Number.isInteger(hostId) || hostId <= 0) return null;
+  if (parts[0] === 'm' && parts.length === 3 && METRIC_UNITS.has(parts[2])) {
+    return { kind: 'metric', hostId, metric: parts[2] };
+  }
+  if (parts[0] === 'i' && parts.length === 4) {
+    const ifIndex = Number(parts[2]);
+    const field = parts[3] as InterfaceField;
+    if (Number.isInteger(ifIndex) && ifIndex >= 0 && FIELD_UNITS.has(field)) {
+      return { kind: 'interface', hostId, ifIndex, field };
+    }
+  }
+  return null;
+}
+
+/** The series of a URL's `s=` values: unreadable and repeated ones dropped, at most the cap. */
+export function parseSelection(values: readonly string[]): CompareSeries[] {
+  const seen = new Set<string>();
+  const out: CompareSeries[] = [];
+  for (const v of values) {
+    const s = parseSeries(v);
+    if (!s || seen.has(seriesKey(s))) continue;
+    seen.add(seriesKey(s));
+    out.push(s);
+    if (out.length >= MAX_COMPARE_SERIES) break;
+  }
+  return out;
+}
+
+export function seriesUnit(s: CompareSeries): string {
+  return (s.kind === 'metric' ? METRIC_UNITS.get(s.metric) : FIELD_UNITS.get(s.field)) ?? '';
+}
+
+export function seriesLabel(s: CompareSeries, hostName: string, ifName?: string): string {
+  if (s.kind === 'metric') {
+    const m = COMPARE_METRICS.find((x) => x.metric === s.metric);
+    return `${hostName} · ${m?.label ?? s.metric}`;
+  }
+  const f = INTERFACE_FIELDS.find((x) => x.field === s.field);
+  return `${hostName} · ${ifName || `if ${s.ifIndex}`} ${f?.label.toLowerCase() ?? s.field}`;
+}
+
+export interface CompareChart {
+  /** `bps`, `%`, ` ms`: what every series of the chart is measured in. */
+  unit: string;
+  series: TimeSeries[];
+}
+
+/**
+ * The charts for series with their points: one per unit, so a percentage and
+ * a rate never share a value axis. Each series keeps its own sample times;
+ * the chart's time axis puts them on one timeline. A series with no points
+ * stays, so its legend entry says it has none.
+ */
+export function compareCharts(entries: readonly { unit: string; series: TimeSeries }[]): CompareChart[] {
+  const byUnit = new Map<string, CompareChart>();
+  for (const e of entries) {
+    const chart = byUnit.get(e.unit) ?? { unit: e.unit, series: [] };
+    chart.series.push(e.series);
+    byUnit.set(e.unit, chart);
+  }
+  return [...byUnit.values()];
+}
+
+/** The URL values of a selection with one series added (no change when it is there or the cap is reached). */
+export function withSeries(values: readonly string[], add: CompareSeries): string[] {
+  const current = parseSelection(values);
+  if (current.length >= MAX_COMPARE_SERIES || current.some((s) => seriesKey(s) === seriesKey(add))) {
+    return current.map(seriesKey);
+  }
+  return [...current.map(seriesKey), seriesKey(add)];
+}
+
+export function withoutSeries(values: readonly string[], drop: CompareSeries): string[] {
+  return parseSelection(values).map(seriesKey).filter((k) => k !== seriesKey(drop));
+}
+
+export interface InterfaceRow {
+  if_index: number;
+  if_name?: string;
+  sampled_at: string;
+  in_rate_bps?: number | null;
+  out_rate_bps?: number | null;
+  utilization_pct?: number | null;
+}
+
+const FIELD_VALUE: Record<InterfaceField, 'in_rate_bps' | 'out_rate_bps' | 'utilization_pct'> = {
+  in: 'in_rate_bps',
+  out: 'out_rate_bps',
+  util: 'utilization_pct',
+};
+
+/**
+ * One series' points, oldest first, from what its query returned (`rows` of
+ * `/metrics/query`, newest first, or `data` of `/metrics/interfaces`, oldest
+ * first). Samples with no value are skipped; `time` is read by `readTime`.
+ */
+export function interfacePoints(
+  s: Extract<CompareSeries, { kind: 'interface' }>,
+  rows: readonly InterfaceRow[] | undefined,
+  readTime: (raw: string | undefined) => string | null,
+) {
+  const key = FIELD_VALUE[s.field];
+  return (rows ?? []).flatMap((r) => {
+    const value = r[key];
+    const time = r.if_index === s.ifIndex ? readTime(r.sampled_at) : null;
+    return value != null && time ? [{ time, value }] : [];
+  });
+}
+
+/** The name an interface series' rows give the interface, if any row does. */
+export function interfaceName(ifIndex: number, rows: readonly InterfaceRow[] | undefined): string | undefined {
+  return (rows ?? []).find((r) => r.if_index === ifIndex && r.if_name)?.if_name;
+}

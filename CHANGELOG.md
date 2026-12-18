@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: a new **Compare Metrics** page (Observe) shows the CPU, memory, response time and packet loss of several devices and the in, out and utilization of their interfaces on one timeline. Series are added and removed one by one, each keeps its own sample times, and values in different units get their own chart. The chosen series and the time range are in the address, so a copied link shows the same lines.
 - Monitoring: the charts on a device's Overview and Interfaces now also mark when a configuration change was detected on that device and when a deployment to it started, within the chosen time range.
 - Monitoring: the charts on a device's Overview and Interfaces now mark when the alerts of that device were raised and cleared, as dashed lines, within the chosen time range.
 - Monitoring: line charts now have a **Stats** button that shows the minimum, average, maximum and 95th percentile of each series.

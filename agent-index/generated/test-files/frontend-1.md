@@ -87,6 +87,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `lazyNamed.test.ts`
 - `lifecycle.test.ts`
 - `logBuffer.test.ts`
+- `metricCompare.test.ts`
 - `monitoringMode.test.ts`
 - `networkObjects.test.ts`
 - `numberInput.test.ts`
@@ -258,6 +259,10 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `Login.test.tsx`
 
+## netcontrol/static/frontend/src/pages/MetricCompare/
+
+- `MetricCompare.test.tsx`
+
 ## netcontrol/static/frontend/src/pages/Monitoring/
 
 - `AlertDetail.test.tsx`: The alert detail page (/monitoring/alerts/:alertId), rendered without a DOM at a URL; the API hooks are mocked with invented data.
@@ -337,17 +342,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `MacTracking.test.tsx`
 - `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
 - `formatting.test.ts`
-
-## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
-
-- `ApEditor.test.tsx`
-- `ApExportModal.test.tsx`
-- `ApPlanner.test.tsx`
-- `ApSourcesModal.test.tsx`
-- `MerakiImportModal.test.tsx`
-- `exportMap.test.ts`
-- `exportRunner.test.ts`
-- `pending.test.ts`
-- `planning.test.ts`
-- `radios.test.ts`
-- `syncSource.test.ts`

@@ -293,6 +293,7 @@ const NAV: TopItem[] = [
       // Monitoring - its tabs gate on `monitoring`; the Configure tab also
       // holds the graph templates (`graph-templates`, the former Graphs page).
       { label: 'Monitoring', icon: ic.monitoring, to: '/monitoring', feature: ['monitoring', 'graph-templates'] },
+      { label: 'Compare Metrics', icon: ic.graphs, to: '/metric-compare', feature: 'monitoring' },
       { label: 'Topology', icon: ic.topology, to: '/topology', feature: 'topology' },
       { label: 'Floor Plans', icon: ic.floorPlan, to: '/floor-plan', feature: 'floor-plan' },
       // Network Tools - MAC Tracking, Traffic Analysis, the topology

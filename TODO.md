@@ -1978,6 +1978,15 @@ not queued (each needs a choice first).
   common cursor, a second axis and the marks of MP-58, its selection in the
   URL, opened from a device, an interface and an alert. *Why: SolarWinds
   PerfStack.*
+  Slice 1 of 4 done 2026-12-18: **Compare Metrics** page (`/metric-compare`, Observe):
+  device metrics and interface in, out and utilization of several devices on one
+  timeline, added and removed one by one, series in the URL (`s=`), one chart per
+  unit; files: `lib/metricCompare.ts`, `api/metricCompare.ts`,
+  `pages/MetricCompare/MetricCompare.tsx`, tests beside them, `App.tsx`,
+  `lib/pageLoaders.ts`, `lib/breadcrumbs.ts`, `lib/timeRangeMap.ts`,
+  `components/Sidebar.tsx`, `docs/dashboard.md`, `CHANGELOG.md`. Left: second
+  axis, one cursor across charts, MP-58 marks, opened from a device, an
+  interface and an alert.
 - [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,

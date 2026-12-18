@@ -312,6 +312,21 @@ not by a total, so a missed poll does not change the order. An interface
 with no error in the range is not listed. A name opens the device page;
 the interface errors are on its **Errors** tab.
 
+## Compare Metrics
+
+**Observe > Compare Metrics** puts the metrics of several devices and interfaces
+on one timeline. Choose a device and a metric (CPU, Memory, Response time,
+Packet loss, or an interface's in, out or utilization) and select **Add to
+chart**; select a series' name to remove it. Up to 12 series. Devices sampled
+at different times share the time axis, each drawn at its own sample times.
+Values in different units (percent, milliseconds, bits per second) are drawn
+in separate charts, one per unit. The series and the time range are in the
+address, so a copied link shows the same lines; a series in the link that is
+not known or not readable is left out.
+
+Left for later: a second value axis, one cursor across the charts, and the
+alert, change and deployment marks on this page.
+
 ## Custom dashboards
 
 The dashboard switcher in the header (**Overview**, your dashboards, and

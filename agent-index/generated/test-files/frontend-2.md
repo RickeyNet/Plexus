@@ -4,6 +4,20 @@
 
 Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
+## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
+
+- `ApEditor.test.tsx`
+- `ApExportModal.test.tsx`
+- `ApPlanner.test.tsx`
+- `ApSourcesModal.test.tsx`
+- `MerakiImportModal.test.tsx`
+- `exportMap.test.ts`
+- `exportRunner.test.ts`
+- `pending.test.ts`
+- `planning.test.ts`
+- `radios.test.ts`
+- `syncSource.test.ts`
+
 ## netcontrol/static/frontend/src/pages/Organization/
 
 - `OrganizationModals.test.tsx`
