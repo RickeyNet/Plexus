@@ -60,7 +60,8 @@ def test_capacity_report_lists_known_trends_soonest_first_and_skips_missing_data
         59.0,
     )
     assert rising["slope_pct_per_day"] == 1.0
-    assert 20 <= rising["days_until_threshold"] <= 22 and rising["threshold_date"]
+    # 59% a day and a bit ago, +1 a day: 20 days to 80%, less the part of today gone (19 after noon UTC).
+    assert 19 <= rising["days_until_threshold"] <= 21 and rising["threshold_date"]
     assert falling["days_until_threshold"] == "" and falling["threshold_date"] == ""
     tight = _generate(admin, {"days": 30, "threshold_pct": 60}).json()["rows"]
     assert next(r for r in tight if r["host_id"] == h1 and r["if_name"] == "Gi0/1")["days_until_threshold"] <= 2
