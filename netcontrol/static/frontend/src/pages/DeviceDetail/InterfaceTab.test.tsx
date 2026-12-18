@@ -27,6 +27,11 @@ const state = vi.hoisted(() => ({
   alert: vi.fn(),
 }));
 
+// The alert marks need a time range and a query client, which these server renders have none of.
+vi.mock('./HostChart', async () => {
+  const { TimeSeriesChart } = await import('@/lib/echart');
+  return { HostChart: ({ hostId: _hostId, ...props }: { hostId?: number | null } & Record<string, unknown>) => <TimeSeriesChart series={[]} {...props} /> };
+});
 vi.mock('@/components/BusyButton', () => ({
   BusyButton: (props: ButtonProps) => {
     state.buttons.push(props);

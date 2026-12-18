@@ -35,7 +35,8 @@ import { utilizationTone } from '@/lib/severity';
 import { tracePath } from '@/lib/tracePath';
 import { ChartNote } from '@/components/ChartNote';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
-import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
+import { TimeSeries } from '@/lib/echart';
+import { HostChart } from './HostChart';
 import { useBaselineBand } from '@/lib/useBaselineBand';
 import { useTimeRange } from '@/lib/timeRange-context';
 import { useParamFilter } from '@/lib/useLinkedParam';
@@ -277,6 +278,7 @@ function DevicePage() {
             <div className="stack">
             {focusMetric && !focusCharted && (
               <FocusedMetricChart
+                hostId={hostId}
                 label={CAPACITY_METRICS[focusMetric].label}
                 unit={CAPACITY_METRICS[focusMetric].unit}
                 query={focused}
@@ -286,6 +288,7 @@ function DevicePage() {
             <HealthLineCard hostId={hostId} range={range} />
             {isUps ? (
               <UpsOverviewTab
+                hostId={hostId}
                 battery={battery}
                 load={load}
                 runtime={runtime}
@@ -470,7 +473,7 @@ function OverviewTab({
       <ChartCard title="CPU %" query={cpu} name="CPU %" focused={focus === 'cpu_percent'}>
         {(series) => (
           <>
-            <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} />
             <ChartNote text={cpuBand.caption} />
           </>
         )}
@@ -478,7 +481,7 @@ function OverviewTab({
       <ChartCard title="Memory %" query={mem} name="Memory %" focused={focus === 'memory_percent'}>
         {(series) => (
           <>
-            <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} />
             <ChartNote text={memBand.caption} />
           </>
         )}
@@ -486,7 +489,7 @@ function OverviewTab({
       <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
         {(series) => (
           <>
-            <TimeSeriesChart series={series} area yAxisName="ms" band={rtBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="ms" band={rtBand.band} />
             <ChartNote text={rtBand.caption} />
           </>
         )}
@@ -494,7 +497,7 @@ function OverviewTab({
       <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
         {(series) => (
           <>
-            <TimeSeriesChart series={series} area yAxisName="%" yMin={0} band={plBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} band={plBand.band} />
             <ChartNote text={plBand.caption} />
           </>
         )}
@@ -504,6 +507,7 @@ function OverviewTab({
 }
 
 function UpsOverviewTab({
+  hostId,
   battery,
   load,
   runtime,
@@ -515,6 +519,7 @@ function UpsOverviewTab({
   rt,
   pl,
 }: {
+  hostId: number;
   battery: MetricQuery;
   load: MetricQuery;
   runtime: MetricQuery;
@@ -535,28 +540,28 @@ function UpsOverviewTab({
       }}
     >
       <ChartCard title="Battery Capacity %" query={battery} name="Battery %">
-        {(series) => <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} />}
       </ChartCard>
       <ChartCard title="Output Load %" query={load} name="Load %">
-        {(series) => <TimeSeriesChart series={series} area yAxisName="%" yMin={0} yMax={100} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} />}
       </ChartCard>
       <ChartCard title="Runtime Left (min)" query={runtime} name="Runtime">
-        {(series) => <TimeSeriesChart series={series} area yAxisName="min" yMin={0} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="min" yMin={0} />}
       </ChartCard>
       <ChartCard title="Input / Output Voltage (V)" query={inVolts} name="Input" second={{ query: outVolts, name: 'Output' }}>
-        {(series) => <TimeSeriesChart series={series} yAxisName="V" />}
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="V" />}
       </ChartCard>
       <ChartCard title="Input Frequency (Hz)" query={inHertz} name="Input frequency">
-        {(series) => <TimeSeriesChart series={series} yAxisName="Hz" />}
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="Hz" />}
       </ChartCard>
       <ChartCard title="Temperature (°C)" query={batteryTemp} name="Battery" second={{ query: probeTemp, name: 'Probe' }}>
-        {(series) => <TimeSeriesChart series={series} yAxisName="°C" />}
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="°C" />}
       </ChartCard>
       <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
-        {(series) => <TimeSeriesChart series={series} area yAxisName="ms" />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="ms" />}
       </ChartCard>
       <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
-        {(series) => <TimeSeriesChart series={series} area yAxisName="%" yMin={0} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} />}
       </ChartCard>
     </div>
   );
@@ -670,11 +675,13 @@ function useMetricChart(query: MetricQuery, name: string, second?: { query: Metr
 
 /** The chart of a metric a Capacity row opened that Overview does not chart itself. */
 function FocusedMetricChart({
+  hostId,
   label,
   unit,
   query,
   onClose,
 }: {
+  hostId: number;
   label: string;
   unit: string;
   query: MetricQuery;
@@ -683,7 +690,7 @@ function FocusedMetricChart({
   return (
     <section aria-label={`${label} chart`} className="stack stack-sm">
       <ChartCard title={label} query={query} name={label} focused>
-        {(series) => <TimeSeriesChart series={series} area yAxisName={unit || undefined} unit={unit || undefined} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName={unit || undefined} unit={unit || undefined} />}
       </ChartCard>
       <div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>

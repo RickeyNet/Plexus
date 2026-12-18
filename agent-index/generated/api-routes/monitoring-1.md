@@ -89,6 +89,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/health-rollup` → `monitoring_health_rollup` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/health-trend` → `monitoring_health_trend` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/alert-marks` → `monitoring_host_alert_marks` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/health-history` → `monitoring_host_health_history` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/health` → `monitoring_host_health` · deps: `require_auth`, `require_feature_method('monitoring')`

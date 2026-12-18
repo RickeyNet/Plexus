@@ -73,6 +73,8 @@ starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
 **Statistics.** A **Stats** button next to **CSV** opens a table over the bottom of the chart with the minimum, average, maximum and 95th percentile (nearest rank) of each series, in the chart's own units. Samples that are not numbers are skipped; a series with no samples shows "No data". Click **Stats** again to hide it.
 
+**Alert marks.** The line charts on a device's Overview and Interfaces tabs and on an interface's page draw a dashed line at the time each alert of that device was raised and, once it has cleared, at the time it cleared, inside the plotted time range (the page's range, custom dates included), labelled "Raised" or "Cleared" with the alert's metric and severity. The marks refresh each minute. Alerts of other devices are not marked, and a mark before the first or after the last plotted sample is left out. Config changes and deployments are not marked yet.
+
 ## The panels, top to bottom
 
 | Panel | What it shows | Data source |

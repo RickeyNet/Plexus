@@ -3562,6 +3562,23 @@ async def monitoring_poll_history(
     return await db.get_monitoring_poll_history(host_id, limit, include_details)
 
 
+@router.get("/api/monitoring/hosts/{host_id}/alert-marks")
+@scoped("host")
+async def monitoring_host_alert_marks(
+    request: Request,
+    host_id: int,
+    start: str = Query(max_length=64),
+    end: str = Query(max_length=64),
+):
+    """The alerts of one host raised or cleared from ``start`` to ``end``
+    (ISO 8601; both kept; no offset: UTC; 400 for anything else), for the
+    marks on the device charts. Other hosts' alerts never appear."""
+    since = time_param(start, "start")
+    until = time_param(end, "end")
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    return {"alerts": await db.get_host_alert_marks(host_id, since, until)}
+
+
 @router.get("/api/monitoring/alerts")
 @scoped("list")
 async def monitoring_alerts(

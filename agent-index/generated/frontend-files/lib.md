@@ -9,6 +9,7 @@
 - `accessGroups.ts`: exports missingGroupIds, accessGroupLabels, toggleGroupId, isAdminsOnly, accessRuleSummary
 - `addSource.ts`: What the Add source action offers this user.
 - `alertCorrelation.ts`: The alerts tied to the one shown in the correlation dialog through a dead device: for a neighbor's routing / interface alert, the host down…
+- `alertMarks.ts`: The raise and clear times of a device's alerts as chart marks, labelled with the alert's metric and severity ("Raised cpu (critical)").
 - `appearance.ts`: Theme + space-depth-intensity controls.
 - `baselineBand.ts`: The learned normal band of a metric (`GET /api/baselines/{host}/{metric}/chart`) laid over a time chart: one shaded area per run of hours w…
 - `breadcrumbs.ts`: Breadcrumb trail for the shell's top bar.

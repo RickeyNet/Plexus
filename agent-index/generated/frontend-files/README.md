@@ -8,13 +8,13 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 |------|------|----|
 | [api.md](api.md) | `src/` root files and `src/api/` hooks | 14.1 |
 | [components.md](components.md) | `src/components/`: shared components | 9.8 |
-| [lib.md](lib.md) | `src/lib/`: shared helpers | 14.1 |
+| [lib.md](lib.md) | `src/lib/`: shared helpers | 14.2 |
 | [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.1 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.0 |
 | [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 2.9 |
 | [pages-network-1.md](pages-network-1.md) | Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2) | 9.0 |
 | [pages-network-2.md](pages-network-2.md) | Topology, routing, IPAM, floor plan and network tool pages (part 2 of 2) | 8.5 |
-| [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 13.4 |
+| [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 13.5 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 9.3 |
 | [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.7 |
 | [pages-other.md](pages-other.md) | Pages in no named group | 0.8 |

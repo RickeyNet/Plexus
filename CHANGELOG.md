@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: the charts on a device's Overview and Interfaces now mark when the alerts of that device were raised and cleared, as dashed lines, within the chosen time range.
 - Monitoring: line charts now have a **Stats** button that shows the minimum, average, maximum and 95th percentile of each series.
 - Fixed: Path Mode: when two cloud accounts use the same private address, the switch port line under a trace now names the resource in the VPC or VNet asked about, not the one collected last.
 - Fixed: Path Mode: a public name that is only set on a load balancer or application gateway, while DNS points it at another address, is no longer called that resource's DNS name; the note says the address is not one of its own.

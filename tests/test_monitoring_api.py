@@ -1437,3 +1437,84 @@ async def test_a_sweep_does_not_store_a_reading_another_sweep_took(monkeypatch):
     result = await monitoring._run_monitoring_poll_once(force=True)
     assert (result["hosts_polled"], result["alerts_created"]) == (1, 2)
     assert polls == [7] and seen == {"stored": [7], "backoff": [(7, True)]}
+
+
+# ── Alert marks of one device ────────────────────────────────────────────────
+
+
+def _alert_marks_world() -> dict[str, int]:
+    """Two hosts. Host one: an alert raised inside the window and cleared
+    after it, one raised before and cleared inside it, one wholly before, one
+    wholly after. Host two: an alert inside the window, plus 600 newer ones."""
+
+    async def _seed() -> dict[str, int]:
+        conn = await pg_raw.connect()
+        try:
+            group = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('marks') RETURNING id")
+            w = {"group": group}
+            for key, name, ip in (("one", "marks-one", "192.0.2.31"), ("two", "marks-two", "192.0.2.32")):
+                w[key] = await conn.fetchval(
+                    "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, $2, $3) RETURNING id",
+                    group,
+                    name,
+                    ip,
+                )
+
+            async def alert(host: int, metric: str, created: str, cleared: str | None, n: int = 0) -> None:
+                await conn.execute(
+                    """INSERT INTO monitoring_alerts (host_id, alert_type, metric, message, severity, dedup_key,
+                                                      created_at, cleared_at)
+                       VALUES ($1, 'threshold', $2, $2 || ' high', 'warning', $3, $4, $5)""",
+                    host,
+                    metric,
+                    f"{host}:{metric}:{n}",
+                    created,
+                    cleared,
+                )
+
+            await alert(w["one"], "inside", "2026-01-02 10:00:00", "2026-01-03 09:00:00")
+            await alert(w["one"], "clears_inside", "2026-01-01 23:00:00", "2026-01-02 11:00:00")
+            await alert(w["one"], "before", "2026-01-01 01:00:00", "2026-01-01 02:00:00")
+            await alert(w["one"], "after", "2026-01-02 13:00:00", None)
+            await alert(w["one"], "at_edge", "2026-01-02 12:00:00", None)
+            await alert(w["two"], "other_host", "2026-01-02 10:30:00", None)
+            for i in range(600):
+                await alert(w["two"], f"busy{i}", "2026-01-02 11:30:00", None, i)
+            return w
+        finally:
+            await conn.close()
+
+    return asyncio.run(_seed())
+
+
+def test_host_alert_marks_return_only_that_hosts_alerts_in_the_window(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    window = {"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"}
+
+    resp = client.get(f"/api/monitoring/hosts/{w['one']}/alert-marks", params=window)
+    assert resp.status_code == 200, resp.text
+    metrics = sorted(a["metric"] for a in resp.json()["alerts"])
+    # Raised in the window, cleared in it, and on the end edge; never before, after, or host two's.
+    assert metrics == ["at_edge", "clears_inside", "inside"]
+
+    other = client.get(f"/api/monitoring/hosts/{w['two']}/alert-marks", params=window).json()["alerts"]
+    assert len(other) == 500 and "inside" not in {a["metric"] for a in other}
+
+    assert (
+        client.get(f"/api/monitoring/hosts/{w['one']}/alert-marks", params={**window, "start": "soon"}).status_code
+        == 400
+    )
+    assert client.get("/api/monitoring/hosts/987654/alert-marks", params=window).json() == {"alerts": []}
+
+
+def test_host_alert_marks_follow_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    elsewhere = asyncio.run(db.create_group("marks-elsewhere"))
+    scoped = user_client(admin, "marks-reader", features=["monitoring"], read_groups=[elsewhere])
+    resp = scoped.get(
+        f"/api/monitoring/hosts/{w['one']}/alert-marks",
+        params={"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"},
+    )
+    assert resp.status_code == 404

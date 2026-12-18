@@ -555,6 +555,38 @@ export function useAnnotations({ host = '*', range = '24h', enabled = true, refe
   });
 }
 
+/** One alert of a device: raised at `created_at`, cleared at `cleared_at` (null: not yet). */
+export interface HostAlertMark {
+  id: number;
+  metric: string;
+  severity: string;
+  message: string;
+  created_at: string;
+  cleared_at: string | null;
+}
+
+/**
+ * The alerts of one device raised or cleared inside `range` (custom dates
+ * included), for the marks on its charts. Refetched each minute so a page
+ * left open marks new alerts.
+ */
+export function useHostAlertMarks(hostId: number | null | undefined, range: string) {
+  return useQuery<HostAlertMark[]>({
+    queryKey: ['annotations', 'host-alerts', hostId, range],
+    queryFn: async ({ signal }) => {
+      const { start, end } = annotationWindow(range);
+      const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+      const res = await apiRequest<{ alerts?: HostAlertMark[] }>(
+        `/monitoring/hosts/${hostId}/alert-marks?${params.toString()}`,
+        { signal },
+      );
+      return res?.alerts ?? [];
+    },
+    enabled: hostId != null,
+    refetchInterval: 60_000,
+  });
+}
+
 // ── Top interfaces by bandwidth (dashboard panel) ─────────────────────────
 
 export interface BandwidthSample {

@@ -48,6 +48,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `accessGroups.test.ts`
 - `addSource.test.ts`
+- `alertMarks.test.ts`
 - `baselineBand.test.ts`: The learned normal band laid over a time chart: each UTC hour held to the band of its weekday and hour, runs of equal hours merged.
 - `breadcrumbs.test.ts`
 - `bulkImport.test.ts`
@@ -179,6 +180,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `FlowTab.test.tsx`: The device Flow tab rendered without a DOM: the view, the window and the interface it is cut to come from the URL (MP-07), and an interface…
 - `HardwareTab.test.tsx`
 - `HealthLineCard.test.tsx`: The Overview's health line: one bar of the stored states, the loading and not-readable notes.
+- `HostChart.test.tsx`
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
 - `SynologyStatusCard.test.tsx`
@@ -349,7 +351,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `planning.test.ts`
 - `radios.test.ts`
 - `syncSource.test.ts`
-
-## netcontrol/static/frontend/src/pages/Organization/
-
-- `OrganizationModals.test.tsx`

@@ -1952,6 +1952,17 @@ not queued (each needs a choice first).
   series; empty series show No data. Files: `lib/chartStats.ts`,
   `lib/chartStats.test.ts`, `lib/echart.tsx`, `docs/dashboard.md`. Left: drag
   zoom, chart marks on the device charts.
+  Slice 7 of 8 done 2026-12-17: **alert marks** on the device Overview and
+  interface line charts: a dashed line at each alert event of that device
+  inside the plotted span (edges kept; other hosts' and out-of-range alerts
+  left out), from the device's own alerts
+  (`GET /api/monitoring/hosts/{id}/alert-marks`, raised or cleared in the
+  range). Files: `routes/db/monitoring.py`, `netcontrol/routes/monitoring.py`,
+  `tests/test_monitoring_api.py`, `lib/alertMarks.ts`, `lib/alertMarks.test.ts`,
+  `DeviceDetail/HostChart.tsx`, `HostChart.test.tsx`, `DeviceDetail.tsx`,
+  `InterfaceTab.tsx`, `InterfaceDetail.tsx`, `api/dashboard.ts`,
+  `docs/dashboard.md`, `CHANGELOG.md`. Left: drag zoom, marks for config
+  changes and deployments.
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

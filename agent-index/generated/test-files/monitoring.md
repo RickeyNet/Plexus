@@ -59,7 +59,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_metrics_set_based_queries.py`: Set-based metrics reads and writes (performance audit, batch 2).
 - `test_module_health.py`: Hardware module health in the monitoring poll (netcontrol/module_health.py).
 - `test_monitoring.py`: Tests for the monitoring alert pipeline.
-- `test_monitoring_api.py`: HTTP-level tests for the monitoring routes.
+- `test_monitoring_api.py` **[large: ~1k lines]**: HTTP-level tests for the monitoring routes.
 - `test_monitoring_list_paging.py`: The latest poll per host and the alert list, searched, paged and counted in SQL: past the default page of 200 every host can be listed, fou…
 - `test_monitoring_mode.py`: Tests for the monitoring mode of inventory groups and hosts (``netcontrol.monitoring_mode``, ``netcontrol.monitored_hosts``, migration 0167…
 - `test_notification_channels.py`: Tests for the alert notification channel engine (netcontrol.routes.notification_channels).

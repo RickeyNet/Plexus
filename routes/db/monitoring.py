@@ -23,6 +23,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -54,6 +55,7 @@ __all__ = [
     "get_latest_monitoring_polls",
     "count_latest_monitoring_polls",
     "get_monitoring_poll_history",
+    "get_host_alert_marks",
     "delete_old_monitoring_polls",
     "get_monitoring_summary",
     "create_monitoring_alert",
@@ -531,6 +533,32 @@ async def count_latest_monitoring_polls(
             tuple(params),
         )
         return int(await fetch_scalar(cursor, 0))
+    finally:
+        await db.close()
+
+
+async def get_host_alert_marks(host_id: int, start: datetime, end: datetime, limit: int = 500) -> list[dict]:
+    """The alerts of one host raised or cleared from ``start`` to ``end``
+    (both kept; no zone: UTC), newest raised first: id, metric, severity,
+    message, ``created_at`` and ``cleared_at``. The host is filtered in SQL
+    before the limit, so a busy fleet never hides this host's alerts."""
+    made_from, made_args = _time_compare("created_at", ">=", start)
+    made_to, made_to_args = _time_compare("created_at", "<=", end)
+    cleared_from, cleared_args = _time_compare("cleared_at", ">=", start)
+    cleared_to, cleared_to_args = _time_compare("cleared_at", "<=", end)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT id, metric, severity, message, created_at, cleared_at
+               FROM monitoring_alerts
+               WHERE host_id = ?
+                 AND (({made_from} AND {made_to})
+                      OR (cleared_at IS NOT NULL AND {cleared_from} AND {cleared_to}))
+               ORDER BY created_at DESC
+               LIMIT ?""",  # nosec B608 - fragments come from _time_compare on trusted column names
+            (host_id, *made_args, *made_to_args, *cleared_args, *cleared_to_args, limit),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 
