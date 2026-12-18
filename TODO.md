@@ -2068,6 +2068,14 @@ not queued (each needs a choice first).
   files: `netcontrol/routes/monitoring.py`, `tests/test_monitoring_list_paging.py`, `api/monitoring.ts`,
   `pages/Monitoring/DevicesTab.tsx`, `DevicesTab.test.tsx`, `docs/monitoring.md`, `docs/api-reference.md`,
   `CHANGELOG.md`. Left: CSV export of the Alerts, Events, Availability and SLA lists.
+  Slice 5 of 6 done 2026-12-18: **CSV export of the Alerts and Events lists**: `GET /api/monitoring/alerts/export`
+  and `GET /api/metrics/events/export` (feature `monitoring`, object scoped) take the list's filters and return every
+  matching readable row, all pages, newest first; shared `csv_document` / `csv_cell` in `netcontrol/csv_cells.py`
+  (the Devices export uses it too); **Export CSV** on the Alerts tab (state, severity, search, source, churn, owner,
+  host, rule, subject) and on Events (type, severity, search, range, custom times); files: `netcontrol/csv_cells.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/routes/metrics_engine.py`, `tests/test_monitoring_list_paging.py`,
+  `tests/test_event_viewer.py`, `api/monitoring.ts`, `pages/Monitoring/AlertsTab.tsx`, `EventsTab.tsx` and their tests,
+  `docs/monitoring.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: CSV export of the Availability and SLA lists.
 - [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
   neighbors list, no link to the map from a device or an alert; the
   interface table has no search, sort, alias or trend; the interface detail

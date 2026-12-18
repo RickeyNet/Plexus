@@ -4,6 +4,12 @@
 
 Polling, alerts, flows, routes, probes, certificates, services (part 2 of 2). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/qos.py
+
+- `GET /api/monitoring/hosts/{host_id}/qos/history` → `get_host_qos_history` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/qos` → `get_host_qos` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/qos/top-drops` → `get_qos_top_drops` · deps: `require_auth`, `require_feature_method('monitoring')`
+
 ## netcontrol/routes/route_monitoring.py
 
 - `GET /api/monitoring/groups/{group_id}/route-watches` → `get_group_route_watches` · deps: `require_auth`, `require_feature_method('monitoring')`

@@ -2396,6 +2396,15 @@ shows the progress per host. The tab refreshes every 60 seconds.
 
 **Alerts** (`/monitoring/alerts`): one list, with no sub-tabs.
 
+**Export CSV** in the toolbar downloads `alerts.csv` with every alert the
+current filters match (state, severity, search, source, route churn, owner, and
+the device, rule or subject the page is opened for; all pages, not only the one
+shown) that you may read, newest first: id, created and last seen times,
+severity, state, device, what it is about, type, metric, message, value and
+threshold, times seen, owner, rule, and who acknowledged and resolved it and
+when (`GET /api/monitoring/alerts/export`). Text a spreadsheet could read as a
+formula is prefixed with an apostrophe.
+
 **Right now.** Above the list, while something is wrong, a summary shows the
 monitoring rows of the Dashboard's **Needs attention**, counted from the same
 data by the same code: devices unreachable, devices critical, interfaces down
@@ -3185,6 +3194,13 @@ above, error, warning, notice and below), and **Top senders**, the ten
 senders with the most. With **All kept** the charts cover the whole
 retention period.
 
+**Export CSV** next to the search downloads `events.csv` with every event
+the same filters, time range and search match (all pages, not only the one
+shown, up to the newest 50,000; narrow the time range for more) that you may read: received time, type, severity, hostname, sender
+address, whether the sender is in the inventory, facility, transport, OID,
+message and the alert it raised (`GET /api/metrics/events/export`). Text a
+spreadsheet could read as a formula is prefixed with an apostrophe.
+
 The filters, the time range and the page are kept in the page address
 (`/monitoring/events?type=trap&severity=error&q=192.0.2.7&range=24h`), so
 Back from a device or alert page returns to the same list.
@@ -3747,6 +3763,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/metrics/events?event_type=&severity=&host_id=&q=&since=&until=&limit=&offset=&with_total=` | Received syslog messages or traps, newest first; each with `in_inventory` and `alert` (`{id, rule_key, rule_name, rule_source, severity, acknowledged}` or null). `q` matches the message, sender address, hostname, OID or facility (case ignored); `since` (kept) and `until` (left out) are ISO 8601 times or `YYYY-MM-DD HH:MM:SS` UTC (anything else, or `until` not after `since`, is a `400`); `limit` up to 5000. `with_total=true` returns `{events, total}` with the number matching |
 | `GET /api/metrics/event-volume?event_type=&severity=&host_id=&q=&since=&until=` | The [volume chart](#events): `bucket` (`hour`, or `day` for a window over three days), `since`, `until` (no `since`: the retention period), `retention_days`, `buckets` (`{start, severity, count}`, UTC, oldest first) and `senders` (the ten with the most: `{host_id, hostname, source_ip, count}`); same filters and group scope as the list |
 | `GET/POST /api/metrics/event-searches`, `DELETE /api/metrics/event-searches/{id}` | The signed-in user's [saved searches](#events) (`{id, name, filters, created_at}`); `POST` takes `{"name", "filters"}` (`type`, `severity`, `q`, `range`, `since`, `until`, `host_id`; others are dropped) and replaces one of the same name; at most 50 (`400` past that). Monitoring read access is enough; an API token has no saved searches (`401`) |
+| `GET /api/metrics/events/export?event_type=&severity=&host_id=&q=&since=&until=` | The event list as `events.csv`: the same filters (no `limit` or `offset`), the newest 50,000 matches the caller may read, newest first |
 | `GET /api/metrics/events/{id}` | One received message or trap: `facility_name`, `raw` (syslog), `decoded` (tag, program, text, or trap name, OID and varbinds; `matches`: the rules it raises or clears) and `alert` |
 | `GET /api/monitoring/dhcp-pools?host_id=&level=`, `GET /api/monitoring/dhcp-pools/{id}/history?hours=` | [DHCP pools](#dhcp-pool-utilization), most used first, with the thresholds; a pool's samples (`hours` 1 to 8760, default 168) |
 | `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |

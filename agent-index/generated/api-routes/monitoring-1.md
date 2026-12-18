@@ -83,6 +83,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/interfaces/{host_id}/summary` → `interface_utilization_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alert-counts/by-rule` → `monitoring_open_alerts_by_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alert-guidance` → `monitoring_alert_guidance` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/alerts/export` → `monitoring_alerts_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/correlation` → `get_alert_correlation` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/notes` → `list_alert_notes_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -134,9 +135,3 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `PUT /api/monitoring/hosts/{host_id}/interfaces` → `put_interface_choice` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/rules/{rule_id}` → `update_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/sla/targets/{target_id}` → `sla_target_update` · deps: `require_auth`, `require_feature_method('monitoring')`
-
-## netcontrol/routes/qos.py
-
-- `GET /api/monitoring/hosts/{host_id}/qos/history` → `get_host_qos_history` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/qos` → `get_host_qos` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/qos/top-drops` → `get_qos_top_drops` · deps: `require_auth`, `require_feature_method('monitoring')`

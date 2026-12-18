@@ -2160,10 +2160,11 @@ def _events_where(
     search: str,
     since: datetime | None,
     until: datetime | None,
+    max_id: int | None = None,
 ) -> tuple[str, list]:
     """The ``WHERE`` of the event viewer's list, count and volume (over
     ``trap_syslog_events e LEFT JOIN hosts h``): ``since`` inclusive,
-    ``until`` exclusive."""
+    ``until`` exclusive, ``max_id`` keeps the events stored up to that id."""
     clauses: list[str] = []
     params: list = []
     if event_type:
@@ -2185,6 +2186,9 @@ def _events_where(
     if until is not None:
         clauses.append("e.received_at < ?")
         params.append(_event_time_text(until))
+    if max_id is not None:
+        clauses.append("e.id <= ?")
+        params.append(int(max_id))
     search_sql = search_clause(_EVENT_SEARCH_COLUMNS, search, params)
     if search_sql:
         clauses.append(search_sql)
@@ -2202,15 +2206,17 @@ async def get_trap_syslog_events(
     since: datetime | None = None,
     until: datetime | None = None,
     offset: int = 0,
+    max_id: int | None = None,
 ) -> list[dict]:
     """Trap and syslog events, newest first; ``group_ids`` keeps the events
     of hosts in those inventory groups (object scope: an event from an
     unknown source is left out), ``search`` those whose message, sender
     address, hostname, OID or facility contains it (case ignored,
     wildcards literal), ``since`` / ``until`` those received in that
-    window; ``offset`` skips that many for a page.
+    window; ``offset`` skips that many for a page; ``max_id`` leaves out
+    events stored after that id (a stable window while events arrive).
     ``count_trap_syslog_events`` counts them."""
-    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until, max_id)
     params.append(int(limit))
     page = " LIMIT ?"
     if offset:

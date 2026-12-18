@@ -10,6 +10,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `monitoringPollsExportPath`: `/api/monitoring/polls/export` (link) → `netcontrol/routes/monitoring.py:monitoring_polls_export` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPolls`: `GET /api/monitoring/polls` → `netcontrol/routes/monitoring.py:monitoring_polls` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
+- `monitoringAlertsExportPath`: `/api/monitoring/alerts/export` (link) → `netcontrol/routes/monitoring.py:monitoring_alerts_export` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
@@ -51,6 +52,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useEvaluateSla`: `POST /api/sla/evaluate` → `netcontrol/routes/monitoring.py:admin_evaluate_sla` · used by `pages/Monitoring/SlaTargetsTab.tsx`
 - `streamPollNow`: `POST /api/monitoring/poll-now/stream` → `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` · used by `pages/Monitoring/pollNowStore.ts`
 - `useSyslogEvent`: `GET /api/metrics/events/{id}` → `netcontrol/routes/metrics_engine.py:trap_syslog_event_detail` · used by `pages/Monitoring/EventDetailModal.tsx`
+- `syslogEventsExportPath`: `/api/metrics/events/export` (link) → `netcontrol/routes/metrics_engine.py:trap_syslog_events_export` · used by `pages/Monitoring/EventsTab.tsx`
 - `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/Monitoring/EventsTab.tsx`
 - `useEventVolume`: `GET /api/metrics/event-volume` → `netcontrol/routes/event_viewer.py:event_volume` · used by `pages/Monitoring/EventsTab.tsx`
 - `useEventSavedSearches`: `GET /api/metrics/event-searches` → `netcontrol/routes/event_viewer.py:list_event_searches` · used by `pages/Monitoring/EventSavedSearches.tsx`

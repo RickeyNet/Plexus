@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import csv
 import io
 import json
 import random
@@ -66,7 +65,7 @@ from netcontrol import (
     wireless_health,
 )
 from netcontrol.client_cache import fingerprint
-from netcontrol.csv_cells import csv_text_cell
+from netcontrol.csv_cells import csv_document
 from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
@@ -3622,16 +3621,11 @@ def _poll_csv_row(poll: dict) -> list[Any]:
         poll.get("reachability"),
         poll.get("down_since"),
     ]
-    return [csv_text_cell(c) if isinstance(c, str) else ("" if c is None else c) for c in cells]
+    return cells
 
 
 def _poll_csv_text(polls: list[dict]) -> str:
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(_POLL_CSV_COLUMNS)
-    for poll in polls:
-        writer.writerow(_poll_csv_row(poll))
-    return output.getvalue()
+    return csv_document(_POLL_CSV_COLUMNS, (_poll_csv_row(poll) for poll in polls))
 
 
 @router.get("/api/monitoring/polls/export")
@@ -3762,6 +3756,109 @@ async def monitoring_alerts(
         **scope,
     )
     return {"alerts": alerts, "total": total}
+
+
+# The alert list as a CSV: one column per thing the list shows.
+_ALERT_CSV_COLUMNS = (
+    "Alert ID",
+    "Created",
+    "Last seen",
+    "Severity",
+    "State",
+    "Hostname",
+    "IP address",
+    "About",
+    "Alert type",
+    "Metric",
+    "Message",
+    "Value",
+    "Threshold",
+    "Times seen",
+    "Owner",
+    "Rule",
+    "Acknowledged by",
+    "Acknowledged at",
+    "Resolved by",
+    "Resolved at",
+)
+_ALERT_EXPORT_PAGE = 1000
+
+
+def _alert_csv_row(alert: dict) -> list[Any]:
+    return [
+        alert.get("id"),
+        alert.get("created_at"),
+        alert.get("last_seen_at"),
+        alert.get("severity"),
+        alert.get("state"),
+        alert.get("hostname"),
+        alert.get("ip_address"),
+        alert.get("subject_name"),
+        alert.get("alert_type"),
+        alert.get("metric"),
+        alert.get("message"),
+        alert.get("value"),
+        alert.get("threshold"),
+        alert.get("occurrence_count"),
+        alert.get("owner"),
+        alert.get("rule_name"),
+        alert.get("acknowledged_by"),
+        alert.get("acknowledged_at"),
+        alert.get("resolved_by"),
+        alert.get("resolved_at"),
+    ]
+
+
+@router.get("/api/monitoring/alerts/export")
+@scoped("list")
+async def monitoring_alerts_export(
+    request: Request,
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+):
+    """The alert list as a CSV file: every alert the caller may read that
+    matches the same filters as ``GET /api/monitoring/alerts``, all pages,
+    newest first, with the columns the list shows."""
+    scope = await group_filter(request)
+    if unowned:
+        owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
+    rows: list[dict] = []
+    while True:
+        page = await db.get_monitoring_alerts(
+            host_id,
+            acknowledged,
+            severity,
+            _ALERT_EXPORT_PAGE,
+            search=q,
+            metric=metric,
+            source=source,
+            offset=len(rows),
+            rule_id=rule_id,
+            state=state,
+            owner=owner,
+            **subject,
+            **scope,
+        )
+        rows.extend(page)
+        if len(page) < _ALERT_EXPORT_PAGE:
+            break
+    csv_text = await asyncio.to_thread(csv_document, _ALERT_CSV_COLUMNS, [_alert_csv_row(a) for a in rows])
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=alerts.csv"},
+    )
 
 
 async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:

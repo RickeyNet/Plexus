@@ -933,6 +933,23 @@ export function monitoringAlertsPath(q: MonitoringAlertsQuery): string {
   return `/monitoring/alerts${queryString({ ...q, with_total: true })}`;
 }
 
+/** GET path of the alert list as a CSV file: the same filters, every page. */
+export function monitoringAlertsExportPath(q: Omit<MonitoringAlertsQuery, 'limit' | 'offset'>): string {
+  return `/api/monitoring/alerts/export${queryString({
+    ...(q.host_id != null ? { host_id: q.host_id } : {}),
+    ...(q.rule_id != null ? { rule_id: q.rule_id } : {}),
+    ...(q.subject_kind && q.subject_ref ? { subject_kind: q.subject_kind, subject_ref: q.subject_ref } : {}),
+    acknowledged: q.acknowledged ?? null,
+    state: q.state ?? '',
+    owner: q.owner ?? '',
+    unowned: q.unowned ? true : undefined,
+    severity: q.severity ?? '',
+    q: q.q ?? '',
+    metric: q.metric ?? '',
+    source: q.source ?? '',
+  })}`;
+}
+
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
 export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   const query = {
@@ -1764,6 +1781,11 @@ function eventRequestQuery(query: Record<string, string | number>): Record<strin
   const { last_hours: lastHours, ...rest } = query;
   if (!lastHours) return rest;
   return { ...rest, since: new Date(Date.now() - Number(lastHours) * 3_600_000).toISOString() };
+}
+
+/** GET path of the event viewer as a CSV file: the same filters, every page (a `last_hours` window counted now). */
+export function syslogEventsExportPath(params: SyslogEventsFilter): string {
+  return `/api/metrics/events/export${queryString(eventRequestQuery(eventFilterQuery(params)))}`;
 }
 
 /** One server page of received syslog messages or traps, newest first, filtered on the server. */

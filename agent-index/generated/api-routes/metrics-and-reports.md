@@ -81,6 +81,7 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `GET /api/admin/metrics/receivers/config` → `admin_get_event_receiver_config` (admin_router) · deps: `require_admin`
 - `GET /api/admin/metrics/receivers/tls` → `admin_get_syslog_tls` (admin_router) · deps: `require_admin`
 - `GET /api/metrics/capacity-planning` → `capacity_planning` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/events/export` → `trap_syslog_events_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events/{event_id}` → `trap_syslog_event_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events` → `trap_syslog_events` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/interface-capacity` → `interface_capacity` · deps: `require_auth`, `require_feature_method('monitoring')`
