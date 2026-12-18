@@ -6,6 +6,7 @@ import type { MetricSample } from '@/api/dashboard';
 import type { AlertEscalationStep, AlertNotification, MonitoringAlert } from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
+import { alertCompareLink } from '@/lib/metricCompare';
 import { sampleValue } from '@/pages/Dashboard/helpers';
 import { flowTalkersPath, parseFlowWindow } from '@/pages/DeviceDetail/flowView';
 
@@ -37,6 +38,15 @@ const SAMPLE_METRICS: Record<string, string> = {
 export function alertSampleMetric(alert: Pick<MonitoringAlert, 'host_id' | 'metric'>): string | null {
   if (alert.host_id == null || !alert.metric) return null;
   return SAMPLE_METRICS[alert.metric] ?? baselineMetricOfAlert(alert.metric) ?? alert.metric;
+}
+
+/**
+ * The Compare metrics page opened from a host alert, on the sample the alert is
+ * measured by (``alertSampleMetric``); null with no host.
+ */
+export function alertCompareTo(alert: Pick<MonitoringAlert, 'host_id' | 'metric'>): string | null {
+  if (alert.host_id == null) return null;
+  return alertCompareLink(alert.host_id, alertSampleMetric(alert) ?? alert.metric);
 }
 
 /** The ranges ``GET /api/metrics/query`` takes, shortest first, with their length in hours. */

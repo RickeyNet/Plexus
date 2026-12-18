@@ -6,6 +6,7 @@ import { useHostQos } from '@/api/qos';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { ChartNote } from '@/components/ChartNote';
+import { interfaceCompareLink } from '@/lib/metricCompare';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { HostChart } from './HostChart';
 import { interfaceRows, trafficSeries } from './interfaceTraffic';
@@ -79,6 +80,11 @@ export function InterfaceDetail({
           {flowTo && (
             <Link to={flowTo} className="btn btn-sm btn-secondary">
               Top talkers on {name}
+            </Link>
+          )}
+          {ifIndex != null && (
+            <Link to={interfaceCompareLink(hostId, ifIndex)} className="btn btn-sm btn-secondary">
+              Compare metrics
             </Link>
           )}
           <Link to={closeTo} className="btn btn-sm btn-ghost" aria-label={`Close the detail of ${name}`}>

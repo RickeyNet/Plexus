@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_COMPARE_SERIES,
+  alertCompareLink,
+  deviceCompareLink,
+  interfaceCompareLink,
   canShareAxes,
   compareCharts,
   compareMarks,
@@ -147,5 +150,23 @@ describe('compareMarks', () => {
     const entries = [e('%', 1), e('bps', 2), e('%', 1)];
     expect(compareCharts(entries).map((c) => c.hostIds)).toEqual([[1], [2]]);
     expect(compareCharts(entries, true)[0].hostIds).toEqual([1, 2]);
+  });
+});
+
+describe('links into the page', () => {
+  const read = (link: string) => parseSelection(new URL(link, 'https://plexus.example.com').searchParams.getAll('s')).map(seriesKey);
+
+  it('opens from a device with its device metrics', () => {
+    expect(deviceCompareLink(12)).toBe('/metric-compare?s=m:12:cpu_percent&s=m:12:memory_percent&s=m:12:response_time_ms');
+    expect(read(deviceCompareLink(12))).toHaveLength(3);
+  });
+
+  it('opens from an interface with its in, out and utilization', () => {
+    expect(read(interfaceCompareLink(12, 3))).toEqual(['i:12:3:in', 'i:12:3:out', 'i:12:3:util']);
+  });
+
+  it('opens from an alert on the alert metric, or on CPU and memory when the page does not offer it', () => {
+    expect(read(alertCompareLink(12, 'packet_loss_pct'))).toEqual(['m:12:packet_loss_pct']);
+    expect(read(alertCompareLink(12, 'interface_down'))).toEqual(['m:12:cpu_percent', 'm:12:memory_percent']);
   });
 });

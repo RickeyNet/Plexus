@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: **Compare metrics** buttons on a device, an interface's detail and an alert open the Compare Metrics page with that device's, interface's or alert's metrics already chosen, so the same link can be shared.
 - Monitoring: the **Compare Metrics** charts now mark the alerts, configuration changes and deployments of the devices they show as dashed lines labelled with the device, within the chosen time range.
 - Monitoring: the **Compare Metrics** charts now share one hover cursor, so pointing at one marks the same time on the others, and two units can be drawn on one chart with a second axis on the right.
 - Monitoring: a new **Compare Metrics** page (Observe) shows the CPU, memory, response time and packet loss of several devices and the in, out and utilization of their interfaces on one timeline. Series are added and removed one by one, each keeps its own sample times, and values in different units get their own chart. The chosen series and the time range are in the address, so a copied link shows the same lines.

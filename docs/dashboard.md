@@ -334,7 +334,12 @@ marks as on a device's charts), each labelled with its device. Only events
 inside the time the chart plots are marked, and a deployment or config change
 shows only to a user who may see those features.
 
-Left for later: opening the page from a device, an interface or an alert.
+**Compare metrics** opens the page already filled from a device (its CPU,
+memory and response time), from an interface's detail (its in, out and
+utilization) and from an alert (the metric the alert is on, or the device's CPU
+and memory when the page does not offer that metric). A link to a device that
+was removed still opens: the other lines are drawn, and the series that cannot
+be read is named with an error.
 
 ## Custom dashboards
 

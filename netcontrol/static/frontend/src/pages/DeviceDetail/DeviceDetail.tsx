@@ -54,6 +54,7 @@ import {
 } from '@/api/deviceDetail';
 
 import { CustomValuesCard } from './CustomValuesCard';
+import { deviceCompareLink } from '@/lib/metricCompare';
 import { DeviceHealthHeader } from './DeviceHealthHeader';
 import { DeviceInfoBar } from './DeviceInfoBar';
 import { HealthLineCard } from './HealthLineCard';
@@ -237,16 +238,21 @@ function DevicePage() {
           </button>
           <h2 className="page-title">{title}</h2>
         </div>
-        {traceAddress && (
-          <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-            <TracePathLink to={tracePath({ src: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace from ${traceAddress} to an address you add`}>
-              Trace from here
-            </TracePathLink>
-            <TracePathLink to={tracePath({ dst: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace to ${traceAddress} from an address you add`}>
-              Trace to here
-            </TracePathLink>
-          </div>
-        )}
+        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
+            Compare metrics
+          </Link>
+          {traceAddress && (
+            <>
+              <TracePathLink to={tracePath({ src: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace from ${traceAddress} to an address you add`}>
+                Trace from here
+              </TracePathLink>
+              <TracePathLink to={tracePath({ dst: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace to ${traceAddress} from an address you add`}>
+                Trace to here
+              </TracePathLink>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="stack stack-sm" style={{ marginBottom: 'var(--space-4)' }}>

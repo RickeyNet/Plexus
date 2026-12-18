@@ -206,3 +206,35 @@ export function interfacePoints(
 export function interfaceName(ifIndex: number, rows: readonly InterfaceRow[] | undefined): string | undefined {
   return (rows ?? []).find((r) => r.if_index === ifIndex && r.if_name)?.if_name;
 }
+
+/** The page's own path. */
+export const METRIC_COMPARE_PATH = '/metric-compare';
+
+function compareLink(series: readonly CompareSeries[]): string {
+  const query = new URLSearchParams();
+  for (const s of series) query.append('s', seriesKey(s));
+  return `${METRIC_COMPARE_PATH}?${query.toString().replace(/%3A/g, ':')}`;
+}
+
+/** The comparison opened from a device: its CPU, memory and response time. */
+export function deviceCompareLink(hostId: number): string {
+  return compareLink(
+    ['cpu_percent', 'memory_percent', 'response_time_ms'].map((metric) => ({ kind: 'metric', hostId, metric })),
+  );
+}
+
+/** The comparison opened from an interface: its in, out and utilization. */
+export function interfaceCompareLink(hostId: number, ifIndex: number): string {
+  return compareLink((['in', 'out', 'util'] as const).map((field) => ({ kind: 'interface', hostId, ifIndex, field })));
+}
+
+/**
+ * The comparison opened from an alert: the metric the alert is on when the page
+ * offers it, otherwise the device's CPU and memory, so the link always lands on lines.
+ */
+export function alertCompareLink(hostId: number, metric: string): string {
+  const known = COMPARE_METRICS.some((m) => m.metric === metric);
+  return compareLink(
+    (known ? [metric] : ['cpu_percent', 'memory_percent']).map((m) => ({ kind: 'metric', hostId, metric: m })),
+  );
+}

@@ -26,8 +26,10 @@ vi.mock('@/api/metricCompare', () => ({
     })),
   // Two devices sampled at different times, and an interface with its own.
   useCompareData: (series: { kind: string }[]) =>
-    series.map((s) =>
-      s.kind === 'metric'
+    series.map((s: { kind: string; hostId?: number }) =>
+      s.hostId === 99
+        ? { isError: true, error: new Error('Host not found'), data: undefined, refetch: () => undefined }
+        : s.kind === 'metric'
         ? { isError: false, data: { data: [{ sampled_at: '2026-01-01 00:07:00', value: 2 }, { sampled_at: '2026-01-01 00:00:00', value: 1 }] } }
         : { isError: false, data: { data: [{ if_index: 3, if_name: 'Gi0/1', sampled_at: '2026-01-01 00:03:00', in_rate_bps: 500 }] } },
     ),
@@ -112,6 +114,15 @@ describe('MetricCompare', () => {
       ['edge-sw1: Raised cpu (critical)', 'core-rtr1: Config change (+2 -2)'],
       ['edge-sw1: Raised cpu (critical)'],
     ]);
+  });
+
+  it('keeps the other lines and names the series that cannot be read when a link names a removed device', () => {
+    const html = render('?s=m:1:cpu_percent&s=m:99:cpu_percent');
+    expect(html).toContain('host-99');
+    expect(html).toContain('Remove host-99 · CPU');
+    expect(state.charts).toHaveLength(1);
+    expect(state.charts[0].names).toEqual(['edge-sw1 · CPU', 'host-99 · CPU']);
+    expect(state.charts[0].counts).toEqual([2, 0]);
   });
 
   it('lists a series to remove for each one chosen', () => {

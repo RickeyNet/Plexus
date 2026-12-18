@@ -1973,7 +1973,7 @@ not queued (each needs a choice first).
   `HostChart.test.tsx`, `api/dashboard.ts`, `docs/dashboard.md`,
   `docs/api-reference.md`, `CHANGELOG.md`. Left: drag zoom (not done in any
   slice; the item stays open).
-- [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
+- [x] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the
   URL, opened from a device, an interface and an alert. *Why: SolarWinds
@@ -1997,8 +1997,13 @@ not queued (each needs a choice first).
   plots, titled with the device, from the device pages' own queries
   (`useCompareMarks`); files: `api/dashboard.ts`, `api/metricCompare.ts`,
   `lib/metricCompare.ts`, `MetricCompare.tsx`, tests beside them,
-  `docs/dashboard.md`, `CHANGELOG.md`. Left: opened from a device, an interface
-  and an alert.
+  `docs/dashboard.md`, `CHANGELOG.md`.
+  Slice 4 of 4 done 2026-12-18: **opened from a device, an interface and an alert**:
+  Compare metrics buttons fill the `s=` selection (`deviceCompareLink`,
+  `interfaceCompareLink`, `alertCompareLink`); a link naming a removed device
+  keeps the other lines; files: `lib/metricCompare.ts`, `DeviceDetail.tsx`,
+  `InterfaceDetail.tsx`, `AlertDetail.tsx`, tests, `docs/dashboard.md`,
+  `CHANGELOG.md`. Left: none.
 - [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,
