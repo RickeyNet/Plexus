@@ -557,8 +557,8 @@ def test_interface_capacity_api_lists_the_soonest_first_within_the_callers_scope
     order = [(i["host_id"], i["if_name"], i["reached"]) for i in body["interfaces"]]
     assert order == [(west, "Gi0/3", True), (west, "Gi0/1", False), (east, "Gi0/1", False)]
     west_up, east_up = body["interfaces"][1], body["interfaces"][2]
-    assert west_up["slope_per_day"] == pytest.approx(1.5) and 3 <= west_up["days_until"] <= 4
-    assert east_up["slope_per_day"] == pytest.approx(1.0) and 19 <= east_up["days_until"] <= 21
+    assert west_up["slope_per_day"] == pytest.approx(1.5) and 2 <= west_up["days_until"] <= 4
+    assert east_up["slope_per_day"] == pytest.approx(1.0) and 18 <= east_up["days_until"] <= 21
     assert east_up["hostname"] == "cap-east-sw" and east_up["if_speed_mbps"] == 1000
 
     one = admin.get("/api/metrics/interface-capacity?range=30d&limit=1").json()

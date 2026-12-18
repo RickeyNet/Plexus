@@ -268,7 +268,7 @@ def test_polls_export_holds_every_matching_host_across_pages(admin):
     listed_all = admin.get(
         "/api/monitoring/polls", params={"all_hosts": "true", "with_total": "true", "limit": 10000}
     ).json()
-    assert "unpolled.example.com" in [r[0] for r in everyone]
+    assert [r[0] for r in everyone].count("unpolled.example.com") == 1
     assert [r[0] for r in everyone] == _names(listed_all["polls"]) and len(everyone) == listed_all["total"] > HOSTS + 1
     assert admin.get("/api/monitoring/polls/export", params={"down": "bogus"}).status_code == 422
 
