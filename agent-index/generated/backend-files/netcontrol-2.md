@@ -6,6 +6,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `telemetry.py`: Shared logging, redaction, and lightweight metrics helpers for Plexus.
 - `telemetry_receiver.py`: Streaming telemetry receiver: model-driven telemetry dialed out by devices.
 - `tls_pem.py`: TLS certificate helpers shared by the features that hold or read one.
 - `trace_compare.py`: Two results of one path trace compared (``docs/path-trace.md``, "Saved paths"): whether the verdict or the hops changed, and where.

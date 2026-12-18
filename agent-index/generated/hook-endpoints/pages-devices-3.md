@@ -4,6 +4,11 @@
 
 Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/ipsecPeers.ts
+
+- `useIpsecPeers`: `GET /api/monitoring/hosts/{hostId}/ipsec-peers` → `netcontrol/routes/monitoring.py:get_ipsec_peers` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
+- `useForgetIpsecPeer`: `DELETE /api/monitoring/hosts/{hostId}/ipsec-peers/{peer}` → `netcontrol/routes/monitoring.py:forget_ipsec_peer` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
+
 ## netcontrol/static/frontend/src/api/lifecycle.ts
 
 - `useFleetLifecycle`: `GET /api/lifecycle/status` → `netcontrol/routes/hardware_lifecycle.py:fleet_status` · used by `pages/Software/LifecycleTab.tsx`

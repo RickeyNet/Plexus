@@ -59,6 +59,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `chartLayout.test.ts`
 - `chartStats.test.ts`: Per-series statistics shown under a chart: known samples, an empty series, bad values.
 - `chartSync.test.ts`
+- `chartZoom.test.ts`
 - `chatops.test.ts`
 - `circuits.test.ts`
 - `clickable.test.ts`
@@ -183,11 +184,14 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DeviceDetail.test.tsx`: The device page's tab in the URL (/devices/:hostId/:tab?) and its Back button, rendered without a DOM; the API hooks and side panels are mo…
 - `DeviceHealthHeader.test.tsx`: The device page's health header: the state, each open reason as a line and a link, the windows in force, "Nothing open" when clean, and a d…
 - `FlowTab.test.tsx`: The device Flow tab rendered without a DOM: the view, the window and the interface it is cut to come from the URL (MP-07), and an interface…
+- `GraphTemplatesSection.test.tsx`
 - `HardwareTab.test.tsx`
 - `HealthLineCard.test.tsx`: The Overview's health line: one bar of the stored states, the loading and not-readable notes.
 - `HostChart.test.tsx`
+- `InterfaceDetail.test.tsx`
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
+- `NeighborsSection.test.tsx`
 - `PollNowButton.test.tsx`: The device page's Poll now: shown to who may change the device, hidden for a read-only account or a device in a read-only group.
 - `SynologyStatusCard.test.tsx`
 - `TimelineTab.test.tsx`: The device page Timeline rendered without a DOM: the four sources merged by time, an alert linking to its alert page with Correlate, the Ki…
@@ -196,7 +200,10 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `flowView.test.ts`: The device Flow tab's URL parameters (MP-07) and the links to an interface's top talkers from an alert.
 - `healthLine.test.ts`
 - `interfaceChoices.test.ts`
+- `interfaceLevels.test.ts`
 - `interfaceParts.test.ts`
+- `interfaceTable.test.ts`
+- `interfaceTrend.test.ts`
 - `measuredValues.test.ts`
 - `qos.test.ts`
 - `routeMonitor.test.ts`
@@ -340,10 +347,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `topologyMetrics.test.ts`
 - `trapRules.test.ts`
 - `wireless.test.ts`
-
-## netcontrol/static/frontend/src/pages/NetworkTools/
-
-- `FlowAsnDetails.test.tsx`
-- `MacTracking.test.tsx`
-- `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
-- `formatting.test.ts`

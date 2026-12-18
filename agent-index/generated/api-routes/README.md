@@ -17,7 +17,7 @@ Built-in FastAPI routes: method, full path, handler (router variable when not `r
 | [dcim-2.md](dcim-2.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 2 of 2) | 6.5 |
 | [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.8 |
 | [monitoring-1.md](monitoring-1.md) | Polling, alerts, flows, routes, probes, certificates, services (part 1 of 3) | 5.6 |
-| [monitoring-2.md](monitoring-2.md) | Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3) | 15.1 |
+| [monitoring-2.md](monitoring-2.md) | Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3) | 15.2 |
 | [monitoring-3.md](monitoring-3.md) | Polling, alerts, flows, routes, probes, certificates, services (part 3 of 3) | 2.3 |
 | [metrics-and-reports.md](metrics-and-reports.md) | Metrics engine, graph templates, CDEF, dashboards, reports | 15.2 |
 | [lab.md](lab.md) | Lab devices, topologies, runtime and drift | 5.1 |

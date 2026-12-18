@@ -4,6 +4,13 @@
 
 Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
+## netcontrol/static/frontend/src/pages/NetworkTools/
+
+- `FlowAsnDetails.test.tsx`
+- `MacTracking.test.tsx`
+- `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
+- `formatting.test.ts`
+
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
 
 - `ApEditor.test.tsx`

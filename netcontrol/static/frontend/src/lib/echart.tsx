@@ -5,6 +5,7 @@ import { downloadChartPng } from './chartImage';
 import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFormat';
 import { chartStats, formatStat } from './chartStats';
 import { setCursorGroup } from './chartSync';
+import { ZOOM_TOOLBOX, keepZoom, outerRange, zoomComponent, zoomRangeFrom, type ZoomRange } from './chartZoom';
 import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
@@ -128,6 +129,27 @@ export function TimeSeriesChart({
   const chartRef = useEChart(ref);
   const theme = useThemeName();
   const canSave = !noDownload && series.some((s) => s.data.length > 0);
+  // Drag zoom: the zoomed range, or null for the whole outer range. The outer
+  // range (timeWindow or the data span) never changes on zoom, so Reset and a
+  // data refresh both land back on the range the page selected.
+  const [zoom, setZoom] = useState<ZoomRange | null>(null);
+  const outerRef = useRef<ZoomRange | null>(null);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const onZoom = () => {
+      const outer = outerRef.current;
+      const next = outer ? zoomRangeFrom((chart.getOption() as { dataZoom?: unknown }).dataZoom, outer) : null;
+      // A drag too small to count: put the axis back on the whole range.
+      if (!next) chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 }, { silent: true });
+      setZoom(next);
+    };
+    chart.on('datazoom', onZoom);
+    return () => {
+      chart.off('datazoom', onZoom);
+    };
+  }, [chartRef]);
 
   // Cursor group: set once the instance exists (declared after useEChart, so
   // it runs after the instance is created, before the first option).
@@ -188,11 +210,19 @@ export function TimeSeriesChart({
       ? valueFormatterFor(secondBps ? undefined : secondAxis.unit, secondBps)
       : undefined;
     const hasSecond = !!secondAxis && series.some((s) => s.axis === 'second');
+    const outer = outerRange(
+      timeWindow,
+      series.flatMap((s) => s.data.map((p) => Number(chartTime(p.time)))),
+    );
+    outerRef.current = outer;
+    const activeZoom = keepZoom(zoom, outer);
 
     chart.setOption(
       resolveThemeVars({
         animation: false,
         color: SERIES_COLORS,
+        toolbox: ZOOM_TOOLBOX,
+        dataZoom: zoomComponent(activeZoom),
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: 'cross' },
@@ -210,7 +240,7 @@ export function TimeSeriesChart({
                 top: 0,
                 left: 8,
                 right: 8,
-                padding: [0, legendRight(canSave), 0, 0],
+                padding: [0, legendRight(canSave) + (zoom ? 84 : 0), 0, 0],
                 textStyle: { color: TEXT_COLOR },
                 pageIconColor: TEXT_COLOR,
                 pageIconInactiveColor: SPLIT_COLOR,
@@ -291,7 +321,9 @@ export function TimeSeriesChart({
       // would leave stale series/legend entries behind.
       { notMerge: true },
     );
-  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, theme]);
+    // A drag on the plot selects a time range to zoom to.
+    chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true });
+  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, theme]);
 
   const [saveError, setSaveError] = useState(false);
   const [csvError, setCsvError] = useState(false);
@@ -321,6 +353,18 @@ export function TimeSeriesChart({
   return (
     <div style={{ position: 'relative', width: '100%', height }}>
       <div ref={ref} style={{ width: '100%', height: '100%' }} />
+      {zoom && (
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          style={{ position: 'absolute', top: 0, right: canSave ? 112 : 0, opacity: 0.7 }}
+          aria-label="Reset chart zoom"
+          title="Back to the selected time range"
+          onClick={() => setZoom(null)}
+        >
+          Reset zoom
+        </button>
+      )}
       {canSave && (
         <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
           <button

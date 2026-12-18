@@ -11,7 +11,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useMonitoringPolls`: `GET /api/monitoring/polls` → `netcontrol/routes/monitoring.py:monitoring_polls` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
 - `monitoringAlertsExportPath`: `/api/monitoring/alerts/export` (link) → `netcontrol/routes/monitoring.py:monitoring_alerts_export` · used by `pages/Monitoring/AlertsTab.tsx`
-- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
 - `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`

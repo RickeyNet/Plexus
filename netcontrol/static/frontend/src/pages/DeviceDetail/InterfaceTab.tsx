@@ -1,6 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
+import { SortableTh } from '@/components/SortableTh';
+import { useTableSort, type SortState } from '@/lib/useTableSort';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
@@ -46,7 +48,17 @@ import {
 } from './format';
 import { InterfaceChoicesCard } from './InterfaceChoicesCard';
 import { interfaceRows, trafficSeries } from './interfaceTraffic';
+import { interfaceTrends } from './interfaceTrend';
+import { TrendCell } from './TrendCell';
 import { typeLabel } from './interfaceChoices';
+import {
+  criticalTableNames,
+  filterInterfaces,
+  INTERFACE_COMPARATORS,
+  INTERFACE_FIRST_DIR,
+  INTERFACE_TIE_BREAK,
+  type InterfaceColumn,
+} from './interfaceTable';
 
 interface MergedInterface {
   if_index: number;
@@ -62,6 +74,22 @@ interface MergedInterface {
   lacp_members?: number;
   alias?: string;
   if_type?: number | null;
+}
+
+const SORT_OPTIONS = { firstDir: INTERFACE_FIRST_DIR, tieBreak: INTERFACE_TIE_BREAK };
+
+/** The sort the tables share: one order for every group. */
+interface TableSortProps {
+  sort: SortState<InterfaceColumn>;
+  onSort: (key: InterfaceColumn) => void;
+}
+
+function Th({ col, sortProps, children }: { col: InterfaceColumn; sortProps: TableSortProps; children: React.ReactNode }) {
+  return (
+    <SortableTh sortKey={col} sort={sortProps.sort} onSort={sortProps.onSort}>
+      {children}
+    </SortableTh>
+  );
 }
 
 interface Props {
@@ -158,7 +186,13 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
     [hasLatest, ifData, tsInterfaces, latestPoll],
   );
   const averageNote = !hasLatest && latest.length > 0 && bucketLabel(ifData?.bucket_seconds);
-  const merged = useMemo(() => mergeInterfaces(latest, latestPoll), [latest, latestPoll]);
+  const allMerged = useMemo(() => mergeInterfaces(latest, latestPoll), [latest, latestPoll]);
+  const [query, setQuery] = useState('');
+  const merged = useMemo(() => filterInterfaces(allMerged, query), [allMerged, query]);
+  const sorting = useTableSort<MergedInterface, InterfaceColumn>(merged, INTERFACE_COMPARATORS, { key: 'name', dir: 'asc' }, SORT_OPTIONS);
+  const sortProps: TableSortProps = { sort: sorting.sort, onSort: sorting.toggle };
+  // One pass over the samples already loaded: the rows draw from this, none asks for its own.
+  const trends = useMemo(() => interfaceTrends(tsInterfaces), [tsInterfaces]);
 
   // Summary bar chart of top 20 interfaces by utilization
   const summaryData = useMemo(() => {
@@ -193,7 +227,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
     return [...series.values()].sort((a, b) => b.peak - a.peak).slice(0, 12);
   }, [tsInterfaces]);
 
-  if (!merged.length && !tsInterfaces.length) {
+  if (!allMerged.length && !tsInterfaces.length) {
     if (loading) return <LoadingState text="Loading interfaces…" />;
     return (
       <EmptyState compact message="No interface data available. Ensure SNMP is configured and at least one poll has
@@ -207,7 +241,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
   const tunnels: MergedInterface[] = [];
   const other: MergedInterface[] = [];
 
-  merged.forEach((i) => {
+  sorting.rows.forEach((i) => {
     if (isVlan(i.name)) vlans.push(i);
     else if (isPortChannel(i.name)) portChannels.push(i);
     else if (isTunnel(i.name)) tunnels.push(i);
@@ -217,7 +251,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
 
   // Critical names without a row in a table that has the critical column.
   const missing = control
-    ? missingCritical(critical.query.data, [...physicals, ...portChannels, ...tunnels].map((i) => i.name))
+    ? missingCritical(critical.query.data, criticalTableNames(allMerged))
     : [];
   const criticalDown = control
     ? merged.filter((i) => i.status === 'down' && control.sources.has(i.name)).length
@@ -238,7 +272,9 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
           gap: 'var(--space-2)',
         }}
       >
-        <h4 style={{ margin: 0 }}>{merged.length} Interfaces</h4>
+        <h4 style={{ margin: 0 }}>
+          {merged.length === allMerged.length ? `${merged.length} Interfaces` : `${merged.length} of ${allMerged.length} Interfaces`}
+        </h4>
         <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.85rem', flexWrap: 'wrap' }}>
           <span className="badge badge-success">{upCount} Up</span>
           {downCount > 0 && <span className="badge badge-danger">{downCount} Down</span>}
@@ -264,6 +300,21 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
           )}
         </div>
       </div>
+
+      <input
+        type="search"
+        className="form-control"
+        style={{ maxWidth: 360 }}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search interfaces: name, alias, status…"
+        aria-label="Search interfaces"
+      />
+      {query.trim() && merged.length === 0 && (
+        <p className="text-muted" role="status" style={{ margin: 0 }}>
+          No interface matches &quot;{query.trim()}&quot;.
+        </p>
+      )}
 
       {hostId != null && critical.query.isError && !critical.query.data && (
         <QueryError what="critical interfaces" query={critical.query} />
@@ -304,10 +355,10 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         }}
       >
         <SectionCard title={`Physical Interfaces (${physicals.length})`}>
-          <FullInterfaceTable interfaces={physicals} critical={control} links={links} />
+          <FullInterfaceTable interfaces={physicals} critical={control} links={links} sortProps={sortProps} trends={trends} />
         </SectionCard>
         <SectionCard title={`VLANs (${vlans.length})`}>
-          <VlanTable interfaces={vlans} links={links} />
+          <VlanTable interfaces={vlans} links={links} sortProps={sortProps} />
         </SectionCard>
       </div>
 
@@ -321,17 +372,17 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         >
           {portChannels.length > 0 && (
             <SectionCard title={`Port-Channels (${portChannels.length})`}>
-              <CompactInterfaceTable interfaces={portChannels} critical={control} links={links} />
+              <CompactInterfaceTable interfaces={portChannels} critical={control} links={links} sortProps={sortProps} trends={trends} />
             </SectionCard>
           )}
           {tunnels.length > 0 && (
             <SectionCard title={`Tunnels (${tunnels.length})`}>
-              <CompactInterfaceTable interfaces={tunnels} critical={control} links={links} />
+              <CompactInterfaceTable interfaces={tunnels} critical={control} links={links} sortProps={sortProps} trends={trends} />
             </SectionCard>
           )}
           {other.length > 0 && (
             <SectionCard title={`Loopback / Management / Other (${other.length})`}>
-              <CompactInterfaceTable interfaces={other} links={links} />
+              <CompactInterfaceTable interfaces={other} links={links} sortProps={sortProps} trends={trends} />
             </SectionCard>
           )}
         </div>
@@ -464,10 +515,14 @@ function FullInterfaceTable({
   interfaces,
   critical,
   links,
+  sortProps,
+  trends,
 }: {
   interfaces: MergedInterface[];
   critical: CriticalControl | null;
   links: RowLinks;
+  sortProps: TableSortProps;
+  trends: Map<number, number[]>;
 }) {
   if (!interfaces.length)
     return (
@@ -480,21 +535,24 @@ function FullInterfaceTable({
       <table className="data-table table-sm">
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Status</th>
+            <Th col="name" sortProps={sortProps}>Name</Th>
+            <Th col="alias" sortProps={sortProps}>Alias</Th>
+            <Th col="status" sortProps={sortProps}>Status</Th>
             {critical && <th>Critical</th>}
-            <th>Speed</th>
-            <th>In</th>
-            <th>Out</th>
-            <th>Util</th>
+            <Th col="speed" sortProps={sortProps}>Speed</Th>
+            <Th col="in" sortProps={sortProps}>In</Th>
+            <Th col="out" sortProps={sortProps}>Out</Th>
+            <Th col="util" sortProps={sortProps}>Util</Th>
+            <th>Trend</th>
           </tr>
         </thead>
         <tbody>
           {interfaces.map((i) => (
             <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
-                <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
+                <InterfaceName name={i.name} links={links} ifType={i.if_type} />
               </td>
+              <td>{i.alias?.trim() || <span className="text-muted">—</span>}</td>
               <td>
                 <StatusBadge status={i.status} />
               </td>
@@ -509,6 +567,9 @@ function FullInterfaceTable({
               <td>
                 <UtilBar pct={i.utilization_pct} />
               </td>
+              <td>
+                <TrendCell trend={trends.get(i.if_index)} />
+              </td>
             </tr>
           ))}
         </tbody>
@@ -517,7 +578,15 @@ function FullInterfaceTable({
   );
 }
 
-function VlanTable({ interfaces, links }: { interfaces: MergedInterface[]; links: RowLinks }) {
+function VlanTable({
+  interfaces,
+  links,
+  sortProps,
+}: {
+  interfaces: MergedInterface[];
+  links: RowLinks;
+  sortProps: TableSortProps;
+}) {
   if (!interfaces.length)
     return (
       <p className="text-muted" style={{ padding: '0.5rem' }}>
@@ -543,10 +612,10 @@ function VlanTable({ interfaces, links }: { interfaces: MergedInterface[]; links
         <table className="data-table table-sm">
           <thead>
             <tr>
-              <th>VLAN</th>
-              <th>Status</th>
-              <th>In</th>
-              <th>Out</th>
+              <Th col="name" sortProps={sortProps}>VLAN</Th>
+              <Th col="status" sortProps={sortProps}>Status</Th>
+              <Th col="in" sortProps={sortProps}>In</Th>
+              <Th col="out" sortProps={sortProps}>Out</Th>
             </tr>
           </thead>
           <tbody>
@@ -573,10 +642,14 @@ function CompactInterfaceTable({
   interfaces,
   critical = null,
   links,
+  sortProps,
+  trends,
 }: {
   interfaces: MergedInterface[];
   critical?: CriticalControl | null;
   links: RowLinks;
+  sortProps: TableSortProps;
+  trends: Map<number, number[]>;
 }) {
   if (!interfaces.length) return null;
   return (
@@ -584,12 +657,13 @@ function CompactInterfaceTable({
       <table className="data-table table-sm">
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Status</th>
+            <Th col="name" sortProps={sortProps}>Name</Th>
+            <Th col="status" sortProps={sortProps}>Status</Th>
             {critical && <th>Critical</th>}
-            <th>Speed</th>
-            <th>In</th>
-            <th>Out</th>
+            <Th col="speed" sortProps={sortProps}>Speed</Th>
+            <Th col="in" sortProps={sortProps}>In</Th>
+            <Th col="out" sortProps={sortProps}>Out</Th>
+            <th>Trend</th>
           </tr>
         </thead>
         <tbody>
@@ -614,6 +688,9 @@ function CompactInterfaceTable({
               <td>{formatSpeed(i.speed_mbps)}</td>
               <td>{formatRate(i.in_rate_bps)}</td>
               <td>{formatRate(i.out_rate_bps)}</td>
+              <td>
+                <TrendCell trend={trends.get(i.if_index)} />
+              </td>
             </tr>
           ))}
         </tbody>

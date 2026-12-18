@@ -54,7 +54,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_export.py`: `get_graph_config`, `get_graph_embed`, `get_graph_svg_stub`
   - `netcontrol/routes/graph_templates.py` (11): `_editable_template_item`, `create_graph_template_item_api`, `delete_graph_template_api` (+8)
 - Routes (13): `GET /api/graph-image/{host_graph_id}.svg`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}`, `POST /api/graph-templates/{template_id}/items`, `DELETE /api/graph-templates/{template_id}/items/{item_id}` (+7)
-- Requested by (7): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+1)
+- Requested by (8): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+2)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_poll_write_volume.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`
 
 ## `graph_templates`
@@ -69,7 +69,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py`: `_sync_group_hosts`, `after_host_write`
   - `netcontrol/routes/topology.py`: `_discovery_follow_up`, `discover_topology_all`, `discover_topology_for_group`
 - Routes (19): `GET /api/graph-image/{host_graph_id}.svg`, `GET /api/graph-templates`, `POST /api/graph-templates`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}` (+13)
-- Requested by (10): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+4)
+- Requested by (11): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+5)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_batched_writes.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`, `tests/test_feature_write_permissions.py` (+5)
 
 ## `graph_tree_nodes`

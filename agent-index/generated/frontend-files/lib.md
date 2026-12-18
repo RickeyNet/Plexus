@@ -21,6 +21,7 @@
 - `chartLayout.ts`: The layout and time decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`).
 - `chartStats.ts`: exports SeriesStats, seriesStats, chartStats, formatStat
 - `chartSync.ts`: Put `chart` in a cursor group, or take it out (`group` undefined).
+- `chartZoom.ts`: Drag zoom on the shared line charts.
 - `chatops.ts`: exports CHAT_PLATFORM_LABEL, CHAT_ID_HINT, inboundUrl, OutcomeTone, outcomeTone, toggleCommand, BotForm, BotFormErrors, validateBotForm, MappingForm (+5)
 - `circuits.ts`: exports CIRCUIT_NAME_MAX, CIRCUIT_CID_MAX, CIRCUIT_TEXT_MAX, CIRCUIT_DESCRIPTION_MAX, CIRCUIT_COMMENTS_MAX, KBPS_MAX, TERM_SIDES, CIRCUIT_STATUSES, circuitStatusLabel, circuitStatusTone (+11)
 - `clickable.ts`: True for the keys that activate a button: Enter and Space.

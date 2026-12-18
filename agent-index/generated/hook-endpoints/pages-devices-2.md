@@ -43,6 +43,10 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useDeleteHostStatus`: `DELETE /api/dcim/statuses/{id}` → `netcontrol/routes/device_model.py:delete_status` · used by `pages/Settings/DeviceModelTab.tsx`
 - `useBulkEditHosts`: `POST /api/hosts/bulk-edit` → `netcontrol/routes/device_model.py:bulk_edit_hosts` · used by `pages/Inventory/BulkEditModal.tsx`
 
+## netcontrol/static/frontend/src/api/deviceNeighbors.ts
+
+- `useDeviceNeighbors`: `GET /api/monitoring/hosts/{hostId}/neighbors` → `netcontrol/routes/monitoring.py:monitoring_host_neighbors` · used by `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/DeviceDetail/NeighborsSection.tsx`
+
 ## netcontrol/static/frontend/src/api/dynamicGroups.ts
 
 - `useDynamicGroups`: `GET /api/dynamic-groups` → `netcontrol/routes/dynamic_groups.py:list_dynamic_groups` · used by `pages/Inventory/DynamicGroupsModal.tsx`, `pages/Jobs/LaunchJobModal.tsx`
@@ -100,8 +104,3 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useFetchGroupSerials`: `POST /api/groups/{groupId}/fetch-serials` → `netcontrol/routes/inventory.py:bulk_fetch_group_serials` · used by `pages/Inventory/SerialModal.tsx`
 - `inventoryCsvExportUrl`: `/api/inventory/export/csv` (link) → `netcontrol/routes/inventory.py:export_inventory_csv` · used by `pages/Inventory/Inventory.tsx`
 - `inventoryYamlExportUrl`: `/api/inventory/export/yaml` (link) → `netcontrol/routes/inventory.py:export_inventory_yaml` · used by `pages/Inventory/Inventory.tsx`
-
-## netcontrol/static/frontend/src/api/ipsecPeers.ts
-
-- `useIpsecPeers`: `GET /api/monitoring/hosts/{hostId}/ipsec-peers` → `netcontrol/routes/monitoring.py:get_ipsec_peers` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
-- `useForgetIpsecPeer`: `DELETE /api/monitoring/hosts/{hostId}/ipsec-peers/{peer}` → `netcontrol/routes/monitoring.py:forget_ipsec_peer` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`

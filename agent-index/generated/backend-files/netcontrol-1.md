@@ -40,6 +40,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `dcim.py`: Physical DCIM rules with no I/O: the choice sets, cable endpoint pairing, rack unit maths (fit, overlap, elevation), the cable trace walk a…
 - `device_categories.py`: Device categories: the role a host plays on the map (``hosts.device_category``).
 - `device_model.py`: Device model for hosts: the constants and rules, with no I/O.
+- `device_neighbors.py`: The neighbors of one device, for its device page: the CDP / LLDP links that name it as either end, as one row per neighbor port.
 - `device_restart.py`: A device restart told from its polled uptime.
 - `device_state.py`: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
@@ -143,4 +144,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `syslog_tls.py`: The server certificate of the syslog TLS receiver (RFC 5425) and the CA that signs device client certificates (mutual TLS).
 - `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
 - `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.
-- `telemetry.py`: Shared logging, redaction, and lightweight metrics helpers for Plexus.

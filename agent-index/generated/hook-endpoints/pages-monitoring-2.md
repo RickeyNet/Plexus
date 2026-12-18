@@ -21,7 +21,7 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 4). Each exported
 - `useDeleteHostTemplate`: `DELETE /api/host-templates/{id}` → `netcontrol/routes/graph_templates.py:delete_host_template_api` · used by `pages/GraphTemplates/HostTemplatesTab.tsx`
 - `useLinkHostTemplateGraph`: `POST /api/host-templates/{hostTemplateId}/graph-templates/{graphTemplateId}` → `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
 - `useUnlinkHostTemplateGraph`: `DELETE /api/host-templates/{hostTemplateId}/graph-templates/{graphTemplateId}` → `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
-- `useHostGraphs`: `GET /api/host-graphs` → `netcontrol/routes/graph_templates.py:list_host_graphs_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`
+- `useHostGraphs`: `GET /api/host-graphs` → `netcontrol/routes/graph_templates.py:list_host_graphs_api` · used by `pages/DeviceDetail/GraphTemplatesSection.tsx`, `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`
 - `useGraphTrees`: `GET /api/graph-trees` → `netcontrol/routes/graph_templates.py:list_graph_trees_api` · used by `pages/Monitoring/GraphsTab.tsx`
 - `useGraphTree`: `GET /api/graph-trees/{id}` → `netcontrol/routes/graph_templates.py:get_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`
 - `useCreateGraphTree`: `POST /api/graph-trees` → `netcontrol/routes/graph_templates.py:create_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeFormModal.tsx`
