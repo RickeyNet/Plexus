@@ -39,7 +39,7 @@ from typing import Any
 
 import httpx
 
-from netcontrol.integrations.http_common import guard_api_host, validate_https_host
+from netcontrol.integrations.http_common import connect_failure, guard_api_host, validate_https_host
 from netcontrol.integrations.safe_xml import DoctypeRefused, parse_xml
 from netcontrol.routes.outbound_http import guarded_transport
 
@@ -59,6 +59,11 @@ _MAX_RETRY_AFTER_SECONDS = 60.0
 _MAX_DETAIL_CHARS = 300
 # Attributes PAN-OS adds to configuration elements that carry no meaning here.
 _NOISE_ATTRIBUTES = ("admin", "dirtyId", "time")
+
+
+# How error messages name the device and the checkbox of its certificate check.
+DEVICE = "Panorama"
+CERTIFICATE_OPTION = "Verify the Panorama certificate"
 
 
 class PanoramaApiError(RuntimeError):
@@ -227,6 +232,8 @@ class PanoramaClient:
         self._min_interval = 1.0 / max(0.1, float(requests_per_second))
         self._lock = asyncio.Lock()
         self._next_slot = 0.0
+        # Why the last request got no HTTP answer.
+        self._failure = ""
         self._logged_in = False
         # What ``type=version`` answered.
         self.info: dict[str, str] = {}
@@ -271,8 +278,8 @@ class PanoramaClient:
                 data={"type": "keygen", "user": self._username, "password": self._password},
                 headers={"User-Agent": USER_AGENT},
             )
-        except httpx.HTTPError:
-            raise PanoramaApiError("Could not reach Panorama") from None
+        except httpx.HTTPError as exc:
+            raise PanoramaApiError(connect_failure(exc, DEVICE, CERTIFICATE_OPTION)) from None
         if resp.status_code >= 400:
             raise PanoramaApiError(
                 f"Panorama rejected the credentials (HTTP {resp.status_code})"
@@ -317,7 +324,8 @@ class PanoramaClient:
                 params=params,
                 headers={"X-PAN-KEY": self._key, "User-Agent": USER_AGENT},
             )
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            self._failure = connect_failure(exc, DEVICE, CERTIFICATE_OPTION)
             return None
 
     async def _request(self, params: dict[str, str], *, renew: bool = True) -> ElementTree.Element:
@@ -357,9 +365,7 @@ class PanoramaClient:
             retryable = resp is None or rate_limited or resp.status_code >= 500
             if not retryable or attempt >= self._max_retries:
                 if resp is None:
-                    raise PanoramaApiError(
-                        f"Panorama {params.get('type')} {what[:120]} failed: could not reach Panorama"
-                    )
+                    raise PanoramaApiError(f"{self._failure} ({params.get('type')} {what[:120]})")
                 raise PanoramaApiError(
                     f"Panorama {params.get('type')} {what[:120]} -> HTTP {resp.status_code}",
                     status_code=resp.status_code,

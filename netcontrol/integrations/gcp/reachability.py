@@ -1088,6 +1088,11 @@ class Reachability:
         (``pathtrace.cloud.public_addresses``)."""
         return self._address_owner
 
+    def resources(self) -> list[dict]:
+        """Every indexed row (``rid``, ``meta`` and its account), for
+        ``pathtrace.name_owner``."""
+        return [row for rows in self._by_type.values() for row in rows.values()]
+
     def services(self) -> list[dict]:
         """The indexed rows of the managed services (``normalize.SERVICE_TYPES``),
         for ``pathtrace.services``."""

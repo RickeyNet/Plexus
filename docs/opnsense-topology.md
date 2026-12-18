@@ -48,7 +48,7 @@ default) as described in [Scheduled collection](meraki-topology.md#scheduled-col
   `https://fw1.example.com` or `https://192.0.2.1:8443`. Plexus adds `/api`;
   a trailing `/api` you type is dropped. Only `https` is accepted, no path,
   query or user name, and redirects are never followed, so the key cannot
-  be sent elsewhere. Turn off **Verify TLS** for a firewall with a
+  be sent elsewhere. Turn off **Verify the TLS certificate** for a firewall with a
   self-signed certificate. The address passes the
   [outbound address check](webhooks.md#outbound-address-check) when saved
   and when a collection connects: a cloud metadata address and a name that

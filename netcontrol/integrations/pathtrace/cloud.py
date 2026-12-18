@@ -60,6 +60,7 @@ from netcontrol.integrations.pathtrace.model import (
     BLOCKED,
     INFO,
     NAT,
+    NOTE,
     OK,
     PARTIAL,
     ROUTE,
@@ -256,7 +257,8 @@ class CloudAdapter:
         delivery to the address of a collected instance names it in
         ``instance`` (its snapshot node id), and a delivery to the public
         address of one names the private address it went on to in
-        ``translated_dst``. ``entry_network`` is the VPC or VNet
+        ``translated_dst``. ``not_checked`` names what else could refuse the
+        flow and is not collected. ``entry_network`` is the VPC or VNet
         ``entry_address`` is in: a range several of them use is otherwise in
         none. A flow from outside with several candidate sources
         (``flow.src_options``) is checked for each."""
@@ -371,11 +373,22 @@ class CloudAdapter:
         """The filters a delivered flow meets at ``dst`` and, at a managed
         service, the listener or rule that takes it."""
         arrived = segment(self.network_node(dst))
+        # An Azure virtual machine reached by its public address.
+        machine = dst.get("instance") if self.azure and not reply and dst["address"] != show(flow.dst) else None
+        if machine is not None and machine.get("resource_type") != "vm":
+            machine = None
+        if machine is not None:
+            arrived.append(_source_seen(flow, unknown if src.get("public_unknown") else ""))
         checked: list[dict] = []
         if src["subnet"] is not dst["subnet"]:
             checked.extend(self._acl(dst, src, False, flow, direction))
         checked.extend(self._groups(dst, src, False, flow, reply))
         arrived.extend(_for_unknown_source(checked, unknown) if src.get("public_unknown") else checked)
+        if machine is not None:
+            name = f"Access list on {self.engine.owner_name(machine)} itself"
+            text = "Not collected, so not checked: the machine can still refuse traffic that Azure lets in."
+            arrived.append(item(NOTE, INFO, name, text))
+            result["not_checked"] = [name]
         if dst.get("service") is not None and not reply:
             public = dst["address"] != show(flow.dst)
             arrived.append(managed.listener_item(dst["service"], flow.protocol, flow.dst_ports, public=public))
@@ -561,6 +574,20 @@ class CloudAdapter:
 
 def _host(network: Any) -> bool:
     return network.prefixlen == network.max_prefixlen
+
+
+def _source_seen(flow: Any, unknown: str) -> dict:
+    """The source address Azure checks a flow from the internet against: the
+    one it left its own network with, one of several candidates, or not
+    known (``unknown`` says why)."""
+    options = [show(option) for option in getattr(flow, "src_options", ()) or ()]
+    if unknown:
+        text = f"{unknown.rstrip('.')}, so the public address Azure sees is not known."
+    elif len(options) > 1:
+        text = f"Azure sees the traffic come from one of {', '.join(options)}: the network security groups are checked for each."
+    else:
+        text = f"Azure sees the traffic come from {show(flow.src)}: the network security groups are checked against it."
+    return item(NAT, INFO, "Source address Azure sees", text)
 
 
 def _for_unknown_source(found: list[dict], unknown: str) -> list[dict]:

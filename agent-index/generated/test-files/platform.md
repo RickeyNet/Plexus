@@ -24,6 +24,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_client_cache.py`: Bounded client caches (``netcontrol.client_cache``) and the cloud SDK sessions built on them (``netcontrol.cloud_sdk``).
 - `test_command_runs.py`: The command runner: the per-driver allow list, a run stored per host, two runs compared, and who may start and read one.
 - `test_conftest_db_guard.py`: Guard: the test suite must only ever run against a throwaway Postgres database.
+- `test_connect_failure.py`: What a source says when its API host does not answer: the reason, and a refused TLS certificate told apart from a device that cannot be rea…
 - `test_cpu_memory_reads.py`: CPU and memory as the poll reads them, per vendor family of ``VENDOR_OID_DEFAULTS``, against the invented SNMP agent of ``snmp_health_fakes…
 - `test_custom_time_window.py`: Custom ``start``/``end`` windows of the chart endpoints: metric series, interface series and QoS class history.
 - `test_db_error_responses.py`: Input the database refuses answers a client error, not 500.

@@ -61,8 +61,9 @@ The map shows the most recent collection until you run another.
 - **Panorama address**: `https://` and the host (and port) of Panorama,
   nothing else. A bare host is taken as https; `http` and a URL with a path
   are refused, and redirects are not followed, so the credentials cannot be
-  sent elsewhere. Untick **Verify the Panorama certificate** for a Panorama
-  that still has its self-signed certificate. The address passes the
+  sent elsewhere. Untick **Verify the Panorama certificate**, under the login, for
+  a Panorama that still has its self-signed certificate; **Test Login** says
+  so when that is why it fails. The address passes the
   [outbound address check](webhooks.md#outbound-address-check) when saved
   and when a collection connects: a cloud metadata address and a name that
   does not resolve are refused, private addresses too when

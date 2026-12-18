@@ -521,6 +521,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 
 - `(module)`: How long an open trace must stay put before its URL is written.
+- `Topology.applyDetail`: With their place as it is now: an update must not move a dragged node.
 - `Topology.renderGraph`: A fit queued for the instance just replaced must not fire on this one.
 - `Topology`: Top edge in the page, not in the viewport: scrolling must not resize the map.
 

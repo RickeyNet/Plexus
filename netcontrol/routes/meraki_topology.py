@@ -66,6 +66,7 @@ import re
 import socket
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -194,6 +195,7 @@ from netcontrol.integrations.panorama.normalize import build_snapshot as build_p
 from netcontrol.integrations.panorama.sample import build_sample_raw as build_panorama_sample_raw
 from netcontrol.integrations.pathtrace import (
     apps as trace_apps,
+    name_owner,
     placement as trace_placement,
     summarize as reach_summarize,
     sweep as reach_sweep,
@@ -223,7 +225,7 @@ from netcontrol.routes import background_jobs, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
-from netcontrol.routes.past_paths import parse_as_of, past_tracer
+from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
 from netcontrol.routes.path_details import attach_path_details
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
@@ -1057,10 +1059,8 @@ def _appgate_error_message(exc: AppgateApiError) -> str:
         return f"Appgate rejected the login (HTTP {exc.status_code})"
     if exc.status_code == 406:
         return "Appgate refused the API version"
-    if exc.transport:
-        return "Could not reach the Appgate controller"
     if exc.status_code is None:
-        # Checks Plexus makes itself: an unsupported peer version, an admin
+        # Transport failures and checks Plexus makes itself: an unsupported peer version, an admin
         # user that needs a second factor.
         return str(exc)
     return f"Appgate API error (HTTP {exc.status_code}): {exc.detail or exc}"
@@ -1073,8 +1073,6 @@ def _opnsense_error_message(exc: OpnsenseApiError) -> str:
         return "OPNsense rejected the API key and secret (HTTP 401)"
     if exc.status_code == 403:
         return f"The OPNsense API user lacks the privilege for {exc.path or 'this call'} (HTTP 403){detail}"
-    if exc.transport:
-        return "Could not reach the OPNsense firewall"
     if exc.status_code is None:
         return str(exc)
     return f"OPNsense API error (HTTP {exc.status_code}){detail}"
@@ -2520,23 +2518,72 @@ async def _offline_clouds(clouds: dict[int, Any]) -> dict[int, dict[str, Any]]:
 _APP_LOOKUP_TIMEOUT = 3.0
 
 
-async def _app_address(domain: str, version: int) -> str:
-    """The address ``domain`` resolves to, of IP ``version`` when it has
-    one (else an IPv4 address first), ``""`` when it cannot be looked up in
+@dataclass(frozen=True)
+class _Lookup:
+    """What DNS answered for a name: every address, the one to trace first,
+    and the canonical name when it is another name (``""``: none)."""
+
+    addresses: tuple[str, ...] = ()
+    canonical: str = ""
+
+    @property
+    def address(self) -> str:
+        return self.addresses[0] if self.addresses else ""
+
+
+async def _app_address(domain: str, version: int) -> _Lookup:
+    """The addresses ``domain`` resolves to, those of IP ``version`` first
+    when it has one (else IPv4 ones), none when it cannot be looked up in
     ``_APP_LOOKUP_TIMEOUT`` seconds. Only a DNS query: nothing connects."""
     loop = asyncio.get_running_loop()
     try:
         infos = await asyncio.wait_for(
-            loop.getaddrinfo(domain, None, type=socket.SOCK_STREAM), timeout=_APP_LOOKUP_TIMEOUT
+            loop.getaddrinfo(domain, None, type=socket.SOCK_STREAM, flags=socket.AI_CANONNAME),
+            timeout=_APP_LOOKUP_TIMEOUT,
         )
     except (OSError, TimeoutError, UnicodeError) as exc:
         LOGGER.debug("path trace: %s could not be looked up: %s", domain, type(exc).__name__)
-        return ""
-    found = [str(info[4][0]) for info in infos if info and info[4]]
+        return _Lookup()
+    found = list(dict.fromkeys(str(info[4][0]) for info in infos if info and info[4]))
     v4 = [a for a in found if ":" not in a]
     v6 = [a for a in found if ":" in a]
     ordered = (v6 + v4) if version == 6 else (v4 + v6)
-    return ordered[0] if ordered else ""
+    canonical = next((str(info[3]).rstrip(".") for info in infos if info and info[3]), "")
+    if canonical.lower() == domain.rstrip(".").lower():
+        canonical = ""
+    return _Lookup(tuple(ordered), canonical)
+
+
+def _lookup_result(tracer: Tracer, domain: str, found: _Lookup, result: dict[str, Any]) -> dict[str, Any]:
+    """The ``lookup`` of a trace result: what ``domain`` resolved to and the
+    collected cloud resources that own the traced address, and the Azure DNS
+    records that set the name."""
+    owners, note = [], f"{domain} could not be looked up."
+    reached = (result.get("destination") or {}).get("node")
+
+    def ended_at(adapter: Any, row: dict) -> bool:
+        """Whether the trace ended at ``row`` or in its VPC or VNet."""
+        network = name_owner.network_of(row["meta"])
+        nodes = (adapter.node_of(network), adapter.instance_node(row["rid"]))
+        return reached is not None and any(tracer.graph_of.get((adapter.org_ref, n)) == reached for n in nodes)
+
+    if found.address:
+        owners = name_owner.owners(
+            tracer.clouds.values(),
+            found.address,
+            (found.canonical, domain),
+            ended_at,
+        )
+        note = "" if owners else name_owner.not_owned(found.address)
+    return {
+        "name": domain,
+        "addresses": list(found.addresses),
+        "canonical_name": found.canonical or None,
+        "address": found.address or None,
+        "owners": owners,
+        "note": note,
+        "dns": name_owner.dns_records(tracer.clouds.values(), domain, found.addresses),
+    }
 
 
 async def trace_flow(
@@ -2553,13 +2600,17 @@ async def trace_flow(
 ) -> tuple[dict[str, Any], str]:
     """Trace one flow with ``tracer``, the domain of ``destination_app``
     looked up when no ``destination`` is given: the result and the address
-    traced to. Raises ``ValueError`` as ``Tracer.trace`` does."""
+    traced to. A looked-up name adds ``lookup`` to the result
+    (``_lookup_result``). Raises ``ValueError`` as ``Tracer.trace`` does."""
     address = destination or ""
+    domain, found = "", _Lookup()
     if destination_app is not None and not address:
         target = tracer.app_target(destination_app)
         source_net = net(source)
         if target.domain and source_net is not None:
-            address = await _app_address(target.domain, source_net.version)
+            domain = target.domain
+            found = await _app_address(domain, source_net.version)
+            address = found.address
     result = await asyncio.to_thread(
         tracer.trace,
         source,
@@ -2571,6 +2622,8 @@ async def trace_flow(
         destination_app=destination_app,
         source_user=source_user or None,
     )
+    if domain:
+        result["lookup"] = await asyncio.to_thread(_lookup_result, tracer, domain, found, result)
     return result, address
 
 
@@ -2602,7 +2655,12 @@ async def topology_path_api(
     domains are decided against it, and the result carries what it was
     taken for (``destination_app``). ``destination`` is then optional: the
     domain is looked up (``_app_address``), and when no address is found
-    the flow goes to an internet address that is not known.
+    the flow goes to an internet address that is not known. A looked-up
+    name adds ``lookup``: every address it resolved to, its canonical name,
+    the collected cloud resources that own the traced address, or why
+    none may, and the collected Azure DNS records that set the name (none of
+    these for a scoped caller or an ``as_of`` trace, which read no cloud
+    collection).
 
     ``source_user`` names the user the flow is from, a name or an e-mail
     (``pathtrace.source_user``: trimmed, at most 128 characters, no control
@@ -2650,6 +2708,8 @@ async def topology_path_api(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if past is not None:
         return past.describe(result)
+    if not scope.unrestricted and result.get("lookup"):
+        forget_clouds(result["lookup"])
     # The access port of each end and the state of each hop's interfaces,
     # then the live pass / block evidence of the OPNsense firewalls it
     # passes (server-side only: never part of an offline export).

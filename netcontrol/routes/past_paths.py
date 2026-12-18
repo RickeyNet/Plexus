@@ -55,6 +55,14 @@ def parse_as_of(text: str | None) -> datetime | None:
     return moment
 
 
+def forget_clouds(lookup: dict[str, Any]) -> None:
+    """Drop what a trace that read no cloud collection cannot say of a looked-up
+    name: that nothing owns its address, and who sets its DNS record."""
+    if lookup.get("address"):
+        lookup["note"] = ""
+    lookup["dns"] = None
+
+
 @dataclass
 class PastMap:
     """What ``past_tracer`` read, and what it found was not kept."""
@@ -79,6 +87,8 @@ class PastMap:
             "routes and rules are those Plexus kept from that time."
         )
         result["notes"] = [*(result.get("notes") or []), *notes]
+        if result.get("lookup"):
+            forget_clouds(result["lookup"])
         return result
 
 

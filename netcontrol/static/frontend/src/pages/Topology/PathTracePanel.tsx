@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { usePathTrace, type PathDirection, type PathEnd, type PathHop, type PathItem, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
+import { usePathTrace, type PathDirection, type PathEnd, type PathHop, type PathItem, type PathLookup, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
 import type { PathLogEvidence } from '@/api/opnsenseRules';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { asUserText } from '@/lib/sourceUser';
@@ -211,6 +211,74 @@ function AccessPort({ title, end }: { title: string; end: PathEnd | undefined })
   );
 }
 
+/** The most ports of a service offered as buttons. */
+const MAX_PORT_OFFERS = 6;
+
+/**
+ * The known ports of the service a trace of any traffic goes to, each a button
+ * that asks about that port alone. Nothing changes until one is selected.
+ */
+export function PortOffers({ ports, onTraffic }: { ports: string[]; onTraffic: (traffic: string) => void }) {
+  if (!ports.length) return null;
+  const more = ports.length - MAX_PORT_OFFERS;
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem', margin: '0.3rem 0' }}>
+      {ports.slice(0, MAX_PORT_OFFERS).map((port) => (
+        <button
+          key={port}
+          type="button"
+          className="btn btn-sm btn-secondary"
+          title={`Put ${port}, a port the destination is known to take, in the Traffic box. It applies to every traced leg.`}
+          onClick={() => onTraffic(port)}
+        >
+          Trace {port} only
+        </button>
+      ))}
+      {more > 0 && <span className="text-muted">and {more} more known {more === 1 ? 'port' : 'ports'}</span>}
+    </div>
+  );
+}
+
+/** What the typed name resolved to and which collected resources own the address traced. */
+function NameLookup({ lookup }: { lookup: PathLookup }) {
+  const { owners } = lookup;
+  return (
+    <>
+      {lookup.addresses.length > 0 && (
+        <div>
+          <strong>{lookup.name} resolves to</strong>: {lookup.addresses.join(', ')}
+          {lookup.addresses.length > 1 ? ` (traced ${lookup.address})` : ''}
+          {lookup.canonical_name ? `; canonical name ${lookup.canonical_name}` : ''}.
+        </div>
+      )}
+      {owners.map((owner, index) => {
+        const account = [owner.account, owner.account_id && `(${owner.account_id})`].filter(Boolean).join(' ');
+        return (
+          <div key={index}>
+            <strong>
+              {lookup.address} belongs to{owners.length > 1 ? ` (${index + 1} of ${owners.length})` : ''}
+            </strong>
+            : {owner.kind} {owner.name}
+            {owner.network ? `, network ${owner.network}` : ''}
+            {account ? `, ${owner.account_term} ${account}` : ''}.
+          </div>
+        );
+      })}
+      {lookup.note && <div className="text-muted">ⓘ {lookup.note}</div>}
+      {lookup.dns?.records.map((r, index) => (
+        <div key={index}>
+          <strong>{r.name} is set by</strong>: {r.type} record {r.record} in Azure{' '}
+          {r.private ? 'private' : 'public'} DNS zone {r.zone}, subscription{' '}
+          {r.subscription ? `${r.subscription} (${r.subscription_id})` : r.subscription_id}
+          {r.values.length ? `, ${r.alias ? 'alias of' : 'pointing at'} ${r.values.join(', ')}` : ''}.
+        </div>
+      ))}
+      {lookup.dns?.warnings.map((warning) => <div key={warning}>⚠ {warning}</div>)}
+      {lookup.dns?.notes.map((note) => <div key={note} className="text-muted">ⓘ {note}</div>)}
+    </>
+  );
+}
+
 /** A trace under its verdict: the ports, the hops each way, the asymmetry and the notes. */
 export function TraceResult({ result, query }: { result: PathTraceResult; query: PathTraceQuery }) {
   const source = result.source?.address || query.source;
@@ -218,6 +286,7 @@ export function TraceResult({ result, query }: { result: PathTraceResult; query:
   const ports = portsText(result.ports);
   return (
     <>
+      {result.lookup && <NameLookup lookup={result.lookup} />}
       {result.destination_app && (
         <div>
           <strong>Internet application</strong>: {destinationAppText(result.destination_app)}.
@@ -279,12 +348,15 @@ export function PathTrace({
   forward,
   backward,
   onHighlight,
+  onTraffic,
 }: {
   forward: PathTraceQuery;
   /** The same traffic the other way round; null when it cannot be (a trace to an internet application). */
   backward: PathTraceQuery | null;
   /** Called with the request hops of the direction shown, null when there are none. */
   onHighlight?: (highlight: TraceHighlight | null) => void;
+  /** Fills the Traffic box with one port of the destination; left out while the box holds something. */
+  onTraffic?: (traffic: string) => void;
 }) {
   const [reversedPicked, setReversed] = useState(false);
   const reversed = reversedPicked && backward !== null;
@@ -351,7 +423,8 @@ export function PathTrace({
           {verdictWord(other)}
         </div>
       )}
-      {data?.applies && <TraceResult result={data} query={shownQuery} />}
+      {onTraffic && data?.applies && <PortOffers ports={data.destination?.service_ports ?? []} onTraffic={onTraffic} />}
+      {data?.applies ? <TraceResult result={data} query={shownQuery} /> : data?.lookup && <NameLookup lookup={data.lookup} />}
     </div>
   );
 }

@@ -85,7 +85,6 @@ with units (``"18 dBm"``, ``"80 MHz"``), bands as ``"5 GHz"`` or ``5``.
 from __future__ import annotations
 
 import asyncio
-import ssl
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -94,6 +93,7 @@ import httpx
 
 from netcontrol.floor_geometry import parse_corners, valid_latlng
 from netcontrol.floor_images import ALLOWED_CONTENT_TYPES, MAX_IMAGE_BYTES, content_type_of, sniff_image_type
+from netcontrol.integrations.http_common import certificate_refusal
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient
 from netcontrol.integrations.meraki.radios import (
     BANDS,
@@ -146,19 +146,6 @@ class FloorImageFetchError(RuntimeError):
     """The floor plan image could not be downloaded or is not an image."""
 
 
-def _certificate_refusal(exc: BaseException) -> ssl.SSLCertVerificationError | None:
-    """The failed TLS certificate check behind a failed connect, if that is
-    what it was: the error ``httpx`` raises wraps the ``ssl`` one."""
-    seen: set[int] = set()
-    cause: BaseException | None = exc
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, ssl.SSLCertVerificationError):
-            return cause
-        seen.add(id(cause))
-        cause = cause.__cause__ or cause.__context__
-    return None
-
-
 def _connect_failure(exc: httpx.ConnectError, host: str, port: int) -> str:
     """Why the image host was not reached, naming the host: the Dashboard
     API answering proves nothing about it, and an administrator needs the
@@ -167,7 +154,7 @@ def _connect_failure(exc: httpx.ConnectError, host: str, port: int) -> str:
     such as "unable to get local issuer certificate"): it tells a CA this
     server does not know from a certificate no added CA will make it
     accept."""
-    refusal = _certificate_refusal(exc)
+    refusal = certificate_refusal(exc)
     if refusal is not None:
         reason = str(getattr(refusal, "verify_message", "") or "")
         return (

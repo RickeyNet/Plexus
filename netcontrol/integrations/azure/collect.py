@@ -188,6 +188,90 @@ def warning_resource(
     )
 
 
+# ── DNS zones ────────────────────────────────────────────────────────────────
+
+DNS_ZONE_TYPE = "dns_zone"
+DNS_RECORD_TYPE = "dns_record"
+
+
+def dns_zone_resource(zone: Any, subscription_id: str, *, private: bool) -> dict | None:
+    """A public or private DNS zone. ``linked_networks`` (private zones) are
+    filled from its virtual network links (``dns_linked_network``)."""
+    parts = resource_parts(_id(zone))
+    name = _t(_get(zone, "name")) or resource_name(_id(zone))
+    if not name:
+        return None
+    group = parts.get("resourcegroups", "")
+    subscription = parts.get("subscriptions") or subscription_id
+    return _resource(
+        f"azure:{DNS_ZONE_TYPE}:{subscription}:{group}:{'private' if private else 'public'}:{name}",
+        DNS_ZONE_TYPE,
+        name=name,
+        region="global",
+        metadata={
+            "zone": name,
+            "private": private,
+            "subscription_id": subscription,
+            "resource_group": group,
+            "linked_networks": [],
+        },
+    )
+
+
+def dns_linked_network(link: Any, subscription_id: str) -> dict | None:
+    """The virtual network a private zone's link names (it can be in another
+    subscription)."""
+    vnet_id = _t(_get(link, "virtual_network", "id"))
+    if not vnet_id:
+        return None
+    subscription = resource_parts(vnet_id).get("subscriptions") or subscription_id
+    return {
+        "vnet_id": rid_of(resource_uid(vnet_id, subscription_id)) or vnet_id,
+        "name": resource_name(vnet_id),
+        "subscription_id": subscription,
+        "registration": bool(_get(link, "registration_enabled")),
+    }
+
+
+def dns_record_resource(record_set: Any, zone: dict) -> dict | None:
+    """One A, AAAA or CNAME record set of ``zone`` (a ``dns_zone_resource``);
+    ``None`` for every other type. An alias record set has no address of its
+    own: its value is the ID of the Azure resource it points at."""
+    record_type = _t(_get(record_set, "type")).rsplit("/", 1)[-1].upper()
+    name = _t(_get(record_set, "name"))
+    if record_type not in ("A", "AAAA", "CNAME") or not name:
+        return None
+    if record_type == "A":
+        values = [_t(_get(r, "ipv4_address")) for r in _list(_get(record_set, "a_records"))]
+    elif record_type == "AAAA":
+        values = [_t(_get(r, "ipv6_address")) for r in _list(_get(record_set, "aaaa_records"))]
+    else:
+        values = [_t(_get(record_set, "cname_record", "cname"))]
+    values = [v for v in values if v]
+    alias = _t(_get(record_set, "target_resource", "id"))
+    if not values and alias:
+        values = [alias]
+    meta = zone["metadata"]
+    zone_name = meta["zone"]
+    return _resource(
+        f"{zone['resource_uid'].replace(DNS_ZONE_TYPE, DNS_RECORD_TYPE, 1)}:{record_type}:{name}",
+        DNS_RECORD_TYPE,
+        name=zone_name if name == "@" else f"{name}.{zone_name}",
+        region="global",
+        metadata={
+            "zone": zone_name,
+            "record_name": name,
+            "record_type": record_type,
+            "values": values,
+            "alias": bool(alias),
+            "private": meta["private"],
+            "subscription_id": meta["subscription_id"],
+            "resource_group": meta["resource_group"],
+            "linked_networks": meta["linked_networks"],
+        },
+    )
+
+
 # ── Virtual networks ─────────────────────────────────────────────────────────
 
 
@@ -298,6 +382,42 @@ def public_ip_table(public_ips: Any) -> dict[str, str]:
         if _id(item) and _t(_get(item, "ip_address")):
             table[_id(item).lower()] = _t(_get(item, "ip_address"))
     return table
+
+
+def public_ip_resources(public_ips: Any, nics: Any, subscription_id: str) -> list[dict]:
+    """Every public IP with its address, DNS label and what holds it,
+    unattached ones and ones with no address now included. One on a network
+    interface is held by the interface's virtual machine, when ``nics``
+    names one."""
+    machines = {_id(n).lower(): _t(_get(n, "virtual_machine", "id")) for n in _list(nics)}
+    found: list[dict] = []
+    for item in _list(public_ips):
+        uid, group, name = _own_uid(item, "public_ip", subscription_id)
+        if not name:
+            continue
+        # A public IP is named by an IP configuration (two segments under its
+        # owner) or, on a NAT gateway, by the gateway itself.
+        holder = _t(_get(item, "ip_configuration", "id")).rsplit("/", 2)[0] or _t(_get(item, "nat_gateway", "id"))
+        holder = machines.get(holder.lower()) or holder
+        found.append(
+            _resource(
+                uid,
+                "public_ip",
+                name=name,
+                region=_t(_get(item, "location")),
+                status=_state(item),
+                metadata={
+                    "resource_group": group,
+                    "address": _t(_get(item, "ip_address")),
+                    "domain_name_label": _t(_get(item, "dns_settings", "domain_name_label")),
+                    "fqdn": _t(_get(item, "dns_settings", "fqdn")),
+                    "attached_to_id": holder,
+                    "attached_to_name": resource_name(holder),
+                    "attached_to_type": _target_type(holder),
+                },
+            )
+        )
+    return found
 
 
 def _public_ips_of(configs: Any, public_ips: dict[str, str]) -> list[str]:

@@ -1,10 +1,11 @@
+import type { ReactElement, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PathTrace as PathTraceResult } from '@/api/meraki';
 
-import { OffMapLegNote, PathTrace } from './PathTracePanel';
-import { appPick } from './paths';
+import { OffMapLegNote, PathTrace, PortOffers } from './PathTracePanel';
+import { appPick, parseTraffic } from './paths';
 
 const state = vi.hoisted(() => ({ result: undefined as unknown }));
 
@@ -122,6 +123,118 @@ describe('a typed name on the Path Mode page', () => {
       expect(visible(html)).not.toContain(long);
       expect(html).toContain(long);
     });
+  });
+
+  describe('the known ports of the destination', () => {
+    const query = { source: '192.0.2.10', destination: '10.0.1.50', protocol: '' };
+    const end = (service_ports?: string[]) => ({ address: '10.0.1.50', node: 1, label: 'vpc', site: '', service_ports });
+    const draw = (ports: string[] | undefined, onTraffic?: (traffic: string) => void) => {
+      state.result = answer({ destination: end(ports) });
+      return renderToStaticMarkup(<PathTrace forward={query} backward={null} onTraffic={onTraffic} />);
+    };
+    const offers = (html: string) => html.match(/Trace \S+ only/g) ?? [];
+
+    it.each([
+      ['one', ['tcp/5439'], ['Trace tcp/5439 only']],
+      ['several', ['tcp/80', 'tcp/443', 'udp/53'], ['Trace tcp/80 only', 'Trace tcp/443 only', 'Trace udp/53 only']],
+      ['none', undefined, []],
+    ])('offers a button for each: %s', (_case, ports, expected) => {
+      const onTraffic = vi.fn();
+      expect(offers(draw(ports, onTraffic))).toEqual(expected);
+      expect(onTraffic).not.toHaveBeenCalled();
+    });
+
+    it('offers nothing while the Traffic box holds something', () => {
+      expect(offers(draw(['tcp/5439']))).toEqual([]);
+    });
+
+    it('says how many ports are left out of a long list', () => {
+      const html = draw(Array.from({ length: 8 }, (_, n) => `tcp/${9000 + n}`), vi.fn());
+      expect(offers(html)).toHaveLength(6);
+      expect(html).toContain('and 2 more known ports');
+    });
+
+    it('fills the Traffic box with the port of the button selected, as the box reads it', () => {
+      const onTraffic = vi.fn();
+      const row = PortOffers({ ports: ['tcp/80', 'tcp/5439'], onTraffic }) as ReactElement<{ children: ReactNode[] }>;
+      const buttons = row.props.children[0] as unknown as ReactElement<{ onClick: () => void }>[];
+      expect(onTraffic).not.toHaveBeenCalled();
+      buttons[1].props.onClick();
+      expect(onTraffic.mock.calls).toEqual([['tcp/5439']]);
+      expect(parseTraffic('tcp/5439')).toEqual({ protocol: 'tcp', port: 5439 });
+    });
+  });
+
+  const owner = {
+    provider: 'azure',
+    kind: 'Load balancer',
+    name: 'web-lb',
+    network: 'prod-vnet',
+    account_term: 'subscription',
+    account: 'Production',
+    account_id: 'sub-1',
+  };
+  const lookup = {
+    name: NAME,
+    addresses: ['203.0.113.7', '203.0.113.8'],
+    canonical_name: 'edge.example.net',
+    address: '203.0.113.7',
+    owners: [owner],
+    note: '',
+  };
+
+  it('shows what the name resolved to and which resource owns the address', () => {
+    const html = show(answer({ lookup }));
+    expect(html).toContain('203.0.113.7, 203.0.113.8 (traced 203.0.113.7); canonical name edge.example.net.');
+    expect(html).toContain('Load balancer web-lb, network prod-vnet, subscription Production (sub-1).');
+  });
+
+  it('names every resource that holds the address', () => {
+    const owners = [owner, { ...owner, name: 'web-lb-http' }];
+    const html = show(answer({ lookup: { ...lookup, owners } }));
+    expect(html).toContain('(1 of 2)</strong>: Load balancer web-lb,');
+    expect(html).toContain('(2 of 2)</strong>: Load balancer web-lb-http,');
+  });
+
+  it.each([
+    ['not owned', { ...lookup, owners: [], note: 'No collected cloud resource owns 203.0.113.7.' }],
+    ['failed', { ...lookup, addresses: [], canonical_name: null, address: null, owners: [], note: `${NAME} could not be looked up.` }],
+  ])('says why no resource is named: %s', (_case, found) => {
+    for (const applies of [true, false]) {
+      const html = show(answer({ applies, lookup: found }));
+      expect(html).toContain(found.note);
+      expect(html).not.toContain('belongs to');
+    }
+  });
+
+  it('says which Azure DNS record sets the name, and warns when it points elsewhere', () => {
+    const record = {
+      name: NAME,
+      record: 'www',
+      type: 'CNAME',
+      values: ['edge.example.org'],
+      alias: false,
+      zone: 'example.com',
+      private: false,
+      subscription: 'Production',
+      subscription_id: 'sub-1',
+    };
+    const warning = 'The A record edge in zone example.org points at 192.0.2.9, but the lookup gave 203.0.113.7.';
+    const html = show(answer({ lookup: { ...lookup, dns: { records: [record], warnings: [warning], notes: [] } } }));
+    expect(html).toContain(
+      `<strong>${NAME} is set by</strong>: CNAME record www in Azure public DNS zone example.com, ` +
+        'subscription Production (sub-1), pointing at edge.example.org.',
+    );
+    expect(html).toContain(`⚠ ${warning}`);
+  });
+
+  it('says when the record is managed outside the collected Azure zones', () => {
+    const note = `The DNS record for ${NAME} is managed outside the collected Azure zones.`;
+    for (const applies of [true, false]) {
+      const html = show(answer({ applies, lookup: { ...lookup, dns: { records: [], warnings: [], notes: [note] } } }));
+      expect(html).toContain(note);
+      expect(html).not.toContain('is set by');
+    }
   });
 
   it('is an internet application when the trace says so', () => {

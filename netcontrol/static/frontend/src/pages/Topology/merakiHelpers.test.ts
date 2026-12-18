@@ -303,10 +303,11 @@ describe("fmc collection options", () => {
       "Health",
       "Connected users",
       "Correlate with Plexus inventory",
-      "Verify the FMC certificate",
     ]);
     const booleans = Object.entries(FALLBACK_FMC_OPTIONS)
-      .filter(([, value]) => typeof value === "boolean")
+      .filter(
+        ([key, value]) => typeof value === "boolean" && key !== "verify_tls",
+      )
       .map(([key]) => key)
       .sort();
     expect(FMC_OPTION_TOGGLES.map((t) => t.key).sort()).toEqual(booleans);
@@ -562,10 +563,11 @@ describe("panorama collection options", () => {
       "GlobalProtect",
       "Device state",
       "Correlate with Plexus inventory",
-      "Verify the Panorama certificate",
     ]);
     const booleans = Object.entries(FALLBACK_PANORAMA_OPTIONS)
-      .filter(([, value]) => typeof value === "boolean")
+      .filter(
+        ([key, value]) => typeof value === "boolean" && key !== "verify_tls",
+      )
       .map(([key]) => key)
       .sort();
     expect(PANORAMA_OPTION_TOGGLES.map((t) => t.key).sort()).toEqual(booleans);

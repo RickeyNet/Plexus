@@ -14,10 +14,10 @@ import ssl
 
 import httpx
 import pytest
+from netcontrol.integrations.http_common import unreachable_kind
 from netcontrol.integrations.meraki.forwarding import rule
 from netcontrol.integrations.pathtrace.engine import Tracer
 from netcontrol.integrations.pathtrace.source_user import clean_source_user
-from netcontrol.integrations.software.cve_enrichment import unreachable_kind
 from netcontrol.routes import meraki_topology, net_guard, software_connectivity
 
 from mcp_helpers import admin_client, user_client

@@ -131,6 +131,9 @@ import {
   layoutLabel,
   type LayoutMode,
 } from './toolbarModel';
+import {
+  FAR_DOT_SIZE, TIDY_LINES, sameDetail, statusColor, tidyDetail, tidyLine, worstStatus, type TidyDetail,
+} from './tidyDetail';
 
 
 interface NodeMeta {
@@ -142,6 +145,8 @@ interface NodeMeta {
 interface EdgeMeta {
   raw: TopologyEdge;
   roundness: number;
+  /** Another link joins the same two nodes. */
+  parallel: boolean;
 }
 
 // What vis-network passes the click, drag and context-menu handlers.
@@ -177,8 +182,9 @@ const TRACE_URL_SETTLE_MS = 300;
 const OWN_TRACE_STATE = { ownTrace: true };
 // Site frame padding: roomy for free-form layouts, snug for the tidy tree,
 // whose rows leave just enough space between sites for a frame and its title.
-const SITE_FRAME = { padX: 75, padY: 75, font: 26 };
-const TIDY_SITE_FRAME = { padX: 60, padY: 34, font: 16 };
+const SITE_FRAME = { padX: 75, padY: 75, padBottom: 75, font: 26 };
+// padBottom leaves room for the two lines under a box's lowest devices.
+const TIDY_SITE_FRAME = { padX: 60, padY: 34, padBottom: 60, font: 16 };
 // The tidy layout's region of each source (inventory, Meraki, Cato, ...),
 // drawn when there is more than one. It fits in the layout's SOURCE_GAP.
 const SOURCE_FRAME = { padX: 110, padY: 80, font: 30 };
@@ -206,7 +212,13 @@ function catoBackbone(d: TopologyData | undefined): Set<number | string> {
 
 // `title` is the text written over the box (the tidy layout shortens a name
 // that would run into the next box); the full name otherwise.
-type SiteBoxes = Map<string, { name: string; title?: string; x0: number; y0: number; x1: number; y1: number }>;
+type SiteBoxes = Map<string, { name: string; title?: string; status?: string; x0: number; y0: number; x1: number; y1: number }>;
+
+// A legend line in the colour the tidy layout draws that link in.
+function tidySwatch(kind: keyof typeof TIDY_LINES) {
+  const { color } = TIDY_LINES[kind];
+  return { background: color, color };
+}
 
 export function Topology() {
   const qc = useQueryClient();
@@ -345,6 +357,10 @@ export function Topology() {
   const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tidy-tree positions of the rendered graph; null in every other layout.
   const tidyPosRef = useRef<Map<number | string, XY> | null>(null);
+  // What the tidy layout shows at the zoom now, and the update waiting for the
+  // zoom to stop. `dimmed` is set while a search or path highlight is on.
+  const detailRef = useRef<TidyDetail & { dimmed: boolean }>({ ...tidyDetail(1), dimmed: false });
+  const detailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The piece of its site each node of the tidy layout is framed in.
   const tidyPiecesRef = useRef<Map<number | string, string>>(new Map());
   const tidySourcesRef = useRef<Map<number | string, string>>(new Map());
@@ -665,11 +681,11 @@ export function Topology() {
     }
     for (const group of Object.values(pairMap)) {
       if (group.length <= 1) {
-        meta.set(group[0].id, { raw: group[0], roundness: 0.4 });
+        meta.set(group[0].id, { raw: group[0], roundness: 0.4, parallel: false });
       } else {
         const step = 0.5 / group.length;
         group.forEach((e, i) => {
-          meta.set(e.id, { raw: e, roundness: 0.15 + step * i });
+          meta.set(e.id, { raw: e, roundness: 0.15 + step * i, parallel: true });
         });
       }
     }
@@ -679,7 +695,7 @@ export function Topology() {
   // The soft glow behind nodes and links. Canvas shadows are by far the
   // most expensive thing drawn, so a large map goes without.
   function glow(color: string, size: number) {
-    return largeMapRef.current ? { enabled: false } : { enabled: true, color, size, x: 0, y: 0 };
+    return largeMapRef.current || !size ? { enabled: false } : { enabled: true, color, size, x: 0, y: 0 };
   }
 
   // The tunnels the VPN Tunnels button hides and shows: all but the Cato backbone.
@@ -689,7 +705,71 @@ export function Topology() {
 
   // Whether vis draws the link: not a routed one, nor a tunnel that is hidden.
   function visHidden(e: TopologyEdge): boolean {
-    return routedEdgesRef.current.has(e.id) || tunnelHidden(e);
+    return routedEdgesRef.current.has(e.id) || tunnelHidden(e) || farHidden(e);
+  }
+
+  // Zoomed far out only the tunnels are drawn, unless a highlight is on.
+  function farHidden(e: TopologyEdge): boolean {
+    const detail = detailRef.current;
+    return !!tidyPosRef.current && detail.far && !detail.dimmed && !TUNNEL_PROTOCOLS.has(e.protocol ?? '');
+  }
+
+  function nodeDetail(n: TopologyNode) {
+    const far = !!tidyPosRef.current && detailRef.current.far;
+    const named = !tidyPosRef.current || detailRef.current.names;
+    const icon = nodeIconUrl(n);
+    return {
+      label: named ? (tidyPosRef.current ? tidyLabel(n.label) : n.label) : '',
+      shape: far ? 'dot' : icon ? 'circularImage' : nodeShapeOf(n),
+      size: far ? FAR_DOT_SIZE : nodeSize(n),
+    };
+  }
+
+  // A link's label and line at the zoom now: port names show close up, what an
+  // overlay says of the link (load, STP state, down) at any zoom.
+  function edgeDetail(overlay: ReturnType<typeof edgeOverlayProps>) {
+    const tidy = !!tidyPosRef.current;
+    const { line, ports } = detailRef.current;
+    const shown = labelsVisible && (!tidy || ports || overlay.noted);
+    return {
+      label: shown ? overlay.label : '',
+      width: tidy ? overlay.width * line : overlay.width,
+      dashes: tidy && overlay.dashes ? overlay.dashes.map((d) => d * line) : overlay.dashes,
+    };
+  }
+
+  // Redraw the tidy map's nodes and links for the zoom, once it stops moving.
+  function watchDetail(scale: number) {
+    if (!tidyPosRef.current) return;
+    const next = { ...tidyDetail(scale), dimmed: !!originalColorsRef.current };
+    if (detailTimerRef.current) clearTimeout(detailTimerRef.current);
+    detailTimerRef.current = null;
+    const now = detailRef.current;
+    if (sameDetail(now, next) && now.dimmed === next.dimmed) return;
+    detailTimerRef.current = setTimeout(() => {
+      detailTimerRef.current = null;
+      applyDetail(next);
+    }, 60);
+  }
+
+  function applyDetail(next: TidyDetail & { dimmed: boolean }) {
+    const network = networkRef.current;
+    const nodesDS = nodesDSRef.current;
+    const edgesDS = edgesDSRef.current;
+    if (!network || !nodesDS || !edgesDS || !tidyPosRef.current) return;
+    detailRef.current = next;
+    const at = network.getPositions();
+    // With their place as it is now: an update must not move a dragged node.
+    nodesDS.update([...nodeMetaRef.current.values()].flatMap(({ raw }) => {
+      const pos = at[raw.id as never];
+      return pos ? [{ id: raw.id, ...nodeDetail(raw), x: pos.x, y: pos.y }] : [];
+    }) as never);
+    edgesDS.update([...edgeMetaRef.current.values()].map(({ raw }) => {
+      const { label, width, dashes } = edgeDetail(edgeOverlayProps(raw));
+      // A highlight has widened the links it picked out: left as they are.
+      return { id: raw.id, hidden: visHidden(raw), ...(next.dimmed ? {} : { label, width, dashes }) };
+    }) as never);
+    network.redraw();
   }
 
   function tunnelHidden(e: TopologyEdge): boolean {
@@ -719,16 +799,17 @@ export function Topology() {
     const tc = themeRef.current ?? getTopoThemeColors();
     const overlay = nodeOverlayProps(n, tc);
     const iconUrl = nodeIconUrl(n);
+    const detail = nodeDetail(n);
     const tidyXY = tidyPosRef.current?.get(n.id);
     const node: VisNode = {
       id: n.id as never,
-      label: tidyPosRef.current ? tidyLabel(n.label) : n.label,
+      label: detail.label,
       title: nodeTooltip(n),
-      shape: iconUrl ? 'circularImage' : nodeShapeOf(n),
+      shape: detail.shape,
       image: iconUrl,
       color: overlay.color,
       opacity: overlay.opacity ?? 1,
-      size: nodeSize(n),
+      size: detail.size,
       borderWidth: overlay.borderWidth,
       borderWidthSelected: 4,
       shapeProperties: { borderDashes: isManagedNode(n) ? false : [5, 5] },
@@ -834,7 +915,8 @@ export function Topology() {
       color: baseColor,
       borderWidth: baseBorder,
       shadowColor: baseColor.border,
-      shadowSize: isManagedNode(n) ? 18 : 8,
+      // The tidy layout is drawn flat; only an overlay makes a device glow.
+      shadowSize: tidyPosRef.current ? 0 : isManagedNode(n) ? 18 : 8,
     };
   }
 
@@ -896,9 +978,13 @@ export function Topology() {
       const role = stp.port_role ? `/${stp.port_role}` : '';
       label = `${label ? label + ' ' : ''}[STP:${stp.port_state}${role}]`;
     }
-    const protocolColor = edgeProtocolColor(edge.protocol, tc);
+    const flat = tidyPosRef.current ? tidyLine(edge.protocol) : null;
+    const protocolColor = flat
+      ? { color: flat.color, highlight: flat.color, hover: flat.color, opacity: TUNNEL_PROTOCOLS.has(edge.protocol ?? '') ? 0.55 : 0.9 }
+      : edgeProtocolColor(edge.protocol, tc);
     const baseProtocolShadow = withAlpha(protocolColor.color, edge.protocol === 'inferred-fdb' ? 0.25 : 0.3);
     const protoDash: false | number[] = stpStl ? stpStl.dashes
+      : flat ? flat.dashes
       : edge.protocol === 'lldp' ? [8, 5]
       : edge.protocol === 'ospf' ? [12, 4, 4, 4]
       : edge.protocol === 'bgp' ? [4, 4]
@@ -910,7 +996,8 @@ export function Topology() {
       : false;
     // An integration VPN tunnel / WAN uplink reported down (danger) or degraded (warning).
     const linkStatusColor = edgeStatusLinkColor(edge, tc.status);
-    const baseWidth = edge.protocol === 'stack' ? Math.max(utilWidth, 4) : utilWidth;
+    const plainWidth = flat && !hasUtil ? flat.width : utilWidth;
+    const baseWidth = edge.protocol === 'stack' ? Math.max(plainWidth, 4) : plainWidth;
     // Status overlay paints the edge with the worst-endpoint badge color
     // *only* when neither STP nor live-util is overriding (those are more
     // semantically loaded and the operator is already getting a heatmap
@@ -920,6 +1007,8 @@ export function Topology() {
 
     const props = {
       label,
+      // The label says more than the two port names: an overlay's note.
+      noted: !!(hasUtil || stpStl),
       title: label,
       color: stpStl
         ? stpStl.color
@@ -929,6 +1018,7 @@ export function Topology() {
       shadowColor: stpStl
         ? stpStl.shadow
         : (hasUtil ? utilShadow(utilPct, tc.status) : (statusShadow ?? baseProtocolShadow)),
+      glow: tidyPosRef.current && !stpStl && !hasUtil && !statusHex ? 0 : 6,
     };
     // Monitoring state of the link (status overlay): a down end draws it
     // dotted in the danger colour, a critical interface draws it wider; the
@@ -945,42 +1035,45 @@ export function Topology() {
       width: Math.max(props.width, link.down ? 4 : 0) + (link.critical ? 2 : 0),
       dashes: link.down ? [2, 6] : props.dashes,
       shadowColor: link.down ? withAlpha(down, 0.5) : props.shadowColor,
+      noted: props.noted || !!tags,
+      glow: link.down ? 6 : props.glow,
     };
   }
 
   function buildVisEdge(e: TopologyEdge, roundness: number): VisEdge {
     const tc = themeRef.current ?? getTopoThemeColors();
     const overlay = edgeOverlayProps(e);
-    const fullLabel = overlay.label;
-    const displayLabel = labelsVisible ? fullLabel : '';
+    const shown = edgeDetail(overlay);
     return {
       id: e.id as never,
       from: e.from as never,
       to: e.to as never,
-      label: displayLabel,
+      label: shown.label,
       color: overlay.color,
-      dashes: overlay.dashes,
-      width: overlay.width,
+      dashes: shown.dashes,
+      width: shown.width,
       hoverWidth: 0.5,
       selectionWidth: 1,
       hidden: visHidden(e),
-      shadow: glow(overlay.shadowColor, 6),
+      shadow: glow(overlay.shadowColor, overlay.glow),
       font: { size: 9, color: tc.edgeFont, strokeWidth: 2, strokeColor: tc.edgeFontStroke, align: 'middle' },
       smooth: edgeSmooth(e, roundness),
       title: overlay.title || undefined,
     } as VisEdge;
   }
 
-  // Tidy tree: links leave nodes downward and enter from above, like
-  // branches. A link between two nodes of the same row bows out instead, so
+  // Tidy tree: links run straight and tunnels in an arc. A link between two nodes of the same row bows out instead, so
   // it does not run straight through the nodes side by side between them.
+  // Other links are straight, unless two of them join the same two nodes.
   function edgeSmooth(e: TopologyEdge, roundness: number) {
     const tidy = tidyPosRef.current;
     if (!tidy) return { enabled: true, type: 'continuous', roundness };
     const a = tidy.get(e.from);
     const b = tidy.get(e.to);
     if (a && b && a.y === b.y) return { enabled: true, type: 'curvedCW', roundness: 0.1 + roundness / 2 };
-    return { enabled: true, type: 'cubicBezier', forceDirection: 'vertical', roundness: 0.3 + roundness / 2 };
+    if (edgeMetaRef.current.get(e.id)?.parallel) return { enabled: true, type: 'curvedCW', roundness: roundness / 2 };
+    if (TUNNEL_PROTOCOLS.has(e.protocol ?? '')) return { enabled: true, type: 'curvedCW', roundness: 0.18 };
+    return { enabled: false, type: 'continuous', roundness: 0 };
   }
 
   function siteFrame() {
@@ -1075,6 +1168,8 @@ export function Topology() {
 
     nodeMetaRef.current = buildNodeMeta(d);
     edgeMetaRef.current = assignParallelEdgeRoundness(d.edges);
+    // A map redrawn in place keeps its zoom; a new one is fitted, then watched.
+    if (!reuse) detailRef.current = { ...tidyDetail(1), dimmed: false };
 
     const isHier = mode.startsWith('hierarchical-');
     const isCircular = mode === 'circular';
@@ -1167,6 +1262,9 @@ export function Topology() {
     network.on('afterDrawing', (ctx: CanvasRenderingContext2D) => mapHandlersRef.current.drawOver(ctx));
     refreshCrowdedSites();
 
+    // The first fit of a large map is not animated: vis-network counts an
+    // animation in frames, so slow frames make it take seconds.
+    const fitMs = (ms: number) => (large ? 0 : ms);
     if (isHier) {
       network.once('stabilizationIterationsDone', () => {
         const computedPos = network.getPositions();
@@ -1179,14 +1277,14 @@ export function Topology() {
         }
         if (nodeUpdates.length) parts.nodes.update(nodeUpdates);
         network.setOptions({ layout: { hierarchical: { enabled: false } }, physics: { enabled: false } });
-        fitView(500);
+        fitView(fitMs(500));
       });
     } else if (usePhysics) {
-      network.once('stabilizationIterationsDone', () => fitView(500));
+      network.once('stabilizationIterationsDone', () => fitView(fitMs(500)));
     } else if (allPinned || isCircular || isTidy) {
-      scheduleFit();
+      scheduleFit(fitMs(300));
     } else if (pendingFocusRef.current != null) {
-      scheduleFit();
+      scheduleFit(fitMs(300));
     }
     return true;
   }
@@ -1236,6 +1334,54 @@ export function Topology() {
 
   // The status overlay's marks beside the nodes, drawn over them each
   // frame; the ones that lead to alerts are kept for the click handler.
+  function overlayMarked(n: TopologyNode): boolean {
+    if (utilOverlay && n.ipam_utilization_pct != null) return true;
+    const reach = monitoringMark(n)?.reach;
+    if (reach === 'down' || reach === 'degraded' || reach === 'unreachable') return true;
+    if (!statusOverlay || typeof n.id !== 'number') return false;
+    const colors = (themeRef.current ?? getTopoThemeColors()).status;
+    return !!statusBadge(statusByHostRef.current.get(n.id), colors);
+  }
+
+  function drawTidyDetail(ctx: CanvasRenderingContext2D) {
+    const network = networkRef.current;
+    const nodesDS = nodesDSRef.current;
+    if (!network || !nodesDS || !tidyPosRef.current) return;
+    watchDetail(network.getScale());
+    const detail = detailRef.current;
+    // Status dots when far out; a highlight colours the nodes itself.
+    const dots = detail.far && !detail.dimmed;
+    if (!dots && !detail.info) return;
+    const tc = themeRef.current ?? getTopoThemeColors();
+    const positions = network.getPositions();
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = '10.5px Inter, sans-serif';
+    for (const { raw } of nodeMetaRef.current.values()) {
+      const at = positions[raw.id as never];
+      if (!at) continue;
+      if (dots) {
+        // What an overlay has marked keeps the overlay's colour.
+        if (overlayMarked(raw)) continue;
+        ctx.fillStyle = statusColor(raw.status);
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, FAR_DOT_SIZE, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      const text = [raw.model, raw.ip].filter(Boolean).join(' · ');
+      if (!text) continue;
+      const item = nodesDS.get(raw.id as never) as unknown as { opacity?: number } | null;
+      // As wide as the slot the layout gave the node's name.
+      const room = Math.max(18, Math.min(30, raw.label.length));
+      ctx.globalAlpha = item?.opacity ?? 1;
+      ctx.fillStyle = tc.edgeFont;
+      ctx.fillText(text.length > room ? `${text.slice(0, room - 1)}…` : text, at.x, at.y + nodeSize(raw) + 22);
+    }
+    ctx.restore();
+  }
+
   function drawMonitoringMarks(ctx: CanvasRenderingContext2D) {
     const network = networkRef.current;
     markHitsRef.current = [];
@@ -1337,18 +1483,21 @@ export function Topology() {
     dragEnd: handleMapDragEnd,
     context: handleMapContext,
     draw: drawMerakiSites,
-    drawOver: drawMonitoringMarks,
+    drawOver: (ctx) => {
+      drawTidyDetail(ctx);
+      drawMonitoringMarks(ctx);
+    },
   };
   const mapHandlersRef = useRef(mapHandlers);
   mapHandlersRef.current = mapHandlers;
 
   // Fit shortly after a draw, once vis has laid the nodes out. A newer request
   // replaces a pending one, so quick changes do not stack fits.
-  function scheduleFit() {
+  function scheduleFit(duration = 300) {
     cancelFit();
     fitTimerRef.current = setTimeout(() => {
       fitTimerRef.current = null;
-      fitView(300);
+      fitView(duration);
     }, 50);
   }
 
@@ -1366,6 +1515,10 @@ export function Topology() {
       networkRef.current?.fit({ nodes: [...ids] as never[], animation: { duration: 500, easingFunction: 'easeInOutQuad' } });
     }, 250);
   }
+
+  useEffect(() => () => {
+    if (detailTimerRef.current) clearTimeout(detailTimerRef.current);
+  }, []);
 
   function cancelFit() {
     if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
@@ -1386,7 +1539,7 @@ export function Topology() {
       }
       flash('That device is not on the map with the current filters');
     }
-    network.fit({ animation: { duration, easingFunction: 'easeInOutQuad' } });
+    network.fit({ animation: duration ? { duration, easingFunction: 'easeInOutQuad' } : false });
   }
 
   // Frame each Meraki site (network) with a labelled box behind its devices.
@@ -1441,6 +1594,14 @@ export function Topology() {
           box.y1 = Math.max(box.y1, pos.y);
         }
       }
+      // The dot by a box's title, as the export's: its worst device, uplinks
+      // and unmanaged neighbours aside.
+      for (const [key, box] of boxes) {
+        box.status = worstStatus(members.get(key)!.flatMap((id) => {
+          const raw = nodeMetaRef.current.get(id)?.raw;
+          return raw && !['wan', 'external'].includes(raw.meraki?.kind ?? '') && (raw.meraki || raw.in_inventory) ? [raw.status] : [];
+        }));
+      }
       siteBoxesRef.current = boxes;
       sourceBoxesRef.current = sources.size > 1 ? sources : new Map();
       const site = siteFrame();
@@ -1454,7 +1615,7 @@ export function Topology() {
             x0: b.x0 - site.padX,
             y0: b.y0 - site.padY,
             x1: b.x1 + site.padX,
-            y1: b.y1 + site.padY,
+            y1: b.y1 + site.padBottom,
             name: b.name,
           })),
           site.font,
@@ -1500,10 +1661,10 @@ export function Topology() {
             x0,
             x1: b.x1 + site.padX,
             y0: y0 - title,
-            y1: b.y1 + site.padY,
+            y1: b.y1 + site.padBottom,
             ids: members.get(key) ?? [],
             // About 0.6 em a character, from where the title is written.
-            title: { x0, y0: y0 - title, x1: x0 + 4 + (b.title ?? b.name).length * site.font * 0.6, y1: y0 },
+            title: { x0, y0: y0 - title, x1: x0 + 16 + (b.title ?? b.name).length * site.font * 0.6, y1: y0 },
           };
         });
         for (const [id, points] of routeSourceLinks(links, at, top, siteRects, labels)) routes.set(id, points);
@@ -1512,8 +1673,9 @@ export function Topology() {
     }
     const scale = network.getScale();
     ctx.save();
-    // Source regions, behind the sites.
-    ctx.lineWidth = 3;
+    // Source regions, behind the sites; lines keep their width zoomed out.
+    const unit = 1 / Math.min(scale, 1);
+    ctx.lineWidth = 3 * unit;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.font = `700 ${SOURCE_FRAME.font}px Inter, sans-serif`;
@@ -1524,7 +1686,7 @@ export function Topology() {
       const h = region.y1 - region.y0 + SOURCE_FRAME.padY * 2;
       ctx.fillStyle = withAlpha(tc.status.info, 0.04);
       ctx.strokeStyle = withAlpha(tc.status.info, 0.4);
-      ctx.setLineDash([14, 10]);
+      ctx.setLineDash([14 * unit, 10 * unit]);
       ctx.beginPath();
       ctx.rect(x, y, w, h);
       ctx.fill();
@@ -1540,8 +1702,11 @@ export function Topology() {
     const frame = siteFrame();
     // Zoomed far out the titles are a few unreadable pixels each; skip them.
     const titles = frame.font * scale >= 5;
+    const tidy = !!tidyPosRef.current;
+    const surface = tidy ? themeColor('--card-bg', '#171e2e') : '';
+    const border = tidy ? themeColor('--border', '#2c3754') : '';
     ctx.save();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = tidy ? 1.5 * unit : 2;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.font = `600 ${frame.font}px Inter, sans-serif`;
@@ -1549,17 +1714,24 @@ export function Topology() {
       const x = box.x0 - frame.padX;
       const y = box.y0 - frame.padY;
       const w = box.x1 - box.x0 + frame.padX * 2;
-      const h = box.y1 - box.y0 + frame.padY * 2;
-      ctx.fillStyle = withAlpha(tc.status.success, 0.05);
-      ctx.strokeStyle = withAlpha(tc.status.success, 0.45);
+      const h = box.y1 - box.y0 + frame.padY + frame.padBottom;
+      ctx.fillStyle = tidy ? surface : withAlpha(tc.status.success, 0.05);
+      ctx.strokeStyle = tidy ? border : withAlpha(tc.status.success, 0.45);
       ctx.beginPath();
-      ctx.rect(x, y, w, h);
+      if (tidy) ctx.roundRect(x, y, w, h, 10);
+      else ctx.rect(x, y, w, h);
       ctx.fill();
       ctx.stroke();
       if (!titles) continue;
+      if (tidy) {
+        ctx.fillStyle = statusColor(box.status);
+        ctx.beginPath();
+        ctx.arc(x + 6, y - 4 - frame.font / 2, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = tc.nodeFont;
-      ctx.globalAlpha = 0.75;
-      ctx.fillText(box.title ?? box.name, x + 4, y - (frame.font > 20 ? 8 : 4));
+      ctx.globalAlpha = tidy ? 1 : 0.75;
+      ctx.fillText(box.title ?? box.name, x + (tidy ? 16 : 4), y - (frame.font > 20 ? 8 : 4));
       ctx.globalAlpha = 1;
     }
     ctx.restore();
@@ -1570,7 +1742,7 @@ export function Topology() {
   // unless a highlighted path runs over it.
   function routeShown(id: number | string): boolean {
     const raw = edgeMetaRef.current.get(id)?.raw;
-    return !!raw && (!tunnelHidden(raw) || pathRoutesRef.current.has(id));
+    return !!raw && ((!tunnelHidden(raw) && !farHidden(raw)) || pathRoutesRef.current.has(id));
   }
 
   // The routed links (between sources, and on a comb), styled like vis
@@ -1802,16 +1974,12 @@ export function Topology() {
     const tc = themeRef.current ?? getTopoThemeColors();
     const updates = data.edges.map((e) => {
       const overlay = edgeOverlayProps(e);
-      const fullLabel = overlay.label;
-      const displayLabel = labelsVisible ? fullLabel : '';
       return {
         id: e.id,
-        label: displayLabel,
+        ...edgeDetail(overlay),
         title: overlay.title || undefined,
         color: overlay.color,
-        width: overlay.width,
-        dashes: overlay.dashes,
-        shadow: glow(overlay.shadowColor, 6),
+        shadow: glow(overlay.shadowColor, overlay.glow),
         font: {
           size: labelsVisible ? 9 : 0,
           color: tc.edgeFont,
@@ -2954,6 +3122,7 @@ export function Topology() {
                           forward={query}
                           backward={reverseTraceQuery(query)}
                           onHighlight={(highlight) => setLegHighlight(key, highlight)}
+                          onTraffic={pathTraffic.trim() ? undefined : setPathTraffic}
                         />
                         {canSavePaths && (
                           <button type="button" className="btn btn-sm btn-secondary" title="Keep this trace under a name, run it on a schedule and alert when it changes" onClick={() => setSavingPath(today)}>
@@ -3038,6 +3207,8 @@ export function Topology() {
         <div
           ref={mapBoxRef}
           className="topology-map-box"
+          // Solid behind the tidy tree, so a theme's picture does not show through.
+          data-tidy={layout === 'tidy' || undefined}
           style={{ height: mapHeight ?? 'calc(100vh - 280px)', minHeight: MAP_MIN_HEIGHT, display: hasMap ? 'block' : 'none' }}
         >
           <div ref={containerRef} id="topology-canvas" style={{ width: '100%', height: '100%' }} />
@@ -3119,15 +3290,21 @@ export function Topology() {
           </span>
           <span className="topology-legend-group">
             <span className="topology-legend-title">Links</span>
-            <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-cdp" /> CDP</span>
-            <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-lldp" /> LLDP</span>
+            {layout === 'tidy' ? (
+              <span className="topology-legend-item"><span className="topology-legend-line" style={tidySwatch('lan')} /> LAN (CDP / LLDP)</span>
+            ) : (
+              <>
+                <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-cdp" /> CDP</span>
+                <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-lldp" /> LLDP</span>
+              </>
+            )}
             <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-ospf" /> OSPF</span>
             <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-bgp" /> BGP</span>
             {showIntegrationLegend && (
               <>
-                <span className="topology-legend-item"><span className="topology-legend-line" style={{ background: 'var(--violet)', color: 'var(--violet)' }} /> VPN tunnel</span>
-                <span className="topology-legend-item"><span className="topology-legend-line" style={{ background: 'var(--warning)', color: 'var(--warning)' }} /> Cloud attachment</span>
-                <span className="topology-legend-item"><span className="topology-legend-line" style={{ background: 'var(--info)', color: 'var(--info)' }} /> WAN uplink</span>
+                <span className="topology-legend-item"><span className="topology-legend-line" style={layout === 'tidy' ? tidySwatch('vpn') : { background: 'var(--violet)', color: 'var(--violet)' }} /> VPN tunnel</span>
+                <span className="topology-legend-item"><span className="topology-legend-line" style={layout === 'tidy' ? tidySwatch('cloud') : { background: 'var(--warning)', color: 'var(--warning)' }} /> Cloud attachment</span>
+                <span className="topology-legend-item"><span className="topology-legend-line" style={layout === 'tidy' ? tidySwatch('wan') : { background: 'var(--info)', color: 'var(--info)' }} /> WAN uplink</span>
               </>
             )}
           </span>
