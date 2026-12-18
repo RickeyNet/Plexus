@@ -307,6 +307,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `topology_links`: created in base schema; used by db/critical_interfaces, db/endpoint_tracking, db/reporting, db/routing, db/topology
 - `topology_mutes`: created in 0084_add_topology_mutes; used by db/topology_availability
 - `topology_node_positions`: created in base schema; used by db/topology
+- `topology_saved_views`: created in base schema, 0226_topology_saved_views; used by db/topology
 - `topology_sla_target_status`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_sla_target_status_history`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_traffic_counters`: created in 0125_add_topology_traffic_counters; used by db/meraki, db/topology_traffic

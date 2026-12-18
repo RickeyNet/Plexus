@@ -89,6 +89,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `lazyNamed.test.ts`
 - `lifecycle.test.ts`
 - `logBuffer.test.ts`
+- `mapPath.test.ts`
 - `metricCompare.test.ts`
 - `monitoringMode.test.ts`
 - `networkObjects.test.ts`

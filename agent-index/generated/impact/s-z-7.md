@@ -4,6 +4,25 @@
 
 Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `users`
+
+- Created in: base schema
+- Queries (20):
+  - `routes/db/users.py` (18): `bump_user_session_epoch`, `create_user`, `delete_user` (+15)
+  - `routes/db/chatops.py`: `list_chatops_user_mappings`
+  - `routes/db/mcp_tokens.py`: `list_mcp_tokens`
+- Callers (64 in 22 files):
+  - `netcontrol/routes/auth.py` (16): `_assign_default_groups`, `_authenticate_dev_bootstrap`, `_bound_account_name` (+13)
+  - `netcontrol/routes/admin.py` (9): `_end_sessions_of_unused_sign_ins`, `_mcp_token_warnings`, `_unused_sign_in_warnings` (+6)
+  - `netcontrol/app.py` (4): `_cached_user_row`, `_ensure_default_admin`, `_migrate_auth_json_users` (+1)
+  - `netcontrol/routes/shared.py` (4): `admin_session`, `caller_features`, `require_credential_access` (+1)
+  - `netcontrol/managed_targets.py`: `_actor_confirms_addresses`, `address_writer_id`, `caller_confirms_addresses`
+  - `netcontrol/routes/mcp_tokens.py`: `change_token_expiry`, `create_token`, `list_tokens`
+  - (+16 files)
+- Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
+- Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+92)
+
 ## `validation_rules`
 
 - Created in: 0096_add_validation_rules

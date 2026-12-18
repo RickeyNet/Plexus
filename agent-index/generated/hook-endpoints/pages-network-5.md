@@ -10,6 +10,9 @@ Modules imported mostly by `pages-network` files (part 5 of 5). Each exported `s
 - `useTopologyPositions`: `GET /api/topology/positions` → `netcontrol/routes/topology.py:get_topology_positions` · used by `pages/Topology/Topology.tsx`
 - `useSaveTopologyPositions`: `PUT /api/topology/positions` → `netcontrol/routes/topology.py:save_topology_positions` · used by `pages/Topology/Topology.tsx`
 - `useDeleteTopologyPositions`: `DELETE /api/topology/positions` → `netcontrol/routes/topology.py:delete_topology_positions` · used by `pages/Topology/Topology.tsx`
+- `useTopologyViews`: `GET /api/topology/views` → `netcontrol/routes/topology_views.py:list_topology_views` · used by `pages/Topology/SavedViews.tsx`, `pages/Topology/Topology.tsx`
+- `useSaveTopologyView`: `POST /api/topology/views` → `netcontrol/routes/topology_views.py:save_topology_view` · used by `pages/Topology/SavedViews.tsx`
+- `useDeleteTopologyView`: `DELETE /api/topology/views/{id}` → `netcontrol/routes/topology_views.py:delete_topology_view` · used by `pages/Topology/SavedViews.tsx`
 - `useUpdateHostCategory`: `PATCH /api/hosts/{hostId}/category` → `netcontrol/routes/inventory.py:update_host_category` · used by `pages/Topology/NodeDetails.tsx`
 - `useAcknowledgeTopologyChanges`: `POST /api/topology/changes/acknowledge` → `netcontrol/routes/topology.py:acknowledge_topology_changes` · used by `pages/Topology/ChangesModal.tsx`
 - `useAcknowledgeStpEvents`: `POST /api/topology/stp/events/acknowledge` → `netcontrol/routes/topology.py:acknowledge_topology_stp_events` · used by `pages/Topology/StpEventsModal.tsx`

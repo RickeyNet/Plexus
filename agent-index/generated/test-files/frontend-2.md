@@ -99,6 +99,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `history.test.ts`
 - `inventoryAdd.test.ts`
 - `layout.test.ts`
+- `mapUrl.test.ts`
 - `merakiHelpers.test.ts`
 - `monitoringOverlay.test.ts`
 - `networkSync.test.ts`
