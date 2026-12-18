@@ -8,12 +8,12 @@ pytest-cov==7.1.0
 # traceback instead of hanging the whole run (see pytest.ini [timeout]).
 pytest-timeout==2.4.0
 # Parallel test execution: run `pytest -n auto` (~4 min vs ~18 min serial)
-pytest-xdist==3.8.0
-ruff==0.17.6
+pytest-xdist==3.9.0
+ruff==0.17.7
 mypy==2.4.1
 pre-commit==4.7.0
 types-requests==2.33.0.20261030
 pip-audit==2.10.1
 bandit==1.9.4
 # Lock-file generator: `uv pip compile --universal --generate-hashes` (see DEVSETUP.md "Updating dependencies").
-uv>=0.13.10,<1
+uv>=0.13.15,<1
