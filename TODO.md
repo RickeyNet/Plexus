@@ -1935,6 +1935,13 @@ not queued (each needs a choice first).
   `QosTab.tsx`, `MeasuredValuesSection.tsx`, `routes/metrics_engine.py`,
   `routes/qos.py`. Compare left out: custom
   dashboard panels, the alert detail chart, flows and error trends do not compare.
+  Slice 4 of 8 done 2026-12-17: **PNG download** on every shared line chart
+  (`TimeSeriesChart`, button in its top right corner, twice the screen size on
+  the page background); checked in a real browser: a 60-point chart gave a
+  1200x600 PNG of 75,679 bytes with its axes, line and text drawn. Files:
+  `lib/chartImage.ts`, `lib/chartImage.test.ts`, `lib/echart.tsx`,
+  `docs/dashboard.md`. Left: drag zoom, CSV export, per-series statistics,
+  chart marks on the device charts.
 - [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the

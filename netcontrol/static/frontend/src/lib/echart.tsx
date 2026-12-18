@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { downloadChartPng } from './chartImage';
 import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
-import { chartTime, hasLegend, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -66,6 +67,10 @@ interface TimeSeriesChartProps {
    * function: a new one each render re-applies the chart option.
    */
   valueFormatter?: (value: number) => string;
+  /** File name stem of the PNG the chart's download button saves ("cpu-edge-sw1"). */
+  downloadName?: string;
+  /** Hides the download button, for a chart too small to carry one. */
+  noDownload?: boolean;
 }
 
 // Pixel height when the caller passes none. A string such as '100%' lets the
@@ -94,11 +99,14 @@ export function TimeSeriesChart({
   threshold,
   band,
   valueFormatter: formatAxisValue,
+  downloadName = 'chart',
+  noDownload = false,
 }: TimeSeriesChartProps) {
   const ref = useRef<HTMLDivElement>(null);
   // One instance per mount, resized with its container, disposed on unmount.
   const chartRef = useEChart(ref);
   const theme = useThemeName();
+  const canSave = !noDownload && series.some((s) => s.data.length > 0);
 
   // Data effect: reuse the retained instance via setOption (no re-init).
   useEffect(() => {
@@ -166,6 +174,7 @@ export function TimeSeriesChart({
                 top: 0,
                 left: 8,
                 right: 8,
+                padding: [0, legendRight(canSave), 0, 0],
                 textStyle: { color: TEXT_COLOR },
                 pageIconColor: TEXT_COLOR,
                 pageIconInactiveColor: SPLIT_COLOR,
@@ -228,9 +237,39 @@ export function TimeSeriesChart({
       // would leave stale series/legend entries behind.
       { notMerge: true },
     );
-  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, theme]);
+  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, canSave, theme]);
 
-  return <div ref={ref} style={{ width: '100%', height }} />;
+  const [saveError, setSaveError] = useState(false);
+  const savePng = () => {
+    const chart = chartRef.current;
+    try {
+      if (!chart) throw new Error('no chart');
+      downloadChartPng(chart, downloadName);
+      setSaveError(false);
+    } catch {
+      setSaveError(true);
+    }
+  };
+
+  // The plot div keeps its place in the tree whether or not the button shows:
+  // useEChart is bound to that element once, at mount.
+  return (
+    <div style={{ position: 'relative', width: '100%', height }}>
+      <div ref={ref} style={{ width: '100%', height: '100%' }} />
+      {canSave && (
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          style={{ position: 'absolute', top: 0, right: 0, opacity: 0.7 }}
+          aria-label="Download chart as PNG"
+          title={saveError ? 'The chart could not be saved. Click to try again.' : 'Download chart as PNG'}
+          onClick={savePng}
+        >
+          PNG
+        </button>
+      )}
+    </div>
+  );
 }
 
 interface GaugeChartProps {

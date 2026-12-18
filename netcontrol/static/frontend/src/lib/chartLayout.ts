@@ -25,6 +25,19 @@ export function lineChartTop(seriesCount: number, yAxisName?: string): number {
   return yAxisName ? LEGEND_ROW + AXIS_NAME_ROOM : AXIS_NAME_ROOM;
 }
 
+// The width the PNG button takes on the top right.
+const DOWNLOAD_BUTTON_ROOM = 64;
+
+/**
+ * The legend's right padding in pixels. With the PNG button on the top right
+ * the legend ends before it, so the button never covers the legend's page
+ * arrows or its last entry. (A `right` margin does not narrow a scroll
+ * legend that also has `left`; padding does.)
+ */
+export function legendRight(hasDownloadButton: boolean): number {
+  return hasDownloadButton ? DOWNLOAD_BUTTON_ROOM : 0;
+}
+
 /** Whether a line shows a symbol at its samples: only a lone one, which draws no line. */
 export function showsSymbols(samples: readonly unknown[]): boolean {
   return samples.length === 1;

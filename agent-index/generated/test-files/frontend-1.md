@@ -53,6 +53,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `bulkImport.test.ts`
 - `changeTypes.test.ts`
 - `chartFormat.test.ts`
+- `chartImage.test.ts`: PNG export of a chart: the saved bytes are a real PNG on the page background, an empty or failed render is refused, and the file name is sa…
 - `chartLayout.test.ts`
 - `chatops.test.ts`
 - `circuits.test.ts`

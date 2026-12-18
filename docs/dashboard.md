@@ -59,6 +59,11 @@ error and discard counts, and flows. It is part of the page address
 (`?compare=previous`) and is not remembered in your browser; turning it on or
 off does not add a step to **Back**.
 
+**Download as PNG.** A line chart that has data shows a **PNG** button in its
+top right corner. It saves the chart as it is drawn now, on the page's
+background colour and at twice the screen size, as `<name>.png`. If the image
+cannot be made, hovering the button says so and a click tries again.
+
 ## The panels, top to bottom
 
 | Panel | What it shows | Data source |
