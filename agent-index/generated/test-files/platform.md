@@ -6,7 +6,8 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 
 ## tests/
 
-- `conftest.py`: defines pytest_configure, count_queries
+- `ci_shards.py`: Split the suite into shards for CI (``PLEXUS_TEST_SHARD``, e.g.
+- `conftest.py`: defines pytest_configure, pytest_collection_modifyitems, count_queries
 - `pg_raw.py`: Raw asyncpg access to the per-test Postgres database, bypassing the app facade.
 - `query_counter.py`: Count the SQL statements the app sends to the database.
 - `shell_harness.py`: Running the deploy scripts (bash) from the tests, on Linux and Windows.
@@ -21,6 +22,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_build_agent_index.py`: Check agent-index content against registered routes and source, not just freshness.
 - `test_build_wiki.py`: Tests for tools/build_wiki.py, the GitHub wiki generator.
 - `test_check_rules.py`: tools/check_rules.py: each repo rule on small samples, and the repo itself clean.
+- `test_ci_shards.py`: The CI shard split (``ci_shards.py``, ``PLEXUS_TEST_SHARD``).
 - `test_client_cache.py`: Bounded client caches (``netcontrol.client_cache``) and the cloud SDK sessions built on them (``netcontrol.cloud_sdk``).
 - `test_command_runs.py`: The command runner: the per-driver allow list, a run stored per host, two runs compared, and who may start and read one.
 - `test_conftest_db_guard.py`: Guard: the test suite must only ever run against a throwaway Postgres database.

@@ -22,6 +22,7 @@ Guide: `agent-index/testing-and-ci.md` ("Test style and reusable helpers",
     `saml_fake.py` (`FakeSamlIdP`): sign-in providers with no network.
   - `shell_harness.py`: `bash_path()`, `write_script()` to run `deploy/*.sh`.
   - `xlsx_reader.py`: `sheets()` reads an exported workbook.
+- **CI shards by file** (`ci_shards.py`): never depend on another file's test.
 - **Background loops:** test one pass, not the loop; an entered `TestClient`
   runs the app lifespan and starts the loops (the `add-background-loop` skill).
 - **Invented data only:** `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,

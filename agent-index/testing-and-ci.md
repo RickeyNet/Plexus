@@ -115,7 +115,7 @@ schema needs no `CREATE EXTENSION`.
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` (CI) | push to `main`/`master`, every pull request; PR runs cancel older ones | `changes`, `secret-scan`, `build-test`, `frontend`, `publish-edge` |
+| `ci.yml` (CI) | push to `main`/`master`, every pull request; PR runs cancel older ones | `changes`, `secret-scan`, `test-shard` (x4), `build-test`, `frontend`, `publish-edge` |
 | `airgap.yml` | PR/push to main touching `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.env.example`, `requirements*.txt`, `netcontrol/version.py`, `scripts/fetch_pyodide.py`, `deploy/**`, the workflow; tags `v*.*.*`; weekly cron (Mon 05:23); manual | `bundle-and-install`: `deploy/airgap/bundle.sh`, offline `install.sh`, re-install, update to a newer bundle, roll back a broken one, restore a DB snapshot |
 | `release.yml` | tag `v*.*.*`, manual (`release_tag`) | `ci-gate` (waits ≤60 min for a green `ci.yml` run of the commit), `validate-and-publish` (`python tools/check_release_consistency.py <tag>`, amd64 build, trivy CRITICAL/HIGH `ignore-unfixed` gate, multi-arch push `:<tag>` + `:latest` to GHCR), `airgap-bundle` (attaches bundle + `.sha256`, < 2 GiB) |
 | `release-sbom.yml` | release published, manual | pip-audit CycloneDX SBOMs of `requirements-lock.txt` and `requirements-cloud-lock.txt` on the release |
@@ -136,7 +136,10 @@ schema needs no `CREATE EXTENSION`.
 | Job / step | Condition | Exact command |
 |---|---|---|
 | **secret-scan** (always) | | `./gitleaks git --no-banner --redact .` (gitleaks 8.30.1, SHA-256 verified, full history) |
-| **build-test** (Python 3.14, Postgres 16 service, `PLEXUS_TEST_PG_URL=postgresql://plexus:plexus@localhost:5432/plexus_test`) | | |
+| **test-shard** (backend only; matrix `shard` 1-4; Python 3.14, Postgres 16 service, `PLEXUS_TEST_SHARD=<k>/4`, `COVERAGE_FILE=.coverage.shard-<k>`) | | |
+| Setup, Size Postgres | always | deps as in build-test; `ALTER SYSTEM SET max_locks_per_transaction = 1024`, `max_connections = 300`, restart |
+| Tests, upload | always | `pytest -n auto --cov=netcontrol --cov=routes --cov-report=` (`tests/ci_shards.py` keeps this shard's files); artifact `coverage-shard-<k>` |
+| **build-test** (needs `test-shard`, runs when a shard failed too; Python 3.14, Postgres 16 service, `PLEXUS_TEST_PG_URL=postgresql://plexus:plexus@localhost:5432/plexus_test`) | | |
 | System deps | always | `sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev libssl-dev` |
 | Install | always | `python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt` |
 | Requirements locks | backend | `python tools/check_requirements_lock.py` |
@@ -154,8 +157,8 @@ schema needs no `CREATE EXTENSION`.
 | pip-audit pip pin | backend | `... pip-audit -r requirements-pip.txt --progress-spinner off --no-deps --timeout 60` |
 | SBOM + upload | backend | `pip-audit -r requirements-lock.txt -f cyclonedx-json -o sbom.cdx.json ...` and the cloud lock → `sbom-cloud.cdx.json` |
 | bandit | backend | `bandit -q -c bandit.yaml -r netcontrol routes templates -ll -ii` (`bandit.yaml` skips B608 repo-wide) |
-| Size Postgres | backend | `ALTER SYSTEM SET max_locks_per_transaction = 1024`, `max_connections = 300`, restart |
-| Tests + coverage | backend | `pytest -n auto --cov=netcontrol --cov=routes --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=30` |
+| Test shards passed | backend, a shard not green | fails the job |
+| Coverage of the whole suite | backend | `coverage combine coverage-shards`, `coverage json -o coverage.json`, `coverage report --show-missing --fail-under=30` |
 | Critical module gate | backend | `python tools/coverage_gate.py coverage.json` |
 | Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
 | **frontend** (if frontend; Node 26; cwd `netcontrol/static/frontend`) | | `npm ci`; `npm run audit:gate` (`node scripts/audit-gate.mjs --audit-level=high`, minus `audit-allowlist.json`); `npm run lint`; `npm run typecheck`; `npm test`; `npm run build` (`tsc --noEmit && vite build && vite build -c vite.viewer.config.ts`) |
@@ -189,6 +192,9 @@ schema needs no `CREATE EXTENSION`.
 - No local gh auth: read run/job/step data and annotations from the unauthenticated REST API
   (`/repos/<owner>/<repo>/actions/runs/<id>/jobs`, `/check-runs/<id>/annotations`).
 - `build-test` stops at the first failing step: after a fix, the next step may fail.
+- A failed test is in its `test-shard` log, not `build-test`. One shard locally: `PLEXUS_TEST_SHARD=2/4 pytest`.
+- Branch rules require `build-test (3.14)`: it must fail, never be skipped, when a shard fails. A new shard
+  count changes the matrix, `PLEXUS_TEST_SHARD` and the file count in the coverage step.
 
 ## Before you report a change, run…
 
