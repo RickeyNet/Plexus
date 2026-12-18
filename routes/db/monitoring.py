@@ -55,6 +55,8 @@ __all__ = [
     "create_monitoring_poll",
     "get_latest_monitoring_polls",
     "get_top_hosts_by_poll_metric",
+    "get_top_flapping_interfaces",
+    "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
     "get_monitoring_poll_history",
     "get_host_alert_marks",
@@ -604,6 +606,106 @@ async def get_top_hosts_by_poll_metric(
                GROUP BY p.host_id{having}
                ORDER BY value DESC, p.host_id
                LIMIT ?""",  # nosec B608 - column from a fixed map, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_top_flapping_interfaces(
+    start: str,
+    limit: int = 10,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces that changed between up and down most often from
+    ``start`` (a stored UTC time) until now, from the recorded interface
+    transitions. The first sighting of an interface (from ``unknown``) is not
+    a change; an interface with no change is left out. Most changes first,
+    then the latest change, then host and interface index. ``group_ids`` keeps
+    the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index`` (int, or None when the
+    stored id is not a number), ``if_name`` ('' when no sample in the window
+    names it), ``flap_count`` and ``last_change_at``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT a.host_id,
+                      MAX(h.hostname) AS hostname,
+                      a.entity_id AS entity_id,
+                      COUNT(*) AS flap_count,
+                      MAX(a.transition_at) AS last_change_at
+               FROM availability_transitions a
+               JOIN hosts h ON h.id = a.host_id
+               WHERE a.entity_type = 'interface'
+                 AND a.old_state <> 'unknown'
+                 AND a.transition_at >= ?{scope_where}
+               GROUP BY a.host_id, a.entity_id
+               ORDER BY flap_count DESC, last_change_at DESC, a.host_id, a.entity_id
+               LIMIT ?""",  # nosec B608 - scope fragment from group_ids_condition, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        names: dict[tuple[int, int], str] = {}
+        host_ids = sorted({int(r["host_id"]) for r in rows})
+        if host_ids:
+            marks = ",".join("?" for _ in host_ids)
+            cursor = await db.execute(
+                f"""SELECT host_id, if_index, MAX(if_name) AS if_name
+                   FROM interface_ts
+                   WHERE sampled_at >= ? AND if_name <> '' AND host_id IN ({marks})
+                   GROUP BY host_id, if_index""",  # nosec B608 - one placeholder per host id
+                (start, *host_ids),
+            )
+            for r in rows_to_list(await cursor.fetchall()):
+                names[(int(r["host_id"]), int(r["if_index"]))] = r["if_name"]
+    finally:
+        await db.close()
+    result = []
+    for r in rows:
+        entity_id = str(r.pop("entity_id") or "")
+        if_index = int(entity_id) if entity_id.isdigit() else None
+        r["if_index"] = if_index
+        r["if_name"] = names.get((int(r["host_id"]), if_index), "") if if_index is not None else ""
+        result.append(r)
+    return result
+
+
+async def get_top_hosts_by_alert_count(
+    start: str,
+    limit: int = 10,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The hosts with the most alerts raised from ``start`` (a stored UTC
+    time) until now: every alert created in the window counts once, whatever
+    its state, and an alert of no host (a probe, a path test) is not counted.
+    Most alerts first, then most open, then host id. ``group_ids`` keeps the
+    hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``ip_address``, ``alert_count``,
+    ``open_count`` (not yet acknowledged or resolved) and ``critical_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT m.host_id,
+                      MAX(h.hostname) AS hostname,
+                      MAX(h.ip_address) AS ip_address,
+                      COUNT(*) AS alert_count,
+                      SUM(CASE WHEN m.state = 'open' THEN 1 ELSE 0 END) AS open_count,
+                      SUM(CASE WHEN m.severity = 'critical' THEN 1 ELSE 0 END) AS critical_count
+               FROM monitoring_alerts m
+               JOIN hosts h ON h.id = m.host_id
+               WHERE m.created_at >= ?{scope_where}
+               GROUP BY m.host_id
+               ORDER BY alert_count DESC, open_count DESC, m.host_id
+               LIMIT ?""",  # nosec B608 - scope fragment from group_ids_condition, placeholders only
             (start, *scope_params, int(limit)),
         )
         return rows_to_list(await cursor.fetchall())

@@ -31,6 +31,13 @@ export function formatSpeed(mbps: number | null | undefined): string {
   return mbps >= 1000 ? `${Number((mbps / 1000).toPrecision(3))} Gbps` : `${mbps} Mbps`;
 }
 
+/** A stored UTC time ("2026-12-18 03:20:37") in the viewer's local time; the text itself when it is not a time. */
+export function formatChangeTime(stored: string | null | undefined): string {
+  if (!stored) return '-';
+  const at = new Date(`${stored.replace(' ', 'T').replace(/Z$/, '')}Z`);
+  return Number.isNaN(at.getTime()) ? stored : at.toLocaleString();
+}
+
 /** Packet loss percent with one decimal: "12.5%"; a value under 0.05 shows "<0.1%". */
 export const formatLoss = formatUtilization;
 

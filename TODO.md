@@ -2053,6 +2053,15 @@ not queued (each needs a choice first).
   `tests/test_dashboard_top_device_loss_response.py`, `pages/TopLists/TopLists.tsx`, `lib/topList.ts`,
   `api/dashboard.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`,
   `CHANGELOG.md`. Left: flapping interfaces and most alerts lists; CSV export of the five lists.
+  Slice 3 of 6 done 2026-12-18: **flapping interfaces and most alerts lists**: the page gains "Flapping interfaces"
+  (count of recorded up/down changes per interface in the period, first sighting from `unknown` not counted,
+  last change shown, name from the period's samples) and "Devices with the most alerts" (alerts created in
+  the period in any state, `open_count` and `critical_count` beside, hostless alerts not counted; ties by
+  open count, then host id); object scoped; from `GET /api/dashboard/top-interface-flaps` and
+  `/top-device-alerts`; files: `routes/db/monitoring.py`, `netcontrol/routes/dashboards.py`,
+  `tests/test_dashboard_top_flaps_alerts.py`, `pages/TopLists/TopLists.tsx`, `lib/topList.ts`,
+  `api/dashboard.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`,
+  `CHANGELOG.md`. Left: CSV export of the Devices, Alerts, Events, Availability and SLA lists.
 - [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
   neighbors list, no link to the map from a device or an alert; the
   interface table has no search, sort, alias or trend; the interface detail

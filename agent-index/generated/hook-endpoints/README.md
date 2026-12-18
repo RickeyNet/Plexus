@@ -6,9 +6,10 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 
 | File | Area | KB |
 |------|------|----|
-| [pages-monitoring-1.md](pages-monitoring-1.md) | Modules imported mostly by `pages-monitoring` files (part 1 of 3) | 15.3 |
-| [pages-monitoring-2.md](pages-monitoring-2.md) | Modules imported mostly by `pages-monitoring` files (part 2 of 3) | 14.1 |
-| [pages-monitoring-3.md](pages-monitoring-3.md) | Modules imported mostly by `pages-monitoring` files (part 3 of 3) | 14.8 |
+| [pages-monitoring-1.md](pages-monitoring-1.md) | Modules imported mostly by `pages-monitoring` files (part 1 of 4) | 10.9 |
+| [pages-monitoring-2.md](pages-monitoring-2.md) | Modules imported mostly by `pages-monitoring` files (part 2 of 4) | 6.1 |
+| [pages-monitoring-3.md](pages-monitoring-3.md) | Modules imported mostly by `pages-monitoring` files (part 3 of 4) | 15.0 |
+| [pages-monitoring-4.md](pages-monitoring-4.md) | Modules imported mostly by `pages-monitoring` files (part 4 of 4) | 13.1 |
 | [pages-network-1.md](pages-network-1.md) | Modules imported mostly by `pages-network` files (part 1 of 5) | 14.7 |
 | [pages-network-2.md](pages-network-2.md) | Modules imported mostly by `pages-network` files (part 2 of 5) | 11.9 |
 | [pages-network-3.md](pages-network-3.md) | Modules imported mostly by `pages-network` files (part 3 of 5) | 13.6 |

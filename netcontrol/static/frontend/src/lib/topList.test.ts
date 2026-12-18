@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatLoss, formatResponseTime, formatSpeed, formatUtilization, parseTopCount, parseTopPeriod } from './topList';
+import { formatChangeTime, formatLoss, formatResponseTime, formatSpeed, formatUtilization, parseTopCount, parseTopPeriod } from './topList';
 
 describe('top list address values', () => {
   it('keeps an offered count and falls back to 10 for anything else', () => {
@@ -29,6 +29,14 @@ describe('top list figures', () => {
     expect(formatSpeed(100)).toBe('100 Mbps');
     expect(formatSpeed(0)).toBe('-');
     expect(formatSpeed(null)).toBe('-');
+  });
+});
+
+describe('change time format', () => {
+  it('reads a stored UTC time and falls back to the text or a dash', () => {
+    expect(formatChangeTime('2026-12-18 03:20:37')).toBe(new Date(Date.UTC(2026, 11, 18, 3, 20, 37)).toLocaleString());
+    expect(formatChangeTime('not a time')).toBe('not a time');
+    expect(formatChangeTime(null)).toBe('-');
   });
 });
 

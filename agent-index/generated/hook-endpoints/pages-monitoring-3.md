@@ -2,7 +2,83 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+
+## netcontrol/static/frontend/src/api/monitoring.ts
+
+- `useMonitoringSummary`: `GET /api/monitoring/summary` → `netcontrol/routes/monitoring.py:monitoring_summary` · used by `pages/Monitoring/DevicesTab.tsx`
+- `useMonitoringPolls`: `GET /api/monitoring/polls` → `netcontrol/routes/monitoring.py:monitoring_polls` · used by `pages/Monitoring/DevicesTab.tsx`
+- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
+- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
+- `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
+- `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`
+- `useMonitoringRouteSnapshots`: `GET /api/monitoring/routes/{hostId}` → `netcontrol/routes/monitoring.py:monitoring_route_snapshots` · used by `pages/Monitoring/RouteSnapshotsModal.tsx`
+- `useAlertRules`: `GET /api/monitoring/rules` → `netcontrol/routes/monitoring.py:list_alert_rules` · used by `pages/Monitoring/RulesTab.tsx`
+- `useOpenAlertCountsByRule`: `GET /api/monitoring/alert-counts/by-rule` → `netcontrol/routes/monitoring.py:monitoring_open_alerts_by_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`, `pages/Monitoring/RulesTab.tsx`, `pages/Monitoring/RunningChecksTab.tsx` (+2)
+- `useAlertSuppressions`: `GET /api/monitoring/suppressions` → `netcontrol/routes/monitoring.py:list_alert_suppressions` · used by `pages/Monitoring/SuppressionsTab.tsx`
+- `useSlaSummary`: `GET /api/sla/summary` → `netcontrol/routes/monitoring.py:sla_summary` · used by `pages/Monitoring/SlaTab.tsx`
+- `useSlaHostDetail`: `GET /api/sla/host/{hostId}` → `netcontrol/routes/monitoring.py:sla_host_detail` · used by `pages/Monitoring/SlaTab.tsx`
+- `useSlaTargets`: `GET /api/sla/targets` → `netcontrol/routes/monitoring.py:sla_targets_list` · used by `pages/Monitoring/SlaTargetsTab.tsx`
+- `useSlaCompliance`: `GET /api/sla/compliance` → `netcontrol/routes/monitoring.py:sla_compliance` · used by `pages/Monitoring/SlaTab.tsx`
+- `useSlaComplianceHistory`: `GET /api/sla/compliance/history` → `netcontrol/routes/monitoring.py:sla_compliance_history` · used by `pages/Monitoring/SlaTab.tsx`
+- `useAvailabilitySummary`: `GET /api/availability/summary` → `netcontrol/routes/monitoring.py:availability_summary_api` · used by `pages/Dashboard/AvailabilityPanel.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
+- `useAvailabilityOutages`: `GET /api/availability/outages` → `netcontrol/routes/monitoring.py:availability_outages_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
+- `useAvailabilityTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`
+- `useCapacityPlanning`: `GET /api/metrics/capacity-planning` → `netcontrol/routes/metrics_engine.py:capacity_planning` · used by `pages/Monitoring/CapacityTab.tsx`
+- `useInterfaceCapacity`: `GET /api/metrics/interface-capacity` → `netcontrol/routes/metrics_engine.py:interface_capacity` · used by `pages/Monitoring/InterfaceCapacityPanel.tsx`
+- `useAcknowledgeAlert`: `GET /api/monitoring/alerts/{alertId}/acknowledge` → no registered route · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertDetail.tsx`, `pages/Monitoring/AlertLifecyclePanel.tsx` (+1)
+- `useResolveAlert`: `GET /api/monitoring/alerts/{alertId}/resolve` → no registered route · used by `pages/Monitoring/AlertLifecyclePanel.tsx`, `pages/Monitoring/AlertsTab.tsx`
+- `useSetAlertOwner`: `PUT /api/monitoring/alerts/{alertId}/owner` → `netcontrol/routes/monitoring.py:set_alert_owner_endpoint` · used by `pages/Monitoring/AlertLifecyclePanel.tsx`
+- `useAddAlertNote`: `POST /api/monitoring/alerts/{alertId}/notes` → `netcontrol/routes/monitoring.py:add_alert_note_endpoint` · used by `pages/Monitoring/AlertLifecyclePanel.tsx`
+- `useBulkAcknowledgeAlerts`: `POST /api/monitoring/alerts/bulk-acknowledge` → `netcontrol/routes/monitoring.py:bulk_acknowledge_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useBulkResolveAlerts`: `POST /api/monitoring/alerts/bulk-resolve` → `netcontrol/routes/monitoring.py:bulk_resolve_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useAcknowledgeMatchingAlerts`: `POST /api/monitoring/alerts/acknowledge-matching` → `netcontrol/routes/monitoring.py:acknowledge_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useTestAlertRule`: `POST /api/monitoring/rules/test` → `netcontrol/routes/monitoring.py:test_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
+- `useCreateAlertRule`: `POST /api/monitoring/rules` → `netcontrol/routes/monitoring.py:create_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
+- `useUpdateAlertRule`: `PUT /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
+- `useDeleteAlertRule`: `DELETE /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:delete_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
+- `useCriticalInterfaces`: `GET /api/monitoring/hosts/{hostId}/critical-interfaces` → `netcontrol/routes/monitoring.py:get_critical_interfaces` · used by `pages/DeviceDetail/InterfaceTab.tsx`
+- `useSetCriticalInterfaces`: `PUT /api/monitoring/hosts/{hostId}/critical-interfaces` → `netcontrol/routes/monitoring.py:put_critical_interfaces` · used by `pages/DeviceDetail/InterfaceTab.tsx`
+- `useInterfaceChoices`: `GET /api/monitoring/hosts/{hostId}/interfaces` → `netcontrol/routes/monitoring.py:get_interface_choices` · used by `pages/DeviceDetail/InterfaceChoicesCard.tsx`, `pages/DeviceDetail/InterfaceTab.tsx`
+- `useSetInterfaceChoice`: `PUT /api/monitoring/hosts/{hostId}/interfaces` → `netcontrol/routes/monitoring.py:put_interface_choice` · used by `pages/DeviceDetail/InterfaceChoicesCard.tsx`
+- `useCreateSuppression`: `POST /api/monitoring/suppressions` → `netcontrol/routes/monitoring.py:create_alert_suppression_endpoint` · used by `pages/Monitoring/SuppressionsTab.tsx`
+- `useDeleteSuppression`: `DELETE /api/monitoring/suppressions/{id}` → `netcontrol/routes/monitoring.py:delete_alert_suppression_endpoint` · used by `pages/Monitoring/SuppressionsTab.tsx`
+- `useCreateSlaTarget`: `POST /api/sla/targets` → `netcontrol/routes/monitoring.py:sla_target_create` · used by `pages/Monitoring/SlaTargetsTab.tsx`
+- `useUpdateSlaTarget`: `PUT /api/sla/targets/{id}` → `netcontrol/routes/monitoring.py:sla_target_update` · used by `pages/Monitoring/SlaTargetsTab.tsx`
+- `useDeleteSlaTarget`: `DELETE /api/sla/targets/{id}` → `netcontrol/routes/monitoring.py:sla_target_delete` · used by `pages/Monitoring/SlaTargetsTab.tsx`
+- `useEvaluateSla`: `POST /api/sla/evaluate` → `netcontrol/routes/monitoring.py:admin_evaluate_sla` · used by `pages/Monitoring/SlaTargetsTab.tsx`
+- `streamPollNow`: `POST /api/monitoring/poll-now/stream` → `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` · used by `pages/Monitoring/pollNowStore.ts`
+- `useSyslogEvent`: `GET /api/metrics/events/{id}` → `netcontrol/routes/metrics_engine.py:trap_syslog_event_detail` · used by `pages/Monitoring/EventDetailModal.tsx`
+- `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/Monitoring/EventsTab.tsx`
+- `useEventVolume`: `GET /api/metrics/event-volume` → `netcontrol/routes/event_viewer.py:event_volume` · used by `pages/Monitoring/EventsTab.tsx`
+- `useEventSavedSearches`: `GET /api/metrics/event-searches` → `netcontrol/routes/event_viewer.py:list_event_searches` · used by `pages/Monitoring/EventSavedSearches.tsx`
+- `useSaveEventSearch`: `POST /api/metrics/event-searches` → `netcontrol/routes/event_viewer.py:save_event_search` · used by `pages/Monitoring/EventSavedSearches.tsx`
+- `useDeleteEventSearch`: `DELETE /api/metrics/event-searches/{id}` → `netcontrol/routes/event_viewer.py:delete_event_search` · used by `pages/Monitoring/EventSavedSearches.tsx`
+- `useOidProfiles`: `GET /api/oid-profiles` → `netcontrol/routes/reporting.py:list_oid_profiles` · used by `pages/Monitoring/OidProfilesTab.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`
+- `useOidProfile`: `GET /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:get_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`
+- `useCreateOidProfile`: `POST /api/oid-profiles` → `netcontrol/routes/reporting.py:create_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`
+- `useUpdateOidProfile`: `PUT /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:update_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`
+- `useDeleteOidProfile`: `DELETE /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:delete_oid_profile` · used by `pages/Monitoring/OidProfilesTab.tsx`
+- `useSnmpMibs`: `GET /api/snmp-mibs` → `netcontrol/routes/reporting.py:list_snmp_mibs` · used by `pages/Monitoring/MibsPanel.tsx`
+- `useSnmpMibObjects`: `GET /api/snmp-mibs/objects` → `netcontrol/routes/reporting.py:search_snmp_mib_objects` · used by `pages/Monitoring/OidProfileModal.tsx`
+- `useUploadSnmpMib`: `POST /api/snmp-mibs` → `netcontrol/routes/reporting.py:upload_snmp_mib` · used by `pages/Monitoring/MibsPanel.tsx`
+- `useDeleteSnmpMib`: `DELETE /api/snmp-mibs/{id}` → `netcontrol/routes/reporting.py:delete_snmp_mib` · used by `pages/Monitoring/MibsPanel.tsx`
+- `useOidWalk`: `POST /api/oid-profiles/walk` → `netcontrol/routes/reporting.py:walk_oid` · used by `pages/Monitoring/OidWalkPanel.tsx`
+- `useHostCustomValues`: `GET /api/monitoring/hosts/{hostId}/custom-values` → `netcontrol/routes/reporting.py:host_custom_values` · used by `pages/DeviceDetail/CustomValuesCard.tsx`
+- `useTopologyAvailabilitySummary`: `GET /api/availability/topology/summary` → `netcontrol/routes/monitoring.py:topology_availability_summary_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
+- `useTopologyEntityMetrics`: `GET /api/availability/topology/metrics` → `netcontrol/routes/monitoring.py:topology_availability_metrics_api` · used by `pages/Monitoring/TopologyEntityMeasurements.tsx`
+- `useTopologyEntityDetail`: `GET /api/availability/topology/entity` → `netcontrol/routes/monitoring.py:topology_availability_entity_api` · used by `pages/Monitoring/TopologyEntityDetail.tsx`
+- `useTopologyAvailabilityOutages`: `GET /api/availability/topology/outages` → `netcontrol/routes/monitoring.py:topology_availability_outages_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`, `pages/Monitoring/TopologyEntityDetail.tsx`
+- `useTopologyAvailabilityTransitions`: `GET /api/availability/topology/transitions` → `netcontrol/routes/monitoring.py:topology_availability_transitions_api` · used by `pages/Monitoring/TopologyEntityDetail.tsx`
+- `useMuteTopologyEntity`: `POST /api/availability/topology/mutes` → `netcontrol/routes/monitoring.py:create_topology_mute_api` · used by `components/MuteEntityModal.tsx`
+- `useUnmuteTopologyEntity`: `DELETE /api/availability/topology/mutes/{muteId}` → `netcontrol/routes/monitoring.py:delete_topology_mute_api` · used by `pages/Monitoring/useEntityMute.ts`
+- `useBulkMuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk` → `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` · used by `components/MuteEntityModal.tsx`
+- `useBulkUnmuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk-delete` → `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` · used by `pages/Monitoring/TopologyEntitiesView.tsx`
+- `useCatoEgressFindings`: `GET /api/monitoring/cato-egress/findings` → `netcontrol/routes/cato_egress_check.py:list_cato_egress_findings_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
+- `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
+- `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
+- `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 
 ## netcontrol/static/frontend/src/api/remotePollers.ts
 
@@ -15,100 +91,3 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported
 - `useHostPoller`: `GET /api/hosts/{hostId}/poller` → `netcontrol/routes/remote_pollers.py:get_host_poller` · used by `lib/usePolledByDraft.ts`
 - `useGroupPoller`: `GET /api/inventory/{groupId}/poller` → `netcontrol/routes/remote_pollers.py:get_group_poller` · used by `lib/usePolledByDraft.ts`
 - `useSavePolledBy`: `PUT /api/inventory/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_group_poller`; `PUT /api/hosts/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_host_poller` · used by `lib/usePolledByDraft.ts`
-
-## netcontrol/static/frontend/src/api/reports.ts
-
-- `useReportRuns`: `GET /api/reports/runs` → `netcontrol/routes/reporting.py:list_report_runs` · used by `pages/Reports/HistoryTab.tsx`
-- `useReportRunArtifacts`: `GET /api/reports/runs/{runId}/artifacts` → `netcontrol/routes/reporting.py:list_report_run_artifacts` · used by `pages/Reports/ArtifactsModal.tsx`
-- `useGenerateReport`: `POST /api/reports/generate` → `netcontrol/routes/reporting.py:generate_report` · used by `pages/Reports/GenerateReportTab.tsx`
-- `reportArtifactUrl`: `/api/reports/artifacts/{artifactId}` (link) → `netcontrol/routes/reporting.py:download_report_artifact` · used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`
-- `useReportDefinitions`: `GET /api/reports` → `netcontrol/routes/reporting.py:list_reports` · used by `pages/Reports/SchedulesTab.tsx`
-- `useCreateReportDefinition`: `POST /api/reports` → `netcontrol/routes/reporting.py:create_report` · used by `pages/Reports/ScheduleFormModal.tsx`
-- `useUpdateReportDefinition`: `PUT /api/reports/{id}` → `netcontrol/routes/reporting.py:update_report` · used by `pages/Reports/ScheduleFormModal.tsx`, `pages/Reports/SchedulesTab.tsx`
-- `useDeleteReportDefinition`: `DELETE /api/reports/{id}` → `netcontrol/routes/reporting.py:delete_report` · used by `pages/Reports/SchedulesTab.tsx`
-- `useBillingCircuits`: `GET /api/billing/circuits` → `netcontrol/routes/billing.py:list_circuits` · used by `pages/Circuits/CircuitModal.tsx`, `pages/Reports/BillingTab.tsx`, `pages/Reports/GenerateBillingModal.tsx`
-- `useBillingCircuit`: `GET /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:get_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
-- `useBillingCustomers`: `GET /api/billing/customers` → `netcontrol/routes/billing.py:list_customers` · used by `pages/Reports/BillingTab.tsx`
-- `useBillingSummary`: `GET /api/billing/summary` → `netcontrol/routes/billing.py:billing_summary` · used by `pages/Reports/BillingTab.tsx`
-- `useBillingPeriods`: `GET /api/billing/periods` → `netcontrol/routes/billing.py:list_periods` · used by `pages/Reports/BillingTab.tsx`
-- `useBillingPeriodUsage`: `GET /api/billing/periods/{id}/usage` → `netcontrol/routes/billing.py:get_period_usage` · used by `pages/Reports/BillingPeriodModal.tsx`
-- `useCreateBillingCircuit`: `POST /api/billing/circuits` → `netcontrol/routes/billing.py:create_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
-- `useUpdateBillingCircuit`: `PUT /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:update_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
-- `useDeleteBillingCircuit`: `DELETE /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:delete_circuit` · used by `pages/Reports/BillingTab.tsx`
-- `useGenerateBilling`: `POST /api/billing/generate` → `netcontrol/routes/billing.py:generate_billing` · used by `pages/Reports/GenerateBillingModal.tsx`
-- `billingExportUrl`: `/api/billing/export/periods` (link) → `netcontrol/routes/billing.py:export_periods_csv` · used by `pages/Reports/BillingTab.tsx`
-
-## netcontrol/static/frontend/src/api/restPollers.ts
-
-- `useRestPollers`: `GET /api/rest-pollers` → `netcontrol/routes/rest_pollers.py:list_rest_pollers_api` · used by `pages/Monitoring/RestPollersPanel.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`
-- `useCreateRestPoller`: `POST /api/rest-pollers` → `netcontrol/routes/rest_pollers.py:create_rest_poller_api` · used by `pages/Monitoring/RestPollerModal.tsx`
-- `useUpdateRestPoller`: `PUT /api/rest-pollers/{id}` → `netcontrol/routes/rest_pollers.py:update_rest_poller_api` · used by `pages/Monitoring/RestPollerModal.tsx`
-- `useDeleteRestPoller`: `DELETE /api/rest-pollers/{id}` → `netcontrol/routes/rest_pollers.py:delete_rest_poller_api` · used by `pages/Monitoring/RestPollersPanel.tsx`
-- `useTestRestPoller`: `POST /api/rest-pollers/{id}/test` → `netcontrol/routes/rest_pollers.py:test_rest_poller_api` · used by `pages/Monitoring/RestPollersPanel.tsx`
-
-## netcontrol/static/frontend/src/api/runningChecks.ts
-
-- `useRunningChecks`: `GET /api/monitoring/running-checks` → `netcontrol/routes/running_checks.py:list_checks` · used by `pages/Monitoring/RunningChecksTab.tsx`
-- `useRunningCheckResults`: `GET /api/monitoring/running-checks/{checkId}/results` → `netcontrol/routes/running_checks.py:list_results` · used by `pages/Monitoring/RunningCheckResultsModal.tsx`
-- `useCreateRunningCheck`: `POST /api/monitoring/running-checks` → `netcontrol/routes/running_checks.py:create_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
-- `useUpdateRunningCheck`: `PUT /api/monitoring/running-checks/{id}` → `netcontrol/routes/running_checks.py:update_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
-- `useDeleteRunningCheck`: `DELETE /api/monitoring/running-checks/{id}` → `netcontrol/routes/running_checks.py:delete_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
-- `useRunRunningCheck`: `POST /api/monitoring/running-checks/{id}/run` → `netcontrol/routes/running_checks.py:run_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
-
-## netcontrol/static/frontend/src/api/securityEvents.ts
-
-- `useSecurityEvents`: `GET /api/monitoring/security-events` → `netcontrol/routes/security_events.py:list_security_events_api` · used by `pages/Monitoring/SecurityTab.tsx`
-
-## netcontrol/static/frontend/src/api/serviceMonitoring.ts
-
-- `useProbes`: `GET /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:list_probes` · used by `pages/Monitoring/ProbesTab.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
-- `useProbeResults`: `GET /api/monitoring/probes/{id}/results` → `netcontrol/routes/synthetic_probes.py:probe_results` · used by `pages/Monitoring/ProbeResultsModal.tsx`
-- `useCreateProbe`: `POST /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:create_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
-- `useUpdateProbe`: `PUT /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:update_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
-- `useDeleteProbe`: `DELETE /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:delete_probe` · used by `pages/Monitoring/ProbesTab.tsx`
-- `useRunProbe`: `POST /api/monitoring/probes/{id}/run` → `netcontrol/routes/synthetic_probes.py:run_probe_now` · used by `pages/Monitoring/ProbesTab.tsx`
-- `useTestProbe`: `POST /api/monitoring/probes/test` → `netcontrol/routes/synthetic_probes.py:test_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
-- `useServices`: `GET /api/monitoring/services` → `netcontrol/routes/services.py:list_services` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `useService`: `GET /api/monitoring/services/{id}` → `netcontrol/routes/services.py:get_service` · used by `pages/Monitoring/ServiceDetailModal.tsx`
-- `useCreateService`: `POST /api/monitoring/services` → `netcontrol/routes/services.py:create_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
-- `useUpdateService`: `PUT /api/monitoring/services/{id}` → `netcontrol/routes/services.py:update_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
-- `useDeleteService`: `DELETE /api/monitoring/services/{id}` → `netcontrol/routes/services.py:delete_service` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `useEvaluateServices`: `POST /api/monitoring/services/evaluate` → `netcontrol/routes/services.py:evaluate_services_now` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Monitoring/PathTestsTab.tsx`, `pages/Topology/RunOnMapCard.tsx`
-- `usePathTestRuns`: `GET /api/monitoring/path-tests/{id}/runs` → `netcontrol/routes/path_tests.py:list_path_test_runs` · used by `pages/Monitoring/PathTestDetailModal.tsx`
-- `usePathTestRun`: `GET /api/monitoring/path-tests/{id}/runs/{runId}` → `netcontrol/routes/path_tests.py:get_path_test_run` · used by `pages/Topology/RunOnMapCard.tsx`
-- `useCreatePathTest`: `POST /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:create_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
-- `useUpdatePathTest`: `PUT /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:update_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
-- `useDeletePathTest`: `DELETE /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:delete_path_test` · used by `pages/Monitoring/PathTestsTab.tsx`
-- `useRunPathTest`: `POST /api/monitoring/path-tests/{id}/run` → `netcontrol/routes/path_tests.py:run_path_test_now` · used by `pages/Monitoring/PathTestsTab.tsx`
-
-## netcontrol/static/frontend/src/api/syslogRules.ts
-
-- `useSyslogRules`: `GET /api/monitoring/syslog-rules` → `netcontrol/routes/syslog_rules.py:list_syslog_rules` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useCreateSyslogRule`: `POST /api/monitoring/syslog-rules` → `netcontrol/routes/syslog_rules.py:create_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useUpdateSyslogRule`: `PUT /api/monitoring/syslog-rules/{id}` → `netcontrol/routes/syslog_rules.py:update_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useDeleteSyslogRule`: `DELETE /api/monitoring/syslog-rules/{id}` → `netcontrol/routes/syslog_rules.py:delete_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `usePatchBuiltinSyslogRule`: `PATCH /api/monitoring/syslog-rules/builtin/{rule}` → `netcontrol/routes/syslog_rules.py:patch_builtin_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useTrapRules`: `GET /api/monitoring/trap-rules` → `netcontrol/routes/syslog_rules.py:list_trap_rules` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `usePatchBuiltinTrapRule`: `PATCH /api/monitoring/trap-rules/builtin/{rule}` → `netcontrol/routes/syslog_rules.py:patch_builtin_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useCreateTrapRule`: `POST /api/monitoring/trap-rules` → `netcontrol/routes/syslog_rules.py:create_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useUpdateTrapRule`: `PUT /api/monitoring/trap-rules/{id}` → `netcontrol/routes/syslog_rules.py:update_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useDeleteTrapRule`: `DELETE /api/monitoring/trap-rules/{id}` → `netcontrol/routes/syslog_rules.py:delete_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useTestTrap`: `POST /api/monitoring/trap-rules/test` → `netcontrol/routes/syslog_rules.py:try_trap_rules` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useTestSyslogMessage`: `POST /api/monitoring/syslog-rules/test` → `netcontrol/routes/syslog_rules.py:try_syslog_rules` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useSyslogActivity`: `GET /api/monitoring/syslog-rules/activity` → `netcontrol/routes/syslog_rules.py:syslog_rule_activity` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-
-## netcontrol/static/frontend/src/api/vendorAlerts.ts
-
-- `useVendorAlerts`: `GET /api/monitoring/vendor-alerts` → `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` · used by `pages/Monitoring/VendorAlertsPanel.tsx`
-- `useVendorAlertSettings`: `GET /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:get_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-- `useUpdateVendorAlertSettings`: `PUT /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:update_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-- `usePollVendorAlerts`: `POST /api/monitoring/vendor-alerts/{provider}/poll` → `netcontrol/routes/vendor_alerts.py:poll_vendor_alerts_now_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-
-## netcontrol/static/frontend/src/api/wireless.ts
-
-- `useWireless`: `GET /api/monitoring/wireless` → `netcontrol/routes/wireless.py:wireless_overview` · used by `pages/Monitoring/WirelessTab.tsx`
-- `useHostAccessPoints`: `GET /api/monitoring/wireless/hosts/{hostId}/access-points` → `netcontrol/routes/wireless.py:wireless_host_access_points` · used by `pages/Monitoring/WirelessApsPanel.tsx`
-- `useWirelessClients`: `GET /api/monitoring/wireless/clients` → `netcontrol/routes/wireless.py:wireless_clients` · used by `pages/Monitoring/WirelessClientsTab.tsx`
-- `useAccessPointHistory`: `GET /api/monitoring/wireless/access-points/{apId}/history` → `netcontrol/routes/wireless.py:wireless_ap_history` · used by `pages/Monitoring/AccessPointHistoryModal.tsx`
-- `useForgetAccessPoint`: `DELETE /api/monitoring/wireless/access-points/{id}` → `netcontrol/routes/wireless.py:wireless_ap_forget` · used by `pages/Monitoring/AccessPointTable.tsx`

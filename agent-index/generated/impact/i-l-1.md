@@ -139,21 +139,22 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 ## `interface_ts`
 
 - Created in: base schema, 0200_interface_history_tiers
-- Queries (20):
+- Queries (21):
   - `routes/db/billing.py`: `get_billing_samples_for_period`, `get_billing_samples_start`
   - `routes/db/interface_history.py`: `interface_ts_heaps_before`, `interface_window_p95`, `rollup_interface_tier`
   - `routes/db/metrics.py` (14): `_interface_latest`, `_interface_parts_sql`, `_top_interfaces_from_rollups` (+11)
+  - `routes/db/monitoring.py`: `get_top_flapping_interfaces`
   - `routes/db/reporting.py`: `generate_interface_report_data`
-- Callers (13 in 6 files):
+- Callers (14 in 6 files):
   - `netcontrol/interface_history.py`: `run_tier_rollup`
   - `netcontrol/routes/billing.py`: `_partial_from`, `generate_billing_for_circuit`, `get_period_usage`
-  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_utilization_api`, `dashboard_top_interfaces_api`
+  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`, `dashboard_top_interface_utilization_api`, `dashboard_top_interfaces_api`
   - `netcontrol/routes/metrics_engine.py`: `interface_timeseries`, `run_interface_rollup`, `store_interface_ts_from_poll`
   - `netcontrol/routes/monitoring.py`: `interface_utilization_summary_api`, `port_detail_api`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
-- Routes (7): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interface-utilization`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary`, `GET /api/metrics/interfaces/{host_id}` (+1)
-- Requested by (5): `api/dashboard.ts:useTopInterfaceUtilization`, `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+12)
+- Routes (8): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interface-flaps`, `GET /api/dashboard/top-interface-utilization`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary` (+2)
+- Requested by (6): `api/dashboard.ts:useTopInterfaceFlaps`, `api/dashboard.ts:useTopInterfaceUtilization`, `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+13)
 
 ## `interface_ts_rollup_coverage`
 

@@ -146,7 +146,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `interface_inventory`: created in 0042_add_audit_report_tables; used by db/intended_config, db/network_objects, db/topology
 - `interface_settings`: created in base schema, 0210_interface_choices; used by db/metrics
 - `interface_stats`: created in base schema; used by db/flows, db/inventory, db/routing, db/topology
-- `interface_ts`: created in base schema, 0200_interface_history_tiers; used by db/billing, db/interface_history, db/metrics, db/reporting
+- `interface_ts`: created in base schema, 0200_interface_history_tiers; used by db/billing, db/interface_history, db/metrics, db/monitoring, db/reporting
 - `interface_ts_rollup_coverage`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_rollups`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_tier_coverage`: created in base schema, 0200_interface_history_tiers; used by db/interface_history

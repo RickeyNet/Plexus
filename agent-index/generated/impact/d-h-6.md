@@ -73,15 +73,15 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
 ## `hosts`
 
 - Created in: base schema
-- Queries (296):
+- Queries (298):
+  - `routes/db/monitoring.py` (35): `_alert_scope_condition`, `_notice_from_row`, `_resolve_alerts_where` (+32)
   - `routes/db/topology.py` (34): `_compliance_host_status`, `_scoped_config_backup_summary`, `_scoped_config_drift_summary` (+31)
   - `routes/db/inventory.py` (33): `_groups_with_hosts_from_rows`, `_search_host_rows`, `add_host` (+30)
-  - `routes/db/monitoring.py` (33): `_alert_scope_condition`, `_notice_from_row`, `_resolve_alerts_where` (+30)
   - `routes/db/metrics.py` (20): `_events_where`, `_top_interfaces_from_rollups`, `count_trap_syslog_events` (+17)
   - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
   - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
   - (+46 files)
-- Callers (584 in 134 files):
+- Callers (586 in 134 files):
   - `netcontrol/routes/monitoring.py` (56): `_alert_rule_summary`, `_alert_subject_filter`, `_awaiting_confirmation_hosts` (+53)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
@@ -89,6 +89,6 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
   - (+128 files)
-- Routes (255): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+249)
-- Requested by (238): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+232)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+372)
+- Routes (257): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+251)
+- Requested by (240): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+234)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+373)

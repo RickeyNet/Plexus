@@ -824,5 +824,41 @@ function useTopDevices(kind: 'loss' | 'response-time', { period, count }: { peri
   });
 }
 
+/** One interface of the flapping ranking: how many times it changed between up and down in the window. */
+export interface TopFlappingInterface {
+  host_id: number;
+  hostname: string | null;
+  if_index: number | null;
+  if_name: string;
+  flap_count: number;
+  last_change_at: string;
+}
+
+/** One device of the most-alerts ranking: the alerts raised in the window, and how many are still open or critical. */
+export interface TopDeviceAlerts {
+  host_id: number;
+  hostname: string | null;
+  ip_address: string | null;
+  alert_count: number;
+  open_count: number;
+  critical_count: number;
+}
+
+function useTopList<T>(path: string, key: 'interfaces' | 'devices', { period, count }: { period: string; count: number }) {
+  return useQuery<T[]>({
+    queryKey: ['top-list', path, period, count],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range: period, limit: String(count) });
+      const res = await apiRequest<Record<string, T[]>>(`/dashboard/${path}?${params.toString()}`, { signal });
+      return res?.[key] ?? [];
+    },
+  });
+}
+
+export const useTopInterfaceFlaps = (args: { period: string; count: number }) =>
+  useTopList<TopFlappingInterface>('top-interface-flaps', 'interfaces', args);
+export const useTopDeviceAlerts = (args: { period: string; count: number }) =>
+  useTopList<TopDeviceAlerts>('top-device-alerts', 'devices', args);
+
 export const useTopDeviceLoss = (args: { period: string; count: number }) => useTopDevices('loss', args);
 export const useTopDeviceResponseTime = (args: { period: string; count: number }) => useTopDevices('response-time', args);

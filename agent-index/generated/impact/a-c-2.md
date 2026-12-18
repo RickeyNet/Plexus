@@ -37,19 +37,20 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
 ## `availability_transitions`
 
 - Created in: base schema
-- Queries (11):
+- Queries (12):
   - `routes/db/metrics.py` (8): `get_availability_summary`, `get_availability_transitions`, `get_down_host_states` (+5)
-  - `routes/db/monitoring.py`: `delete_old_availability_transitions`
+  - `routes/db/monitoring.py`: `delete_old_availability_transitions`, `get_top_flapping_interfaces`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
-- Callers (10 in 4 files):
+- Callers (11 in 5 files):
   - `netcontrol/poll_staleness.py`: `mark_unknown`
+  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`
   - `netcontrol/routes/monitoring.py` (6): `_current_host_reachability`, `_retention_steps`, `_track_availability_from_poll` (+3)
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/routes/services.py`: `evaluate_services`
-- Routes (4): `GET /api/availability/outages`, `GET /api/availability/summary`, `GET /api/availability/transitions`, `GET /api/reports/export/availability`
-- Requested by (4): `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityOutages`, `api/monitoring.ts:useAvailabilitySummary`, `api/monitoring.ts:useAvailabilityTransitions`
-- Candidate tests: `tests/test_poll_staleness.py`, `tests/test_availability_state_index.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_db_error_responses.py` (+9)
+- Routes (5): `GET /api/availability/outages`, `GET /api/availability/summary`, `GET /api/availability/transitions`, `GET /api/dashboard/top-interface-flaps`, `GET /api/reports/export/availability`
+- Requested by (5): `api/dashboard.ts:useTopInterfaceFlaps`, `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityOutages`, `api/monitoring.ts:useAvailabilitySummary`, `api/monitoring.ts:useAvailabilityTransitions`
+- Candidate tests: `tests/test_poll_staleness.py`, `tests/test_availability_state_index.py`, `tests/test_dashboard_top_flaps_alerts.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py` (+10)
 
 ## `baseline_alert_rules`
 

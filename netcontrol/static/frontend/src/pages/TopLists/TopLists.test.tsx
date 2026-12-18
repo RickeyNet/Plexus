@@ -12,6 +12,12 @@ const state = vi.hoisted(() => ({
     { host_id: 5, hostname: 'wan-rtr1', ip_address: '192.0.2.5', value: 12.54, peak_value: 40, sample_count: 3 },
   ] as unknown[],
   response: [] as unknown[],
+  flaps: [
+    { host_id: 3, hostname: 'dist-sw2', if_index: 4, if_name: 'Gi1/0/4', flap_count: 7, last_change_at: '2026-12-18 03:20:37' },
+  ] as unknown[],
+  alerts: [
+    { host_id: 6, hostname: 'fw-edge1', ip_address: '198.51.100.6', alert_count: 9, open_count: 2, critical_count: 1 },
+  ] as unknown[],
 }));
 
 vi.mock('@/api/dashboard', () => ({
@@ -21,6 +27,8 @@ vi.mock('@/api/dashboard', () => ({
   },
   useTopDeviceLoss: () => ({ isPending: false, error: null, data: state.loss }),
   useTopDeviceResponseTime: () => ({ isPending: false, error: null, data: state.response }),
+  useTopInterfaceFlaps: () => ({ isPending: false, error: null, data: state.flaps }),
+  useTopDeviceAlerts: () => ({ isPending: false, error: null, data: state.alerts }),
 }));
 
 import { TopLists } from './TopLists';
@@ -48,6 +56,15 @@ describe('TopLists', () => {
     expect(html).toContain('12.5%');
     expect(html).toContain('192.0.2.5');
     expect(html).toContain('No response times in this period');
+  });
+  it('ranks flapping interfaces and the devices with the most alerts', () => {
+    const html = render('/top-lists');
+    expect(html).toContain('Flapping interfaces');
+    expect(html).toContain('dist-sw2');
+    expect(html).toContain('Gi1/0/4');
+    expect(html).toContain('Devices with the most alerts');
+    expect(html).toContain('fw-edge1');
+    expect(html).toContain('198.51.100.6');
   });
   it('reads the count and period from the address, with a fallback for bad values', () => {
     render('/top-lists?count=50&period=24h');
