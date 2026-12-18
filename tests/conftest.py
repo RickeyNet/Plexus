@@ -99,6 +99,27 @@ def pytest_configure(config):
         raise pytest.UsageError(_PG_MODE_ERROR or "PLEXUS_TEST_PG_URL is required")
 
 
+def pytest_collection_modifyitems(config, items):
+    """Keep only this shard's tests when ``PLEXUS_TEST_SHARD`` is set (CI's
+    ``test-shard`` jobs; see ``ci_shards.py``)."""
+    from ci_shards import assign_files, parse_shard
+
+    try:
+        shard = parse_shard(os.environ.get("PLEXUS_TEST_SHARD", ""))
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    if shard is None:
+        return
+    index, total = shard
+    files = [item.nodeid.split("::", 1)[0] for item in items]
+    shard_of = assign_files(files, total)
+    kept = [item for item, name in zip(items, files, strict=True) if shard_of[name] == index]
+    dropped = [item for item, name in zip(items, files, strict=True) if shard_of[name] != index]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
 # ── Per-loop pools and per-test database reset ──────────────────────────────
 #
 # The app keeps ONE module-global asyncpg pool, created on whichever loop
