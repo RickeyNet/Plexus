@@ -10,6 +10,8 @@ Every name and address here is invented (documentation ranges only)."""
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 
 import netcontrol.app as app_module
 import pytest
@@ -230,6 +232,87 @@ def test_polls_endpoint_bare_array_and_with_total(admin):
     assert second["total"] == HOSTS + 1 and len(second["polls"]) == HOSTS + 1 - 200
     assert admin.get("/api/monitoring/polls", params={"q": "x" * 201}).status_code == 422
     assert admin.get("/api/monitoring/polls", params={"offset": -1}).status_code == 422
+
+
+def _csv_rows(response) -> list[list[str]]:
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "devices.csv" in response.headers["content-disposition"]
+    return list(csv.reader(io.StringIO(response.text)))
+
+
+def test_polls_export_holds_every_matching_host_across_pages(admin):
+    _world_sync(admin)
+    rows = _csv_rows(admin.get("/api/monitoring/polls/export"))
+    header, body = rows[0], rows[1:]
+    assert header[:3] == ["Hostname", "IP address", "Device type"]
+    # Past one list page (200), each host once, in list order; the export's own paging is in the test below.
+    names = [r[0] for r in body]
+    assert len(names) == HOSTS + 1 and len(set(names)) == len(names) and names == sorted(names)
+    assert names == _names(admin.get("/api/monitoring/polls", params={"limit": 10000}).json())
+
+    # The same search and filters as the list: the export is the matching rows.
+    found = _csv_rows(admin.get("/api/monitoring/polls/export", params={"q": "dev-24"}))[1:]
+    assert (
+        len(found)
+        == 10
+        == admin.get("/api/monitoring/polls", params={"q": "dev-24", "with_total": "true"}).json()["total"]
+    )
+    flagged = _csv_rows(admin.get("/api/monitoring/polls/export", params={"problems": "true"}))[1:]
+    listed = admin.get(
+        "/api/monitoring/polls", params={"problems": "true", "with_total": "true", "limit": 10000}
+    ).json()
+    assert [r[0] for r in flagged] == _names(listed["polls"]) and len(flagged) == listed["total"]
+    # Never polled hosts only with all_hosts, as in the list.
+    everyone = _csv_rows(admin.get("/api/monitoring/polls/export", params={"all_hosts": "true"}))[1:]
+    listed_all = admin.get(
+        "/api/monitoring/polls", params={"all_hosts": "true", "with_total": "true", "limit": 10000}
+    ).json()
+    assert "unpolled.example.com" in [r[0] for r in everyone]
+    assert [r[0] for r in everyone] == _names(listed_all["polls"]) and len(everyone) == listed_all["total"] > HOSTS + 1
+    assert admin.get("/api/monitoring/polls/export", params={"down": "bogus"}).status_code == 422
+
+
+@pytest.mark.parametrize("page_size", [100, 251, 7])
+def test_polls_export_pages_through_every_host_once(admin, monkeypatch, page_size):
+    """With the export page below the row count (and one dividing it exactly,
+    so the last fetch is empty) each host still appears once, in list order."""
+    from netcontrol.routes import monitoring
+
+    _world_sync(admin)
+    monkeypatch.setattr(monitoring, "_POLL_EXPORT_PAGE", page_size)
+    for params in ({}, {"all_hosts": "true"}, {"problems": "true"}, {"q": "dev-2"}):
+        listed = admin.get("/api/monitoring/polls", params={**params, "with_total": "true", "limit": 10000}).json()
+        names = [r[0] for r in _csv_rows(admin.get("/api/monitoring/polls/export", params=params))[1:]]
+        assert names == _names(listed["polls"]), params
+        assert len(names) == len(set(names)) == listed["total"] > 0
+
+
+def test_polls_export_escapes_cells(admin):
+    w = _world_sync(admin)
+    asyncio.run(
+        _sql_many(
+            "UPDATE hosts SET hostname = ? WHERE id = ?",
+            [('=cmd|"x", y\nz.example.com', w["ids"]["dev-001.example.com"])],
+        )
+    )
+    rows = _csv_rows(admin.get("/api/monitoring/polls/export", params={"q": "cmd"}))
+    assert len(rows) == 2
+    # Quotes, comma and line break survive a CSV reader; the formula is defused.
+    assert rows[1][0] == '\'=cmd|"x", y\nz.example.com'
+
+
+def test_polls_export_is_scoped_to_what_the_caller_may_read(admin):
+    w = _world_sync(admin)
+    east_hosts = len([i for i in range(0, HOSTS, 2)]) + 1
+    user = user_client(admin, "east-exporter", features=["dashboard", "monitoring"], read_groups=[w["east"]])
+    rows = _csv_rows(user.get("/api/monitoring/polls/export"))[1:]
+    assert len(rows) == east_hosts
+    assert not any(r[0] == "dev-001.example.com" for r in rows)
+    assert _csv_rows(user.get("/api/monitoring/polls/export", params={"q": "dev-249"}))[1:] == []
+    # A caller without the monitoring feature gets nothing.
+    other = user_client(admin, "no-monitoring", features=["dashboard"], read_groups=[w["east"]])
+    assert other.get("/api/monitoring/polls/export").status_code == 403
 
 
 def test_alerts_endpoint_bare_array_and_with_total(admin):

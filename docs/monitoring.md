@@ -475,6 +475,12 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   **Problems only** (`problems=true`) lists devices whose current state is
   not OK. The total counts all matches you can see, even across pages.
   Plexus loads poll values only for the page you open.
+- **Export CSV** on the Devices tab downloads `devices.csv` with every device
+  the search and filters match (all pages, not only the one shown) that you
+  may read, with the columns the list shows: state, top reason, open alerts,
+  CPU, memory, interface and tunnel counts, uptime and last poll
+  (`GET /api/monitoring/polls/export`). Text a spreadsheet could read as a
+  formula is prefixed with an apostrophe.
   The summary counts open what they count: **Devices** the whole list, **IF
   Down** and **VPN Down** the devices with a down interface or VPN tunnel
   (`down=if_down`, `down=vpn_down`), **Open Alerts** the Alerts list. The

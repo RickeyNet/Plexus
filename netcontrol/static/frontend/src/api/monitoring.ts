@@ -836,6 +836,18 @@ export function monitoringPollsPath(q: MonitoringPollsQuery): string {
   return `/monitoring/polls${queryString({ ...q, with_total: true })}`;
 }
 
+/** GET path of the Devices list as a CSV file: the same search and filters, every page. */
+export function monitoringPollsExportPath(q: Pick<MonitoringPollsQuery, 'group_id' | 'q' | 'all_hosts' | 'monitored_by' | 'down' | 'problems'>): string {
+  return `/api/monitoring/polls/export${queryString({
+    group_id: q.group_id ?? null,
+    q: q.q ?? '',
+    all_hosts: q.all_hosts ?? null,
+    monitored_by: q.monitored_by ?? null,
+    down: q.down ?? null,
+    problems: q.problems || null,
+  })}`;
+}
+
 /** The latest poll per host, one server page (searched on the server). */
 export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
   const query = {

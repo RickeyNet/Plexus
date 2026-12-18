@@ -7,6 +7,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 ## netcontrol/static/frontend/src/api/monitoring.ts
 
 - `useMonitoringSummary`: `GET /api/monitoring/summary` → `netcontrol/routes/monitoring.py:monitoring_summary` · used by `pages/Monitoring/DevicesTab.tsx`
+- `monitoringPollsExportPath`: `/api/monitoring/polls/export` (link) → `netcontrol/routes/monitoring.py:monitoring_polls_export` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPolls`: `GET /api/monitoring/polls` → `netcontrol/routes/monitoring.py:monitoring_polls` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`

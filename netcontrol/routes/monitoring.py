@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
+import io
 import json
 import random
 import re
@@ -64,6 +66,7 @@ from netcontrol import (
     wireless_health,
 )
 from netcontrol.client_cache import fingerprint
+from netcontrol.csv_cells import csv_text_cell
 from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
@@ -3513,9 +3516,32 @@ async def monitoring_polls(
     # the detail blobs (``include_details`` is ignored).
     scope = await group_filter(request)
     filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
+    polls, flagged_total = await _poll_page(
+        request, scope, filters, group_id, limit, offset, problems=problems, include_details=include_details
+    )
+    if not with_total:
+        return polls
+    total = flagged_total if problems else await db.count_latest_monitoring_polls(group_id, **filters)
+    return {"polls": polls, "total": total}
+
+
+async def _poll_page(
+    request: Request,
+    scope: dict,
+    filters: dict,
+    group_id: int | None,
+    limit: int,
+    offset: int,
+    *,
+    problems: bool,
+    include_details: bool = False,
+) -> tuple[list[dict], int]:
+    """One page of the latest poll per host, annotated as the Devices list
+    shows it, and with ``problems`` the number of flagged hosts (every page)."""
     from netcontrol import host_health
 
     readable = await readable_host_ids(request)
+    flagged: dict = {}
     if problems:
         hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
         await annotate_host_reachability(hosts, scope)
@@ -3541,10 +3567,103 @@ async def monitoring_polls(
     await remote_pollers.annotate_polls(polls)
     # The monitoring mode of each host, and a source host's entity state.
     await monitored_hosts.annotate_polls(polls)
-    if not with_total:
-        return polls
-    total = len(flagged) if problems else await db.count_latest_monitoring_polls(group_id, **filters)
-    return {"polls": polls, "total": total}
+    return polls, len(flagged)
+
+
+# The Devices list as a CSV: one column per thing the list shows.
+_POLL_CSV_COLUMNS = (
+    "Hostname",
+    "IP address",
+    "Device type",
+    "Monitored by",
+    "Health",
+    "Top reason",
+    "Open alerts",
+    "Poll status",
+    "CPU %",
+    "Memory %",
+    "Interfaces up",
+    "Interfaces down",
+    "Interfaces admin down",
+    "VPN tunnels up",
+    "VPN tunnels down",
+    "Routes",
+    "Uptime seconds",
+    "Last polled",
+    "Reachability",
+    "Down since",
+)
+_POLL_EXPORT_PAGE = 500
+
+
+def _poll_csv_row(poll: dict) -> list[Any]:
+    health = poll.get("health") or {}
+    reason = health.get("top_reason") or {}
+    reason_text = reason.get("message") or reason.get("metric") or reason.get("kind") or ""
+    cells = [
+        poll.get("hostname"),
+        poll.get("ip_address"),
+        poll.get("device_type"),
+        poll.get("monitored_by"),
+        health.get("state"),
+        reason_text,
+        health.get("alerts_open"),
+        poll.get("poll_status"),
+        poll.get("cpu_percent"),
+        poll.get("memory_percent"),
+        poll.get("if_up_count"),
+        poll.get("if_down_count"),
+        poll.get("if_admin_down"),
+        poll.get("vpn_tunnels_up"),
+        poll.get("vpn_tunnels_down"),
+        poll.get("route_count"),
+        poll.get("uptime_seconds"),
+        poll.get("polled_at"),
+        poll.get("reachability"),
+        poll.get("down_since"),
+    ]
+    return [csv_text_cell(c) if isinstance(c, str) else ("" if c is None else c) for c in cells]
+
+
+def _poll_csv_text(polls: list[dict]) -> str:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(_POLL_CSV_COLUMNS)
+    for poll in polls:
+        writer.writerow(_poll_csv_row(poll))
+    return output.getvalue()
+
+
+@router.get("/api/monitoring/polls/export")
+@scoped("list")
+async def monitoring_polls_export(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    all_hosts: bool = Query(default=False),
+    monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
+):
+    """The Devices list as a CSV file: every host the caller may read that
+    matches the same search and filters as ``GET /api/monitoring/polls``,
+    all pages, in the list's order, with the columns the list shows."""
+    scope = await group_filter(request)
+    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
+    rows: list[dict] = []
+    while True:
+        page, _total = await _poll_page(
+            request, scope, filters, group_id, _POLL_EXPORT_PAGE, len(rows), problems=problems
+        )
+        rows.extend(page)
+        if len(page) < _POLL_EXPORT_PAGE:
+            break
+    csv_text = await asyncio.to_thread(_poll_csv_text, rows)
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=devices.csv"},
+    )
 
 
 @router.get("/api/monitoring/polls/{host_id}/history")

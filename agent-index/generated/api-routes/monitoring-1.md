@@ -98,6 +98,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/monitoring/hosts/{host_id}/vendor-status` → `monitoring_vendor_status` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/incidents/{incident_id}` → `monitoring_incident_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/incidents` → `monitoring_incidents` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/polls/export` → `monitoring_polls_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/{host_id}/history` → `monitoring_poll_history` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls` → `monitoring_polls` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/routes/{host_id}` → `monitoring_route_snapshots` · deps: `require_auth`, `require_feature_method('monitoring')`
