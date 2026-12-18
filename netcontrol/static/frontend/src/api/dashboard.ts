@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
@@ -555,6 +555,113 @@ export function useAnnotations({ host = '*', range = '24h', enabled = true, refe
   });
 }
 
+/** One alert of a device: raised at `created_at`, cleared at `cleared_at` (null: not yet). */
+export interface HostAlertMark {
+  id: number;
+  metric: string;
+  severity: string;
+  message: string;
+  created_at: string;
+  cleared_at: string | null;
+}
+
+/**
+ * The alerts of one device raised or cleared inside `range` (custom dates
+ * included), for the marks on its charts. Refetched each minute so a page
+ * left open marks new alerts.
+ */
+export function hostAlertMarksQuery(hostId: number | null | undefined, range: string) {
+  return queryOptions<HostAlertMark[]>({
+    queryKey: ['annotations', 'host-alerts', hostId, range],
+    queryFn: async ({ signal }) => {
+      const { start, end } = annotationWindow(range);
+      const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+      const res = await apiRequest<{ alerts?: HostAlertMark[] }>(
+        `/monitoring/hosts/${hostId}/alert-marks?${params.toString()}`,
+        { signal },
+      );
+      return res?.alerts ?? [];
+    },
+    enabled: hostId != null,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useHostAlertMarks(hostId: number | null | undefined, range: string) {
+  return useQuery(hostAlertMarksQuery(hostId, range));
+}
+
+/** One config change detected on a device. */
+export interface HostConfigChangeMark {
+  id: number;
+  status: string;
+  diff_lines_added: number;
+  diff_lines_removed: number;
+  detected_at: string;
+}
+
+/**
+ * The config changes detected on one device inside `range`, for the marks on
+ * its charts. Empty for a user without Config Drift access (no retry).
+ */
+export function hostConfigChangeMarksQuery(hostId: number | null | undefined, range: string) {
+  return queryOptions<HostConfigChangeMark[]>({
+    queryKey: ['annotations', 'host-config-changes', hostId, range],
+    queryFn: async ({ signal }) => {
+      const { start, end } = annotationWindow(range);
+      const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+      const res = await apiRequest<{ changes?: HostConfigChangeMark[] }>(
+        `/config-drift/hosts/${hostId}/change-marks?${params.toString()}`,
+        { signal },
+      );
+      return res?.changes ?? [];
+    },
+    enabled: hostId != null,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
+export function useHostConfigChangeMarks(hostId: number | null | undefined, range: string) {
+  return useQuery(hostConfigChangeMarksQuery(hostId, range));
+}
+
+/** One deployment that targets a device. */
+export interface HostDeploymentMark {
+  id: number;
+  name: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+/**
+ * The deployments that targeted one device and started inside `range`, for
+ * the marks on its charts. Empty for a user without Deployments access (no
+ * retry).
+ */
+export function hostDeploymentMarksQuery(hostId: number | null | undefined, range: string) {
+  return queryOptions<HostDeploymentMark[]>({
+    queryKey: ['annotations', 'host-deployments', hostId, range],
+    queryFn: async ({ signal }) => {
+      const { start, end } = annotationWindow(range);
+      const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+      const res = await apiRequest<{ deployments?: HostDeploymentMark[] }>(
+        `/deployments/hosts/${hostId}/marks?${params.toString()}`,
+        { signal },
+      );
+      return res?.deployments ?? [];
+    },
+    enabled: hostId != null,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
+export function useHostDeploymentMarks(hostId: number | null | undefined, range: string) {
+  return useQuery(hostDeploymentMarksQuery(hostId, range));
+}
+
 // ── Top interfaces by bandwidth (dashboard panel) ─────────────────────────
 
 export interface BandwidthSample {
@@ -655,3 +762,103 @@ export function useTopInterfaceErrors({
     refetchInterval,
   });
 }
+
+// ── Top lists: interfaces by utilization percent ──────────────────────────
+
+/** One interface of the Top lists page, with its utilization percent averaged over the period. */
+export interface TopInterfaceUtilization {
+  host_id: number;
+  hostname: string | null;
+  if_index: number | null;
+  if_name: string;
+  if_speed_mbps: number | null;
+  utilization_pct: number;
+  peak_utilization_pct: number;
+  sample_count: number;
+}
+
+interface TopInterfaceUtilizationResponse {
+  range: string;
+  interfaces: TopInterfaceUtilization[];
+}
+
+export function useTopInterfaceUtilization({ period, count }: { period: string; count: number }) {
+  return useQuery<TopInterfaceUtilization[]>({
+    queryKey: ['top-interface-utilization', period, count],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range: period, limit: String(count) });
+      const res = await apiRequest<TopInterfaceUtilizationResponse>(
+        `/dashboard/top-interface-utilization?${params.toString()}`,
+        { signal },
+      );
+      return res?.interfaces ?? [];
+    },
+  });
+}
+
+// ── Top lists: devices by packet loss and by response time ────────────────
+
+/** One device of a Top lists ranking: the average, peak and count of the polls that measured the value. */
+export interface TopDevicePollMetric {
+  host_id: number;
+  hostname: string | null;
+  ip_address: string | null;
+  value: number;
+  peak_value: number;
+  sample_count: number;
+}
+
+interface TopDevicesResponse {
+  range: string;
+  devices: TopDevicePollMetric[];
+}
+
+function useTopDevices(kind: 'loss' | 'response-time', { period, count }: { period: string; count: number }) {
+  return useQuery<TopDevicePollMetric[]>({
+    queryKey: ['top-device', kind, period, count],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range: period, limit: String(count) });
+      const res = await apiRequest<TopDevicesResponse>(`/dashboard/top-device-${kind}?${params.toString()}`, { signal });
+      return res?.devices ?? [];
+    },
+  });
+}
+
+/** One interface of the flapping ranking: how many times it changed between up and down in the window. */
+export interface TopFlappingInterface {
+  host_id: number;
+  hostname: string | null;
+  if_index: number | null;
+  if_name: string;
+  flap_count: number;
+  last_change_at: string;
+}
+
+/** One device of the most-alerts ranking: the alerts raised in the window, and how many are still open or critical. */
+export interface TopDeviceAlerts {
+  host_id: number;
+  hostname: string | null;
+  ip_address: string | null;
+  alert_count: number;
+  open_count: number;
+  critical_count: number;
+}
+
+function useTopList<T>(path: string, key: 'interfaces' | 'devices', { period, count }: { period: string; count: number }) {
+  return useQuery<T[]>({
+    queryKey: ['top-list', path, period, count],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range: period, limit: String(count) });
+      const res = await apiRequest<Record<string, T[]>>(`/dashboard/${path}?${params.toString()}`, { signal });
+      return res?.[key] ?? [];
+    },
+  });
+}
+
+export const useTopInterfaceFlaps = (args: { period: string; count: number }) =>
+  useTopList<TopFlappingInterface>('top-interface-flaps', 'interfaces', args);
+export const useTopDeviceAlerts = (args: { period: string; count: number }) =>
+  useTopList<TopDeviceAlerts>('top-device-alerts', 'devices', args);
+
+export const useTopDeviceLoss = (args: { period: string; count: number }) => useTopDevices('loss', args);
+export const useTopDeviceResponseTime = (args: { period: string; count: number }) => useTopDevices('response-time', args);

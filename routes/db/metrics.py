@@ -80,6 +80,7 @@ __all__ = [
     "get_interface_error_summary",
     "get_interface_error_trending",
     "get_top_interfaces_by_errors",
+    "get_top_interfaces_by_utilization",
     "delete_old_interface_error_events",
     "get_trap_syslog_events_in_range",
     "get_topology_changes_in_range",
@@ -1908,6 +1909,48 @@ async def get_top_interfaces_by_errors(
     return out
 
 
+async def get_top_interfaces_by_utilization(
+    start: str,
+    limit: int = 5,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces network-wide with the highest average utilization
+    percent (the larger direction's share of the link speed the poll stores
+    per sample) from ``start`` (a stored UTC time) until now. Only samples
+    with a utilization; ties by host id and interface index. ``group_ids``
+    keeps the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index``, ``if_name``,
+    ``if_speed_mbps``, ``utilization_pct`` (average), ``peak_utilization_pct``
+    and ``sample_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT t.host_id,
+                      t.if_index,
+                      MAX(t.if_name) AS if_name,
+                      MAX(t.if_speed_mbps) AS if_speed_mbps,
+                      MAX(h.hostname) AS hostname,
+                      AVG(t.utilization_pct) AS utilization_pct,
+                      MAX(t.utilization_pct) AS peak_utilization_pct,
+                      COUNT(*) AS sample_count
+               FROM interface_ts t
+               JOIN hosts h ON h.id = t.host_id
+               WHERE t.sampled_at >= ?
+                 AND t.utilization_pct IS NOT NULL{scope_where}
+               GROUP BY t.host_id, t.if_index
+               ORDER BY utilization_pct DESC, t.host_id, t.if_index
+               LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
 async def delete_old_interface_error_events(retention_days: int = 90) -> int:
     return await _dbcore.chunked_delete(
         "interface_error_events",
@@ -2117,10 +2160,11 @@ def _events_where(
     search: str,
     since: datetime | None,
     until: datetime | None,
+    max_id: int | None = None,
 ) -> tuple[str, list]:
     """The ``WHERE`` of the event viewer's list, count and volume (over
     ``trap_syslog_events e LEFT JOIN hosts h``): ``since`` inclusive,
-    ``until`` exclusive."""
+    ``until`` exclusive, ``max_id`` keeps the events stored up to that id."""
     clauses: list[str] = []
     params: list = []
     if event_type:
@@ -2142,6 +2186,9 @@ def _events_where(
     if until is not None:
         clauses.append("e.received_at < ?")
         params.append(_event_time_text(until))
+    if max_id is not None:
+        clauses.append("e.id <= ?")
+        params.append(int(max_id))
     search_sql = search_clause(_EVENT_SEARCH_COLUMNS, search, params)
     if search_sql:
         clauses.append(search_sql)
@@ -2159,15 +2206,17 @@ async def get_trap_syslog_events(
     since: datetime | None = None,
     until: datetime | None = None,
     offset: int = 0,
+    max_id: int | None = None,
 ) -> list[dict]:
     """Trap and syslog events, newest first; ``group_ids`` keeps the events
     of hosts in those inventory groups (object scope: an event from an
     unknown source is left out), ``search`` those whose message, sender
     address, hostname, OID or facility contains it (case ignored,
     wildcards literal), ``since`` / ``until`` those received in that
-    window; ``offset`` skips that many for a page.
+    window; ``offset`` skips that many for a page; ``max_id`` leaves out
+    events stored after that id (a stable window while events arrive).
     ``count_trap_syslog_events`` counts them."""
-    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until, max_id)
     params.append(int(limit))
     page = " LIMIT ?"
     if offset:

@@ -14,7 +14,7 @@ import os
 import re
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -342,6 +342,14 @@ def time_param(value: str, name: str) -> datetime:
             status_code=400, detail=f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"
         )
     return moment
+
+
+def time_window(start: str | None, end: str | None) -> tuple[datetime, datetime]:
+    """``start`` and ``end`` query values as aware UTC times (see
+    ``time_param``): ``end`` defaults to now, ``start`` to a day before ``end``."""
+    until = time_param(end, "end") if end else datetime.now(UTC)
+    since = time_param(start, "start") if start else until - timedelta(days=1)
+    return since, until
 
 
 def custom_window(start: str | None, end: str | None) -> tuple[datetime, datetime] | None:

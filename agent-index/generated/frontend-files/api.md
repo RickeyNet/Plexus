@@ -28,7 +28,7 @@
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
 - `customData.ts`: Custom fields and tags: admin-defined fields and tags on every object type of the server's registry (hosts, groups, prefixes, VRFs, VLANs,…
-- `dashboard.ts`: exports DashboardStats, DashboardGroup, InterfaceDownScope, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology (+46)
+- `dashboard.ts`: exports DashboardStats, DashboardGroup, InterfaceDownScope, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology (+64)
 - `dcim.ts`: Physical DCIM under /api/dcim: rack roles, racks, reservations, patch panel ports, modules, power panels / feeds / ports / outlets (one set…
 - `deployments.ts`: exports DeploymentStatus, DeploymentSummary, ApprovalStatus, Deployment, DeploymentCheckpoint, DeploymentSnapshot, DeploymentDetail, DeploymentJobStartResult, DeploymentCreatePayload, DeploymentDriftEvent (+21)
 - `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+32)
@@ -60,6 +60,7 @@
 - `maintenanceWindows.ts`: exports WindowRecurrence, WindowPolicy, MaintenanceWindowScope, MaintenanceWindow, MaintenanceWindowPayload, GateVerdict, useMaintenanceWindows, useMaintenanceWindow, useCreateMaintenanceWindow, useUpdateMaintenanceWindow (+6)
 - `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+80)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
+- `metricCompare.ts`: What each series of the comparison page reads, in the order of `series`: a device metric from `/metrics/query`, an interface from the host'…
 - `monitoring.ts` **[large: ~2k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
 - `networkObjects.ts`: VRF and VLAN records under /api/ipam, and the addresses a device's interfaces carry (read from its stored running configuration).
 - `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+48)
@@ -77,6 +78,7 @@
 - `routing.ts`: Routing objects under /api/routing: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devi…
 - `runningChecks.ts`: exports RunningCheckRead, RunningCheckSeverity, RunningCheckParams, RunningCheckBody, RunningCheck, RunningCheckResult, useRunningChecks, useRunningCheckResults, useCreateRunningCheck, useUpdateRunningCheck (+2)
 - `savedPaths.ts`: Saved paths: path traces kept under a name and run on a schedule, their runs, and two runs compared (`/api/topology/saved-paths`, netcontro…
+- `search.ts`: What the header search finds for `term` (null: nothing to search for).
 - `secretsProviders.ts`: External secrets providers (HashiCorp Vault, AWS Secrets Manager, Azure Key Vault).
 - `securityEvents.ts`: Security events: the intrusion detection (Suricata) alerts integrations read from a device, today OPNsense firewalls.
 - `serverAgents.ts`: exports DockerReading, MdArray, StorageReading, SmartReading, AgentSummary, AgentDetail, AgentCredential, useServerAgents, useServerAgent, useChangeServerAgent

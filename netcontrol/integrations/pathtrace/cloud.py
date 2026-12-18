@@ -208,6 +208,14 @@ class CloudAdapter:
             return True
         return self.holds(network, network_id)
 
+    def interfaces_at(self, address: Any) -> list[tuple[str, str]]:
+        """``(VPC id, what the interface is)`` of each VPC with a collected
+        network interface at the private ``address``, whatever service made
+        it: where a server named only by DNS can be. ``[]`` for a cloud that
+        collects no network interfaces of their own (Azure and GCP)."""
+        found = getattr(self.engine, "interfaces_at", None)
+        return list(found(address if isinstance(address, str) else show(address))) if callable(found) else []
+
     def _public_place(self, network: Any) -> dict | None:
         """The place of the private address a public address of an instance
         stands for, else ``None``."""

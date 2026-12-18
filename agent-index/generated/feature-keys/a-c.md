@@ -27,6 +27,7 @@ Keys from a to c. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav, hidden by default. Permissions: `cloud-visibility`, `cloud-visibility.write`.
 - Routes: `netcontrol/routes/cloud_visibility.py` 33 routes `/api/cloud` (`require_feature_method`)
+- Checks: `netcontrol/routes/global_search.py`: `search`
 - Frontend: `components/Sidebar.tsx`: nav `/cloud-visibility`; `lib/addSource.ts`: `canUseFeature`; `pages/Topology/SourcesModal.tsx`: `canUseFeature`
 
 ## `compliance` (Compliance)
@@ -46,7 +47,7 @@ Keys from a to c. What each feature key gates and where it is enforced; grep ``^
 ## `config-drift` (Config Drift)
 
 - Registry: gateable, writable; in nav. Permissions: `config-drift`, `config-drift.write`.
-- Routes: `netcontrol/routes/config_drift.py` 24 routes `/api/config-drift` (`require_feature_method`); `netcontrol/routes/intended_config.py` 10 routes `/api/intended-config` (`require_feature`, `require_feature_method`)
+- Routes: `netcontrol/routes/config_drift.py` 25 routes `/api/config-drift` (`require_feature_method`); `netcontrol/routes/intended_config.py` 10 routes `/api/intended-config` (`require_feature`, `require_feature_method`)
 - Checks: `netcontrol/mcp/tools/configs.py`: `(module)`; `netcontrol/routes/config_drift.py`: `websocket_config_capture`, `ws_config_revert`; `netcontrol/routes/deployments.py`: `create_intended_remediation_deployments`; `netcontrol/routes/lab.py`: `clone_host`
 - Frontend: `components/Sidebar.tsx`: nav `/configuration`; `pages/Configuration/Configuration.tsx`: tab `drift`, tab `intended`
 

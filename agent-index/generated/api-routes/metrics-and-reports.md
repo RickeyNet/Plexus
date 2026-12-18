@@ -23,7 +23,12 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `DELETE /api/dashboards/{dashboard_id}` → `delete_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/annotations` → `get_annotations_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/checks` → `dashboard_checks_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-alerts` → `dashboard_top_device_alerts_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-loss` → `dashboard_top_device_loss_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-response-time` → `dashboard_top_device_response_time_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interface-errors` → `dashboard_top_interface_errors_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-interface-flaps` → `dashboard_top_interface_flaps_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-interface-utilization` → `dashboard_top_interface_utilization_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interfaces` → `dashboard_top_interfaces_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboards/{dashboard_id}` → `get_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboards` → `list_dashboards_api` · deps: `require_auth`, `require_feature('dashboard')`
@@ -76,6 +81,7 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `GET /api/admin/metrics/receivers/config` → `admin_get_event_receiver_config` (admin_router) · deps: `require_admin`
 - `GET /api/admin/metrics/receivers/tls` → `admin_get_syslog_tls` (admin_router) · deps: `require_admin`
 - `GET /api/metrics/capacity-planning` → `capacity_planning` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/events/export` → `trap_syslog_events_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events/{event_id}` → `trap_syslog_event_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events` → `trap_syslog_events` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/interface-capacity` → `interface_capacity` · deps: `require_auth`, `require_feature_method('monitoring')`

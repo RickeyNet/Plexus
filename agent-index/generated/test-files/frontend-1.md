@@ -48,12 +48,17 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `accessGroups.test.ts`
 - `addSource.test.ts`
+- `alertMarks.test.ts`
 - `baselineBand.test.ts`: The learned normal band laid over a time chart: each UTC hour held to the band of its weekday and hour, runs of equal hours merged.
 - `breadcrumbs.test.ts`
 - `bulkImport.test.ts`
 - `changeTypes.test.ts`
+- `chartCsv.test.ts`: CSV export of a chart's displayed series: UTC timestamps in order, unique headers, blank cells for missing samples, and escaping through th…
 - `chartFormat.test.ts`
+- `chartImage.test.ts`: PNG export of a chart: the saved bytes are a real PNG on the page background, an empty or failed render is refused, and the file name is sa…
 - `chartLayout.test.ts`
+- `chartStats.test.ts`: Per-series statistics shown under a chart: known samples, an empty series, bad values.
+- `chartSync.test.ts`
 - `chatops.test.ts`
 - `circuits.test.ts`
 - `clickable.test.ts`
@@ -75,6 +80,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `floorImage.test.ts`
 - `formatCount.test.ts`
 - `hardware.test.ts`
+- `headerSearch.test.ts`
 - `healthReason.test.ts`: The reason line and link of every host health reason kind (netcontrol/host_health.py), the state badge and the windows in force.
 - `help.test.ts`
 - `ipNetwork.test.ts`
@@ -83,6 +89,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `lazyNamed.test.ts`
 - `lifecycle.test.ts`
 - `logBuffer.test.ts`
+- `metricCompare.test.ts`
 - `monitoringMode.test.ts`
 - `networkObjects.test.ts`
 - `numberInput.test.ts`
@@ -110,6 +117,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `themeColors.test.ts`
 - `timeRange.test.tsx`
 - `timeRangeMap.test.ts`
+- `topList.test.ts`
 - `tracePath.test.ts`
 - `updateBanner.test.ts`
 - `useFilterOffset.test.ts`
@@ -176,8 +184,10 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `FlowTab.test.tsx`: The device Flow tab rendered without a DOM: the view, the window and the interface it is cut to come from the URL (MP-07), and an interface…
 - `HardwareTab.test.tsx`
 - `HealthLineCard.test.tsx`: The Overview's health line: one bar of the stored states, the loading and not-readable notes.
+- `HostChart.test.tsx`
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
+- `PollNowButton.test.tsx`: The device page's Poll now: shown to who may change the device, hidden for a read-only account or a device in a read-only group.
 - `SynologyStatusCard.test.tsx`
 - `TimelineTab.test.tsx`: The device page Timeline rendered without a DOM: the four sources merged by time, an alert linking to its alert page with Correlate, the Ki…
 - `UpsStatusCard.test.tsx`
@@ -252,6 +262,10 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Login/
 
 - `Login.test.tsx`
+
+## netcontrol/static/frontend/src/pages/MetricCompare/
+
+- `MetricCompare.test.tsx`
 
 ## netcontrol/static/frontend/src/pages/Monitoring/
 
@@ -332,31 +346,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `MacTracking.test.tsx`
 - `endpointTracking.test.tsx`: The Watch List, New Addresses and Free Ports tabs of MAC Tracking.
 - `formatting.test.ts`
-
-## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
-
-- `ApEditor.test.tsx`
-- `ApExportModal.test.tsx`
-- `ApPlanner.test.tsx`
-- `ApSourcesModal.test.tsx`
-- `MerakiImportModal.test.tsx`
-- `exportMap.test.ts`
-- `exportRunner.test.ts`
-- `pending.test.ts`
-- `planning.test.ts`
-- `radios.test.ts`
-- `syncSource.test.ts`
-
-## netcontrol/static/frontend/src/pages/Organization/
-
-- `OrganizationModals.test.tsx`
-
-## netcontrol/static/frontend/src/pages/Reports/
-
-- `CircuitFormModal.test.tsx`
-- `ScheduleFormModal.test.tsx`
-- `helpers.test.ts`
-
-## netcontrol/static/frontend/src/pages/Routing/
-
-- `RoutingModals.test.tsx`

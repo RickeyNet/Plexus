@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type MonitoringAlert, monitoringAlertsPath } from '@/api/monitoring';
+import { type MonitoringAlert, monitoringAlertsExportPath, monitoringAlertsPath } from '@/api/monitoring';
 
 import { AlertsTab } from './AlertsTab';
 import {
@@ -246,6 +246,18 @@ describe('AlertsTab', () => {
     expect(html).toContain('<option value="critical" selected="">Critical</option>');
     expect(html).toContain('<option value="ack" selected="">Acknowledged</option>');
     expect(html).toContain('aria-pressed="true"');
+  });
+
+  it('offers the list as a CSV file with the same filters, not the page', () => {
+    const html = render('/monitoring/alerts?q=edge&source=meraki&severity=critical&ack=ack&offset=200');
+    expect(html).toContain(
+      'href="/api/monitoring/alerts/export?state=acknowledged&amp;severity=critical&amp;q=edge&amp;source=meraki"',
+    );
+    expect(html).toContain('download="alerts.csv"');
+    expect(html).not.toContain('offset=200"');
+    expect(monitoringAlertsExportPath({ host_id: 3, rule_id: 9, unowned: true })).toBe(
+      '/api/monitoring/alerts/export?host_id=3&rule_id=9&unowned=true',
+    );
   });
 
   it('ignores values it does not know', () => {

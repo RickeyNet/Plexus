@@ -8,7 +8,8 @@ import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { ChartNote } from '@/components/ChartNote';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
-import { TimeSeriesChart, BarChart } from '@/lib/echart';
+import { BarChart } from '@/lib/echart';
+import { HostChart } from './HostChart';
 import { parseJsonArray } from '@/lib/json';
 import { canWriteFeature } from '@/lib/tabGating';
 import { usePendingKeys } from '@/lib/usePendingKeys';
@@ -358,7 +359,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
                   >
                     {name}
                   </div>
-                  <TimeSeriesChart height={180} area yAxisName="bps" series={series} />
+                  <HostChart hostId={hostId} height={180} area yAxisName="bps" series={series} />
                   <ChartNote text={note} />
                 </div>
               );

@@ -2,13 +2,13 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 1 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/auth.ts
 
 - `ssoLoginHref`: `/api/auth/{protocol}/login` (link) → `netcontrol/routes/auth.py:oidc_login` or `netcontrol/routes/auth.py:saml_login` · used by `pages/Login/Login.tsx`
 - `authStatusQueryOptions`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `lib/startupPreload.ts`
-- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+88)
+- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+89)
 - `useIsAdmin`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `lib/usePolledByDraft.ts`, `pages/Inventory/AddressConfirmation.tsx`, `pages/Ipam/DefineSubnetModal.tsx` (+4)
 - `useLogin`: `POST /api/auth/login` → `netcontrol/routes/auth.py:login` · used by `pages/Login/Login.tsx`
 - `useRegister`: `POST /api/auth/register` → `netcontrol/routes/auth.py:register` · used by `pages/Login/Login.tsx`
@@ -52,8 +52,19 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useDeletePanel`: `DELETE /api/dashboards/{dashboardId}/panels/{panelId}` → `netcontrol/routes/dashboards.py:delete_panel_api` · used by `pages/Dashboard/DashboardViewer.tsx`
 - `useMetricsQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)
 - `useAnnotations`: `GET /api/annotations` → `netcontrol/routes/dashboards.py:get_annotations_api` · used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`
+- `hostAlertMarksQuery`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks`
+- `useHostAlertMarks`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks` · used by `pages/DeviceDetail/HostChart.tsx`
+- `hostConfigChangeMarksQuery`: `GET /api/config-drift/hosts/{hostId}/change-marks` → `netcontrol/routes/config_drift.py:host_config_change_marks`
+- `useHostConfigChangeMarks`: `GET /api/config-drift/hosts/{hostId}/change-marks` → `netcontrol/routes/config_drift.py:host_config_change_marks` · used by `pages/DeviceDetail/HostChart.tsx`
+- `hostDeploymentMarksQuery`: `GET /api/deployments/hosts/{hostId}/marks` → `netcontrol/routes/deployments.py:host_deployment_marks`
+- `useHostDeploymentMarks`: `GET /api/deployments/hosts/{hostId}/marks` → `netcontrol/routes/deployments.py:host_deployment_marks` · used by `pages/DeviceDetail/HostChart.tsx`
 - `useTopInterfaces`: `GET /api/dashboard/top-interfaces` → `netcontrol/routes/dashboards.py:dashboard_top_interfaces_api` · used by `pages/Dashboard/BandwidthTrendPanel.tsx`
 - `useTopInterfaceErrors`: `GET /api/dashboard/top-interface-errors` → `netcontrol/routes/dashboards.py:dashboard_top_interface_errors_api` · used by `pages/Dashboard/TopDevicesPanel.tsx`
+- `useTopInterfaceUtilization`: `GET /api/dashboard/top-interface-utilization` → `netcontrol/routes/dashboards.py:dashboard_top_interface_utilization_api` · used by `pages/TopLists/TopLists.tsx`
+- `useTopInterfaceFlaps`: `GET /api/dashboard/top-interface-flaps` → `netcontrol/routes/dashboards.py:dashboard_top_interface_flaps_api` · used by `pages/TopLists/TopLists.tsx`
+- `useTopDeviceAlerts`: `GET /api/dashboard/top-device-alerts` → `netcontrol/routes/dashboards.py:dashboard_top_device_alerts_api` · used by `pages/TopLists/TopLists.tsx`
+- `useTopDeviceLoss`: `GET /api/dashboard/top-device-loss` → `netcontrol/routes/dashboards.py:dashboard_top_device_loss_api` · used by `pages/TopLists/TopLists.tsx`
+- `useTopDeviceResponseTime`: `GET /api/dashboard/top-device-response-time` → `netcontrol/routes/dashboards.py:dashboard_top_device_response_time_api` · used by `pages/TopLists/TopLists.tsx`
 
 ## netcontrol/static/frontend/src/api/dhcpPools.ts
 
@@ -67,37 +78,3 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useDeleteEscalationPolicy`: `DELETE /api/escalation-policies/{id}` → `netcontrol/routes/escalation_policies.py:delete_escalation_policy` · used by `pages/Settings/EscalationPoliciesSection.tsx`
 - `useSaveOncallRotation`: `PUT /api/oncall-rotations/{id}` → `netcontrol/routes/escalation_policies.py:update_oncall_rotation`; `POST /api/oncall-rotations` → `netcontrol/routes/escalation_policies.py:create_oncall_rotation` · used by `pages/Settings/EscalationPoliciesSection.tsx`
 - `useDeleteOncallRotation`: `DELETE /api/oncall-rotations/{id}` → `netcontrol/routes/escalation_policies.py:delete_oncall_rotation` · used by `pages/Settings/EscalationPoliciesSection.tsx`
-
-## netcontrol/static/frontend/src/api/graphTemplates.ts
-
-- `useGraphTemplates`: `GET /api/graph-templates` → `netcontrol/routes/graph_templates.py:list_graph_templates_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`, `pages/Monitoring/GraphsTab.tsx`
-- `useGraphTemplate`: `GET /api/graph-templates/{id}` → `netcontrol/routes/graph_templates.py:get_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateDetailModal.tsx`, `pages/GraphTemplates/GraphTemplateFormModal.tsx`
-- `useCreateGraphTemplate`: `POST /api/graph-templates` → `netcontrol/routes/graph_templates.py:create_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateFormModal.tsx`
-- `useUpdateGraphTemplate`: `PUT /api/graph-templates/{id}` → `netcontrol/routes/graph_templates.py:update_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateFormModal.tsx`
-- `useDeleteGraphTemplate`: `DELETE /api/graph-templates/{id}` → `netcontrol/routes/graph_templates.py:delete_graph_template_api` · used by `pages/GraphTemplates/GraphTemplateDetailModal.tsx`
-- `useCreateGraphTemplateItem`: `POST /api/graph-templates/{templateId}/items` → `netcontrol/routes/graph_templates.py:create_graph_template_item_api` · used by `pages/GraphTemplates/GraphTemplateItemModal.tsx`
-- `useUpdateGraphTemplateItem`: `PUT /api/graph-templates/{templateId}/items/{itemId}` → `netcontrol/routes/graph_templates.py:update_graph_template_item_api` · used by `pages/GraphTemplates/GraphTemplateItemModal.tsx`
-- `useDeleteGraphTemplateItem`: `DELETE /api/graph-templates/{templateId}/items/{itemId}` → `netcontrol/routes/graph_templates.py:delete_graph_template_item_api` · used by `pages/GraphTemplates/GraphTemplateDetailModal.tsx`
-- `useHostTemplates`: `GET /api/host-templates` → `netcontrol/routes/graph_templates.py:list_host_templates_api` · used by `pages/Monitoring/GraphsTab.tsx`
-- `useHostTemplate`: `GET /api/host-templates/{id}` → `netcontrol/routes/graph_templates.py:get_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
-- `useCreateHostTemplate`: `POST /api/host-templates` → `netcontrol/routes/graph_templates.py:create_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
-- `useUpdateHostTemplate`: `PUT /api/host-templates/{id}` → `netcontrol/routes/graph_templates.py:update_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
-- `useDeleteHostTemplate`: `DELETE /api/host-templates/{id}` → `netcontrol/routes/graph_templates.py:delete_host_template_api` · used by `pages/GraphTemplates/HostTemplatesTab.tsx`
-- `useLinkHostTemplateGraph`: `POST /api/host-templates/{hostTemplateId}/graph-templates/{graphTemplateId}` → `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
-- `useUnlinkHostTemplateGraph`: `DELETE /api/host-templates/{hostTemplateId}/graph-templates/{graphTemplateId}` → `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` · used by `pages/GraphTemplates/HostTemplateModal.tsx`
-- `useHostGraphs`: `GET /api/host-graphs` → `netcontrol/routes/graph_templates.py:list_host_graphs_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`
-- `useGraphTrees`: `GET /api/graph-trees` → `netcontrol/routes/graph_templates.py:list_graph_trees_api` · used by `pages/Monitoring/GraphsTab.tsx`
-- `useGraphTree`: `GET /api/graph-trees/{id}` → `netcontrol/routes/graph_templates.py:get_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`
-- `useCreateGraphTree`: `POST /api/graph-trees` → `netcontrol/routes/graph_templates.py:create_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeFormModal.tsx`
-- `useUpdateGraphTree`: `PUT /api/graph-trees/{id}` → `netcontrol/routes/graph_templates.py:update_graph_tree_api` · used by `pages/GraphTemplates/GraphTreeFormModal.tsx`
-- `useDeleteGraphTree`: `DELETE /api/graph-trees/{id}` → `netcontrol/routes/graph_templates.py:delete_graph_tree_api` · used by `pages/GraphTemplates/GraphTreesTab.tsx`
-- `useCreateGraphTreeNode`: `POST /api/graph-trees/{treeId}/nodes` → `netcontrol/routes/graph_templates.py:create_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
-- `useUpdateGraphTreeNode`: `PUT /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
-- `useDeleteGraphTreeNode`: `DELETE /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:delete_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`
-
-## netcontrol/static/frontend/src/api/merakiAlerts.ts
-
-- `useMerakiAlerts`: `GET /api/monitoring/meraki-alerts` → `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` · used by `pages/Monitoring/MerakiAlertsPanel.tsx`
-- `useMerakiAlertSettings`: `GET /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:get_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
-- `useUpdateMerakiAlertSettings`: `PUT /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:update_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
-- `usePollMerakiAlerts`: `POST /api/monitoring/meraki-alerts/poll` → `netcontrol/routes/meraki_alerts.py:poll_meraki_alerts_now_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`

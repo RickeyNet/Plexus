@@ -23,7 +23,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.endpoint_tracking import note_known_addresses
-from routes.db.inventory import group_ids_condition
+from routes.db.inventory import _search_host_rows, group_ids_condition
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
@@ -41,6 +41,8 @@ __all__ = [
     "delete_old_mac_move_events",
     "delete_old_mac_history",
     "search_mac_tracking",
+    "search_arp_addresses",
+    "search_mac_addresses",
     "get_mac_collection_by_host",
     "get_mac_tracking_stats",
     "get_mac_history",
@@ -698,6 +700,38 @@ async def search_mac_tracking(query: str, limit: int = 100, group_ids: Iterable[
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+
+
+async def search_arp_addresses(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """ARP entries whose IP address contains ``search``, of hosts in
+    ``host_ids`` only. Rows of ``id``, ``ip_address``, ``mac_address``,
+    ``host_id`` and ``hostname``, the newest first."""
+    return await _search_host_rows(
+        "SELECT r.id, r.ip_address, r.mac_address, h.id AS host_id, h.hostname FROM arp_table r"
+        " JOIN hosts h ON h.id = r.host_id",
+        ("r.ip_address",),
+        search,
+        host_ids,
+        limit,
+        "r.last_seen DESC, r.id",
+    )
+
+
+async def search_mac_addresses(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Forwarding-table entries whose MAC address contains ``search`` (written
+    with or without ``:``, ``-`` or ``.``), of hosts in ``host_ids`` only.
+    Rows of ``id``, ``mac_address``, ``vlan``, ``port_name``, ``host_id`` and
+    ``hostname``, the newest first."""
+    digits = re.sub(r"[:.\-\s]", "", str(search or "")).lower()
+    return await _search_host_rows(
+        "SELECT m.id, m.mac_address, m.vlan, m.port_name, h.id AS host_id, h.hostname FROM mac_address_table m"
+        " JOIN hosts h ON h.id = m.host_id",
+        ("REPLACE(m.mac_address, ':', '')",),
+        digits,
+        host_ids,
+        limit,
+        "m.last_seen DESC, m.id",
+    )
 
 
 async def _search_mac_tracking_scoped(db, query: str, limit: int, scope_sql: str, scope_params: tuple) -> list[dict]:

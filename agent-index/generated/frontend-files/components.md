@@ -46,6 +46,7 @@
 - `FlaggedHostItem.tsx`: One device of a flagged-devices list: its state, name and why it is flagged.
 - `GitOwnedBadge.tsx`: The "Git: <source> @ <commit>" pill on a template, playbook or config context a Git source owns; nothing for a record written in Plexus.
 - `GuideLink.tsx`: A link to a Help guide.
+- `HeaderSearch.tsx`: The header search box.
 - `IdleTimeoutWatcher.tsx`: exports IdleTimeoutWatcher
 - `ImportDialog.tsx`: Bulk import dialog shared by the Inventory and IPAM pages: pick the type, upload or paste CSV / YAML / JSON, preview what each row would do…
 - `InterfaceAddressesTable.tsx`: The "IP addresses" table of a device: every address its interfaces carry (from the newest stored running configuration), with its VRF, role…

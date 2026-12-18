@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { chartTime, hasLegend, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 
 describe('lineChartTop', () => {
   it('keeps room above the plot for the y axis name, with one series too', () => {
@@ -59,5 +59,12 @@ describe('showsSymbols', () => {
   it('draws a series of several samples as a bare line', () => {
     expect(showsSymbols([])).toBe(false);
     expect(showsSymbols([1, 2])).toBe(false);
+  });
+});
+
+describe('legendRight', () => {
+  it('ends the legend before the PNG button, so its page arrows stay clickable', () => {
+    expect(legendRight(false)).toBe(0);
+    expect(legendRight(true)).toBeGreaterThanOrEqual(56);
   });
 });

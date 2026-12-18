@@ -36,10 +36,12 @@ import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
+from routes.db.like import like_prefix, search_clause
 from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import record_target_statuses
 
 __all__ = [
+    "search_topology_entities",
     "MUTE_SCOPES",
     "TopologyMuteIndex",
     "apply_topology_entity_states",
@@ -474,6 +476,40 @@ async def list_topology_entity_states(
             tuple(params),
         )
         return [_state_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def search_topology_entities(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Tracked integration entities (``topology_entity_state``) whose name,
+    site, model or entity id contains ``search`` (any case), not those the
+    collection no longer reports (``missing``), best match first (a name that
+    starts with the text). ``host_ids`` keeps only the entities matched to
+    those inventory hosts (object scope; an empty set matches nothing, as does
+    an entity matched to no host; ``None``: every entity). Rows of ``id``,
+    ``provider``, ``org_ref``, ``entity_type``, ``entity_id``, ``name``,
+    ``site`` and ``state``."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list[Any] = []
+    clauses = ["s.missing = 0", search_clause(("s.name", "s.site", "s.model", "s.entity_id"), text, params)]
+    cond, cond_params = group_ids_condition("s.host_id", host_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(like_prefix(text))
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT s.id, s.provider, s.org_ref, s.entity_type, s.entity_id, s.name, s.site, s.state"
+        " FROM topology_entity_state s WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (LOWER(s.name) LIKE ? ESCAPE '\\') DESC, s.name, s.id LIMIT ?"
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 

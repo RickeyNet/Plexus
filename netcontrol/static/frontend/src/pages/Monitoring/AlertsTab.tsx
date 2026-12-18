@@ -11,6 +11,7 @@ import {
   useAcknowledgeMatchingAlerts,
   useBulkAcknowledgeAlerts,
   useBulkResolveAlerts,
+  monitoringAlertsExportPath,
   useMonitoringAlerts,
   useResolveAlert,
   type MonitoringAlert,
@@ -307,6 +308,14 @@ export function AlertsTab() {
           <option value="me">Owned by me</option>
           <option value="none">No owner</option>
         </select>
+        <a
+          className="btn btn-sm btn-ghost"
+          href={monitoringAlertsExportPath(filter)}
+          download="alerts.csv"
+          title="Download every alert matching the filters (all pages) as a CSV file"
+        >
+          Export CSV
+        </a>
         <button
           type="button"
           className={`btn btn-sm ${routeChurnOnly ? 'btn-primary' : 'btn-ghost'}`}

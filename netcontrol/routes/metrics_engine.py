@@ -16,6 +16,7 @@ names and the vendor OID registry hold no host data.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import re
@@ -30,6 +31,7 @@ from typing import Annotated, Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
@@ -53,6 +55,7 @@ from netcontrol import (
     trap_rules,
 )
 from netcontrol.bounded_map import BoundedDict
+from netcontrol.csv_cells import csv_document
 from netcontrol.integrations.apc.snmp import UPS_METRICS, ups_metric_samples
 from netcontrol.integrations.apc.traps import handle_apc_trap, parse_apc_trap
 from netcontrol.integrations.opnsense.health import FIREWALL_METRICS, firewall_metric_samples
@@ -3164,6 +3167,89 @@ async def trap_syslog_events(
         return events
     total = await db.count_trap_syslog_events(group_ids=group_ids, **filters)
     return {"events": events, "total": total}
+
+
+# The event viewer as a CSV: one column per thing the list shows.
+_EVENT_CSV_COLUMNS = (
+    "Received",
+    "Type",
+    "Severity",
+    "Hostname",
+    "Source address",
+    "In inventory",
+    "Facility",
+    "Transport",
+    "OID",
+    "Message",
+    "Alert ID",
+    "Alert rule",
+)
+_EVENT_EXPORT_PAGE = 1000
+# The most events one export holds (the newest ones), as the hardware export.
+EVENT_EXPORT_MAX_ROWS = 50_000
+
+
+def _event_csv_row(event: dict) -> list[Any]:
+    alert = event.get("alert") or {}
+    return [
+        event.get("received_at"),
+        event.get("event_type"),
+        event.get("severity"),
+        event.get("hostname"),
+        event.get("source_ip") or event.get("ip_address"),
+        "yes" if event.get("host_id") else "no",
+        event.get("facility"),
+        event.get("transport"),
+        event.get("oid"),
+        event.get("message"),
+        alert.get("id"),
+        alert.get("rule_name"),
+    ]
+
+
+@router.get("/api/metrics/events/export")
+@scoped("list")
+async def trap_syslog_events_export(
+    request: Request,
+    event_type: str | None = Query(default=None),
+    host_id: int | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    since: str = Query(default="", max_length=40),
+    until: str = Query(default="", max_length=40),
+):
+    """The event viewer as a CSV file: every syslog message or trap the
+    caller may read that matches the same filters as
+    ``GET /api/metrics/events``, all pages, newest first, at most
+    ``EVENT_EXPORT_MAX_ROWS`` (the newest)."""
+    filters = event_filters(event_type, host_id, severity, q, since, until)
+    group_ids = (await group_filter(request)).get("group_ids")
+    # The newest ``EVENT_EXPORT_MAX_ROWS`` matches. The window is fixed by the
+    # newest id seen on the first page, so events that arrive during the export
+    # do not shift the later pages and repeat rows; each page is turned into
+    # CSV rows at once, so only the cells are kept, not the stored events.
+    cells: list[list[Any]] = []
+    max_id: int | None = None
+    while len(cells) < EVENT_EXPORT_MAX_ROWS:
+        size = min(_EVENT_EXPORT_PAGE, EVENT_EXPORT_MAX_ROWS - len(cells))
+        page = await db.get_trap_syslog_events(
+            limit=size,
+            offset=len(cells),
+            group_ids=group_ids,
+            max_id=max_id,
+            **filters,
+        )
+        if max_id is None and page:
+            max_id = max(int(e["id"]) for e in page)
+        cells.extend(_event_csv_row(e) for e in await event_alerts.attach_alerts(page))
+        if len(page) < size:
+            break
+    csv_text = await asyncio.to_thread(csv_document, _EVENT_CSV_COLUMNS, cells)
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=events.csv"},
+    )
 
 
 def _event_time(value: str, name: str) -> datetime | None:

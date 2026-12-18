@@ -955,6 +955,41 @@ class Tracer:
         network = cloud[0].network_id(cloud[1]) if cloud is not None else ""
         return gid if cloud is not None and network and cloud[0].covers(address, network) else None
 
+    def _unnamed_here(self, flow: Flow, adapter: CloudAdapter, network: str) -> tuple[Any, str, str] | None:
+        """Why a flow to a server asked about by name does not end at that
+        server in the VPC or VNet ``network``, which has its address, as
+        ``(the network's graph node, status, text)``; ``None`` when nothing
+        says so. The name was looked up at a private address and no collected
+        service has it, though this cloud's collected services have names of
+        its zone (``ServiceIndex.akin``): the address alone led here, and
+        another network, one that is not collected, may use it too. Blocked
+        when a service with other names holds the address here, else unknown."""
+        domain = flow.app.domain if flow.app is not None else ""
+        if not domain or flow.dst_unknown or _public(flow.dst) or flow.dst.prefixlen != flow.dst.max_prefixlen:
+            return None
+        if any(each.services.holding(domain) for each in self.clouds.values()):
+            return None
+        if not adapter.services.akin(domain) or not adapter.covers(flow.dst, network):
+            return None
+        reached = self.graph_of.get((adapter.org_ref, adapter.node_of(network)))
+        if reached is None:
+            return None
+        shown, place = show(flow.dst), self._place_names([reached])
+        holder = adapter.locate(flow.dst, network).get("service")
+        if holder is not None and holder.endpoint_names:
+            text = (
+                f"Traffic to {shown} reaches {place}, where the address is {holder.label}, not the server asked "
+                f"about: {domain} is not one of its names, and no collected service has that name. Another network "
+                "that is not collected may use the same address."
+            )
+            return reached, BLOCKED, text
+        text = (
+            f"Traffic to {shown} reaches {place}, but no collected service has the name {domain}, though names "
+            "of its kind are collected here. Whether the server asked about is there is not known: another "
+            "network that is not collected may use the same address."
+        )
+        return reached, UNKNOWN, text
+
     def _cato_sites_sharing(self, org_ref: int | None, route: dict, address: Network) -> str:
         """The Cato sites that all have the range of ``route`` and lead to
         different networks, named with the VPC or VNet behind each; ``""``
@@ -1170,6 +1205,17 @@ class Tracer:
         )
         return managed_services.single_ports(service) if service is not None else []
 
+    def _interface_networks(self, address: Network) -> dict[Any, str]:
+        """Graph node of each VPC with a collected network interface at the
+        private ``address`` -> what that interface is (``CloudAdapter.interfaces_at``)."""
+        found: dict[Any, str] = {}
+        for adapter in self.clouds.values():
+            for network, text in adapter.interfaces_at(address):
+                gid = self.graph_of.get((adapter.org_ref, adapter.node_of(network)))
+                if gid is not None:
+                    found.setdefault(gid, text)
+        return found
+
     def _looked_up_name(self, domain: str, address: Network, given: Any = None) -> tuple[bool, str, Any, str]:
         """What the address ``domain`` was looked up at says about it, as
         ``(server, note, home, question)``. ``server``: it is a server's name,
@@ -1177,7 +1223,12 @@ class Tracer:
         the address is private. ``home`` is the graph node of that service's
         VPC or VNet for a private address; ``question`` asks which when
         services in several networks have the name and ``given``, the node
-        the caller named, is none of them."""
+        the caller named, is none of them.
+
+        A private address no collected service's name gives is placed by the
+        network interfaces collected at it (AWS): every address in use in a
+        VPC is an interface's, so the VPC with one there is where the server
+        is, whatever service it is; with several, ``question`` asks which."""
         found = [
             (self.graph_of.get((adapter.org_ref, adapter.node_of(service.network))), service)
             for adapter in self.clouds.values()
@@ -1187,7 +1238,36 @@ class Tracer:
         if not found:
             if _public(address):
                 return False, "", None, ""
+            if self._node_id(given) not in self.nodes:
+                held = self._interface_networks(address)
+                if len(held) == 1:
+                    ((home, interface),) = held.items()
+                    note = (
+                        f"{domain} gives the private address {shown}, which network interface {interface} has in "
+                        f"{self._place_names([home])}: traced there."
+                    )
+                    return True, note, home, ""
+                if held:
+                    places = sorted((self._place_names([gid]), text) for gid, text in held.items())
+                    where = "; ".join(f"{text} in {place}" for place, text in places)
+                    question = (
+                        f"{domain} gives the private address {shown}, which a network interface has in each of "
+                        f"several networks: {where}. No collected service has the name {domain}, so which of "
+                        "them the server is in is not known. Pick the subnet of the one you mean."
+                    )
+                    return True, "", None, question
             note = f"{domain} gives the private address {shown}, so it is not taken for an internet application."
+            # No collected service has the name, so nothing says which of the
+            # networks with this range the server is in: one of them having a
+            # subnet for the address does not make the server its own.
+            sharing = self._networks_holding(address)
+            if len(sharing) > 1 and self._node_id(given) not in self.nodes and len(self._holders(address)) < 2:
+                question = (
+                    f"{note} {shown} is in the range of several networks ({self._place_names(list(sharing))}), and no "
+                    f"collected service has the name {domain}, so which of them the server is in is not known. "
+                    "Pick the subnet of the one you mean."
+                )
+                return True, "", None, question
             return True, note, None, ""
         given = self._node_id(given)
         if given in self.nodes:
@@ -2939,6 +3019,22 @@ class Tracer:
                 if org_ref == adapter.org_ref:
                     dest_hint = adapter.network_id(ref_node)
         entered = at.network or adapter.network_id(node_id)
+        # A flow into a network other than the one the server asked about was
+        # placed in (by a service's name or a network interface at its
+        # address) is said to reach the wrong one below, more surely than
+        # by the names collected here.
+        here = self.graph_of.get((adapter.org_ref, adapter.node_of(entered))) if entered else None
+        elsewhere = (
+            here is not None
+            and not at.first
+            and not walk.reply
+            and self._network_asked(walk.dest, walk.flow.dst) not in (None, here)
+            and adapter.covers(walk.flow.dst, entered)
+        )
+        stranger = None if walk.reply or not entered or elsewhere else self._unnamed_here(walk.flow, adapter, entered)
+        if stranger is not None:
+            self._ends_in(at, walk, stranger[0], item(ROUTE, stranger[1], "Destination", stranger[2]))
+            return None
         if entered and not at.first and not walk.reply and adapter.covers(walk.flow.dst, entered):
             # The network the flow came into has the address in its range: it
             # stays there, and does not go on to another one with that range.

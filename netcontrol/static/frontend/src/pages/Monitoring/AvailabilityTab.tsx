@@ -10,7 +10,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
-import { useAvailabilityOutages, useAvailabilitySummary } from '@/api/monitoring';
+import { availabilityExportPath, useAvailabilityOutages, useAvailabilitySummary } from '@/api/monitoring';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { statusTone, type Tone } from '@/lib/severity';
@@ -90,6 +90,14 @@ export function AvailabilityTab() {
             <option key={g.id} value={g.id}>{groupLabel(g)}</option>
           ))}
         </select>
+        <a
+          className="btn"
+          href={availabilityExportPath(groupId, days)}
+          download="availability.csv"
+          title="Download the devices of this period and group as a CSV file"
+        >
+          Export CSV
+        </a>
       </div>
 
       <StatGrid compact>

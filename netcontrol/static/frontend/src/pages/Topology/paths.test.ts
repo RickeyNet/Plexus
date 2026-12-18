@@ -432,7 +432,7 @@ describe('an internet application as the destination', () => {
   it('offers the server matches, then always the typed text', () => {
     expect(appOptions(null, [{ name: 'YouTube', kind: 'application', source: 'catalog' }])).toEqual([]);
     expect(appOptions('youtube', [])).toEqual([
-      { name: 'youtube', title: 'Application or domain: youtube', detail: 'Looked up and traced to as the destination of its legs' },
+      { name: 'youtube', title: 'Application or domain: youtube', detail: 'Not a collected host: looked up in DNS and traced to the address it gives' },
     ]);
     const offered = appOptions('youtube', [
       { name: 'YouTube', kind: 'application', source: 'catalog' },
@@ -443,7 +443,7 @@ describe('an internet application as the destination', () => {
     expect(offered.map((o) => [o.name, o.detail])).toEqual([
       ['YouTube', 'Internet application · catalog'],
       ['youtube.com', 'Domain'],
-      ['youtube', 'Looked up and traced to as the destination of its legs'],
+      ['youtube', 'Not a collected host: looked up in DNS and traced to the address it gives'],
     ]);
   });
 

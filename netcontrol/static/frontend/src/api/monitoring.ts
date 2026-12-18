@@ -836,6 +836,18 @@ export function monitoringPollsPath(q: MonitoringPollsQuery): string {
   return `/monitoring/polls${queryString({ ...q, with_total: true })}`;
 }
 
+/** GET path of the Devices list as a CSV file: the same search and filters, every page. */
+export function monitoringPollsExportPath(q: Pick<MonitoringPollsQuery, 'group_id' | 'q' | 'all_hosts' | 'monitored_by' | 'down' | 'problems'>): string {
+  return `/api/monitoring/polls/export${queryString({
+    group_id: q.group_id ?? null,
+    q: q.q ?? '',
+    all_hosts: q.all_hosts ?? null,
+    monitored_by: q.monitored_by ?? null,
+    down: q.down ?? null,
+    problems: q.problems || null,
+  })}`;
+}
+
 /** The latest poll per host, one server page (searched on the server). */
 export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
   const query = {
@@ -919,6 +931,23 @@ export interface MonitoringAlertsPage {
 /** GET path of one page of alerts, newest first, with the match count. */
 export function monitoringAlertsPath(q: MonitoringAlertsQuery): string {
   return `/monitoring/alerts${queryString({ ...q, with_total: true })}`;
+}
+
+/** GET path of the alert list as a CSV file: the same filters, every page. */
+export function monitoringAlertsExportPath(q: Omit<MonitoringAlertsQuery, 'limit' | 'offset'>): string {
+  return `/api/monitoring/alerts/export${queryString({
+    ...(q.host_id != null ? { host_id: q.host_id } : {}),
+    ...(q.rule_id != null ? { rule_id: q.rule_id } : {}),
+    ...(q.subject_kind && q.subject_ref ? { subject_kind: q.subject_kind, subject_ref: q.subject_ref } : {}),
+    acknowledged: q.acknowledged ?? null,
+    state: q.state ?? '',
+    owner: q.owner ?? '',
+    unowned: q.unowned ? true : undefined,
+    severity: q.severity ?? '',
+    q: q.q ?? '',
+    metric: q.metric ?? '',
+    source: q.source ?? '',
+  })}`;
 }
 
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
@@ -1085,6 +1114,16 @@ export function useAvailabilitySummary(
     queryFn: ({ signal }) => apiRequest(`/availability/summary?${params}`, { signal }),
     refetchInterval,
   });
+}
+
+/** GET path of the Availability list as a CSV file: the same period and group. */
+export function availabilityExportPath(groupId: number | null, days: number): string {
+  return `/api/availability/summary/export${queryString({ group_id: groupId, days })}`;
+}
+
+/** GET path of the SLA list as a CSV file: the same period, group and device search. */
+export function slaExportPath(days: number, search = '', groupId: number | null = null): string {
+  return `/api/sla/summary/export${queryString({ group_id: groupId, days, q: search.trim() })}`;
 }
 
 export function useAvailabilityOutages(
@@ -1563,6 +1602,37 @@ export function useEvaluateSla() {
   });
 }
 
+/** The answer of a poll of one device: the sweep's figures, and `message` saying why it was left out. */
+export interface HostPollNowResult {
+  host_id: number;
+  enabled: boolean;
+  hosts_polled: number;
+  alerts_created: number;
+  errors: number;
+  message: string;
+}
+
+/** Poll one device now (the device page's Poll now); needs write access to its group. */
+export function usePollHostNow(hostId: number) {
+  const qc = useQueryClient();
+  return useMutation<HostPollNowResult, Error, void>({
+    mutationFn: () => apiRequest(`/monitoring/hosts/${hostId}/poll-now`, { method: 'POST' }),
+    onSuccess: () => {
+      for (const key of [
+        'device-poll-history',
+        'device-health',
+        'device-alerts',
+        'metrics',
+        'interface-timeseries',
+        'monitoring-polls',
+        'monitoring-alerts',
+      ]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
 // ── Streaming poll-now ───────────────────────────────────────────────────
 
 export async function streamPollNow(
@@ -1752,6 +1822,11 @@ function eventRequestQuery(query: Record<string, string | number>): Record<strin
   const { last_hours: lastHours, ...rest } = query;
   if (!lastHours) return rest;
   return { ...rest, since: new Date(Date.now() - Number(lastHours) * 3_600_000).toISOString() };
+}
+
+/** GET path of the event viewer as a CSV file: the same filters, every page (a `last_hours` window counted now). */
+export function syslogEventsExportPath(params: SyslogEventsFilter): string {
+  return `/api/metrics/events/export${queryString(eventRequestQuery(eventFilterQuery(params)))}`;
 }
 
 /** One server page of received syslog messages or traps, newest first, filtered on the server. */

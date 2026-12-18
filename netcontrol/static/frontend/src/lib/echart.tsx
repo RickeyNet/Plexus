@@ -1,7 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
-import { chartTime, hasLegend, lineChartTop, showsSymbols } from './chartLayout';
+import { downloadChartCsv } from './chartCsv';
+import { downloadChartPng } from './chartImage';
+import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFormat';
+import { chartStats, formatStat } from './chartStats';
+import { setCursorGroup } from './chartSync';
+import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -19,6 +23,15 @@ export interface TimeSeries {
   dashed?: boolean;
   /** Overrides the chart's `area` for this series. */
   area?: boolean;
+  /** `second` plots the series on the chart's second value axis (`secondAxis`). */
+  axis?: 'second';
+}
+
+/** A second value axis, on the right, for series measured in another unit. */
+export interface SecondAxis {
+  name: string;
+  /** Suffix of its tooltip values ("%", " ms"); `bps` formats a rate. */
+  unit?: string;
 }
 
 /** A horizontal reference line at one y value (a capacity threshold, an SLA target). */
@@ -66,6 +79,16 @@ interface TimeSeriesChartProps {
    * function: a new one each render re-applies the chart option.
    */
   valueFormatter?: (value: number) => string;
+  /** Axis for the series marked `axis: 'second'`. */
+  secondAxis?: SecondAxis;
+  /** Charts with the same group show one hover cursor and tooltip together. */
+  syncGroup?: string;
+  /** Fixed ends of the time axis (ms), so charts of one group line up. */
+  timeWindow?: readonly [number, number];
+  /** File name stem of the PNG the chart's download button saves ("cpu-edge-sw1"). */
+  downloadName?: string;
+  /** Hides the download button, for a chart too small to carry one. */
+  noDownload?: boolean;
 }
 
 // Pixel height when the caller passes none. A string such as '100%' lets the
@@ -94,11 +117,24 @@ export function TimeSeriesChart({
   threshold,
   band,
   valueFormatter: formatAxisValue,
+  secondAxis,
+  syncGroup,
+  timeWindow,
+  downloadName = 'chart',
+  noDownload = false,
 }: TimeSeriesChartProps) {
   const ref = useRef<HTMLDivElement>(null);
   // One instance per mount, resized with its container, disposed on unmount.
   const chartRef = useEChart(ref);
   const theme = useThemeName();
+  const canSave = !noDownload && series.some((s) => s.data.length > 0);
+
+  // Cursor group: set once the instance exists (declared after useEChart, so
+  // it runs after the instance is created, before the first option).
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (chart) setCursorGroup(chart, syncGroup);
+  }, [chartRef, syncGroup]);
 
   // Data effect: reuse the retained instance via setOption (no re-init).
   useEffect(() => {
@@ -137,13 +173,21 @@ export function TimeSeriesChart({
       });
     }
 
-    const formatValue = chartTooltipFormatter(formatAxisValue ?? (isBpsAxis ? 'bps' : 'number'));
-    const valueFormatter = unit && !formatAxisValue
-      ? (value: unknown) => {
-          const text = formatValue(value);
-          return text === '-' ? text : text + unit;
-        }
-      : formatValue;
+    const valueFormatterFor = (axisUnit: string | undefined, axisBps: boolean) => {
+      const formatValue = chartTooltipFormatter(formatAxisValue ?? (axisBps ? 'bps' : 'number'));
+      return axisUnit && !formatAxisValue
+        ? (value: unknown) => {
+            const text = formatValue(value);
+            return text === '-' ? text : text + axisUnit;
+          }
+        : formatValue;
+    };
+    const valueFormatter = valueFormatterFor(unit, isBpsAxis);
+    const secondBps = secondAxis?.unit === 'bps';
+    const secondFormatter = secondAxis
+      ? valueFormatterFor(secondBps ? undefined : secondAxis.unit, secondBps)
+      : undefined;
+    const hasSecond = !!secondAxis && series.some((s) => s.axis === 'second');
 
     chart.setOption(
       resolveThemeVars({
@@ -166,6 +210,7 @@ export function TimeSeriesChart({
                 top: 0,
                 left: 8,
                 right: 8,
+                padding: [0, legendRight(canSave), 0, 0],
                 textStyle: { color: TEXT_COLOR },
                 pageIconColor: TEXT_COLOR,
                 pageIconInactiveColor: SPLIT_COLOR,
@@ -174,32 +219,50 @@ export function TimeSeriesChart({
             : undefined,
         grid: {
           left: 50,
-          right: 16,
+          right: hasSecond ? 50 : 16,
           top: lineChartTop(series.length, yAxisName),
           bottom: 30,
           containLabel: true,
         },
         xAxis: {
           type: 'time',
+          min: timeWindow?.[0],
+          max: timeWindow?.[1],
           axisLabel: { color: AXIS_COLOR },
           axisLine: { lineStyle: { color: SPLIT_COLOR } },
           splitLine: { show: false },
         },
-        yAxis: {
-          type: 'value',
-          name: yAxisName,
-          nameTextStyle: { color: AXIS_COLOR },
-          min: yMin,
-          max: yMax,
-          axisLabel: {
-            color: AXIS_COLOR,
-            formatter: formatAxisValue ?? (isBpsAxis ? formatBpsTick : undefined),
+        yAxis: [
+          {
+            type: 'value',
+            name: yAxisName,
+            nameTextStyle: { color: AXIS_COLOR },
+            min: yMin,
+            max: yMax,
+            axisLabel: {
+              color: AXIS_COLOR,
+              formatter: formatAxisValue ?? (isBpsAxis ? formatBpsTick : undefined),
+            },
+            splitLine: { lineStyle: { color: SPLIT_COLOR } },
           },
-          splitLine: { lineStyle: { color: SPLIT_COLOR } },
-        },
+          ...(hasSecond && secondAxis
+            ? [
+                {
+                  type: 'value',
+                  position: 'right',
+                  name: secondAxis.name,
+                  nameTextStyle: { color: AXIS_COLOR },
+                  axisLabel: { color: AXIS_COLOR, formatter: secondBps ? formatBpsTick : undefined },
+                  splitLine: { show: false },
+                },
+              ]
+            : []),
+        ],
         series: series.map((s, i) => ({
           name: s.name,
           type: 'line',
+          yAxisIndex: s.axis === 'second' && hasSecond ? 1 : 0,
+          tooltip: s.axis === 'second' && secondFormatter ? { valueFormatter: secondFormatter } : undefined,
           showSymbol: showsSymbols(s.data),
           smooth: false,
           sampling: 'lttb',
@@ -228,9 +291,114 @@ export function TimeSeriesChart({
       // would leave stale series/legend entries behind.
       { notMerge: true },
     );
-  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, theme]);
+  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, theme]);
 
-  return <div ref={ref} style={{ width: '100%', height }} />;
+  const [saveError, setSaveError] = useState(false);
+  const [csvError, setCsvError] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const savePng = () => {
+    const chart = chartRef.current;
+    try {
+      if (!chart) throw new Error('no chart');
+      downloadChartPng(chart, downloadName);
+      setSaveError(false);
+    } catch {
+      setSaveError(true);
+    }
+  };
+
+  const saveCsv = () => {
+    try {
+      downloadChartCsv(series, downloadName);
+      setCsvError(false);
+    } catch {
+      setCsvError(true);
+    }
+  };
+
+  // The plot div keeps its place in the tree whether or not the button shows:
+  // useEChart is bound to that element once, at mount.
+  return (
+    <div style={{ position: 'relative', width: '100%', height }}>
+      <div ref={ref} style={{ width: '100%', height: '100%' }} />
+      {canSave && (
+        <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Download chart as PNG"
+            title={saveError ? 'The chart could not be saved. Click to try again.' : 'Download chart as PNG'}
+            onClick={savePng}
+          >
+            PNG
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Download chart data as CSV"
+            title={csvError ? 'The data could not be saved. Click to try again.' : 'Download chart data as CSV'}
+            onClick={saveCsv}
+          >
+            CSV
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Show chart statistics"
+            aria-pressed={showStats}
+            title="Minimum, average, maximum and 95th percentile per series"
+            onClick={() => setShowStats((v) => !v)}
+          >
+            Stats
+          </button>
+        </div>
+      )}
+      {canSave && showStats && (
+        <div
+          style={{
+            position: 'absolute', left: 8, right: 8, bottom: 8, maxHeight: '60%', overflow: 'auto',
+            background: 'var(--surface, var(--bg))', border: '1px solid var(--border)', borderRadius: 6,
+            padding: '4px 8px', fontSize: 12,
+          }}
+        >
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left' }}>Series</th>
+                <th style={{ textAlign: 'right' }}>Min</th>
+                <th style={{ textAlign: 'right' }}>Avg</th>
+                <th style={{ textAlign: 'right' }}>Max</th>
+                <th style={{ textAlign: 'right' }}>95th</th>
+              </tr>
+            </thead>
+            <tbody>
+              {chartStats(series).map((r, i) => {
+                const second = series[i]?.axis === 'second' && !!secondAxis;
+                const statBps = second ? secondAxis?.unit === 'bps' : yAxisName === 'bps';
+                const statUnit = second ? (statBps ? undefined : secondAxis?.unit) : unit;
+                const fmt = (v: number) => formatStat(v, formatAxisValue ?? (statBps ? formatBpsValue : undefined)) + (statUnit && !formatAxisValue ? statUnit : '');
+                return (
+                  <tr key={i}>
+                    <td>{r.name}</td>
+                    {r.stats ? (
+                      <>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.min)}</td>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.avg)}</td>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.max)}</td>
+                        <td style={{ textAlign: 'right' }}>{fmt(r.stats.p95)}</td>
+                      </>
+                    ) : (
+                      <td colSpan={4} style={{ textAlign: 'right' }}>No data</td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface GaugeChartProps {

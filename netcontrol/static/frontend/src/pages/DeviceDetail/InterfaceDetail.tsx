@@ -6,8 +6,9 @@ import { useHostQos } from '@/api/qos';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { ChartNote } from '@/components/ChartNote';
+import { interfaceCompareLink } from '@/lib/metricCompare';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
-import { TimeSeriesChart } from '@/lib/echart';
+import { HostChart } from './HostChart';
 import { interfaceRows, trafficSeries } from './interfaceTraffic';
 import { TIME_RANGE_PRESETS, type TimeRange } from '@/lib/timeRange-context';
 import { clampPreset, toDays } from '@/lib/timeRangeMap';
@@ -81,6 +82,11 @@ export function InterfaceDetail({
               Top talkers on {name}
             </Link>
           )}
+          {ifIndex != null && (
+            <Link to={interfaceCompareLink(hostId, ifIndex)} className="btn btn-sm btn-secondary">
+              Compare metrics
+            </Link>
+          )}
           <Link to={closeTo} className="btn btn-sm btn-ghost" aria-label={`Close the detail of ${name}`}>
             Close
           </Link>
@@ -95,7 +101,7 @@ export function InterfaceDetail({
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Traffic</div>
             {traffic.some((s) => s.data.length > 0) ? (
-              <TimeSeriesChart height={180} area yAxisName="bps" series={traffic} />
+              <HostChart hostId={hostId} height={180} area yAxisName="bps" series={traffic} />
             ) : (
               <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                 No traffic samples in this range.

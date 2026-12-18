@@ -300,6 +300,106 @@ async def dashboard_top_interface_errors_api(
     return {"range": range, "interfaces": interfaces}
 
 
+# ── Top list: interfaces by utilization percent ─────────────────────────────
+
+TOP_LIST_LIMIT_MAX = 100
+
+
+@router.get("/api/dashboard/top-interface-utilization")
+@scoped("list")
+async def dashboard_top_interface_utilization_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N interfaces network-wide by average utilization percent over
+    `range` (1h, 6h or 24h; anything else is 6h), for the Top lists page.
+    Within the caller's inventory groups only."""
+    if range not in _ERROR_RANGE_HOURS:
+        range = "6h"
+    from datetime import UTC, datetime, timedelta
+
+    start = (datetime.now(UTC) - timedelta(hours=_ERROR_RANGE_HOURS[range])).strftime("%Y-%m-%d %H:%M:%S")
+    interfaces = await db.get_top_interfaces_by_utilization(start=start, limit=limit, **await group_filter(request))
+    return {"range": range, "interfaces": interfaces}
+
+
+@router.get("/api/dashboard/top-device-loss")
+@scoped("list")
+async def dashboard_top_device_loss_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N devices by average packet loss percent over `range` (1h, 6h or
+    24h; anything else is 6h), for the Top lists page. A device with no loss
+    is left out. Within the caller's inventory groups only."""
+    return await _top_devices_by_poll_metric("loss", request, range, limit)
+
+
+@router.get("/api/dashboard/top-device-response-time")
+@scoped("list")
+async def dashboard_top_device_response_time_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N devices by average poll response time (milliseconds) over
+    `range` (1h, 6h or 24h; anything else is 6h), for the Top lists page.
+    Within the caller's inventory groups only."""
+    return await _top_devices_by_poll_metric("response_time", request, range, limit)
+
+
+async def _top_devices_by_poll_metric(metric: str, request: Request, range: str, limit: int) -> dict:
+    if range not in _ERROR_RANGE_HOURS:
+        range = "6h"
+    from datetime import UTC, datetime, timedelta
+
+    start = (datetime.now(UTC) - timedelta(hours=_ERROR_RANGE_HOURS[range])).strftime("%Y-%m-%d %H:%M:%S")
+    devices = await db.get_top_hosts_by_poll_metric(metric, start=start, limit=limit, **await group_filter(request))
+    return {"range": range, "devices": devices}
+
+
+@router.get("/api/dashboard/top-interface-flaps")
+@scoped("list")
+async def dashboard_top_interface_flaps_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N interfaces by how often they changed between up and down over
+    `range` (1h, 6h or 24h; anything else is 6h), for the Top lists page.
+    Within the caller's inventory groups only."""
+    range, start = _top_list_window(range)
+    interfaces = await db.get_top_flapping_interfaces(start=start, limit=limit, **await group_filter(request))
+    return {"range": range, "interfaces": interfaces}
+
+
+@router.get("/api/dashboard/top-device-alerts")
+@scoped("list")
+async def dashboard_top_device_alerts_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=10, ge=1, le=TOP_LIST_LIMIT_MAX),
+):
+    """Top-N devices by alerts raised over `range` (1h, 6h or 24h; anything
+    else is 6h), for the Top lists page. Within the caller's inventory
+    groups only."""
+    range, start = _top_list_window(range)
+    devices = await db.get_top_hosts_by_alert_count(start=start, limit=limit, **await group_filter(request))
+    return {"range": range, "devices": devices}
+
+
+def _top_list_window(range: str) -> tuple[str, str]:
+    """(the range to report, the stored UTC start time of its window)."""
+    from datetime import UTC, datetime, timedelta
+
+    if range not in _ERROR_RANGE_HOURS:
+        range = "6h"
+    start = (datetime.now(UTC) - timedelta(hours=_ERROR_RANGE_HOURS[range])).strftime("%Y-%m-%d %H:%M:%S")
+    return range, start
+
+
 # ── Annotations ──────────────────────────────────────────────────────────────
 
 

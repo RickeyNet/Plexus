@@ -15,7 +15,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_apc_ups_upgrade_api.py`: Upgrades API for APC Smart-UPS: firmware uploads, campaign kinds and the Logic Reset confirmation.
 - `test_appgate_topology.py`: Tests for the Appgate SDP topology integration.
 - `test_aruba_drivers.py`: HPE Aruba switch support: the AOS-CX and AOS-Switch (HP ProCurve) drivers and the SNMP-only Instant On type.
-- `test_aws_services.py`: Tests for the AWS services whose endpoints have DNS names.
+- `test_aws_services.py` **[large: ~1k lines]**: Tests for the AWS services whose endpoints have DNS names.
 - `test_aws_topology.py` **[large: ~1k lines]**: Tests for AWS in the Topology map.
 - `test_azure_topology.py` **[large: ~1k lines]**: Tests for Azure in the Topology map.
 - `test_cato_address_use.py`: Cato addresses in use: what one collection feeds IPAM.

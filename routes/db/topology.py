@@ -20,6 +20,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -102,6 +103,8 @@ __all__ = [
     "get_config_drift_event_history",
     "get_config_drift_event",
     "get_config_drift_events_by_ids",
+    "get_host_config_change_marks",
+    "get_host_deployment_marks",
     "get_config_drift_events",
     "get_config_drift_summary",
     "update_config_drift_event_status",
@@ -1671,6 +1674,76 @@ async def get_config_drift_events_by_ids(event_ids: list[int]) -> list[dict]:
             tuple(event_ids),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_host_config_change_marks(host_id: int, start: datetime, end: datetime, limit: int = 500) -> list[dict]:
+    """The config changes detected on one host from ``start`` to ``end``
+    (both kept; no zone: UTC), newest first: id, ``detected_at``, status and
+    the added and removed line counts, never the diff text. Filtered by host
+    in SQL, before the limit."""
+    from_sql, from_args = _time_compare("detected_at", ">=", start)
+    to_sql, to_args = _time_compare("detected_at", "<=", end)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT id, status, diff_lines_added, diff_lines_removed, detected_at
+               FROM config_drift_events
+               WHERE host_id = ? AND {from_sql} AND {to_sql}
+               ORDER BY detected_at DESC
+               LIMIT ?""",  # nosec B608 - fragments come from _time_compare on a trusted column name
+            (host_id, *from_args, *to_args, limit),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_host_deployment_marks(
+    host_id: int,
+    start: datetime,
+    end: datetime,
+    limit: int = 500,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The deployments that target one host and started from ``start`` to
+    ``end`` (both kept; no zone: UTC), newest first: id, name, status,
+    ``started_at`` and ``finished_at``. A deployment with no listed hosts
+    targets its whole group, so it counts for each host of that group.
+    ``group_ids`` (object scope): only
+    deployments whose group and every target host are in those groups."""
+    from_sql, from_args = _time_compare("d.started_at", ">=", start)
+    to_sql, to_args = _time_compare("d.started_at", "<=", end)
+    scope_sql, scope_args = deployment_scope_condition(group_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
+               FROM deployments d
+               WHERE {from_sql} AND {to_sql}{" AND " + scope_sql if scope_sql else ""}
+               ORDER BY d.started_at DESC""",  # nosec B608 - fragments come from trusted helpers
+            (*from_args, *to_args, *scope_args),
+        )
+        rows = await cursor.fetchall()
+        host_cursor = await db.execute("SELECT group_id FROM hosts WHERE id = ?", (host_id,))
+        host_row = await host_cursor.fetchone()
+        host_group = host_row["group_id"] if host_row else None
+        marks: list[dict] = []
+        for row in rows:
+            dep = dict(row)
+            group_id = dep.pop("group_id")
+            try:
+                targets = json.loads(dep.pop("host_ids") or "[]")
+            except (json.JSONDecodeError, TypeError) as exc:
+                _LOGGER.debug("skipping deployment %s: bad host_ids JSON: %s", dep.get("id"), exc)
+                continue
+            if host_id in targets or (not targets and host_group is not None and group_id == host_group):
+                marks.append(dep)
+                if len(marks) >= limit:
+                    break
+        return marks
     finally:
         await db.close()
 

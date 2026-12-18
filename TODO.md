@@ -1935,25 +1935,166 @@ not queued (each needs a choice first).
   `QosTab.tsx`, `MeasuredValuesSection.tsx`, `routes/metrics_engine.py`,
   `routes/qos.py`. Compare left out: custom
   dashboard panels, the alert detail chart, flows and error trends do not compare.
-- [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
+  Slice 4 of 8 done 2026-12-17: **PNG download** on every shared line chart
+  (`TimeSeriesChart`, button in its top right corner, twice the screen size on
+  the page background); checked in a real browser: a 60-point chart gave a
+  1200x600 PNG of 75,679 bytes with its axes, line and text drawn. Files:
+  `lib/chartImage.ts`, `lib/chartImage.test.ts`, `lib/echart.tsx`,
+  `docs/dashboard.md`. Left: drag zoom, CSV export, per-series statistics,
+  chart marks on the device charts.
+  Slice 5 of 8 done 2026-12-17: **CSV download** next to the PNG button on
+  every shared line chart: one `Time (UTC)` column, one column per displayed
+  series, blank cells for missing samples, unique headers, escaped text.
+  Files: `lib/chartCsv.ts`, `lib/chartCsv.test.ts`, `lib/echart.tsx`,
+  `lib/chartLayout.ts`, `docs/dashboard.md`. Left: drag zoom, chart marks on the device charts.
+  Slice 6 of 8 done 2026-12-17: **Stats** button on every shared line chart
+  opens minimum, average, maximum and 95th percentile (nearest rank) per
+  series; empty series show No data. Files: `lib/chartStats.ts`,
+  `lib/chartStats.test.ts`, `lib/echart.tsx`, `docs/dashboard.md`. Left: drag
+  zoom, chart marks on the device charts.
+  Slice 7 of 8 done 2026-12-17: **alert marks** on the device Overview and
+  interface line charts: a dashed line at each alert event of that device
+  inside the plotted span (edges kept; other hosts' and out-of-range alerts
+  left out), from the device's own alerts
+  (`GET /api/monitoring/hosts/{id}/alert-marks`, raised or cleared in the
+  range). Files: `routes/db/monitoring.py`, `netcontrol/routes/monitoring.py`,
+  `tests/test_monitoring_api.py`, `lib/alertMarks.ts`, `lib/alertMarks.test.ts`,
+  `DeviceDetail/HostChart.tsx`, `HostChart.test.tsx`, `DeviceDetail.tsx`,
+  `InterfaceTab.tsx`, `InterfaceDetail.tsx`, `api/dashboard.ts`,
+  `docs/dashboard.md`, `CHANGELOG.md`.
+  Slice 8 of 8 done 2026-12-17: **config change and deployment marks** on the
+  same device charts: a line at each config change detected on that device
+  (`GET /api/config-drift/hosts/{id}/change-marks`) and at the start of each
+  deployment that targeted it (`GET /api/deployments/hosts/{id}/marks`), each
+  answering only for a host the caller may read and a feature the caller
+  holds. Files: `routes/db/topology.py`, `netcontrol/routes/config_drift.py`,
+  `netcontrol/routes/deployments.py`, `tests/test_host_change_marks.py`,
+  `lib/alertMarks.ts`, `alertMarks.test.ts`, `DeviceDetail/HostChart.tsx`,
+  `HostChart.test.tsx`, `api/dashboard.ts`, `docs/dashboard.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: drag zoom (not done in any
+  slice; the item stays open).
+- [x] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the
   URL, opened from a device, an interface and an alert. *Why: SolarWinds
   PerfStack.*
-- [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
+  Slice 1 of 4 done 2026-12-18: **Compare Metrics** page (`/metric-compare`, Observe):
+  device metrics and interface in, out and utilization of several devices on one
+  timeline, added and removed one by one, series in the URL (`s=`), one chart per
+  unit; files: `lib/metricCompare.ts`, `api/metricCompare.ts`,
+  `pages/MetricCompare/MetricCompare.tsx`, tests beside them, `App.tsx`,
+  `lib/pageLoaders.ts`, `lib/breadcrumbs.ts`, `lib/timeRangeMap.ts`,
+  `components/Sidebar.tsx`, `docs/dashboard.md`, `CHANGELOG.md`. Left: second
+  MP-58 marks, opened from a device, an interface and an alert.
+  Slice 2 of 4 done 2026-12-18: **one cursor and a second axis**: charts share
+  a cursor group and one time window (`lib/chartSync.ts`), and exactly two units
+  can share one chart with a right axis (`axes=2`); files: `lib/echart.tsx`,
+  `lib/chartSync.ts`, `lib/metricCompare.ts`, `MetricCompare.tsx`, tests beside
+  them, `docs/dashboard.md`, `CHANGELOG.md`. Left: MP-58 marks, opened from a
+  device, an interface and an alert.
+  Slice 3 of 4 done 2026-12-18: **MP-58 marks on the page**: each chart marks
+  the alerts, config changes and deployments of its devices inside the span it
+  plots, titled with the device, from the device pages' own queries
+  (`useCompareMarks`); files: `api/dashboard.ts`, `api/metricCompare.ts`,
+  `lib/metricCompare.ts`, `MetricCompare.tsx`, tests beside them,
+  `docs/dashboard.md`, `CHANGELOG.md`.
+  Slice 4 of 4 done 2026-12-18: **opened from a device, an interface and an alert**:
+  Compare metrics buttons fill the `s=` selection (`deviceCompareLink`,
+  `interfaceCompareLink`, `alertCompareLink`); a link naming a removed device
+  keeps the other lines; files: `lib/metricCompare.ts`, `DeviceDetail.tsx`,
+  `InterfaceDetail.tsx`, `AlertDetail.tsx`, tests, `docs/dashboard.md`,
+  `CHANGELOG.md`. Left: none.
+- [x] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,
   opened from the keyboard.
-- [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
+  Slice 1 of 4 done 2026-12-18: **header search for devices**: `GET /api/search?q=` (readable
+  devices by name, address or model, scoped and feature gated) and a box in the header opened
+  with Ctrl+K or /, arrow keys and Enter; files: `netcontrol/routes/global_search.py`,
+  `routes/db/inventory.py`, `tests/test_global_search.py`, `components/HeaderSearch.tsx`,
+  `api/search.ts`, `lib/headerSearch.ts`, `App.tsx`, `style.css`, `docs/dashboard.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts, sites and integration entities.
+  Slice 2 of 4 done 2026-12-18: **interfaces, IP addresses and MAC addresses**: kinds `interface`
+  (monitoring), `address` (interface addresses with inventory, ARP entries with mac-tracking) and `mac`
+  (mac-tracking), each row tested against its host's object scope in SQL; files:
+  `netcontrol/routes/global_search.py`, `routes/db/inventory.py`, `routes/db/mac_tracking.py`,
+  `tests/test_global_search.py`, `components/HeaderSearch.tsx`, `api/search.ts`, `docs/dashboard.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts, sites and integration entities.
+  Slice 3 of 4 done 2026-12-18: **sites and integration entities**: kinds `site` (feature
+  `organization`, only readable sites, detail is region and address: no counts or tenant) and
+  `integration` (tracked vendor entities from `topology_entity_state`, feature `monitoring`, only when
+  matched to a readable host, opening their availability detail; and cloud accounts and discovered
+  resources, `cloud-visibility`, hidden from callers limited to inventory groups); files:
+  `netcontrol/routes/global_search.py`, `routes/db/geolocation.py`, `routes/db/cloud.py`,
+  `routes/db/topology_availability.py`, `tests/test_global_search.py`, `components/HeaderSearch.tsx`, `api/search.ts`,
+  `docs/dashboard.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts.
+  Slice 4 of 4 done 2026-12-18: **alerts**: kind `alert` (feature `monitoring`; message, metric, type or device
+  name; only alerts of readable hosts, hostless alerts only for unrestricted callers; opens `/monitoring/alerts/<id>`);
+  files: `netcontrol/routes/global_search.py`, `routes/db/monitoring.py`, `tests/test_global_search.py`,
+  `components/HeaderSearch.tsx`, `api/search.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: none.
+- [x] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
   memory, errors and peak rate. **Finish:** a top list page with a chosen
   count for utilization percent, loss, response time, flapping interfaces
   and most alerts, and CSV export of the Devices, Alerts, Events,
   Availability and SLA lists, filtered as shown.
+  Slice 1 of 6 done 2026-12-18: **top list page with utilization percent**: page `/top-lists`
+  (Observe, feature `dashboard`) with a count (5 to 100) and period (1h, 6h, 24h) in the address, and
+  `GET /api/dashboard/top-interface-utilization` (average of the stored per-sample utilization, object
+  scoped; order and limit tested with known values); files: `routes/db/metrics.py`,
+  `netcontrol/routes/dashboards.py`, `tests/test_dashboard_top_interface_utilization.py`,
+  `pages/TopLists/TopLists.tsx`, `lib/topList.ts`, `api/dashboard.ts`, `App.tsx`, `Sidebar.tsx`,
+  `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left:
+  loss, response time, flapping interfaces and most alerts lists; CSV export of the five lists.
+  Slice 2 of 6 done 2026-12-18: **loss and response time lists**: the page gains "Devices by packet loss"
+  and "Devices by response time" (average and peak of the stored polls, `value` in percent or
+  milliseconds; a poll with no measurement is skipped, a device with none is left out, a loss average of
+  0 is left out; object scoped; ties by host id) from `GET /api/dashboard/top-device-loss` and
+  `/top-device-response-time`; files: `routes/db/monitoring.py`, `netcontrol/routes/dashboards.py`,
+  `tests/test_dashboard_top_device_loss_response.py`, `pages/TopLists/TopLists.tsx`, `lib/topList.ts`,
+  `api/dashboard.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`,
+  `CHANGELOG.md`. Left: flapping interfaces and most alerts lists; CSV export of the five lists.
+  Slice 3 of 6 done 2026-12-18: **flapping interfaces and most alerts lists**: the page gains "Flapping interfaces"
+  (count of recorded up/down changes per interface in the period, first sighting from `unknown` not counted,
+  last change shown, name from the period's samples) and "Devices with the most alerts" (alerts created in
+  the period in any state, `open_count` and `critical_count` beside, hostless alerts not counted; ties by
+  open count, then host id); object scoped; from `GET /api/dashboard/top-interface-flaps` and
+  `/top-device-alerts`; files: `routes/db/monitoring.py`, `netcontrol/routes/dashboards.py`,
+  `tests/test_dashboard_top_flaps_alerts.py`, `pages/TopLists/TopLists.tsx`, `lib/topList.ts`,
+  `api/dashboard.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`,
+  `CHANGELOG.md`. Left: CSV export of the Alerts, Events, Availability and SLA lists.
+  Slice 4 of 6 done 2026-12-18: **CSV export of the Devices list**: `GET /api/monitoring/polls/export` (feature
+  `monitoring`, object scoped) takes the list's filters and returns every matching readable host, all pages, in the
+  list's order, text cells guarded against formulas; **Export CSV** button on the Devices tab with the same filters;
+  files: `netcontrol/routes/monitoring.py`, `tests/test_monitoring_list_paging.py`, `api/monitoring.ts`,
+  `pages/Monitoring/DevicesTab.tsx`, `DevicesTab.test.tsx`, `docs/monitoring.md`, `docs/api-reference.md`,
+  `CHANGELOG.md`. Left: CSV export of the Alerts, Events, Availability and SLA lists.
+  Slice 5 of 6 done 2026-12-18: **CSV export of the Alerts and Events lists**: `GET /api/monitoring/alerts/export`
+  and `GET /api/metrics/events/export` (feature `monitoring`, object scoped) take the list's filters and return every
+  matching readable row, all pages, newest first; shared `csv_document` / `csv_cell` in `netcontrol/csv_cells.py`
+  (the Devices export uses it too); **Export CSV** on the Alerts tab (state, severity, search, source, churn, owner,
+  host, rule, subject) and on Events (type, severity, search, range, custom times); files: `netcontrol/csv_cells.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/routes/metrics_engine.py`, `tests/test_monitoring_list_paging.py`,
+  `tests/test_event_viewer.py`, `api/monitoring.ts`, `pages/Monitoring/AlertsTab.tsx`, `EventsTab.tsx` and their tests,
+  `docs/monitoring.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: CSV export of the Availability and SLA lists.
+  Slice 6 of 6 done 2026-12-18: **CSV export of the Availability and SLA lists**: `GET /api/availability/summary/export`
+  and `GET /api/sla/summary/export` (feature `monitoring`, object scoped) take the list's period (`days`, 1 to 365) and
+  group, the SLA one also the device search (`q`), and return the readable devices in the list's order (an empty result is
+  the header only; text cells guarded against formulas; the Availability list's outages table is not exported);
+  **Export CSV** on the Availability and SLA tabs with the period, group and search shown; files: `netcontrol/routes/monitoring.py`,
+  `tests/test_availability_sla_export.py`, `api/monitoring.ts`, `pages/Monitoring/AvailabilityTab.tsx`, `SlaTab.tsx` and their
+  tests, `docs/monitoring.md`, `docs/sla-monitoring.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: none.
 - [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
   neighbors list, no link to the map from a device or an alert; the
   interface table has no search, sort, alias or trend; the interface detail
   has no utilization percent, optic levels or connected device. **Finish:**
   each of those, the write actions shown only to who may use them.
+  Slice 1 of 6 done 2026-12-18: **per-device poll**: `POST /api/monitoring/hosts/{host_id}/poll-now` (feature
+  `monitoring` write, object write on the device's group, `404` outside the read scope, not refused by a fleet poll,
+  audited as `poll.manual_host`); **Poll now** in the device page header, hidden for read-only accounts and read-only
+  groups; files: `netcontrol/routes/monitoring.py`, `tests/test_monitoring_api.py`, `api/monitoring.ts`,
+  `pages/DeviceDetail/PollNowButton.tsx`, `PollNowButton.test.tsx`, `DeviceDetail.tsx`, `DeviceDetail.test.tsx`,
+  `docs/monitoring.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left: neighbors list, map
+  link, interface search / sort / alias / trend, interface utilization percent, optic levels, connected device.
 - [ ] **MP-63 [M]: The map has a URL** - group, layout, overlay and focus
   are component state; one `topology_node_positions` layout serves every
   user. **Finish:** the map state in the URL, named views per user with the

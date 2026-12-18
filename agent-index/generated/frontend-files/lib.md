@@ -9,13 +9,18 @@
 - `accessGroups.ts`: exports missingGroupIds, accessGroupLabels, toggleGroupId, isAdminsOnly, accessRuleSummary
 - `addSource.ts`: What the Add source action offers this user.
 - `alertCorrelation.ts`: The alerts tied to the one shown in the correlation dialog through a dead device: for a neighbor's routing / interface alert, the host down…
+- `alertMarks.ts`: exports alertMarks, configChangeMarks, deploymentMarks, marksWithin
 - `appearance.ts`: Theme + space-depth-intensity controls.
 - `baselineBand.ts`: The learned normal band of a metric (`GET /api/baselines/{host}/{metric}/chart`) laid over a time chart: one shaded area per run of hours w…
 - `breadcrumbs.ts`: Breadcrumb trail for the shell's top bar.
 - `bulkImport.ts`: Bulk import (CSV / YAML / JSON) - the object types, request building and report helpers the shared ImportDialog uses.
 - `changeTypes.ts`: Change types shared by deployments and risk analyses.
+- `chartCsv.ts`: exports CsvSeries, chartSeriesRows, chartSeriesCsv, downloadChartCsv
 - `chartFormat.ts`: Value formatters shared by the ECharts wrappers (axis ticks and tooltips).
+- `chartImage.ts`: The chart as PNG bytes on the page's own background, so the axis text stays readable in the dark theme (a transparent image would show it o…
 - `chartLayout.ts`: The layout and time decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`).
+- `chartStats.ts`: exports SeriesStats, seriesStats, chartStats, formatStat
+- `chartSync.ts`: Put `chart` in a cursor group, or take it out (`group` undefined).
 - `chatops.ts`: exports CHAT_PLATFORM_LABEL, CHAT_ID_HINT, inboundUrl, OutcomeTone, outcomeTone, toggleCommand, BotForm, BotFormErrors, validateBotForm, MappingForm (+5)
 - `circuits.ts`: exports CIRCUIT_NAME_MAX, CIRCUIT_CID_MAX, CIRCUIT_TEXT_MAX, CIRCUIT_DESCRIPTION_MAX, CIRCUIT_COMMENTS_MAX, KBPS_MAX, TERM_SIDES, CIRCUIT_STATUSES, circuitStatusLabel, circuitStatusTone (+11)
 - `clickable.ts`: True for the keys that activate a button: Enter and Space.
@@ -35,12 +40,13 @@
 - `deviceTypes.ts`: Device types an inventory host can have: the keys the backend drivers are registered under, with the label the host dialogs show.
 - `dynamicGroupFilter.ts`: Dynamic group filter definitions (the `filter` of /api/dynamic-groups) and the form state of the filter builder.
 - `echart-core.ts`
-- `echart.tsx`: exports TimeSeriesPoint, TimeSeries, ChartThreshold, ChartBand, ChartAnnotation, TimeSeriesChart, GaugeChart, HeatmapChart, BarChart
+- `echart.tsx`: exports TimeSeriesPoint, TimeSeries, SecondAxis, ChartThreshold, ChartBand, ChartAnnotation, TimeSeriesChart, GaugeChart, HeatmapChart, BarChart
 - `endpointPaths.ts`: The URLs of Network Tools > MAC Tracking: `?mac=<address>` searches for an address, `?view=<tab>` opens one of its tabs.
 - `extent.ts`: Largest and smallest of a list of numbers, without spreading the list into the arguments of `Math.max` / `Math.min` (a long list overflows…
 - `floorImage.ts`: Shared by the floor-plan canvases (Floor Plans device pins, Network Tools AP Planner): positions are 0..1 of the displayed image, so percen…
 - `formatCount.ts`: Above this a count no longer fits a stat tile with separators (and is past exact integers).
 - `hardware.ts`: Hardware components (chassis, modules, power supplies, fans, transceivers) and their change history: labels, badge tones, the category orde…
+- `headerSearch.ts`: The header search box's keyboard rules, kept apart from the component so they can be unit tested without a DOM.
 - `healthReason.ts`: The reason line: the one plain line that says why a device is flagged - what was measured, against what, since when and what raised it - wr…
 - `help.ts`: Classify a link's raw `href` attribute: another help page (`/help/<page>#<anchor>`), a heading of this page (`#<anchor>`), or anything else…
 - `helpDismissed.ts`: Per-page "dismissed" flags for in-page guidance (PageHelp intros, the Dashboard's setup guide), kept together in one localStorage entry so…
@@ -52,6 +58,7 @@
 - `lazyNamed.ts`: The named export of a loaded module as the `{ default }` React.lazy wants.
 - `lifecycle.ts`: exports PART_NUMBER_MAX, PROVIDER_MAX, CONTRACT_ID_MAX, SUPPORT_LEVEL_MAX, URL_MAX, DESCRIPTION_MAX, COMMENTS_MAX, WARN_DAYS_MAX, LifecycleStage, CoverageState (+21)
 - `logBuffer.ts`: exports LOG_BUFFER_CAP, LogView, FrameScheduler, LogBuffer, LogBufferOptions, createLogBuffer, useBufferedLog
+- `metricCompare.ts`: exports CompareSeries, InterfaceField, COMPARE_CURSOR_GROUP, MAX_COMPARE_SERIES, COMPARE_METRICS, INTERFACE_FIELDS, seriesKey, parseSeries, parseSelection, seriesUnit (+14)
 - `metricPoints.ts`: Metric query rows (newest first, raw samples or rollups) as chart points, oldest first.
 - `monitoringMode.ts`: Monitoring modes of inventory groups and hosts (the backend's `netcontrol.monitoring_mode`): `full` pings and reads SNMP and SSH, `ping` on…
 - `networkObjects.ts`: Pure helpers for the VRF and VLAN records and interface addresses: the VLAN list query, the site filter's select values, address formatting…
@@ -86,6 +93,7 @@
 - `timeRange-context.ts`: exports TIME_RANGE_PRESETS, TimeRangePreset, CustomRange, TimeRange, TimeRangeContextValue, TimeRangeContext, useTimeRange
 - `timeRange.tsx`: The range is `?range=` in the URL of a `hasTimeRange` page.
 - `timeRangeMap.ts`: exports DEFAULT_TIME_RANGE, TIME_RANGE_STORAGE_KEY, hasTimeRange, comparesOn, HEALTH_RANGES, customBounds, isCustomRange, parseTimeRange, rangeQuery, previousWindow (+8)
+- `topList.ts`: The Top lists page: the chosen count and period live in the address, so a copied link shows the same list.
 - `tracePath.ts`: The URLs of a path trace and of a path test run on the Topology map: /topology?trace_src=<address>&trace_dst=<address, network or name>&tra…
 - `tree.ts`: Generic helpers for flat lists that encode a tree through a parent id (inventory groups, graph tree nodes).
 - `updateBanner.ts`: What the shell's update banner says, from the version polls alone: announced -> restarting (polls fail) -> updated (a new build answers), o…

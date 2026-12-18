@@ -550,7 +550,7 @@ export function appOptions(candidate: string | null, suggestions: PathAppSuggest
     {
       name: candidate,
       title: `Application or domain: ${candidate}`,
-      detail: 'Looked up and traced to as the destination of its legs',
+      detail: 'Not a collected host: looked up in DNS and traced to the address it gives',
     },
   ];
 }

@@ -6,6 +6,7 @@ import { authStatusQueryOptions, useAuthStatus } from '@/api/auth';
 import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { HeaderSearch } from '@/components/HeaderSearch';
 import { PageLoader } from '@/components/PageLoader';
 import { PathRedirect } from '@/components/PathRedirect';
 import { StarfieldCanvas } from '@/components/StarfieldCanvas';
@@ -51,6 +52,8 @@ const Sync = lazy(() => pageLoaders.sync().then(m => ({ default: m.Sync })));
 const Software = lazy(() => pageLoaders.software().then(m => ({ default: m.Software })));
 const Jobs = lazy(() => pageLoaders.jobs().then(m => ({ default: m.Jobs })));
 const Lab = lazy(() => pageLoaders.lab().then(m => ({ default: m.Lab })));
+const TopLists = lazy(() => pageLoaders.topLists().then(m => ({ default: m.TopLists })));
+const MetricCompare = lazy(() => pageLoaders.metricCompare().then(m => ({ default: m.MetricCompare })));
 const Monitoring = lazy(() => pageLoaders.monitoring().then(m => ({ default: m.Monitoring })));
 const NetworkTools = lazy(() => pageLoaders.networkTools().then(m => ({ default: m.NetworkTools })));
 const PluginPage = lazy(() => pageLoaders.pluginPage().then(m => ({ default: m.PluginPage })));
@@ -195,6 +198,7 @@ export function App() {
         {/* One band: where you are on the left, the metric range on the right. */}
         <div className="shell-topbar">
           <Breadcrumb />
+          <HeaderSearch />
           <MetricTimeRangeBar />
         </div>
         <UpdateBanner />
@@ -206,6 +210,8 @@ export function App() {
           <Route path="/dashboards/:id" element={<DashboardViewer />} />
           <Route path={DEVICE_ROUTE} element={<DeviceDetail />} />
           <Route path="/lab" element={<Lab />} />
+          <Route path="/metric-compare" element={<MetricCompare />} />
+          <Route path="/top-lists" element={<TopLists />} />
           {/* Network Tools: MAC Tracking (default) and Traffic Analysis tabs.
               Their old standalone paths redirect to the matching tab. */}
           {/* Network Tools: /network-tools/<tab>, and /network-tools/traffic/<view>
