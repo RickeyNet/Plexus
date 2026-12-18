@@ -64,6 +64,7 @@ import { SynologyStatusCard } from './SynologyStatusCard';
 import { UpsStatusCard } from './UpsStatusCard';
 import { IpsecPeersSection } from './IpsecPeersSection';
 import { MeasuredValuesSection } from './MeasuredValuesSection';
+import { PollNowButton } from './PollNowButton';
 
 // Overview, the tab a device opens on, ships with the page; the larger tabs
 // are their own chunks, fetched when first opened.
@@ -239,6 +240,7 @@ function DevicePage() {
           <h2 className="page-title">{title}</h2>
         </div>
         <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <PollNowButton hostId={hostId} />
           <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
             Compare metrics
           </Link>

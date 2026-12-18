@@ -187,6 +187,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `HostChart.test.tsx`
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
+- `PollNowButton.test.tsx`: The device page's Poll now: shown to who may change the device, hidden for a read-only account or a device in a read-only group.
 - `SynologyStatusCard.test.tsx`
 - `TimelineTab.test.tsx`: The device page Timeline rendered without a DOM: the four sources merged by time, an alert linking to its alert page with Correlate, the Ki…
 - `UpsStatusCard.test.tsx`

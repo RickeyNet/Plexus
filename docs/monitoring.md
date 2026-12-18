@@ -3550,6 +3550,15 @@ their CPU, memory, interfaces and VPN tunnels up / down, routes and status
 part of a table; hover the status for why).
 It uses the time range bar at the top right.
 
+**Poll now** in the header polls this one device at once, outside its schedule,
+and refreshes the page's charts, health and poll history. It is shown only to
+an account with Monitoring write access and write access to the device's
+inventory group; the server checks both and answers `403` (read-only group,
+or no Monitoring write access) or `404` (a device the account may not see). A
+device another poll is already reading is not read twice. When the device is
+not polled by this server (a remote poller reads it, its address awaits
+confirmation, or it has no SNMP or ping monitoring) the header says why.
+
 **Health**, above the tabs and on every tab, answers why the device is
 flagged: its state (**OK**, **Warning**, **Critical**, **Down**,
 **Unreachable**), its open alert count (a link to **Alerts** filtered to
@@ -3766,6 +3775,7 @@ The full list is in [API reference](api-reference.md).
 | `GET/PUT /api/monitoring/hosts/{host_id}/route-watches`, `GET/PUT /api/monitoring/groups/{group_id}/route-watches` | Watched prefixes; `PUT` takes `{"watches": [{"prefix", "vrf", "expected_next_hop", "note"}]}` (at most 200) and replaces the host's or the group's |
 | `GET/POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{id}` | Suppressions |
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
+| `POST /api/monitoring/hosts/{host_id}/poll-now` | Poll one device now (needs write access to its group); the sweep's figures with `host_id` and a `message` saying why it was not polled; not refused while a fleet poll runs |
 | `GET /api/availability/summary?days=` (per host the time-weighted `uptime_pct`, the SLA summary's, `down_seconds` and `unknown_seconds`; `uptime_pct` is `null` with no known state), `/outages`, `/transitions?host_id=&group_id=&entity_type=&start=&end=&days=&limit=` | Host availability. The state changes of `/transitions` are newest first; `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
 | `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts; each with `in_inventory` and the `alert` it counted on |
 | `GET /api/metrics/events?event_type=&severity=&host_id=&q=&since=&until=&limit=&offset=&with_total=` | Received syslog messages or traps, newest first; each with `in_inventory` and `alert` (`{id, rule_key, rule_name, rule_source, severity, acknowledged}` or null). `q` matches the message, sender address, hostname, OID or facility (case ignored); `since` (kept) and `until` (left out) are ISO 8601 times or `YYYY-MM-DD HH:MM:SS` UTC (anything else, or `until` not after `since`, is a `400`); `limit` up to 5000. `with_total=true` returns `{events, total}` with the number matching |

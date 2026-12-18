@@ -70,6 +70,7 @@ vi.mock('./DeviceInfoBar', () => ({ DeviceInfoBar: () => null }));
 vi.mock('./HealthLineCard', () => ({ HealthLineCard: () => null }));
 vi.mock('./HostDependencies', () => ({ HostDependencies: () => null }));
 vi.mock('./PollHistory', () => ({ PollHistory: () => null }));
+vi.mock('./PollNowButton', () => ({ PollNowButton: () => null }));
 vi.mock('./CustomValuesCard', () => ({ CustomValuesCard: () => null }));
 
 function render(entries: string[]) {

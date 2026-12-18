@@ -4308,6 +4308,44 @@ async def monitoring_poll_now(request: Request):
     return result
 
 
+@router.post("/api/monitoring/hosts/{host_id}/poll-now")
+@scoped("host")
+async def monitoring_poll_host_now(host_id: int, request: Request):
+    """Poll one device now, outside its schedule (the device page's Poll now).
+    Needs write access to the device's inventory group; a poll of that device
+    already running is joined, not repeated (``_HOST_POLLS_RUNNING``). It does
+    not take the fleet poll lock, so a fleet sweep does not refuse it. The
+    answer is the sweep's, with ``message`` saying why the device was left
+    out when it was not polled."""
+    await _require_critical_host(request, host_id, write=True)
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    result = await _run_monitoring_poll_once(force=True, host_ids=frozenset({int(host_id)}))
+    message = ""
+    if not result.get("hosts_polled"):
+        if result.get("errors"):
+            message = "The poll of this device failed or timed out. Poll history shows what it read."
+        else:
+            message = (
+                result.get("remote_message")
+                or result.get("not_polled_message")
+                or (
+                    "This device's address awaits confirmation, so it was not polled."
+                    if result.get("skipped_reason")
+                    else ""
+                )
+                or "This device was not polled: it has no SNMP or ping monitoring set up."
+            )
+    await _audit(
+        "monitoring",
+        "poll.manual_host",
+        user=user,
+        detail=f"host_id={host_id} polled={result.get('hosts_polled', 0)} alerts={result.get('alerts_created', 0)}",
+        correlation_id=_corr_id(request),
+    )
+    return {**result, "host_id": int(host_id), "message": message}
+
+
 @router.post("/api/monitoring/poll-now/stream")
 @scoped("hosts")
 async def monitoring_poll_now_stream(request: Request):

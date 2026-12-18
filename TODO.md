@@ -2088,6 +2088,13 @@ not queued (each needs a choice first).
   interface table has no search, sort, alias or trend; the interface detail
   has no utilization percent, optic levels or connected device. **Finish:**
   each of those, the write actions shown only to who may use them.
+  Slice 1 of 6 done 2026-12-18: **per-device poll**: `POST /api/monitoring/hosts/{host_id}/poll-now` (feature
+  `monitoring` write, object write on the device's group, `404` outside the read scope, not refused by a fleet poll,
+  audited as `poll.manual_host`); **Poll now** in the device page header, hidden for read-only accounts and read-only
+  groups; files: `netcontrol/routes/monitoring.py`, `tests/test_monitoring_api.py`, `api/monitoring.ts`,
+  `pages/DeviceDetail/PollNowButton.tsx`, `PollNowButton.test.tsx`, `DeviceDetail.tsx`, `DeviceDetail.test.tsx`,
+  `docs/monitoring.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`, `CHANGELOG.md`. Left: neighbors list, map
+  link, interface search / sort / alias / trend, interface utilization percent, optic levels, connected device.
 - [ ] **MP-63 [M]: The map has a URL** - group, layout, overlay and focus
   are component state; one `topology_node_positions` layout serves every
   user. **Finish:** the map state in the URL, named views per user with the

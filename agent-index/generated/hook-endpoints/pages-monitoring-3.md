@@ -52,6 +52,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useUpdateSlaTarget`: `PUT /api/sla/targets/{id}` → `netcontrol/routes/monitoring.py:sla_target_update` · used by `pages/Monitoring/SlaTargetsTab.tsx`
 - `useDeleteSlaTarget`: `DELETE /api/sla/targets/{id}` → `netcontrol/routes/monitoring.py:sla_target_delete` · used by `pages/Monitoring/SlaTargetsTab.tsx`
 - `useEvaluateSla`: `POST /api/sla/evaluate` → `netcontrol/routes/monitoring.py:admin_evaluate_sla` · used by `pages/Monitoring/SlaTargetsTab.tsx`
+- `usePollHostNow`: `POST /api/monitoring/hosts/{hostId}/poll-now` → `netcontrol/routes/monitoring.py:monitoring_poll_host_now` · used by `pages/DeviceDetail/PollNowButton.tsx`
 - `streamPollNow`: `POST /api/monitoring/poll-now/stream` → `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` · used by `pages/Monitoring/pollNowStore.ts`
 - `useSyslogEvent`: `GET /api/metrics/events/{id}` → `netcontrol/routes/metrics_engine.py:trap_syslog_event_detail` · used by `pages/Monitoring/EventDetailModal.tsx`
 - `syslogEventsExportPath`: `/api/metrics/events/export` (link) → `netcontrol/routes/metrics_engine.py:trap_syslog_events_export` · used by `pages/Monitoring/EventsTab.tsx`

@@ -1602,6 +1602,37 @@ export function useEvaluateSla() {
   });
 }
 
+/** The answer of a poll of one device: the sweep's figures, and `message` saying why it was left out. */
+export interface HostPollNowResult {
+  host_id: number;
+  enabled: boolean;
+  hosts_polled: number;
+  alerts_created: number;
+  errors: number;
+  message: string;
+}
+
+/** Poll one device now (the device page's Poll now); needs write access to its group. */
+export function usePollHostNow(hostId: number) {
+  const qc = useQueryClient();
+  return useMutation<HostPollNowResult, Error, void>({
+    mutationFn: () => apiRequest(`/monitoring/hosts/${hostId}/poll-now`, { method: 'POST' }),
+    onSuccess: () => {
+      for (const key of [
+        'device-poll-history',
+        'device-health',
+        'device-alerts',
+        'metrics',
+        'interface-timeseries',
+        'monitoring-polls',
+        'monitoring-alerts',
+      ]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
 // ── Streaming poll-now ───────────────────────────────────────────────────
 
 export async function streamPollNow(

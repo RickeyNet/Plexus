@@ -2,7 +2,7 @@
 
 # API routes: monitoring
 
-Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
+Polling, alerts, flows, routes, probes, certificates, services (part 1 of 3). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/routes/baseline_alerting.py
 
@@ -61,79 +61,3 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `POST /api/monitoring/meraki-alerts/poll` → `poll_meraki_alerts_now_api` (admin_router) · deps: `require_admin`, `admin_session`
 - `POST /api/webhooks/meraki` → `meraki_webhook` (webhook_router) · deps: none declared
 - `PUT /api/monitoring/meraki-alerts/settings` → `update_meraki_alert_settings_api` (admin_router) · deps: `require_admin`, `admin_session`
-
-## netcontrol/routes/monitoring.py
-
-- `DELETE /api/availability/topology/mutes/{mute_id}` → `delete_topology_mute_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` → `forget_ipsec_peer` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `DELETE /api/monitoring/rules/{rule_id}` → `delete_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `DELETE /api/monitoring/suppressions/{suppression_id}` → `delete_alert_suppression_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `DELETE /api/sla/targets/{target_id}` → `sla_target_delete` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/admin/monitoring` → `admin_get_monitoring_config` (admin_router) · deps: `require_admin`
-- `GET /api/availability/outages` → `availability_outages_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/summary/export` → `availability_summary_export` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/summary` → `availability_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/topology/entity` → `topology_availability_entity_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/topology/metrics` → `topology_availability_metrics_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/topology/mutes` → `list_topology_mutes_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/topology/outages` → `topology_availability_outages_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/topology/summary` → `topology_availability_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/topology/transitions` → `topology_availability_transitions_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/availability/transitions` → `availability_transitions_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/interfaces/{host_id}/port/{if_index}` → `port_detail_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/interfaces/{host_id}/summary` → `interface_utilization_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alert-counts/by-rule` → `monitoring_open_alerts_by_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alert-guidance` → `monitoring_alert_guidance` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alerts/export` → `monitoring_alerts_export` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alerts/{alert_id}/correlation` → `get_alert_correlation` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alerts/{alert_id}/notes` → `list_alert_notes_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/health-rollup` → `monitoring_health_rollup` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/health-trend` → `monitoring_health_trend` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/alert-marks` → `monitoring_host_alert_marks` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/health-history` → `monitoring_host_health_history` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/health` → `monitoring_host_health` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/interfaces` → `get_interface_choices` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/ipsec-peers` → `get_ipsec_peers` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/hosts/{host_id}/vendor-status` → `monitoring_vendor_status` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/incidents/{incident_id}` → `monitoring_incident_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/incidents` → `monitoring_incidents` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/polls/export` → `monitoring_polls_export` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/polls/{host_id}/history` → `monitoring_poll_history` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/polls` → `monitoring_polls` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/routes/{host_id}` → `monitoring_route_snapshots` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/rules/{rule_id}` → `get_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/rules` → `list_alert_rules` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/summary` → `monitoring_summary` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/suppressions` → `list_alert_suppressions` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/sla/compliance/history` → `sla_compliance_history` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/sla/compliance` → `sla_compliance` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/sla/host/{host_id}` → `sla_host_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/sla/summary/export` → `sla_summary_export` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/sla/summary` → `sla_summary` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/sla/targets` → `sla_targets_list` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/admin/monitoring/run-now` → `admin_run_monitoring_now` (admin_router) · deps: `require_admin`
-- `POST /api/availability/topology/mutes/bulk-delete` → `bulk_delete_topology_mutes_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/availability/topology/mutes/bulk` → `bulk_create_topology_mutes_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/availability/topology/mutes` → `create_topology_mute_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/alerts/acknowledge-matching` → `acknowledge_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/alerts/bulk-acknowledge` → `bulk_acknowledge_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/alerts/bulk-resolve` → `bulk_resolve_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/alerts/{alert_id}/acknowledge` → `acknowledge_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/alerts/{alert_id}/notes` → `add_alert_note_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/alerts/{alert_id}/resolve` → `resolve_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/poll-now/stream` → `monitoring_poll_now_stream` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/poll-now` → `monitoring_poll_now` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/rules/test` → `test_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/rules` → `create_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/suppressions` → `create_alert_suppression_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/sla/evaluate` → `admin_evaluate_sla` (admin_router) · deps: `require_admin`
-- `POST /api/sla/targets` → `sla_target_create` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/admin/monitoring` → `admin_update_monitoring_config` (admin_router) · deps: `require_admin`
-- `PUT /api/monitoring/alerts/{alert_id}/owner` → `set_alert_owner_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/hosts/{host_id}/critical-interfaces` → `put_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/hosts/{host_id}/interfaces` → `put_interface_choice` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/rules/{rule_id}` → `update_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/sla/targets/{target_id}` → `sla_target_update` · deps: `require_auth`, `require_feature_method('monitoring')`

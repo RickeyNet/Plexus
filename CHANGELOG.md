@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: the device page has a **Poll now** button that polls that one device at once and refreshes its charts, health and poll history; it is shown only to accounts that may change monitoring and the device's inventory group, and says why when the device is not polled by this server.
 - Monitoring: the **Availability** and **SLA** lists (Availability & SLA) each have an **Export CSV** button that downloads the devices you may see for the period and group set (the SLA list also narrowed by its search), with their uptime, outage or latency figures; an empty result downloads just the column names.
 - Monitoring: the **Alerts** list and the **Events** list (syslog and traps) each have an **Export CSV** button that downloads every alert or event matching the filters you set, across all pages and only those you may see.
 - Monitoring: the **Devices** list has an **Export CSV** button that downloads every device matching the search and filters you set, across all pages and only those you may see, with its state, top reason, open alerts, CPU, memory, interface and tunnel counts, uptime and last poll.
