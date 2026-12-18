@@ -6,7 +6,12 @@ import { nextMenuIndex } from '@/components/menuNav';
 import { isSearchShortcut, searchTerm } from '@/lib/headerSearch';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
-const KIND_LABEL: Record<SearchResult['kind'], string> = { device: 'Device' };
+const KIND_LABEL: Record<SearchResult['kind'], string> = {
+  device: 'Device',
+  interface: 'Interface',
+  address: 'IP address',
+  mac: 'MAC address',
+};
 
 /**
  * The header search box. Ctrl+K (or "/" outside a field) focuses it, the arrow
@@ -105,7 +110,7 @@ export function HeaderSearch() {
         <ul className="header-search-list" id={listId} role="listbox" aria-label="Search results">
           {results.map((r, i) => (
             <li
-              key={`${r.kind}-${r.id}`}
+              key={`${r.kind}-${r.id}-${r.path}`}
               id={optionId(i)}
               role="option"
               aria-selected={i === active}

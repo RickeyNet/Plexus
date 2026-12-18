@@ -2013,8 +2013,13 @@ not queued (each needs a choice first).
   with Ctrl+K or /, arrow keys and Enter; files: `netcontrol/routes/global_search.py`,
   `routes/db/inventory.py`, `tests/test_global_search.py`, `components/HeaderSearch.tsx`,
   `api/search.ts`, `lib/headerSearch.ts`, `App.tsx`, `style.css`, `docs/dashboard.md`,
-  `docs/api-reference.md`, `CHANGELOG.md`. Left: interfaces, addresses, MAC addresses, alerts,
-  sites and integration entities.
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts, sites and integration entities.
+  Slice 2 of 4 done 2026-12-18: **interfaces, IP addresses and MAC addresses**: kinds `interface`
+  (monitoring), `address` (interface addresses with inventory, ARP entries with mac-tracking) and `mac`
+  (mac-tracking), each row tested against its host's object scope in SQL; files:
+  `netcontrol/routes/global_search.py`, `routes/db/inventory.py`, `routes/db/mac_tracking.py`,
+  `tests/test_global_search.py`, `components/HeaderSearch.tsx`, `api/search.ts`, `docs/dashboard.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts, sites and integration entities.
 - [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
   memory, errors and peak rate. **Finish:** a top list page with a chosen
   count for utilization percent, loss, response time, flapping interfaces

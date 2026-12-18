@@ -314,13 +314,18 @@ the interface errors are on its **Errors** tab.
 
 ## Header search
 
-The box at the top of every page finds devices by name, IP address or model (at least two characters).
+The box at the top of every page finds devices by name, IP address or model, interfaces by name, IP addresses
+(the addresses of a device's interfaces and the ARP entries its switches and routers learned) and MAC addresses
+(at least two characters; a MAC address needs four hex digits, written with or without `:`, `-` or `.`).
+An interface opens its device's Interfaces tab, a device address opens the device, and an ARP or MAC address opens
+the MAC Tracking search for it.
 Press **Ctrl+K** (**Cmd+K** on a Mac), or **/** when no text field has focus, to jump into it. Type, move through
 the matches with the **Up** and **Down** arrow keys, press **Enter** to open the device, or **Esc** to close the list.
-Matches that start with what you typed come first; the list shows at most eight devices.
+Matches that start with what you typed come first; the list shows at most eight of each kind.
 
-You see only devices you may read: a user limited to some inventory groups never gets a device of another group,
-and a user without the Inventory feature gets no devices. Interfaces, addresses, alerts, sites and integration
+You see only what you may read: a user limited to some inventory groups never gets a device, interface, address
+or MAC address of a device in another group. Each kind also needs its feature: Inventory for devices and device
+addresses, Monitoring for interfaces, MAC Tracking for ARP and MAC addresses. Alerts, sites and integration
 entities are not searched yet.
 
 ## Compare Metrics

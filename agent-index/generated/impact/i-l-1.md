@@ -117,26 +117,24 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 ## `interface_stats`
 
 - Created in: base schema
-- Queries (5):
+- Queries (6):
   - `routes/db/flows.py`: `get_flow_interface_names`
+  - `routes/db/inventory.py`: `search_interfaces`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
   - `routes/db/topology.py`: `get_interface_stats_by_hosts`, `get_interface_stats_for_host`, `upsert_interface_stats_batch`
-- Callers (14):
-  - `netcontrol/routes/circuits.py:_with_utilisation` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/flow_collector.py:_flow_interface` uses `get_flow_interface_names`
-  - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/metrics_engine.py:store_interface_ts_from_poll` uses `upsert_interface_stats_batch`
-  - `netcontrol/routes/monitoring.py:_critical_interfaces_payload` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_stats_by_hosts`
-  - `netcontrol/routes/routing.py:compliance_report` uses `hosts_with_neighbor_discovery`
-  - `netcontrol/routes/routing.py:suggestions` uses `hosts_with_neighbor_discovery` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_interface_stats_by_hosts`
-  - `netcontrol/routes/topology.py:_compute_util_map_and_links` uses `get_interface_stats_by_hosts`
-  - `netcontrol/routes/topology.py:_topology_stat_rows` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/topology.py:_write_links_and_stats` uses `upsert_interface_stats_batch`
-  - `netcontrol/telemetry_receiver.py:_fill_if_indexes` uses `get_interface_stats_for_host`
-  - `netcontrol/telemetry_receiver.py:store_samples` uses `get_interface_stats_for_host`
-- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py`, `tests/test_interface_rules.py` (+1)
+- Callers (15 in 9 files):
+  - `netcontrol/routes/circuits.py`: `_with_utilisation`
+  - `netcontrol/routes/flow_collector.py`: `_flow_interface`
+  - `netcontrol/routes/global_search.py`: `search`
+  - `netcontrol/routes/metrics_engine.py`: `compute_interface_rates`, `store_interface_ts_from_poll`
+  - `netcontrol/routes/monitoring.py`: `_critical_interfaces_payload`
+  - `netcontrol/routes/path_details.py`: `_attach_interfaces`
+  - `netcontrol/routes/routing.py`: `compliance_report`, `suggestions`
+  - `netcontrol/routes/topology.py` (4): `_build_topology`, `_compute_util_map_and_links`, `_topology_stat_rows` (+1)
+  - `netcontrol/telemetry_receiver.py`: `_fill_if_indexes`, `store_samples`
+- Routes (2): `GET /api/routing/suggestions`, `GET /api/search`
+- Requested by (2): `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
+- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+2)
 
 ## `interface_ts`
 
@@ -175,3 +173,12 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
   - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
 - Candidate tests: `tests/test_interface_ts_rollups.py`
+
+## `interface_ts_tier_coverage`
+
+- Created in: base schema, 0200_interface_history_tiers
+- Queries (2):
+  - `routes/db/interface_history.py`: `get_interface_tier_coverage`, `rollup_interface_tier`
+- Callers (1):
+  - `netcontrol/interface_history.py:run_tier_rollup` uses `get_interface_tier_coverage`, `rollup_interface_tier`
+- Candidate tests: `tests/test_interface_history_tiers.py`

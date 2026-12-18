@@ -54,6 +54,8 @@ __all__ = [
     "get_hosts_by_ids",
     "get_all_hosts",
     "search_hosts",
+    "search_host_addresses",
+    "search_interfaces",
     "find_host_by_ip",
     "find_hosts_by_ips",
     "find_hosts_by_hostname",
@@ -698,6 +700,63 @@ async def search_hosts(search: str, *, host_ids: Iterable[int] | None = None, li
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+
+
+async def _search_host_rows(
+    sql_select: str, columns: tuple[str, ...], text: str, host_ids: Iterable[int] | None, limit: int, order: str
+) -> list[dict]:
+    """Rows of ``sql_select`` (a fixed ``SELECT .. FROM .. JOIN hosts h ..``
+    that ends before its WHERE) whose ``columns`` contain ``text`` (any case),
+    only those of hosts in ``host_ids`` (object scope; an empty set matches
+    nothing; ``None``: every host). ``h`` must be the owning host, so a row of
+    a deleted host never matches."""
+    text = str(text or "").strip().lower()
+    if not text:
+        return []
+    params: list[Any] = []
+    clauses = [search_clause(columns, text, params)]
+    cond, cond_params = group_ids_condition("h.id", host_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(max(1, int(limit)))
+    sql = sql_select + " WHERE " + " AND ".join(clauses) + " ORDER BY " + order + " LIMIT ?"  # nosec B608 - fixed text
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def search_interfaces(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Polled interfaces whose name contains ``search`` (any case), of hosts
+    in ``host_ids`` only. Rows of ``host_id``, ``if_index``, ``if_name`` and
+    ``hostname``, by interface and host name."""
+    rows = await _search_host_rows(
+        "SELECT s.host_id, s.if_index, s.if_name, h.hostname, h.ip_address FROM interface_stats s"
+        " JOIN hosts h ON h.id = s.host_id",
+        ("s.if_name",),
+        search,
+        host_ids,
+        limit,
+        "s.if_name, h.hostname, s.if_index",
+    )
+    return rows
+
+
+async def search_host_addresses(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Interface addresses of hosts (``host_ip_aliases``) containing ``search``,
+    of hosts in ``host_ids`` only. Rows of ``id``, ``ip_address``, ``host_id``
+    and ``hostname``, by address."""
+    return await _search_host_rows(
+        "SELECT a.id, a.ip_address, h.id AS host_id, h.hostname FROM host_ip_aliases a JOIN hosts h ON h.id = a.host_id",
+        ("a.ip_address",),
+        search,
+        host_ids,
+        limit,
+        "a.ip_address, a.id",
+    )
 
 
 # The host columns ``get_all_hosts(equal=...)`` may compare (fixed identifiers).

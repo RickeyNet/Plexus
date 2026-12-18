@@ -95,11 +95,11 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 ## `host_ip_aliases`
 
 - Created in: base schema, 0053_add_host_ip_aliases
-- Queries (7):
+- Queries (8):
   - `routes/db/discovery_crawl.py`: `get_inventory_addresses`
   - `routes/db/flows.py`: `get_exporter_host_map`
-  - `routes/db/inventory.py` (5): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+2)
-- Callers (18 in 18 files):
+  - `routes/db/inventory.py` (6): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+3)
+- Callers (19 in 19 files):
   - `netcontrol/discovery_crawl.py`: `crawl`
   - `netcontrol/integrations/apc/traps.py`: `find_ups_host`
   - `netcontrol/integrations/meraki/enrich.py`: `load_inventory_index`
@@ -109,6 +109,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/neighbor_alerts.py`: `subjects`
   - `netcontrol/routes/cato_egress_check.py`: `_host_of`
   - `netcontrol/routes/discovery_crawl.py`: `add_finds`
+  - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/inventory.py`: `_sync_group_hosts`
   - `netcontrol/routes/inventory_collection.py`: `_store_identity`
   - `netcontrol/routes/meraki_topology.py`: `_inventory_forwarding`
@@ -118,9 +119,9 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/path_tests.py`: `_name_hops`
   - `netcontrol/routes/routing.py`: `suggestions`
   - `netcontrol/routes/topology.py`: `_build_topology`
-- Routes (2): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`
-- Requested by (3): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`
-- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+6)
+- Routes (3): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`, `GET /api/search`
+- Requested by (4): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
+- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_global_search.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py` (+7)
 
 ## `host_poller_assignments`
 
