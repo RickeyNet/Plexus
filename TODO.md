@@ -1985,8 +1985,13 @@ not queued (each needs a choice first).
   `pages/MetricCompare/MetricCompare.tsx`, tests beside them, `App.tsx`,
   `lib/pageLoaders.ts`, `lib/breadcrumbs.ts`, `lib/timeRangeMap.ts`,
   `components/Sidebar.tsx`, `docs/dashboard.md`, `CHANGELOG.md`. Left: second
-  axis, one cursor across charts, MP-58 marks, opened from a device, an
-  interface and an alert.
+  MP-58 marks, opened from a device, an interface and an alert.
+  Slice 2 of 4 done 2026-12-18: **one cursor and a second axis**: charts share
+  a cursor group and one time window (`lib/chartSync.ts`), and exactly two units
+  can share one chart with a right axis (`axes=2`); files: `lib/echart.tsx`,
+  `lib/chartSync.ts`, `lib/metricCompare.ts`, `MetricCompare.tsx`, tests beside
+  them, `docs/dashboard.md`, `CHANGELOG.md`. Left: MP-58 marks, opened from a
+  device, an interface and an alert.
 - [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,

@@ -11,6 +11,9 @@ export type CompareSeries =
 
 export type InterfaceField = 'in' | 'out' | 'util';
 
+/** The cursor group of the page's charts: pointing at one marks the same time on the rest. */
+export const COMPARE_CURSOR_GROUP = 'metric-compare';
+
 /** The most series on one page: each is a query and a line. */
 export const MAX_COMPARE_SERIES = 12;
 
@@ -81,25 +84,48 @@ export function seriesLabel(s: CompareSeries, hostName: string, ifName?: string)
 }
 
 export interface CompareChart {
-  /** `bps`, `%`, ` ms`: what every series of the chart is measured in. */
+  /** `bps`, `%`, ` ms`: what every series of the chart is measured in (on the left axis). */
   unit: string;
   series: TimeSeries[];
+  /** The unit of the series on the right axis, when the chart carries two units. */
+  secondUnit?: string;
 }
 
 /**
  * The charts for series with their points: one per unit, so a percentage and
  * a rate never share a value axis. Each series keeps its own sample times;
  * the chart's time axis puts them on one timeline. A series with no points
- * stays, so its legend entry says it has none.
+ * stays, so its legend entry says it has none. With `secondAxis` and exactly
+ * two units the two share one chart, the second unit on a right axis; with
+ * any other number of units the option does nothing.
  */
-export function compareCharts(entries: readonly { unit: string; series: TimeSeries }[]): CompareChart[] {
+export function compareCharts(
+  entries: readonly { unit: string; series: TimeSeries }[],
+  secondAxis = false,
+): CompareChart[] {
   const byUnit = new Map<string, CompareChart>();
   for (const e of entries) {
     const chart = byUnit.get(e.unit) ?? { unit: e.unit, series: [] };
     chart.series.push(e.series);
     byUnit.set(e.unit, chart);
   }
-  return [...byUnit.values()];
+  const charts = [...byUnit.values()];
+  if (secondAxis && charts.length === 2) {
+    const [left, right] = charts;
+    return [
+      {
+        unit: left.unit,
+        secondUnit: right.unit,
+        series: [...left.series, ...right.series.map((s) => ({ ...s, axis: 'second' as const }))],
+      },
+    ];
+  }
+  return charts;
+}
+
+/** Whether the page can draw its units on one chart with a second axis: exactly two units. */
+export function canShareAxes(units: readonly string[]): boolean {
+  return new Set(units).size === 2;
 }
 
 /** The URL values of a selection with one series added (no change when it is there or the cap is reached). */

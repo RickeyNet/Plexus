@@ -8,15 +8,19 @@ import { EmptyState } from '@/components/EmptyState';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
+import { chartTime } from '@/lib/chartLayout';
+import { sharedTimeWindow } from '@/lib/chartSync';
 import { parseBackendDate } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
 import {
+  COMPARE_CURSOR_GROUP,
   COMPARE_METRICS,
   INTERFACE_FIELDS,
   MAX_COMPARE_SERIES,
   type CompareSeries,
   type InterfaceField,
   type InterfaceRow,
+  canShareAxes,
   compareCharts,
   interfaceName,
   interfacePoints,
@@ -69,7 +73,18 @@ export function MetricCompare() {
     }
     return { s, read, unit: seriesUnit(s), series: { name: seriesLabel(s, hostName(s.hostId), ifName), data: points } };
   });
-  const charts = compareCharts(entries);
+  const units = entries.map((e) => e.unit);
+  const canShare = canShareAxes(units);
+  const shareAxes = canShare && params.get('axes') === '2';
+  const charts = compareCharts(entries, shareAxes);
+  // One time window for every chart, so a timestamp sits at the same place on each.
+  const timeWindow = sharedTimeWindow(charts, chartTime);
+  const setShareAxes = (on: boolean) => {
+    const next = new URLSearchParams(params);
+    if (on) next.set('axes', '2');
+    else next.delete('axes');
+    setParams(next, { replace: true });
+  };
   const failed = entries.filter((e) => e.read?.isError);
 
   return (
@@ -78,7 +93,7 @@ export function MetricCompare() {
       <PageHelp
         pageKey="metric-compare"
         title="Compare metrics"
-        text="Add the metrics of several devices and interfaces to see them on one timeline. Series measured in different units get their own chart. The selection is in the address, so a copied link shows the same lines."
+        text="Add the metrics of several devices and interfaces to see them on one timeline. Series measured in different units get their own chart, or share one with a second axis. Pointing at one chart marks the same time on the others. The selection is in the address, so a copied link shows the same lines."
       />
       <AddSeries
         hosts={hosts.data ?? []}
@@ -103,6 +118,12 @@ export function MetricCompare() {
           ))}
         </ul>
       )}
+      {canShare && (
+        <label className="form-check" style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+          <input type="checkbox" checked={shareAxes} onChange={(e) => setShareAxes(e.target.checked)} />
+          Draw both units on one chart with a second axis
+        </label>
+      )}
       {failed.map((e) => (
         <QueryError key={seriesKey(e.s)} what={e.series.name} query={e.read!} />
       ))}
@@ -110,9 +131,12 @@ export function MetricCompare() {
         <EmptyState message="No metrics chosen" description="Pick a device and a metric above and choose Add to draw it." compact />
       ) : (
         charts.map((c) => (
-          <section key={c.unit} aria-label={`Chart in ${c.unit.trim() || 'values'}`}>
+          <section key={`${c.unit}|${c.secondUnit ?? ''}`} aria-label={`Chart in ${[c.unit, c.secondUnit].filter((u) => u != null).map((u) => u!.trim() || 'values').join(' and ')}`}>
             <TimeSeriesChart
               series={c.series}
+              secondAxis={c.secondUnit != null ? { name: c.secondUnit.trim(), unit: c.secondUnit.trim() === 'bps' ? 'bps' : c.secondUnit } : undefined}
+              syncGroup={COMPARE_CURSOR_GROUP}
+              timeWindow={timeWindow}
               unit={c.unit === 'bps' ? undefined : c.unit}
               yAxisName={c.unit === 'bps' ? 'bps' : c.unit.trim()}
               downloadName={`compare-${c.unit.trim() || 'values'}`}

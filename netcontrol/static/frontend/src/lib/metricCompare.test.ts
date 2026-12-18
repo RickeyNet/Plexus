@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_COMPARE_SERIES,
+  canShareAxes,
   compareCharts,
   interfaceName,
   interfacePoints,
@@ -55,6 +56,20 @@ describe('compareCharts', () => {
     expect(charts.map((x) => [x.unit, x.series.map((s) => s.name)])).toEqual([['%', ['A', 'B']], ['bps', ['C']]]);
     expect(charts[0].series[0].data).toHaveLength(2);
     expect(charts[0].series[1].data).toHaveLength(1);
+  });
+
+  it('puts two units on one chart with the second on the right axis, only when asked and only for two', () => {
+    const e = (unit: string, name: string) => ({ unit, series: { name, data: [] } });
+    const two = [e('%', 'A'), e('bps', 'B'), e('%', 'C')];
+    expect(compareCharts(two)).toHaveLength(2);
+    const [c] = compareCharts(two, true);
+    expect(compareCharts(two, true)).toHaveLength(1);
+    expect([c.unit, c.secondUnit]).toEqual(['%', 'bps']);
+    expect(c.series.map((s) => [s.name, s.axis])).toEqual([['A', undefined], ['C', undefined], ['B', 'second']]);
+    expect(compareCharts([e('%', 'A')], true)[0].secondUnit).toBeUndefined();
+    expect(compareCharts([e('%', 'A'), e('bps', 'B'), e(' ms', 'C')], true)).toHaveLength(3);
+    expect(canShareAxes(['%', 'bps', '%'])).toBe(true);
+    expect(canShareAxes(['%'])).toBe(false);
   });
 
   it('is empty with no series', () => {

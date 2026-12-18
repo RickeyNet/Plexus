@@ -320,12 +320,15 @@ Packet loss, or an interface's in, out or utilization) and select **Add to
 chart**; select a series' name to remove it. Up to 12 series. Devices sampled
 at different times share the time axis, each drawn at its own sample times.
 Values in different units (percent, milliseconds, bits per second) are drawn
-in separate charts, one per unit. The series and the time range are in the
+in separate charts, one per unit. Pointing at one chart marks the same time
+(cursor and tooltip) on the others, and all charts share one time window. When
+exactly two units are chosen, **Draw both units on one chart with a second
+axis** puts the second unit on a right-hand axis (`axes=2` in the address;
+ignored for one unit or three). The series and the time range are in the
 address, so a copied link shows the same lines; a series in the link that is
 not known or not readable is left out.
 
-Left for later: a second value axis, one cursor across the charts, and the
-alert, change and deployment marks on this page.
+Left for later: the alert, change and deployment marks on this page.
 
 ## Custom dashboards
 
