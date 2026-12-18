@@ -6,6 +6,7 @@ import { authStatusQueryOptions, useAuthStatus } from '@/api/auth';
 import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { HeaderSearch } from '@/components/HeaderSearch';
 import { PageLoader } from '@/components/PageLoader';
 import { PathRedirect } from '@/components/PathRedirect';
 import { StarfieldCanvas } from '@/components/StarfieldCanvas';
@@ -196,6 +197,7 @@ export function App() {
         {/* One band: where you are on the left, the metric range on the right. */}
         <div className="shell-topbar">
           <Breadcrumb />
+          <HeaderSearch />
           <MetricTimeRangeBar />
         </div>
         <UpdateBanner />

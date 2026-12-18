@@ -4118,6 +4118,62 @@ code {
     margin-bottom: var(--space-4);
 }
 
+.header-search {
+    position: relative;
+    flex: 0 1 22rem;
+    margin-left: auto;
+}
+
+.header-search-input {
+    width: 100%;
+}
+
+.header-search-list {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    right: 0;
+    left: 0;
+    z-index: 50;
+    margin: 0;
+    padding: var(--space-1);
+    list-style: none;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.header-search-option,
+.header-search-empty {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-radius: var(--radius-md);
+}
+
+.header-search-option {
+    cursor: pointer;
+}
+
+.header-search-option.active {
+    background: var(--card-bg-hover);
+}
+
+.header-search-kind,
+.header-search-detail,
+.header-search-empty {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+.header-search-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .shell-topbar .time-range-bar {
     margin: 0;
 }

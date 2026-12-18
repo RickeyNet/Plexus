@@ -71,6 +71,7 @@ from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
+    global_search,
     notification_channels,
     object_changes,
     running_checks,
@@ -3137,6 +3138,8 @@ app.include_router(virtualization_admin_router, dependencies=[Depends(require_ad
 # its REST routes (checked per type in the router), scoped callers see only
 # the hosts, groups and backups of their inventory groups.
 app.include_router(object_changes.router, dependencies=[Depends(require_auth)])
+# Header search: each result kind checks its own feature and the caller's object scope.
+app.include_router(global_search.router, dependencies=[Depends(require_auth)])
 app.include_router(
     network_objects_host_router,
     dependencies=[Depends(require_auth), Depends(require_feature("reports"))],

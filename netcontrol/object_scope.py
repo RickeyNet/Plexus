@@ -160,6 +160,8 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     # The change log is open to every signed-in user; it filters by feature
     # per object type and by the caller's inventory groups itself.
     "netcontrol.routes.object_changes:router",
+    # Header search: open to every signed-in user; each kind checks its feature and the scope.
+    "netcontrol.routes.global_search:router",
     # Export templates: open to every signed-in user; a render checks the
     # object type's feature and loads through the type's scoped list.
     "netcontrol.routes.export_templates:router",

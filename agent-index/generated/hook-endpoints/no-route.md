@@ -14,5 +14,5 @@ Requests no registered route serves, and totals. Each exported `src/api/` functi
 
 ## Totals
 
-- 1099 hooks and functions send 1334 requests: 1330 matched, 4 with no registered route, 0 unresolved
+- 1100 hooks and functions send 1335 requests: 1331 matched, 4 with no registered route, 0 unresolved
 - 20 functions build `/api/` links; 12 requests and literals outside `src/api/`

@@ -60,6 +60,7 @@
 - `geo_aps.py`: geo_aps.py - AP planner API: Wi-Fi access points on floor plans and the Meraki floor plan import.
 - `geolocation.py`: geolocation.py - Site, floor, floor plan, and device placement API routes.
 - `git_sources.py`: Git data sources: CRUD, "Sync now", the periodic sync loop and the guard that keeps records a source owns read-only.
+- `global_search.py`: The header search: one box that finds things by name.
 - `graph_export.py`: graph_export.py -- Graph image export (PNG/SVG direct URLs)
 - `graph_templates.py`: graph_templates.py -- Cacti-parity graph template system
 - `graphql.py`: HTTP routes of the read-only GraphQL API.
@@ -140,4 +141,3 @@
 - `software_eol.py`: software_eol.py -- Software end of life per release series.
 - `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).
 - `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
-- `source_status.py`: Status-only reads of the topology sources.

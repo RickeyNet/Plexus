@@ -84,6 +84,10 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `PUT /api/geo/ap-sources/{source_id}` → `update_ap_source_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/floors/{floor_id}/aps/{ap_id}` → `update_floor_ap_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 
+## netcontrol/routes/global_search.py
+
+- `GET /api/search` → `search` · deps: `require_auth`
+
 ## netcontrol/routes/rest_pollers.py
 
 - `DELETE /api/rest-pollers/{poller_id}` → `delete_rest_poller_api` (admin_router) · deps: `require_admin`

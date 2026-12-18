@@ -31,6 +31,7 @@ from routes.db.change_events import tracks_changes
 from routes.db.custom_fields import purge_object_data
 from routes.db.device_model import link_host_hardware
 from routes.db.ipam import record_ip_assignment, record_ip_release
+from routes.db.like import search_clause
 from routes.db.network_objects import ensure_vrfs
 from routes.db.scalars import fetch_scalar
 
@@ -52,6 +53,7 @@ __all__ = [
     "get_hosts_for_group",
     "get_hosts_by_ids",
     "get_all_hosts",
+    "search_hosts",
     "find_host_by_ip",
     "find_hosts_by_ips",
     "find_hosts_by_hostname",
@@ -657,6 +659,39 @@ async def get_all_hosts(
     if limit is not None:
         sql += " LIMIT ? OFFSET ?"
         params.extend((int(limit), max(0, int(offset))))
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def search_hosts(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Hosts whose hostname, address or model contains ``search`` (any case),
+    best match first: a name or address that starts with the text, then the
+    rest by hostname. ``host_ids`` narrows to those ids (object scope; an
+    empty set matches nothing; ``None``: every host). At most ``limit`` rows
+    of ``id``, ``hostname``, ``ip_address``, ``model``, ``device_type`` and
+    ``status``."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list[Any] = []
+    clauses = [search_clause(("hostname", "ip_address", "model"), text, params)]
+    cond, cond_params = group_ids_condition("id", host_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    prefix = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    params.extend((prefix, prefix))
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT id, hostname, ip_address, model, device_type, status FROM hosts WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (LOWER(COALESCE(hostname, '')) LIKE ? ESCAPE '\\' OR COALESCE(ip_address, '') LIKE ? ESCAPE '\\') DESC,"
+        " hostname, ip_address, id LIMIT ?"
+    )
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(sql, tuple(params))

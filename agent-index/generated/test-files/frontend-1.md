@@ -80,6 +80,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `floorImage.test.ts`
 - `formatCount.test.ts`
 - `hardware.test.ts`
+- `headerSearch.test.ts`
 - `healthReason.test.ts`: The reason line and link of every host health reason kind (netcontrol/host_health.py), the state badge and the windows in force.
 - `help.test.ts`
 - `ipNetwork.test.ts`

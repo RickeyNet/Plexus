@@ -25,6 +25,6 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 | [pages-admin-2.md](pages-admin-2.md) | Modules imported mostly by `pages-admin` files (part 2 of 3) | 13.8 |
 | [pages-admin-3.md](pages-admin-3.md) | Modules imported mostly by `pages-admin` files (part 3 of 3) | 5.1 |
 | [pages-other.md](pages-other.md) | Modules imported mostly by `pages-other` files | 2.2 |
-| [components.md](components.md) | Modules imported mostly by `components` files | 1.2 |
+| [components.md](components.md) | Modules imported mostly by `components` files | 1.4 |
 | [outside-api.md](outside-api.md) | Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/` | 2.4 |
 | [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.2 |

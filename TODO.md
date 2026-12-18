@@ -2008,6 +2008,13 @@ not queued (each needs a choice first).
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,
   opened from the keyboard.
+  Slice 1 of 4 done 2026-12-18: **header search for devices**: `GET /api/search?q=` (readable
+  devices by name, address or model, scoped and feature gated) and a box in the header opened
+  with Ctrl+K or /, arrow keys and Enter; files: `netcontrol/routes/global_search.py`,
+  `routes/db/inventory.py`, `tests/test_global_search.py`, `components/HeaderSearch.tsx`,
+  `api/search.ts`, `lib/headerSearch.ts`, `App.tsx`, `style.css`, `docs/dashboard.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`. Left: interfaces, addresses, MAC addresses, alerts,
+  sites and integration entities.
 - [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
   memory, errors and peak rate. **Finish:** a top list page with a chosen
   count for utilization percent, loss, response time, flapping interfaces
