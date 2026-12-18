@@ -21,7 +21,9 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.integrations.cloud_addresses import held_addresses
 from netcontrol.integrations.pathtrace.engine import Tracer
+from netcontrol.integrations.pathtrace.name_owner import network_of
 from netcontrol.integrations.pathtrace.route_tables import interface_key
 from netcontrol.object_scope import group_filter
 from netcontrol.routes.metrics_engine import _counter_delta, _parse_db_time
@@ -98,6 +100,8 @@ async def _end_access(address: str, node: Any, tracer: Tracer, scope: dict[str, 
         if seen:
             mac, location, cloud = seen[0]["mac_address"], seen[0]["location"], seen[0]["cloud"]
             by_address = True
+    if cloud:
+        cloud = _cloud_holder_at(address, node, tracer, cloud)
     if mac and not by_address:
         found = await db.get_mac_endpoint_locations([mac], **scope)
         location = found.get(mac) or location
@@ -126,6 +130,26 @@ async def _end_access(address: str, node: Any, tracer: Tracer, scope: dict[str, 
     else:
         access["text"] = "Not known: no ARP, DHCP or client table entry holds this address."
     return access
+
+
+def _cloud_holder_at(address: str, node: Any, tracer: Tracer, newest: dict) -> dict | None:
+    """The cloud resource holding ``address`` in the VPC or VNet ``node``, as
+    networks and accounts may reuse a private address. ``newest``, the holder
+    of any network, when ``node`` is no cloud network or no network is known
+    to hold it; ``None`` when only other networks do."""
+    elsewhere = False
+    for org_ref, node_id, _provider in tracer.refs_of.get(node, []):
+        adapter = tracer.clouds.get(org_ref)
+        if adapter is None:
+            continue
+        for row in adapter.engine.resources():
+            network = network_of(row["meta"])
+            if not network or ipaddress.ip_address(address) not in held_addresses(row["resource_type"], row["meta"]):
+                continue
+            if adapter.node_of(network) == node_id:
+                return {"name": row.get("name") or row["rid"]}
+            elsewhere = True
+    return None if elsewhere else newest
 
 
 # ── The interfaces of each hop ───────────────────────────────────────────────
