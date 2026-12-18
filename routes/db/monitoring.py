@@ -44,6 +44,7 @@ _LATEST_POLL_OUTER_JOIN = latest_row_lateral("monitoring_polls", "host_id = h.id
 _LATEST_ROUTE_SNAPSHOT_JOIN = latest_row_lateral("route_snapshots", "host_id = h.id", "r")
 
 __all__ = [
+    "search_monitoring_alerts",
     "set_alert_created_hook",
     "set_alert_raised_hook",
     "set_alert_resolved_hook",
@@ -1408,6 +1409,38 @@ async def count_open_alerts_by_rule(*, group_ids: Iterable[int] | None = None) -
             metric = row["metric"] or ""
             by_metric[metric] = by_metric.get(metric, 0) + count
     return {"by_rule": by_rule, "by_metric": by_metric}
+
+
+async def search_monitoring_alerts(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Alerts whose message, metric, type, subject or host name contains ``search`` (any
+    case), unresolved ones first and then the newest. ``host_ids`` keeps only
+    the alerts of those inventory hosts (object scope; an empty set matches
+    nothing and so does an alert with no host; ``None``: every alert, hostless
+    ones too). Rows of ``id``, ``host_id``, ``alert_type``, ``metric``,
+    ``message``, ``severity``, ``state``, ``created_at``, ``hostname`` and
+    ``ip_address``."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list[Any] = []
+    clauses = [_search_clause(("a.message", "a.metric", "a.alert_type", "a.subject_name", "h.hostname"), text, params)]
+    cond, cond_params = group_ids_condition("a.host_id", host_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT a.id, a.host_id, a.alert_type, a.metric, a.message, a.severity, a.state, a.created_at,"
+        " h.hostname, h.ip_address FROM monitoring_alerts a LEFT JOIN hosts h ON h.id = a.host_id WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (a.state = 'resolved'), a.created_at DESC, a.id DESC LIMIT ?"
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
 
 
 async def get_monitoring_alert(alert_id: int) -> dict | None:

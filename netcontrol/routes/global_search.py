@@ -5,8 +5,8 @@ answers ``{"query", "results": [{"kind", "id", "title", "detail", "path"}]}``.
 It finds devices (inventory hosts by name, address or model), interfaces (by
 name; ``monitoring``), device addresses (interface addresses and ARP entries
 by IP; ``inventory`` and ``mac-tracking``) and MAC addresses (forwarding table
-entries; ``mac-tracking``), sites (``organization``) and integration entities
-(the entities integrations track, such as Meraki, Cato and OPNsense devices,
+entries; ``mac-tracking``), alerts (``monitoring``), sites (``organization``) and
+integration entities (the entities integrations track, such as Meraki, Cato and OPNsense devices,
 sites and uplinks, from ``monitoring``; cloud accounts and the resources
 discovered in them from ``cloud-visibility``).
 Each kind is a case of ``search`` with the feature
@@ -15,7 +15,8 @@ that reads it.
 Access follows the REST routes of each kind, not one feature: a caller gets a
 kind only when they hold its feature, and a caller limited to selected
 inventory groups (``netcontrol.object_scope``) gets only the rows of hosts they
-may read (every kind is a row of one host, tested against that host), so a
+may read (every kind is a row of one host, tested against that host; an alert
+with no host, such as one about a service, only for an unrestricted caller), so a
 result never names an object the caller could not open. Sites are tested
 against the caller's readable sites and carry no counts or tenant; a tracked
 entity is found only when it is matched to a host the caller may read (tested
@@ -134,6 +135,20 @@ def _entity_result(row: dict) -> dict:
     }
 
 
+def _alert_result(row: dict) -> dict:
+    where = str(row.get("hostname") or row.get("ip_address") or "").strip()
+    state = str(row.get("state") or "")
+    title = str(row.get("message") or "").strip() or str(row.get("metric") or row.get("alert_type") or "Alert")
+    parts = (str(row.get("severity") or "").capitalize(), state if state in ("acknowledged", "resolved") else "", where)
+    return {
+        "kind": "alert",
+        "id": int(row["id"]),
+        "title": title,
+        "detail": " · ".join(p for p in parts if p),
+        "path": f"/monitoring/alerts/{int(row['id'])}",
+    }
+
+
 def _device_result(row: dict) -> dict:
     name = str(row.get("hostname") or "").strip()
     address = str(row.get("ip_address") or "").strip()
@@ -181,6 +196,8 @@ async def search(
             results.extend(
                 _entity_result(r) for r in await db.search_topology_entities(text, host_ids=hosts, limit=cap)
             )
+        if allowed("monitoring"):
+            results.extend(_alert_result(r) for r in await db.search_monitoring_alerts(text, host_ids=hosts, limit=cap))
         if allowed("organization"):
             sites = await readable_site_ids(request)
             results.extend(_site_result(r) for r in await db.search_geo_sites(text, site_ids=sites, limit=cap))

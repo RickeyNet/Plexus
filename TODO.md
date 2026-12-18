@@ -2004,7 +2004,7 @@ not queued (each needs a choice first).
   keeps the other lines; files: `lib/metricCompare.ts`, `DeviceDetail.tsx`,
   `InterfaceDetail.tsx`, `AlertDetail.tsx`, tests, `docs/dashboard.md`,
   `CHANGELOG.md`. Left: none.
-- [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
+- [x] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,
   opened from the keyboard.
@@ -2028,6 +2028,10 @@ not queued (each needs a choice first).
   `netcontrol/routes/global_search.py`, `routes/db/geolocation.py`, `routes/db/cloud.py`,
   `routes/db/topology_availability.py`, `tests/test_global_search.py`, `components/HeaderSearch.tsx`, `api/search.ts`,
   `docs/dashboard.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: alerts.
+  Slice 4 of 4 done 2026-12-18: **alerts**: kind `alert` (feature `monitoring`; message, metric, type or device
+  name; only alerts of readable hosts, hostless alerts only for unrestricted callers; opens `/monitoring/alerts/<id>`);
+  files: `netcontrol/routes/global_search.py`, `routes/db/monitoring.py`, `tests/test_global_search.py`,
+  `components/HeaderSearch.tsx`, `api/search.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `CHANGELOG.md`. Left: none.
 - [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
   memory, errors and peak rate. **Finish:** a top list page with a chosen
   count for utilization percent, loss, response time, flapping interfaces

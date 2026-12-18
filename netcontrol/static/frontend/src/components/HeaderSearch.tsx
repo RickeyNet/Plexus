@@ -11,6 +11,7 @@ const KIND_LABEL: Record<SearchResult['kind'], string> = {
   interface: 'Interface',
   address: 'IP address',
   mac: 'MAC address',
+  alert: 'Alert',
   site: 'Site',
   integration: 'Integration',
 };

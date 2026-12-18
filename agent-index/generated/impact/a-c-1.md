@@ -74,7 +74,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/escalation_policies.py:_send_step` uses `record_escalation_step`
   - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_last_escalation_steps`
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_escalation_steps` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py` (+2)
+- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+3)
 
 ## `alert_external_tickets`
 

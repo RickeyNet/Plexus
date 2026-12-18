@@ -4,7 +4,7 @@ import { apiRequest } from './client';
 
 /** One header search result. `path` is the page it opens. */
 export interface SearchResult {
-  kind: 'device' | 'interface' | 'address' | 'mac' | 'site' | 'integration';
+  kind: 'device' | 'interface' | 'address' | 'mac' | 'alert' | 'site' | 'integration';
   id: number;
   title: string;
   detail: string;

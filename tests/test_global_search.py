@@ -351,3 +351,52 @@ def test_a_scoped_user_finds_only_entities_mapped_to_a_readable_host(admin, trac
 def test_tracked_entities_need_the_monitoring_feature(admin, tracked):
     plain = user_client(admin, "gs-ent-plain", features=["inventory"])
     assert _rows(plain.get("/api/search", params={"q": "gs-ent"}), "integration") == []
+
+
+# ── Alerts ──────────────────────────────────────────────────────────────────
+
+
+async def _seed_alerts(visible: int, hidden: int) -> dict:
+    import routes.database as db
+
+    ids = {
+        "mine": await db.create_monitoring_alert(
+            visible, None, "threshold", "cpu", "gs-alert cpu high", severity="critical"
+        ),
+        "other": await db.create_monitoring_alert(hidden, None, "threshold", "cpu", "gs-alert other cpu high"),
+        "nohost": await db.create_monitoring_alert(
+            None, None, "threshold", "cpu", "gs-alert no host", subject_kind="probe", subject_ref="1"
+        ),
+    }
+    return ids
+
+
+@pytest.fixture
+def alerts(admin, seeded):
+    import asyncio
+
+    return {**seeded, "alerts": asyncio.run(_seed_alerts(seeded["visible"], seeded["hidden"]))}
+
+
+def test_finds_alerts_and_opens_the_alert_page(admin, alerts):
+    found = _rows(admin.get("/api/search", params={"q": "gs-alert"}), "alert")
+    assert {r["id"] for r in found} == set(alerts["alerts"].values())
+    mine = next(r for r in found if r["id"] == alerts["alerts"]["mine"])
+    assert mine["title"] == "gs-alert cpu high"
+    assert mine["detail"].startswith("Critical") and "gs-visible-sw" in mine["detail"]
+    assert mine["path"] == f"/monitoring/alerts/{mine['id']}"
+    assert admin.get(mine["path"].replace("/monitoring/alerts/", "/api/monitoring/alerts/")).status_code == 200
+    assert [r["id"] for r in _rows(admin.get("/api/search", params={"q": "gs-visible"}), "alert")] == [mine["id"]]
+
+
+def test_a_scoped_user_finds_only_alerts_of_readable_hosts(admin, alerts):
+    user = user_client(admin, "gs-alert-user", features=["monitoring"], read_groups=[alerts["mine"]])
+    got = _rows(user.get("/api/search", params={"q": "gs-alert"}), "alert")
+    assert [r["id"] for r in got] == [alerts["alerts"]["mine"]]
+    for key in ("other", "nohost"):
+        assert user.get(f"/api/monitoring/alerts/{alerts['alerts'][key]}").status_code == 404
+
+
+def test_alerts_need_the_monitoring_feature(admin, alerts):
+    plain = user_client(admin, "gs-alert-plain", features=["inventory"])
+    assert _rows(plain.get("/api/search", params={"q": "gs-alert"}), "alert") == []
