@@ -328,7 +328,13 @@ ignored for one unit or three). The series and the time range are in the
 address, so a copied link shows the same lines; a series in the link that is
 not known or not readable is left out.
 
-Left for later: the alert, change and deployment marks on this page.
+Each chart also marks, as dashed lines, the alerts raised or cleared, the
+configuration changes and the deployments of the devices it draws (the same
+marks as on a device's charts), each labelled with its device. Only events
+inside the time the chart plots are marked, and a deployment or config change
+shows only to a user who may see those features.
+
+Left for later: opening the page from a device, an interface or an alert.
 
 ## Custom dashboards
 

@@ -17,7 +17,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
 - Routes (7): `GET /api/config-drift/events`, `GET /api/config-drift/events/{event_id}/history`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/hosts/{host_id}/change-marks`, `GET /api/config-drift/summary`, `GET /api/deployments/{deployment_id}/correlation` (+1)
-- Requested by (7): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/dashboard.ts:useHostConfigChangeMarks`, `api/deployments.ts:useAlertCorrelation` (+1)
+- Requested by (9): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/dashboard.ts:hostConfigChangeMarksQuery`, `api/dashboard.ts:useHostConfigChangeMarks` (+3)
 - Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+8)
 
 ## `config_snapshots`

@@ -52,8 +52,11 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useDeletePanel`: `DELETE /api/dashboards/{dashboardId}/panels/{panelId}` → `netcontrol/routes/dashboards.py:delete_panel_api` · used by `pages/Dashboard/DashboardViewer.tsx`
 - `useMetricsQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)
 - `useAnnotations`: `GET /api/annotations` → `netcontrol/routes/dashboards.py:get_annotations_api` · used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`
+- `hostAlertMarksQuery`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks`
 - `useHostAlertMarks`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks` · used by `pages/DeviceDetail/HostChart.tsx`
+- `hostConfigChangeMarksQuery`: `GET /api/config-drift/hosts/{hostId}/change-marks` → `netcontrol/routes/config_drift.py:host_config_change_marks`
 - `useHostConfigChangeMarks`: `GET /api/config-drift/hosts/{hostId}/change-marks` → `netcontrol/routes/config_drift.py:host_config_change_marks` · used by `pages/DeviceDetail/HostChart.tsx`
+- `hostDeploymentMarksQuery`: `GET /api/deployments/hosts/{hostId}/marks` → `netcontrol/routes/deployments.py:host_deployment_marks`
 - `useHostDeploymentMarks`: `GET /api/deployments/hosts/{hostId}/marks` → `netcontrol/routes/deployments.py:host_deployment_marks` · used by `pages/DeviceDetail/HostChart.tsx`
 - `useTopInterfaces`: `GET /api/dashboard/top-interfaces` → `netcontrol/routes/dashboards.py:dashboard_top_interfaces_api` · used by `pages/Dashboard/BandwidthTrendPanel.tsx`
 - `useTopInterfaceErrors`: `GET /api/dashboard/top-interface-errors` → `netcontrol/routes/dashboards.py:dashboard_top_interface_errors_api` · used by `pages/Dashboard/TopDevicesPanel.tsx`

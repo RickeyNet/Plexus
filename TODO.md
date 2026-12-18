@@ -1992,6 +1992,13 @@ not queued (each needs a choice first).
   `lib/chartSync.ts`, `lib/metricCompare.ts`, `MetricCompare.tsx`, tests beside
   them, `docs/dashboard.md`, `CHANGELOG.md`. Left: MP-58 marks, opened from a
   device, an interface and an alert.
+  Slice 3 of 4 done 2026-12-18: **MP-58 marks on the page**: each chart marks
+  the alerts, config changes and deployments of its devices inside the span it
+  plots, titled with the device, from the device pages' own queries
+  (`useCompareMarks`); files: `api/dashboard.ts`, `api/metricCompare.ts`,
+  `lib/metricCompare.ts`, `MetricCompare.tsx`, tests beside them,
+  `docs/dashboard.md`, `CHANGELOG.md`. Left: opened from a device, an interface
+  and an alert.
 - [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
   box in the header finds devices, interfaces, addresses, MAC addresses,
   alerts, sites and integration entities, scoped to what the user may read,

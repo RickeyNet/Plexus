@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 
 import { useInterfaceTimeSeries } from '@/api/deviceDetail';
 import { useHostOptions } from '@/api/inventory';
-import { useCompareData } from '@/api/metricCompare';
+import { useCompareData, useCompareMarks } from '@/api/metricCompare';
 import { EmptyState } from '@/components/EmptyState';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
@@ -22,6 +22,7 @@ import {
   type InterfaceRow,
   canShareAxes,
   compareCharts,
+  compareMarks,
   interfaceName,
   interfacePoints,
   parseSelection,
@@ -71,7 +72,7 @@ export function MetricCompare() {
         ifName = interfaceName(s.ifIndex, rows);
       }
     }
-    return { s, read, unit: seriesUnit(s), series: { name: seriesLabel(s, hostName(s.hostId), ifName), data: points } };
+    return { s, read, hostId: s.hostId, unit: seriesUnit(s), series: { name: seriesLabel(s, hostName(s.hostId), ifName), data: points } };
   });
   const units = entries.map((e) => e.unit);
   const canShare = canShareAxes(units);
@@ -79,6 +80,7 @@ export function MetricCompare() {
   const charts = compareCharts(entries, shareAxes);
   // One time window for every chart, so a timestamp sits at the same place on each.
   const timeWindow = sharedTimeWindow(charts, chartTime);
+  const markSets = useCompareMarks([...new Set(selection.map((s) => s.hostId))], range);
   const setShareAxes = (on: boolean) => {
     const next = new URLSearchParams(params);
     if (on) next.set('axes', '2');
@@ -93,7 +95,7 @@ export function MetricCompare() {
       <PageHelp
         pageKey="metric-compare"
         title="Compare metrics"
-        text="Add the metrics of several devices and interfaces to see them on one timeline. Series measured in different units get their own chart, or share one with a second axis. Pointing at one chart marks the same time on the others. The selection is in the address, so a copied link shows the same lines."
+        text="Add the metrics of several devices and interfaces to see them on one timeline. Series measured in different units get their own chart, or share one with a second axis. Pointing at one chart marks the same time on the others. Dashed lines mark the alerts, configuration changes and deployments of those devices. The selection is in the address, so a copied link shows the same lines."
       />
       <AddSeries
         hosts={hosts.data ?? []}
@@ -135,6 +137,7 @@ export function MetricCompare() {
             <TimeSeriesChart
               series={c.series}
               secondAxis={c.secondUnit != null ? { name: c.secondUnit.trim(), unit: c.secondUnit.trim() === 'bps' ? 'bps' : c.secondUnit } : undefined}
+              annotations={compareMarks(c, markSets, hostName)}
               syncGroup={COMPARE_CURSOR_GROUP}
               timeWindow={timeWindow}
               unit={c.unit === 'bps' ? undefined : c.unit}

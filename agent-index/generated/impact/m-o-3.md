@@ -99,7 +99,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
   - (+28 files)
 - Routes (20): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+14)
-- Requested by (18): `api/dashboard.ts:useHostAlertMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts` (+12)
+- Requested by (20): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+14)
 - Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+75)
 
 ## `monitoring_incidents`
@@ -178,3 +178,14 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_oncall_rotations` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
   - `netcontrol/routes/escalation_policies.py:update_oncall_rotation` uses `update_oncall_rotation` · `PUT /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
 - Candidate tests: `tests/test_escalation_policies.py`
+
+## `opnsense_alias_tables`
+
+- Created in: 0123_add_opnsense_alias_tables
+- Queries (3):
+  - `routes/db/opnsense_alias_tables.py`: `get_opnsense_alias_table_versions`, `get_opnsense_alias_tables`, `replace_opnsense_alias_tables`
+- Callers (3):
+  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_opnsense_alias_table_versions`, `get_opnsense_alias_tables`
+  - `netcontrol/routes/opnsense_collection.py:store_alias_tables` uses `replace_opnsense_alias_tables`
+  - `netcontrol/routes/opnsense_rules.py:alias_tables_for_host` uses `get_opnsense_alias_tables`
+- Candidate tests: `tests/test_opnsense_alias_tables.py`

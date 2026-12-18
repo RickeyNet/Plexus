@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
@@ -570,8 +570,8 @@ export interface HostAlertMark {
  * included), for the marks on its charts. Refetched each minute so a page
  * left open marks new alerts.
  */
-export function useHostAlertMarks(hostId: number | null | undefined, range: string) {
-  return useQuery<HostAlertMark[]>({
+export function hostAlertMarksQuery(hostId: number | null | undefined, range: string) {
+  return queryOptions<HostAlertMark[]>({
     queryKey: ['annotations', 'host-alerts', hostId, range],
     queryFn: async ({ signal }) => {
       const { start, end } = annotationWindow(range);
@@ -587,6 +587,10 @@ export function useHostAlertMarks(hostId: number | null | undefined, range: stri
   });
 }
 
+export function useHostAlertMarks(hostId: number | null | undefined, range: string) {
+  return useQuery(hostAlertMarksQuery(hostId, range));
+}
+
 /** One config change detected on a device. */
 export interface HostConfigChangeMark {
   id: number;
@@ -600,8 +604,8 @@ export interface HostConfigChangeMark {
  * The config changes detected on one device inside `range`, for the marks on
  * its charts. Empty for a user without Config Drift access (no retry).
  */
-export function useHostConfigChangeMarks(hostId: number | null | undefined, range: string) {
-  return useQuery<HostConfigChangeMark[]>({
+export function hostConfigChangeMarksQuery(hostId: number | null | undefined, range: string) {
+  return queryOptions<HostConfigChangeMark[]>({
     queryKey: ['annotations', 'host-config-changes', hostId, range],
     queryFn: async ({ signal }) => {
       const { start, end } = annotationWindow(range);
@@ -618,6 +622,10 @@ export function useHostConfigChangeMarks(hostId: number | null | undefined, rang
   });
 }
 
+export function useHostConfigChangeMarks(hostId: number | null | undefined, range: string) {
+  return useQuery(hostConfigChangeMarksQuery(hostId, range));
+}
+
 /** One deployment that targets a device. */
 export interface HostDeploymentMark {
   id: number;
@@ -632,8 +640,8 @@ export interface HostDeploymentMark {
  * the marks on its charts. Empty for a user without Deployments access (no
  * retry).
  */
-export function useHostDeploymentMarks(hostId: number | null | undefined, range: string) {
-  return useQuery<HostDeploymentMark[]>({
+export function hostDeploymentMarksQuery(hostId: number | null | undefined, range: string) {
+  return queryOptions<HostDeploymentMark[]>({
     queryKey: ['annotations', 'host-deployments', hostId, range],
     queryFn: async ({ signal }) => {
       const { start, end } = annotationWindow(range);
@@ -648,6 +656,10 @@ export function useHostDeploymentMarks(hostId: number | null | undefined, range:
     refetchInterval: 60_000,
     retry: false,
   });
+}
+
+export function useHostDeploymentMarks(hostId: number | null | undefined, range: string) {
+  return useQuery(hostDeploymentMarksQuery(hostId, range));
 }
 
 // ── Top interfaces by bandwidth (dashboard panel) ─────────────────────────

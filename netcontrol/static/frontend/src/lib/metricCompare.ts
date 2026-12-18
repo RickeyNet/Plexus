@@ -1,4 +1,7 @@
-import type { TimeSeries } from './echart';
+import type { HostMarkSet } from '@/api/metricCompare';
+
+import { alertMarks, configChangeMarks, deploymentMarks, marksWithin } from './alertMarks';
+import type { ChartAnnotation, TimeSeries } from './echart';
 
 /**
  * The series of the metric comparison page. A series is one metric of one
@@ -87,6 +90,8 @@ export interface CompareChart {
   /** `bps`, `%`, ` ms`: what every series of the chart is measured in (on the left axis). */
   unit: string;
   series: TimeSeries[];
+  /** The devices whose series the chart draws, each once. */
+  hostIds: number[];
   /** The unit of the series on the right axis, when the chart carries two units. */
   secondUnit?: string;
 }
@@ -100,13 +105,14 @@ export interface CompareChart {
  * any other number of units the option does nothing.
  */
 export function compareCharts(
-  entries: readonly { unit: string; series: TimeSeries }[],
+  entries: readonly { unit: string; series: TimeSeries; hostId?: number }[],
   secondAxis = false,
 ): CompareChart[] {
   const byUnit = new Map<string, CompareChart>();
   for (const e of entries) {
-    const chart = byUnit.get(e.unit) ?? { unit: e.unit, series: [] };
+    const chart = byUnit.get(e.unit) ?? { unit: e.unit, series: [], hostIds: [] };
     chart.series.push(e.series);
+    if (e.hostId != null && !chart.hostIds.includes(e.hostId)) chart.hostIds.push(e.hostId);
     byUnit.set(e.unit, chart);
   }
   const charts = [...byUnit.values()];
@@ -116,11 +122,33 @@ export function compareCharts(
       {
         unit: left.unit,
         secondUnit: right.unit,
+        hostIds: [...new Set([...left.hostIds, ...right.hostIds])],
         series: [...left.series, ...right.series.map((s) => ({ ...s, axis: 'second' as const }))],
       },
     ];
   }
   return charts;
+}
+
+/**
+ * The event marks of one chart: the alerts, config changes and deployments of
+ * the devices it draws, each titled with its device ("edge-sw1: Raised cpu
+ * (critical)"), and only those inside the span its own series plot, so an event
+ * of another time never stretches the axis and a chart without samples has
+ * none.
+ */
+export function compareMarks(
+  chart: Pick<CompareChart, 'hostIds' | 'series'>,
+  sets: readonly HostMarkSet[],
+  hostName: (id: number) => string,
+): ChartAnnotation[] {
+  const marks: ChartAnnotation[] = [];
+  for (const set of sets) {
+    if (!chart.hostIds.includes(set.hostId)) continue;
+    const own = [...alertMarks(set.alerts), ...configChangeMarks(set.changes), ...deploymentMarks(set.deployments)];
+    for (const m of own) marks.push({ ...m, title: `${hostName(set.hostId)}: ${m.title ?? ''}` });
+  }
+  return marksWithin(marks, chart.series);
 }
 
 /** Whether the page can draw its units on one chart with a second axis: exactly two units. */

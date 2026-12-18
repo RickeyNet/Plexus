@@ -4,6 +4,7 @@ import {
   MAX_COMPARE_SERIES,
   canShareAxes,
   compareCharts,
+  compareMarks,
   interfaceName,
   interfacePoints,
   parseSelection,
@@ -98,5 +99,53 @@ describe('interface rows', () => {
     expect(seriesLabel(ifIn, 'edge-1', 'Gi0/1')).toBe('edge-1 · Gi0/1 in');
     expect(seriesLabel(ifIn, 'edge-1')).toBe('edge-1 · if 3 in');
     expect(seriesLabel(cpu, 'edge-1')).toBe('edge-1 · CPU');
+  });
+});
+
+describe('compareMarks', () => {
+  const series = [{ name: 'A', data: [{ time: '2026-01-01T00:00:00Z', value: 1 }, { time: '2026-01-01T01:00:00Z', value: 2 }] }];
+  const name = (id: number) => (id === 1 ? 'edge-sw1' : 'core-rtr1');
+  const sets = [
+    {
+      hostId: 1,
+      alerts: [
+        { id: 1, metric: 'cpu', severity: 'critical', message: '', created_at: '2026-01-01T00:30:00Z', cleared_at: '2026-01-01T03:00:00Z' },
+      ],
+      changes: [{ id: 2, status: 'open', diff_lines_added: 3, diff_lines_removed: 1, detected_at: '2026-01-01T01:00:00Z' }],
+      deployments: [],
+    },
+    {
+      hostId: 2,
+      alerts: [],
+      changes: [{ id: 3, status: 'open', diff_lines_added: 1, diff_lines_removed: 0, detected_at: '2026-01-01T00:10:00Z' }],
+      deployments: [{ id: 4, name: 'ntp', status: 'ok', started_at: '2025-12-31T23:00:00Z', finished_at: null }],
+    },
+  ];
+
+  it('keeps the marks of the chart devices inside its plotted span, titled with the device', () => {
+    const marks = compareMarks({ hostIds: [1], series }, sets, name);
+    expect(marks.map((m) => m.title)).toEqual(['edge-sw1: Raised cpu (critical)', 'edge-sw1: Config change (+3 -1)']);
+  });
+
+  it('draws the marks of every device of a mixed chart, dropping those outside the range', () => {
+    const marks = compareMarks({ hostIds: [1, 2], series }, sets, name);
+    expect(marks.map((m) => m.title)).toEqual([
+      'edge-sw1: Raised cpu (critical)',
+      'edge-sw1: Config change (+3 -1)',
+      'core-rtr1: Config change (+1 -0)',
+    ]);
+  });
+
+  it('has no marks for a device not on the chart, without samples, or without events', () => {
+    expect(compareMarks({ hostIds: [3], series }, sets, name)).toEqual([]);
+    expect(compareMarks({ hostIds: [1], series: [{ name: 'A', data: [] }] }, sets, name)).toEqual([]);
+    expect(compareMarks({ hostIds: [1], series }, [{ hostId: 1, alerts: [], changes: [], deployments: [] }], name)).toEqual([]);
+  });
+
+  it('records the devices of each chart, once, also on a shared-axis chart', () => {
+    const e = (unit: string, hostId: number) => ({ unit, hostId, series: { name: `${unit}${hostId}`, data: [] } });
+    const entries = [e('%', 1), e('bps', 2), e('%', 1)];
+    expect(compareCharts(entries).map((c) => c.hostIds)).toEqual([[1], [2]]);
+    expect(compareCharts(entries, true)[0].hostIds).toEqual([1, 2]);
   });
 });

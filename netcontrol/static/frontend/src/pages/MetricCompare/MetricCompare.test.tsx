@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ charts: [] as { unit?: string; names: string[]; counts: number[]; second?: string; axes: (string | undefined)[]; group?: string; window?: readonly [number, number] }[] }));
+const state = vi.hoisted(() => ({ charts: [] as { unit?: string; names: string[]; counts: number[]; second?: string; axes: (string | undefined)[]; marks: string[]; group?: string; window?: readonly [number, number] }[] }));
 
 vi.mock('@/api/inventory', () => ({
   useHostOptions: () => ({
@@ -14,6 +14,16 @@ vi.mock('@/api/inventory', () => ({
 }));
 vi.mock('@/api/deviceDetail', () => ({ useInterfaceTimeSeries: () => ({ data: undefined }) }));
 vi.mock('@/api/metricCompare', () => ({
+  // Host 1 has an event inside the sampled span and one a day before it; host 2 has one inside.
+  useCompareMarks: (ids: number[]) =>
+    ids.map((hostId) => ({
+      hostId,
+      alerts: hostId === 1 ? [{ id: 1, metric: 'cpu', severity: 'critical', message: '', created_at: '2026-01-01 00:03:00', cleared_at: null }] : [],
+      changes: hostId === 1
+        ? [{ id: 2, status: 'open', diff_lines_added: 1, diff_lines_removed: 0, detected_at: '2025-12-31T00:00:00Z' }]
+        : [{ id: 3, status: 'open', diff_lines_added: 2, diff_lines_removed: 2, detected_at: '2026-01-01T00:05:00Z' }],
+      deployments: [],
+    })),
   // Two devices sampled at different times, and an interface with its own.
   useCompareData: (series: { kind: string }[]) =>
     series.map((s) =>
@@ -26,11 +36,11 @@ vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '6h' }
 vi.mock('@/lib/echart', () => ({
   TimeSeriesChart: (p: {
     unit?: string; yAxisName?: string; secondAxis?: { name: string }; syncGroup?: string; timeWindow?: readonly [number, number];
-    series: { name: string; axis?: string; data: unknown[] }[];
+    series: { name: string; axis?: string; data: unknown[] }[]; annotations?: { title?: string }[];
   }) => {
     state.charts.push({
       unit: p.yAxisName, names: p.series.map((s) => s.name), counts: p.series.map((s) => s.data.length),
-      second: p.secondAxis?.name, axes: p.series.map((s) => s.axis), group: p.syncGroup, window: p.timeWindow,
+      second: p.secondAxis?.name, axes: p.series.map((s) => s.axis), group: p.syncGroup, window: p.timeWindow, marks: (p.annotations ?? []).map((a) => a.title ?? ''),
     });
     return null;
   },
@@ -94,6 +104,14 @@ describe('MetricCompare', () => {
     render('?axes=2&s=m:1:cpu_percent&s=m:2:cpu_percent');
     expect(state.charts).toHaveLength(1);
     expect(state.charts[0].second).toBeUndefined();
+  });
+
+  it('marks each chart with the events of its own devices inside the plotted span only', () => {
+    render('?s=m:1:cpu_percent&s=m:2:cpu_percent&s=i:1:3:in');
+    expect(state.charts.map((c) => c.marks)).toEqual([
+      ['edge-sw1: Raised cpu (critical)', 'core-rtr1: Config change (+2 -2)'],
+      ['edge-sw1: Raised cpu (critical)'],
+    ]);
   });
 
   it('lists a series to remove for each one chosen', () => {
