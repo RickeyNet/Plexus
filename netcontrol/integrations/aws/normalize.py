@@ -118,6 +118,12 @@ REDSHIFT_TYPE = "redshift_cluster"
 REDSHIFT_WORKGROUP_TYPE = "redshift_serverless_workgroup"
 REDSHIFT_ENDPOINT_TYPE = "redshift_vpc_endpoint"
 
+# The private addresses of every network interface of one VPC
+# (``collect.vpc_network_interfaces_resources``): read by the path trace
+# only (``reachability.Reachability.interfaces_at``), never drawn or indexed,
+# so an address an instance or service holds is not listed twice.
+NETWORK_INTERFACES_TYPE = "vpc_network_interfaces"
+
 
 _RDS_DETAILS = (("Class", "instance_class"), ("Multi-AZ", "multi_az"), ("Public", "publicly_accessible"))
 _CACHE_DETAILS = (("Node type", "node_type"), ("Subnet group", "subnet_group"))

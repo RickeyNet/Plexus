@@ -754,6 +754,35 @@ being *unknown* whenever they match:
   several networks that share the name ask which one you mean. A private
   address no such service explains, held by several networks, is answered
   "is in several places".
+  A name no collected service has, at a private address that is in the
+  range of several networks while only one has a subnet for it, also asks
+  which network you mean: the subnet does not make the server that
+  network's. A cloud service is only known by name when its account's
+  role may list it (`redshift:DescribeClusters` and
+  `redshift:DescribeEndpointAccess` for Redshift).
+  Without those, the network interfaces still say where it is: AWS
+  discovery collects the private addresses of every network interface of
+  each VPC with `ec2:DescribeNetworkInterfaces` alone (in the read-only
+  set), and every address in use in a VPC is an interface's. A name no
+  collected service has, at a private address that a network interface of
+  exactly one VPC has, is traced to that VPC, with a note: "dw.example.com gives
+  the private address 10.0.1.140, which network interface eni-0abc
+  (RedshiftNetworkInterface, requested by amazon-redshift) has in Dev /
+  dev-vpc (us-east-1): traced there." A way that leads into another VPC
+  with the same range is then *unreachable*: "reaches Prod / prod-vpc
+  (us-east-1), not the server asked about in Dev / dev-vpc (us-east-1)".
+  When interfaces of several VPCs have the address, the trace asks which
+  of those you mean; when none has it, the rules above apply. A
+  destination node given with the name is used as it is. Azure and GCP
+  collect no network interfaces of their own for this.
+  A name no collected service has, of the kind collected services have
+  (it ends in the same three labels or more as one of theirs, as two
+  Redshift endpoints of a region do), is not taken for whatever holds its
+  address: the server may be in an account that is not collected and uses
+  the same range. Where the trace reaches a VPC or VNet with that address,
+  the result is *unreachable* when another service holds the address there
+  and *unknown* when nothing does. Add the account that has the server as a
+  source to trace to it.
 - **How a criterion is decided.** An application name matches when it is
   the same name (case, spaces and punctuation do not count) and does not
   when it is another; a name that holds the other (PAN-OS `youtube-base`
