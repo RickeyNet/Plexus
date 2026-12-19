@@ -37,3 +37,14 @@ export function searchTerm(text: string): string | null {
   const t = text.trim();
   return t.length >= SEARCH_MIN_LENGTH ? t : null;
 }
+
+/** What pressing Escape in the box does: close the list, and swallow the key only when it was open. */
+export function escapeAction(open: boolean): { close: true; preventDefault: boolean } {
+  return { close: true, preventDefault: open };
+}
+
+/** The line shown when the list has no results. */
+export function emptyListMessage(state: { isError: boolean; isFetching: boolean }): string {
+  if (state.isError) return 'Search failed. Try again.';
+  return state.isFetching ? 'Searching…' : 'No devices match.';
+}
