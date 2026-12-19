@@ -368,11 +368,15 @@ export function TimeSeriesChart({
     }
   };
 
+  // A numeric height is the plot's own: opening Stats adds the table below it
+  // instead of squeezing a short chart to a sliver. A text height (100%) fills a
+  // fixed box, so there the plot gives up room to the table.
+  const growForStats = showStats && canSave && typeof height === 'number';
   // The plot div keeps its place in the tree whether or not the button shows:
   // useEChart is bound to that element once, at mount.
   return (
-    <div style={{ position: 'relative', width: '100%', height }}>
-      <div ref={ref} style={{ width: '100%', height: '100%' }} />
+    <div style={{ position: 'relative', width: '100%', height: growForStats ? undefined : height, display: 'flex', flexDirection: 'column' }}>
+      <div ref={ref} style={growForStats ? { width: '100%', height, flex: '0 0 auto' } : { width: '100%', flex: '1 1 0', minHeight: 80 }} />
       {zoom && (
         <button
           type="button"
@@ -420,7 +424,7 @@ export function TimeSeriesChart({
       {canSave && showStats && (
         <div
           style={{
-            position: 'absolute', left: 8, right: 8, bottom: 8, maxHeight: '60%', overflow: 'auto',
+            flex: '0 1 auto', margin: '4px 8px 0', maxHeight: 160, overflow: 'auto',
             background: 'var(--surface, var(--bg))', border: '1px solid var(--border)', borderRadius: 6,
             padding: '4px 8px', fontSize: 12,
           }}
