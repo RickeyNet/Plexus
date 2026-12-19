@@ -68,7 +68,7 @@ cannot be made, hovering the button says so and a click tries again.
 chart shows as `<name>.csv`: a `Time (UTC)` column in ISO 8601 form (earliest
 first), then one column per series. A time one series has and another lacks
 leaves that cell blank, not 0. Two series with the same name get `(2)`, `(3)`
-after it. The file opens in a spreadsheet as UTF-8, and a series name that
+after it. With **Compare with previous** on, the previous period's columns are headed "<name> (previous) - time moved forward": their times are the original ones moved forward by the length of the range so they line up with the current period, not when the samples were taken. The file opens in a spreadsheet as UTF-8, and a series name that
 starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
 **Statistics.** A **Stats** button next to **CSV** opens a table over the bottom of the chart with the minimum, average, maximum and 95th percentile (nearest rank) of each series, in the chart's own units. Samples that are not numbers are skipped; a series with no samples shows "No data". Click **Stats** again to hide it.

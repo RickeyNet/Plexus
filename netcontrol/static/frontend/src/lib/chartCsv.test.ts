@@ -62,3 +62,13 @@ describe('downloadChartCsv', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('chartSeriesRows shifted series', () => {
+  it('says in the header that the times were moved forward', () => {
+    const rows = chartSeriesRows([
+      { name: 'cpu', data: [p('2026-01-02T00:00:00Z', 1)] },
+      { name: 'cpu (previous)', shifted: true, data: [p('2026-01-02T00:00:00Z', 2)] },
+    ]);
+    expect(rows[0]).toEqual(['Time (UTC)', 'cpu', 'cpu (previous) - time moved forward']);
+  });
+});

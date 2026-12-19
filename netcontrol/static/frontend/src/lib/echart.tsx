@@ -27,6 +27,8 @@ export interface TimeSeries {
   area?: boolean;
   /** `second` plots the series on the chart's second value axis (`secondAxis`). */
   axis?: 'second';
+  /** The times were moved forward from an earlier period (Compare with previous). */
+  shifted?: boolean;
 }
 
 /** A second value axis, on the right, for series measured in another unit. */

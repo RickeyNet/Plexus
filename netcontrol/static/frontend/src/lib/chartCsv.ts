@@ -5,6 +5,8 @@ import { downloadText, safeFileName, toCsv, type CsvCell } from './csv';
 export interface CsvSeries {
   name: string;
   data: readonly { time: string; value: number }[];
+  /** Its times were moved forward (the period before, shown over this range). */
+  shifted?: boolean;
 }
 
 /** A time as the chart read it: UTC ISO text for a real time, the original text otherwise. */
@@ -18,7 +20,8 @@ function timeKey(time: string): { sort: number; text: string } {
 function columnNames(series: readonly CsvSeries[]): string[] {
   const seen = new Map<string, number>();
   return series.map((s, i) => {
-    const base = s.name.trim() || `Series ${i + 1}`;
+    const named = s.name.trim() || `Series ${i + 1}`;
+    const base = s.shifted ? `${named} - time moved forward` : named;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     return n === 1 ? base : `${base} (${n})`;
