@@ -86,4 +86,15 @@ describe('graph template helpers', () => {
     );
     expect(series[0].data[0].value).toBe(9);
   });
+
+  it('draws one line per row of a metric recorded per row', () => {
+    const rows = [
+      { sampled_at: '2026-12-18 10:01:00', value: 3, labels_json: '{"name": "Gi0/2"}' },
+      { sampled_at: '2026-12-18 10:01:00', value: 1, labels_json: '{"name": "Gi0/1"}' },
+      { sampled_at: '2026-12-18 10:00:00', value: 2, labels_json: '{"name": "Gi0/1"}' },
+    ];
+    const { series } = templateSeries([item(1, 'if_in_errors', 'Errors') as never], { if_in_errors: rows });
+    expect(series.map((s) => s.name)).toEqual(['Errors (Gi0/2)', 'Errors (Gi0/1)']);
+    expect(series[1].data.map((p) => p.value)).toEqual([2, 1]);
+  });
 });
