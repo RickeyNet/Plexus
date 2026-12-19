@@ -202,6 +202,27 @@ def test_a_failure_while_storing_leaves_no_partial_dashboard(admin) -> None:
     assert asyncio.run(pg_raw.fetchval("SELECT count(*) FROM dashboard_panels")) == 0
 
 
+def test_a_host_or_group_of_odd_digits_is_not_a_server_error(admin) -> None:
+    """A superscript digit is a name, and thousands of digits an id that
+    names nothing: neither makes int() raise into a 500."""
+    doc = _doc(admin)
+    before = _count()
+    for query, status in (
+        ({"host": "\u00b2"}, 201),
+        ({"group": "\u0663"}, 201),
+        ({"host": "1" * 5000}, 422),
+        ({"group": "9" * 19}, 422),
+    ):
+        d = copy.deepcopy(doc)
+        d["panels"][0]["metric_query"].update(query)
+        resp = admin.post("/api/dashboards/import", json=d)
+        assert resp.status_code == status, (query, resp.text)
+        if status == 422:
+            key = next(iter(query))
+            assert f"panels[0].metric_query.{key}" in resp.json()["detail"]["fields"]
+    assert _count() == before + 2
+
+
 def test_a_host_or_group_the_caller_may_not_read_is_refused(admin) -> None:
     async def seed() -> tuple[int, int, int, int]:
         shown, hidden = await db.create_group("imp-shown"), await db.create_group("imp-hidden")

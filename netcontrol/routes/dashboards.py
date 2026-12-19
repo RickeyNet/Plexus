@@ -257,7 +257,16 @@ def _query_ref(query: dict, key: str) -> int | None:
     name, ``*`` or blank names none."""
     value = query.get(key)
     text = str(value).strip() if value is not None else ""
-    return int(text) if text.isdigit() else None
+    # Only plain 0-9 digits are an id: str.isdigit() also accepts characters
+    # such as a superscript two, which int() rejects. A run too long for a
+    # database id (int() also refuses thousands of digits) is capped at a value
+    # no inventory row holds, so the import names it as unavailable.
+    if not (text.isascii() and text.isdigit()):
+        return None
+    return min(int(text), _NO_SUCH_ID) if len(text) <= 18 else _NO_SUCH_ID
+
+
+_NO_SUCH_ID = 2**31 - 1  # the largest id the inventory tables hold
 
 
 async def _checked_import(request: Request, document: Any) -> dict:
