@@ -221,6 +221,26 @@ describe('AlertsTab escalation badge', () => {
   });
 });
 
+describe('AlertsTab map link', () => {
+  it('links an alert with a device to the map zoomed in on it', () => {
+    state.alerts = [ALERT];
+    expect(render()).toContain('href="/topology?host=7"');
+  });
+
+  it('shows no map link for an alert with no device', () => {
+    state.alerts = [{ ...ALERT, host_id: null, hostname: null, subject_kind: 'probe', subject_ref: '5', subject_name: 'web check' }];
+    expect(render()).not.toContain('/topology?host=');
+  });
+
+  it('hides the map link from a user who may not open the map', () => {
+    auth.current = READ_ONLY;
+    state.alerts = [ALERT];
+    const html = render();
+    expect(html).toContain('edge-rtr-02.example.com');
+    expect(html).not.toContain('/topology?host=');
+  });
+});
+
 describe('AlertsTab', () => {
   it('asks the server for the open alerts, newest page first', () => {
     const html = render();
