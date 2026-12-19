@@ -2410,8 +2410,7 @@ async def _transfer_standby_gate(campaign_id, dev_id, ip, device_type, red, opti
         return None
     peer = red.get("peer_state") or "unknown"
     problem = (
-        f"Standby supervisor is {peer}, not STANDBY HOT - install add would not sync "
-        "packages to it and activate would be refused"
+        f"Standby is {peer}, not STANDBY HOT - install add would not sync packages to it and activate would be refused"
     )
     if options.get("allow_degraded_chassis"):
         await _emit(campaign_id, dev_id, "warn", f"Proceeding despite: {problem} (allow_degraded_chassis set)", host=ip)
@@ -2770,6 +2769,18 @@ async def _environment_problems(conn, device_type) -> list[str]:
         return []
 
 
+def _standby_name(modules: dict | None, stack_members: int = 0) -> str:
+    """What the redundancy peer is called in a message: ``standby switch``
+    on a stack (its standby member also reports STANDBY HOT, but it has no
+    supervisor), ``standby supervisor`` when ``show module`` lists one,
+    else plain ``standby``."""
+    if stack_members > 1:
+        return "standby switch"
+    if any(m.get("supervisor") for m in (modules or {}).get("modules") or []):
+        return "standby supervisor"
+    return "standby"
+
+
 async def _chassis_outstanding(
     conn,
     device_type,
@@ -2789,6 +2800,7 @@ async def _chassis_outstanding(
     """
     problems: list[str] = []
     red: dict | None = None
+    standby_peer = ""  # the peer's state when it is not STANDBY HOT and must be
     if standby != "skip":
         try:
             red = await _check_redundancy(conn, device_type)
@@ -2796,11 +2808,13 @@ async def _chassis_outstanding(
             if standby == "required":
                 problems.append(f"show redundancy did not answer ({exc})")
         else:
-            peer = (red or {}).get("peer_state") or "not reporting"
             if red is not None and not red.get("standby_hot"):
                 if standby == "required" or red.get("redundant"):
-                    problems.append(f"standby supervisor is {peer}, not STANDBY HOT")
+                    standby_peer = (red or {}).get("peer_state") or "not reporting"
     modules, note = await _read_upgrade_show(conn, device_type, "upgrade_module_show_command", "parse_module_state")
+    if standby_peer:
+        name = _standby_name(modules, len(baseline_stack or {}))
+        problems.append(f"{name} is {standby_peer}, not STANDBY HOT")
     if modules is not None:
         problems.extend(_module_problems(modules, expected_version, baseline_modules))
     elif baseline_modules is not None:
@@ -2817,8 +2831,11 @@ async def _chassis_outstanding(
     return problems, modules, red
 
 
-def _chassis_summary(modules: dict | None, red: dict | None, expected_version: str | None) -> str:
-    """``Modules: 7 ok, all on 17.15.05; standby supervisor STANDBY HOT``."""
+def _chassis_summary(
+    modules: dict | None, red: dict | None, expected_version: str | None, stack_members: int = 0
+) -> str:
+    """``Modules: 7 ok, all on 17.15.05; standby supervisor STANDBY HOT``
+    (``standby switch`` on a stack, ``_standby_name``)."""
     parts = []
     if modules:
         text = f"Modules: {len(modules.get('modules') or [])} ok"
@@ -2826,7 +2843,7 @@ def _chassis_summary(modules: dict | None, red: dict | None, expected_version: s
             text += f", all on {expected_version}"
         parts.append(text)
     if red and red.get("standby_hot"):
-        parts.append("standby supervisor STANDBY HOT")
+        parts.append(f"{_standby_name(modules, stack_members)} STANDBY HOT")
     return "; ".join(parts)
 
 
@@ -2856,7 +2873,7 @@ async def _wait_for_chassis_health(
             baseline_stack=baseline_stack,
         )
         if not problems:
-            summary = _chassis_summary(modules, red, expected_version)
+            summary = _chassis_summary(modules, red, expected_version, len(baseline_stack or {}))
             if summary:
                 await _emit(campaign_id, dev_id, "success", f"Chassis healthy after the reload - {summary}", host=ip)
             return []
@@ -2963,7 +2980,7 @@ async def _standby_flash_gate(conn, campaign_id, dev_id, ip, device_type, image_
         needed = _flash_space_needed(os.path.getsize(image_path), on_standby)
         if free <= needed:
             return (
-                f"Not enough free space on the standby supervisor ({fs}): {free / 1024 / 1024:.0f} MB free, "
+                f"Not enough free space on the standby ({fs}): {free / 1024 / 1024:.0f} MB free, "
                 f"{needed / 1024 / 1024:.0f} MB needed. install add copies the unpacked packages to the standby; "
                 "free space there first (for example 'install remove inactive')"
             )

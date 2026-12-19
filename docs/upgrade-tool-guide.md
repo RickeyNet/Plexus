@@ -195,7 +195,7 @@ Try not to be too technical. However, as this is a technical MOP, sometimes acro
 | SSO | Stateful Switchover. The redundancy mode that lets the standby supervisor take over without dropping traffic. |
 | Stack | Two or more physical switches joined to act as one logical switch. They upgrade and reboot together. |
 | StackWise Virtual | Two chassis switches joined to act as one logical switch, similar to a stack but for larger platforms. |
-| STANDBY HOT | The state a standby supervisor must be in for it to take over. The tool requires this before Transfer and Activate on redundant chassis. |
+| STANDBY HOT | The state a standby supervisor, or the standby switch of a stack, must be in for it to take over. A stack reports it in `show redundancy` too; the log then says "standby switch". The tool requires this before Transfer and Activate on redundant chassis. |
 | TAC | Cisco Technical Assistance Center. Cisco's support organization. |
 | Transfer | The upgrade phase that copies the new image to the switch and unpacks it. No outage. |
 | Verify | The upgrade phase that reconnects to each device and confirms the running version matches the target. |
@@ -360,7 +360,7 @@ On each device the tool will:
    - ISSU: standby reloads first, switchover, then the old active reloads. 20 - 45 minutes, but the chassis keeps forwarding.
 4. Wait for the switch to go down and come back, then verify the running version.
 5. Wait for the chassis to be whole again, checking every 30 seconds (up to 20 minutes; 30 on a chassis or on a stack with a standby member):
-   - the standby supervisor is STANDBY HOT again, when it was before the reload;
+   - the standby supervisor (on a stack, the standby switch) is STANDBY HOT again, when it was before the reload;
    - every module that was present before the reload is back and `ok`;
    - every module runs the target version;
    - on a stack, every member that was Ready is Ready again.
@@ -627,7 +627,7 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "Chassis not healthy N min after the reload: ... install commit was NOT sent" | After the reload the standby supervisor did not return to STANDBY HOT, a module did not come back `ok` or on the target version, or a stack member is not Ready. The active supervisor runs the new version, uncommitted | See Roll Back / Backout, Scenario 2. Check `show module` and `show redundancy`, and the console of whatever is missing. Then `install commit` to keep the new version, or `install abort` to go back. Do not power cycle |
 | "Running ..., but the chassis is not healthy: ..." (Verify upgrade) | The version is right but a module is not `ok` or runs another version, or the standby is not STANDBY HOT | Same checks as above. Run **Verify upgrade** again once the chassis is whole |
 | "Switch unreachable after reboot: no SSH within N minutes. Do not power cycle it ..." | The switch did not answer SSH in the wait window. It may still be booting or upgrading firmware | Do not power cycle. Check the console (Roll Back / Backout, Scenario 3). When it is back, run **Verify upgrade**, then `install commit` if the tool did not get to it |
-| "Insufficient flash space on flash: ..." or "Not enough free space on the standby supervisor ..." | Less than 2.2 times the image size is free (1.1 when the image is already there), on the active or on the standby supervisor's flash | Run Prestage (`install remove inactive`) and delete old images. On the standby: `dir stby-bootflash:` and `delete` what is not needed |
+| "Insufficient flash space on flash: ..." or "Not enough free space on the standby ..." | Less than 2.2 times the image size is free (1.1 when the image is already there), on the active or on the standby supervisor's flash | Run Prestage (`install remove inactive`) and delete old images. On the standby: `dir stby-bootflash:` and `delete` what is not needed |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |

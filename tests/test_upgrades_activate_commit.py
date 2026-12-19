@@ -606,7 +606,8 @@ async def test_plain_activate_standby_never_hot_skips_commit(monkeypatch: pytest
     assert _final_status(_patched["db"], "activate_status") == "failed"
     assert _final_status(_patched["db"], "verify_status") == "failed"
     _, err = _final_verify_state(_patched["db"])
-    assert "standby supervisor is DISABLED, not STANDBY HOT" in err
+    # show module lists no supervisor here, so the peer is not called one.
+    assert "standby is DISABLED, not STANDBY HOT" in err
     assert "install commit was NOT sent" in err
     assert "auto-abort timer state unknown" in err
 
@@ -948,6 +949,16 @@ async def test_read_timeout_budget_is_shared_with_offline_wait(monkeypatch: pyte
     await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
     assert seen["timeout"] == 0
     assert any("neither finished nor dropped" in msg for _lvl, msg in _patched["emits"])
+
+
+def test_standby_is_named_for_what_the_device_is() -> None:
+    sup = {"modules": [{"slot": "3", "supervisor": True}, {"slot": "1"}]}
+    red = {"standby_hot": True}
+    assert upgrades._standby_name(sup) == "standby supervisor"
+    assert upgrades._standby_name(None, 4) == "standby switch"
+    assert upgrades._standby_name(None, 1) == "standby"
+    assert upgrades._chassis_summary(None, red, "17.15.05", 4) == "standby switch STANDBY HOT"
+    assert upgrades._chassis_summary(sup, red, "17.15.05").endswith("; standby supervisor STANDBY HOT")
 
 
 def test_activate_budget_grows_with_stack_members() -> None:
