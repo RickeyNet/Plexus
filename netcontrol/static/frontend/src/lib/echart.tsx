@@ -7,7 +7,7 @@ import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFor
 import { chartStats, formatStat } from './chartStats';
 import { setCursorGroup } from './chartSync';
 import { ZOOM_TOOLBOX, keepZoom, outerRange, zoomComponent, zoomRangeFrom, type ZoomRange } from './chartZoom';
-import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, markLabels, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -187,21 +187,33 @@ export function TimeSeriesChart({
 
     // Legacy parity: overlay deployment/config/alert markers on series[0]
     // as a silent dashed markLine (PlexusChart.addAnnotations).
-    const markLineData: Record<string, unknown>[] = (annotations ?? [])
-      .filter((e) => e.timestamp)
-      .map((e) => {
-        const color = ANNOTATION_COLORS[e.category ?? 'default'] ?? ANNOTATION_COLORS.default;
-        return {
-          xAxis: chartTime(e.timestamp),
-          label: {
-            formatter: e.title || e.action || '',
-            position: 'start' as const,
-            fontSize: 9,
-            color,
-          },
-          lineStyle: { color, type: 'dashed' as const, width: 1 },
-        };
-      });
+    const outer = outerRange(
+      timeWindow,
+      series.flatMap((s) => s.data.map((p) => Number(chartTime(p.time)))),
+    );
+    outerRef.current = outer;
+    const activeZoom = keepZoom(zoom, outer);
+    const marks = (annotations ?? []).filter((e) => e.timestamp);
+    const shown = activeZoom ?? outer;
+    const labels = markLabels(
+      marks.map((e) => ({ time: chartTime(e.timestamp), title: e.title || e.action || '' })),
+      shown?.[0] ?? 0,
+      shown?.[1] ?? 0,
+      chart.getWidth() * 0.85,
+    );
+    const markLineData: Record<string, unknown>[] = marks.map((e, i) => {
+      const color = ANNOTATION_COLORS[e.category ?? 'default'] ?? ANNOTATION_COLORS.default;
+      return {
+        xAxis: chartTime(e.timestamp),
+        label: {
+          formatter: labels[i],
+          position: 'start' as const,
+          fontSize: 9,
+          color,
+        },
+        lineStyle: { color, type: 'dashed' as const, width: 1 },
+      };
+    });
     if (threshold) {
       markLineData.push({
         yAxis: threshold.value,
@@ -230,12 +242,6 @@ export function TimeSeriesChart({
       ? valueFormatterFor(secondBps ? undefined : secondAxis.unit, secondBps)
       : undefined;
     const hasSecond = !!secondAxis && series.some((s) => s.axis === 'second');
-    const outer = outerRange(
-      timeWindow,
-      series.flatMap((s) => s.data.map((p) => Number(chartTime(p.time)))),
-    );
-    outerRef.current = outer;
-    const activeZoom = keepZoom(zoom, outer);
 
     chart.setOption(
       resolveThemeVars({

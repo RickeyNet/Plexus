@@ -60,3 +60,54 @@ export function showsSymbols(samples: readonly unknown[]): boolean {
 export function chartTime(time: string): number | string {
   return parseBackendDate(time)?.getTime() ?? time;
 }
+
+/** Rough printed width (px) of a 9px mark label; the label is centred on its line. */
+function markLabelWidth(text: string): number {
+  return text.length * 5.5 + 6;
+}
+
+/**
+ * The text to print for each mark (same order as `marks`; '' prints nothing).
+ * Labels are centred on their line, so a mark whose label would touch the
+ * last printed one (half of each width, from the text length) prints nothing
+ * and is counted on that one ("Raised cpu (critical) +2"); its line still
+ * draws. `from`/`to` is the time shown (the zoomed range when zoomed, so
+ * zooming in spreads a run and prints each title) and `plotPx` the plot's
+ * pixel width. A mark outside the range is left alone.
+ */
+export function markLabels(
+  marks: readonly { time: number | string; title: string }[],
+  from: number,
+  to: number,
+  plotPx: number,
+): string[] {
+  const labels = marks.map((m) => m.title);
+  if (!(to > from) || !(plotPx > 0)) return labels;
+  const msPerPx = (to - from) / plotPx;
+  const order = marks
+    .map((m, i) => ({ i, t: typeof m.time === 'number' ? m.time : NaN }))
+    .filter((m) => m.t >= from && m.t <= to)
+    .sort((a, b) => a.t - b.t);
+  let head = -1;
+  let count = 0;
+  const close = () => {
+    if (head >= 0 && count > 0) labels[order[head].i] += ` +${count}`;
+  };
+  for (let k = 0; k < order.length; k++) {
+    const title = labels[order[k].i];
+    if (head >= 0) {
+      const prev = labels[order[head].i] + (count > 0 ? ` +${count + 1}` : ' +1');
+      const reach = ((markLabelWidth(prev) + markLabelWidth(title)) / 2) * msPerPx;
+      if (title && labels[order[head].i] && order[k].t - order[head].t < reach) {
+        labels[order[k].i] = '';
+        count++;
+        continue;
+      }
+    }
+    close();
+    head = k;
+    count = 0;
+  }
+  close();
+  return labels;
+}
