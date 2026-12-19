@@ -26,7 +26,45 @@ const state = vi.hoisted(() => ({
   chartProps: [] as Array<Record<string, unknown>>,
   mutateAsync: vi.fn(),
   alert: vi.fn(),
+  // Kept state for the tests that type or sort: useState reads these slots by call order.
+  slots: null as null | unknown[],
+  slotAt: 0,
+  searchInput: null as null | { onChange: (e: { target: { value: string } }) => void },
+  headers: [] as Array<{ column: string; onSort: (column: string) => void }>,
 }));
+
+// With `slots` set, useState keeps its value between renders (the server render has no
+// state of its own), so a typed query or a header click shows up in the next render.
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react')>();
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      if (!state.slots) return actual.useState(initial);
+      const at = state.slotAt++;
+      if (!(at in state.slots)) state.slots[at] = typeof initial === 'function' ? (initial as () => unknown)() : initial;
+      const set = (next: unknown) => {
+        const slots = state.slots!;
+        slots[at] = typeof next === 'function' ? (next as (v: unknown) => unknown)(slots[at]) : next;
+      };
+      return [state.slots[at], set];
+    },
+  };
+});
+// The search box is a plain input and the headers are components: their handlers are taken as the elements are built.
+vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react/jsx-dev-runtime')>();
+  return {
+    ...actual,
+    jsxDEV: (type: unknown, props: Record<string, unknown>, ...rest: unknown[]) => {
+      if (type === 'input' && props['aria-label'] === 'Search interfaces') state.searchInput = props as never;
+      if (typeof props.sortKey === 'string' && typeof props.onSort === 'function') {
+        state.headers.push({ column: props.sortKey, onSort: props.onSort as (column: string) => void });
+      }
+      return (actual.jsxDEV as (...a: unknown[]) => unknown)(type, props, ...rest);
+    },
+  };
+});
 
 // The alert marks need a time range and a query client, which these server renders have none of.
 vi.mock('./HostChart', async () => {
@@ -157,6 +195,10 @@ beforeEach(() => {
   state.pendingKey = null;
   state.buttons = [];
   state.chartProps = [];
+  state.slots = null;
+  state.slotAt = 0;
+  state.searchInput = null;
+  state.headers = [];
   state.mutateAsync.mockReset();
   state.mutateAsync.mockResolvedValue(CRITICAL);
   state.alert.mockReset();
@@ -441,5 +483,50 @@ describe('InterfaceTab polling choices', () => {
     expect(html).toContain('Left out by type rule');
     expect(html).toContain('softwareLoopback (24)');
     expect(html).toContain('value="100"');
+  });
+});
+
+describe('InterfaceTab search and sort in the rendered tab', () => {
+  // Which of the two access ports comes first in the physical table.
+  const firstPort = (html: string) => {
+    const table = html.slice(html.indexOf('<table'));
+    return table.indexOf('Gi1/0/1') < table.indexOf('Gi1/0/2') ? 'Gi1/0/1' : 'Gi1/0/2';
+  };
+  const renderKept = () => {
+    state.slotAt = 0;
+    state.buttons = [];
+    state.headers = [];
+    return renderDevice();
+  };
+
+  it('narrows the tables to what is typed in the search box and says when nothing matches', () => {
+    state.slots = [];
+    const first = renderKept();
+    expect(first).toContain('Gi1/0/2');
+    state.searchInput!.onChange({ target: { value: 'Te1/1' } });
+    const narrowed = renderKept();
+    expect(narrowed).toContain('Te1/1/1');
+    expect(narrowed).not.toContain('Gi1/0/2');
+    expect(narrowed).toContain('value="Te1/1"');
+    state.searchInput!.onChange({ target: { value: 'zzz' } });
+    expect(renderKept()).toContain('No interface matches &quot;zzz&quot;.');
+  });
+
+  it('reorders the rows when a column header is clicked, and flips on the second click', () => {
+    state.slots = [];
+    const first = renderKept();
+    expect(first).toContain('aria-sort="ascending"');
+    expect(firstPort(first)).toBe('Gi1/0/1');
+    // Name is already the sort key, so a second click on it reverses the order.
+    const clickHeader = (column: string) => state.headers.find((h) => h.column === column)!.onSort(column);
+    clickHeader('name');
+    const nameDesc = renderKept();
+    expect(nameDesc).toContain('aria-sort="descending"');
+    expect(firstPort(nameDesc)).toBe('Gi1/0/2');
+    // A different column: it becomes the sorted one, ascending first.
+    clickHeader('status');
+    const byStatus = renderKept();
+    expect(byStatus).toMatch(/<th aria-sort="ascending"[^>]*><button[^>]*>Status/);
+    expect(byStatus).toMatch(/<th aria-sort="none"[^>]*><button[^>]*>Name/);
   });
 });
