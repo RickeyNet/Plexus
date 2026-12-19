@@ -92,3 +92,41 @@ describe('edit panel form metric picker', () => {
     expect(await savedMetric()).toBe(select.value);
   });
 });
+
+describe('edit panel form extra metrics', () => {
+  const stored = (metrics?: string[]) => ({
+    id: 9, dashboard_id: 2, title: 'CPU', chart_type: 'line',
+    metric_query_json: JSON.stringify({ metric: 'cpu_percent', host: '*', ...(metrics ? { metrics } : {}) }),
+    grid_x: 0, grid_y: 0, grid_w: 6, grid_h: 4,
+  });
+  const savedQuery = async () => {
+    await act(async () => {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    const { data } = state.update.mock.calls[0][0] as { data: { metric_query_json: string } };
+    return JSON.parse(data.metric_query_json) as { metric: string; metrics?: string[] };
+  };
+
+  it('opens the next slot once one is picked, and saves the picked metrics in order', async () => {
+    await act(async () => root.render(<PanelModal isOpen onClose={() => {}} dashboardId={2} panel={stored() as never} />));
+    expect(field('metric-2')).not.toBeNull();
+    expect(field('metric-3')).toBeNull();
+    await setValue(field<HTMLSelectElement>('metric-2'), 'memory_percent');
+    expect(field('metric-3')).not.toBeNull();
+    expect(field<HTMLSelectElement>('metric-2').value).toBe('memory_percent');
+    expect(await savedQuery()).toMatchObject({ metric: 'cpu_percent', metrics: ['memory_percent'] });
+  });
+
+  it('shifts later metrics up when an earlier one is cleared, and drops the key when none is left', async () => {
+    await act(async () => root.render(<PanelModal isOpen onClose={() => {}} dashboardId={2} panel={stored(['memory_percent', 'disk_percent']) as never} />));
+    expect(field<HTMLSelectElement>('metric-3').value).toBe('disk_percent');
+    await setValue(field<HTMLSelectElement>('metric-2'), '');
+    expect(field<HTMLSelectElement>('metric-2').value).toBe('disk_percent');
+    expect(field<HTMLSelectElement>('metric-3').value).toBe('');
+    expect(field('metric-4')).toBeNull();
+    expect((await savedQuery()).metrics).toEqual(['disk_percent']);
+    state.update.mockReset();
+    await setValue(field<HTMLSelectElement>('metric-2'), '');
+    expect(await savedQuery()).not.toHaveProperty('metrics');
+  });
+});
