@@ -110,7 +110,7 @@
 - `syslog_rules.py`: Syslog alert rules: storage only.
 - `tls_certificates.py`: Certificate inventory: storage only (the rules are ``netcontrol.cert_inventory``, the scheduler, alerts and API ``netcontrol.routes.tls_cer…
 - `tool_history.py`: Tool history persistence (migration 0107).
-- `topology.py` **[large: ~3k lines]**: Topology persistence helpers.
+- `topology.py` **[large: ~4k lines]**: Topology persistence helpers.
 - `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).

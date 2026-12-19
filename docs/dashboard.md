@@ -357,7 +357,8 @@ exactly two units are chosen, **Draw both units on one chart with a second
 axis** puts the second unit on a right-hand axis (`axes=2` in the address;
 ignored for one unit or three). The series and the time range are in the
 address, so a copied link shows the same lines; a series in the link that is
-not known or not readable is left out.
+not known is left out. A series that is known but cannot be read stays in the
+list, with an error box naming it and a way to retry, and draws no line.
 
 Each chart also marks, as dashed lines, the alerts raised or cleared, the
 configuration changes and the deployments of the devices it draws (the same

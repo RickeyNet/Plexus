@@ -4,6 +4,15 @@
 
 Tables from d to h (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `flow_applications`
+
+- Created in: base schema, 0211_flow_depth
+- Queries (2):
+  - `routes/db/flows.py`: `get_flow_application_names`, `upsert_flow_application_names`
+- Callers (2):
+  - `netcontrol/routes/flow_collector.py:_flush_application_names` uses `upsert_flow_application_names`
+  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_application_names`
+
 ## `flow_exporters`
 
 - Created in: base schema, 0036_add_flow_exporters
