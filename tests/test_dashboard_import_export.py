@@ -242,6 +242,48 @@ def test_a_host_or_group_the_caller_may_not_read_is_refused(admin) -> None:
     assert admin.post("/api/dashboards/import", json=ok).status_code == 422
 
 
+def test_a_variable_default_naming_an_unreadable_host_or_group_is_refused(admin) -> None:
+    async def seed() -> tuple[int, int, int, int]:
+        shown, hidden = await db.create_group("impv-shown"), await db.create_group("impv-hidden")
+        a = await db.add_host(shown, "shown-v.example.com", "192.0.2.83")
+        b = await db.add_host(hidden, "hidden-v.example.com", "192.0.2.84")
+        return shown, hidden, a, b
+
+    shown, hidden, host_a, host_b = asyncio.run(seed())
+    viewer = user_client(admin, "impv-viewer", features=FEATURES, read_groups=[shown])
+    doc = _doc(admin)
+    before = _count()
+
+    def post(client, *variables):
+        d = copy.deepcopy(doc)
+        d["variables"] = list(variables)
+        return client.post("/api/dashboards/import", json=d)
+
+    resp = post(
+        viewer,
+        {"name": "h", "type": "host", "default": str(host_b)},
+        {"name": "g", "type": "group", "default": str(hidden)},
+        {"name": "x", "type": "host", "default": "999999"},
+    )
+    assert resp.status_code == 422, resp.text
+    assert set(resp.json()["detail"]["fields"]) == {
+        "variables[0].default",
+        "variables[1].default",
+        "variables[2].default",
+    }
+    assert "hidden-v.example.com" not in resp.text
+    assert _count() == before
+    # Readable ids, names, "*" and blanks are stored as they are.
+    ok = post(
+        viewer,
+        {"name": "h", "type": "host", "default": str(host_a)},
+        {"name": "g", "type": "group", "default": str(shown)},
+        {"name": "n", "type": "host", "default": "*"},
+        {"name": "b", "type": "group"},
+    )
+    assert ok.status_code == 201, ok.text
+
+
 def test_import_needs_the_dashboard_feature_and_is_audited(admin) -> None:
     doc = _doc(admin)
     plain = user_client(admin, "imp-nofeature", features=["inventory"])

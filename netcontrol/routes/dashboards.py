@@ -287,7 +287,12 @@ async def _checked_import(request: Request, document: Any) -> dict:
         errors["panels"] = f"Must be a list of at most {MAX_IMPORT_PANELS} panels."
         raw_panels = []
     panels: list[dict] = []
-    refs: list[tuple[int, str, int]] = []  # (panel number, "host" | "group", inventory id)
+    refs: list[tuple[str, str, int]] = []  # (field path, "host" | "group", inventory id)
+    for n, variable in enumerate(variables):
+        kind = variable.get("type")
+        ref = _query_ref(variable, "default") if kind in ("host", "group") else None
+        if ref is not None:
+            refs.append((f"variables[{n}].default", kind, ref))
     for i, raw in enumerate(raw_panels):
         at = f"panels[{i}]"
         if not isinstance(raw, dict):
@@ -312,7 +317,7 @@ async def _checked_import(request: Request, document: Any) -> dict:
         for kind in ("host", "group"):
             ref = _query_ref(query, kind)
             if ref is not None:
-                refs.append((i, kind, ref))
+                refs.append((f"panels[{i}].metric_query.{kind}", kind, ref))
         panels.append(
             {
                 "title": title,
@@ -330,13 +335,13 @@ async def _checked_import(request: Request, document: Any) -> dict:
         found = {int(h["id"]) for h in await db.get_hosts_by_ids(sorted({r for _, k, r in refs if k == "host"}))}
         readable = await readable_host_ids(scope)  # None: unrestricted
         groups = {r: await db.get_group(r) for r in {r for _, k, r in refs if k == "group"}}
-        for i, kind, ref in refs:
+        for field, kind, ref in refs:
             if kind == "host":
                 ok = ref in found and (readable is None or ref in readable)
             else:
                 ok = groups[ref] is not None and scope.can_read_group(ref)
             if not ok:
-                errors[f"panels[{i}].metric_query.{kind}"] = f"The {kind} {ref} is not available here."
+                errors[field] = f"The {kind} {ref} is not available here."
     if errors:
         raise _invalid(errors)
     return {
