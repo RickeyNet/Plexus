@@ -15,6 +15,27 @@ const state = vi.hoisted(() => ({
   active: true,
   body: { tag: 'body' },
   portalled: [] as unknown[],
+  editFirst: false,
+  falseSeen: 0,
+  editing: [] as unknown[],
+}));
+
+// editMode is the first useState(false) of the viewer: force it on for one test.
+vi.mock('react', async (importOriginal) => {
+  const real = await importOriginal<typeof import('react')>();
+  return {
+    ...real,
+    useState: (init: unknown) => {
+      if (state.editFirst && init === false && state.falseSeen++ === 0) return [true, vi.fn()];
+      return real.useState(init as never);
+    },
+  };
+});
+vi.mock('./Panel', () => ({
+  Panel: ({ editing }: { editing: boolean }) => {
+    state.editing.push(editing);
+    return null;
+  },
 }));
 
 vi.mock('react-dom', async (importOriginal) => ({
@@ -64,6 +85,9 @@ beforeEach(() => {
   vi.stubGlobal('document', { body: state.body });
   state.active = true;
   state.portalled = [];
+  state.editFirst = false;
+  state.falseSeen = 0;
+  state.editing = [];
   state.query = { data: BOARD, isPending: false, error: null };
 });
 
@@ -104,5 +128,18 @@ describe('wall mode', () => {
     expect(page).toContain('>Wall</button>');
     expect(page).not.toContain('dashboard-wall');
     expect(state.portalled).toEqual([]);
+  });
+
+  it('draws panels without Edit and Delete in the wall, even when edit mode was left on', () => {
+    state.query = { data: { ...BOARD, panels: [{ id: 9, title: 'CPU' }] }, isPending: false, error: null };
+    state.editFirst = true;
+    viewer();
+    expect(state.editing).toEqual([false]);
+
+    state.active = false;
+    state.falseSeen = 0;
+    state.editing = [];
+    viewer();
+    expect(state.editing).toEqual([true]);
   });
 });

@@ -211,7 +211,7 @@ export function DashboardViewer() {
           panel={p}
           variables={variableValues}
           range={range}
-          editing={editing}
+          editing={editing && !wall.active}
           onEdit={(panel) => setEditPanel(panel)}
           onDelete={handleDeletePanel}
         />
