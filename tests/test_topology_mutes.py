@@ -202,3 +202,18 @@ async def test_empty_index_is_falsy_and_matches_nothing():
     assert index.match_site("meraki", 7, "Branch-12") is None
     await _mute_device()
     assert await db_module.load_topology_mute_index()
+
+
+async def test_keep_existing_counts_one_creation_for_concurrent_requests():
+    import asyncio
+
+    await _seed()
+    target = _target(entity_type="device", entity_id=DEVICE["entity_id"])
+    results = await asyncio.gather(
+        *(
+            db_module.create_topology_mutes([target], reason=f"r{i}", created_by="ops", keep_existing=True)
+            for i in range(4)
+        )
+    )
+    assert sorted(r[0]["created"] for r in results) == [False, False, False, True]
+    assert len(await db_module.list_topology_mutes()) == 1

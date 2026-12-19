@@ -225,7 +225,7 @@ async def create_topology_mutes(
         return []
     now = _now()
     stored: dict[tuple[str, int, str, str, str, str], dict] = {}
-    existing: set[tuple[str, int, str, str, str, str]] = set()
+    created: set[tuple[str, int, str, str, str, str]] = set()
     on_conflict = (
         "DO NOTHING"
         if keep_existing
@@ -235,25 +235,25 @@ async def create_topology_mutes(
     try:
         try:
             async with db.atomic():
-                if keep_existing:
-                    for provider, org_ref in dict.fromkeys(key[:2] for key in keys):
-                        cursor = await db.execute(
-                            "SELECT scope, entity_type, entity_id, site FROM topology_mutes "
-                            "WHERE provider = ? AND org_ref = ?",
-                            (provider, org_ref),
-                        )
-                        for row in rows_to_list(await cursor.fetchall()):
-                            existing.add(
-                                (provider, org_ref, *(str(row[k]) for k in ("scope", "entity_type", "entity_id", "site")))
-                            )
-                await db.executemany(
-                    f"""INSERT INTO topology_mutes
+                insert_sql = f"""INSERT INTO topology_mutes
                        (provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT (provider, org_ref, scope, entity_type, entity_id, site)
-                       {on_conflict}""",  # nosec B608 - a fixed clause chosen above
-                    [(*key, str(reason), str(created_by), now) for key in keys],
-                )
+                       {on_conflict}"""  # nosec B608 - a fixed clause chosen above
+                if keep_existing:
+                    # The insert itself says what it stored: DO NOTHING returns
+                    # no row for a mute already there, so two requests racing
+                    # for one mute cannot both count it as created.
+                    for key in keys:
+                        cursor = await db.execute(
+                            insert_sql + " RETURNING id", (*key, str(reason), str(created_by), now)
+                        )
+                        if await cursor.fetchone() is not None:
+                            created.add(key)
+                else:
+                    await db.executemany(
+                        insert_sql, [(*key, str(reason), str(created_by), now) for key in keys]
+                    )
                 # Read back in the same transaction: one query per source.
                 for provider, org_ref in dict.fromkeys(key[:2] for key in keys):
                     cursor = await db.execute(
@@ -272,7 +272,7 @@ async def create_topology_mutes(
     finally:
         await db.close()
     if keep_existing:
-        return [{**stored[key], "created": key not in existing} for key in keys]
+        return [{**stored[key], "created": key in created} for key in keys]
     return [stored[key] for key in keys]
 
 
