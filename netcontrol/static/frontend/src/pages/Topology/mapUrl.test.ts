@@ -68,6 +68,17 @@ describe('saved views', () => {
     expect(matchingView(views, '', 'circular', none)?.id).toBe(1);
     expect(matchingView(views, '', 'tidy', none)).toBeUndefined();
   });
+
+  it('keeps the picked view when two saved views say the same thing', () => {
+    const views = [
+      { id: 1, state: { layout: 'circular' } },
+      { id: 2, state: { layout: 'circular' } },
+    ];
+    expect(matchingView(views, '', 'circular', none)?.id).toBe(1);
+    expect(matchingView(views, '', 'circular', none, 2)?.id).toBe(2);
+    expect(matchingView(views, '', 'tidy', none, 2)).toBeUndefined();
+    expect(matchingView(views, '', 'circular', none, 99)?.id).toBe(1);
+  });
 });
 
 describe('map link with neighbors', () => {

@@ -453,8 +453,10 @@ export function Topology() {
   // (the URL follows); a group this account cannot see falls back to all groups.
   const savedViews = useTopologyViews();
   const overlaysNow = { util: utilOverlay, stp: stpOverlay, status: statusOverlay };
-  const currentView = matchingView(savedViews.data ?? [], groupFilter, layout, overlaysNow);
-  const applySavedView = (view: { state: Parameters<typeof readViewState>[0] }) => {
+  const [pickedViewId, setPickedViewId] = useState<number | null>(null);
+  const currentView = matchingView(savedViews.data ?? [], groupFilter, layout, overlaysNow, pickedViewId);
+  const applySavedView = (view: { id?: number; state: Parameters<typeof readViewState>[0] }) => {
+    setPickedViewId(view.id ?? null);
     const next = readViewState(view.state);
     const visible = groupsQuery.isError ? null : groupsQuery.data?.map((g) => g.id);
     setGroupFilter(groupIsKnown(next.group, visible) ? next.group : '');

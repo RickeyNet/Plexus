@@ -120,13 +120,17 @@ export function readViewState(state: TopologyViewState): { group: string; layout
   return { group, layout, overlays: { util: names.has('util'), stp: names.has('stp'), status: names.has('status') } };
 }
 
-/** The saved view that says exactly this map state, if any. */
-export function matchingView<T extends { state: TopologyViewState }>(
+/** The saved view that says exactly this map state, if any (the picked one when several do). */
+export function matchingView<T extends { id?: number | string; state: TopologyViewState }>(
   views: readonly T[],
   group: string,
   layout: LayoutMode,
   overlays: Overlays,
+  pickedId?: number | string | null,
 ): T | undefined {
   const now = JSON.stringify(readViewState(viewState(group, layout, overlays)));
-  return views.find((v) => JSON.stringify(readViewState(v.state)) === now);
+  const same = (v: T) => JSON.stringify(readViewState(v.state)) === now;
+  // Views with identical settings: the one the user picked wins over the first.
+  const picked = pickedId == null ? undefined : views.find((v) => v.id === pickedId && same(v));
+  return picked ?? views.find(same);
 }
