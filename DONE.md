@@ -3238,3 +3238,7 @@ not queued (each needs a choice first).
   `DONE.md` under their headings. Left: the full suite and coverage
   gate, `bandit`, `mypy netcontrol templates`, pip-audit, secret scan, the Docker/systemd checks and `npm run audit:gate`,
   all for CI.
+  *Done 2026-12-19: all 4 parts; backend and frontend checks, the walk in the running app (the screens it did not reach are
+  named in part 2), the route authorization check and the close of MP-01 to MP-64 are recorded above. Left: the full suite and coverage
+  gate, `bandit`, `mypy netcontrol templates`, pip-audit, secret scan, the Docker/systemd checks and `npm run audit:gate`, all for CI;
+  in part 2, the dashboard import by the file picker, the real Export download and Graph templates charts for CPU, memory and response time.*
