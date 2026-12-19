@@ -67,9 +67,16 @@ describe('PollNowButton', () => {
     expect(html).toContain('Device has no monitoring address');
   });
 
-  it('shows nothing extra after a device was polled', () => {
-    poll = { data: { hosts_polled: 1, message: 'Polled' } };
-    expect(render()).not.toContain('role="status"');
+  it('confirms a successful poll', () => {
+    poll = { data: { hosts_polled: 1, errors: 0, message: 'Polled' } };
+    const html = render();
+    expect(html).toContain('role="status"');
+    expect(html).toContain('Polled just now');
+  });
+
+  it('says so when a poll finished with errors', () => {
+    poll = { data: { hosts_polled: 1, errors: 2, message: 'Polled' } };
+    expect(render()).toContain('Polled, with 2 errors');
   });
 
   it('shows the request error', () => {
