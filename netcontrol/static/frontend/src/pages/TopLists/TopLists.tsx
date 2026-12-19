@@ -57,6 +57,7 @@ export function TopLists() {
     <div className="stack">
       <PageHeader title="Top lists" />
       <PageHelp
+        guide="Dashboard#top-lists"
         pageKey="top-lists"
         title="Top lists"
         text="Ranks the interfaces of the devices you can see by their average utilization percent (the busier direction's share of the link speed), the devices by their average packet loss and response time, the interfaces that changed between up and down most often, and the devices with the most alerts, over the chosen period. Choose how many to list. The count and period are in the address, so a copied link shows the same list."
