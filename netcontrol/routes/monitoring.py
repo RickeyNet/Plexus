@@ -4397,7 +4397,7 @@ async def monitoring_poll_host_now(host_id: int, request: Request):
     message = ""
     if not result.get("hosts_polled"):
         if result.get("errors"):
-            message = "The poll of this device failed or timed out. Poll history shows what it read."
+            message = "The poll of this device failed or timed out. The Plexus application log shows the cause."
         else:
             message = (
                 result.get("remote_message")

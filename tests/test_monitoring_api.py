@@ -1243,6 +1243,7 @@ def test_one_device_poll_failure_and_plain_fallback_messages(monkeypatch, reques
     url = f"/api/monitoring/hosts/{w['one']}/poll-now"
     failed = admin.post(url).json()["message"]
     assert "failed or timed out" in failed and "no SNMP" not in failed
+    assert "application log" in failed and "Poll history" not in failed
     assert "no SNMP or ping monitoring" in admin.post(url).json()["message"]
 
 
