@@ -1798,17 +1798,26 @@ async def get_host_deployment_marks(
     scope_sql, scope_args = deployment_scope_condition(group_ids)
     db = await _dbcore.get_db(read_only=True)
     try:
-        cursor = await db.execute(
-            f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
-               FROM deployments d
-               WHERE {from_sql} AND {to_sql}{" AND " + scope_sql if scope_sql else ""}
-               ORDER BY d.started_at DESC""",  # nosec B608 - fragments come from trusted helpers
-            (*from_args, *to_args, *scope_args),
-        )
-        rows = await cursor.fetchall()
         host_cursor = await db.execute("SELECT group_id FROM hosts WHERE id = ?", (host_id,))
         host_row = await host_cursor.fetchone()
         host_group = host_row["group_id"] if host_row else None
+        # Narrow in SQL to the deployments that can target this host: its id as a
+        # whole number inside the stored list, or no listed hosts and its group.
+        # The exact check below still runs, so a rare false match is dropped.
+        none_listed = "COALESCE(d.host_ids, '') IN ('', 'null', '[]')"
+        if host_group is None:
+            host_sql, host_args = "d.host_ids ~ ?", (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)",)
+        else:
+            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND d.group_id = ?))"
+            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_group)
+        cursor = await db.execute(
+            f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
+               FROM deployments d
+               WHERE {from_sql} AND {to_sql} AND {host_sql}{" AND " + scope_sql if scope_sql else ""}
+               ORDER BY d.started_at DESC""",  # nosec B608 - fragments come from trusted helpers
+            (*from_args, *to_args, *host_args, *scope_args),
+        )
+        rows = await cursor.fetchall()
         marks: list[dict] = []
         for row in rows:
             dep = dict(row)
