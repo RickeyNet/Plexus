@@ -1633,6 +1633,10 @@ def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, r
             w["one"], "192.0.2.31", "Gi0/6", None, "192.0.2.150", "Hidden-SW", "Gi0/7", "cdp"
         )
         await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/10", None, "192.0.2.77", "other-name", "e1", "lldp")
+        # the hidden device again, announcing its name with a domain
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/11", None, "192.0.2.151", "Hidden-SW.example.com", "Gi0/12", "lldp"
+        )
         return {"hidden": hidden}
 
     ids = asyncio.run(_seed())
@@ -1640,11 +1644,11 @@ def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, r
 
     rows = admin.get(url).json()["neighbors"]
     by_name = {r["neighbor_name"]: r for r in rows}
-    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1", "Hidden-SW", "other-name"}
+    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1", "Hidden-SW", "other-name", "Hidden-SW.example.com"}
     assert by_name["marks-two"]["neighbor_host_id"] == w["two"]
     assert by_name["marks-two"]["local_interface"] == "Gi0/1" and by_name["marks-two"]["neighbor_interface"] == "Gi0/2"
     assert by_name["phone-1"]["neighbor_host_id"] is None
-    assert len(rows) == 6
+    assert len(rows) == 7
 
     reader = user_client(admin, "neighbors-reader", features=["monitoring"], read_groups=[w["group"]])
     scoped_rows = reader.get(url).json()["neighbors"]
