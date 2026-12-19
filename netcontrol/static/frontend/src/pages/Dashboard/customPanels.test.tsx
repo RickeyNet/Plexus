@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   alertArgs: [] as Record<string, unknown>[],
   alerts: { alerts: [] as unknown[], total: 0 },
   alertsError: null as Error | null,
+  alertsKeepRows: false,
   dashboard: { data: undefined as unknown, isPending: false, error: null as Error | null },
 }));
 
@@ -52,7 +53,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
   useMonitoringAlerts: (args: Record<string, unknown>) => {
     state.alertArgs.push(args);
-    return { data: state.alertsError ? undefined : state.alerts, isPending: false, error: state.alertsError };
+    return { data: state.alertsError && !state.alertsKeepRows ? undefined : state.alerts, isPending: false, error: state.alertsError };
   },
 }));
 vi.mock('@/pages/Monitoring/useCustomMetricOptions', () => ({ useCustomMetricOptions: () => [] }));
@@ -114,6 +115,7 @@ beforeEach(() => {
   state.alertArgs = [];
   state.alerts = { alerts: [], total: 0 };
   state.alertsError = null;
+  state.alertsKeepRows = false;
   state.dashboard = { data: undefined, isPending: false, error: null };
 });
 
@@ -303,6 +305,25 @@ describe('alert list panel', () => {
   it('reports a failed first load', () => {
     state.alertsError = new Error('boom');
     expect(renderPanel({}, ALERT_PANEL)).toContain('Failed to load: boom');
+  });
+
+  it('keeps the rows on screen when a later reload fails', () => {
+    state.alerts = {
+      alerts: [{ id: 31, host_id: 2, hostname: 'edge-b', severity: 'critical', message: 'Interface down', metric: 'if_status', acknowledged: false }],
+      total: 1,
+    };
+    state.alertsError = new Error('boom');
+    state.alertsKeepRows = true;
+    const html = renderPanel({}, ALERT_PANEL);
+    expect(html).toContain('Interface down');
+    expect(html).not.toContain('Failed to load');
+  });
+
+  it('labels an alert without a message by its metric, never "undefined"', () => {
+    state.alerts = { alerts: [{ id: 33, host_id: 2, hostname: 'edge-b', severity: 'warning', message: '', metric: 'cpu_percent', acknowledged: false }], total: 1 };
+    const html = renderPanel({}, ALERT_PANEL);
+    expect(html).toContain('Open the alert on edge-b: cpu_percent');
+    expect(html).not.toContain('undefined');
   });
 
   it('saves the type, severity, state and row count, and loads them again on edit', () => {
