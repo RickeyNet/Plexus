@@ -2988,7 +2988,7 @@ not queued (each needs a choice first).
   unit; files: `lib/metricCompare.ts`, `api/metricCompare.ts`,
   `pages/MetricCompare/MetricCompare.tsx`, tests beside them, `App.tsx`,
   `lib/pageLoaders.ts`, `lib/breadcrumbs.ts`, `lib/timeRangeMap.ts`,
-  `components/Sidebar.tsx`, `docs/dashboard.md`, `CHANGELOG.md`. Left: second
+  `components/Sidebar.tsx`, `docs/dashboard.md`, `CHANGELOG.md`. Left:
   MP-58 marks, opened from a device, an interface and an alert.
   Slice 2 of 4 done 2026-12-18: **one cursor and a second axis**: charts share
   a cursor group and one time window (`lib/chartSync.ts`), and exactly two units
