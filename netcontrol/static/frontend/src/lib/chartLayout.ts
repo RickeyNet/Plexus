@@ -18,10 +18,12 @@ export function hasLegend(seriesCount: number): boolean {
  * Space above the plot in pixels. The legend sits on the top edge and the y
  * axis name under it, each on a line of its own: on one line the name is
  * written over the first legend entry, and in less room the edge of the chart
- * cuts the name off.
+ * cuts the name off. With the download buttons on the top right, a chart with
+ * no legend or name still keeps one button row free, so a peak at the end of
+ * the line is not hidden under them.
  */
-export function lineChartTop(seriesCount: number, yAxisName?: string): number {
-  if (!hasLegend(seriesCount)) return yAxisName ? AXIS_NAME_ROOM : BARE_TOP;
+export function lineChartTop(seriesCount: number, yAxisName?: string, hasButtons = false): number {
+  if (!hasLegend(seriesCount)) return yAxisName || hasButtons ? AXIS_NAME_ROOM : BARE_TOP;
   return yAxisName ? LEGEND_ROW + AXIS_NAME_ROOM : AXIS_NAME_ROOM;
 }
 

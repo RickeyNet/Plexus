@@ -251,7 +251,7 @@ export function TimeSeriesChart({
         grid: {
           left: 50,
           right: hasSecond ? 50 : 16,
-          top: lineChartTop(series.length, yAxisName),
+          top: lineChartTop(series.length, yAxisName, canSave),
           bottom: 30,
           containLabel: true,
         },

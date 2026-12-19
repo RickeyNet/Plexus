@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
 
 describe('lineChartTop', () => {
+  it('keeps a button row free on a bare single-series chart with download buttons', () => {
+    expect(lineChartTop(1, undefined, true)).toBeGreaterThanOrEqual(28);
+    expect(lineChartTop(1, undefined, true)).toBeGreaterThan(lineChartTop(1));
+    expect(lineChartTop(2, '%', true)).toBe(lineChartTop(2, '%'));
+  });
+
   it('keeps room above the plot for the y axis name, with one series too', () => {
     // The name is 12px high and ends 15px over the plot.
     expect(lineChartTop(1, '%')).toBeGreaterThanOrEqual(27);
