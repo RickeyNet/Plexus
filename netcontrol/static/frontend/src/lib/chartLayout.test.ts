@@ -71,6 +71,14 @@ describe('showsSymbols', () => {
 describe('legendRight', () => {
   it('ends the legend before the PNG button, so its page arrows stay clickable', () => {
     expect(legendRight(false)).toBe(0);
-    expect(legendRight(true)).toBeGreaterThanOrEqual(56);
+    // Unmeasured: room for the PNG, CSV and Stats buttons.
+    expect(legendRight(true)).toBeGreaterThanOrEqual(128);
+  });
+
+  it('follows the measured width of the buttons, so a wider button still gets its room', () => {
+    expect(legendRight(true, 200)).toBeGreaterThanOrEqual(200);
+    expect(legendRight(true, 90)).toBeGreaterThanOrEqual(90);
+    expect(legendRight(true, 200)).toBeGreaterThan(legendRight(true, 90));
+    expect(legendRight(false, 200)).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { downloadChartCsv } from './chartCsv';
 import { chartDownloadName } from './chartName';
@@ -130,6 +130,23 @@ export function TimeSeriesChart({
   const chartRef = useEChart(ref);
   const theme = useThemeName();
   const canSave = !noDownload && series.some((s) => s.data.length > 0);
+  // The real width of the buttons on the top right, so the legend always ends
+  // before them whatever their style; 0 until measured.
+  const buttonsRef = useRef<HTMLDivElement>(null);
+  const [buttonWidth, setButtonWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = buttonsRef.current;
+    if (!el) {
+      setButtonWidth(0);
+      return;
+    }
+    const measure = () => setButtonWidth(el.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [canSave]);
   // Drag zoom: the zoomed range, or null for the whole outer range. The outer
   // range (timeWindow or the data span) never changes on zoom, so Reset and a
   // data refresh both land back on the range the page selected.
@@ -241,7 +258,7 @@ export function TimeSeriesChart({
                 top: 0,
                 left: 8,
                 right: 8,
-                padding: [0, legendRight(canSave) + (zoom ? 84 : 0), 0, 0],
+                padding: [0, legendRight(canSave, buttonWidth) + (zoom ? 84 : 0), 0, 0],
                 textStyle: { color: TEXT_COLOR },
                 pageIconColor: TEXT_COLOR,
                 pageIconInactiveColor: SPLIT_COLOR,
@@ -324,7 +341,7 @@ export function TimeSeriesChart({
     );
     // A drag on the plot selects a time range to zoom to.
     chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true });
-  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, theme]);
+  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, buttonWidth, theme]);
 
   const [saveError, setSaveError] = useState(false);
   const [csvError, setCsvError] = useState(false);
@@ -358,7 +375,7 @@ export function TimeSeriesChart({
         <button
           type="button"
           className="btn btn-sm btn-ghost"
-          style={{ position: 'absolute', top: 0, right: canSave ? 112 : 0, opacity: 0.7 }}
+          style={{ position: 'absolute', top: 0, right: canSave ? legendRight(true, buttonWidth) : 0, opacity: 0.7 }}
           aria-label="Reset chart zoom"
           title="Back to the selected time range"
           onClick={() => setZoom(null)}
@@ -367,7 +384,7 @@ export function TimeSeriesChart({
         </button>
       )}
       {canSave && (
-        <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
+        <div ref={buttonsRef} style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
           <button
             type="button"
             className="btn btn-sm btn-ghost"

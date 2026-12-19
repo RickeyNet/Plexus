@@ -27,17 +27,22 @@ export function lineChartTop(seriesCount: number, yAxisName?: string, hasButtons
   return yAxisName ? LEGEND_ROW + AXIS_NAME_ROOM : AXIS_NAME_ROOM;
 }
 
-// The width the PNG and CSV buttons take on the top right.
-const DOWNLOAD_BUTTON_ROOM = 112;
+// Used until the buttons on the top right have been measured (and where
+// nothing can be measured): the width of the PNG, CSV and Stats buttons.
+const DOWNLOAD_BUTTON_ROOM = 140;
+// Air between the legend and the buttons.
+const BUTTON_GAP = 4;
 
 /**
  * The legend's right padding in pixels. With the PNG button on the top right
  * the legend ends before it, so the button never covers the legend's page
- * arrows or its last entry. (A `right` margin does not narrow a scroll
- * legend that also has `left`; padding does.)
+ * arrows or its last entry. `measuredWidth` is the buttons' real width when
+ * known, so a restyled or wider button still gets its room. (A `right` margin
+ * does not narrow a scroll legend that also has `left`; padding does.)
  */
-export function legendRight(hasDownloadButton: boolean): number {
-  return hasDownloadButton ? DOWNLOAD_BUTTON_ROOM : 0;
+export function legendRight(hasDownloadButton: boolean, measuredWidth = 0): number {
+  if (!hasDownloadButton) return 0;
+  return measuredWidth > 0 ? Math.ceil(measuredWidth) + BUTTON_GAP : DOWNLOAD_BUTTON_ROOM;
 }
 
 /** Whether a line shows a symbol at its samples: only a lone one, which draws no line. */
