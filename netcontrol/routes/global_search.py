@@ -46,7 +46,11 @@ MIN_QUERY_LENGTH = 2
 MAX_LIMIT = 20
 MIN_MAC_DIGITS = 4
 _MAC_TEXT = re.compile(r"^[0-9a-f:.\-]+$", re.IGNORECASE)
-_IPV4_TEXT = re.compile(r"^\d{1,3}(\.\d{0,3}){0,3}$")
+# An IPv4 fragment: octets 0-255 without leading zeros (so ``001.122`` or
+# ``300.123`` are dotted MAC fragments, not addresses); the last group may be
+# partly typed or empty.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_IPV4_TEXT = re.compile(rf"^{_OCTET}(?:\.{_OCTET}){{0,2}}(?:\.\d{{0,3}})?$")
 
 
 def _looks_like_mac(text: str) -> bool:

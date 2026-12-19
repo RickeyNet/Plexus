@@ -448,3 +448,17 @@ def test_a_scoped_user_finds_only_alerts_of_readable_hosts(admin, alerts):
 def test_alerts_need_the_monitoring_feature(admin, alerts):
     plain = user_client(admin, "gs-alert-plain", features=["inventory"])
     assert _rows(plain.get("/api/search", params={"q": "gs-alert"}), "alert") == []
+
+
+@pytest.mark.parametrize("text", ["001.122", "0011.2233", "300.123", "aa:bb:cc", "00-11-22"])
+def test_mac_fragments_in_dotted_form_are_macs(text):
+    from netcontrol.routes.global_search import _looks_like_mac
+
+    assert _looks_like_mac(text)
+
+
+@pytest.mark.parametrize("text", ["192.168", "10.0.0.1", "203.0.113.", "198.51.100.12", "1.2.3"])
+def test_address_fragments_are_not_macs(text):
+    from netcontrol.routes.global_search import _looks_like_mac
+
+    assert not _looks_like_mac(text)
