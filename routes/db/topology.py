@@ -1350,29 +1350,20 @@ async def save_topology_saved_view(user_id: int, name: str, state: dict) -> int 
     text = json.dumps(state, sort_keys=True)
     db = await _dbcore.get_db()
     try:
+        # One statement, so two saves at once cannot both pass a check and then
+        # collide: a same-name view is replaced, a new name is added only while
+        # the user holds fewer than the cap (no row comes back when it is full).
         cursor = await db.execute(
-            "SELECT id FROM topology_saved_views WHERE user_id = ? AND name = ?",
-            (int(user_id), name),
+            "INSERT INTO topology_saved_views (user_id, name, state) "
+            "SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM topology_saved_views WHERE user_id = ?) < ? "
+            "OR EXISTS (SELECT 1 FROM topology_saved_views WHERE user_id = ? AND name = ?) "
+            "ON CONFLICT(user_id, name) DO UPDATE SET state = excluded.state, created_at = datetime('now') "
+            "RETURNING id",
+            (int(user_id), name, text, int(user_id), TOPOLOGY_SAVED_VIEWS_MAX, int(user_id), name),
         )
         row = await cursor.fetchone()
-        if row:
-            await db.execute(
-                "UPDATE topology_saved_views SET state = ?, created_at = datetime('now') WHERE id = ? AND user_id = ?",
-                (text, row["id"], int(user_id)),
-            )
-            await db.commit()
-            return int(row["id"])
-        cursor = await db.execute("SELECT COUNT(*) AS n FROM topology_saved_views WHERE user_id = ?", (int(user_id),))
-        count = await cursor.fetchone()
-        if count and int(count["n"] or 0) >= TOPOLOGY_SAVED_VIEWS_MAX:
-            return None
-        cursor = await db.execute(
-            "INSERT INTO topology_saved_views (user_id, name, state) VALUES (?, ?, ?) RETURNING id",
-            (int(user_id), name, text),
-        )
-        inserted = await cursor.fetchone()
         await db.commit()
-        return int(inserted["id"])
+        return int(row["id"]) if row else None
     finally:
         await db.close()
 
