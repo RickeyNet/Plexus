@@ -279,10 +279,12 @@ def entities(admin):
 
 def test_finds_sites_and_integration_entities(admin, entities):
     sites = _rows(admin.get("/api/search", params={"q": "gs-site"}), "site")
+    # The path carries the site id so the Sites list opens that site.
     assert [(r["title"], r["detail"], r["path"]) for r in sites] == [
-        ("gs-site-north", "1 Example Way", "/organization/sites"),
-        ("gs-site-south", "2 Example Way", "/organization/sites"),
+        ("gs-site-north", "1 Example Way", f"/organization/sites?site={sites[0]['id']}"),
+        ("gs-site-south", "2 Example Way", f"/organization/sites?site={sites[1]['id']}"),
     ]
+    assert sites[0]["id"] == entities["mine"]
     got = _rows(admin.get("/api/search", params={"q": "gs-cloud"}), "integration")
     assert [(r["title"], r["detail"], r["path"]) for r in got] == [
         ("gs-cloud-prod", "AWS · account", "/cloud-visibility/accounts")
@@ -292,7 +294,7 @@ def test_finds_sites_and_integration_entities(admin, entities):
     ]
     res = _rows(admin.get("/api/search", params={"q": "10.99.0"}), "integration")
     assert [(r["title"], r["detail"], r["path"]) for r in res] == [
-        ("gs-core-vpc", "AWS · vpc · gs-cloud-prod", "/cloud-visibility/topology")
+        ("gs-core-vpc", "AWS · vpc · gs-cloud-prod", f"/cloud-visibility/topology?resource={res[0]['id']}")
     ]
     assert "gs-site-north" not in _titles(admin.get("/api/search", params={"q": "gs-site-n_"}))
 

@@ -116,7 +116,7 @@ def _site_result(row: dict) -> dict:
         "detail": " · ".join(
             part for part in (str(row.get("region_name") or "").strip(), str(row.get("address") or "").strip()) if part
         ),
-        "path": "/organization/sites",
+        "path": f"/organization/sites?{urlencode({'site': int(row['id'])})}",
     }
 
 
@@ -130,7 +130,11 @@ def _integration_result(row: dict) -> dict:
         "id": int(row["id"]),
         "title": str(row["name"]),
         "detail": " · ".join(p for p in parts if p),
-        "path": "/cloud-visibility/accounts" if account else "/cloud-visibility/topology",
+        "path": (
+            "/cloud-visibility/accounts"
+            if account
+            else f"/cloud-visibility/topology?{urlencode({'resource': int(row['id'])})}"
+        ),
     }
 
 

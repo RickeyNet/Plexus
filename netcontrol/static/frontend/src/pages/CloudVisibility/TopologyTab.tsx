@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { type CloudConnection, type CloudResource, useCloudTopology } from '@/api/cloud';
 import { EmptyState } from '@/components/EmptyState';
@@ -277,7 +278,15 @@ export function TopologyTab({ filter }: Props) {
   const totalRouteRows = routeGroups.reduce((s, g) => s + (g.routeRows?.length ?? 0), 0);
   const filteredRouteRows = filteredRouteGroups.reduce((s, g) => s + (g.routeRows?.length ?? 0), 0);
 
-  const shownResources = useShowMore(resources);
+  // Header search opens a resource as /cloud-visibility/topology?resource=<id>:
+  // that row is highlighted and listed first so the row cap cannot hide it.
+  const [searchParams] = useSearchParams();
+  const linkedResourceId = Number(searchParams.get('resource'));
+  const orderedResources = useMemo(() => {
+    const linked = resources.find((r) => r.id === linkedResourceId);
+    return linked ? [linked, ...resources.filter((r) => r !== linked)] : resources;
+  }, [resources, linkedResourceId]);
+  const shownResources = useShowMore(orderedResources);
   const shownConnections = useShowMore(connections);
   const shownHybridLinks = useShowMore(hybridLinks);
 
@@ -390,7 +399,11 @@ export function TopologyTab({ filter }: Props) {
               </thead>
               <tbody>
                 {shownResources.visible.map((r) => (
-                  <tr key={r.id}>
+                  <tr
+                    key={r.id}
+                    className={r.id === linkedResourceId ? 'row-selected' : undefined}
+                    aria-current={r.id === linkedResourceId ? 'true' : undefined}
+                  >
                     <td>{providerLabel(r.provider)}</td>
                     <td>{topologyResourceTypeLabel(r.resource_type, r.provider)}</td>
                     <td>{r.name || r.resource_uid}</td>
