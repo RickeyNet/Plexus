@@ -312,6 +312,6 @@ def test_import_needs_the_dashboard_feature_and_is_audited(admin) -> None:
     assert plain.post("/api/dashboards/import", json=doc).status_code == 403
     assert _count() == before
     assert admin.post("/api/dashboards/import", json=doc).status_code == 201
-    events = admin.get("/api/audit", params={"action": "dashboard.import"})
-    if events.status_code == 200:
-        assert "imported with 2 panels" in events.text
+    events = admin.get("/api/admin/audit-events", params={"limit": 1000})
+    assert events.status_code == 200, events.text
+    assert "imported with 2 panels" in events.text
