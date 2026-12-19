@@ -57,6 +57,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `chartFormat.test.ts`
 - `chartImage.test.ts`: PNG export of a chart: the saved bytes are a real PNG on the page background, an empty or failed render is refused, and the file name is sa…
 - `chartLayout.test.ts`
+- `chartName.test.ts`
 - `chartStats.test.ts`: Per-series statistics shown under a chart: known samples, an empty series, bad values.
 - `chartSync.test.ts`
 - `chartZoom.test.ts`
@@ -77,6 +78,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `deviceModel.test.ts`
 - `devicePath.test.ts`
 - `dynamicGroupFilter.test.ts`
+- `echartStats.test.tsx`
 - `extent.test.ts`
 - `floorImage.test.ts`
 - `formatCount.test.ts`

@@ -4,6 +4,21 @@
 
 Tables from m to o (part 4 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `oncall_rotations`
+
+- Created in: base schema, 0204_escalation_policies
+- Queries (5):
+  - `routes/db/escalation_policies.py`: `create_oncall_rotation`, `delete_oncall_rotation`, `get_oncall_rotation`, `list_oncall_rotations`, `update_oncall_rotation`
+- Callers (7):
+  - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_oncall_rotations`
+  - `netcontrol/routes/escalation_policies.py:_rotation_ids` uses `list_oncall_rotations`
+  - `netcontrol/routes/escalation_policies.py:_rotation_or_404` uses `get_oncall_rotation`
+  - `netcontrol/routes/escalation_policies.py:create_oncall_rotation` uses `create_oncall_rotation` · `POST /api/oncall-rotations` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:delete_oncall_rotation` uses `delete_oncall_rotation` · `DELETE /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useDeleteOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_oncall_rotations` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:update_oncall_rotation` uses `update_oncall_rotation` · `PUT /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+- Candidate tests: `tests/test_escalation_policies.py`
+
 ## `opnsense_alias_tables`
 
 - Created in: 0123_add_opnsense_alias_tables

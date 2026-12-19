@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Monitoring: an alert that clears and comes back within the cooldown now shows each raise and each clear on the device charts, not only the first raise. Spells before this update were not kept.
+- Monitoring: **Mute selected** on **Monitoring > Availability & SLA > Integrations** now mutes every selected item, however many, after one reason. Before, it stopped at 500. More than 500 are sent in groups of 500 one after the other; the button shows the progress, and if one group fails the dialog says how many were muted, those rows leave the selection, and **Mute** again sends only the rest. Items already muted keep their reason and author when muted again.
 - Devices: the device page's Overview shows the graphs that graph templates created for the device, one chart per graph. A metric with no samples in the range is named under the chart, and a device with no graph template says so. The section is hidden from accounts without the graph templates feature.
 - Dashboards: **Wall** on a custom dashboard shows it full screen for a wall display, and can rotate through the dashboards you may open every 15 seconds to 5 minutes; **Exit wall** or Esc leaves it.
 - Dashboards: a custom dashboard can be saved as a file with **Export**, and **Import** on the Dashboards list makes a new private dashboard from such a file. The file is checked whole first: a damaged file, an unknown panel type, or a panel naming a device or host group you cannot see is refused with a message per field and nothing is created.

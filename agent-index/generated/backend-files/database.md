@@ -72,7 +72,7 @@
 - `meraki_alerts.py`: Near-real-time Meraki alerts (polled assurance alerts and webhooks).
 - `meraki_compliance.py`: Meraki compliance persistence helpers.
 - `metrics.py` **[large: ~3k lines]**: Metrics persistence helpers.
-- `monitoring.py` **[large: ~3k lines]**: Monitoring persistence helpers.
+- `monitoring.py` **[large: ~4k lines]**: Monitoring persistence helpers.
 - `monitoring_modes.py`: Monitoring modes of inventory groups and hosts, and the host's topology source link: storage only (the rules are ``netcontrol.monitoring_mo…
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
 - `notification_outbox.py`: The stored outbox of notification channel notices (migration 0197).

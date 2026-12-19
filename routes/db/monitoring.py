@@ -545,22 +545,46 @@ async def get_host_alert_marks(host_id: int, start: datetime, end: datetime, lim
     """The alerts of one host raised or cleared from ``start`` to ``end``
     (both kept; no zone: UTC), newest raised first: id, metric, severity,
     message, ``created_at`` and ``cleared_at``. The host is filtered in SQL
-    before the limit, so a busy fleet never hides this host's alerts."""
+    before the limit, so a busy fleet never hides this host's alerts.
+
+    An alert that cleared and came back inside the cooldown is one row that
+    was reopened (``monitoring_alert_reopens`` keeps each clear and return),
+    so it comes back as one entry per spell: each raise paired with the clear
+    that ended it, the last one with the row's own ``cleared_at``."""
     made_from, made_args = _time_compare("created_at", ">=", start)
     made_to, made_to_args = _time_compare("created_at", "<=", end)
     cleared_from, cleared_args = _time_compare("cleared_at", ">=", start)
     cleared_to, cleared_to_args = _time_compare("cleared_at", "<=", end)
+    in_window = f"(({made_from} AND {made_to}) OR (cleared_at IS NOT NULL AND {cleared_from} AND {cleared_to}))"
+    window_args = (*made_args, *made_to_args, *cleared_args, *cleared_to_args)
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"""SELECT id, metric, severity, message, created_at, cleared_at
-               FROM monitoring_alerts
-               WHERE host_id = ?
-                 AND (({made_from} AND {made_to})
-                      OR (cleared_at IS NOT NULL AND {cleared_from} AND {cleared_to}))
+            f"""SELECT id, metric, severity, message, created_at, cleared_at FROM (
+                 SELECT a.id, a.metric, a.severity, a.message, r.cleared_at,
+                        COALESCE(LAG(r.reopened_at) OVER (PARTITION BY r.alert_id ORDER BY r.id),
+                                 a.created_at) AS created_at
+                 FROM monitoring_alerts a
+                 JOIN monitoring_alert_reopens r ON r.alert_id = a.id
+                 WHERE a.host_id = ?
+                 UNION ALL
+                 SELECT a.id, a.metric, a.severity, a.message, a.cleared_at,
+                        (SELECT r.reopened_at FROM monitoring_alert_reopens r
+                         WHERE r.alert_id = a.id ORDER BY r.id DESC LIMIT 1) AS created_at
+                 FROM monitoring_alerts a
+                 WHERE a.host_id = ?
+                   AND EXISTS (SELECT 1 FROM monitoring_alert_reopens r WHERE r.alert_id = a.id)
+                 UNION ALL
+                 SELECT a.id, a.metric, a.severity, a.message, a.cleared_at, a.created_at
+                 FROM monitoring_alerts a
+                 WHERE a.host_id = ?
+                   AND NOT EXISTS (SELECT 1 FROM monitoring_alert_reopens r WHERE r.alert_id = a.id)
+                   AND {in_window.replace("created_at", "a.created_at").replace("cleared_at", "a.cleared_at")}
+               ) spells
+               WHERE {in_window}
                ORDER BY created_at DESC
                LIMIT ?""",  # nosec B608 - fragments come from _time_compare on trusted column names
-            (host_id, *made_args, *made_to_args, *cleared_args, *cleared_to_args, limit),
+            (host_id, host_id, host_id, *window_args, *window_args, limit),
         )
         return rows_to_list(await cursor.fetchall())
     finally:
@@ -915,7 +939,13 @@ async def _continue_closed_alert(
         )
         return alert_id
     if cooldown_minutes > 0 and auto_resolved and row.get("cleared_at") is not None and row.get("recent"):
-        # Cleared moments ago: the same alert again, not a new one.
+        # Cleared moments ago: the same alert again, not a new one. Its
+        # clear and this return are kept so the chart still shows the gap.
+        await db.execute(
+            """INSERT INTO monitoring_alert_reopens (alert_id, cleared_at, reopened_at)
+               VALUES (?, ?, datetime('now'))""",
+            (alert_id, row["cleared_at"]),
+        )
         await db.execute(
             """UPDATE monitoring_alerts
                SET acknowledged = 0, acknowledged_by = '', acknowledged_at = NULL, cleared_at = NULL,

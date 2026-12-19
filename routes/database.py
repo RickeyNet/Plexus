@@ -48,6 +48,7 @@ Tables:
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
     monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
     monitoring_alert_notes - operators' notes on an alert, oldest first (migration 0205)
+    monitoring_alert_reopens - each time an alert cleared and came back inside the cooldown (migration 0228)
     monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
                              into one incident; monitoring_alerts.incident_id (migration 0206)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
@@ -1228,6 +1229,18 @@ CREATE TABLE IF NOT EXISTS monitoring_alert_notes (
 );
 CREATE INDEX IF NOT EXISTS idx_monitoring_alert_notes_alert
     ON monitoring_alert_notes (alert_id, id);
+
+-- Each time an alert cleared and came back inside the cooldown, so it was
+-- reopened as the same row: when it cleared and when it came back. The chart
+-- marks read the spells from here (migration 0228). Removed with its alert.
+CREATE TABLE IF NOT EXISTS monitoring_alert_reopens (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    cleared_at      TEXT    NOT NULL,
+    reopened_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_alert_reopens_alert
+    ON monitoring_alert_reopens (alert_id, id);
 
 -- Each notice an alert's notification channels were sent (raised or
 -- resolved), delivered or given up on: the alert page's timeline

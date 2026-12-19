@@ -19,6 +19,7 @@
 - `chartFormat.ts`: Value formatters shared by the ECharts wrappers (axis ticks and tooltips).
 - `chartImage.ts`: The chart as PNG bytes on the page's own background, so the axis text stays readable in the dark theme (a transparent image would show it o…
 - `chartLayout.ts`: The layout and time decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`).
+- `chartName.ts`: File name stem of a saved chart.
 - `chartStats.ts`: exports SeriesStats, seriesStats, chartStats, formatStat
 - `chartSync.ts`: Put `chart` in a cursor group, or take it out (`group` undefined).
 - `chartZoom.ts`: Drag zoom on the shared line charts.

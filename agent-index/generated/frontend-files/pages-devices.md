@@ -49,7 +49,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `DeviceDetail.tsx`: The device page. A URL naming a tab of the twelve-tab page (`/devices/<id>/alerts`) is sent to that content's new home first, its query and…
 - `DeviceHealthHeader.tsx`: Above the device page's tabs, on every tab: the device's state and every open reason it is flagged (`GET /api/monitoring/hosts/{id}/health`…
 - `DeviceInfoBar.tsx`: A device's newest poll at a glance: address, type, liveness, CPU, memory, interface counts, uptime.
-- `ErrorChart.tsx`: exports ErrorChart
+- `ErrorChart.tsx`: `ifName` names the saved files; the interface number stands in until it is known.
 - `ErrorTrendingTab.tsx`: The interface errors of the device page, once the Interface Errors tab: the device's open error events and its interfaces with errors or a…
 - `FlowTab.tsx`: The device Flow tab.
 - `GraphTemplatesSection.tsx`: Device Overview: the graphs the host's graph templates created, one chart each.
@@ -90,6 +90,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `synology.ts`: exports nasTone, worstClass, diskClass, volumeState, problemSummary
 - `timeline.ts`: The device page's Timeline: the host's alerts, syslog messages, record changes and up / down changes (of the host and its interfaces) merge…
 - `ups.ts`: exports upsOutputTone, upsBatteryTone, formatPower, formatRuntime
+- `useDeviceName.ts`: The device's hostname for a saved chart's file name; "device-<id>" until it is known, "all devices" for none.
 
 ## netcontrol/static/frontend/src/pages/Hardware/
 

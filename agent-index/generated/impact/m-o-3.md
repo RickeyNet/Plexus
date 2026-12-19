@@ -79,6 +79,15 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
 - Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py` (+5)
 
+## `monitoring_alert_reopens`
+
+- Created in: base schema, 0228_alert_reopens
+- Queries (2):
+  - `routes/db/monitoring.py`: `_continue_closed_alert`, `get_host_alert_marks`
+- Callers (1):
+  - `netcontrol/routes/monitoring.py:monitoring_host_alert_marks` uses `get_host_alert_marks` · `GET /api/monitoring/hosts/{host_id}/alert-marks` ← `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks` (used by `pages/DeviceDetail/HostChart.tsx`), `api/metricCompare.ts:useCompareMarks` (used by `pages/MetricCompare/MetricCompare.tsx`)
+- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_monitoring_api.py`
+
 ## `monitoring_alerts`
 
 - Created in: base schema
@@ -163,18 +172,3 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/object_changes.py:on_object_change` uses `add_object_change`
   - `netcontrol/routes/object_changes.py:prune_once` uses `prune_object_changes`
 - Candidate tests: `tests/test_object_changes.py`, `tests/test_sync_framework.py`
-
-## `oncall_rotations`
-
-- Created in: base schema, 0204_escalation_policies
-- Queries (5):
-  - `routes/db/escalation_policies.py`: `create_oncall_rotation`, `delete_oncall_rotation`, `get_oncall_rotation`, `list_oncall_rotations`, `update_oncall_rotation`
-- Callers (7):
-  - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_oncall_rotations`
-  - `netcontrol/routes/escalation_policies.py:_rotation_ids` uses `list_oncall_rotations`
-  - `netcontrol/routes/escalation_policies.py:_rotation_or_404` uses `get_oncall_rotation`
-  - `netcontrol/routes/escalation_policies.py:create_oncall_rotation` uses `create_oncall_rotation` · `POST /api/oncall-rotations` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
-  - `netcontrol/routes/escalation_policies.py:delete_oncall_rotation` uses `delete_oncall_rotation` · `DELETE /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useDeleteOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
-  - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_oncall_rotations` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
-  - `netcontrol/routes/escalation_policies.py:update_oncall_rotation` uses `update_oncall_rotation` · `PUT /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
-- Candidate tests: `tests/test_escalation_policies.py`
