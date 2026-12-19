@@ -2570,12 +2570,17 @@ async def metrics_query(
         except ValueError:
             raise HTTPException(400, "Invalid host parameter - use IDs or *")
 
-    # If group is specified and host is *, resolve host IDs from group
-    if group and host == "*":
-        group_hosts = await db.get_hosts_for_group(group)
+    # A group scopes the query: with host * it picks the group's hosts, with
+    # named hosts it keeps only those that are in the group (as the status
+    # panel does).
+    if group:
+        group_ids = [h["id"] for h in await db.get_hosts_for_group(group)]
+        if host_ids is not None:
+            group_set = set(group_ids)
+            group_ids = [h for h in host_ids if h in group_set]
         # An empty/nonexistent group must scope to no hosts, not silently fall
         # through to the whole fleet (downstream treats an empty list as "all").
-        host_ids = [h["id"] for h in group_hosts] or [-1]
+        host_ids = group_ids or [-1]
     host_ids = await _confine_hosts(request, host_ids)
 
     # Parse time range
