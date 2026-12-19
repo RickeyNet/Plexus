@@ -81,3 +81,4 @@
 - `0225_meraki_client_failures.py`: Migration 0225: Meraki clients, the onboarding failures the vendor reported.
 - `0226_topology_saved_views.py`: Migration 0226: saved map views.
 - `0227_dashboard_shared_with.py`: Migration 0227: share a custom dashboard by role.
+- `0228_alert_reopens.py`: Migration 0228: keep each time an alert cleared and came back.

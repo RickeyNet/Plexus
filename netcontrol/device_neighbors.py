@@ -13,18 +13,30 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 
+def name_key(name: Any) -> str:
+    """A device name as neighbors are matched by it (no domain, lower case):
+    one device may announce ``sw1.example.com`` and be stored as ``sw1``."""
+    return str(name or "").strip().lower().split(".")[0]
+
+
 def neighbor_rows(
     host_id: int,
     links: Iterable[Mapping[str, Any]],
     names: Mapping[int, Mapping[str, Any]],
     readable: frozenset[int] | None,
+    hidden: Iterable[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Rows ``{local_interface, neighbor_host_id, neighbor_name,
     neighbor_ip, neighbor_interface, protocol}`` for the links of ``host_id``.
 
     ``names``: the inventory hosts of the links' other ends, by id.
     ``readable``: the host ids the caller may read; ``None`` for all.
+    ``hidden``: the inventory hosts the caller may not read; a neighbor with no
+    resolved host whose announced name (compared by ``name_key``) or address
+    matches one is left out.
     """
+    hidden_names = {name_key(h.get("hostname")) for h in hidden} - {""}
+    hidden_ips = {str(h.get("ip_address") or "") for h in hidden} - {""}
     rows: dict[tuple[Any, ...], dict[str, Any]] = {}
     for link in links:
         source = link.get("source_host_id")
@@ -53,6 +65,8 @@ def neighbor_rows(
             else:
                 name = str(known.get("hostname") or name or known.get("ip_address") or "")
                 ip = str(known.get("ip_address") or ip)
+        if other is None and (name_key(name) in hidden_names or ip in hidden_ips):
+            continue
         key = (other, name.lower() if other is None else "", local, remote)
         rows.setdefault(
             key,

@@ -18,6 +18,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
 import { interfaceLabel } from '@/pages/Dashboard/topDevices';
+import { flapRowKey } from './flapRowKey';
 import {
   TOP_LIST_COUNTS,
   TOP_LIST_PERIODS,
@@ -57,6 +58,7 @@ export function TopLists() {
     <div className="stack">
       <PageHeader title="Top lists" />
       <PageHelp
+        guide="Dashboard#top-lists"
         pageKey="top-lists"
         title="Top lists"
         text="Ranks the interfaces of the devices you can see by their average utilization percent (the busier direction's share of the link speed), the devices by their average packet loss and response time, the interfaces that changed between up and down most often, and the devices with the most alerts, over the chosen period. Choose how many to list. The count and period are in the address, so a copied link shows the same list."
@@ -217,7 +219,7 @@ function FlapTable({ rows }: { rows: TopFlappingInterface[] }) {
       </thead>
       <tbody>
         {rows.map((row, i) => (
-          <tr key={`${row.host_id}:${row.if_index}`}>
+          <tr key={flapRowKey(row, i)}>
             <td>{i + 1}</td>
             <td><DeviceLink hostId={row.host_id} name={row.hostname} /></td>
             <td>{interfaceLabel(row)}</td>

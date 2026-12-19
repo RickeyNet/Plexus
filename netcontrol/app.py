@@ -64,7 +64,7 @@ from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
-from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
+from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
 from netcontrol.object_scope import readable_host_ids, request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
@@ -488,7 +488,12 @@ from netcontrol.routes.virtualization import (
 from netcontrol.routes.wireless import router as wireless_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.schedule_wake import run_on_schedule
-from netcontrol.scoped_dashboard import critical_open_alert_count, dashboard_for_caller, scoped_dashboard_data
+from netcontrol.scoped_dashboard import (
+    critical_open_alert_count,
+    dashboard_for_caller,
+    scoped_dashboard_data,
+    split_unpolled,
+)
 from netcontrol.sso import safe_next
 from netcontrol.sync.runner import sync_jobs_loop
 
@@ -2908,12 +2913,15 @@ async def _build_dashboard() -> JsonPayload:
         db.get_all_jobs(limit=5),
         db.get_all_groups(),
         db.get_monitoring_summary(),
-        # The whole polled fleet: the dashboard's health figures cover every host.
-        db.get_latest_monitoring_polls(limit=None),
+        # The whole fleet: the dashboard's health figures cover every polled
+        # host; a host never polled is split off below (``unpolled_devices``).
+        db.get_latest_monitoring_polls(limit=None, all_hosts=True),
         db.get_monitoring_alerts(acknowledged=False, limit=50),
         critical_open_alert_count(),
         dashboard_topology_summary(),
     )
+    latest_polls, unpolled = split_unpolled(latest_polls)
+    unpolled_devices = await unpolled_dashboard_rows(unpolled)
     # Down since when, and behind which down host (the Availability panel).
     await annotate_host_reachability(latest_polls, {})
     # Each host's state, top reason and open alert count.
@@ -2930,6 +2938,7 @@ async def _build_dashboard() -> JsonPayload:
             "groups": groups,
             "monitoring": monitoring,
             "device_health": latest_polls,
+            "unpolled_devices": unpolled_devices,
             "open_alerts": alerts,
             # Every critical open alert; ``open_alerts`` lists the newest 50.
             "critical_open_alerts": critical_alerts,
@@ -2949,6 +2958,7 @@ async def dashboard(request: Request) -> dict:
         await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
         await host_health.annotate_rows(data["device_health"], await readable_host_ids(scope))
         data["device_health"] = await apply_monitoring_modes(data["device_health"], group_ids=scope.read_groups)
+        data["unpolled_devices"] = await unpolled_dashboard_rows(data.pop("_unpolled"), group_ids=scope.read_groups)
         data["monitoring"]["interface_down_alert_scope"] = await annotate_interface_down_scope(data["device_health"])
     else:
         cached = await _dashboard_cache.get_or_build(_DASHBOARD_KEY, _build_dashboard)

@@ -159,3 +159,72 @@ def test_marks_default_to_the_last_day(monkeypatch, request):
     w = _world()  # every seeded time is long past
     assert client.get(f"/api/config-drift/hosts/{w['one']}/change-marks").json() == {"changes": []}
     assert client.get(f"/api/deployments/hosts/{w['one']}/marks").json() == {"deployments": []}
+
+
+def test_whole_group_deployment_mark_follows_the_hosts_it_ran_on(monkeypatch, request):
+    """Once a whole-group run recorded its hosts, a host that joined the group
+    later gets no mark and one that moved out since keeps it."""
+    client = admin_client(monkeypatch, request)
+    w = _world()
+
+    async def _seed() -> int:
+        conn = await pg_raw.connect()
+        try:
+            other = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('chg-moved-to') RETURNING id")
+            moved = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'chg-moved', '192.0.2.43') RETURNING id",
+                other,
+            )
+            cred = await conn.fetchval("SELECT id FROM credentials LIMIT 1")
+            dep = await conn.fetchval(
+                """INSERT INTO deployments (name, group_id, credential_id, host_ids, status, started_at)
+                   VALUES ('recorded', $1, $2, '[]', 'completed', '2026-01-02 08:00:00') RETURNING id""",
+                w["group"],
+                cred,
+            )
+            for host in (w["one"], moved):
+                await conn.execute(
+                    "INSERT INTO deployment_checkpoints (deployment_id, check_name, host_id) VALUES ($1, 'c', $2)",
+                    dep,
+                    host,
+                )
+            return moved
+        finally:
+            await conn.close()
+
+    moved = asyncio.run(_seed())
+
+    def names(host: int) -> list[str]:
+        return [d["name"] for d in client.get(f"/api/deployments/hosts/{host}/marks", params=WINDOW).json()["deployments"]]
+
+    assert "recorded" in names(w["one"])
+    assert "recorded" in names(moved)
+    assert "recorded" not in names(w["two"])
+    assert "whole-group" in names(w["two"])  # no hosts recorded: today's group
+
+
+def test_deployment_with_unreadable_host_list_is_skipped_not_an_error(monkeypatch, request):
+    """A stored host list that is not valid JSON but still holds the host's id
+    passes the SQL narrowing; the exact check drops it and the rest still show."""
+    client = admin_client(monkeypatch, request)
+    w = _world()
+
+    async def _seed() -> None:
+        conn = await pg_raw.connect()
+        try:
+            cred = await conn.fetchval("SELECT id FROM credentials LIMIT 1")
+            await conn.execute(
+                """INSERT INTO deployments (name, group_id, credential_id, host_ids, status, started_at)
+                   VALUES ('garbled', $1, $2, $3, 'completed', '2026-01-02 10:15:00')""",
+                w["group"],
+                cred,
+                f"[{w['one']}, oops",
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_seed())
+
+    resp = client.get(f"/api/deployments/hosts/{w['one']}/marks", params=WINDOW)
+    assert resp.status_code == 200, resp.text
+    assert [d["name"] for d in resp.json()["deployments"]] == ["both", "whole-group", "only-one"]

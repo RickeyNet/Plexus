@@ -142,7 +142,7 @@ export function MetricCompare() {
               timeWindow={timeWindow}
               unit={c.unit === 'bps' ? undefined : c.unit}
               yAxisName={c.unit === 'bps' ? 'bps' : c.unit.trim()}
-              downloadName={`compare-${c.unit.trim() || 'values'}`}
+              downloadName={`compare-${[c.unit, c.secondUnit].filter((u) => u != null).map((u) => u!.trim() || 'values').join('-and-')}`}
             />
           </section>
         ))

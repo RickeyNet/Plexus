@@ -2570,12 +2570,17 @@ async def metrics_query(
         except ValueError:
             raise HTTPException(400, "Invalid host parameter - use IDs or *")
 
-    # If group is specified and host is *, resolve host IDs from group
-    if group and host == "*":
-        group_hosts = await db.get_hosts_for_group(group)
+    # A group scopes the query: with host * it picks the group's hosts, with
+    # named hosts it keeps only those that are in the group (as the status
+    # panel does).
+    if group:
+        group_ids = [h["id"] for h in await db.get_hosts_for_group(group)]
+        if host_ids is not None:
+            group_set = set(group_ids)
+            group_ids = [h for h in host_ids if h in group_set]
         # An empty/nonexistent group must scope to no hosts, not silently fall
         # through to the whole fleet (downstream treats an empty list as "all").
-        host_ids = [h["id"] for h in group_hosts] or [-1]
+        host_ids = group_ids or [-1]
     host_ids = await _confine_hosts(request, host_ids)
 
     # Parse time range
@@ -3226,21 +3231,25 @@ async def trap_syslog_events_export(
     group_ids = (await group_filter(request)).get("group_ids")
     # The newest ``EVENT_EXPORT_MAX_ROWS`` matches. The window is fixed by the
     # newest id seen on the first page, so events that arrive during the export
-    # do not shift the later pages and repeat rows; each page is turned into
+    # do not shift the later pages and repeat rows; each page follows the last
+    # (received_at, id) seen, so a deep page costs as little as the first; each page is turned into
     # CSV rows at once, so only the cells are kept, not the stored events.
     cells: list[list[Any]] = []
     max_id: int | None = None
+    before: tuple[str, int] | None = None
     while len(cells) < EVENT_EXPORT_MAX_ROWS:
         size = min(_EVENT_EXPORT_PAGE, EVENT_EXPORT_MAX_ROWS - len(cells))
         page = await db.get_trap_syslog_events(
             limit=size,
-            offset=len(cells),
             group_ids=group_ids,
             max_id=max_id,
+            before=before,
             **filters,
         )
         if max_id is None and page:
             max_id = max(int(e["id"]) for e in page)
+        if page:
+            before = (str(page[-1]["received_at"]), int(page[-1]["id"]))
         cells.extend(_event_csv_row(e) for e in await event_alerts.attach_alerts(page))
         if len(page) < size:
             break

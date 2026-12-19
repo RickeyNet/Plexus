@@ -18,14 +18,19 @@ const state = vi.hoisted(() => ({
   extraArgs: [] as Record<string, unknown>[],
   series: [] as { name: string; data: { time: string; value: number }[] }[][],
   extraItems: {} as Record<string, unknown[]>,
+  extraStatus: {} as Record<string, { isPending?: boolean; error?: Error }>,
+  mainStatus: { isPending: false, error: null as Error | null },
   annotationArgs: [] as Record<string, unknown>[],
   update: vi.fn(),
   create: vi.fn(),
   form: null as unknown,
   items: [] as unknown[],
+  truncated: false,
   alertArgs: [] as Record<string, unknown>[],
   alerts: { alerts: [] as unknown[], total: 0 },
   alertsError: null as Error | null,
+  alertsKeepRows: false,
+  dashboardArgs: [] as unknown[][],
   dashboard: { data: undefined as unknown, isPending: false, error: null as Error | null },
 }));
 
@@ -33,17 +38,20 @@ vi.mock('@/api/dashboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/dashboard')>()),
   useMetricsQuery: (args: Record<string, unknown>) => {
     state.metricArgs.push(args);
-    return { data: { data: state.items }, isPending: false, error: null };
+    return { data: { data: state.items, truncated: state.truncated }, ...state.mainStatus };
   },
   useExtraMetricsQueries: (metrics: string[], args: Record<string, unknown>) => {
     state.extraArgs.push({ metrics, ...args });
-    return metrics.map((m) => ({ data: { data: state.extraItems[m] ?? [] } }));
+    return metrics.map((m) => ({ data: { data: state.extraItems[m] ?? [] }, ...state.extraStatus[m] }));
   },
   useAnnotations: (args: Record<string, unknown>) => {
     state.annotationArgs.push(args);
     return { data: [], isPending: false, error: null };
   },
-  useDashboard: () => state.dashboard,
+  useDashboard: (...args: unknown[]) => {
+    state.dashboardArgs.push(args);
+    return state.dashboard;
+  },
   useCreatePanel: () => ({ isPending: false, mutate: state.create }),
   useUpdatePanel: () => ({ isPending: false, mutate: state.update }),
 }));
@@ -51,7 +59,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
   useMonitoringAlerts: (args: Record<string, unknown>) => {
     state.alertArgs.push(args);
-    return { data: state.alertsError ? undefined : state.alerts, isPending: false, error: state.alertsError };
+    return { data: state.alertsError && !state.alertsKeepRows ? undefined : state.alerts, isPending: false, error: state.alertsError };
   },
 }));
 vi.mock('@/pages/Monitoring/useCustomMetricOptions', () => ({ useCustomMetricOptions: () => [] }));
@@ -104,14 +112,18 @@ beforeEach(() => {
   state.extraArgs = [];
   state.series = [];
   state.extraItems = {};
+  state.extraStatus = {};
+  state.mainStatus = { isPending: false, error: null };
   state.annotationArgs = [];
   state.update.mockReset();
   state.create.mockReset();
   state.form = null;
   state.items = [];
+  state.truncated = false;
   state.alertArgs = [];
   state.alerts = { alerts: [], total: 0 };
   state.alertsError = null;
+  state.alertsKeepRows = false;
   state.dashboard = { data: undefined, isPending: false, error: null };
 });
 
@@ -212,6 +224,14 @@ describe('top list panel', () => {
     expect([topListLimit(0), topListLimit('x'), topListLimit(3), topListLimit(99), topListLimit(undefined)]).toEqual([10, 10, 3, 25, 10]);
   });
 
+  it('says so when the server cut the oldest samples, and stays quiet otherwise', () => {
+    state.items = SAMPLES;
+    const panel = { ...PANEL, chart_type: 'toplist', metric_query_json: JSON.stringify({ metric: 'cpu_percent', host: '*' }) };
+    expect(renderPanel({}, panel)).not.toContain('oldest were left out');
+    state.truncated = true;
+    expect(renderPanel({}, panel)).toContain('oldest were left out');
+  });
+
   it('draws the ranked rows of the panel, scoped to its group', () => {
     state.items = SAMPLES;
     const panel = {
@@ -295,6 +315,25 @@ describe('alert list panel', () => {
     expect(renderPanel({}, ALERT_PANEL)).toContain('Failed to load: boom');
   });
 
+  it('keeps the rows on screen when a later reload fails', () => {
+    state.alerts = {
+      alerts: [{ id: 31, host_id: 2, hostname: 'edge-b', severity: 'critical', message: 'Interface down', metric: 'if_status', acknowledged: false }],
+      total: 1,
+    };
+    state.alertsError = new Error('boom');
+    state.alertsKeepRows = true;
+    const html = renderPanel({}, ALERT_PANEL);
+    expect(html).toContain('Interface down');
+    expect(html).not.toContain('Failed to load');
+  });
+
+  it('labels an alert without a message by its metric, never "undefined"', () => {
+    state.alerts = { alerts: [{ id: 33, host_id: 2, hostname: 'edge-b', severity: 'warning', message: '', metric: 'cpu_percent', acknowledged: false }], total: 1 };
+    const html = renderPanel({}, ALERT_PANEL);
+    expect(html).toContain('Open the alert on edge-b: cpu_percent');
+    expect(html).not.toContain('undefined');
+  });
+
   it('saves the type, severity, state and row count, and loads them again on edit', () => {
     const saved = panelQueryJson(undefined, 'cpu_percent', '*', { severity: 'warning', state: 'resolved', limit: 7 });
     expect(JSON.parse(saved)).toEqual({ metric: 'cpu_percent', host: '*', severity: 'warning', state: 'resolved', limit: 7 });
@@ -358,7 +397,10 @@ describe('status panel', () => {
   ];
 
   it('reads device status, not metric samples, and refreshes on the Dashboard interval', () => {
+    state.dashboardArgs.length = 0;
     renderPanel({}, STATUS_PANEL);
+    // The shared summary hook, with its defaults: it carries DASHBOARD_REFRESH_MS (see api/dashboardRefresh.test.ts).
+    expect(state.dashboardArgs.at(-1)).toEqual([]);
     expect(state.metricArgs.at(-1)).toMatchObject({ enabled: false });
     expect(state.annotationArgs.at(-1)).toMatchObject({ enabled: false });
   });
@@ -380,6 +422,15 @@ describe('status panel', () => {
     ]);
   });
 
+  it('lists a device never polled as Unknown, also when it is the only one in the panel', () => {
+    state.dashboard.data = { device_health: DEVICES, unpolled_devices: [{ host_id: 9, hostname: 'new-e', group_id: 7 }] };
+    const html = renderPanel({}, { ...STATUS_PANEL, metric_query_json: JSON.stringify({ host: '*', group: '7', limit: 5 }) });
+    expect(html).toContain('new-e');
+    expect(html).not.toContain('No devices');
+    const view = statusPanelDevices([{ host_id: 9, hostname: 'new-e', group_id: 7 }], '*', '7', 5);
+    expect(view.counts.unknown).toBe(1);
+  });
+
   it('keeps one host, cuts to the limit and falls back to every device', () => {
     expect(statusPanelDevices(DEVICES, '2', null, 5).rows.map((r) => r.device.hostname)).toEqual(['edge-b']);
     const cut = statusPanelDevices(DEVICES, '*', null, 2);
@@ -390,8 +441,11 @@ describe('status panel', () => {
   it('says so when no device matches or none is known yet', () => {
     state.dashboard.data = { device_health: DEVICES };
     expect(renderPanel({ host: '99' }, { ...STATUS_PANEL, metric_query_json: JSON.stringify({ host: '$host' }) })).toContain('No devices');
-    state.dashboard.data = {};
+    state.dashboard.data = { device_health: [] };
     expect(renderPanel({}, STATUS_PANEL)).toContain('No devices');
+    // No device_health key at all: the account may lack the monitoring feature.
+    state.dashboard.data = {};
+    expect(renderPanel({}, STATUS_PANEL)).toContain('may not be allowed to see device health');
   });
 
   it('reports a failed first load', () => {
@@ -416,6 +470,14 @@ describe('metric picker', () => {
     expect(opts.filter((o) => o.value === 'cpu_percent')).toHaveLength(1);
     expect(opts.map((o) => o.value)).toEqual(expect.arrayContaining(['custom_x', 'legacy_metric']));
     expect(panelMetricOptions([], 'memory_percent').filter((o) => o.value === 'memory_percent')).toHaveLength(1);
+  });
+
+  it('lists the interface error and packet-rate metrics the graph templates suggest', () => {
+    const values = panelMetricOptions([], '').map((o) => o.value);
+    expect(values).toEqual(expect.arrayContaining([
+      'if_in_crc_errors_rate', 'if_in_broadcast_pkts_rate', 'if_out_broadcast_pkts_rate',
+      'if_in_multicast_pkts_rate', 'if_out_multicast_pkts_rate',
+    ]));
   });
 
   it('shows a select with the panel metric chosen, and an older metric stays selectable and saved', () => {
@@ -453,6 +515,42 @@ describe('several metrics per panel', () => {
       { name: 'sw1 · cpu_percent', data: [{ time: '2026-01-01T00:00:00Z', value: 1 }] },
       { name: 'sw1 · memory_percent', data: [{ time: '2026-01-01T00:00:00Z', value: 2 }] },
     ]);
+  });
+
+  it('charts a later metric when the first has no samples, and names one that failed or is loading', () => {
+    state.items = [];
+    state.extraItems = { memory_percent: [{ host_id: 1, hostname: 'sw1', value: 2, sampled_at: '2026-01-01T00:00:00Z' }] };
+    expect(renderPanel({}, two)).not.toContain('No data');
+    expect(state.series.at(-1)).toEqual([{ name: 'sw1 · memory_percent', data: [{ time: '2026-01-01T00:00:00Z', value: 2 }] }]);
+    state.items = [{ host_id: 1, hostname: 'sw1', value: 1, sampled_at: '2026-01-01T00:00:00Z' }];
+    state.extraItems = {};
+    state.extraStatus = { memory_percent: { error: new Error('boom') } };
+    expect(renderPanel({}, two)).toContain('memory_percent: failed to load');
+    state.extraStatus = { memory_percent: { isPending: true } };
+    expect(renderPanel({}, two)).toContain('memory_percent: loading');
+  });
+
+  it('names an extra metric whose refresh failed even while it still holds old samples', () => {
+    const row = [{ host_id: 1, hostname: 'sw1', value: 1, sampled_at: '2026-01-01T00:00:00Z' }];
+    state.items = row;
+    state.extraItems = { memory_percent: row };
+    state.extraStatus = { memory_percent: { error: new Error('boom') } };
+    expect(renderPanel({}, two)).toContain('memory_percent: failed to load');
+  });
+
+  it('shows Failed to load for a single-metric panel whose refresh failed over loaded rows', () => {
+    state.items = [{ host_id: 1, hostname: 'sw1', value: 1, sampled_at: '2026-01-01T00:00:00Z' }];
+    state.mainStatus = { isPending: false, error: new Error('refresh down') };
+    expect(renderPanel({})).toContain('Failed to load: refresh down');
+    expect(renderPanel({}, { ...PANEL, chart_type: 'gauge' })).toContain('Failed to load: refresh down');
+  });
+
+  it('shows No data only when every metric is empty, and the error when every metric failed', () => {
+    state.items = [];
+    expect(renderPanel({}, two)).toContain('No data');
+    state.mainStatus = { isPending: false, error: new Error('main down') };
+    state.extraStatus = { memory_percent: { error: new Error('extra down') } };
+    expect(renderPanel({}, two)).toContain('Failed to load: main down');
   });
 
   it('asks for no extra metric on a legacy single-metric panel or on a chart type that has one metric', () => {

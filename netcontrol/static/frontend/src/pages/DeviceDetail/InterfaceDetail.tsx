@@ -9,7 +9,9 @@ import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { ChartNote } from '@/components/ChartNote';
+import { useAuthStatus } from '@/api/auth';
 import { interfaceCompareLink } from '@/lib/metricCompare';
+import { canUseFeature } from '@/lib/tabGating';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { HostChart } from './HostChart';
 import { formatRate, formatSpeed } from './format';
@@ -49,6 +51,7 @@ export function InterfaceDetail({
   /** The Flow tab cut to this interface (its top talkers); null when flow analysis is hidden. */
   flowTo?: string | null;
 }) {
+  const canCompare = canUseFeature('monitoring', useAuthStatus().data);
   const errors = useInterfaceErrorSummary(hostId, toDays(clampPreset(range, TIME_RANGE_PRESETS)));
   const qos = useHostQos(hostId);
   const ifIndex = resolveIfIndex(name, {
@@ -66,7 +69,13 @@ export function InterfaceDetail({
     [ifData, ifIndex, previous],
   );
 
-  const load = useMemo(() => interfaceLoad(interfaceRows(ifData, ifIndex)), [ifData, ifIndex]);
+  const load = useMemo(
+    () => interfaceLoad(
+        interfaceRows(ifData, ifIndex),
+        (ifData?.latest ?? []).filter((d) => d.if_index === ifIndex),
+      ),
+    [ifData, ifIndex],
+  );
   const optics = useMonitoringAlerts({ host_id: hostId, metric: 'optic_level_alarm', state: 'unresolved', limit: 100 });
   const alarms = useMemo(() => opticAlarms(optics.data?.alerts ?? [], name), [optics.data, name]);
 
@@ -97,7 +106,7 @@ export function InterfaceDetail({
               Top talkers on {name}
             </Link>
           )}
-          {ifIndex != null && (
+          {ifIndex != null && canCompare && (
             <Link to={interfaceCompareLink(hostId, ifIndex)} className="btn btn-sm btn-secondary">
               Compare metrics
             </Link>
@@ -155,6 +164,10 @@ export function InterfaceDetail({
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Optic levels</div>
             {optics.isLoading ? (
               <LoadingState text="Loading optic alarms…" />
+            ) : optics.isError ? (
+              <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                The optic alarms could not be loaded, so this interface&apos;s optic state is unknown.
+              </p>
             ) : alarms.length > 0 ? (
               <ul style={{ margin: 0, paddingLeft: 'var(--space-4)', fontSize: '0.85rem' }}>
                 {alarms.map((a) => (
@@ -175,7 +188,14 @@ export function InterfaceDetail({
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Traffic</div>
             {traffic.some((s) => s.data.length > 0) ? (
-              <HostChart hostId={hostId} height={180} area yAxisName="bps" series={traffic} />
+              <HostChart
+                hostId={hostId}
+                height={180}
+                area
+                yAxisName="bps"
+                downloadName={`Traffic ${name}`}
+                series={traffic}
+              />
             ) : (
               <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                 No traffic samples in this range.
@@ -185,7 +205,7 @@ export function InterfaceDetail({
           </div>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Errors and discards</div>
-            <InterfaceErrors hostId={hostId} range={range} ifIndex={ifIndex} />
+            <InterfaceErrors hostId={hostId} range={range} ifIndex={ifIndex} ifName={name} />
           </div>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>QoS</div>

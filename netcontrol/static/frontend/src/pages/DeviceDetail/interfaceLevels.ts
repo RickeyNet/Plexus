@@ -26,17 +26,27 @@ export interface InterfaceLoad {
 const finite = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
 const time = (r: InterfaceTimeSeriesEntry) => Date.parse(r.sampled_at) || 0;
 
-/** The load of one interface from its samples (any order). */
-export function interfaceLoad(rows: readonly InterfaceTimeSeriesEntry[]): InterfaceLoad {
+/**
+ * The load of one interface from its samples (any order). On ranges over 6 h
+ * the rows are bucket averages, so `latest` (the server's newest raw sample of
+ * this interface, empty for the daily and hourly tiers and for past windows)
+ * gives the newest rates when it holds one; the peak stays the highest row.
+ */
+export function interfaceLoad(
+  rows: readonly InterfaceTimeSeriesEntry[],
+  latest: readonly InterfaceTimeSeriesEntry[] = [],
+): InterfaceLoad {
   const sorted = [...rows].sort((a, b) => time(a) - time(b));
-  const newest = sorted[sorted.length - 1];
-  const speed = [...sorted].reverse().find((r) => finite(r.if_speed_mbps) && r.if_speed_mbps > 0)?.if_speed_mbps ?? null;
+  const raw = [...latest].sort((a, b) => time(a) - time(b));
+  const newest = raw[raw.length - 1] ?? sorted[sorted.length - 1];
+  const newestFirst = [...sorted, ...raw].reverse();
+  const speed = newestFirst.find((r) => finite(r.if_speed_mbps) && r.if_speed_mbps > 0)?.if_speed_mbps ?? null;
   const pcts = sorted.map((r) => r.utilization_pct).filter(finite);
-  const latest = [...sorted].reverse().find((r) => finite(r.utilization_pct));
+  const newestWithPct = newestFirst.find((r) => finite(r.utilization_pct));
   return {
     // Percent is the server's (max of in and out over the speed); with no speed there is none to show.
     speedMbps: speed,
-    latestPct: speed == null ? null : (latest?.utilization_pct ?? null),
+    latestPct: speed == null ? null : (newestWithPct?.utilization_pct ?? null),
     peakPct: speed == null || pcts.length === 0 ? null : Math.max(...pcts),
     inBps: finite(newest?.in_rate_bps) ? newest.in_rate_bps : null,
     outBps: finite(newest?.out_rate_bps) ? newest.out_rate_bps : null,
@@ -60,7 +70,13 @@ export function opticAlarms(alerts: readonly MonitoringAlert[], ifName: string):
   const name = ifName.trim();
   if (!name) return [];
   const token = new RegExp(`(^|[^A-Za-z0-9/.-])${escapeRegex(name)}($|[^A-Za-z0-9/.-])`, 'i');
-  return alerts.filter((a) => a.metric === 'optic_level_alarm' && !a.cleared_at && token.test(a.message || ''));
+  const key = normalizeIfaceName(name);
+  // The message may spell the port in its other form (Te1/0/1 for TenGigabitEthernet1/0/1).
+  const spelled = (message: string) =>
+    message.split(/[\s(),;[\]]+/).some((word) => normalizeIfaceName(word) === key);
+  return alerts.filter(
+    (a) => a.metric === 'optic_level_alarm' && !a.cleared_at && (token.test(a.message || '') || spelled(a.message || '')),
+  );
 }
 
 /**

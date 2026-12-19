@@ -158,6 +158,32 @@ def test_events_export_matches_the_list_filters_scope_and_pages(admin, monkeypat
     assert nomon.get("/api/metrics/events/export").status_code == 403
 
 
+def test_events_export_pages_through_events_with_the_same_receive_time(admin, monkeypatch):  # noqa: F811
+    portal = admin.raw.portal
+
+    async def store() -> None:
+        conn = await db.get_db()
+        try:
+            for i, stamp in enumerate(["2030-01-01 10:00:00"] * 5 + ["2030-01-01 09:00:00"] * 3 + ["2030-01-01 10:00:01"]):
+                await conn.execute(
+                    "INSERT INTO trap_syslog_events (source_ip, host_id, event_type, facility, severity, message, "
+                    "raw_data, received_at) VALUES ('192.0.2.231', NULL, 'syslog', '23', 'info', ?, '', ?)",
+                    (f"evtie {i}", stamp),
+                )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    portal.call(store)
+    listed = admin.get("/api/metrics/events", params={"q": "evtie", "limit": 5000, "with_total": True}).json()["events"]
+    expected = [e["message"] for e in listed]
+    assert len(expected) == 9
+    for page in (1, 2, 3, 4):  # boundaries fall inside each group of equal times
+        monkeypatch.setattr(metrics_engine, "_EVENT_EXPORT_PAGE", page)
+        got = [r[9] for r in _event_csv(admin.get("/api/metrics/events/export", params={"q": "evtie"}))[1:]]
+        assert got == expected, page
+
+
 def test_events_export_is_capped_and_ignores_events_that_arrive_meanwhile(admin, monkeypatch):  # noqa: F811
     portal = admin.raw.portal
     portal.call(_insert, [("192.0.2.221", None, "syslog", "info", f"evcap {i:02d}", 100 - i) for i in range(10)])

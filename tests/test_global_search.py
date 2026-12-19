@@ -136,6 +136,54 @@ def seeded(admin):
     return {"mine": mine, "other": other, "visible": visible, "hidden": hidden}
 
 
+def test_arp_entry_without_forwarding_row_opens_the_device(admin, seeded):
+    import asyncio
+
+    import routes.database as db
+
+    async def add_arp_only():
+        conn = await db.get_db()
+        try:
+            await conn.execute(
+                "INSERT INTO arp_table (host_id, ip_address, mac_address) VALUES (?, ?, ?)",
+                (seeded["visible"], "203.0.113.55", "aa:bb:cc:00:00:55"),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    asyncio.run(add_arp_only())
+    arp = _rows(admin.get("/api/search", params={"q": "203.0.113.55"}), "address")
+    assert [r["path"] for r in arp] == [f"/devices/{seeded['visible']}"]
+
+
+def test_arp_mac_known_only_to_unreadable_hosts_opens_the_device(admin, seeded):
+    import asyncio
+
+    import routes.database as db
+
+    async def add_arp():
+        conn = await db.get_db()
+        try:
+            # The MAC is in the forwarding table of the other group's host only.
+            await conn.execute(
+                "INSERT INTO arp_table (host_id, ip_address, mac_address) VALUES (?, ?, ?)",
+                (seeded["visible"], "203.0.113.56", "aa:bb:cc:00:00:09"),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    asyncio.run(add_arp())
+    user = user_client(
+        admin, "gs-arp-scoped", features=["inventory", "monitoring", "mac-tracking"], read_groups=[seeded["mine"]]
+    )
+    scoped = _rows(user.get("/api/search", params={"q": "203.0.113.56"}), "address")
+    assert [r["path"] for r in scoped] == [f"/devices/{seeded['visible']}"]
+    full = _rows(admin.get("/api/search", params={"q": "203.0.113.56"}), "address")
+    assert [r["path"] for r in full] == ["/network-tools/mac?mac=aa%3Abb%3Acc%3A00%3A00%3A09"]
+
+
 def test_finds_interfaces_addresses_and_macs(admin, seeded):
     hid = seeded["visible"]
     iface = _rows(admin.get("/api/search", params={"q": "gigabitethernet1/0/7"}), "interface")
@@ -146,7 +194,7 @@ def test_finds_interfaces_addresses_and_macs(admin, seeded):
     assert [(r["title"], r["path"]) for r in alias] == [("198.51.100.7", f"/devices/{hid}")]
     arp = _rows(admin.get("/api/search", params={"q": "203.0.113.7"}), "address")
     assert [r["title"] for r in arp] == ["203.0.113.7"]
-    assert arp[0]["path"] == "/network-tools/mac?mac=203.0.113.7"
+    assert arp[0]["path"] == "/network-tools/mac?mac=aa%3Abb%3Acc%3A00%3A00%3A07"
     for query in ("aa:bb:cc:00:00:07", "AABB.CC00.0007", "aa-bb-cc-00-00-07", "cc000007"):
         macs = _rows(admin.get("/api/search", params={"q": query}), "mac")
         assert [r["title"] for r in macs] == ["aa:bb:cc:00:00:07"], query
@@ -231,10 +279,12 @@ def entities(admin):
 
 def test_finds_sites_and_integration_entities(admin, entities):
     sites = _rows(admin.get("/api/search", params={"q": "gs-site"}), "site")
+    # The path carries the site id so the Sites list opens that site.
     assert [(r["title"], r["detail"], r["path"]) for r in sites] == [
-        ("gs-site-north", "1 Example Way", "/organization/sites"),
-        ("gs-site-south", "2 Example Way", "/organization/sites"),
+        ("gs-site-north", "1 Example Way", f"/organization/sites?site={sites[0]['id']}"),
+        ("gs-site-south", "2 Example Way", f"/organization/sites?site={sites[1]['id']}"),
     ]
+    assert sites[0]["id"] == entities["mine"]
     got = _rows(admin.get("/api/search", params={"q": "gs-cloud"}), "integration")
     assert [(r["title"], r["detail"], r["path"]) for r in got] == [
         ("gs-cloud-prod", "AWS · account", "/cloud-visibility/accounts")
@@ -244,7 +294,7 @@ def test_finds_sites_and_integration_entities(admin, entities):
     ]
     res = _rows(admin.get("/api/search", params={"q": "10.99.0"}), "integration")
     assert [(r["title"], r["detail"], r["path"]) for r in res] == [
-        ("gs-core-vpc", "AWS · vpc · gs-cloud-prod", "/cloud-visibility/topology")
+        ("gs-core-vpc", "AWS · vpc · gs-cloud-prod", f"/cloud-visibility/topology?resource={res[0]['id']}")
     ]
     assert "gs-site-north" not in _titles(admin.get("/api/search", params={"q": "gs-site-n_"}))
 
@@ -400,3 +450,25 @@ def test_a_scoped_user_finds_only_alerts_of_readable_hosts(admin, alerts):
 def test_alerts_need_the_monitoring_feature(admin, alerts):
     plain = user_client(admin, "gs-alert-plain", features=["inventory"])
     assert _rows(plain.get("/api/search", params={"q": "gs-alert"}), "alert") == []
+
+
+@pytest.mark.parametrize("text", ["001.122", "0011.2233", "300.123", "aa:bb:cc", "00-11-22"])
+def test_mac_fragments_in_dotted_form_are_macs(text):
+    from netcontrol.routes.global_search import _looks_like_mac
+
+    assert _looks_like_mac(text)
+
+
+@pytest.mark.parametrize("text", ["192.168", "10.0.0.1", "203.0.113.", "198.51.100.12", "1.2.3"])
+def test_address_fragments_are_not_macs(text):
+    from netcontrol.routes.global_search import _looks_like_mac
+
+    assert not _looks_like_mac(text)
+
+
+def test_tracked_entity_detail_uses_the_vendor_display_name():
+    from netcontrol.routes.global_search import _entity_result
+
+    row = {"id": 1, "provider": "opnsense", "org_ref": 1, "entity_type": "vpn_connection", "entity_id": "x", "name": "n", "site": "Lab"}
+    assert _entity_result(row)["detail"] == "OPNsense · vpn connection · Lab"
+    assert _entity_result({**row, "provider": "newvendor"})["detail"].startswith("Newvendor")

@@ -149,7 +149,7 @@ export function AccessPointHistoryModal({
               {clients[0].data.length === 0 ? (
                 <EmptyState compact message="No client count read in this period." />
               ) : (
-                <TimeSeriesChart series={clients} yAxisName="clients" yMin={0} height={200} />
+                <TimeSeriesChart series={clients} downloadName={`Clients ${ap.name}`} yAxisName="clients" yMin={0} height={200} />
               )}
             </div>
 
@@ -158,7 +158,7 @@ export function AccessPointHistoryModal({
               {utilization.length === 0 ? (
                 <EmptyState compact message="No channel utilization read in this period." />
               ) : (
-                <TimeSeriesChart series={utilization} unit="%" yAxisName="%" yMin={0} yMax={100} height={220} threshold={threshold} />
+                <TimeSeriesChart series={utilization} downloadName={`Channel utilization ${ap.name}`} unit="%" yAxisName="%" yMin={0} yMax={100} height={220} threshold={threshold} />
               )}
             </div>
 

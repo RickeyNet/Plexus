@@ -100,7 +100,7 @@ export function FlowTab({ filter }: Props) {
         empty={!series[0].data.length && 'No timeline data for the current filters.'}
       >
         <div className="card">
-          <TimeSeriesChart series={series} area valueFormatter={formatBytes} height={300} />
+          <TimeSeriesChart series={series} downloadName="Cloud flow traffic over time" area valueFormatter={formatBytes} height={300} />
         </div>
       </AnalyticsSection>
 

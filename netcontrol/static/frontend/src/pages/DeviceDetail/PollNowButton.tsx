@@ -31,6 +31,13 @@ export function PollNowButton({ hostId }: { hostId: number }) {
           Not polled: {poll.error.message}
         </span>
       )}
+      {result && !poll.isPending && !poll.isError && result.hosts_polled > 0 && (
+        <span role="status" className={result.errors > 0 ? 'text-danger' : 'text-muted'} style={{ alignSelf: 'center', fontSize: '0.88em' }}>
+          {result.errors > 0
+            ? `Polled, with ${result.errors} ${result.errors === 1 ? 'error' : 'errors'}`
+            : 'Polled just now'}
+        </span>
+      )}
       {result && !poll.isPending && !poll.isError && result.hosts_polled === 0 && result.message && (
         <span role="status" className="text-muted" style={{ alignSelf: 'center', fontSize: '0.88em' }}>
           {result.message}

@@ -174,6 +174,13 @@ describe('DeviceDetail', () => {
     expect(html).toContain('href="/topology?trace_dst=192.0.2.10"');
   });
 
+  it('Show on map zooms in on the device and its neighbors (neighbors=1)', () => {
+    auth.feature_access = ['topology'];
+    const html = render(['/devices/5']);
+    auth.feature_access = [];
+    expect(html).toContain('href="/topology?host=5&amp;neighbors=1"');
+  });
+
   it('Back returns to the page it came from, else to Devices', () => {
     expect(render(['/monitoring/alerts?severity=critical', '/devices/5'])).toContain('← Back');
     expect(render(['/devices/5'])).toContain('← Devices');

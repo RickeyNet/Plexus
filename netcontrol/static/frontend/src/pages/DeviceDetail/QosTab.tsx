@@ -15,6 +15,7 @@ import { TimeSeriesChart } from '@/lib/echart';
 import { useTimeRange, type TimeRange } from '@/lib/timeRange-context';
 
 import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctText, rateText } from './qos';
+import { useDeviceName } from './useDeviceName';
 
 /**
  * The QoS of one interface, once the device page's QoS tab: the classes of
@@ -133,6 +134,7 @@ function ClassRow({
 }
 
 function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRange }) {
+  const deviceName = useDeviceName(hostId);
   const { compare } = useTimeRange();
   const history = useQosClassHistory(hostId, cls, range, compare);
   const { series: rates, note } = compareSeries(
@@ -160,8 +162,8 @@ function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; r
         </>
       ) : (
         <>
-          <TimeSeriesChart series={rates} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
-          {pct.length > 0 && <TimeSeriesChart series={pct} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
+          <TimeSeriesChart series={rates} downloadName={`QoS rate ${deviceName} ${title}`} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
+          {pct.length > 0 && <TimeSeriesChart series={pct} downloadName={`QoS drop ${deviceName} ${title}`} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
           <ChartNote text={note} />
         </>
       )}

@@ -7,6 +7,7 @@ import { type GraphTemplate, type HostGraph, useHostGraphs } from '@/api/graphTe
 import { ChartNote } from '@/components/ChartNote';
 import { EmptyState } from '@/components/EmptyState';
 import { TimeSeriesChart } from '@/lib/echart';
+import { useDeviceName } from './useDeviceName';
 import { deviceGraphs, itemMetrics, orderedItems, templateSeries } from './graphTemplateCharts';
 
 const GRID = {
@@ -15,16 +16,19 @@ const GRID = {
   gap: 'var(--space-3)',
 } as const;
 
-function GraphCard({ graph, template, hostId, range }: { graph: HostGraph; template: GraphTemplate | undefined; hostId: number; range: string }) {
+function GraphCard({ graph, template, templateError, hostId, range }: { graph: HostGraph; template: GraphTemplate | undefined; templateError?: Error | null; hostId: number; range: string }) {
+  const deviceName = useDeviceName(hostId);
   const items = useMemo(() => orderedItems(template?.items), [template]);
   const metrics = useMemo(() => itemMetrics(items), [items]);
   const queries = useExtraMetricsQueries(metrics, { host: String(hostId), range });
   const rows = Object.fromEntries(metrics.map((m, i) => [m, queries[i]?.data?.data]));
   const { series, missing } = templateSeries(items, rows);
-  const loading = !template || queries.some((q) => q.isLoading);
+  const loading = (!template && !templateError) || queries.some((q) => q.isLoading);
   const title = graph.title || graph.template_name || 'Graph';
   let body: React.ReactNode;
-  if (loading) {
+  if (templateError && !template) {
+    body = <EmptyState compact message="Could not load this graph's template" description={templateError.message} />;
+  } else if (loading) {
     body = <EmptyState compact message="Loading this graph" />;
   } else if (items.length === 0) {
     body = <EmptyState compact message="This template has no data series" description="Add a series to the template on the Graphs page." />;
@@ -33,7 +37,7 @@ function GraphCard({ graph, template, hostId, range }: { graph: HostGraph; templ
   } else {
     body = (
       <>
-        <TimeSeriesChart series={series} area={template?.area_fill !== false} yAxisName={template?.y_axis_label || undefined} />
+        <TimeSeriesChart series={series} downloadName={`${title} ${deviceName}`} area={template?.area_fill !== false} yAxisName={template?.y_axis_label || undefined} />
         {missing.length > 0 && <ChartNote text={`No data in this range for ${missing.join(', ')}.`} />}
       </>
     );
@@ -62,6 +66,7 @@ export function GraphTemplatesSection({ hostId, range }: { hostId: number; range
     })),
   });
   const byId = new Map(templateIds.map((id, i) => [id, templates[i]?.data]));
+  const errorById = new Map(templateIds.map((id, i) => [id, templates[i]?.error ?? null]));
 
   if (graphsQuery.error instanceof ApiError && graphsQuery.error.status === 403) return null;
   if (graphsQuery.isLoading) return null;
@@ -79,7 +84,7 @@ export function GraphTemplatesSection({ hostId, range }: { hostId: number; range
       ) : (
         <div style={GRID}>
           {graphs.map((g) => (
-            <GraphCard key={g.id} graph={g} template={byId.get(g.graph_template_id)} hostId={hostId} range={range} />
+            <GraphCard key={g.id} graph={g} template={byId.get(g.graph_template_id)} templateError={errorById.get(g.graph_template_id)} hostId={hostId} range={range} />
           ))}
         </div>
       )}

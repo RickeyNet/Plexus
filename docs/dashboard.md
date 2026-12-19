@@ -68,7 +68,7 @@ cannot be made, hovering the button says so and a click tries again.
 chart shows as `<name>.csv`: a `Time (UTC)` column in ISO 8601 form (earliest
 first), then one column per series. A time one series has and another lacks
 leaves that cell blank, not 0. Two series with the same name get `(2)`, `(3)`
-after it. The file opens in a spreadsheet as UTF-8, and a series name that
+after it. With **Compare with previous** on, the previous period's columns are headed "<name> (previous) - time moved forward": their times are the original ones moved forward by the length of the range so they line up with the current period, not when the samples were taken. The file opens in a spreadsheet as UTF-8, and a series name that
 starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
 **Statistics.** A **Stats** button next to **CSV** opens a table over the bottom of the chart with the minimum, average, maximum and 95th percentile (nearest rank) of each series, in the chart's own units. Samples that are not numbers are skipped; a series with no samples shows "No data". Click **Stats** again to hide it.
@@ -319,7 +319,7 @@ the interface errors are on its **Errors** tab.
 The box at the top of every page finds devices by name, IP address or model, interfaces by name, IP addresses
 (the addresses of a device's interfaces and the ARP entries its switches and routers learned) and MAC addresses
 (at least two characters; a MAC address needs four hex digits, written with or without `:`, `-` or `.`),
-alerts (by message, metric, type or device name), sites (by name, description or address) and integration entities (the devices, sites, uplinks and other entities
+alerts (by message, metric, type, device name or the name of what the alert is about, such as a probe or service), sites (by name, description or address) and integration entities (the devices, sites, uplinks and other entities
 Meraki, Cato, OPNsense and the other integrations track, by name, site, model or id; cloud accounts by name or
 account identifier; and the resources discovered in them by name, resource id or CIDR).
 An alert opens its alert page. An interface opens its device's Interfaces tab, a device address opens the device, and an ARP or MAC address opens
@@ -357,7 +357,8 @@ exactly two units are chosen, **Draw both units on one chart with a second
 axis** puts the second unit on a right-hand axis (`axes=2` in the address;
 ignored for one unit or three). The series and the time range are in the
 address, so a copied link shows the same lines; a series in the link that is
-not known or not readable is left out.
+not known is left out. A series that is known but cannot be read stays in the
+list, with an error box naming it and a way to retry, and draws no line.
 
 Each chart also marks, as dashed lines, the alerts raised or cleared, the
 configuration changes and the deployments of the devices it draws (the same

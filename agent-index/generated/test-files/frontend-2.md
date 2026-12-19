@@ -101,6 +101,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Organization/
 
 - `OrganizationModals.test.tsx`
+- `SitesTab.test.tsx`
 
 ## netcontrol/static/frontend/src/pages/Reports/
 
@@ -171,12 +172,16 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `PathTracePanel.test.tsx`
 - `RunOnMapCard.test.tsx`
 - `SavedPathsModal.test.tsx`
+- `SavedViews.test.tsx`: @vitest-environment jsdom
 - `SourceFormModal.test.tsx`
+- `Topology.test.tsx`: @vitest-environment jsdom
 - `addSourceOptions.test.ts`
 - `edgeCulling.test.ts`
 - `exporters.test.ts`
 - `filterlogEvidence.test.ts`
 - `history.test.ts`
+- `iconFiles.test.ts`
+- `ifaceName.test.ts`
 - `inventoryAdd.test.ts`
 - `layout.test.ts`
 - `mapUrl.test.ts`

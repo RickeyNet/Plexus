@@ -209,28 +209,49 @@ def _mute_key(target: dict) -> tuple[str, int, str, str, str, str]:
     return (str(target["provider"]), int(target["org_ref"]), scope, entity_type, entity_id, site)
 
 
-async def create_topology_mutes(targets: Iterable[dict], *, reason: str, created_by: str) -> list[dict]:
+async def create_topology_mutes(
+    targets: Iterable[dict], *, reason: str, created_by: str, keep_existing: bool = False
+) -> list[dict]:
     """Mute several targets, each as ``create_topology_mute`` mutes one, in
     one transaction: all are stored or none. A target is a dict with
     ``provider``, ``org_ref``, ``scope`` and, for ``entity``,
     ``entity_type`` and ``entity_id``, or for ``site``, ``site``. A target
     given twice is stored once. Returns the mutes in the order of their
-    first target."""
+    first target. With ``keep_existing`` a mute already there is left as it
+    is (id, reason, author and time), so a repeated request changes nothing;
+    each returned mute then carries ``created``, False for one skipped."""
     keys = list(dict.fromkeys(_mute_key(t) for t in targets))
     if not keys:
         return []
     now = _now()
     stored: dict[tuple[str, int, str, str, str, str], dict] = {}
+    existing: set[tuple[str, int, str, str, str, str]] = set()
+    on_conflict = (
+        "DO NOTHING"
+        if keep_existing
+        else "DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by"
+    )
     db = await _dbcore.get_db()
     try:
         try:
             async with db.atomic():
+                if keep_existing:
+                    for provider, org_ref in dict.fromkeys(key[:2] for key in keys):
+                        cursor = await db.execute(
+                            "SELECT scope, entity_type, entity_id, site FROM topology_mutes "
+                            "WHERE provider = ? AND org_ref = ?",
+                            (provider, org_ref),
+                        )
+                        for row in rows_to_list(await cursor.fetchall()):
+                            existing.add(
+                                (provider, org_ref, *(str(row[k]) for k in ("scope", "entity_type", "entity_id", "site")))
+                            )
                 await db.executemany(
-                    """INSERT INTO topology_mutes
+                    f"""INSERT INTO topology_mutes
                        (provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT (provider, org_ref, scope, entity_type, entity_id, site)
-                       DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by""",
+                       {on_conflict}""",  # nosec B608 - a fixed clause chosen above
                     [(*key, str(reason), str(created_by), now) for key in keys],
                 )
                 # Read back in the same transaction: one query per source.
@@ -250,6 +271,8 @@ async def create_topology_mutes(targets: Iterable[dict], *, reason: str, created
             raise
     finally:
         await db.close()
+    if keep_existing:
+        return [{**stored[key], "created": key not in existing} for key in keys]
     return [stored[key] for key in keys]
 
 

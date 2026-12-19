@@ -5,6 +5,7 @@ import { sortRows } from '@/lib/useTableSort';
 import { missingCritical } from './criticalInterfaces';
 import {
   criticalTableNames,
+  statusCounts,
   filterInterfaces,
   INTERFACE_COMPARATORS,
   INTERFACE_FIRST_DIR,
@@ -81,5 +82,22 @@ describe('critical interfaces a search hides', () => {
   });
   it('names the physical, port-channel and tunnel rows only', () => {
     expect(criticalTableNames(rows)).toEqual(['Gi1/0/1', 'Gi1/0/2', 'Port-channel1', 'Tunnel0']);
+  });
+});
+
+describe('statusCounts', () => {
+  const all = [
+    row(1, 'Gi1/0/1'),
+    row(2, 'Gi1/0/2', null, { status: 'down' }),
+    row(3, 'Te1/1/1', null, { status: 'down' }),
+    row(4, 'Gi1/0/4', null, { status: 'admin_down' }),
+  ];
+  it('counts every interface, so a search that hides a down critical one keeps its badge', () => {
+    const shown = filterInterfaces(all, 'Gi1/0/1');
+    expect(shown).toHaveLength(1);
+    expect(statusCounts(all, new Set(['Te1/1/1']))).toEqual({ up: 1, down: 2, adminDown: 1, criticalDown: 1 });
+  });
+  it('has no critical count without a critical control', () => {
+    expect(statusCounts(all, null).criticalDown).toBe(0);
   });
 });

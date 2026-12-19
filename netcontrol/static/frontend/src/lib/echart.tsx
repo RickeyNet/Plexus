@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { downloadChartCsv } from './chartCsv';
+import { chartDownloadName } from './chartName';
 import { downloadChartPng } from './chartImage';
 import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFormat';
 import { chartStats, formatStat } from './chartStats';
 import { setCursorGroup } from './chartSync';
 import { ZOOM_TOOLBOX, keepZoom, outerRange, zoomComponent, zoomRangeFrom, type ZoomRange } from './chartZoom';
-import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, markLabels, legendRight, resetZoomRoom, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -26,6 +27,8 @@ export interface TimeSeries {
   area?: boolean;
   /** `second` plots the series on the chart's second value axis (`secondAxis`). */
   axis?: 'second';
+  /** The times were moved forward from an earlier period (Compare with previous). */
+  shifted?: boolean;
 }
 
 /** A second value axis, on the right, for series measured in another unit. */
@@ -121,7 +124,7 @@ export function TimeSeriesChart({
   secondAxis,
   syncGroup,
   timeWindow,
-  downloadName = 'chart',
+  downloadName,
   noDownload = false,
 }: TimeSeriesChartProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -129,10 +132,44 @@ export function TimeSeriesChart({
   const chartRef = useEChart(ref);
   const theme = useThemeName();
   const canSave = !noDownload && series.some((s) => s.data.length > 0);
+  // The real width of the buttons on the top right, so the legend always ends
+  // before them whatever their style; 0 until measured.
+  const buttonsRef = useRef<HTMLDivElement>(null);
+  const [buttonWidth, setButtonWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = buttonsRef.current;
+    if (!el) {
+      setButtonWidth(0);
+      return;
+    }
+    const measure = () => setButtonWidth(el.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [canSave]);
   // Drag zoom: the zoomed range, or null for the whole outer range. The outer
   // range (timeWindow or the data span) never changes on zoom, so Reset and a
   // data refresh both land back on the range the page selected.
   const [zoom, setZoom] = useState<ZoomRange | null>(null);
+  // The Reset zoom button's real width, so the legend ends before it too.
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const [resetWidth, setResetWidth] = useState(0);
+  const zoomed = zoom !== null;
+  useLayoutEffect(() => {
+    const el = resetRef.current;
+    if (!el) {
+      setResetWidth(0);
+      return;
+    }
+    const measure = () => setResetWidth(el.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [zoomed]);
   const outerRef = useRef<ZoomRange | null>(null);
 
   useEffect(() => {
@@ -167,21 +204,33 @@ export function TimeSeriesChart({
 
     // Legacy parity: overlay deployment/config/alert markers on series[0]
     // as a silent dashed markLine (PlexusChart.addAnnotations).
-    const markLineData: Record<string, unknown>[] = (annotations ?? [])
-      .filter((e) => e.timestamp)
-      .map((e) => {
-        const color = ANNOTATION_COLORS[e.category ?? 'default'] ?? ANNOTATION_COLORS.default;
-        return {
-          xAxis: chartTime(e.timestamp),
-          label: {
-            formatter: e.title || e.action || '',
-            position: 'start' as const,
-            fontSize: 9,
-            color,
-          },
-          lineStyle: { color, type: 'dashed' as const, width: 1 },
-        };
-      });
+    const outer = outerRange(
+      timeWindow,
+      series.flatMap((s) => s.data.map((p) => Number(chartTime(p.time)))),
+    );
+    outerRef.current = outer;
+    const activeZoom = keepZoom(zoom, outer);
+    const marks = (annotations ?? []).filter((e) => e.timestamp);
+    const shown = activeZoom ?? outer;
+    const labels = markLabels(
+      marks.map((e) => ({ time: chartTime(e.timestamp), title: e.title || e.action || '' })),
+      shown?.[0] ?? 0,
+      shown?.[1] ?? 0,
+      chart.getWidth() * 0.85,
+    );
+    const markLineData: Record<string, unknown>[] = marks.map((e, i) => {
+      const color = ANNOTATION_COLORS[e.category ?? 'default'] ?? ANNOTATION_COLORS.default;
+      return {
+        xAxis: chartTime(e.timestamp),
+        label: {
+          formatter: labels[i],
+          position: 'start' as const,
+          fontSize: 9,
+          color,
+        },
+        lineStyle: { color, type: 'dashed' as const, width: 1 },
+      };
+    });
     if (threshold) {
       markLineData.push({
         yAxis: threshold.value,
@@ -210,12 +259,6 @@ export function TimeSeriesChart({
       ? valueFormatterFor(secondBps ? undefined : secondAxis.unit, secondBps)
       : undefined;
     const hasSecond = !!secondAxis && series.some((s) => s.axis === 'second');
-    const outer = outerRange(
-      timeWindow,
-      series.flatMap((s) => s.data.map((p) => Number(chartTime(p.time)))),
-    );
-    outerRef.current = outer;
-    const activeZoom = keepZoom(zoom, outer);
 
     chart.setOption(
       resolveThemeVars({
@@ -240,7 +283,7 @@ export function TimeSeriesChart({
                 top: 0,
                 left: 8,
                 right: 8,
-                padding: [0, legendRight(canSave) + (zoom ? 84 : 0), 0, 0],
+                padding: [0, legendRight(canSave, buttonWidth) + resetZoomRoom(!!zoom, resetWidth), 0, 0],
                 textStyle: { color: TEXT_COLOR },
                 pageIconColor: TEXT_COLOR,
                 pageIconInactiveColor: SPLIT_COLOR,
@@ -250,7 +293,7 @@ export function TimeSeriesChart({
         grid: {
           left: 50,
           right: hasSecond ? 50 : 16,
-          top: lineChartTop(series.length, yAxisName),
+          top: lineChartTop(series.length, yAxisName, canSave),
           bottom: 30,
           containLabel: true,
         },
@@ -323,7 +366,7 @@ export function TimeSeriesChart({
     );
     // A drag on the plot selects a time range to zoom to.
     chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true });
-  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, theme]);
+  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, buttonWidth, resetWidth, theme]);
 
   const [saveError, setSaveError] = useState(false);
   const [csvError, setCsvError] = useState(false);
@@ -332,7 +375,7 @@ export function TimeSeriesChart({
     const chart = chartRef.current;
     try {
       if (!chart) throw new Error('no chart');
-      downloadChartPng(chart, downloadName);
+      downloadChartPng(chart, chartDownloadName(downloadName, series, yAxisName));
       setSaveError(false);
     } catch {
       setSaveError(true);
@@ -341,23 +384,28 @@ export function TimeSeriesChart({
 
   const saveCsv = () => {
     try {
-      downloadChartCsv(series, downloadName);
+      downloadChartCsv(series, chartDownloadName(downloadName, series, yAxisName));
       setCsvError(false);
     } catch {
       setCsvError(true);
     }
   };
 
+  // A numeric height is the plot's own: opening Stats adds the table below it
+  // instead of squeezing a short chart to a sliver. A text height (100%) fills a
+  // fixed box, so there the plot gives up room to the table.
+  const growForStats = showStats && canSave && typeof height === 'number';
   // The plot div keeps its place in the tree whether or not the button shows:
   // useEChart is bound to that element once, at mount.
   return (
-    <div style={{ position: 'relative', width: '100%', height }}>
-      <div ref={ref} style={{ width: '100%', height: '100%' }} />
+    <div style={{ position: 'relative', width: '100%', height: growForStats ? undefined : height, display: 'flex', flexDirection: 'column' }}>
+      <div ref={ref} style={growForStats ? { width: '100%', height, flex: '0 0 auto' } : { width: '100%', flex: '1 1 0', minHeight: 80 }} />
       {zoom && (
         <button
+          ref={resetRef}
           type="button"
           className="btn btn-sm btn-ghost"
-          style={{ position: 'absolute', top: 0, right: canSave ? 112 : 0, opacity: 0.7 }}
+          style={{ position: 'absolute', top: 0, right: canSave ? legendRight(true, buttonWidth) : 0, opacity: 0.7 }}
           aria-label="Reset chart zoom"
           title="Back to the selected time range"
           onClick={() => setZoom(null)}
@@ -366,7 +414,7 @@ export function TimeSeriesChart({
         </button>
       )}
       {canSave && (
-        <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
+        <div ref={buttonsRef} style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: 2, opacity: 0.7 }}>
           <button
             type="button"
             className="btn btn-sm btn-ghost"
@@ -400,7 +448,7 @@ export function TimeSeriesChart({
       {canSave && showStats && (
         <div
           style={{
-            position: 'absolute', left: 8, right: 8, bottom: 8, maxHeight: '60%', overflow: 'auto',
+            flex: '0 1 auto', margin: '4px 8px 0', maxHeight: 160, overflow: 'auto',
             background: 'var(--surface, var(--bg))', border: '1px solid var(--border)', borderRadius: 6,
             padding: '4px 8px', fontSize: 12,
           }}

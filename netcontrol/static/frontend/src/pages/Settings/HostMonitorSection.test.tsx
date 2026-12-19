@@ -15,6 +15,7 @@ vi.mock('@/api/hostMonitor', () => ({
 vi.mock('@/api/inventory', () => ({
   useHostOptions: () => ({ data: [{ id: 4, label: 'plexus-a', group_name: 'Servers' }] }),
 }));
+vi.mock('@/pages/DeviceDetail/useDeviceName', () => ({ useDeviceName: () => 'plexus-a' }));
 vi.mock('@/api/dashboard', () => ({ useMetricsQuery: () => ({ isSuccess: true, data: { count: 0, data: [] } }) }));
 vi.mock('./OsCveFeedStatus', () => ({ OsCveFeedStatus: () => null }));
 

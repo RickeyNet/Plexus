@@ -75,7 +75,7 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
         const q = parsePanelQuery(panel.metric_query_json);
         setTitle(panel.title || '');
         setChartType(panel.chart_type || 'line');
-        setMetric(q.metric ?? 'cpu_percent');
+        setMetric((typeof q.metric === 'string' ? q.metric.trim() : '') || 'cpu_percent');
         setExtraMetrics(panelExtraMetrics(q));
         setHost(q.host ?? '*');
         setGroup(q.group ?? '');

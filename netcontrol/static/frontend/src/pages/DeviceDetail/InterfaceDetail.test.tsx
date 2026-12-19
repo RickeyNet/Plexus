@@ -10,11 +10,19 @@ import { InterfaceDetail } from './InterfaceDetail';
 const state = vi.hoisted(() => ({
   alerts: [] as unknown[],
   loading: false,
+  opticsError: false,
   neighbors: [] as unknown[],
   neighborsError: false,
+  chartProps: [] as Record<string, unknown>[],
+  auth: { role: 'admin', feature_access: [] as string[] } as Record<string, unknown>,
 }));
 
-vi.mock('./HostChart', () => ({ HostChart: () => null }));
+vi.mock('./HostChart', () => ({
+  HostChart: (props: Record<string, unknown>) => {
+    state.chartProps.push(props);
+    return null;
+  },
+}));
 vi.mock('./ErrorTrendingTab', () => ({ InterfaceErrors: () => null }));
 vi.mock('./QosTab', () => ({ InterfaceQos: () => null }));
 vi.mock('@/api/deviceDetail', () => ({
@@ -27,9 +35,10 @@ vi.mock('@/api/deviceNeighbors', () => ({
     isError: state.neighborsError,
   }),
 }));
+vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/api/qos', () => ({ useHostQos: () => ({ data: undefined, isLoading: false }) }));
 vi.mock('@/api/monitoring', () => ({
-  useMonitoringAlerts: () => ({ data: { alerts: state.alerts }, isLoading: state.loading }),
+  useMonitoringAlerts: () => ({ data: state.opticsError ? undefined : { alerts: state.alerts }, isLoading: state.loading, isError: state.opticsError }),
 }));
 
 const poll = {
@@ -58,8 +67,17 @@ describe('InterfaceDetail load and optics', () => {
   beforeEach(() => {
     state.alerts = [];
     state.loading = false;
+    state.opticsError = false;
     state.neighbors = [];
     state.neighborsError = false;
+    state.chartProps = [];
+    state.auth = { role: 'admin', feature_access: [] };
+  });
+
+  it('names the saved traffic chart after the interface', () => {
+    render(ifData([{ in_rate_bps: 5, out_rate_bps: 6 }]));
+    expect(state.chartProps).toHaveLength(1);
+    expect(state.chartProps[0].downloadName).toBe('Traffic Te1/0/1');
   });
 
   it('shows speed, utilization percent and rates', () => {
@@ -90,6 +108,13 @@ describe('InterfaceDetail load and optics', () => {
   it('tells that no optic level is held when no alarm is open', () => {
     const html = render(ifData([{ if_speed_mbps: 10000, utilization_pct: 1 }]));
     expect(html).toContain('No optic alarm is open for this interface');
+  });
+
+  it('says the optic alarms could not be loaded instead of reporting none open', () => {
+    state.opticsError = true;
+    const html = render(ifData([{ if_speed_mbps: 10000, utilization_pct: 1 }]));
+    expect(html).toContain('The optic alarms could not be loaded');
+    expect(html).not.toContain('No optic alarm is open');
   });
 });
 
@@ -139,5 +164,13 @@ describe('InterfaceDetail connected device', () => {
   it('says so when the neighbors cannot be loaded', () => {
     state.neighborsError = true;
     expect(render(data())).toContain('The connected device could not be loaded.');
+  });
+
+  it('offers Compare metrics only to a user who has the monitoring feature', () => {
+    expect(render(data())).toContain('Compare metrics');
+    state.auth = { role: 'user', feature_access: ['inventory'] };
+    expect(render(data())).not.toContain('Compare metrics');
+    state.auth = { role: 'user', feature_access: ['monitoring'] };
+    expect(render(data())).toContain('Compare metrics');
   });
 });

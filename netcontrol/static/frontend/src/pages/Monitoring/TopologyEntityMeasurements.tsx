@@ -45,7 +45,7 @@ export function TopologyEntityMeasurements({ entity, days }: { entity: TopologyE
         charts.map((c) => (
           <div className="card" key={c.key}>
             <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{c.title}</div>
-            <TimeSeriesChart series={c.series} unit={c.unit} valueFormatter={c.valueFormatter} yMin={0} height={200} />
+            <TimeSeriesChart series={c.series} downloadName={`${c.title} ${entity.entity_type} ${entity.entity_id}`} unit={c.unit} valueFormatter={c.valueFormatter} yMin={0} height={200} />
           </div>
         ))
       )}

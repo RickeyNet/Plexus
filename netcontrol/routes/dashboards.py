@@ -172,6 +172,26 @@ MAX_IMPORT_PANELS = 100
 MAX_IMPORT_BYTES = 1_000_000
 
 
+# Mirrors TEXT_PANEL_MAX_LENGTH in the frontend (Dashboard/helpers.ts).
+TEXT_PANEL_MAX_LENGTH = 2000
+
+
+def _text_note_too_long(query: Any) -> bool:
+    """Whether a panel query (a dict, or its JSON) holds a text note over the limit."""
+    if isinstance(query, str):
+        try:
+            query = json.loads(query)
+        except ValueError:
+            return False
+    note = query.get("text") if isinstance(query, dict) else None
+    return isinstance(note, str) and len(note) > TEXT_PANEL_MAX_LENGTH
+
+
+def _require_short_note(query: Any) -> None:
+    if _text_note_too_long(query):
+        raise HTTPException(status_code=422, detail=f"A text panel holds at most {TEXT_PANEL_MAX_LENGTH} characters.")
+
+
 def _loads(text: str | None, kind: type, default: Any) -> Any:
     """``text`` as JSON of type ``kind``; ``default`` when empty or damaged,
     so an old row never stops an export."""
@@ -237,7 +257,16 @@ def _query_ref(query: dict, key: str) -> int | None:
     name, ``*`` or blank names none."""
     value = query.get(key)
     text = str(value).strip() if value is not None else ""
-    return int(text) if text.isdigit() else None
+    # Only plain 0-9 digits are an id: str.isdigit() also accepts characters
+    # such as a superscript two, which int() rejects. A run too long for a
+    # database id (int() also refuses thousands of digits) is capped at a value
+    # no inventory row holds, so the import names it as unavailable.
+    if not (text.isascii() and text.isdigit()):
+        return None
+    return min(int(text), _NO_SUCH_ID) if len(text) <= 18 else _NO_SUCH_ID
+
+
+_NO_SUCH_ID = 2**31 - 1  # the largest id the inventory tables hold
 
 
 async def _checked_import(request: Request, document: Any) -> dict:
@@ -267,7 +296,12 @@ async def _checked_import(request: Request, document: Any) -> dict:
         errors["panels"] = f"Must be a list of at most {MAX_IMPORT_PANELS} panels."
         raw_panels = []
     panels: list[dict] = []
-    refs: list[tuple[int, str, int]] = []  # (panel number, "host" | "group", inventory id)
+    refs: list[tuple[str, str, int]] = []  # (field path, "host" | "group", inventory id)
+    for n, variable in enumerate(variables):
+        kind = variable.get("type")
+        ref = _query_ref(variable, "default") if kind in ("host", "group") else None
+        if ref is not None:
+            refs.append((f"variables[{n}].default", kind, ref))
     for i, raw in enumerate(raw_panels):
         at = f"panels[{i}]"
         if not isinstance(raw, dict):
@@ -286,10 +320,13 @@ async def _checked_import(request: Request, document: Any) -> dict:
                 shapes_ok = False
         if not shapes_ok:
             continue
+        if _text_note_too_long(query):
+            errors[f"{at}.metric_query.text"] = f"Must be at most {TEXT_PANEL_MAX_LENGTH} characters."
+            continue
         for kind in ("host", "group"):
             ref = _query_ref(query, kind)
             if ref is not None:
-                refs.append((i, kind, ref))
+                refs.append((f"panels[{i}].metric_query.{kind}", kind, ref))
         panels.append(
             {
                 "title": title,
@@ -307,13 +344,13 @@ async def _checked_import(request: Request, document: Any) -> dict:
         found = {int(h["id"]) for h in await db.get_hosts_by_ids(sorted({r for _, k, r in refs if k == "host"}))}
         readable = await readable_host_ids(scope)  # None: unrestricted
         groups = {r: await db.get_group(r) for r in {r for _, k, r in refs if k == "group"}}
-        for i, kind, ref in refs:
+        for field, kind, ref in refs:
             if kind == "host":
                 ok = ref in found and (readable is None or ref in readable)
             else:
                 ok = groups[ref] is not None and scope.can_read_group(ref)
             if not ok:
-                errors[f"panels[{i}].metric_query.{kind}"] = f"The {kind} {ref} is not available here."
+                errors[field] = f"The {kind} {ref} is not available here."
     if errors:
         raise _invalid(errors)
     return {
@@ -468,6 +505,7 @@ async def create_panel_api(dashboard_id: int, payload: PanelCreate, request: Req
     if not existing:
         raise HTTPException(status_code=404, detail="Dashboard not found")
     await require_owner_or_admin(request, existing.get("owner"))
+    _require_short_note(payload.metric_query_json)
     panel = await db.create_dashboard_panel(
         dashboard_id=dashboard_id,
         title=payload.title,
@@ -489,6 +527,7 @@ async def update_panel_api(dashboard_id: int, panel_id: int, payload: PanelUpdat
     if not existing:
         raise HTTPException(status_code=404, detail="Dashboard not found")
     await require_owner_or_admin(request, existing.get("owner"))
+    _require_short_note(payload.metric_query_json)
     updated = await db.update_dashboard_panel(
         dashboard_id,
         panel_id,

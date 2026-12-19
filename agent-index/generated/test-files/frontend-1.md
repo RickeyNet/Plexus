@@ -10,6 +10,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `authStatus.test.ts`
 - `client.test.ts`
 - `compliance.test.ts`
+- `dashboardRefresh.test.ts`: The summary hook the status panel reads carries the Dashboard's refresh interval, so a status panel refreshes on it.
 - `floorPlan.test.ts`: Floor plan API: the plan routes, the plan-scoped pin routes and what each mutation refreshes or writes into the cached floor.
 - `intendedConfig.test.ts`
 - `inventoryBulkAdd.test.ts`
@@ -38,6 +39,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `MuteEntityModal.test.tsx`
 - `ObjectDataPanel.test.tsx`
 - `PollIntervalField.test.tsx`
+- `RequireFeature.test.tsx`
 - `TagPicker.test.tsx`
 - `UpdateBanner.test.tsx`
 - `menuNav.test.ts`
@@ -57,6 +59,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `chartFormat.test.ts`
 - `chartImage.test.ts`: PNG export of a chart: the saved bytes are a real PNG on the page background, an empty or failed render is refused, and the file name is sa…
 - `chartLayout.test.ts`
+- `chartName.test.ts`
 - `chartStats.test.ts`: Per-series statistics shown under a chart: known samples, an empty series, bad values.
 - `chartSync.test.ts`
 - `chartZoom.test.ts`
@@ -77,6 +80,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `deviceModel.test.ts`
 - `devicePath.test.ts`
 - `dynamicGroupFilter.test.ts`
+- `echartStats.test.tsx`
 - `extent.test.ts`
 - `floorImage.test.ts`
 - `formatCount.test.ts`
@@ -91,6 +95,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `lifecycle.test.ts`
 - `logBuffer.test.ts`
 - `mapPath.test.ts`
+- `metricCatalog.test.ts`
 - `metricCompare.test.ts`
 - `monitoringMode.test.ts`
 - `networkObjects.test.ts`
@@ -160,6 +165,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `AlertsSection.test.tsx`: The Dashboard's Active Alerts card, rendered without a DOM: each alert row's device opens its page and its message the alert's detail page,…
 - `NetworkHealthPanel.test.tsx`: The Dashboard's Network Health panel, rendered without a DOM with invented data: the figure, a changing trend, and missing history.
+- `PanelModal.form.test.tsx`: @vitest-environment jsdom The new-panel form typed into like a person would: the group, Hosts shown and Rank fields reach the saved query (…
 - `SiteHealthPanel.test.tsx`: The Dashboard's Site Health and Device Type Health panels and their flagged-device list, rendered without a DOM with invented data.
 - `availability.test.ts`
 - `checks.test.ts`

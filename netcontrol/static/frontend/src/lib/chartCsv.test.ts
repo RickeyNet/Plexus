@@ -34,6 +34,16 @@ describe('chartSeriesRows', () => {
     expect(rows[0]).toEqual(['Time (UTC)', 'cpu', 'cpu (2)', 'Series 3']);
   });
 
+  it('keeps headers unique when a series is already named like a generated one', () => {
+    const rows = chartSeriesRows([
+      { name: 'cpu', data: [] },
+      { name: 'cpu', data: [] },
+      { name: 'cpu (2)', data: [] },
+      { name: 'cpu', data: [] },
+    ]);
+    expect(rows[0]).toEqual(['Time (UTC)', 'cpu', 'cpu (2)', 'cpu (2) (2)', 'cpu (3)']);
+  });
+
   it('gives only a header for no samples, and keeps unreadable times after real ones', () => {
     expect(chartSeriesRows([{ name: 'a', data: [] }])).toEqual([['Time (UTC)', 'a']]);
     const rows = chartSeriesRows([{ name: 'a', data: [p('not a time', 1), p('2026-01-01T00:00:00Z', 2)] }]);
@@ -60,5 +70,15 @@ describe('downloadChartCsv', () => {
     expect(link.download).toBe('CPU-edge-sw1.csv');
     expect(link.click).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('chartSeriesRows shifted series', () => {
+  it('says in the header that the times were moved forward', () => {
+    const rows = chartSeriesRows([
+      { name: 'cpu', data: [p('2026-01-02T00:00:00Z', 1)] },
+      { name: 'cpu (previous)', shifted: true, data: [p('2026-01-02T00:00:00Z', 2)] },
+    ]);
+    expect(rows[0]).toEqual(['Time (UTC)', 'cpu', 'cpu (previous) - time moved forward']);
   });
 });

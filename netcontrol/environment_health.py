@@ -356,6 +356,17 @@ async def settle_optics(items: list[dict[str, Any]], get: sh.Get) -> None:
     for item in down:
         item["if_index"] = ports.get(str(item["index"]), "")
     await sh.interface_details(down, get, lambda i: i["if_index"], rename=False, link_down=TRANSITIONAL)
+    # The alert's message is what ties it to an interface's detail: a sensor
+    # named without its port ("Optic 22") gets the port's name added.
+    placed = sorted({i["if_index"] for i in down if i["if_index"]}, key=oid_sort_key)
+    names = await sh.get_all(get, [f"{sh.IF_NAME}.{n}" for n in placed]) if placed else None
+    for item in down:
+        port = sh.text((names or {}).get(f"{sh.IF_NAME}.{item['if_index']}"))
+        label = str(item["name"]) or f"{OPTICS.noun} {item['index']}"
+        if port and port.lower() not in label.lower():
+            label = f"{label} on {port}"
+        if port:
+            item["name"] = label
 
 
 # ── Cisco: CISCO-ENTITY-SENSOR-MIB thresholds ───────────────────────────────

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 
 import { useGlobalSearch, type SearchResult } from '@/api/search';
 import { nextMenuIndex } from '@/components/menuNav';
-import { isSearchShortcut, searchTerm } from '@/lib/headerSearch';
+import { emptyListMessage, escapeAction, isSearchShortcut, searchShortcutLabel, searchTerm } from '@/lib/headerSearch';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
 const KIND_LABEL: Record<SearchResult['kind'], string> = {
@@ -62,7 +62,7 @@ export function HeaderSearch() {
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
-      if (open) e.preventDefault();
+      if (escapeAction(open).preventDefault) e.preventDefault();
       setOpen(false);
       setActive(-1);
       return;
@@ -98,7 +98,7 @@ export function HeaderSearch() {
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
-        placeholder="Search devices (Ctrl+K)"
+        placeholder={`Search devices (${searchShortcutLabel()})`}
         autoComplete="off"
         value={text}
         onChange={(e) => {
@@ -131,7 +131,7 @@ export function HeaderSearch() {
           ))}
           {results.length === 0 && (
             <li className="header-search-empty" role="presentation">
-              {search.isError ? 'Search failed. Try again.' : search.isFetching ? 'Searching…' : 'No devices match.'}
+              {emptyListMessage(search)}
             </li>
           )}
         </ul>

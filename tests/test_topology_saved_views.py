@@ -66,3 +66,12 @@ async def test_views_are_capped():
     assert await db.save_topology_saved_view(user_id, "one more", {}) is None
     # Replacing one by name is still allowed at the cap.
     assert await db.save_topology_saved_view(user_id, "v0", {"layout": "tidy"}) is not None
+
+
+async def test_simultaneous_first_saves_of_one_name_make_one_view():
+    import asyncio
+
+    await db.init_db()
+    user_id = await db.create_user("tv-race", "x", "y")
+    ids = await asyncio.gather(*(db.save_topology_saved_view(user_id, "same", {"n": n}) for n in range(8)))
+    assert len(set(ids)) == 1 and ids[0] is not None

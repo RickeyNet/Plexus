@@ -165,9 +165,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
             <Link className="btn btn-sm btn-secondary" to={hostAlertsLink(alert.host_id)}>
               All alerts of this device
             </Link>
-            <Link className="btn btn-sm btn-secondary" to={alertCompareTo(alert) ?? ''}>
-              Compare metrics
-            </Link>
+            {canUseFeature('monitoring', authStatus) && (
+              <Link className="btn btn-sm btn-secondary" to={alertCompareTo(alert, detail.interface_index) ?? ''}>
+                Compare metrics
+              </Link>
+            )}
             <DeviceLink className="btn btn-sm btn-secondary" hostId={alert.host_id}>
               Open device
             </DeviceLink>
@@ -340,6 +342,7 @@ function AlertValueSection({ alert }: { alert: MonitoringAlertDetail['alert'] })
         <>
           <TimeSeriesChart
             series={series}
+            downloadName={`${alert.metric} ${alert.hostname || alert.subject_name || `alert ${alert.id}`}`}
             yAxisName={alert.metric}
             threshold={threshold}
             annotations={annotations}

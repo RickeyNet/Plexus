@@ -2208,6 +2208,7 @@ async def get_trap_syslog_events(
     until: datetime | None = None,
     offset: int = 0,
     max_id: int | None = None,
+    before: tuple[str, int] | None = None,
 ) -> list[dict]:
     """Trap and syslog events, newest first; ``group_ids`` keeps the events
     of hosts in those inventory groups (object scope: an event from an
@@ -2215,9 +2216,21 @@ async def get_trap_syslog_events(
     address, hostname, OID or facility contains it (case ignored,
     wildcards literal), ``since`` / ``until`` those received in that
     window; ``offset`` skips that many for a page; ``max_id`` leaves out
-    events stored after that id (a stable window while events arrive).
+    events stored after that id (a stable window while events arrive);
+    ``before`` is the ``(received_at, id)`` of the last event of the
+    previous page and returns only the events after it in this order (a
+    page that costs the same at any depth, unlike a large ``offset``).
     ``count_trap_syslog_events`` counts them."""
     where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until, max_id)
+    if before is not None:
+        seen_at, seen_id = str(before[0]), int(before[1])
+        # The leading ``<=`` is redundant, but it is the bound the planner
+        # turns into an index condition on received_at; the OR alone is only
+        # a filter and would walk the index from the newest event.
+        where += (" AND " if where else "WHERE ") + (
+            "e.received_at <= ? AND (e.received_at < ? OR e.id < ?)"
+        )
+        params.extend([seen_at, seen_at, seen_id])
     params.append(int(limit))
     page = " LIMIT ?"
     if offset:

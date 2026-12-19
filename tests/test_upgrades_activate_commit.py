@@ -606,7 +606,8 @@ async def test_plain_activate_standby_never_hot_skips_commit(monkeypatch: pytest
     assert _final_status(_patched["db"], "activate_status") == "failed"
     assert _final_status(_patched["db"], "verify_status") == "failed"
     _, err = _final_verify_state(_patched["db"])
-    assert "standby supervisor is DISABLED, not STANDBY HOT" in err
+    # show module lists no supervisor here, so the peer is not called one.
+    assert "standby is DISABLED, not STANDBY HOT" in err
     assert "install commit was NOT sent" in err
     assert "auto-abort timer state unknown" in err
 
@@ -948,6 +949,63 @@ async def test_read_timeout_budget_is_shared_with_offline_wait(monkeypatch: pyte
     await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
     assert seen["timeout"] == 0
     assert any("neither finished nor dropped" in msg for _lvl, msg in _patched["emits"])
+
+
+def test_standby_is_named_for_what_the_device_is() -> None:
+    sup = {"modules": [{"slot": "3", "supervisor": True}, {"slot": "1"}]}
+    red = {"standby_hot": True}
+    assert upgrades._standby_name(sup) == "standby supervisor"
+    assert upgrades._standby_name(None, 4) == "standby switch"
+    assert upgrades._standby_name(None, 1) == "standby"
+    assert upgrades._chassis_summary(None, red, "17.15.05", 4) == "standby switch STANDBY HOT"
+    assert upgrades._chassis_summary(sup, red, "17.15.05").endswith("; standby supervisor STANDBY HOT")
+
+
+def test_activate_budget_grows_with_stack_members() -> None:
+    one = upgrades._activate_down_timeouts(False, False, 1)
+    assert one == (upgrades.DEFAULT_DOWN_TIMEOUT, upgrades.DEFAULT_DOWN_TIMEOUT)
+    assert upgrades._activate_down_timeouts(False, True, 0) == (upgrades.REDUNDANT_DOWN_TIMEOUT,) * 2
+    four, cap = upgrades._activate_down_timeouts(False, True, 4)
+    # Seen on a 4-member stack: 11 to 12 minutes before the reload. At least three times that.
+    assert four >= 3 * 12 * 60 and cap == upgrades.REDUNDANT_DOWN_TIMEOUT
+    sizes = [upgrades._activate_down_timeouts(False, True, n)[0] for n in range(2, 9)]
+    assert sizes == sorted(set(sizes)) and sizes[0] > upgrades.REDUNDANT_DOWN_TIMEOUT
+    # ISSU keeps its own window when that is the longer one.
+    assert upgrades._activate_down_timeouts(True, True, 2)[0] == upgrades.ISSU_DOWN_TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_stack_activate_is_read_for_the_stack_budget(monkeypatch: pytest.MonkeyPatch, _patched) -> None:
+    """A 4-member stack still working after the prompt wait is read for its
+    wider budget, and the offline wait keeps the usual window."""
+    monkeypatch.setattr(upgrades, "ACTIVATE_REPLY_POLL_INTERVAL", 0)
+    seen: dict = {}
+
+    async def fake_stack(_conn):
+        return {str(n): "Ready" for n in range(1, 5)}
+
+    async def fake_read(conn, campaign_id, dev_id, ip, budget):
+        seen["budget"] = budget
+        return "prompt", "SUCCESS: install_activate x\nlab-sw-1#"
+
+    async def fake_wait_for_down(ip, **kw):
+        seen["timeout"] = kw["timeout"]
+        return True
+
+    monkeypatch.setattr(upgrades, "_read_stack_members", fake_stack)
+    monkeypatch.setattr(upgrades, "_read_activate_reply", fake_read)
+    monkeypatch.setattr(upgrades, "_wait_for_down", fake_wait_for_down)
+    conn = _InstallConn(
+        ["17.15.04", "17.15.05", "17.15.05"],
+        [_READY, _TARGET_COMMITTED],
+        activate=ReadTimeout("Pattern not detected"),
+    )
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
+    expected = upgrades.STACK_DOWN_TIMEOUT_BASE + 4 * upgrades.STACK_MEMBER_DOWN_TIMEOUT
+    assert seen["budget"] == expected
+    assert any(f"up to {expected // 60} minutes" in msg for _lvl, msg in _patched["emits"])
+    assert 0 < seen["timeout"] <= upgrades.REDUNDANT_DOWN_TIMEOUT
 
 
 @pytest.mark.asyncio

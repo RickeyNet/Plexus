@@ -39,6 +39,7 @@ from fastapi import APIRouter, Query, Request
 from netcontrol.object_scope import readable_host_ids, request_scope, scoped
 from netcontrol.routes.organization import readable_site_ids
 from netcontrol.routes.shared import caller_features
+from netcontrol.routes.topology_availability import PROVIDER_LABELS
 
 router = APIRouter()
 
@@ -46,7 +47,11 @@ MIN_QUERY_LENGTH = 2
 MAX_LIMIT = 20
 MIN_MAC_DIGITS = 4
 _MAC_TEXT = re.compile(r"^[0-9a-f:.\-]+$", re.IGNORECASE)
-_IPV4_TEXT = re.compile(r"^\d{1,3}(\.\d{0,3}){0,3}$")
+# An IPv4 fragment: octets 0-255 without leading zeros (so ``001.122`` or
+# ``300.123`` are dotted MAC fragments, not addresses); the last group may be
+# partly typed or empty.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_IPV4_TEXT = re.compile(rf"^{_OCTET}(?:\.{_OCTET}){{0,2}}(?:\.\d{{0,3}})?$")
 
 
 def _looks_like_mac(text: str) -> bool:
@@ -73,12 +78,19 @@ def _address_result(row: dict, *, arp: bool) -> dict:
     host = int(row["host_id"])
     where = str(row.get("hostname") or f"Device {host}")
     mac = str(row.get("mac_address") or "")
+    # MAC Tracking lists forwarding-table rows only: an ARP entry whose MAC is
+    # in none (of the caller's hosts) opens the device that saw the address
+    # instead of an empty list; the device page does not show the ARP entry.
+    if arp and mac and row.get("in_mac_table"):
+        path = f"/network-tools/mac?{urlencode({'mac': mac})}"
+    else:
+        path = f"/devices/{host}"
     return {
         "kind": "address",
         "id": int(row["id"]),
         "title": str(row["ip_address"]),
         "detail": f"{mac} · seen by {where}" if arp and mac else where,
-        "path": f"/network-tools/mac?{urlencode({'mac': row['ip_address']})}" if arp else f"/devices/{host}",
+        "path": path,
     }
 
 
@@ -105,7 +117,7 @@ def _site_result(row: dict) -> dict:
         "detail": " · ".join(
             part for part in (str(row.get("region_name") or "").strip(), str(row.get("address") or "").strip()) if part
         ),
-        "path": "/organization/sites",
+        "path": f"/organization/sites?{urlencode({'site': int(row['id'])})}",
     }
 
 
@@ -119,13 +131,17 @@ def _integration_result(row: dict) -> dict:
         "id": int(row["id"]),
         "title": str(row["name"]),
         "detail": " · ".join(p for p in parts if p),
-        "path": "/cloud-visibility/accounts" if account else "/cloud-visibility/topology",
+        "path": (
+            "/cloud-visibility/accounts"
+            if account
+            else f"/cloud-visibility/topology?{urlencode({'resource': int(row['id'])})}"
+        ),
     }
 
 
 def _entity_result(row: dict) -> dict:
     key = f"{row['provider']}:{int(row['org_ref'])}:{row['entity_type']}:{row['entity_id']}"
-    parts = (str(row["provider"]).capitalize(), str(row["entity_type"]).replace("_", " "), str(row.get("site") or ""))
+    parts = (PROVIDER_LABELS.get(str(row["provider"]), str(row["provider"]).capitalize()), str(row["entity_type"]).replace("_", " "), str(row.get("site") or ""))
     return {
         "kind": "integration",
         "id": int(row["id"]),

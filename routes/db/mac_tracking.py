@@ -23,7 +23,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.endpoint_tracking import note_known_addresses
-from routes.db.inventory import _search_host_rows, group_ids_condition
+from routes.db.inventory import group_ids_condition, search_host_rows
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
@@ -705,8 +705,10 @@ async def search_mac_tracking(query: str, limit: int = 100, group_ids: Iterable[
 async def search_arp_addresses(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
     """ARP entries whose IP address contains ``search``, of hosts in
     ``host_ids`` only. Rows of ``id``, ``ip_address``, ``mac_address``,
-    ``host_id`` and ``hostname``, the newest first."""
-    return await _search_host_rows(
+    ``host_id`` and ``hostname``, the newest first, plus ``in_mac_table``
+    (the MAC is in a forwarding table of a host in ``host_ids``, so MAC
+    Tracking can list it for that caller)."""
+    rows = await search_host_rows(
         "SELECT r.id, r.ip_address, r.mac_address, h.id AS host_id, h.hostname FROM arp_table r"
         " JOIN hosts h ON h.id = r.host_id",
         ("r.ip_address",),
@@ -715,6 +717,27 @@ async def search_arp_addresses(search: str, *, host_ids: Iterable[int] | None = 
         limit,
         "r.last_seen DESC, r.id",
     )
+    macs = sorted({str(r["mac_address"] or "").lower() for r in rows} - {""})
+    known: set[str] = set()
+    if macs:
+        # Only forwarding tables of hosts the caller may read, as the scoped
+        # MAC Tracking list the link opens (an inner JOIN on hosts).
+        cond, cond_params = group_ids_condition("h.id", host_ids)
+        marks = ",".join("?" * len(macs))
+        sql = (  # nosec B608 - marks are "?" placeholders only
+            f"SELECT DISTINCT LOWER(m.mac_address) AS mac FROM mac_address_table m"
+            f" JOIN hosts h ON h.id = m.host_id WHERE LOWER(m.mac_address) IN ({marks})"
+            + (f" AND {cond}" if cond else "")
+        )
+        db = await _dbcore.get_db(read_only=True)
+        try:
+            cursor = await db.execute(sql, (*macs, *cond_params))
+            known = {str(r["mac"]) for r in rows_to_list(await cursor.fetchall())}
+        finally:
+            await db.close()
+    for r in rows:
+        r["in_mac_table"] = str(r["mac_address"] or "").lower() in known
+    return rows
 
 
 async def search_mac_addresses(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
@@ -723,7 +746,7 @@ async def search_mac_addresses(search: str, *, host_ids: Iterable[int] | None = 
     Rows of ``id``, ``mac_address``, ``vlan``, ``port_name``, ``host_id`` and
     ``hostname``, the newest first."""
     digits = re.sub(r"[:.\-\s]", "", str(search or "")).lower()
-    return await _search_host_rows(
+    return await search_host_rows(
         "SELECT m.id, m.mac_address, m.vlan, m.port_name, h.id AS host_id, h.hostname FROM mac_address_table m"
         " JOIN hosts h ON h.id = m.host_id",
         ("REPLACE(m.mac_address, ':', '')",),

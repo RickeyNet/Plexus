@@ -60,6 +60,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_link_metrics.py`: Loss, latency and jitter history of Meraki uplinks and Cato WAN links.
 - `test_link_traffic.py`: Tunnel traffic and link quality of the API-collected vendors.
 - `test_maintenance_windows.py`: Tests for maintenance window time logic and the change gate.
+- `test_metrics_query_group_host.py`: A group on a metrics query narrows named hosts too, not only host *.
 - `test_metrics_rate_calc.py`: Regression tests for interface rate calculation.
 - `test_metrics_set_based_queries.py`: Set-based metrics reads and writes (performance audit, batch 2).
 - `test_module_health.py`: Hardware module health in the monitoring poll (netcontrol/module_health.py).

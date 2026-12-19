@@ -66,13 +66,13 @@ async def _alerts(rows: list[tuple]) -> None:
         await conn.close()
 
 
-async def _name_samples(host_id: int, if_index: int, if_name: str) -> None:
+async def _name_samples(host_id: int, if_index: int, if_name: str, minutes_ago: int = 5) -> None:
     conn = await db.get_db()
     try:
         await conn.execute(
             "INSERT INTO interface_ts (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, sampled_at) "
             "VALUES (?, ?, ?, 1000, 0, 0, ?)",
-            (host_id, if_index, if_name, datetime.now(UTC) - timedelta(minutes=5)),
+            (host_id, if_index, if_name, datetime.now(UTC) - timedelta(minutes=minutes_ago)),
         )
         await conn.commit()
     finally:
@@ -114,6 +114,15 @@ async def test_flaps_count_changes_in_the_window_and_skip_the_first_sighting() -
     six = await db.get_top_flapping_interfaces(start=_start(6))
     assert [(r["host_id"], r["flap_count"]) for r in six] == [(b, 4), (a, 3), (a, 1)]
     assert [r["host_id"] for r in await db.get_top_flapping_interfaces(start=_start(6), limit=1)] == [b]
+
+
+async def test_flaps_name_falls_back_to_the_newest_sample_before_the_window() -> None:
+    _ga, _gb, a, _b, _c = await _hosts()
+    await _transitions([(a, "interface", "3", "up", "down", 10)])
+    await _name_samples(a, 3, "Gi0/old", minutes_ago=300)
+    await _name_samples(a, 3, "Gi0/3", minutes_ago=200)
+    rows = await db.get_top_flapping_interfaces(start=_start(1))
+    assert rows[0]["if_name"] == "Gi0/3"
 
 
 async def test_flaps_equal_counts_order_by_latest_change_then_host() -> None:

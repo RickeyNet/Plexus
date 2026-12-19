@@ -3524,6 +3524,22 @@ async def monitoring_polls(
     return {"polls": polls, "total": total}
 
 
+async def _flagged_hosts(
+    request: Request, scope: dict, filters: dict, group_id: int | None
+) -> tuple[dict, dict]:
+    """The hosts whose health state is not ok (by host id, in list order) and
+    their health. Reads and scores every matching host, so callers that page
+    through the result compute it once."""
+    from netcontrol import host_health
+
+    readable = await readable_host_ids(request)
+    hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
+    await annotate_host_reachability(hosts, scope)
+    health = await host_health.health_for_hosts(hosts, readable, problems_only=True)
+    flagged = {row["host_id"]: row for row in hosts if row["host_id"] in health}
+    return flagged, health
+
+
 async def _poll_page(
     request: Request,
     scope: dict,
@@ -3534,18 +3550,17 @@ async def _poll_page(
     *,
     problems: bool,
     include_details: bool = False,
+    flagged_state: tuple[dict, dict] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of the latest poll per host, annotated as the Devices list
-    shows it, and with ``problems`` the number of flagged hosts (every page)."""
+    shows it, and with ``problems`` the number of flagged hosts (every page).
+    ``flagged_state`` (from ``_flagged_hosts``) spares a repeat export page
+    from scoring every host again."""
     from netcontrol import host_health
 
-    readable = await readable_host_ids(request)
     flagged: dict = {}
     if problems:
-        hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
-        await annotate_host_reachability(hosts, scope)
-        health = await host_health.health_for_hosts(hosts, readable, problems_only=True)
-        flagged = {row["host_id"]: row for row in hosts if row["host_id"] in health}
+        flagged, health = flagged_state or await _flagged_hosts(request, scope, filters, group_id)
         page_ids = list(flagged)[offset : offset + limit]
         polls = await db.get_latest_monitoring_polls(group_id, limit, host_ids=page_ids, **filters) if page_ids else []
         for poll in polls:
@@ -3555,6 +3570,7 @@ async def _poll_page(
                 poll[key] = host[key]
             poll["health"] = host_health.summary(health[host_id])
     else:
+        readable = await readable_host_ids(request)
         polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
         # Down / unreachable behind (the host_down and host_unreachable alerts).
         await annotate_host_reachability(polls, scope)
@@ -3645,9 +3661,18 @@ async def monitoring_polls_export(
     scope = await group_filter(request)
     filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
     rows: list[dict] = []
+    # Score the hosts once; each page then only fetches its own rows.
+    flagged_state = await _flagged_hosts(request, scope, filters, group_id) if problems else None
     while True:
         page, _total = await _poll_page(
-            request, scope, filters, group_id, _POLL_EXPORT_PAGE, len(rows), problems=problems
+            request,
+            scope,
+            filters,
+            group_id,
+            _POLL_EXPORT_PAGE,
+            len(rows),
+            problems=problems,
+            flagged_state=flagged_state,
         )
         rows.extend(page)
         if len(page) < _POLL_EXPORT_PAGE:
@@ -3782,6 +3807,8 @@ _ALERT_CSV_COLUMNS = (
     "Resolved at",
 )
 _ALERT_EXPORT_PAGE = 1000
+# The newest alerts one export holds, as the event export does.
+ALERT_EXPORT_MAX_ROWS = 50_000
 
 
 def _alert_csv_row(alert: dict) -> list[Any]:
@@ -3828,32 +3855,41 @@ async def monitoring_alerts_export(
 ):
     """The alert list as a CSV file: every alert the caller may read that
     matches the same filters as ``GET /api/monitoring/alerts``, all pages,
-    newest first, with the columns the list shows."""
+    newest first, at most ``ALERT_EXPORT_MAX_ROWS`` (the newest), with the
+    columns the list shows."""
     scope = await group_filter(request)
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
-    rows: list[dict] = []
-    while True:
+    # The window is fixed by the newest id on the first page, so an alert
+    # raised during the export does not shift the later pages and repeat a
+    # row; each page becomes CSV cells at once, so only cells are kept.
+    cells: list[list[Any]] = []
+    max_id: int | None = None
+    while len(cells) < ALERT_EXPORT_MAX_ROWS:
+        size = min(_ALERT_EXPORT_PAGE, ALERT_EXPORT_MAX_ROWS - len(cells))
         page = await db.get_monitoring_alerts(
             host_id,
             acknowledged,
             severity,
-            _ALERT_EXPORT_PAGE,
+            size,
             search=q,
             metric=metric,
             source=source,
-            offset=len(rows),
+            offset=len(cells),
+            max_id=max_id,
             rule_id=rule_id,
             state=state,
             owner=owner,
             **subject,
             **scope,
         )
-        rows.extend(page)
-        if len(page) < _ALERT_EXPORT_PAGE:
+        if max_id is None and page:
+            max_id = max(int(a["id"]) for a in page)
+        cells.extend(_alert_csv_row(a) for a in page)
+        if len(page) < size:
             break
-    csv_text = await asyncio.to_thread(csv_document, _ALERT_CSV_COLUMNS, [_alert_csv_row(a) for a in rows])
+    csv_text = await asyncio.to_thread(csv_document, _ALERT_CSV_COLUMNS, cells)
     return StreamingResponse(
         io.StringIO(csv_text),
         media_type="text/csv",
@@ -4125,6 +4161,18 @@ def _alert_interface_name(alert: dict) -> str | None:
     return port[1]
 
 
+async def _alert_interface_index(alert: dict, if_name: str | None) -> int | None:
+    """The SNMP index of the interface ``if_name`` of ``alert``'s host, from
+    its last poll (``interface_stats``); None with no name or no such row
+    (the interface is gone or renamed)."""
+    if if_name is None or alert.get("host_id") is None:
+        return None
+    for row in await db.get_interface_stats_for_host(int(alert["host_id"])):
+        if row.get("if_name") == if_name:
+            return int(row["if_index"])
+    return None
+
+
 @router.get("/api/monitoring/alerts/{alert_id}")
 @scoped("alert")
 async def get_alert_detail(alert_id: int, request: Request):
@@ -4144,6 +4192,7 @@ async def get_alert_detail(alert_id: int, request: Request):
         raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
     await _require_alert_row(request, alert)
     host_id = alert.get("host_id")
+    if_name = _alert_interface_name(alert)
     notifications = await db.list_alert_notifications(alert_id)
     if not await caller_is_admin(request):
         # A failed delivery's error names the channel's endpoint, which only
@@ -4158,7 +4207,8 @@ async def get_alert_detail(alert_id: int, request: Request):
         "escalation_steps": await db.list_alert_escalation_steps(alert_id),
         "notes": await db.list_alert_notes(alert_id),
         "guidance": alert_guidance.alert_guidance(alert),
-        "interface": _alert_interface_name(alert),
+        "interface": if_name,
+        "interface_index": await _alert_interface_index(alert, if_name),
         # The incident it is grouped into (netcontrol.incidents), or None.
         "incident": (
             await db.get_incident(int(alert["incident_id"]), **await group_filter(request))
@@ -4295,7 +4345,17 @@ async def monitoring_host_neighbors(request: Request, host_id: int):
     if readable is not None:
         ends &= readable
     names = {int(h["id"]): h for h in await db.get_hosts_by_ids(sorted(ends))}
-    return {"host_id": host_id, "neighbors": device_neighbors.neighbor_rows(host_id, links, names, readable)}
+    hidden: list[dict] = []
+    if readable is not None and any(
+        link.get("source_host_id") is None or link.get("target_host_id") is None for link in links
+    ):
+        # A link that never resolved to a host: match its announced name and
+        # address against the hosts the caller may not read.
+        hidden = [h for h in await db.get_all_hosts(thin=True) if int(h["id"]) not in readable]
+    return {
+        "host_id": host_id,
+        "neighbors": device_neighbors.neighbor_rows(host_id, links, names, readable, hidden),
+    }
 
 
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")
@@ -4347,7 +4407,7 @@ async def monitoring_poll_host_now(host_id: int, request: Request):
     message = ""
     if not result.get("hosts_polled"):
         if result.get("errors"):
-            message = "The poll of this device failed or timed out. Poll history shows what it read."
+            message = "The poll of this device failed or timed out. The Plexus application log shows the cause."
         else:
             message = (
                 result.get("remote_message")
@@ -6267,8 +6327,10 @@ async def create_topology_mute_api(body: TopologyMuteCreate, request: Request):
 async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: Request):
     """Mute several tracked entities at once, all or none: nothing is
     stored unless every entity is tracked and, for a scoped caller, one it
-    may change. An entity named twice is muted once. Open alerts are
-    acknowledged as ``muted`` once per source."""
+    may change. An entity named twice is muted once. An entity already
+    muted is skipped, so a repeated request keeps the existing mutes (id,
+    reason, author) and audits nothing new; each returned mute says
+    ``created``. Open alerts are acknowledged as ``muted`` once per source."""
     targets: dict[tuple[str, int, str, str], dict] = {}
     for entity in body.entities:
         target = {**entity.model_dump(), "scope": "entity"}
@@ -6277,9 +6339,11 @@ async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: 
     await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
     reason = _mute_reason(body.reason)
     await _require_tracked(wanted)
-    mutes = await db.create_topology_mutes(wanted, reason=reason, created_by=_session_user(request))
+    mutes = await db.create_topology_mutes(
+        wanted, reason=reason, created_by=_session_user(request), keep_existing=True
+    )
     acknowledged = await _acknowledge_muted(mutes)
-    await _audit_mutes(request, "topology.muted", mutes)
+    await _audit_mutes(request, "topology.muted", [m for m in mutes if m["created"]])
     return {"mutes": mutes, "acknowledged": acknowledged}
 
 

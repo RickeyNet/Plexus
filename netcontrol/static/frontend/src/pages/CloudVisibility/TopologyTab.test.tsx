@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CloudConnection, CloudHybridLink, CloudResource, CloudTopology } from '@/api/cloud';
@@ -39,7 +40,7 @@ function hybridLink(i: number): CloudHybridLink {
   return { id: i, provider: 'aws', host_hostname: `edge-${i}.example.com`, cloud_resource_uid: `vpc-${i}` };
 }
 
-function render(data: Partial<CloudTopology>): string {
+function render(data: Partial<CloudTopology>, url = '/cloud-visibility/topology'): string {
   state.topology = {
     isError: false,
     isPending: false,
@@ -48,7 +49,11 @@ function render(data: Partial<CloudTopology>): string {
     refetch: () => {},
     data: { resources: [], connections: [], hybrid_links: [], summary: {}, ...data },
   };
-  return renderToStaticMarkup(<TopologyTab filter={{ provider: '', accountId: null }} />);
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={[url]}>
+      <TopologyTab filter={{ provider: '', accountId: null }} />
+    </MemoryRouter>,
+  );
 }
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -87,5 +92,15 @@ describe('TopologyTab list caps', () => {
     // Each route object appears once in the route-path table and once in Resources.
     expect(count(html, '>route_table-name-')).toBe(400);
     expect(html).toContain('Show more (5 hidden)');
+  });
+});
+
+describe('TopologyTab linked resource', () => {
+  it('lists the resource named by ?resource= first and highlights it, even past the row cap', () => {
+    const resources = Array.from({ length: 300 }, (_, i) => resource(i + 1));
+    const html = render({ resources }, '/cloud-visibility/topology?resource=290');
+    expect(count(html, 'aria-current="true"')).toBe(1);
+    expect(html.indexOf('vpc-name-290')).toBeLessThan(html.indexOf('vpc-name-1<'));
+    expect(count(render({ resources }), 'aria-current="true"')).toBe(0);
   });
 });

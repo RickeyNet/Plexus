@@ -87,7 +87,12 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
     enabled: extraMetrics.length > 0,
     refetchInterval: DASHBOARD_REFRESH_MS,
   });
-  const extras = extraMetrics.map((m, i) => ({ metric: m, items: extraQueries[i]?.data?.data ?? [] }));
+  const extras = extraMetrics.map((m, i) => ({
+    metric: m,
+    items: extraQueries[i]?.data?.data ?? [],
+    isPending: extraQueries[i]?.isPending ?? false,
+    error: extraQueries[i]?.error ?? null,
+  }));
 
   const items = query.data?.data ?? [];
 
@@ -141,9 +146,16 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
             extras={extras}
             limit={raw.limit}
             order={raw.order}
+            title={panel.title || metric}
           />
         )}
       </div>
+      {/* The server's row cap cut the oldest samples: averages and rankings cover a shorter span than the range. */}
+      {query.data?.truncated && !isAlertList && !isStatus && !isText && (
+        <div className="text-muted" role="note" style={{ fontSize: '0.75rem' }}>
+          Too many samples for this range: the oldest were left out, so averages and rankings cover a shorter span. Pick a shorter range or fewer hosts.
+        </div>
+      )}
       {/* A chart of hosts names each under it, a link to its device page (rule 1); a table links its rows. */}
       {['line', 'bar', 'heatmap'].includes(isLine ? 'line' : panel.chart_type) && items.length > 0 && (
         <div className="panel-hosts" aria-label="Hosts charted">
@@ -163,24 +175,38 @@ interface PanelBodyProps {
   isPending: boolean;
   error: unknown;
   annotations?: Annotation[];
-  extras?: { metric: string; items: MetricSample[] }[];
+  extras?: { metric: string; items: MetricSample[]; isPending?: boolean; error?: unknown }[];
   limit?: unknown;
   order?: string;
+  /** Names the saved chart image. */
+  title: string;
 }
 
-function PanelBody({ chartType, metric, items, isPending, error, annotations, extras = [], limit, order }: PanelBodyProps) {
-  if (isPending) {
-    return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
-  }
-  if (error) {
+function PanelBody({ chartType, metric, items, isPending, error, annotations, extras = [], limit, order, title }: PanelBodyProps) {
+  // With several metrics the panel is empty, loading or failed only when every metric is.
+  const all = [{ metric, items, isPending, error }, ...extras];
+  const hasData = all.some((m) => m.items.length > 0);
+  // One metric: a failed refresh shows the error even over rows already loaded.
+  if (!extras.length && error && !isPending) {
     return (
       <div className="panel-state" style={{ color: 'var(--danger)' }}>
         Failed to load: {(error as Error).message}
       </div>
     );
   }
-  // One empty state for every chart type, rather than blank axes or a zero gauge.
-  if (!items.length) {
+  if (!hasData) {
+    if (all.some((m) => m.isPending)) {
+      return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
+    }
+    const failed = all.find((m) => m.error);
+    if (failed) {
+      return (
+        <div className="panel-state" style={{ color: 'var(--danger)' }}>
+          Failed to load: {(failed.error as Error).message}
+        </div>
+      );
+    }
+    // One empty state for every chart type, rather than blank axes or a zero gauge.
     return (
       <div className="panel-state">
         <EmptyState compact message="No data" description="No samples for this metric in the selected range." />
@@ -232,8 +258,17 @@ function PanelBody({ chartType, metric, items, isPending, error, annotations, ex
   const series = extras.length
     ? [toSeries(items, metric), ...extras.map((e) => toSeries(e.items, e.metric))].flat()
     : toSeries(items, '');
+  const chart = <TimeSeriesChart series={series} downloadName={title} area annotations={annotations} height="100%" />;
+  // A metric that failed or is still loading is named rather than silently left out.
+  const missing = all.filter((m) => m.error || (m.isPending && !m.items.length));
+  if (!missing.length) return chart;
   return (
-    <TimeSeriesChart series={series} area annotations={annotations} height="100%" />
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ flex: 1, minHeight: 0 }}>{chart}</div>
+      <div className="text-muted" role="note" style={{ fontSize: '0.75rem' }}>
+        {missing.map((m) => (m.error ? `${m.metric}: failed to load` : `${m.metric}: loading`)).join('; ')}
+      </div>
+    </div>
   );
 }
 
@@ -273,7 +308,7 @@ function AlertListPanelBody({ host, raw }: { host: string; raw: ReturnType<typeo
               <span className="dashboard-alert-host">
                 {a.host_id != null ? <DeviceLink hostId={a.host_id} name={a.hostname} /> : about}
               </span>
-              <CountLink to={alertDetailLink(a.id)} label={`Open the alert on ${about}: ${a.message}`} className="dashboard-alert-link">
+              <CountLink to={alertDetailLink(a.id)} label={`Open the alert on ${about}: ${a.message || a.metric}`} className="dashboard-alert-link">
                 <span className="dashboard-alert-msg">{a.message || a.metric}</span>
               </CountLink>
               <span className="dashboard-alert-time">{a.created_at ? formatRelativeTime(a.created_at) : ''}</span>
@@ -293,13 +328,25 @@ function AlertListPanelBody({ host, raw }: { host: string; raw: ReturnType<typeo
 function StatusPanelBody({ host, group, limit }: { host: string; group: string | null; limit?: unknown }) {
   const query = useDashboard();
   const devices = query.data?.device_health;
-  const view = useMemo(() => statusPanelDevices(devices ?? [], host, group, limit), [devices, host, group, limit]);
+  const unpolled = query.data?.unpolled_devices;
+  const view = useMemo(
+    () => statusPanelDevices([...(devices ?? []), ...(unpolled ?? [])], host, group, limit),
+    [devices, unpolled, host, group, limit],
+  );
   if (query.isPending) return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
   // A failed refresh keeps the devices already shown; the error is for a first load only.
   if (query.error && !query.data) {
     return (
       <div className="panel-state" style={{ color: 'var(--danger)' }}>
         Failed to load: {(query.error as Error).message}
+      </div>
+    );
+  }
+  // The server leaves device_health out when the account lacks the monitoring feature.
+  if (!devices) {
+    return (
+      <div className="panel-state">
+        <EmptyState compact message="No device health" description="Your account may not be allowed to see device health." />
       </div>
     );
   }

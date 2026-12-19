@@ -305,7 +305,12 @@ export function Topology() {
   const pendingNeighborsRef = useRef<boolean>(readNeighbors(searchParams));
   const setMapParams = useSetParams();
   useEffect(() => {
-    if (pendingFocusRef.current == null) setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null });
+    // Only for a ?host= that is not a device id. The write is built from the
+    // parameters first rendered, so it also drops ?provider= (read above and
+    // dropped by its own write) rather than putting it back.
+    if (searchParams.has(HOST_PARAM) && pendingFocusRef.current == null) {
+      setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null, provider: null });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
   }, []);
   // `?sources` (the Dashboard's source health chips) opens the Sources dialog.
@@ -448,8 +453,10 @@ export function Topology() {
   // (the URL follows); a group this account cannot see falls back to all groups.
   const savedViews = useTopologyViews();
   const overlaysNow = { util: utilOverlay, stp: stpOverlay, status: statusOverlay };
-  const currentView = matchingView(savedViews.data ?? [], groupFilter, layout, overlaysNow);
-  const applySavedView = (view: { state: Parameters<typeof readViewState>[0] }) => {
+  const [pickedViewId, setPickedViewId] = useState<number | null>(null);
+  const currentView = matchingView(savedViews.data ?? [], groupFilter, layout, overlaysNow, pickedViewId);
+  const applySavedView = (view: { id?: number; state: Parameters<typeof readViewState>[0] }) => {
+    setPickedViewId(view.id ?? null);
     const next = readViewState(view.state);
     const visible = groupsQuery.isError ? null : groupsQuery.data?.map((g) => g.id);
     setGroupFilter(groupIsKnown(next.group, visible) ? next.group : '');
@@ -1302,7 +1309,13 @@ export function Topology() {
       refreshCrowdedSites();
       // A highlight dims colours the refresh may just have replaced: it is
       // dropped (a path is drawn again by its own effect).
-      if (originalColorsRef.current) restoreOriginalColors();
+      if (originalColorsRef.current) {
+        restoreOriginalColors();
+        // The lit devices are gone, so the banner and the address must not claim them.
+        setHighlightCount(0);
+        setHighlightNote('');
+        if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
+      }
       network.redraw();
       return false;
     }
@@ -2661,6 +2674,8 @@ export function Topology() {
     setAppliedSearch('');
     setSearch('');
     applySearchHighlight(null);
+    // A neighbors link's highlight is in the address too; a reload must not light it again.
+    if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
   }
 
   function handleSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {

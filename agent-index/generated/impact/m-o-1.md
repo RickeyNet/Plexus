@@ -7,9 +7,9 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
 ## `mac_address_table`
 
 - Created in: base schema
-- Queries (18):
+- Queries (19):
   - `routes/db/endpoint_tracking.py`: `get_mac_locations`, `list_switch_links`, `list_switches_with_macs`
-  - `routes/db/mac_tracking.py` (13): `_search_mac_tracking_scoped`, `cleanup_stale_mac_entries`, `enrich_mac_ip` (+10)
+  - `routes/db/mac_tracking.py` (14): `_search_mac_tracking_scoped`, `cleanup_stale_mac_entries`, `enrich_mac_ip` (+11)
   - `routes/db/meraki.py`: `get_meraki_client_stats`
   - `routes/db/reporting.py`: `generate_network_documentation_report_data`
 - Callers (19 in 10 files):

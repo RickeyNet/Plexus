@@ -229,10 +229,13 @@ export function interfaceCompareLink(hostId: number, ifIndex: number): string {
 }
 
 /**
- * The comparison opened from an alert: the metric the alert is on when the page
- * offers it, otherwise the device's CPU and memory, so the link always lands on lines.
+ * The comparison opened from an alert: an alert on one interface (`ifIndex`
+ * known) opens that interface's in, out and utilization; otherwise the metric
+ * the alert is on when the page offers it, else the device's CPU and memory, so
+ * the link always lands on lines.
  */
-export function alertCompareLink(hostId: number, metric: string): string {
+export function alertCompareLink(hostId: number, metric: string, ifIndex?: number | null): string {
+  if (ifIndex != null && Number.isInteger(ifIndex) && ifIndex >= 0) return interfaceCompareLink(hostId, ifIndex);
   const known = COMPARE_METRICS.some((m) => m.metric === metric);
   return compareLink(
     (known ? [metric] : ['cpu_percent', 'memory_percent']).map((m) => ({ kind: 'metric', hostId, metric: m })),

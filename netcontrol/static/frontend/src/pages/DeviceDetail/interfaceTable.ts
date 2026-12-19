@@ -65,3 +65,23 @@ export function criticalTableNames(rows: readonly { name: string }[]): string[] 
     .filter((i) => !isVlan(i.name) && (isPortChannel(i.name) || isTunnel(i.name) || !(isLoopback(i.name) || isMgmt(i.name))))
     .map((i) => i.name);
 }
+
+/**
+ * Status badge counts for the whole device. Pass every interface, not the rows
+ * a search left: the badges describe the device, so a search that hides a down
+ * critical interface must not hide its badge.
+ */
+export function statusCounts(
+  rows: readonly { name: string; status: string }[],
+  criticalNames: { has(name: string): boolean } | null,
+): { up: number; down: number; adminDown: number; criticalDown: number } {
+  const count = (status: string) => rows.filter((i) => i.status === status).length;
+  return {
+    up: count('up'),
+    down: count('down'),
+    adminDown: count('admin_down'),
+    criticalDown: criticalNames
+      ? rows.filter((i) => i.status === 'down' && criticalNames.has(i.name)).length
+      : 0,
+  };
+}

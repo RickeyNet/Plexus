@@ -7,14 +7,14 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | File | Area | KB |
 |------|------|----|
 | [api.md](api.md) | `src/` root files and `src/api/` hooks | 14.4 |
-| [components.md](components.md) | `src/components/`: shared components | 9.9 |
-| [lib.md](lib.md) | `src/lib/`: shared helpers | 14.9 |
-| [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.4 |
+| [components.md](components.md) | `src/components/`: shared components | 10.0 |
+| [lib.md](lib.md) | `src/lib/`: shared helpers | 15.1 |
+| [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.5 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.0 |
 | [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 2.9 |
 | [pages-network-1.md](pages-network-1.md) | Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2) | 9.0 |
 | [pages-network-2.md](pages-network-2.md) | Topology, routing, IPAM, floor plan and network tool pages (part 2 of 2) | 8.6 |
-| [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 14.5 |
+| [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 14.8 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 9.3 |
-| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.7 |
-| [pages-other.md](pages-other.md) | Pages in no named group | 1.2 |
+| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.8 |
+| [pages-other.md](pages-other.md) | Pages in no named group | 1.3 |

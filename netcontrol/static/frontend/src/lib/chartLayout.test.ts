@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { chartTime, hasLegend, legendRight, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, markLabels, legendRight, lineChartTop, resetZoomRoom, showsSymbols } from './chartLayout';
 
 describe('lineChartTop', () => {
+  it('keeps a button row free on a bare single-series chart with download buttons', () => {
+    expect(lineChartTop(1, undefined, true)).toBeGreaterThanOrEqual(28);
+    expect(lineChartTop(1, undefined, true)).toBeGreaterThan(lineChartTop(1));
+    expect(lineChartTop(2, '%', true)).toBe(lineChartTop(2, '%'));
+  });
+
   it('keeps room above the plot for the y axis name, with one series too', () => {
     // The name is 12px high and ends 15px over the plot.
     expect(lineChartTop(1, '%')).toBeGreaterThanOrEqual(27);
@@ -65,6 +71,57 @@ describe('showsSymbols', () => {
 describe('legendRight', () => {
   it('ends the legend before the PNG button, so its page arrows stay clickable', () => {
     expect(legendRight(false)).toBe(0);
-    expect(legendRight(true)).toBeGreaterThanOrEqual(56);
+    // Unmeasured: room for the PNG, CSV and Stats buttons.
+    expect(legendRight(true)).toBeGreaterThanOrEqual(128);
+  });
+
+  it('follows the measured width of the buttons, so a wider button still gets its room', () => {
+    expect(legendRight(true, 200)).toBeGreaterThanOrEqual(200);
+    expect(legendRight(true, 90)).toBeGreaterThanOrEqual(90);
+    expect(legendRight(true, 200)).toBeGreaterThan(legendRight(true, 90));
+    expect(legendRight(false, 200)).toBe(0);
+  });
+});
+
+describe('resetZoomRoom', () => {
+  it('is 0 when the button is not shown and a default until it is measured', () => {
+    expect(resetZoomRoom(false, 120)).toBe(0);
+    expect(resetZoomRoom(true)).toBeGreaterThan(0);
+  });
+
+  it('follows the measured width, so a longer label or bigger font keeps its room', () => {
+    expect(resetZoomRoom(true, 140)).toBeGreaterThanOrEqual(140);
+    expect(resetZoomRoom(true, 140)).toBeGreaterThan(resetZoomRoom(true, 70));
+  });
+});
+
+describe('markLabels', () => {
+  const m = (time: number, title: string) => ({ time, title });
+  const long = 'Raised cpu (critical)';
+  it('merges a close run into the first and keeps lone marks', () => {
+    // 1000px over 100000ms: 100ms per px.
+    expect(markLabels([m(0, 'A'), m(1000, 'B'), m(1500, 'C'), m(90000, 'D')], 0, 100000, 1000)).toEqual([
+      'A +2',
+      '',
+      '',
+      'D',
+    ]);
+  });
+  it('merges long titles 10% apart on a narrow chart, keeps them apart on a wide one', () => {
+    const marks = [m(0, long), m(10000, long)];
+    expect(markLabels(marks, 0, 100000, 400)).toEqual([`${long} +1`, '']);
+    expect(markLabels(marks, 0, 100000, 2000)).toEqual([long, long]);
+  });
+  it('lets zooming in spread a run so each title prints', () => {
+    const marks = [m(40000, long), m(42000, long)];
+    expect(markLabels(marks, 0, 100000, 600)).toEqual([`${long} +1`, '']);
+    expect(markLabels(marks, 39000, 43000, 600)).toEqual([long, long]);
+  });
+  it('leaves marks outside the shown range and an unknown range alone', () => {
+    expect(markLabels([m(0, 'A'), m(1, 'B')], 0, 0, 600)).toEqual(['A', 'B']);
+    expect(markLabels([m(0, 'A'), m(5, 'B'), m(60000, 'C')], 50000, 70000, 600)).toEqual(['A', 'B', 'C']);
+  });
+  it('merges by time not by input order', () => {
+    expect(markLabels([m(2000, 'late'), m(0, 'early')], 0, 100000, 1000)).toEqual(['', 'early +1']);
   });
 });

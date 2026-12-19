@@ -1243,6 +1243,7 @@ def test_one_device_poll_failure_and_plain_fallback_messages(monkeypatch, reques
     url = f"/api/monitoring/hosts/{w['one']}/poll-now"
     failed = admin.post(url).json()["message"]
     assert "failed or timed out" in failed and "no SNMP" not in failed
+    assert "application log" in failed and "Poll history" not in failed
     assert "no SNMP or ping monitoring" in admin.post(url).json()["message"]
 
 
@@ -1627,6 +1628,15 @@ def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, r
         await db.upsert_topology_link(
             w["two"], "192.0.2.32", "Gi0/2", w["one"], "192.0.2.31", "marks-one", "Gi0/1", "cdp"
         )
+        # never resolved to a host, but it is the hidden device (by name / by address)
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/6", None, "192.0.2.150", "Hidden-SW", "Gi0/7", "cdp"
+        )
+        await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/10", None, "192.0.2.77", "other-name", "e1", "lldp")
+        # the hidden device again, announcing its name with a domain
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/11", None, "192.0.2.151", "Hidden-SW.example.com", "Gi0/12", "lldp"
+        )
         return {"hidden": hidden}
 
     ids = asyncio.run(_seed())
@@ -1634,17 +1644,18 @@ def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, r
 
     rows = admin.get(url).json()["neighbors"]
     by_name = {r["neighbor_name"]: r for r in rows}
-    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1"}
+    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1", "Hidden-SW", "other-name", "Hidden-SW.example.com"}
     assert by_name["marks-two"]["neighbor_host_id"] == w["two"]
     assert by_name["marks-two"]["local_interface"] == "Gi0/1" and by_name["marks-two"]["neighbor_interface"] == "Gi0/2"
     assert by_name["phone-1"]["neighbor_host_id"] is None
-    assert [r["neighbor_name"] for r in rows if r["neighbor_name"] == "hidden-sw"] and len(rows) == 4
+    assert len(rows) == 7
 
     reader = user_client(admin, "neighbors-reader", features=["monitoring"], read_groups=[w["group"]])
     scoped_rows = reader.get(url).json()["neighbors"]
     assert {r["neighbor_name"] for r in scoped_rows} == {"marks-two", "phone-1"}
     assert ids["hidden"] not in {r["neighbor_host_id"] for r in scoped_rows}
     assert "192.0.2.77" not in reader.get(url).text
+    assert "idden-" not in reader.get(url).text and "other-name" not in reader.get(url).text
 
     other = user_client(
         admin, "neighbors-other", features=["monitoring"], read_groups=[asyncio.run(db.create_group("nb-else"))]

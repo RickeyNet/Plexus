@@ -169,4 +169,10 @@ describe('links into the page', () => {
     expect(read(alertCompareLink(12, 'packet_loss_pct'))).toEqual(['m:12:packet_loss_pct']);
     expect(read(alertCompareLink(12, 'interface_down'))).toEqual(['m:12:cpu_percent', 'm:12:memory_percent']);
   });
+
+  it('opens from an alert on one interface with that interface, not the device', () => {
+    expect(read(alertCompareLink(12, 'interface_down', 3))).toEqual(['i:12:3:in', 'i:12:3:out', 'i:12:3:util']);
+    expect(read(alertCompareLink(12, 'interface_down', 0))).toEqual(['i:12:0:in', 'i:12:0:out', 'i:12:0:util']);
+    expect(read(alertCompareLink(12, 'interface_down', null))).toEqual(['m:12:cpu_percent', 'm:12:memory_percent']);
+  });
 });

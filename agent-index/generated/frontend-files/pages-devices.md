@@ -49,7 +49,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `DeviceDetail.tsx`: The device page. A URL naming a tab of the twelve-tab page (`/devices/<id>/alerts`) is sent to that content's new home first, its query and…
 - `DeviceHealthHeader.tsx`: Above the device page's tabs, on every tab: the device's state and every open reason it is flagged (`GET /api/monitoring/hosts/{id}/health`…
 - `DeviceInfoBar.tsx`: A device's newest poll at a glance: address, type, liveness, CPU, memory, interface counts, uptime.
-- `ErrorChart.tsx`: exports ErrorChart
+- `ErrorChart.tsx`: `ifName` names the saved files; the interface number stands in until it is known.
 - `ErrorTrendingTab.tsx`: The interface errors of the device page, once the Interface Errors tab: the device's open error events and its interfaces with errors or a…
 - `FlowTab.tsx`: The device Flow tab.
 - `GraphTemplatesSection.tsx`: Device Overview: the graphs the host's graph templates created, one chart each.
@@ -69,7 +69,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `RoutesTab.tsx`: The device page's Routes tab: the current route table (the newest capture), the watched prefixes of the host and its group, the recent per-…
 - `SynologyStatusCard.tsx`: A Synology NAS's newest state, read by the monitoring poll over the Synology MIBs: system, power, fans and temperature, the disks and each…
 - `TimelineTab.tsx`: The device page's Timeline: alerts, syslog, record changes and up / down changes in one list by time, filtered by kind (`?kind=`).
-- `TrendCell.tsx`: A small traffic line for an interface row; a dash when the range holds no history for it.
+- `TrendCell.tsx`: A small traffic line for an interface row, on the scale shared by all rows and broken where polling missed; a dash when the range holds no…
 - `UpsStatusCard.tsx`: An APC Smart-UPS's newest state, read by the monitoring poll through its Network Management Card: output and battery state, capacity, runti…
 - `VendorStatusGrid.tsx`: The card a device's vendor state is shown in (an APC UPS, a Synology NAS): a grid of labelled readings ending with when the poll read them.
 - `criticalInterfaces.ts`: Critical interfaces of a device (GET/PUT /api/monitoring/hosts/{id}/critical-interfaces).
@@ -80,7 +80,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `interfaceChoices.ts`: Helpers of the device page's "Polling choices" card: an interface's type label, why it is left out, and the bandwidth text typed into a row.
 - `interfaceLevels.ts`: What an interface's detail says about its load and its optic: utilization percent from the traffic samples of the range, and the light-leve…
 - `interfaceParts.ts`: The interface parts of the device page's Interfaces tab: which interface a `?if=<name>` names, and the "Errors and QoS by interface" rows (…
-- `interfaceTable.ts`: exports InterfaceColumn, InterfaceRow, byInterfaceName, INTERFACE_COMPARATORS, INTERFACE_FIRST_DIR, INTERFACE_TIE_BREAK, filterInterfaces, criticalTableNames
+- `interfaceTable.ts`: exports InterfaceColumn, InterfaceRow, byInterfaceName, INTERFACE_COMPARATORS, INTERFACE_FIRST_DIR, INTERFACE_TIE_BREAK, filterInterfaces, criticalTableNames, statusCounts
 - `interfaceTraffic.ts`: The traffic lines of one interface's samples, on the Interfaces tab and in its detail.
 - `interfaceTrend.ts`: The traffic trend of each interface row, read from the samples the tab already holds: no request per row.
 - `ipsecPeers.ts`: Display rules of the IPsec peers section of the device page: which peers show, their badge, their rate text, and the stop-tracking flow.
@@ -90,6 +90,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `synology.ts`: exports nasTone, worstClass, diskClass, volumeState, problemSummary
 - `timeline.ts`: The device page's Timeline: the host's alerts, syslog messages, record changes and up / down changes (of the host and its interfaces) merge…
 - `ups.ts`: exports upsOutputTone, upsBatteryTone, formatPower, formatRuntime
+- `useDeviceName.ts`: The device's hostname for a saved chart's file name; "device-<id>" until it is known, "all devices" for none.
 
 ## netcontrol/static/frontend/src/pages/Hardware/
 

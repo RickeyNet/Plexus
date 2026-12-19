@@ -19,3 +19,4 @@ Pages in no named group. One line per source file under `netcontrol/static/front
 ## netcontrol/static/frontend/src/pages/TopLists/
 
 - `TopLists.tsx`: Top lists: the busiest interfaces by utilization percent and the devices with the most packet loss and the slowest responses, for a chosen…
+- `flapRowKey.ts`: Row key: the interface number, or the list position when the stored interface id was not a number (the server then sends no name either).

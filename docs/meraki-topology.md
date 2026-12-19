@@ -1152,9 +1152,15 @@ tunnel to it that is down on purpose. To mute them all:
 
 Each selected entity gets its own mute, as with **This tunnel only**; the
 rest of its site stays unmuted. Rows already muted are skipped, and the
-button says how many it mutes. If one of the entities cannot be muted (it is
-no longer tracked, or you may not change it), nothing is muted and the
-dialog says why.
+button says how many it mutes. With more than 500 to mute, the one reason
+and one click send them in requests of up to 500, one after the other. Each
+request is all or nothing: if one of its entities cannot be muted (it is no
+longer tracked, or you may not change it), that request mutes nothing and
+the dialog says why and how many were muted before it. While it works the
+button reads "Muting 500 of 1,200…". The ones already muted stay muted and
+leave the selection, so only the rows not yet muted stay ticked. The dialog
+says how many are done, and **Mute** again sends only the rest, so nothing
+is muted twice.
 
 **Unmute selected** removes the mutes of the selected rows that are muted,
 after a confirmation that says how many. When a site mute covers some of
@@ -1162,9 +1168,9 @@ them, the confirmation names those sites: removing a site mute unmutes
 everything at that site, not only the rows selected. It names the devices
 too when some rows are muted through their device's mute.
 
-One round takes at most 500 entities to mute, or 500 mutes to remove. With
-more selected, the button is disabled and the bar says why: narrow the list
-with the filters or the search and do the rest in another round. Only the
+**Unmute selected** takes at most 500 mutes at a time. With more selected,
+the button is disabled and the bar says why: narrow the list with the
+filters or the search and do the rest in another round. Only the
 rows listed count: a row that a filter or the search hides is not muted or
 unmuted. Moving to another sub-tab clears the selection.
 

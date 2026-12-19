@@ -9,6 +9,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HeaderSearch } from '@/components/HeaderSearch';
 import { PageLoader } from '@/components/PageLoader';
 import { PathRedirect } from '@/components/PathRedirect';
+import { RequireFeature } from '@/components/RequireFeature';
 import { StarfieldCanvas } from '@/components/StarfieldCanvas';
 import { IdleTimeoutWatcher } from '@/components/IdleTimeoutWatcher';
 import { Sidebar } from '@/components/Sidebar';
@@ -211,7 +212,7 @@ export function App() {
           <Route path={DEVICE_ROUTE} element={<DeviceDetail />} />
           <Route path="/lab" element={<Lab />} />
           <Route path="/metric-compare" element={<MetricCompare />} />
-          <Route path="/top-lists" element={<TopLists />} />
+          <Route path="/top-lists" element={<RequireFeature feature="dashboard" title="Top lists"><TopLists /></RequireFeature>} />
           {/* Network Tools: MAC Tracking (default) and Traffic Analysis tabs.
               Their old standalone paths redirect to the matching tab. */}
           {/* Network Tools: /network-tools/<tab>, and /network-tools/traffic/<view>
