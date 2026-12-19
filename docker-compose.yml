@@ -98,10 +98,11 @@ services:
     # Resource limits act as runaway backstops (a busy flow collector + job
     # fan-out + large image uploads must not exhaust host memory and OOM
     # Postgres). Tune to the host; these are generous starting points.
+    # PLEXUS_APP_MEMORY_LIMIT in .env raises or lowers the limit.
     deploy:
       resources:
         limits:
-          memory: 3g
+          memory: ${PLEXUS_APP_MEMORY_LIMIT:-3g}
         reservations:
           memory: 512m
     healthcheck:
@@ -166,7 +167,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2g
+          memory: ${POSTGRES_MEMORY_LIMIT:-2g}
         reservations:
           memory: 256m
     healthcheck:
@@ -196,7 +197,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256m
+          memory: ${NGINX_MEMORY_LIMIT:-256m}
     depends_on:
       plexus:
         condition: service_healthy
