@@ -1,6 +1,6 @@
 import { expect, it, describe } from 'vitest';
 
-import { nextWallDashboard, rotationLabel, wallReducer } from './wall';
+import { escapeBelongsToSelect, nextWallDashboard, rotationLabel, wallReducer } from './wall';
 
 
 describe('nextWallDashboard', () => {
@@ -36,5 +36,14 @@ describe('wallReducer', () => {
   it('ignores a rotation that is not offered and a second exit', () => {
     expect(wallReducer(off, { rotate: 7 })).toBe(off);
     expect(wallReducer(off, 'exit')).toBe(off);
+  });
+});
+
+describe('escapeBelongsToSelect', () => {
+  it('keeps Esc on the rotation select from leaving the wall', () => {
+    expect(escapeBelongsToSelect({ target: { tagName: 'SELECT' } })).toBe(true);
+    expect(escapeBelongsToSelect({ target: { tagName: 'DIV' }, defaultPrevented: true })).toBe(true);
+    expect(escapeBelongsToSelect({ target: { tagName: 'BODY' } })).toBe(false);
+    expect(escapeBelongsToSelect({ target: null })).toBe(false);
   });
 });

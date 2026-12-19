@@ -74,7 +74,13 @@ export function useDashboardWall({ ids, current, goTo }: WallOptions) {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dispatch('exit');
+      if (e.key !== 'Escape') return;
+      // Esc on the rotation select closes its list (or blurs it): a second Esc leaves.
+      if (escapeBelongsToSelect(e)) {
+        (e.target as HTMLElement).blur();
+        return;
+      }
+      dispatch('exit');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -92,4 +98,10 @@ export function useDashboardWall({ ids, current, goTo }: WallOptions) {
 
   const setSeconds = useCallback((rotate: number) => dispatch({ rotate }), []);
   return { active, seconds, setSeconds, enter, exit };
+}
+
+/** True when an Esc keydown is aimed at a select (or already handled): it closes the list, not the wall. */
+export function escapeBelongsToSelect(e: { target: unknown; defaultPrevented?: boolean }): boolean {
+  const tag = (e.target as { tagName?: string } | null)?.tagName;
+  return tag === 'SELECT' || e.defaultPrevented === true;
 }
