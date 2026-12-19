@@ -61,6 +61,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_schema_index_order.py`: The base schema runs before the migrations on every startup.
 - `test_seed.py`: The demo seed runs once per database (``routes.seed``).
 - `test_serving_performance.py`: How the app serves: compression level, cache headers of static files, unbuffered event streams behind nginx, and a startup that does not wa…
+- `test_setup_memory.py`: deploy/setup.sh sizes the container and Postgres memory to the host.
 - `test_spa_cache.py`: The SPA's unhashed files are revalidated on every load.
 - `test_stage_tool.py`: tools/stage.py: batch staging on throwaway git repos (never the real one).
 - `test_standby_server.py`: Two app servers on one database (an active and a standby): each monitoring loop claims its pass or its hosts in the database, so the second…

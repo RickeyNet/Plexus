@@ -13,7 +13,7 @@ it to the VM, and run one installer script.
 
 **On the offline VM:**
 - Ubuntu 26.04 amd64
-- 2 vCPU / 4 GB RAM / 40 GB disk minimum
+- 2 vCPU / 8 GiB RAM / 40 GB disk for up to 100 polled devices (worked out, not measured). Larger networks need more; see [Sizing the server](../DEPLOYMENT.md#sizing-the-server)
 - `sudo` access
 - A way to receive ~1 GB of files (USB, SCP from a jump host, hypervisor shared folder, etc.)
 

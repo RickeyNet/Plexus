@@ -63,6 +63,7 @@ apt_ni install ca-certificates curl git ufw
 # The Vite frontend build inside `docker compose build` peaks near 2 GB.
 # Cloud images ship with no swap, so a 3-4 GB box can OOM-kill the build.
 # Add a 2 GB swapfile when RAM < 4 GB and no swap is configured yet.
+# Plexus itself needs 8 GiB at the smallest size; see deploy/DEPLOYMENT.md, "Sizing the server".
 MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 SWAP_MB=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
 if (( MEM_MB < 4096 )) && (( SWAP_MB == 0 )) && [[ ! -f /swapfile ]]; then
@@ -191,8 +192,9 @@ diagnose_failure() {
     echo "  plexus-app exit code: ${exit_code}   OOM-killed: ${oom}" >&2
     echo "  host memory: $(awk '/MemTotal/ {printf "%d MB", $2/1024}' /proc/meminfo), swap: $(awk '/SwapTotal/ {printf "%d MB", $2/1024}' /proc/meminfo)" >&2
     if [[ "${oom}" == "true" ]]; then
-        echo "  -> The kernel killed the app for running out of memory. Plexus needs" >&2
-        echo "     ~1 GB to start; this host is too small or swap is missing." >&2
+        echo "  -> The kernel killed the app for running out of memory. This host is too" >&2
+        echo "     small or swap is missing. Plexus needs 8 GiB for up to 100 polled devices" >&2
+        echo "     and more for larger networks: see deploy/DEPLOYMENT.md, \"Sizing the server\"." >&2
     fi
     echo "" >&2
     echo "  Last 60 lines of the app log:" >&2
