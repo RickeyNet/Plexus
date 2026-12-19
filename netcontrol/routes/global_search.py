@@ -73,12 +73,19 @@ def _address_result(row: dict, *, arp: bool) -> dict:
     host = int(row["host_id"])
     where = str(row.get("hostname") or f"Device {host}")
     mac = str(row.get("mac_address") or "")
+    # MAC Tracking lists forwarding-table rows only: an ARP entry whose MAC is
+    # in none (of the caller's hosts) opens the device that saw the address
+    # instead of an empty list; the device page does not show the ARP entry.
+    if arp and mac and row.get("in_mac_table"):
+        path = f"/network-tools/mac?{urlencode({'mac': mac})}"
+    else:
+        path = f"/devices/{host}"
     return {
         "kind": "address",
         "id": int(row["id"]),
         "title": str(row["ip_address"]),
         "detail": f"{mac} · seen by {where}" if arp and mac else where,
-        "path": f"/network-tools/mac?{urlencode({'mac': row['ip_address']})}" if arp else f"/devices/{host}",
+        "path": path,
     }
 
 

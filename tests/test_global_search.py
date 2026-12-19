@@ -136,6 +136,54 @@ def seeded(admin):
     return {"mine": mine, "other": other, "visible": visible, "hidden": hidden}
 
 
+def test_arp_entry_without_forwarding_row_opens_the_device(admin, seeded):
+    import asyncio
+
+    import routes.database as db
+
+    async def add_arp_only():
+        conn = await db.get_db()
+        try:
+            await conn.execute(
+                "INSERT INTO arp_table (host_id, ip_address, mac_address) VALUES (?, ?, ?)",
+                (seeded["visible"], "203.0.113.55", "aa:bb:cc:00:00:55"),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    asyncio.run(add_arp_only())
+    arp = _rows(admin.get("/api/search", params={"q": "203.0.113.55"}), "address")
+    assert [r["path"] for r in arp] == [f"/devices/{seeded['visible']}"]
+
+
+def test_arp_mac_known_only_to_unreadable_hosts_opens_the_device(admin, seeded):
+    import asyncio
+
+    import routes.database as db
+
+    async def add_arp():
+        conn = await db.get_db()
+        try:
+            # The MAC is in the forwarding table of the other group's host only.
+            await conn.execute(
+                "INSERT INTO arp_table (host_id, ip_address, mac_address) VALUES (?, ?, ?)",
+                (seeded["visible"], "203.0.113.56", "aa:bb:cc:00:00:09"),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    asyncio.run(add_arp())
+    user = user_client(
+        admin, "gs-arp-scoped", features=["inventory", "monitoring", "mac-tracking"], read_groups=[seeded["mine"]]
+    )
+    scoped = _rows(user.get("/api/search", params={"q": "203.0.113.56"}), "address")
+    assert [r["path"] for r in scoped] == [f"/devices/{seeded['visible']}"]
+    full = _rows(admin.get("/api/search", params={"q": "203.0.113.56"}), "address")
+    assert [r["path"] for r in full] == ["/network-tools/mac?mac=aa%3Abb%3Acc%3A00%3A00%3A09"]
+
+
 def test_finds_interfaces_addresses_and_macs(admin, seeded):
     hid = seeded["visible"]
     iface = _rows(admin.get("/api/search", params={"q": "gigabitethernet1/0/7"}), "interface")
@@ -146,7 +194,7 @@ def test_finds_interfaces_addresses_and_macs(admin, seeded):
     assert [(r["title"], r["path"]) for r in alias] == [("198.51.100.7", f"/devices/{hid}")]
     arp = _rows(admin.get("/api/search", params={"q": "203.0.113.7"}), "address")
     assert [r["title"] for r in arp] == ["203.0.113.7"]
-    assert arp[0]["path"] == "/network-tools/mac?mac=203.0.113.7"
+    assert arp[0]["path"] == "/network-tools/mac?mac=aa%3Abb%3Acc%3A00%3A00%3A07"
     for query in ("aa:bb:cc:00:00:07", "AABB.CC00.0007", "aa-bb-cc-00-00-07", "cc000007"):
         macs = _rows(admin.get("/api/search", params={"q": query}), "mac")
         assert [r["title"] for r in macs] == ["aa:bb:cc:00:00:07"], query
