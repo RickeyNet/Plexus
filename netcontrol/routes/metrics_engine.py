@@ -3226,21 +3226,25 @@ async def trap_syslog_events_export(
     group_ids = (await group_filter(request)).get("group_ids")
     # The newest ``EVENT_EXPORT_MAX_ROWS`` matches. The window is fixed by the
     # newest id seen on the first page, so events that arrive during the export
-    # do not shift the later pages and repeat rows; each page is turned into
+    # do not shift the later pages and repeat rows; each page follows the last
+    # (received_at, id) seen, so a deep page costs as little as the first; each page is turned into
     # CSV rows at once, so only the cells are kept, not the stored events.
     cells: list[list[Any]] = []
     max_id: int | None = None
+    before: tuple[str, int] | None = None
     while len(cells) < EVENT_EXPORT_MAX_ROWS:
         size = min(_EVENT_EXPORT_PAGE, EVENT_EXPORT_MAX_ROWS - len(cells))
         page = await db.get_trap_syslog_events(
             limit=size,
-            offset=len(cells),
             group_ids=group_ids,
             max_id=max_id,
+            before=before,
             **filters,
         )
         if max_id is None and page:
             max_id = max(int(e["id"]) for e in page)
+        if page:
+            before = (str(page[-1]["received_at"]), int(page[-1]["id"]))
         cells.extend(_event_csv_row(e) for e in await event_alerts.attach_alerts(page))
         if len(page) < size:
             break
