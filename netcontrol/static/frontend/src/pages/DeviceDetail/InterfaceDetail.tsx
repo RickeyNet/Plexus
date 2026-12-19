@@ -69,7 +69,13 @@ export function InterfaceDetail({
     [ifData, ifIndex, previous],
   );
 
-  const load = useMemo(() => interfaceLoad(interfaceRows(ifData, ifIndex)), [ifData, ifIndex]);
+  const load = useMemo(
+    () => interfaceLoad(
+        interfaceRows(ifData, ifIndex),
+        (ifData?.latest ?? []).filter((d) => d.if_index === ifIndex),
+      ),
+    [ifData, ifIndex],
+  );
   const optics = useMonitoringAlerts({ host_id: hostId, metric: 'optic_level_alarm', state: 'unresolved', limit: 100 });
   const alarms = useMemo(() => opticAlarms(optics.data?.alerts ?? [], name), [optics.data, name]);
 
