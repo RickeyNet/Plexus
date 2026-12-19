@@ -64,3 +64,31 @@ describe('new panel form', () => {
     expect(JSON.parse(payload.metric_query_json)).toMatchObject({ metric: 'cpu_percent', host: '*', group: '4', limit: 5, order: 'asc' });
   });
 });
+
+describe('edit panel form metric picker', () => {
+  const stored = (metric: unknown) => ({
+    id: 9, dashboard_id: 2, title: 'CPU', chart_type: 'line',
+    metric_query_json: JSON.stringify({ metric, host: '*' }),
+    grid_x: 0, grid_y: 0, grid_w: 6, grid_h: 4,
+  });
+  const savedMetric = async () => {
+    await act(async () => {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    const { data } = state.update.mock.calls[0][0] as { data: { metric_query_json: string } };
+    return JSON.parse(data.metric_query_json).metric as string;
+  };
+
+  it('saves the metric picked in the list', async () => {
+    await act(async () => root.render(<PanelModal isOpen onClose={() => {}} dashboardId={2} panel={stored('cpu_percent') as never} />));
+    await setValue(field<HTMLSelectElement>('metric'), 'memory_percent');
+    expect(await savedMetric()).toBe('memory_percent');
+  });
+
+  it.each([['  memory_percent '], ['']])('shows and saves the same metric when the stored one is %j', async (metric) => {
+    await act(async () => root.render(<PanelModal isOpen onClose={() => {}} dashboardId={2} panel={stored(metric) as never} />));
+    const select = field<HTMLSelectElement>('metric');
+    expect(select.value).toBe(metric.trim() || 'cpu_percent');
+    expect(await savedMetric()).toBe(select.value);
+  });
+});
