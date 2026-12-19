@@ -71,6 +71,7 @@
 - `ProgressBar.tsx`: The one horizontal bar for progress and share-of-total meters.
 - `QueryError.tsx`: The one "request failed" state: a danger Callout that names what failed and offers Retry.
 - `RecordKindSelect.tsx`: A picker of one record of `kind`, as the shared record store lists them.
+- `RequireFeature.tsx`: The page body for a signed-in user: the children, or a no-access message.
 - `SecretInput.tsx`: A password field with a Show/Hide button, so a pasted key can be checked before saving.
 - `SecretsMaskedNote.tsx`: Shown above configuration text the server returned with `secrets_masked`.
 - `SegmentedControl.tsx`: Mutually exclusive button group for a small set of choices (time range, list/canvas view, open/resolved filter).

@@ -7,7 +7,7 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | File | Area | KB |
 |------|------|----|
 | [api.md](api.md) | `src/` root files and `src/api/` hooks | 14.4 |
-| [components.md](components.md) | `src/components/`: shared components | 9.9 |
+| [components.md](components.md) | `src/components/`: shared components | 10.0 |
 | [lib.md](lib.md) | `src/lib/`: shared helpers | 15.0 |
 | [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.4 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.0 |

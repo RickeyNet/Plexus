@@ -38,6 +38,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `MuteEntityModal.test.tsx`
 - `ObjectDataPanel.test.tsx`
 - `PollIntervalField.test.tsx`
+- `RequireFeature.test.tsx`
 - `TagPicker.test.tsx`
 - `UpdateBanner.test.tsx`
 - `menuNav.test.ts`
