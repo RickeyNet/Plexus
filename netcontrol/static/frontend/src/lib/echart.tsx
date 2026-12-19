@@ -7,7 +7,7 @@ import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFor
 import { chartStats, formatStat } from './chartStats';
 import { setCursorGroup } from './chartSync';
 import { ZOOM_TOOLBOX, keepZoom, outerRange, zoomComponent, zoomRangeFrom, type ZoomRange } from './chartZoom';
-import { chartTime, hasLegend, markLabels, legendRight, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, markLabels, legendRight, resetZoomRoom, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -153,6 +153,23 @@ export function TimeSeriesChart({
   // range (timeWindow or the data span) never changes on zoom, so Reset and a
   // data refresh both land back on the range the page selected.
   const [zoom, setZoom] = useState<ZoomRange | null>(null);
+  // The Reset zoom button's real width, so the legend ends before it too.
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const [resetWidth, setResetWidth] = useState(0);
+  const zoomed = zoom !== null;
+  useLayoutEffect(() => {
+    const el = resetRef.current;
+    if (!el) {
+      setResetWidth(0);
+      return;
+    }
+    const measure = () => setResetWidth(el.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [zoomed]);
   const outerRef = useRef<ZoomRange | null>(null);
 
   useEffect(() => {
@@ -266,7 +283,7 @@ export function TimeSeriesChart({
                 top: 0,
                 left: 8,
                 right: 8,
-                padding: [0, legendRight(canSave, buttonWidth) + (zoom ? 84 : 0), 0, 0],
+                padding: [0, legendRight(canSave, buttonWidth) + resetZoomRoom(!!zoom, resetWidth), 0, 0],
                 textStyle: { color: TEXT_COLOR },
                 pageIconColor: TEXT_COLOR,
                 pageIconInactiveColor: SPLIT_COLOR,
@@ -349,7 +366,7 @@ export function TimeSeriesChart({
     );
     // A drag on the plot selects a time range to zoom to.
     chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true });
-  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, buttonWidth, theme]);
+  }, [chartRef, zoom, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, secondAxis, timeWindow, canSave, buttonWidth, resetWidth, theme]);
 
   const [saveError, setSaveError] = useState(false);
   const [csvError, setCsvError] = useState(false);
@@ -385,6 +402,7 @@ export function TimeSeriesChart({
       <div ref={ref} style={growForStats ? { width: '100%', height, flex: '0 0 auto' } : { width: '100%', flex: '1 1 0', minHeight: 80 }} />
       {zoom && (
         <button
+          ref={resetRef}
           type="button"
           className="btn btn-sm btn-ghost"
           style={{ position: 'absolute', top: 0, right: canSave ? legendRight(true, buttonWidth) : 0, opacity: 0.7 }}

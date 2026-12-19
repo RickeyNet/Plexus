@@ -45,6 +45,18 @@ export function legendRight(hasDownloadButton: boolean, measuredWidth = 0): numb
   return measuredWidth > 0 ? Math.ceil(measuredWidth) + BUTTON_GAP : DOWNLOAD_BUTTON_ROOM;
 }
 
+// Used until the Reset zoom button has been measured: its usual width.
+const RESET_ZOOM_ROOM = 84;
+
+/**
+ * Room in pixels the legend leaves for the Reset zoom button while a chart is
+ * zoomed: 0 when it is not shown, its measured width plus a gap once known.
+ */
+export function resetZoomRoom(shown: boolean, measuredWidth = 0): number {
+  if (!shown) return 0;
+  return measuredWidth > 0 ? Math.ceil(measuredWidth) + BUTTON_GAP : RESET_ZOOM_ROOM;
+}
+
 /** Whether a line shows a symbol at its samples: only a lone one, which draws no line. */
 export function showsSymbols(samples: readonly unknown[]): boolean {
   return samples.length === 1;

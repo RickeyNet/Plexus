@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { chartTime, hasLegend, markLabels, legendRight, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, markLabels, legendRight, lineChartTop, resetZoomRoom, showsSymbols } from './chartLayout';
 
 describe('lineChartTop', () => {
   it('keeps a button row free on a bare single-series chart with download buttons', () => {
@@ -80,6 +80,18 @@ describe('legendRight', () => {
     expect(legendRight(true, 90)).toBeGreaterThanOrEqual(90);
     expect(legendRight(true, 200)).toBeGreaterThan(legendRight(true, 90));
     expect(legendRight(false, 200)).toBe(0);
+  });
+});
+
+describe('resetZoomRoom', () => {
+  it('is 0 when the button is not shown and a default until it is measured', () => {
+    expect(resetZoomRoom(false, 120)).toBe(0);
+    expect(resetZoomRoom(true)).toBeGreaterThan(0);
+  });
+
+  it('follows the measured width, so a longer label or bigger font keeps its room', () => {
+    expect(resetZoomRoom(true, 140)).toBeGreaterThanOrEqual(140);
+    expect(resetZoomRoom(true, 140)).toBeGreaterThan(resetZoomRoom(true, 70));
   });
 });
 
