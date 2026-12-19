@@ -319,7 +319,7 @@ the interface errors are on its **Errors** tab.
 The box at the top of every page finds devices by name, IP address or model, interfaces by name, IP addresses
 (the addresses of a device's interfaces and the ARP entries its switches and routers learned) and MAC addresses
 (at least two characters; a MAC address needs four hex digits, written with or without `:`, `-` or `.`),
-alerts (by message, metric, type or device name), sites (by name, description or address) and integration entities (the devices, sites, uplinks and other entities
+alerts (by message, metric, type, device name or the name of what the alert is about, such as a probe or service), sites (by name, description or address) and integration entities (the devices, sites, uplinks and other entities
 Meraki, Cato, OPNsense and the other integrations track, by name, site, model or id; cloud accounts by name or
 account identifier; and the resources discovered in them by name, resource id or CIDR).
 An alert opens its alert page. An interface opens its device's Interfaces tab, a device address opens the device, and an ARP or MAC address opens

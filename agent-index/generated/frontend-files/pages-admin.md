@@ -24,6 +24,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `RegionsTab.tsx`: The Regions tab: the region tree with the sites (and their floors) under each region.
 - `SitesTab.tsx`: The Sites tab: every site with its region, status, facility, time zone and tenant.
 - `TenantsTab.tsx`: The Tenant groups tab: the group tree with each group's tenants.
+- `siteSelection.ts`: A row click on the Sites tab, remembered with the ?site= value it was made under.
 - `useIsOrgAdmin.ts`: Whether the user may change regions, tenant groups and tenants (admins only, like the other catalogues).
 
 ## netcontrol/static/frontend/src/pages/Plugins/
