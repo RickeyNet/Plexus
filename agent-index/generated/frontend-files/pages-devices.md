@@ -80,7 +80,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `interfaceChoices.ts`: Helpers of the device page's "Polling choices" card: an interface's type label, why it is left out, and the bandwidth text typed into a row.
 - `interfaceLevels.ts`: What an interface's detail says about its load and its optic: utilization percent from the traffic samples of the range, and the light-leve…
 - `interfaceParts.ts`: The interface parts of the device page's Interfaces tab: which interface a `?if=<name>` names, and the "Errors and QoS by interface" rows (…
-- `interfaceTable.ts`: exports InterfaceColumn, InterfaceRow, byInterfaceName, INTERFACE_COMPARATORS, INTERFACE_FIRST_DIR, INTERFACE_TIE_BREAK, filterInterfaces, criticalTableNames
+- `interfaceTable.ts`: exports InterfaceColumn, InterfaceRow, byInterfaceName, INTERFACE_COMPARATORS, INTERFACE_FIRST_DIR, INTERFACE_TIE_BREAK, filterInterfaces, criticalTableNames, statusCounts
 - `interfaceTraffic.ts`: The traffic lines of one interface's samples, on the Interfaces tab and in its detail.
 - `interfaceTrend.ts`: The traffic trend of each interface row, read from the samples the tab already holds: no request per row.
 - `ipsecPeers.ts`: Display rules of the IPsec peers section of the device page: which peers show, their badge, their rate text, and the stop-tracking flow.

@@ -3113,7 +3113,7 @@ not queued (each needs a choice first).
   `pages/DeviceDetail/InterfaceTab.tsx`, `InterfaceTab.test.tsx`, `interfaceTable.ts`, `interfaceTable.test.ts`,
   `docs/monitoring.md`, `CHANGELOG.md`. Left: interface trend, utilization percent, optic levels, connected device.
   Slice 4 of 6 done 2026-12-18: **interface trend**: **Trend** column (in plus out, from the samples the tab holds, no request
-  per row; a dash under two readings) on the physical, port-channel and tunnel tables; files: `pages/DeviceDetail/InterfaceTab.tsx`,
+  per row; a dash under two readings) on every interface table (physical, port-channel, tunnel and other); files: `pages/DeviceDetail/InterfaceTab.tsx`,
   `InterfaceTab.test.tsx`, `interfaceTrend.ts`, `interfaceTrend.test.ts`, `TrendCell.tsx`, `docs/monitoring.md`, `CHANGELOG.md`.
   Left: interface utilization percent, optic levels, connected device.
   Slice 5 of 6 done 2026-12-18: **interface utilization percent and optic levels**: interface detail shows speed (Unknown

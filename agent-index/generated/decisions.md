@@ -478,6 +478,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `IpsecPeersSection`: The IPsec peers the Cisco tunnel read tracks on the host (seen up, or in its configuration backup) with their state at the last poll, and "Stop tracking" for a peer removed on purpose. Nothing for a host the read does not apply to, or with no peer.
 
+## netcontrol/static/frontend/src/pages/DeviceDetail/interfaceTable.ts
+
+- `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.

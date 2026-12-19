@@ -3581,7 +3581,7 @@ physical interfaces table has its own **Alias** column; interfaces without an
 alias show a dash, sort together (first when ascending, last when descending)
 and keep name order among themselves.
 
-The physical, port-channel and tunnel tables end with a **Trend** column: a small
+Every interface table (physical, port-channel, tunnel, and loopback / management / other) ends with a **Trend** column: a small
 line of the interface's traffic (in plus out) over the range chosen above, drawn
 from the samples the tab already loaded, so it costs no extra request per row. A
 dash means the range holds fewer than two readings for that interface (it was
