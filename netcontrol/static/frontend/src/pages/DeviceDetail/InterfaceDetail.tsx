@@ -9,7 +9,9 @@ import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { ChartNote } from '@/components/ChartNote';
+import { useAuthStatus } from '@/api/auth';
 import { interfaceCompareLink } from '@/lib/metricCompare';
+import { canUseFeature } from '@/lib/tabGating';
 import { compareSeries, type PreviousQuery } from '@/lib/compare';
 import { HostChart } from './HostChart';
 import { formatRate, formatSpeed } from './format';
@@ -49,6 +51,7 @@ export function InterfaceDetail({
   /** The Flow tab cut to this interface (its top talkers); null when flow analysis is hidden. */
   flowTo?: string | null;
 }) {
+  const canCompare = canUseFeature('monitoring', useAuthStatus().data);
   const errors = useInterfaceErrorSummary(hostId, toDays(clampPreset(range, TIME_RANGE_PRESETS)));
   const qos = useHostQos(hostId);
   const ifIndex = resolveIfIndex(name, {
@@ -97,7 +100,7 @@ export function InterfaceDetail({
               Top talkers on {name}
             </Link>
           )}
-          {ifIndex != null && (
+          {ifIndex != null && canCompare && (
             <Link to={interfaceCompareLink(hostId, ifIndex)} className="btn btn-sm btn-secondary">
               Compare metrics
             </Link>

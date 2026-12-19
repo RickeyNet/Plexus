@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   neighbors: [] as unknown[],
   neighborsError: false,
   chartProps: [] as Record<string, unknown>[],
+  auth: { role: 'admin', feature_access: [] as string[] } as Record<string, unknown>,
 }));
 
 vi.mock('./HostChart', () => ({
@@ -33,6 +34,7 @@ vi.mock('@/api/deviceNeighbors', () => ({
     isError: state.neighborsError,
   }),
 }));
+vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/api/qos', () => ({ useHostQos: () => ({ data: undefined, isLoading: false }) }));
 vi.mock('@/api/monitoring', () => ({
   useMonitoringAlerts: () => ({ data: { alerts: state.alerts }, isLoading: state.loading }),
@@ -67,6 +69,7 @@ describe('InterfaceDetail load and optics', () => {
     state.neighbors = [];
     state.neighborsError = false;
     state.chartProps = [];
+    state.auth = { role: 'admin', feature_access: [] };
   });
 
   it('names the saved traffic chart after the interface', () => {
@@ -152,5 +155,13 @@ describe('InterfaceDetail connected device', () => {
   it('says so when the neighbors cannot be loaded', () => {
     state.neighborsError = true;
     expect(render(data())).toContain('The connected device could not be loaded.');
+  });
+
+  it('offers Compare metrics only to a user who has the monitoring feature', () => {
+    expect(render(data())).toContain('Compare metrics');
+    state.auth = { role: 'user', feature_access: ['inventory'] };
+    expect(render(data())).not.toContain('Compare metrics');
+    state.auth = { role: 'user', feature_access: ['monitoring'] };
+    expect(render(data())).toContain('Compare metrics');
   });
 });

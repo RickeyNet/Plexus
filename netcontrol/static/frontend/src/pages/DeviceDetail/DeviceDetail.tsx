@@ -57,6 +57,7 @@ import {
 
 import { CustomValuesCard } from './CustomValuesCard';
 import { deviceCompareLink } from '@/lib/metricCompare';
+import { canUseFeature } from '@/lib/tabGating';
 import { DeviceHealthHeader } from './DeviceHealthHeader';
 import { DeviceInfoBar } from './DeviceInfoBar';
 import { HealthLineCard } from './HealthLineCard';
@@ -244,9 +245,11 @@ function DevicePage() {
         </div>
         <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
           <PollNowButton hostId={hostId} />
-          <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
-            Compare metrics
-          </Link>
+          {canUseFeature('monitoring', auth.data) && (
+            <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
+              Compare metrics
+            </Link>
+          )}
           <TracePathLink to={deviceMapPath(hostId, true)} className="btn btn-sm btn-secondary" title="Open the Topology map zoomed in on this device and its neighbors">
             Show on map
           </TracePathLink>

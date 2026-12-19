@@ -165,9 +165,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
             <Link className="btn btn-sm btn-secondary" to={hostAlertsLink(alert.host_id)}>
               All alerts of this device
             </Link>
-            <Link className="btn btn-sm btn-secondary" to={alertCompareTo(alert) ?? ''}>
-              Compare metrics
-            </Link>
+            {canUseFeature('monitoring', authStatus) && (
+              <Link className="btn btn-sm btn-secondary" to={alertCompareTo(alert) ?? ''}>
+                Compare metrics
+              </Link>
+            )}
             <DeviceLink className="btn btn-sm btn-secondary" hostId={alert.host_id}>
               Open device
             </DeviceLink>
