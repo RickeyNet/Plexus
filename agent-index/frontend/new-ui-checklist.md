@@ -134,6 +134,8 @@ The rows are in [new-ui-checklist-assets.md](new-ui-checklist-assets.md).
 
 ## Observe
 
+The rows are in [new-ui-checklist-observe.md](new-ui-checklist-observe.md) and [new-ui-checklist-monitoring.md](new-ui-checklist-monitoring.md) (Monitoring and the device page).
+
 ## Change
 
 ## Settings, Help and sign-in
