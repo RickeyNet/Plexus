@@ -564,6 +564,9 @@ export function normalizeIfaceName(name?: string | null): string {
   if (!n) return '';
   n = n.replace(/\s+/g, '');
   return n
+    .replace(/twentyfivegig(?:abit)?e(?:thernet)?/g, 'twe')
+    .replace(/hundredgig(?:abit)?e(?:thernet)?/g, 'hu')
+    .replace(/fortygig(?:abit)?e(?:thernet)?/g, 'fo')
     .replace(/tengigabitethernet/g, 'te')
     .replace(/gigabitethernet/g, 'gi')
     .replace(/fastethernet/g, 'fa')
