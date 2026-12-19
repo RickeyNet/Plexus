@@ -26,6 +26,12 @@ export function isSearchShortcut(e: KeyLike): boolean {
   return !(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable);
 }
 
+/** The shortcut name to show: Cmd+K on Apple devices, Ctrl+K elsewhere. */
+export function searchShortcutLabel(platform?: string): string {
+  const p = platform ?? (typeof navigator !== 'undefined' ? navigator.platform : '');
+  return /^(mac|iphone|ipad|ipod)/i.test(p) ? 'Cmd+K' : 'Ctrl+K';
+}
+
 /** The text to search for: trimmed, or null while it is too short to search. */
 export function searchTerm(text: string): string | null {
   const t = text.trim();

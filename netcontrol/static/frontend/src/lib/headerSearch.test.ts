@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { isSearchShortcut, searchTerm } from './headerSearch';
+import { isSearchShortcut, searchShortcutLabel, searchTerm } from './headerSearch';
+
+describe('searchShortcutLabel', () => {
+  it('says Cmd+K on Apple devices and Ctrl+K elsewhere', () => {
+    expect(searchShortcutLabel('MacIntel')).toBe('Cmd+K');
+    expect(searchShortcutLabel('iPhone')).toBe('Cmd+K');
+    expect(searchShortcutLabel('Win32')).toBe('Ctrl+K');
+    expect(searchShortcutLabel('Linux x86_64')).toBe('Ctrl+K');
+  });
+});
 
 describe('isSearchShortcut', () => {
   it('opens on Ctrl+K and Cmd+K, even from a field', () => {

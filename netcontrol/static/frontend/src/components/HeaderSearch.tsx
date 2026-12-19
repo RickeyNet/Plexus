@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 
 import { useGlobalSearch, type SearchResult } from '@/api/search';
 import { nextMenuIndex } from '@/components/menuNav';
-import { isSearchShortcut, searchTerm } from '@/lib/headerSearch';
+import { isSearchShortcut, searchShortcutLabel, searchTerm } from '@/lib/headerSearch';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
 const KIND_LABEL: Record<SearchResult['kind'], string> = {
@@ -98,7 +98,7 @@ export function HeaderSearch() {
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
-        placeholder="Search devices (Ctrl+K)"
+        placeholder={`Search devices (${searchShortcutLabel()})`}
         autoComplete="off"
         value={text}
         onChange={(e) => {
