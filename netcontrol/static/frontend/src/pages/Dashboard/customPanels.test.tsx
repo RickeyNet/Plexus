@@ -468,6 +468,14 @@ describe('metric picker', () => {
     expect(panelMetricOptions([], 'memory_percent').filter((o) => o.value === 'memory_percent')).toHaveLength(1);
   });
 
+  it('lists the interface error and packet-rate metrics the graph templates suggest', () => {
+    const values = panelMetricOptions([], '').map((o) => o.value);
+    expect(values).toEqual(expect.arrayContaining([
+      'if_in_crc_errors_rate', 'if_in_broadcast_pkts_rate', 'if_out_broadcast_pkts_rate',
+      'if_in_multicast_pkts_rate', 'if_out_multicast_pkts_rate',
+    ]));
+  });
+
   it('shows a select with the panel metric chosen, and an older metric stays selectable and saved', () => {
     const old = { ...PANEL, metric_query_json: JSON.stringify({ metric: 'legacy_metric', host: '*' }) };
     const html = renderToStaticMarkup(<PanelModal isOpen onClose={() => {}} dashboardId={2} panel={old} />);
