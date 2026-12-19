@@ -33,7 +33,7 @@ vi.mock('react-router', async (importOriginal) => {
   };
 });
 
-const state = vi.hoisted(() => ({ charts: [] as { unit?: string; names: string[]; counts: number[]; second?: string; axes: (string | undefined)[]; marks: string[]; group?: string; window?: readonly [number, number] }[] }));
+const state = vi.hoisted(() => ({ charts: [] as { unit?: string; names: string[]; counts: number[]; times: string[][]; second?: string; axes: (string | undefined)[]; marks: string[]; group?: string; window?: readonly [number, number] }[] }));
 
 vi.mock('@/api/inventory', () => ({
   useHostOptions: () => ({
@@ -61,7 +61,9 @@ vi.mock('@/api/metricCompare', () => ({
       s.hostId === 99
         ? { isError: true, error: new Error('Host not found'), data: undefined, refetch: () => undefined }
         : s.kind === 'metric'
-        ? { isError: false, data: { data: [{ sampled_at: '2026-01-01 00:07:00', value: 2 }, { sampled_at: '2026-01-01 00:00:00', value: 1 }] } }
+        ? { isError: false, data: { data: s.hostId === 2
+          ? [{ sampled_at: '2026-01-01 00:05:00', value: 4 }, { sampled_at: '2026-01-01 00:02:00', value: 3 }]
+          : [{ sampled_at: '2026-01-01 00:07:00', value: 2 }, { sampled_at: '2026-01-01 00:00:00', value: 1 }] } }
         : { isError: false, data: { data: [{ if_index: 3, if_name: 'Gi0/1', sampled_at: '2026-01-01 00:03:00', in_rate_bps: 500 }] } },
     ),
 }));
@@ -69,10 +71,10 @@ vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '6h' }
 vi.mock('@/lib/echart', () => ({
   TimeSeriesChart: (p: {
     unit?: string; yAxisName?: string; secondAxis?: { name: string }; syncGroup?: string; timeWindow?: readonly [number, number];
-    series: { name: string; axis?: string; data: unknown[] }[]; annotations?: { title?: string }[];
+    series: { name: string; axis?: string; data: { time: string | number }[] }[]; annotations?: { title?: string }[];
   }) => {
     state.charts.push({
-      unit: p.yAxisName, names: p.series.map((s) => s.name), counts: p.series.map((s) => s.data.length),
+      unit: p.yAxisName, names: p.series.map((s) => s.name), counts: p.series.map((s) => s.data.length), times: p.series.map((s) => s.data.map((d) => String(d.time))),
       second: p.secondAxis?.name, axes: p.series.map((s) => s.axis), group: p.syncGroup, window: p.timeWindow, marks: (p.annotations ?? []).map((a) => a.title ?? ''),
     });
     return null;
@@ -80,6 +82,7 @@ vi.mock('@/lib/echart', () => ({
 }));
 vi.mock('@/components/PageHelp', () => ({ PageHelp: () => null }));
 
+import { chartTime } from '@/lib/chartLayout';
 import { MetricCompare } from './MetricCompare';
 
 const render = (search: string) => {
@@ -106,6 +109,12 @@ describe('MetricCompare', () => {
     ]);
     expect(html).toContain('aria-label="Remove edge-sw1 · CPU"');
     expect(html).not.toContain('bogus');
+    // Each device keeps its own sample times (oldest first), not the other's.
+    expect(state.charts[0].times.map((t) => t.map((x) => chartTime(x)))).toEqual([
+      [Date.UTC(2026, 0, 1, 0, 0), Date.UTC(2026, 0, 1, 0, 7)],
+      [Date.UTC(2026, 0, 1, 0, 2), Date.UTC(2026, 0, 1, 0, 5)],
+    ]);
+    expect(state.charts[1].times).toHaveLength(1);
   });
 
   it('gives every chart one cursor group and one time window, so both plots mark the same timestamp', () => {
