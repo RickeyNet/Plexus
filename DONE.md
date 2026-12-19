@@ -3065,7 +3065,7 @@ not queued (each needs a choice first).
   `/top-device-alerts`; files: `routes/db/monitoring.py`, `netcontrol/routes/dashboards.py`,
   `tests/test_dashboard_top_flaps_alerts.py`, `pages/TopLists/TopLists.tsx`, `lib/topList.ts`,
   `api/dashboard.ts`, `docs/dashboard.md`, `docs/api-reference.md`, `AUTHORIZATION_MATRIX.md`,
-  `CHANGELOG.md`. Left: CSV export of the Alerts, Events, Availability and SLA lists.
+  `CHANGELOG.md`. Left: CSV export of the Devices, Alerts, Events, Availability and SLA lists.
   Slice 4 of 6 done 2026-12-18: **CSV export of the Devices list**: `GET /api/monitoring/polls/export` (feature
   `monitoring`, object scoped) takes the list's filters and returns every matching readable host, all pages, in the
   list's order, text cells guarded against formulas; **Export CSV** button on the Devices tab with the same filters;
