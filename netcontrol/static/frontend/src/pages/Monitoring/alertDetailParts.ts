@@ -42,11 +42,16 @@ export function alertSampleMetric(alert: Pick<MonitoringAlert, 'host_id' | 'metr
 
 /**
  * The Compare metrics page opened from a host alert, on the sample the alert is
- * measured by (``alertSampleMetric``); null with no host.
+ * measured by (``alertSampleMetric``), or on the interface's in, out and
+ * utilization for an alert on one interface (``ifIndex``, the detail's
+ * ``interface_index``); null with no host.
  */
-export function alertCompareTo(alert: Pick<MonitoringAlert, 'host_id' | 'metric'>): string | null {
+export function alertCompareTo(
+  alert: Pick<MonitoringAlert, 'host_id' | 'metric'>,
+  ifIndex?: number | null,
+): string | null {
   if (alert.host_id == null) return null;
-  return alertCompareLink(alert.host_id, alertSampleMetric(alert) ?? alert.metric);
+  return alertCompareLink(alert.host_id, alertSampleMetric(alert) ?? alert.metric, ifIndex);
 }
 
 /** The ranges ``GET /api/metrics/query`` takes, shortest first, with their length in hours. */

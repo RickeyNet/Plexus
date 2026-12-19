@@ -166,7 +166,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
               All alerts of this device
             </Link>
             {canUseFeature('monitoring', authStatus) && (
-              <Link className="btn btn-sm btn-secondary" to={alertCompareTo(alert) ?? ''}>
+              <Link className="btn btn-sm btn-secondary" to={alertCompareTo(alert, detail.interface_index) ?? ''}>
                 Compare metrics
               </Link>
             )}

@@ -4125,6 +4125,18 @@ def _alert_interface_name(alert: dict) -> str | None:
     return port[1]
 
 
+async def _alert_interface_index(alert: dict, if_name: str | None) -> int | None:
+    """The SNMP index of the interface ``if_name`` of ``alert``'s host, from
+    its last poll (``interface_stats``); None with no name or no such row
+    (the interface is gone or renamed)."""
+    if if_name is None or alert.get("host_id") is None:
+        return None
+    for row in await db.get_interface_stats_for_host(int(alert["host_id"])):
+        if row.get("if_name") == if_name:
+            return int(row["if_index"])
+    return None
+
+
 @router.get("/api/monitoring/alerts/{alert_id}")
 @scoped("alert")
 async def get_alert_detail(alert_id: int, request: Request):
@@ -4144,6 +4156,7 @@ async def get_alert_detail(alert_id: int, request: Request):
         raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
     await _require_alert_row(request, alert)
     host_id = alert.get("host_id")
+    if_name = _alert_interface_name(alert)
     notifications = await db.list_alert_notifications(alert_id)
     if not await caller_is_admin(request):
         # A failed delivery's error names the channel's endpoint, which only
@@ -4158,7 +4171,8 @@ async def get_alert_detail(alert_id: int, request: Request):
         "escalation_steps": await db.list_alert_escalation_steps(alert_id),
         "notes": await db.list_alert_notes(alert_id),
         "guidance": alert_guidance.alert_guidance(alert),
-        "interface": _alert_interface_name(alert),
+        "interface": if_name,
+        "interface_index": await _alert_interface_index(alert, if_name),
         # The incident it is grouped into (netcontrol.incidents), or None.
         "incident": (
             await db.get_incident(int(alert["incident_id"]), **await group_filter(request))
@@ -6267,8 +6281,10 @@ async def create_topology_mute_api(body: TopologyMuteCreate, request: Request):
 async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: Request):
     """Mute several tracked entities at once, all or none: nothing is
     stored unless every entity is tracked and, for a scoped caller, one it
-    may change. An entity named twice is muted once. Open alerts are
-    acknowledged as ``muted`` once per source."""
+    may change. An entity named twice is muted once. An entity already
+    muted is skipped, so a repeated request keeps the existing mutes (id,
+    reason, author) and audits nothing new; each returned mute says
+    ``created``. Open alerts are acknowledged as ``muted`` once per source."""
     targets: dict[tuple[str, int, str, str], dict] = {}
     for entity in body.entities:
         target = {**entity.model_dump(), "scope": "entity"}
@@ -6277,9 +6293,11 @@ async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: 
     await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
     reason = _mute_reason(body.reason)
     await _require_tracked(wanted)
-    mutes = await db.create_topology_mutes(wanted, reason=reason, created_by=_session_user(request))
+    mutes = await db.create_topology_mutes(
+        wanted, reason=reason, created_by=_session_user(request), keep_existing=True
+    )
     acknowledged = await _acknowledge_muted(mutes)
-    await _audit_mutes(request, "topology.muted", mutes)
+    await _audit_mutes(request, "topology.muted", [m for m in mutes if m["created"]])
     return {"mutes": mutes, "acknowledged": acknowledged}
 
 

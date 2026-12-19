@@ -382,6 +382,8 @@ export interface MonitoringAlertDetail {
   incident?: MonitoringIncident | null;
   /** The interface a per-interface alert is about, by name; null for any other (absent from older servers). */
   interface?: string | null;
+  /** Its SNMP index from the host's last poll; null when the interface is no longer listed (absent from older servers). */
+  interface_index?: number | null;
 }
 
 /** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */
