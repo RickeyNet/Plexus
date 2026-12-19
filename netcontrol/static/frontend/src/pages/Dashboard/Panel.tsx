@@ -87,7 +87,12 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
     enabled: extraMetrics.length > 0,
     refetchInterval: DASHBOARD_REFRESH_MS,
   });
-  const extras = extraMetrics.map((m, i) => ({ metric: m, items: extraQueries[i]?.data?.data ?? [] }));
+  const extras = extraMetrics.map((m, i) => ({
+    metric: m,
+    items: extraQueries[i]?.data?.data ?? [],
+    isPending: extraQueries[i]?.isPending ?? false,
+    error: extraQueries[i]?.error ?? null,
+  }));
 
   const items = query.data?.data ?? [];
 
@@ -170,7 +175,7 @@ interface PanelBodyProps {
   isPending: boolean;
   error: unknown;
   annotations?: Annotation[];
-  extras?: { metric: string; items: MetricSample[] }[];
+  extras?: { metric: string; items: MetricSample[]; isPending?: boolean; error?: unknown }[];
   limit?: unknown;
   order?: string;
   /** Names the saved chart image. */
@@ -178,18 +183,30 @@ interface PanelBodyProps {
 }
 
 function PanelBody({ chartType, metric, items, isPending, error, annotations, extras = [], limit, order, title }: PanelBodyProps) {
-  if (isPending) {
-    return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
-  }
-  if (error) {
+  // With several metrics the panel is empty, loading or failed only when every metric is.
+  const all = [{ metric, items, isPending, error }, ...extras];
+  const hasData = all.some((m) => m.items.length > 0);
+  // One metric: a failed refresh shows the error even over rows already loaded.
+  if (!extras.length && error && !isPending) {
     return (
       <div className="panel-state" style={{ color: 'var(--danger)' }}>
         Failed to load: {(error as Error).message}
       </div>
     );
   }
-  // One empty state for every chart type, rather than blank axes or a zero gauge.
-  if (!items.length) {
+  if (!hasData) {
+    if (all.some((m) => m.isPending)) {
+      return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
+    }
+    const failed = all.find((m) => m.error);
+    if (failed) {
+      return (
+        <div className="panel-state" style={{ color: 'var(--danger)' }}>
+          Failed to load: {(failed.error as Error).message}
+        </div>
+      );
+    }
+    // One empty state for every chart type, rather than blank axes or a zero gauge.
     return (
       <div className="panel-state">
         <EmptyState compact message="No data" description="No samples for this metric in the selected range." />
@@ -241,8 +258,17 @@ function PanelBody({ chartType, metric, items, isPending, error, annotations, ex
   const series = extras.length
     ? [toSeries(items, metric), ...extras.map((e) => toSeries(e.items, e.metric))].flat()
     : toSeries(items, '');
+  const chart = <TimeSeriesChart series={series} downloadName={title} area annotations={annotations} height="100%" />;
+  // A metric that failed or is still loading is named rather than silently left out.
+  const missing = all.filter((m) => m.error || (m.isPending && !m.items.length));
+  if (!missing.length) return chart;
   return (
-    <TimeSeriesChart series={series} downloadName={title} area annotations={annotations} height="100%" />
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ flex: 1, minHeight: 0 }}>{chart}</div>
+      <div className="text-muted" role="note" style={{ fontSize: '0.75rem' }}>
+        {missing.map((m) => (m.error ? `${m.metric}: failed to load` : `${m.metric}: loading`)).join('; ')}
+      </div>
+    </div>
   );
 }
 

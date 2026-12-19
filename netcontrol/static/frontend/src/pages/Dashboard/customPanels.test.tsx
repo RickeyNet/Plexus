@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   extraArgs: [] as Record<string, unknown>[],
   series: [] as { name: string; data: { time: string; value: number }[] }[][],
   extraItems: {} as Record<string, unknown[]>,
+  extraStatus: {} as Record<string, { isPending?: boolean; error?: Error }>,
+  mainStatus: { isPending: false, error: null as Error | null },
   annotationArgs: [] as Record<string, unknown>[],
   update: vi.fn(),
   create: vi.fn(),
@@ -36,11 +38,11 @@ vi.mock('@/api/dashboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/dashboard')>()),
   useMetricsQuery: (args: Record<string, unknown>) => {
     state.metricArgs.push(args);
-    return { data: { data: state.items, truncated: state.truncated }, isPending: false, error: null };
+    return { data: { data: state.items, truncated: state.truncated }, ...state.mainStatus };
   },
   useExtraMetricsQueries: (metrics: string[], args: Record<string, unknown>) => {
     state.extraArgs.push({ metrics, ...args });
-    return metrics.map((m) => ({ data: { data: state.extraItems[m] ?? [] } }));
+    return metrics.map((m) => ({ data: { data: state.extraItems[m] ?? [] }, ...state.extraStatus[m] }));
   },
   useAnnotations: (args: Record<string, unknown>) => {
     state.annotationArgs.push(args);
@@ -110,6 +112,8 @@ beforeEach(() => {
   state.extraArgs = [];
   state.series = [];
   state.extraItems = {};
+  state.extraStatus = {};
+  state.mainStatus = { isPending: false, error: null };
   state.annotationArgs = [];
   state.update.mockReset();
   state.create.mockReset();
@@ -511,6 +515,42 @@ describe('several metrics per panel', () => {
       { name: 'sw1 · cpu_percent', data: [{ time: '2026-01-01T00:00:00Z', value: 1 }] },
       { name: 'sw1 · memory_percent', data: [{ time: '2026-01-01T00:00:00Z', value: 2 }] },
     ]);
+  });
+
+  it('charts a later metric when the first has no samples, and names one that failed or is loading', () => {
+    state.items = [];
+    state.extraItems = { memory_percent: [{ host_id: 1, hostname: 'sw1', value: 2, sampled_at: '2026-01-01T00:00:00Z' }] };
+    expect(renderPanel({}, two)).not.toContain('No data');
+    expect(state.series.at(-1)).toEqual([{ name: 'sw1 · memory_percent', data: [{ time: '2026-01-01T00:00:00Z', value: 2 }] }]);
+    state.items = [{ host_id: 1, hostname: 'sw1', value: 1, sampled_at: '2026-01-01T00:00:00Z' }];
+    state.extraItems = {};
+    state.extraStatus = { memory_percent: { error: new Error('boom') } };
+    expect(renderPanel({}, two)).toContain('memory_percent: failed to load');
+    state.extraStatus = { memory_percent: { isPending: true } };
+    expect(renderPanel({}, two)).toContain('memory_percent: loading');
+  });
+
+  it('names an extra metric whose refresh failed even while it still holds old samples', () => {
+    const row = [{ host_id: 1, hostname: 'sw1', value: 1, sampled_at: '2026-01-01T00:00:00Z' }];
+    state.items = row;
+    state.extraItems = { memory_percent: row };
+    state.extraStatus = { memory_percent: { error: new Error('boom') } };
+    expect(renderPanel({}, two)).toContain('memory_percent: failed to load');
+  });
+
+  it('shows Failed to load for a single-metric panel whose refresh failed over loaded rows', () => {
+    state.items = [{ host_id: 1, hostname: 'sw1', value: 1, sampled_at: '2026-01-01T00:00:00Z' }];
+    state.mainStatus = { isPending: false, error: new Error('refresh down') };
+    expect(renderPanel({})).toContain('Failed to load: refresh down');
+    expect(renderPanel({}, { ...PANEL, chart_type: 'gauge' })).toContain('Failed to load: refresh down');
+  });
+
+  it('shows No data only when every metric is empty, and the error when every metric failed', () => {
+    state.items = [];
+    expect(renderPanel({}, two)).toContain('No data');
+    state.mainStatus = { isPending: false, error: new Error('main down') };
+    state.extraStatus = { memory_percent: { error: new Error('extra down') } };
+    expect(renderPanel({}, two)).toContain('Failed to load: main down');
   });
 
   it('asks for no extra metric on a legacy single-metric panel or on a chart type that has one metric', () => {
