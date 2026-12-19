@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   alerts: { alerts: [] as unknown[], total: 0 },
   alertsError: null as Error | null,
   alertsKeepRows: false,
+  dashboardArgs: [] as unknown[][],
   dashboard: { data: undefined as unknown, isPending: false, error: null as Error | null },
 }));
 
@@ -45,7 +46,10 @@ vi.mock('@/api/dashboard', async (importOriginal) => ({
     state.annotationArgs.push(args);
     return { data: [], isPending: false, error: null };
   },
-  useDashboard: () => state.dashboard,
+  useDashboard: (...args: unknown[]) => {
+    state.dashboardArgs.push(args);
+    return state.dashboard;
+  },
   useCreatePanel: () => ({ isPending: false, mutate: state.create }),
   useUpdatePanel: () => ({ isPending: false, mutate: state.update }),
 }));
@@ -389,7 +393,10 @@ describe('status panel', () => {
   ];
 
   it('reads device status, not metric samples, and refreshes on the Dashboard interval', () => {
+    state.dashboardArgs.length = 0;
     renderPanel({}, STATUS_PANEL);
+    // The shared summary hook, with its defaults: it carries DASHBOARD_REFRESH_MS (see api/dashboardRefresh.test.ts).
+    expect(state.dashboardArgs.at(-1)).toEqual([]);
     expect(state.metricArgs.at(-1)).toMatchObject({ enabled: false });
     expect(state.annotationArgs.at(-1)).toMatchObject({ enabled: false });
   });
