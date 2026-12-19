@@ -32,6 +32,9 @@ Steps (repeatable; they run in command-line order):
   --fill-label L=V    the same for the field whose <label> (or aria-label) is L; a select
                       option may be given by the start of its label ("CSS >> L=V" scopes it)
   --count CSS=N       wait until exactly N visible elements match CSS
+  --drag CSS=A-B      press the mouse at fraction A of the first visible CSS match's width,
+                      move to fraction B and release, half way down (0.3-0.6; a chart's
+                      drag zoom)
   --press KEY         press Enter, Escape, Tab, Space or an arrow key
   --assert JS         wait until a JavaScript expression is truthy
   --eval JS           record the value of a JavaScript expression
@@ -592,6 +595,38 @@ def run_step(page: Page, base: str, folder: Path, kind: str, arg: str, allow_err
             f"const n = [...document.querySelectorAll({json.dumps(css)})].filter(vis).length; return n === {want} ? [n] : null;",
             f"{want} visible {css}",
         )[0]
+    elif kind == "drag":
+        css, _, span = arg.rpartition("=")
+        low_s, _, high_s = span.partition("-")
+        try:
+            a, b = float(low_s), float(high_s)
+        except ValueError:
+            raise StepFailed("--drag takes CSS=A-B, fractions of the width such as canvas=0.3-0.6") from None
+        if not css or not (0 <= a <= 1 and 0 <= b <= 1):
+            raise StepFailed("--drag takes CSS=A-B, fractions of the width such as canvas=0.3-0.6")
+        box = page.js(
+            f"const el = first({json.dumps(css)}); if (!el) return null; el.scrollIntoView({{block: 'center'}});"
+            " const r = el.getBoundingClientRect(); return {left: r.left, top: r.top, width: r.width, height: r.height};"
+        )
+        if not box:
+            raise StepFailed(f"no visible element for {css}")
+        y = box["top"] + box["height"] / 2
+        x0, x1 = box["left"] + box["width"] * a, box["left"] + box["width"] * b
+        page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x0, "y": y})
+        page.call(
+            "Input.dispatchMouseEvent",
+            {"type": "mousePressed", "x": x0, "y": y, "button": "left", "buttons": 1, "clickCount": 1},
+        )
+        for i in range(1, 9):
+            x = x0 + (x1 - x0) * i / 8
+            page.call(
+                "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y, "button": "left", "buttons": 1}
+            )
+        page.call(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": x1, "y": y, "button": "left", "buttons": 0, "clickCount": 1},
+        )
+        detail["dragged"] = f"{css} {a}-{b}"
     elif kind == "press":
         page.press(arg)
     elif kind == "assert":
@@ -763,7 +798,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 # The step flags of ``run``, in the order --help lists them.
 STEP_FLAGS = (
-    "goto wait-for wait-text absent-text wait-url click click-text fill fill-label count press assert eval fetch post shot"
+    "goto wait-for wait-text absent-text wait-url click click-text fill fill-label count drag press assert eval fetch post shot"
 ).split()
 
 

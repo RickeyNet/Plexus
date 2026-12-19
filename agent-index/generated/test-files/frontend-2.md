@@ -178,6 +178,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `exporters.test.ts`
 - `filterlogEvidence.test.ts`
 - `history.test.ts`
+- `iconFiles.test.ts`
 - `inventoryAdd.test.ts`
 - `layout.test.ts`
 - `mapUrl.test.ts`

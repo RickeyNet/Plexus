@@ -37,8 +37,8 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam.py`: `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets`
   - `routes/db/reporting.py`: `generate_availability_report_data`, `generate_compliance_report_data`, `generate_network_documentation_report_data`
   - (+15 files)
-- Callers (154 in 49 files):
-  - `netcontrol/routes/monitoring.py` (18): `_alert_rule_summary`, `_build_poll_targets`, `_poll_page` (+15)
+- Callers (155 in 49 files):
+  - `netcontrol/routes/monitoring.py` (19): `_alert_rule_summary`, `_build_poll_targets`, `_flagged_hosts` (+16)
   - `netcontrol/routes/inventory.py` (14): `_bulk_add`, `_group_hosts`, `_remember_group_credential` (+11)
   - `netcontrol/routes/deployments.py` (8): `_production_groups`, `_require_deployment`, `_run_deployment_job` (+5)
   - `netcontrol/routes/topology.py` (8): `_build_topology`, `_discoverable_groups`, `_run_stp_discovery_once` (+5)
