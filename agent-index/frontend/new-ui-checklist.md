@@ -1,0 +1,86 @@
+# New interface feature checklist
+
+What each page offers, so the move to the new interface ([new-ui.md](new-ui.md)) loses nothing. One
+section per page, in the order of the sidebar sections. A row is ticked only after it has been seen
+working with the new interface switched on.
+
+Row format: `- [ ] <kind>: <name>` where kind is one of tab, action, dialog, filter, link or gate.
+Take pages from [../generated/frontend-routes.md](../generated/frontend-routes.md) (skip redirects)
+and feature gates from [../generated/feature-keys/](../generated/feature-keys/README.md).
+
+## Sidebar behaviour
+
+Everything `components/Sidebar.tsx` (with `components/navVisibility.ts` and `lib/sidebarState.ts`) does
+that the top bar and section row must also do.
+
+Feature gates (rule: an entry shows unless hidden globally; ungated entries always show; an admin sees
+every entry; otherwise the user needs one listed feature, or `altFeature` when set):
+
+- [ ] gate: Dashboard needs `dashboard`
+- [ ] gate: Assets > Inventory needs `inventory`
+- [ ] gate: Assets > Hardware needs `inventory`
+- [ ] gate: Assets > IPAM needs `ipam`
+- [ ] gate: Assets > Virtualization needs `virtualization`
+- [ ] gate: Assets > Organization needs `organization`
+- [ ] gate: Assets > Routing needs `routing`
+- [ ] gate: Assets > Circuits needs `circuits`
+- [ ] gate: Assets > DCIM needs `dcim`
+- [ ] gate: Assets > Sync needs `sync`
+- [ ] gate: Assets > Software needs any of `software`, `upgrades`, `lifecycle`
+- [ ] gate: Assets > Federation needs `federation`
+- [ ] gate: Observe > Monitoring needs any of `monitoring`, `graph-templates`
+- [ ] gate: Observe > Compare Metrics needs `monitoring`
+- [ ] gate: Observe > Top Lists needs `dashboard`
+- [ ] gate: Observe > Topology needs `topology`
+- [ ] gate: Observe > Floor Plans needs `floor-plan`
+- [ ] gate: Observe > Network Tools needs any of `mac-tracking`, `traffic-analysis`, `topology`, `floor-plan`
+- [ ] gate: Observe > Cloud Visibility needs `cloud-visibility`
+- [ ] gate: Observe > Reports needs `reports`
+- [ ] gate: Change > Delegator (opens `/assignments`) needs any of `playbooks`, `jobs`, `templates`
+- [ ] gate: Change > Configuration needs any of `config-drift`, `config-backups`; hidden-page key `configuration`
+- [ ] gate: Change > Compliance needs any of `compliance`, `reports`
+- [ ] gate: Change > Changes needs any of `risk-analysis`, `deployments` and the `CHANGE_LOG_FEATURES` list (`lib/objectChanges.ts`); hidden-page key `change-management`
+- [ ] gate: Change > Lab / Digital Twin needs `lab`
+- [ ] gate: Help and Settings have no feature, so every signed-in user sees them
+- [ ] gate: a section (Assets, Observe, Change, Plugins) is dropped when none of its pages is visible
+
+Hidden pages and the page list:
+
+- [ ] gate: per-user hidden-page rule (`visKey`): an admin can hide a page for everyone in Settings > Features; the key defaults to the page's `feature`, an explicit `visKey` overrides it, and an empty key is never hidden
+- [ ] gate: a page gating on several features is hidden globally only when every one of those features is hidden; hiding one leaves the page (Delegator, Software, Network Tools, Monitoring)
+- [ ] gate: an admin still sees every page except the globally hidden ones
+- [ ] link: pages opening the old interface (`href` entries) show the tooltip "Open in classic UI" (none exist today, the code supports them)
+- [ ] link: the page matching the current route is marked active; the Dashboard matches `/` exactly, other pages match by path prefix
+- [ ] link: hovering or focusing a page link preloads its code so the click is instant
+
+Plugin pages:
+
+- [ ] link: one Plugins section placed just before Help, listing the navigation entries of every active plugin
+- [ ] gate: a plugin entry needs that plugin's feature (admins see all) and is never hidden globally; the section is absent when there are no entries
+- [ ] link: plugin entries load only once the user is signed in
+
+Actions:
+
+- [ ] action: Add source opens the Add source dialog over the current page; shown only when it is available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
+- [ ] action: user menu, opened from the signed-in username at the bottom, showing the username
+
+Collapse and phone:
+
+- [ ] action: collapse or expand toggle with the labels "Collapse sidebar" and "Expand sidebar"
+- [ ] gate: wide screens (over 1024px) follow the saved choice (browser key `plexus-sidebar-collapsed`, expanded when never chosen)
+- [ ] gate: tablet width (1024px or less) starts collapsed; a toggle there lasts until the width leaves that band and is not saved
+- [ ] gate: phone width (768px or less) is an off-canvas drawer, never collapsed
+- [ ] action: the drawer closes after a destination or the Add source action is picked; a section header only opens or closes its list
+- [ ] link: when collapsed, each page shows only its icon and names itself in a tooltip, and section headers are hidden so every page stays one click away
+- [ ] link: sections start closed except the one holding the current page, which is open; a click on a header overrides that until navigation moves into or out of the section
+- [ ] link: the PLEXUS brand (orb and name) shows at the top
+
+## Dashboard
+
+## Assets
+
+## Observe
+
+## Change
+
+## Settings, Help and sign-in

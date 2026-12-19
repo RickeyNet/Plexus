@@ -36,6 +36,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DeviceLink.test.tsx`: The one link to a device page, rendered without a DOM; invented names.
 - `InterfaceAddressesTable.test.tsx`
 - `ModalForm.test.tsx`
+- `MuteEntityModal.reason.test.tsx`: @vitest-environment jsdom The reason typed into the dialog like a person would: past 500 targets the Mute button must still enable (static…
 - `MuteEntityModal.test.tsx`
 - `ObjectDataPanel.test.tsx`
 - `PollIntervalField.test.tsx`
