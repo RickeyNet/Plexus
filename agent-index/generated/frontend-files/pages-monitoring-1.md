@@ -49,7 +49,7 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `sourceHealth.ts`: Health of the topology sources (GET /api/topology/sources) and wording of the down / degraded sites, uplinks, tunnels...
 - `topDevices.ts`: What the Top 5 panels list: the devices with the highest CPU and memory from the dashboard's own device list (the latest poll of every poll…
 - `useSetupGuide.ts`: Gathers what the setup guide reads.
-- `wall.ts`: exports WALL_ROTATIONS, rotationLabel, nextWallDashboard, WallState, WallAction, wallReducer, useDashboardWall
+- `wall.ts`: exports WALL_ROTATIONS, rotationLabel, nextWallDashboard, WallState, WallAction, wallReducer, useDashboardWall, escapeBelongsToSelect
 
 ## netcontrol/static/frontend/src/pages/GraphTemplates/
 
@@ -63,4 +63,4 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `GraphTreesTab.tsx`: exports GraphTreesTab
 - `HostTemplateModal.tsx`: exports HostTemplateModal
 - `HostTemplatesTab.tsx`: exports HostTemplatesTab
-- `helpers.ts`: exports LINE_TYPES, CONSOLIDATIONS, METRIC_SUGGESTIONS, withCurrentOption, parseDeviceTypes, deviceTypesUnreadable, splitDeviceTypes, linkDiff, orderTreeNodes, nodeDescendantIds (+5)
+- `helpers.ts`: exports LINE_TYPES, CONSOLIDATIONS, parseDeviceTypes, deviceTypesUnreadable, splitDeviceTypes, linkDiff, orderTreeNodes, nodeDescendantIds, hostGraphLabel, NodeFormValues (+3)

@@ -17,7 +17,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/metrics_engine.py:metrics_query` uses `query_metric_rollups` · `GET /api/metrics/query` ← `api/dashboard.ts:useExtraMetricsQueries` (used by `pages/Dashboard/Panel.tsx`, `pages/DeviceDetail/GraphTemplatesSection.tsx`), `api/dashboard.ts:useMetricsQuery` (used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)), `api/deviceDetail.ts:useMetricQuery` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`), `api/metricCompare.ts:useCompareData` (used by `pages/MetricCompare/MetricCompare.tsx`)
   - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_metric_rollups`
   - `netcontrol/routes/qos.py:get_host_qos_history` uses `query_qos_class_series` · `GET /api/monitoring/hosts/{host_id}/qos/history` ← `api/qos.ts:useQosClassHistory` (used by `pages/DeviceDetail/QosTab.tsx`)
-- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_custom_time_window.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_baseline_learning.py`, `tests/test_batch_b_authz.py` (+5)
+- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_custom_time_window.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_baseline_learning.py`, `tests/test_batch_b_authz.py` (+6)
 
 ## `metric_samples`
 
@@ -38,7 +38,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
 - Requested by (9): `api/dashboard.ts:useExtraMetricsQueries`, `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery` (+3)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_custom_time_window.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py` (+26)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_custom_time_window.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py` (+27)
 
 ## `modules`
 
@@ -152,7 +152,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (7): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary` (+1)
 - Requested by (7): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:slaExportPath`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary` (+1)
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+37)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+38)
 
 ## `notification_outbox`
 

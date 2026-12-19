@@ -3205,8 +3205,20 @@ not queued (each needs a choice first).
   passed (144 files). Walked in the running app on a scratch Postgres: sign-in
   and Dashboard, all seven Monitoring tabs and sub-tabs, a custom dashboard
   with Wall mode in and out, device page, Top Lists, Availability Export CSV
-  (0 console and HTTP errors). Not walked (needs seeded data): Topology map
-  with nodes and Path Mode, chart and panel content. `npm run audit:gate`
+  (0 console and HTTP errors). Walked again 2026-12-19 on a scratch Postgres seeded
+  with the demo hosts, links, metric and interface samples, graph templates
+  applied to three hosts and a four-panel dashboard (0 console and HTTP errors in
+  every run, except one 422 on a dashboard file that held an invalid panel type):
+  Topology map with nodes, a saved view saved and listed, Path Mode traces from a
+  path test and from a device, the dashboard Share dialog (group shared, "Shared
+  with other users" shown), line, gauge, top list and text panels with data,
+  dashboard export, import (audited, 4 panels), the device Graph templates card
+  with charts, the Neighbors card with two CDP rows, and the interface page (traffic,
+  errors, neighbor). Found: a panel stored through the API with an unknown chart
+  type cannot be re-imported (in `agent-index/known-issues.md`). Not walked: the
+  dashboard import by the file picker (the file was handed to the page's input),
+  the real download of Export, and Graph templates charts for metrics the seed
+  lacks (CPU, memory, response time show No data). `npm run audit:gate`
   and the full vitest suite left to CI.
   Part 3 of 4 done 2026-12-18 (route authorization): the 101 routes new to
   `agent-index/generated/api-routes/` since MP-50 and the changed handlers of

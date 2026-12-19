@@ -527,6 +527,8 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: How long an open trace must stay put before its URL is written.
 - `Topology.applyDetail`: With their place as it is now: an update must not move a dragged node.
 - `Topology.renderGraph`: A fit queued for the instance just replaced must not fire on this one.
+- `Topology.renderGraph`: The lit devices are gone, so the banner and the address must not claim them.
+- `Topology.clearSearchHighlight`: A neighbors link's highlight is in the address too; a reload must not light it again.
 - `Topology`: Top edge in the page, not in the viewport: scrolling must not resize the map.
 
 ## netcontrol/static/frontend/src/pages/Topology/helpers.ts
