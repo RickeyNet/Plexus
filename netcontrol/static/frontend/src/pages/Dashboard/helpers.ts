@@ -380,10 +380,10 @@ export function alertListQuery(
 /**
  * What a status panel shows: the devices in its host and group scope, each in
  * the health status the Devices panel gives it, the count per status, and the
- * worst `limit` devices first. A polled device with no health known counts as Unknown, so a
+ * worst `limit` devices first. A device with no health known counts as Unknown, so a
  * saved panel shows what the last poll left unknown (no ping reply and no
- * SNMP health) as Unknown. Only devices with at least one poll are listed: the
- * Dashboard summary leaves out a device never polled. `host` and `group` are
+ * SNMP health), and a device never polled, as Unknown. Callers pass the polled
+ * devices and the Dashboard summary's `unpolled_devices` together. `host` and `group` are
  * inventory ids; `*`, blank or anything else means every one.
  */
 export function statusPanelDevices(

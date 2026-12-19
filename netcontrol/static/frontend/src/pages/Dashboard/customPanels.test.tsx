@@ -418,6 +418,15 @@ describe('status panel', () => {
     ]);
   });
 
+  it('lists a device never polled as Unknown, also when it is the only one in the panel', () => {
+    state.dashboard.data = { device_health: DEVICES, unpolled_devices: [{ host_id: 9, hostname: 'new-e', group_id: 7 }] };
+    const html = renderPanel({}, { ...STATUS_PANEL, metric_query_json: JSON.stringify({ host: '*', group: '7', limit: 5 }) });
+    expect(html).toContain('new-e');
+    expect(html).not.toContain('No devices');
+    const view = statusPanelDevices([{ host_id: 9, hostname: 'new-e', group_id: 7 }], '*', '7', 5);
+    expect(view.counts.unknown).toBe(1);
+  });
+
   it('keeps one host, cuts to the limit and falls back to every device', () => {
     expect(statusPanelDevices(DEVICES, '2', null, 5).rows.map((r) => r.device.hostname)).toEqual(['edge-b']);
     const cut = statusPanelDevices(DEVICES, '*', null, 2);

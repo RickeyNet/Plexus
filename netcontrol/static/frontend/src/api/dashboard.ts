@@ -138,6 +138,8 @@ export interface DashboardResponse {
   groups?: DashboardGroup[];
   monitoring?: DashboardMonitoring;
   device_health?: DeviceHealth[];
+  /** Hosts never polled (identity only); the Status panel lists them as Unknown. */
+  unpolled_devices?: DeviceHealth[];
   /** The newest 50 unacknowledged alerts. */
   open_alerts?: DashboardAlert[];
   /** How many unacknowledged alerts are critical, all of them (open_alerts may list fewer). */

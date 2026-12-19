@@ -302,7 +302,11 @@ function AlertListPanelBody({ host, raw }: { host: string; raw: ReturnType<typeo
 function StatusPanelBody({ host, group, limit }: { host: string; group: string | null; limit?: unknown }) {
   const query = useDashboard();
   const devices = query.data?.device_health;
-  const view = useMemo(() => statusPanelDevices(devices ?? [], host, group, limit), [devices, host, group, limit]);
+  const unpolled = query.data?.unpolled_devices;
+  const view = useMemo(
+    () => statusPanelDevices([...(devices ?? []), ...(unpolled ?? [])], host, group, limit),
+    [devices, unpolled, host, group, limit],
+  );
   if (query.isPending) return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
   // A failed refresh keeps the devices already shown; the error is for a first load only.
   if (query.error && !query.data) {
