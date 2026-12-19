@@ -51,6 +51,12 @@ are not drawn on the device page yet. A custom dashboard
 
 3. Click **Create**.
 
+   On a device's Overview page every template graph is drawn as a line or
+   area time chart. **Graph Type** (Bar, Gauge, Heatmap), **Stacked** and **Area
+   Fill** do not change that drawing yet. Only each series' **Line Type** decides
+   the fill: Area and Stacked area are drawn as filled lines, Line and Bar as
+   plain lines.
+
 ### Add the data series
 
 1. Click the template's card to open it.
