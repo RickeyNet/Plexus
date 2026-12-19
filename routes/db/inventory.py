@@ -31,7 +31,7 @@ from routes.db.change_events import tracks_changes
 from routes.db.custom_fields import purge_object_data
 from routes.db.device_model import link_host_hardware
 from routes.db.ipam import record_ip_assignment, record_ip_release
-from routes.db.like import search_clause
+from routes.db.like import like_prefix, search_clause
 from routes.db.network_objects import ensure_vrfs
 from routes.db.scalars import fetch_scalar
 
@@ -685,7 +685,7 @@ async def search_hosts(search: str, *, host_ids: Iterable[int] | None = None, li
     if cond:
         clauses.append(cond)
         params.extend(cond_params)
-    prefix = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    prefix = like_prefix(text)
     params.extend((prefix, prefix))
     params.append(max(1, int(limit)))
     sql = (  # nosec B608 - fixed columns and clauses, placeholders only
