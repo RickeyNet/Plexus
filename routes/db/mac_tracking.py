@@ -23,7 +23,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.endpoint_tracking import note_known_addresses
-from routes.db.inventory import _search_host_rows, group_ids_condition
+from routes.db.inventory import group_ids_condition, search_host_rows
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
@@ -708,7 +708,7 @@ async def search_arp_addresses(search: str, *, host_ids: Iterable[int] | None = 
     ``host_id`` and ``hostname``, the newest first, plus ``in_mac_table``
     (the MAC is in a forwarding table of a host in ``host_ids``, so MAC
     Tracking can list it for that caller)."""
-    rows = await _search_host_rows(
+    rows = await search_host_rows(
         "SELECT r.id, r.ip_address, r.mac_address, h.id AS host_id, h.hostname FROM arp_table r"
         " JOIN hosts h ON h.id = r.host_id",
         ("r.ip_address",),
@@ -746,7 +746,7 @@ async def search_mac_addresses(search: str, *, host_ids: Iterable[int] | None = 
     Rows of ``id``, ``mac_address``, ``vlan``, ``port_name``, ``host_id`` and
     ``hostname``, the newest first."""
     digits = re.sub(r"[:.\-\s]", "", str(search or "")).lower()
-    return await _search_host_rows(
+    return await search_host_rows(
         "SELECT m.id, m.mac_address, m.vlan, m.port_name, h.id AS host_id, h.hostname FROM mac_address_table m"
         " JOIN hosts h ON h.id = m.host_id",
         ("REPLACE(m.mac_address, ':', '')",),

@@ -702,7 +702,7 @@ async def search_hosts(search: str, *, host_ids: Iterable[int] | None = None, li
         await db.close()
 
 
-async def _search_host_rows(
+async def search_host_rows(
     sql_select: str, columns: tuple[str, ...], text: str, host_ids: Iterable[int] | None, limit: int, order: str
 ) -> list[dict]:
     """Rows of ``sql_select`` (a fixed ``SELECT .. FROM .. JOIN hosts h ..``
@@ -733,7 +733,7 @@ async def search_interfaces(search: str, *, host_ids: Iterable[int] | None = Non
     """Polled interfaces whose name contains ``search`` (any case), of hosts
     in ``host_ids`` only. Rows of ``host_id``, ``if_index``, ``if_name`` and
     ``hostname``, by interface and host name."""
-    rows = await _search_host_rows(
+    rows = await search_host_rows(
         "SELECT s.host_id, s.if_index, s.if_name, h.hostname, h.ip_address FROM interface_stats s"
         " JOIN hosts h ON h.id = s.host_id",
         ("s.if_name",),
@@ -749,7 +749,7 @@ async def search_host_addresses(search: str, *, host_ids: Iterable[int] | None =
     """Interface addresses of hosts (``host_ip_aliases``) containing ``search``,
     of hosts in ``host_ids`` only. Rows of ``id``, ``ip_address``, ``host_id``
     and ``hostname``, by address."""
-    return await _search_host_rows(
+    return await search_host_rows(
         "SELECT a.id, a.ip_address, h.id AS host_id, h.hostname FROM host_ip_aliases a JOIN hosts h ON h.id = a.host_id",
         ("a.ip_address",),
         search,
