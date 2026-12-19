@@ -3807,6 +3807,8 @@ _ALERT_CSV_COLUMNS = (
     "Resolved at",
 )
 _ALERT_EXPORT_PAGE = 1000
+# The newest alerts one export holds, as the event export does.
+ALERT_EXPORT_MAX_ROWS = 50_000
 
 
 def _alert_csv_row(alert: dict) -> list[Any]:
@@ -3853,32 +3855,41 @@ async def monitoring_alerts_export(
 ):
     """The alert list as a CSV file: every alert the caller may read that
     matches the same filters as ``GET /api/monitoring/alerts``, all pages,
-    newest first, with the columns the list shows."""
+    newest first, at most ``ALERT_EXPORT_MAX_ROWS`` (the newest), with the
+    columns the list shows."""
     scope = await group_filter(request)
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
-    rows: list[dict] = []
-    while True:
+    # The window is fixed by the newest id on the first page, so an alert
+    # raised during the export does not shift the later pages and repeat a
+    # row; each page becomes CSV cells at once, so only cells are kept.
+    cells: list[list[Any]] = []
+    max_id: int | None = None
+    while len(cells) < ALERT_EXPORT_MAX_ROWS:
+        size = min(_ALERT_EXPORT_PAGE, ALERT_EXPORT_MAX_ROWS - len(cells))
         page = await db.get_monitoring_alerts(
             host_id,
             acknowledged,
             severity,
-            _ALERT_EXPORT_PAGE,
+            size,
             search=q,
             metric=metric,
             source=source,
-            offset=len(rows),
+            offset=len(cells),
+            max_id=max_id,
             rule_id=rule_id,
             state=state,
             owner=owner,
             **subject,
             **scope,
         )
-        rows.extend(page)
-        if len(page) < _ALERT_EXPORT_PAGE:
+        if max_id is None and page:
+            max_id = max(int(a["id"]) for a in page)
+        cells.extend(_alert_csv_row(a) for a in page)
+        if len(page) < size:
             break
-    csv_text = await asyncio.to_thread(csv_document, _ALERT_CSV_COLUMNS, [_alert_csv_row(a) for a in rows])
+    csv_text = await asyncio.to_thread(csv_document, _ALERT_CSV_COLUMNS, cells)
     return StreamingResponse(
         io.StringIO(csv_text),
         media_type="text/csv",

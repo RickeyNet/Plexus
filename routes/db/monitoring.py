@@ -1327,6 +1327,7 @@ def _alerts_where(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    max_id: int | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -1365,6 +1366,9 @@ def _alerts_where(
     ``wireless_health.ap_alert_keys``); an empty list matches nothing."""
     clauses: list[str] = []
     params: list = []
+    if max_id is not None:
+        clauses.append("a.id <= ?")
+        params.append(int(max_id))
     if subject_kind:
         if subject_kind == "entity":
             clauses.append(_entity_alerts_condition(subject_ref, params))
@@ -1465,8 +1469,10 @@ async def get_monitoring_alerts(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    max_id: int | None = None,
 ) -> list[dict]:
-    """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
+    """Alerts, newest first; ``max_id`` leaves out alerts raised after that
+    id (a stable window while alerts arrive); ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
     metric, ``source`` those an integration raised and ``dedup_key`` those
     of one key and the keys under it, ``rule_id`` those one alert rule
@@ -1502,6 +1508,7 @@ async def get_monitoring_alerts(
             subject_kind=subject_kind,
             subject_ref=subject_ref,
             dedup_keys=dedup_keys,
+            max_id=max_id,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(

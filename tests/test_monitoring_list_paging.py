@@ -572,3 +572,31 @@ def test_alert_endpoints_by_rule_admin_and_scoped(admin):
     outsider = user_client(admin, "no-monitoring", features=["dashboard"])
     assert outsider.get("/api/monitoring/alert-counts/by-rule").status_code == 403
     assert outsider.get("/api/monitoring/alerts").status_code == 403
+
+
+def test_alerts_export_holds_only_the_newest_rows_up_to_the_cap(admin, monkeypatch):
+    from netcontrol.routes import monitoring
+
+    _world_sync(admin)
+    monkeypatch.setattr(monitoring, "_ALERT_EXPORT_PAGE", 7)
+    monkeypatch.setattr(monitoring, "ALERT_EXPORT_MAX_ROWS", 20)
+    listed = admin.get("/api/monitoring/alerts", params={"limit": 10000}).json()
+    exported = _alert_ids(_alert_csv(admin.get("/api/monitoring/alerts/export")))
+    assert len(listed) > 20
+    assert exported == [a["id"] for a in listed][:20]
+
+
+async def test_alerts_list_max_id_is_a_stable_window():
+    w = await _world()
+    first = await db.get_monitoring_alerts(None, None, None, 5)
+    top = max(a["id"] for a in first)
+    await _sql_many(
+        """INSERT INTO monitoring_alerts (host_id, metric, message, severity, acknowledged, dedup_key)
+           VALUES (?, 'late', 'raised during export', 'info', 0, 'late')""",
+        [(w["polled"][0],)],
+    )
+    page = await db.get_monitoring_alerts(None, None, None, 5, offset=5, max_id=top)
+    assert all(a["id"] <= top for a in page)
+    unbounded = await db.get_monitoring_alerts(None, None, None, 5)
+    assert unbounded[0]["id"] > top
+    assert [a["id"] for a in await db.get_monitoring_alerts(None, None, None, 5, max_id=top)] == [a["id"] for a in first]
