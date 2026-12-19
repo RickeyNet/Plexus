@@ -288,6 +288,26 @@ def test_polls_export_pages_through_every_host_once(admin, monkeypatch, page_siz
         assert len(names) == len(set(names)) == listed["total"] > 0
 
 
+def test_polls_export_problems_scores_the_hosts_once(admin, monkeypatch):
+    """The flagged set is computed once for the whole export, not per page."""
+    from netcontrol import host_health
+    from netcontrol.routes import monitoring
+
+    _world_sync(admin)
+    monkeypatch.setattr(monitoring, "_POLL_EXPORT_PAGE", 3)
+    calls = []
+    real = host_health.health_for_hosts
+
+    async def counting(*args, **kwargs):
+        calls.append(1)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(host_health, "health_for_hosts", counting)
+    names = [r[0] for r in _csv_rows(admin.get("/api/monitoring/polls/export", params={"problems": "true"}))[1:]]
+    assert len(names) > 3  # several pages
+    assert len(calls) == 1
+
+
 def test_polls_export_escapes_cells(admin):
     w = _world_sync(admin)
     asyncio.run(

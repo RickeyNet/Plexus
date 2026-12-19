@@ -3524,6 +3524,22 @@ async def monitoring_polls(
     return {"polls": polls, "total": total}
 
 
+async def _flagged_hosts(
+    request: Request, scope: dict, filters: dict, group_id: int | None
+) -> tuple[dict, dict]:
+    """The hosts whose health state is not ok (by host id, in list order) and
+    their health. Reads and scores every matching host, so callers that page
+    through the result compute it once."""
+    from netcontrol import host_health
+
+    readable = await readable_host_ids(request)
+    hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
+    await annotate_host_reachability(hosts, scope)
+    health = await host_health.health_for_hosts(hosts, readable, problems_only=True)
+    flagged = {row["host_id"]: row for row in hosts if row["host_id"] in health}
+    return flagged, health
+
+
 async def _poll_page(
     request: Request,
     scope: dict,
@@ -3534,18 +3550,17 @@ async def _poll_page(
     *,
     problems: bool,
     include_details: bool = False,
+    flagged_state: tuple[dict, dict] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of the latest poll per host, annotated as the Devices list
-    shows it, and with ``problems`` the number of flagged hosts (every page)."""
+    shows it, and with ``problems`` the number of flagged hosts (every page).
+    ``flagged_state`` (from ``_flagged_hosts``) spares a repeat export page
+    from scoring every host again."""
     from netcontrol import host_health
 
-    readable = await readable_host_ids(request)
     flagged: dict = {}
     if problems:
-        hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
-        await annotate_host_reachability(hosts, scope)
-        health = await host_health.health_for_hosts(hosts, readable, problems_only=True)
-        flagged = {row["host_id"]: row for row in hosts if row["host_id"] in health}
+        flagged, health = flagged_state or await _flagged_hosts(request, scope, filters, group_id)
         page_ids = list(flagged)[offset : offset + limit]
         polls = await db.get_latest_monitoring_polls(group_id, limit, host_ids=page_ids, **filters) if page_ids else []
         for poll in polls:
@@ -3555,6 +3570,7 @@ async def _poll_page(
                 poll[key] = host[key]
             poll["health"] = host_health.summary(health[host_id])
     else:
+        readable = await readable_host_ids(request)
         polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
         # Down / unreachable behind (the host_down and host_unreachable alerts).
         await annotate_host_reachability(polls, scope)
@@ -3645,9 +3661,18 @@ async def monitoring_polls_export(
     scope = await group_filter(request)
     filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
     rows: list[dict] = []
+    # Score the hosts once; each page then only fetches its own rows.
+    flagged_state = await _flagged_hosts(request, scope, filters, group_id) if problems else None
     while True:
         page, _total = await _poll_page(
-            request, scope, filters, group_id, _POLL_EXPORT_PAGE, len(rows), problems=problems
+            request,
+            scope,
+            filters,
+            group_id,
+            _POLL_EXPORT_PAGE,
+            len(rows),
+            problems=problems,
+            flagged_state=flagged_state,
         )
         rows.extend(page)
         if len(page) < _POLL_EXPORT_PAGE:
