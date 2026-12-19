@@ -77,7 +77,60 @@ Collapse and phone:
 
 ## Dashboard
 
+### Dashboard (`/`)
+
+- [ ] gate: needs `dashboard`
+- [ ] action: Setup guide button in the header, shown only when the setup checklist is unfinished and was hidden
+- [ ] action: Add source in the header, shown only when available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
+- [ ] filter: dashboard switcher "Switch dashboard" (Overview, each custom dashboard, "Manage dashboards…")
+- [ ] action: data freshness text with Refresh ("Reload every panel now")
+- [ ] link: page help "Your Network at a Glance"
+- [ ] link: critical issues banner with links that jump to the Active Alerts, devices and backups sections
+- [ ] link: Active Alerts list with an Acknowledge action (needs write access to `monitoring`) and a Mute action on integration problems
+- [ ] dialog: Mute entity
+- [ ] link: setup guide card with a Dismiss action and per-step actions (enable polling, Add source, links)
+- [ ] gate: Integrations section needs `topology`; it has its own Add source action and per-state count links (down, degraded, up, unknown, muted)
+- [ ] link: checks panel (services, probes, path tests, SLA, tracked software), drawn only once the user has any
+- [ ] gate: Network Health and the Site and Device type health rollups need `monitoring`
+- [ ] link: Overall Health rings and the Group Health panel, both with count links to filtered device lists
+- [ ] link: Availability panel (Uptime 24 hours, Uptime 7 days, Down now)
+- [ ] link: Top five panels (CPU, memory, and interface errors when SNMP data exists)
+- [ ] link: Response time panel
+- [ ] gate: Bandwidth trend panel, shown only when a device has SNMP interface counters
+- [ ] gate: Top talkers panel, shown only when flow data exists; Direction toggle (Source, Destination)
+- [ ] filter: Devices panel health filter and Group filter ("All Groups"); View toggle (Tiles, Table)
+- [ ] gate: Device panels (Network health groups, Overall Health, Devices, Availability, Top five, Response time) only once devices are polled
+- [ ] gate: Backup status panel, shown only when config backups exist
+- [ ] filter: Events feed filter (All and one per category)
+- [ ] link: stat rings (hosts, playbooks, jobs, sources, entities), each linking only where the user has access
+- [ ] link: "Not set up" card listing features not yet set up
+
+### Dashboards list (`/dashboards`)
+
+- [ ] action: Import (dashboard JSON file)
+- [ ] action: + New Dashboard
+- [ ] dialog: Create Dashboard (Name, Description, Template Variables `$group` and `$host`)
+- [ ] action: Delete dashboard on each card
+- [ ] filter: dashboard switcher
+- [ ] link: each dashboard opens its viewer
+
+### Dashboard viewer (`/dashboards/:id`)
+
+- [ ] filter: dashboard switcher
+- [ ] filter: variable bars "Filter by group" and "Filter by host" (All Groups, All Hosts), shown for dashboards with those variables
+- [ ] action: Wall (full screen wall view with a rotate selector "Rotate dashboards" and an exit button)
+- [ ] action: Export (dashboard JSON)
+- [ ] action: Share, shown only to those who can edit
+- [ ] dialog: Share dashboard (roles and access groups, Save sharing)
+- [ ] action: Edit toggle, shown only to those who can edit
+- [ ] action: Add Panel and Delete Dashboard while editing
+- [ ] dialog: Add and Edit panel (Panel Title, Chart Type line, bar, gauge, heatmap, table, toplist, alertlist, status, text; Text; Metric and extra metrics; Host; Host group; Severity; Alerts; Alerts, Devices or Hosts shown; Rank; Width; Height)
+- [ ] action: Edit panel and Remove panel on each panel while editing
+- [ ] link: empty state "No Panels Yet"
+
 ## Assets
+
+The rows are in [new-ui-checklist-assets.md](new-ui-checklist-assets.md).
 
 ## Observe
 
