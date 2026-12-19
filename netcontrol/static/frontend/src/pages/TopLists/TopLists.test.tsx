@@ -32,6 +32,7 @@ vi.mock('@/api/dashboard', () => ({
 }));
 
 import { TopLists } from './TopLists';
+import { flapRowKey } from './flapRowKey';
 
 const render = (url: string) =>
   renderToStaticMarkup(
@@ -65,6 +66,11 @@ describe('TopLists', () => {
     expect(html).toContain('Devices with the most alerts');
     expect(html).toContain('fw-edge1');
     expect(html).toContain('198.51.100.6');
+  });
+  it('gives flapping rows of one device with no interface number distinct keys', () => {
+    const row = { host_id: 3, hostname: 'dist-sw2', if_index: null, if_name: '', flap_count: 7, last_change_at: '2026-12-18 03:20:37' };
+    expect(flapRowKey(row, 0)).not.toBe(flapRowKey(row, 1));
+    expect(flapRowKey({ ...row, if_index: 4 }, 0)).toBe(flapRowKey({ ...row, if_index: 4 }, 1));
   });
   it('reads the count and period from the address, with a fallback for bad values', () => {
     render('/top-lists?count=50&period=24h');

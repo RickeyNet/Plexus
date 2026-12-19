@@ -18,6 +18,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
 import { interfaceLabel } from '@/pages/Dashboard/topDevices';
+import { flapRowKey } from './flapRowKey';
 import {
   TOP_LIST_COUNTS,
   TOP_LIST_PERIODS,
@@ -218,7 +219,7 @@ function FlapTable({ rows }: { rows: TopFlappingInterface[] }) {
       </thead>
       <tbody>
         {rows.map((row, i) => (
-          <tr key={`${row.host_id}:${row.if_index}`}>
+          <tr key={flapRowKey(row, i)}>
             <td>{i + 1}</td>
             <td><DeviceLink hostId={row.host_id} name={row.hostname} /></td>
             <td>{interfaceLabel(row)}</td>
