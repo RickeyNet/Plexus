@@ -159,3 +159,45 @@ def test_marks_default_to_the_last_day(monkeypatch, request):
     w = _world()  # every seeded time is long past
     assert client.get(f"/api/config-drift/hosts/{w['one']}/change-marks").json() == {"changes": []}
     assert client.get(f"/api/deployments/hosts/{w['one']}/marks").json() == {"deployments": []}
+
+
+def test_whole_group_deployment_mark_follows_the_hosts_it_ran_on(monkeypatch, request):
+    """Once a whole-group run recorded its hosts, a host that joined the group
+    later gets no mark and one that moved out since keeps it."""
+    client = admin_client(monkeypatch, request)
+    w = _world()
+
+    async def _seed() -> int:
+        conn = await pg_raw.connect()
+        try:
+            other = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('chg-moved-to') RETURNING id")
+            moved = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'chg-moved', '192.0.2.43') RETURNING id",
+                other,
+            )
+            cred = await conn.fetchval("SELECT id FROM credentials LIMIT 1")
+            dep = await conn.fetchval(
+                """INSERT INTO deployments (name, group_id, credential_id, host_ids, status, started_at)
+                   VALUES ('recorded', $1, $2, '[]', 'completed', '2026-01-02 08:00:00') RETURNING id""",
+                w["group"],
+                cred,
+            )
+            for host in (w["one"], moved):
+                await conn.execute(
+                    "INSERT INTO deployment_checkpoints (deployment_id, check_name, host_id) VALUES ($1, 'c', $2)",
+                    dep,
+                    host,
+                )
+            return moved
+        finally:
+            await conn.close()
+
+    moved = asyncio.run(_seed())
+
+    def names(host: int) -> list[str]:
+        return [d["name"] for d in client.get(f"/api/deployments/hosts/{host}/marks", params=WINDOW).json()["deployments"]]
+
+    assert "recorded" in names(w["one"])
+    assert "recorded" in names(moved)
+    assert "recorded" not in names(w["two"])
+    assert "whole-group" in names(w["two"])  # no hosts recorded: today's group

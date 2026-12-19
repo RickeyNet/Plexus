@@ -1790,7 +1790,8 @@ async def get_host_deployment_marks(
     """The deployments that target one host and started from ``start`` to
     ``end`` (both kept; no zone: UTC), newest first: id, name, status,
     ``started_at`` and ``finished_at``. A deployment with no listed hosts
-    targets its whole group, so it counts for each host of that group.
+    targets its whole group: it counts for the hosts its run recorded (checkpoints),
+    or, with none recorded, for each host now in that group.
     ``group_ids`` (object scope): only
     deployments whose group and every target host are in those groups."""
     from_sql, from_args = _time_compare("d.started_at", ">=", start)
@@ -1804,12 +1805,17 @@ async def get_host_deployment_marks(
         # Narrow in SQL to the deployments that can target this host: its id as a
         # whole number inside the stored list, or no listed hosts and its group.
         # The exact check below still runs, so a rare false match is dropped.
+        # A whole-group deployment records each host it ran on as a checkpoint
+        # row, so a host that moved group since still matches (or stops
+        # matching) by what the run touched, not by today's group.
         none_listed = "COALESCE(d.host_ids, '') IN ('', 'null', '[]')"
+        ran_on_host = "EXISTS (SELECT 1 FROM deployment_checkpoints c WHERE c.deployment_id = d.id AND c.host_id = ?)"
         if host_group is None:
-            host_sql, host_args = "d.host_ids ~ ?", (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)",)
+            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND {ran_on_host}))"
+            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_id)
         else:
-            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND d.group_id = ?))"
-            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_group)
+            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND (d.group_id = ? OR {ran_on_host})))"
+            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_group, host_id)
         cursor = await db.execute(
             f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
                FROM deployments d
@@ -1818,10 +1824,30 @@ async def get_host_deployment_marks(
             (*from_args, *to_args, *host_args, *scope_args),
         )
         rows = await cursor.fetchall()
+        # Whole-group deployments that recorded hosts: only those hosts count.
+        whole = [r["id"] for r in rows if (r["host_ids"] or "[]").strip() in ("", "null", "[]")]
+        recorded: dict[int, bool] = {}
+        if whole:
+            ph = ",".join("?" for _ in whole)
+            cp_cursor = await db.execute(
+                f"""SELECT deployment_id, MAX(CASE WHEN host_id = ? THEN 1 ELSE 0 END) AS on_host
+                   FROM deployment_checkpoints
+                   WHERE host_id IS NOT NULL AND deployment_id IN ({ph})
+                   GROUP BY deployment_id""",  # nosec B608 - placeholders only
+                (host_id, *whole),
+            )
+            recorded = {r["deployment_id"]: bool(r["on_host"]) for r in await cp_cursor.fetchall()}
         marks: list[dict] = []
         for row in rows:
             dep = dict(row)
             group_id = dep.pop("group_id")
+            if dep["id"] in recorded:
+                if recorded[dep["id"]]:
+                    dep.pop("host_ids", None)
+                    marks.append(dep)
+                    if len(marks) >= limit:
+                        break
+                continue
             try:
                 targets = json.loads(dep.pop("host_ids") or "[]")
             except (json.JSONDecodeError, TypeError) as exc:
