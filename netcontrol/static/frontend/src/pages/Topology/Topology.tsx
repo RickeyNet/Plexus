@@ -305,7 +305,12 @@ export function Topology() {
   const pendingNeighborsRef = useRef<boolean>(readNeighbors(searchParams));
   const setMapParams = useSetParams();
   useEffect(() => {
-    if (pendingFocusRef.current == null) setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null });
+    // Only for a ?host= that is not a device id. The write is built from the
+    // parameters first rendered, so it also drops ?provider= (read above and
+    // dropped by its own write) rather than putting it back.
+    if (searchParams.has(HOST_PARAM) && pendingFocusRef.current == null) {
+      setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null, provider: null });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
   }, []);
   // `?sources` (the Dashboard's source health chips) opens the Sources dialog.
