@@ -464,3 +464,11 @@ def test_address_fragments_are_not_macs(text):
     from netcontrol.routes.global_search import _looks_like_mac
 
     assert not _looks_like_mac(text)
+
+
+def test_tracked_entity_detail_uses_the_vendor_display_name():
+    from netcontrol.routes.global_search import _entity_result
+
+    row = {"id": 1, "provider": "opnsense", "org_ref": 1, "entity_type": "vpn_connection", "entity_id": "x", "name": "n", "site": "Lab"}
+    assert _entity_result(row)["detail"] == "OPNsense · vpn connection · Lab"
+    assert _entity_result({**row, "provider": "newvendor"})["detail"].startswith("Newvendor")

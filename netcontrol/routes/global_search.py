@@ -39,6 +39,7 @@ from fastapi import APIRouter, Query, Request
 from netcontrol.object_scope import readable_host_ids, request_scope, scoped
 from netcontrol.routes.organization import readable_site_ids
 from netcontrol.routes.shared import caller_features
+from netcontrol.routes.topology_availability import PROVIDER_LABELS
 
 router = APIRouter()
 
@@ -140,7 +141,7 @@ def _integration_result(row: dict) -> dict:
 
 def _entity_result(row: dict) -> dict:
     key = f"{row['provider']}:{int(row['org_ref'])}:{row['entity_type']}:{row['entity_id']}"
-    parts = (str(row["provider"]).capitalize(), str(row["entity_type"]).replace("_", " "), str(row.get("site") or ""))
+    parts = (PROVIDER_LABELS.get(str(row["provider"]), str(row["provider"]).capitalize()), str(row["entity_type"]).replace("_", " "), str(row.get("site") or ""))
     return {
         "kind": "integration",
         "id": int(row["id"]),
