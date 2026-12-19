@@ -16,7 +16,7 @@ export function EventVolumeChart({ volume }: { volume: EventVolume | undefined }
     <div className="chart-grid-2col">
       <div>
         <h4 className="section-title">Events per {volume.bucket} by severity</h4>
-        <TimeSeriesChart series={series} height={220} />
+        <TimeSeriesChart series={series} downloadName={`Events per ${volume.bucket} by severity`} height={220} />
       </div>
       <div>
         <h4 className="section-title">Top senders</h4>

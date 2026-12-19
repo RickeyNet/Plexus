@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 
 import { useMetricsQuery } from '@/api/dashboard';
+import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
 import { useHostOptions } from '@/api/inventory';
 import { type AgentCredential, type AgentSummary, useChangeServerAgent, useServerAgent, useServerAgents } from '@/api/serverAgents';
 import { Badge } from '@/components/Badge';
@@ -25,6 +26,7 @@ import { OsCveFeedStatus } from './OsCveFeedStatus';
 import { SectionCard } from './SectionCard';
 
 function MetricHistory({ hostId }: { hostId: number }) {
+  const deviceName = useDeviceName(hostId);
   const [range, setRange] = useState('6h');
   const opts = { host: String(hostId), range, refetchInterval: 60_000 } as const;
   const cpu = useMetricsQuery({ ...opts, metric: 'server_cpu_percent' });
@@ -42,7 +44,7 @@ function MetricHistory({ hostId }: { hostId: number }) {
       {memory.isError && <QueryError what="memory history" query={memory} />}
       {!cpu.isError && !memory.isError && (cpu.isLoading || memory.isLoading) && <LoadingState />}
       {(!!cpu.data?.count || !!memory.data?.count) ? (
-        <TimeSeriesChart unit="%" yMin={0} yMax={100} series={[
+        <TimeSeriesChart unit="%" yMin={0} yMax={100} downloadName={`CPU and memory ${deviceName}`} series={[
           { name: 'CPU', data: points(cpu.data?.data ?? []) },
           { name: 'Memory', data: points(memory.data?.data ?? []) },
         ]} />

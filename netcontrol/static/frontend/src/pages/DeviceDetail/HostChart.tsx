@@ -4,6 +4,7 @@ import { useHostAlertMarks, useHostConfigChangeMarks, useHostDeploymentMarks } f
 import { alertMarks, configChangeMarks, deploymentMarks, marksWithin } from '@/lib/alertMarks';
 import { TimeSeriesChart } from '@/lib/echart';
 import { useTimeRange } from '@/lib/timeRange-context';
+import { useDeviceName } from './useDeviceName';
 
 /**
  * A device chart that marks the alerts raised or cleared, the config changes
@@ -11,6 +12,7 @@ import { useTimeRange } from '@/lib/timeRange-context';
  */
 export function HostChart({ hostId, ...props }: { hostId: number | null | undefined } & ComponentProps<typeof TimeSeriesChart>) {
   const { range } = useTimeRange();
+  const deviceName = useDeviceName(hostId ?? 0);
   const alerts = useHostAlertMarks(hostId, range);
   const changes = useHostConfigChangeMarks(hostId, range);
   const deployments = useHostDeploymentMarks(hostId, range);
@@ -22,5 +24,7 @@ export function HostChart({ hostId, ...props }: { hostId: number | null | undefi
       ),
     [alerts.data, changes.data, deployments.data, props.series],
   );
-  return <TimeSeriesChart {...props} annotations={marks} />;
+  // downloadName is the metric; the saved file adds the device.
+  const downloadName = props.downloadName ? `${props.downloadName} ${deviceName}` : undefined;
+  return <TimeSeriesChart {...props} downloadName={downloadName} annotations={marks} />;
 }

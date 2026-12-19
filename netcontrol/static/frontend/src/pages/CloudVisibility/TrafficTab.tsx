@@ -87,7 +87,7 @@ export function TrafficTab({ filter }: Props) {
         empty={!series[0].data.length && 'No timeline data for the current filters.'}
       >
         <div className="card">
-          <TimeSeriesChart series={series} area valueFormatter={formatMetricValue} height={300} />
+          <TimeSeriesChart series={series} downloadName="Cloud traffic metric total over time" area valueFormatter={formatMetricValue} height={300} />
         </div>
       </AnalyticsSection>
 

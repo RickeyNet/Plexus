@@ -7,6 +7,7 @@ import { type GraphTemplate, type HostGraph, useHostGraphs } from '@/api/graphTe
 import { ChartNote } from '@/components/ChartNote';
 import { EmptyState } from '@/components/EmptyState';
 import { TimeSeriesChart } from '@/lib/echart';
+import { useDeviceName } from './useDeviceName';
 import { deviceGraphs, itemMetrics, orderedItems, templateSeries } from './graphTemplateCharts';
 
 const GRID = {
@@ -16,6 +17,7 @@ const GRID = {
 } as const;
 
 function GraphCard({ graph, template, hostId, range }: { graph: HostGraph; template: GraphTemplate | undefined; hostId: number; range: string }) {
+  const deviceName = useDeviceName(hostId);
   const items = useMemo(() => orderedItems(template?.items), [template]);
   const metrics = useMemo(() => itemMetrics(items), [items]);
   const queries = useExtraMetricsQueries(metrics, { host: String(hostId), range });
@@ -33,7 +35,7 @@ function GraphCard({ graph, template, hostId, range }: { graph: HostGraph; templ
   } else {
     body = (
       <>
-        <TimeSeriesChart series={series} area={template?.area_fill !== false} yAxisName={template?.y_axis_label || undefined} />
+        <TimeSeriesChart series={series} downloadName={`${title} ${deviceName}`} area={template?.area_fill !== false} yAxisName={template?.y_axis_label || undefined} />
         {missing.length > 0 && <ChartNote text={`No data in this range for ${missing.join(', ')}.`} />}
       </>
     );

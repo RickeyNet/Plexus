@@ -175,7 +175,14 @@ export function InterfaceDetail({
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Traffic</div>
             {traffic.some((s) => s.data.length > 0) ? (
-              <HostChart hostId={hostId} height={180} area yAxisName="bps" series={traffic} />
+              <HostChart
+                hostId={hostId}
+                height={180}
+                area
+                yAxisName="bps"
+                downloadName={`Traffic ${name}`}
+                series={traffic}
+              />
             ) : (
               <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                 No traffic samples in this range.
@@ -185,7 +192,7 @@ export function InterfaceDetail({
           </div>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Errors and discards</div>
-            <InterfaceErrors hostId={hostId} range={range} ifIndex={ifIndex} />
+            <InterfaceErrors hostId={hostId} range={range} ifIndex={ifIndex} ifName={name} />
           </div>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>QoS</div>

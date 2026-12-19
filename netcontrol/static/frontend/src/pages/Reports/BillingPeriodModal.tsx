@@ -79,7 +79,7 @@ export function BillingPeriodModal({ periodId, onClose }: Props) {
               </div>
             )}
             {series.length ? (
-              <TimeSeriesChart series={series} yAxisName="Mbps" height={300} />
+              <TimeSeriesChart series={series} downloadName={`Billing usage ${[p.customer, p.circuit_name || p.hostname, p.if_name].filter(Boolean).join(' ') || `period ${p.id ?? ''}`}`} yAxisName="Mbps" height={300} />
             ) : (
               <EmptyState compact message="No usage samples for this period." />
             )}

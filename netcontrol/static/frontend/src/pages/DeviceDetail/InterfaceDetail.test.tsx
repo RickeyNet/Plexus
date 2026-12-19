@@ -12,9 +12,15 @@ const state = vi.hoisted(() => ({
   loading: false,
   neighbors: [] as unknown[],
   neighborsError: false,
+  chartProps: [] as Record<string, unknown>[],
 }));
 
-vi.mock('./HostChart', () => ({ HostChart: () => null }));
+vi.mock('./HostChart', () => ({
+  HostChart: (props: Record<string, unknown>) => {
+    state.chartProps.push(props);
+    return null;
+  },
+}));
 vi.mock('./ErrorTrendingTab', () => ({ InterfaceErrors: () => null }));
 vi.mock('./QosTab', () => ({ InterfaceQos: () => null }));
 vi.mock('@/api/deviceDetail', () => ({
@@ -60,6 +66,13 @@ describe('InterfaceDetail load and optics', () => {
     state.loading = false;
     state.neighbors = [];
     state.neighborsError = false;
+    state.chartProps = [];
+  });
+
+  it('names the saved traffic chart after the interface', () => {
+    render(ifData([{ in_rate_bps: 5, out_rate_bps: 6 }]));
+    expect(state.chartProps).toHaveLength(1);
+    expect(state.chartProps[0].downloadName).toBe('Traffic Te1/0/1');
   });
 
   it('shows speed, utilization percent and rates', () => {

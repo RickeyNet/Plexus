@@ -340,6 +340,7 @@ function AlertValueSection({ alert }: { alert: MonitoringAlertDetail['alert'] })
         <>
           <TimeSeriesChart
             series={series}
+            downloadName={`${alert.metric} ${alert.hostname || alert.subject_name || `alert ${alert.id}`}`}
             yAxisName={alert.metric}
             threshold={threshold}
             annotations={annotations}

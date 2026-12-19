@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { downloadChartCsv } from './chartCsv';
+import { chartDownloadName } from './chartName';
 import { downloadChartPng } from './chartImage';
 import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFormat';
 import { chartStats, formatStat } from './chartStats';
@@ -121,7 +122,7 @@ export function TimeSeriesChart({
   secondAxis,
   syncGroup,
   timeWindow,
-  downloadName = 'chart',
+  downloadName,
   noDownload = false,
 }: TimeSeriesChartProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -332,7 +333,7 @@ export function TimeSeriesChart({
     const chart = chartRef.current;
     try {
       if (!chart) throw new Error('no chart');
-      downloadChartPng(chart, downloadName);
+      downloadChartPng(chart, chartDownloadName(downloadName, series, yAxisName));
       setSaveError(false);
     } catch {
       setSaveError(true);
@@ -341,7 +342,7 @@ export function TimeSeriesChart({
 
   const saveCsv = () => {
     try {
-      downloadChartCsv(series, downloadName);
+      downloadChartCsv(series, chartDownloadName(downloadName, series, yAxisName));
       setCsvError(false);
     } catch {
       setCsvError(true);

@@ -410,7 +410,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
                   >
                     {name}
                   </div>
-                  <HostChart hostId={hostId} height={180} area yAxisName="bps" series={series} />
+                  <HostChart hostId={hostId} height={180} area yAxisName="bps" series={series} downloadName={`Traffic ${name}`} />
                   <ChartNote text={note} />
                 </div>
               );

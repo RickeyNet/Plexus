@@ -141,6 +141,7 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
             extras={extras}
             limit={raw.limit}
             order={raw.order}
+            title={panel.title || metric}
           />
         )}
       </div>
@@ -166,9 +167,11 @@ interface PanelBodyProps {
   extras?: { metric: string; items: MetricSample[] }[];
   limit?: unknown;
   order?: string;
+  /** Names the saved chart image. */
+  title: string;
 }
 
-function PanelBody({ chartType, metric, items, isPending, error, annotations, extras = [], limit, order }: PanelBodyProps) {
+function PanelBody({ chartType, metric, items, isPending, error, annotations, extras = [], limit, order, title }: PanelBodyProps) {
   if (isPending) {
     return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
   }
@@ -233,7 +236,7 @@ function PanelBody({ chartType, metric, items, isPending, error, annotations, ex
     ? [toSeries(items, metric), ...extras.map((e) => toSeries(e.items, e.metric))].flat()
     : toSeries(items, '');
   return (
-    <TimeSeriesChart series={series} area annotations={annotations} height="100%" />
+    <TimeSeriesChart series={series} downloadName={title} area annotations={annotations} height="100%" />
   );
 }
 

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   samples: {} as Record<string, unknown[]>,
 }));
 
+vi.mock('./useDeviceName', () => ({ useDeviceName: () => 'edge-sw1' }));
 vi.mock('@/api/graphTemplates', () => ({ useHostGraphs: () => state.graphs }));
 vi.mock('@tanstack/react-query', async (orig) => ({
   ...(await orig<typeof import('@tanstack/react-query')>()),
@@ -19,7 +20,7 @@ vi.mock('@/api/dashboard', () => ({
   useExtraMetricsQueries: (metrics: string[]) => metrics.map((m) => ({ data: { data: state.samples[m] ?? [] }, isLoading: false })),
 }));
 vi.mock('@/lib/echart', () => ({
-  TimeSeriesChart: ({ series }: { series: { name: string }[] }) => <div data-chart>{series.map((s) => s.name).join('|')}</div>,
+  TimeSeriesChart: ({ series, downloadName }: { series: { name: string }[]; downloadName?: string }) => <div data-chart data-download={downloadName}>{series.map((s) => s.name).join('|')}</div>,
 }));
 
 const item = (id: number, metric: string, label: string) => ({
@@ -38,7 +39,7 @@ describe('GraphTemplatesSection', () => {
     state.samples = { cpu_percent: [{ sampled_at: '2026-12-18 10:00:00', value: 12 }] };
     const html = render();
     expect(html).toContain('Branch CPU');
-    expect(html).toContain('<div data-chart="true">CPU</div>');
+    expect(html).toContain('data-download="Branch CPU edge-sw1">CPU</div>');
   });
 
   it('draws the series it has and names a metric with no samples', () => {

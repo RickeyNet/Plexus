@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   hostWritable: true,
   pendingKey: null as string | null,
   buttons: [] as ButtonProps[],
+  chartProps: [] as Array<Record<string, unknown>>,
   mutateAsync: vi.fn(),
   alert: vi.fn(),
 }));
@@ -30,7 +31,12 @@ const state = vi.hoisted(() => ({
 // The alert marks need a time range and a query client, which these server renders have none of.
 vi.mock('./HostChart', async () => {
   const { TimeSeriesChart } = await import('@/lib/echart');
-  return { HostChart: ({ hostId: _hostId, ...props }: { hostId?: number | null } & Record<string, unknown>) => <TimeSeriesChart series={[]} {...props} /> };
+  return {
+    HostChart: ({ hostId: _hostId, ...props }: { hostId?: number | null } & Record<string, unknown>) => {
+      state.chartProps.push(props);
+      return <TimeSeriesChart series={[]} {...props} />;
+    },
+  };
 });
 vi.mock('@/components/BusyButton', () => ({
   BusyButton: (props: ButtonProps) => {
@@ -150,6 +156,7 @@ beforeEach(() => {
   state.hostWritable = true;
   state.pendingKey = null;
   state.buttons = [];
+  state.chartProps = [];
   state.mutateAsync.mockReset();
   state.mutateAsync.mockResolvedValue(CRITICAL);
   state.alert.mockReset();
@@ -193,6 +200,13 @@ describe('InterfaceTab', () => {
     const unpolled = render({ bucket_seconds, data, latest: [] });
     expect(unpolled).toContain('2 Interfaces');
     expect(unpolled).toContain('3.00 Mbps');
+  });
+
+  it('names each traffic chart download after its interface', () => {
+    render(BUCKETED);
+    const names = state.chartProps.map((p) => p.downloadName);
+    expect(names).toContain('Traffic Gi1/0/1');
+    expect(names).toContain('Traffic Gi1/0/2');
   });
 
   it('does not label the newest samples as averages', () => {

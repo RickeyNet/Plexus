@@ -357,6 +357,7 @@ function SlaChart({
       ) : (
         <TimeSeriesChart
           series={series}
+          downloadName={`SLA daily ${label}`}
           area
           unit={unit}
           yAxisName={unit.trim()}

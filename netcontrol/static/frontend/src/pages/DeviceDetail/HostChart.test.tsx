@@ -9,7 +9,10 @@ const state = vi.hoisted(() => ({
   changeArgs: [] as unknown[][],
   deploymentArgs: [] as unknown[][],
   annotations: [] as unknown[][],
+  names: [] as (string | undefined)[],
 }));
+
+vi.mock('./useDeviceName', () => ({ useDeviceName: () => 'edge-sw1' }));
 
 vi.mock('@/api/dashboard', () => ({
   useHostAlertMarks: (...args: unknown[]) => {
@@ -27,7 +30,8 @@ vi.mock('@/api/dashboard', () => ({
 }));
 vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '7d' }) }));
 vi.mock('@/lib/echart', () => ({
-  TimeSeriesChart: (props: { annotations?: unknown[] }) => {
+  TimeSeriesChart: (props: { annotations?: unknown[]; downloadName?: string }) => {
+    state.names.push(props.downloadName);
     state.annotations.push(props.annotations ?? []);
     return null;
   },
@@ -58,11 +62,17 @@ describe('HostChart', () => {
   beforeEach(() => {
     state.args = [];
     state.annotations = [];
+    state.names = [];
     state.events = [];
     state.changes = [];
     state.deployments = [];
     state.changeArgs = [];
     state.deploymentArgs = [];
+  });
+
+  it('adds the device to the name of the saved chart', () => {
+    renderToStaticMarkup(<HostChart hostId={7} series={SERIES} downloadName="CPU %" />);
+    expect(state.names).toEqual(['CPU % edge-sw1']);
   });
 
   it('asks for the alerts of this device over the page range', () => {

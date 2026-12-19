@@ -489,7 +489,7 @@ function OverviewTab({
       <ChartCard title="CPU %" query={cpu} name="CPU %" focused={focus === 'cpu_percent'}>
         {(series) => (
           <>
-            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} downloadName="CPU %" />
             <ChartNote text={cpuBand.caption} />
           </>
         )}
@@ -497,7 +497,7 @@ function OverviewTab({
       <ChartCard title="Memory %" query={mem} name="Memory %" focused={focus === 'memory_percent'}>
         {(series) => (
           <>
-            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} downloadName="Memory %" />
             <ChartNote text={memBand.caption} />
           </>
         )}
@@ -505,7 +505,7 @@ function OverviewTab({
       <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
         {(series) => (
           <>
-            <HostChart hostId={hostId} series={series} area yAxisName="ms" band={rtBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="ms" band={rtBand.band} downloadName="Response time" />
             <ChartNote text={rtBand.caption} />
           </>
         )}
@@ -513,7 +513,7 @@ function OverviewTab({
       <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
         {(series) => (
           <>
-            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} band={plBand.band} />
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} band={plBand.band} downloadName="Packet loss" />
             <ChartNote text={plBand.caption} />
           </>
         )}
@@ -556,28 +556,28 @@ function UpsOverviewTab({
       }}
     >
       <ChartCard title="Battery Capacity %" query={battery} name="Battery %">
-        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} downloadName="Battery capacity %" />}
       </ChartCard>
       <ChartCard title="Output Load %" query={load} name="Load %">
-        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} downloadName="Output load %" />}
       </ChartCard>
       <ChartCard title="Runtime Left (min)" query={runtime} name="Runtime">
-        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="min" yMin={0} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="min" yMin={0} downloadName="Runtime left" />}
       </ChartCard>
       <ChartCard title="Input / Output Voltage (V)" query={inVolts} name="Input" second={{ query: outVolts, name: 'Output' }}>
-        {(series) => <HostChart hostId={hostId} series={series} yAxisName="V" />}
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="V" downloadName="Input and output voltage" />}
       </ChartCard>
       <ChartCard title="Input Frequency (Hz)" query={inHertz} name="Input frequency">
-        {(series) => <HostChart hostId={hostId} series={series} yAxisName="Hz" />}
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="Hz" downloadName="Input frequency" />}
       </ChartCard>
       <ChartCard title="Temperature (°C)" query={batteryTemp} name="Battery" second={{ query: probeTemp, name: 'Probe' }}>
-        {(series) => <HostChart hostId={hostId} series={series} yAxisName="°C" />}
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="°C" downloadName="Temperature" />}
       </ChartCard>
       <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
-        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="ms" />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="ms" downloadName="Response time" />}
       </ChartCard>
       <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
-        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} downloadName="Packet loss" />}
       </ChartCard>
     </div>
   );
@@ -706,7 +706,7 @@ function FocusedMetricChart({
   return (
     <section aria-label={`${label} chart`} className="stack stack-sm">
       <ChartCard title={label} query={query} name={label} focused>
-        {(series) => <HostChart hostId={hostId} series={series} area yAxisName={unit || undefined} unit={unit || undefined} />}
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName={unit || undefined} unit={unit || undefined} downloadName={label} />}
       </ChartCard>
       <div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
