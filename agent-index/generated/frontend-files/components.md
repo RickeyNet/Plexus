@@ -76,7 +76,7 @@
 - `SecretsMaskedNote.tsx`: Shown above configuration text the server returned with `secrets_masked`.
 - `SegmentedControl.tsx`: Mutually exclusive button group for a small set of choices (time range, list/canvas view, open/resolved filter).
 - `ShowMoreButton.tsx`: The "Show more" control for a list capped by `useShowMore`.
-- `Sidebar.tsx`: Navigation mirrors the legacy SPA sidebar (netcontrol/static/index.html).
+- `Sidebar.tsx`: exports Sidebar
 - `SortableTh.tsx`: A sortable column header: a real button inside the `<th>`, with `aria-sort` on the cell and an arrow on the active column.
 - `StarfieldCanvas.tsx`: exports StarfieldCanvas
 - `StatTile.tsx`: exports StatTileProps, StatTile, StatGridProps, StatGrid
@@ -95,5 +95,6 @@
 - `menuNav.ts`: Keyboard navigation for <Menu>, kept apart from Menu.tsx so it can be unit tested (component files may only export components).
 - `modalFocus.ts`: Focus-trap helpers for <Modal>, kept apart from Modal.tsx so they can be unit tested (component files may only export components).
 - `modalFormTesting.ts`: The attributes of the button labelled `label` in rendered markup.
+- `navItems.tsx`: The page list shared by the sidebar (and the new top bar).
 - `navVisibility.ts`: Sidebar visibility rules, kept apart from Sidebar.tsx so they can be unit tested (Sidebar.tsx may only export components).
 - `useConfirmDelete.ts`: Asks to delete a record (naming it), deletes it, and explains a refusal: a 409 says what still uses the record.

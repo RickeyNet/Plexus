@@ -45,6 +45,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `UpdateBanner.test.tsx`
 - `menuNav.test.ts`
 - `modalFocus.test.ts`
+- `navItems.test.tsx`
 - `navVisibility.test.ts`
 
 ## netcontrol/static/frontend/src/lib/
@@ -52,6 +53,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `accessGroups.test.ts`
 - `addSource.test.ts`
 - `alertMarks.test.ts`
+- `appearance.test.ts`: @vitest-environment jsdom
 - `baselineBand.test.ts`: The learned normal band laid over a time chart: each UTC hour held to the band of its weekday and hour, runs of equal hours merged.
 - `breadcrumbs.test.ts`
 - `bulkImport.test.ts`

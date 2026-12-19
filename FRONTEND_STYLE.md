@@ -478,7 +478,7 @@ adding `react-hook-form` - but not before.
   `src/lib/pageLoaders.ts`, its `lazy()` import at the top of `App.tsx`,
   the route in the block, and a label entry to `LABELS` in
   `src/lib/breadcrumbs.ts`.
-- Sidebar entries live in `components/Sidebar.tsx`. Each nav item has:
+- Sidebar entries live in `components/navItems.tsx`. Each nav item has:
   - `to` - the route path
   - `feature` - backend feature key for per-user gating
   - `visKey` - admin-side visibility key (groups multiple entries
