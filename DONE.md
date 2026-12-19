@@ -1142,10 +1142,10 @@ the guide and takes the nearest step that keeps the rules.
 
 ## Monitoring Parity Backlog (2026-12-12 to 2026-12-18, from MC-22)
 
-What the monitoring feature still lacks against SolarWinds NPM, Catalyst
+What the monitoring feature still lacked against SolarWinds NPM, Catalyst
 Center Assurance and NetBrain, and the work MC-01 to MC-21 (`DONE.md`) left over, most
 valuable first. Each gap was checked against the code on 2026-12-12; the
-"Extends" item is the open TODO item it belongs to (finish it there or here,
+"Extends" item was the open TODO item it belongs to (finished there or here,
 not both). Already at parity, not listed: device 360 (health header with every
 open reason, Timeline, row details, `netcontrol/host_health.py`), what to
 check per alert (`netcontrol/alert_guidance.py`), root cause of a down host
@@ -1155,40 +1155,44 @@ monitoring overlay, path trace, path tests and probes, CPU / memory / route
 capacity estimates, availability, compliance, interface and IPAM reports,
 wireless AP state and clients count, time-of-day metric baselines
 (`netcontrol/routes/baseline_alerting.py`) and remote pollers for the SNMP
-and ping poll (`docs/remote-pollers.md`). Open TODO items that already name a
-parity gap stay where they are: NOC wall dashboard mode, rogue APs and an AP
+and ping poll (`docs/remote-pollers.md`). Open TODO items that already named a
+parity gap stayed where they were: NOC wall dashboard mode, rogue APs and an AP
 map, what-if failure simulation, device lifecycle (EoL), power and
 environment.
 
 **Second review (2026-12-12).** Five read-only audits of the code (collection,
 alerting, user interface, troubleshooting, reliability and scale) added MP-15
-to MP-67 below: bugs first, then scale, then the gaps MP-01 to MP-14 did not
+to MP-67: bugs first, then scale, then the gaps MP-01 to MP-14 did not
 name. A claim marked *unverified* was read from the code and not run; its
-mission proves it with a failing test before changing anything, and ticks the
+mission proved it with a failing test before changing anything, and ticked the
 item "not a bug" with the test kept when the code was right.
 
-**How the director works it.** One mission per item, in the run order below. A
-mission reads this block, its own item and one guide
+**Closed 2026-12-18.** MP-01 to MP-65 are done and ticked below, each with its
+`Done` note and `Left:`. MP-66 and MP-67 were never queued (each needs a
+choice first) and stay open in `TODO.md` under "Not queued". The notes that
+follow describe how the backlog was worked, for the record.
+
+**How the director worked it.** One mission per item, in the run order below. A
+mission read this block, its own item and one guide
 (`agent-index/backend/monitoring.md`; a user interface item
 `agent-index/frontend/monitoring-ux.md`; a path item
-`agent-index/backend/integrations.md`); it greps `agent-index/generated/` for
-anything else and does not read the other items. An item's finish line is its
-**Finish** sentence; MP-01 to MP-14 have none: theirs is everything the item
-names, built, tested and in its user guide. Every item ends the same way: the
-covering tests pass as CI runs them (run-tests-locally skill), `python
-tools/verify.py --strict <changed paths>` passes, the guides and user docs it
-touched are true, a schema change has its migration, and the item is ticked
-with `*Done <date>: what changed; files: ...*`. Work left over is written
-into the item as `Left:`, never dropped. A prerequisite item that is not
-ticked stops the mission: it says so and changes nothing. The vendor parity
-standard and the no-live-data rule of `AGENTS.md` hold throughout.
+`agent-index/backend/integrations.md`); it grepped `agent-index/generated/` for
+anything else and did not read the other items. An item's finish line was its
+**Finish** sentence; MP-01 to MP-14 had none: theirs was everything the item
+names, built, tested and in its user guide. Every item ended the same way: the
+covering tests passed as CI runs them (run-tests-locally skill), `python
+tools/verify.py --strict <changed paths>` passed, the guides and user docs it
+touched were true, a schema change had its migration, and the item was ticked
+with `*Done <date>: what changed; files: ...*`. Work left over was written
+into the item as `Left:`, never dropped. A prerequisite item that was not
+ticked stopped the mission. The vendor parity standard and the no-live-data
+rule of `AGENTS.md` held throughout.
 
-Run order: bugs MP-15 to MP-25; scale MP-26 to MP-33; check MP-34; alerting
+Run order used: bugs MP-15 to MP-25; scale MP-26 to MP-33; check MP-34; alerting
 MP-03, MP-35 to MP-39, MP-05, MP-40 to MP-42, MP-02, MP-01; collection MP-43,
 MP-44, MP-07, MP-08, MP-45 to MP-49, MP-12; check MP-50; troubleshooting
 MP-51, MP-09, MP-52 to MP-54, MP-06, MP-55, MP-56, MP-11; user interface
-MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65. MP-66 and MP-67 are
-not queued (each needs a choice first).
+MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
 
 - [x] **MP-01 [M]: Baseline rules in the UI and the band on charts** -
   `/api/baseline-rules` and `/api/baselines/{host_id}/{metric}/chart` exist
