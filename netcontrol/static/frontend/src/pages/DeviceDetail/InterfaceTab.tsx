@@ -48,7 +48,7 @@ import {
 } from './format';
 import { InterfaceChoicesCard } from './InterfaceChoicesCard';
 import { interfaceRows, trafficSeries } from './interfaceTraffic';
-import { interfaceTrends } from './interfaceTrend';
+import { interfaceTrends, trendScale } from './interfaceTrend';
 import { TrendCell } from './TrendCell';
 import { typeLabel } from './interfaceChoices';
 import {
@@ -57,6 +57,7 @@ import {
   INTERFACE_COMPARATORS,
   INTERFACE_FIRST_DIR,
   INTERFACE_TIE_BREAK,
+  statusCounts,
   type InterfaceColumn,
 } from './interfaceTable';
 
@@ -193,6 +194,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
   const sortProps: TableSortProps = { sort: sorting.sort, onSort: sorting.toggle };
   // One pass over the samples already loaded: the rows draw from this, none asks for its own.
   const trends = useMemo(() => interfaceTrends(tsInterfaces), [tsInterfaces]);
+  const trendMax = useMemo(() => trendScale(trends.values()), [trends]);
 
   // Summary bar chart of top 20 interfaces by utilization
   const summaryData = useMemo(() => {
@@ -253,13 +255,9 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
   const missing = control
     ? missingCritical(critical.query.data, criticalTableNames(allMerged))
     : [];
-  const criticalDown = control
-    ? merged.filter((i) => i.status === 'down' && control.sources.has(i.name)).length
-    : 0;
-
-  const upCount = merged.filter((i) => i.status === 'up').length;
-  const downCount = merged.filter((i) => i.status === 'down').length;
-  const adminDownCount = merged.filter((i) => i.status === 'admin_down').length;
+  // Badges describe the whole device, not the rows the search left.
+  const counts = statusCounts(allMerged, control ? control.sources : null);
+  const { up: upCount, down: downCount, adminDown: adminDownCount, criticalDown } = counts;
 
   return (
     <div className="stack">
@@ -355,7 +353,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         }}
       >
         <SectionCard title={`Physical Interfaces (${physicals.length})`}>
-          <FullInterfaceTable interfaces={physicals} critical={control} links={links} sortProps={sortProps} trends={trends} />
+          <FullInterfaceTable interfaces={physicals} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
         </SectionCard>
         <SectionCard title={`VLANs (${vlans.length})`}>
           <VlanTable interfaces={vlans} links={links} sortProps={sortProps} />
@@ -372,17 +370,17 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         >
           {portChannels.length > 0 && (
             <SectionCard title={`Port-Channels (${portChannels.length})`}>
-              <CompactInterfaceTable interfaces={portChannels} critical={control} links={links} sortProps={sortProps} trends={trends} />
+              <CompactInterfaceTable interfaces={portChannels} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
             </SectionCard>
           )}
           {tunnels.length > 0 && (
             <SectionCard title={`Tunnels (${tunnels.length})`}>
-              <CompactInterfaceTable interfaces={tunnels} critical={control} links={links} sortProps={sortProps} trends={trends} />
+              <CompactInterfaceTable interfaces={tunnels} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
             </SectionCard>
           )}
           {other.length > 0 && (
             <SectionCard title={`Loopback / Management / Other (${other.length})`}>
-              <CompactInterfaceTable interfaces={other} links={links} sortProps={sortProps} trends={trends} />
+              <CompactInterfaceTable interfaces={other} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
             </SectionCard>
           )}
         </div>
@@ -517,12 +515,14 @@ function FullInterfaceTable({
   links,
   sortProps,
   trends,
+  trendMax,
 }: {
   interfaces: MergedInterface[];
   critical: CriticalControl | null;
   links: RowLinks;
   sortProps: TableSortProps;
   trends: Map<number, number[]>;
+  trendMax: number;
 }) {
   if (!interfaces.length)
     return (
@@ -568,7 +568,7 @@ function FullInterfaceTable({
                 <UtilBar pct={i.utilization_pct} />
               </td>
               <td>
-                <TrendCell trend={trends.get(i.if_index)} />
+                <TrendCell trend={trends.get(i.if_index)} scale={trendMax} />
               </td>
             </tr>
           ))}
@@ -644,12 +644,14 @@ function CompactInterfaceTable({
   links,
   sortProps,
   trends,
+  trendMax,
 }: {
   interfaces: MergedInterface[];
   critical?: CriticalControl | null;
   links: RowLinks;
   sortProps: TableSortProps;
   trends: Map<number, number[]>;
+  trendMax: number;
 }) {
   if (!interfaces.length) return null;
   return (
@@ -689,7 +691,7 @@ function CompactInterfaceTable({
               <td>{formatRate(i.in_rate_bps)}</td>
               <td>{formatRate(i.out_rate_bps)}</td>
               <td>
-                <TrendCell trend={trends.get(i.if_index)} />
+                <TrendCell trend={trends.get(i.if_index)} scale={trendMax} />
               </td>
             </tr>
           ))}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { InterfaceTimeSeriesEntry } from '@/api/deviceDetail';
 
-import { interfaceTrends, MAX_TREND_POINTS, trendPath } from './interfaceTrend';
+import { interfaceTrends, MAX_TREND_POINTS, trendScale, trendSegments } from './interfaceTrend';
 
 const row = (over: Partial<InterfaceTimeSeriesEntry>): InterfaceTimeSeriesEntry => ({
   if_index: 1,
@@ -54,9 +54,41 @@ describe('interfaceTrends', () => {
   });
 });
 
-describe('trendPath', () => {
-  it('draws flat traffic as a middle line and a rise from bottom to top', () => {
-    expect(trendPath([5, 5], 80, 20)).toBe('0.0,10.0 80.0,10.0');
-    expect(trendPath([0, 10], 80, 20)).toBe('0.0,18.0 80.0,2.0');
+describe('gaps', () => {
+  const at = (min: number, v: number) => row({ in_rate_bps: v, sampled_at: new Date(Date.UTC(2026, 0, 1, 0, min)).toISOString() });
+
+  it('marks a long wait between samples so the line breaks there', () => {
+    const t = interfaceTrends([at(0, 1), at(5, 2), at(10, 3), at(60, 4), at(65, 5)]).get(1)!;
+    expect(t).toEqual([1, 2, 3, NaN, 4, 5]);
+  });
+
+  it('keeps a gap marker when a long range is thinned', () => {
+    const rows = [...Array.from({ length: 300 }, (_, n) => at(n, 5)), ...Array.from({ length: 300 }, (_, n) => at(2000 + n, 5))];
+    const t = interfaceTrends(rows).get(1)!;
+    expect(t).toHaveLength(MAX_TREND_POINTS);
+    expect(t.filter(Number.isNaN)).toHaveLength(1);
+    expect(Number.isNaN(t[0])).toBe(false);
+    expect(Number.isNaN(t[t.length - 1])).toBe(false);
+  });
+});
+
+describe('trendSegments', () => {
+  it('draws a rise from the bottom to the top of its own peak, and zero traffic on the bottom edge', () => {
+    expect(trendSegments([0, 10], 80, 20)).toEqual(['0.0,18.0 80.0,2.0']);
+    expect(trendSegments([0, 0], 80, 20)).toEqual(['0.0,18.0 80.0,18.0']);
+  });
+
+  it('draws flat traffic high on the scale, not as a middle line', () => {
+    expect(trendSegments([5, 5], 80, 20)).toEqual(['0.0,2.0 80.0,2.0']);
+  });
+
+  it('uses one shared scale so a quiet row stays low beside a busy one', () => {
+    const max = trendScale([[1000, 1000], [10, 10]]);
+    expect(max).toBe(1000);
+    expect(trendSegments([10, 10], 80, 20, max)).toEqual(['0.0,17.8 80.0,17.8']);
+  });
+
+  it('splits at a gap and draws a lone reading as a dot', () => {
+    expect(trendSegments([2, 4, NaN, 4], 90, 20, 4)).toEqual(['0.0,10.0 30.0,2.0', '90.0,2.0 90.0,2.0']);
   });
 });
