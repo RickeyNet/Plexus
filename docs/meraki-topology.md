@@ -1080,7 +1080,9 @@ Mutes: `GET` and `POST /api/availability/topology/mutes` and
 `DELETE /api/availability/topology/mutes/{id}` for one at a time.
 `POST /api/availability/topology/mutes/bulk` mutes 1 to 500 entities with one
 `reason` (`entities`, each with `provider`, `org_ref`, `entity_type` and
-`entity_id`): all of them or, on an error, none.
+`entity_id`): all of them or, on an error, none. An entity that is already muted is
+skipped, keeping its reason and author; each returned mute has `created`, false for
+a skipped one.
 `POST /api/availability/topology/mutes/bulk-delete` deletes 1 to 500 mutes by
 `ids`; an id already gone is skipped.
 
