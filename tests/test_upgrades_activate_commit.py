@@ -950,6 +950,53 @@ async def test_read_timeout_budget_is_shared_with_offline_wait(monkeypatch: pyte
     assert any("neither finished nor dropped" in msg for _lvl, msg in _patched["emits"])
 
 
+def test_activate_budget_grows_with_stack_members() -> None:
+    one = upgrades._activate_down_timeouts(False, False, 1)
+    assert one == (upgrades.DEFAULT_DOWN_TIMEOUT, upgrades.DEFAULT_DOWN_TIMEOUT)
+    assert upgrades._activate_down_timeouts(False, True, 0) == (upgrades.REDUNDANT_DOWN_TIMEOUT,) * 2
+    four, cap = upgrades._activate_down_timeouts(False, True, 4)
+    # Seen on a 4-member stack: 11 to 12 minutes before the reload. At least three times that.
+    assert four >= 3 * 12 * 60 and cap == upgrades.REDUNDANT_DOWN_TIMEOUT
+    sizes = [upgrades._activate_down_timeouts(False, True, n)[0] for n in range(2, 9)]
+    assert sizes == sorted(set(sizes)) and sizes[0] > upgrades.REDUNDANT_DOWN_TIMEOUT
+    # ISSU keeps its own window when that is the longer one.
+    assert upgrades._activate_down_timeouts(True, True, 2)[0] == upgrades.ISSU_DOWN_TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_stack_activate_is_read_for_the_stack_budget(monkeypatch: pytest.MonkeyPatch, _patched) -> None:
+    """A 4-member stack still working after the prompt wait is read for its
+    wider budget, and the offline wait keeps the usual window."""
+    monkeypatch.setattr(upgrades, "ACTIVATE_REPLY_POLL_INTERVAL", 0)
+    seen: dict = {}
+
+    async def fake_stack(_conn):
+        return {str(n): "Ready" for n in range(1, 5)}
+
+    async def fake_read(conn, campaign_id, dev_id, ip, budget):
+        seen["budget"] = budget
+        return "prompt", "SUCCESS: install_activate x\nlab-sw-1#"
+
+    async def fake_wait_for_down(ip, **kw):
+        seen["timeout"] = kw["timeout"]
+        return True
+
+    monkeypatch.setattr(upgrades, "_read_stack_members", fake_stack)
+    monkeypatch.setattr(upgrades, "_read_activate_reply", fake_read)
+    monkeypatch.setattr(upgrades, "_wait_for_down", fake_wait_for_down)
+    conn = _InstallConn(
+        ["17.15.04", "17.15.05", "17.15.05"],
+        [_READY, _TARGET_COMMITTED],
+        activate=ReadTimeout("Pattern not detected"),
+    )
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
+    expected = upgrades.STACK_DOWN_TIMEOUT_BASE + 4 * upgrades.STACK_MEMBER_DOWN_TIMEOUT
+    assert seen["budget"] == expected
+    assert any(f"up to {expected // 60} minutes" in msg for _lvl, msg in _patched["emits"])
+    assert 0 < seen["timeout"] <= upgrades.REDUNDANT_DOWN_TIMEOUT
+
+
 @pytest.mark.asyncio
 async def test_dropped_session_is_still_a_reload(_patched) -> None:
     conn = _InstallConn(

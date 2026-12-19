@@ -2307,6 +2307,16 @@ REDUNDANT_VERIFY_WAIT = 2400
 DEFAULT_DOWN_TIMEOUT = 300
 REDUNDANT_DOWN_TIMEOUT = 600
 
+# A stack runs the package checks and provisioning of ``install activate``
+# on every member before it reloads, with the SSH session still open: about
+# 3 minutes a member was seen on a 4-member 9300 stack (11 to 12 minutes in
+# all).  The budget is several times that, so a slow member, slow flash or
+# a full stack of 8 is still read to its end: 4 members get 42 minutes, 8
+# get 74.  A failure line or the session closing ends the wait at once, so
+# the width only costs time when the switch is silent and still connected.
+STACK_DOWN_TIMEOUT_BASE = 600
+STACK_MEMBER_DOWN_TIMEOUT = 480
+
 # ISSU: standby reloads onto the new image, SSO switchover drops our
 # session, then the old active reloads as the new standby.
 ISSU_VERIFY_WAIT = 3600
@@ -2336,6 +2346,27 @@ _DO_NOT_POWER_CYCLE = (
 # channel is read afterwards while the switch is still working on it.
 ACTIVATE_READ_TIMEOUT = 120
 ACTIVATE_REPLY_POLL_INTERVAL = 3
+
+
+def _activate_down_timeouts(issu: bool, redundant: bool, stack_members: int) -> tuple[int, int]:
+    """``(down_timeout, offline_cap)`` for an activate.
+
+    ``down_timeout`` bounds reading a still-running activate plus the wait
+    for the switch to go offline; a stack of two or more members widens it
+    by its member count (``STACK_MEMBER_DOWN_TIMEOUT``).  ``offline_cap`` is
+    the most of it the offline wait alone may use: the window without the
+    stack allowance, so a stack that never reloads is not waited on for the
+    whole widened budget.
+    """
+    if issu:
+        base = ISSU_DOWN_TIMEOUT
+    elif redundant:
+        base = REDUNDANT_DOWN_TIMEOUT
+    else:
+        base = DEFAULT_DOWN_TIMEOUT
+    if stack_members > 1:
+        return max(base, STACK_DOWN_TIMEOUT_BASE + STACK_MEMBER_DOWN_TIMEOUT * stack_members), base
+    return base, base
 
 
 def _install_add_timeout(options: dict, redundant: bool) -> int:
@@ -4466,13 +4497,18 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
         # widened when the in-service path is used.  ``down_timeout`` also
         # bounds how long a still-running activate is read below.
         # A modular chassis reloads every line card even with one
-        # supervisor, so it gets the redundant chassis' windows.
+        # supervisor, so it gets the redundant chassis' windows.  A stack
+        # gets more of ``down_timeout`` per member
+        # (``_activate_down_timeouts``).
         if issu:
-            default_verify_wait, down_timeout = ISSU_VERIFY_WAIT, ISSU_DOWN_TIMEOUT
+            default_verify_wait = ISSU_VERIFY_WAIT
         elif chassis_redundant or chassis_modular:
-            default_verify_wait, down_timeout = REDUNDANT_VERIFY_WAIT, REDUNDANT_DOWN_TIMEOUT
+            default_verify_wait = REDUNDANT_VERIFY_WAIT
         else:
-            default_verify_wait, down_timeout = DEFAULT_VERIFY_WAIT, DEFAULT_DOWN_TIMEOUT
+            default_verify_wait = DEFAULT_VERIFY_WAIT
+        down_timeout, offline_cap = _activate_down_timeouts(
+            issu, chassis_redundant or chassis_modular, len(baseline_stack)
+        )
         verify_wait = int(options.get("verify_wait", default_verify_wait))
         # A stack with a standby member also reports as redundant, so the
         # stack table is asked before the supervisor wording is used.
@@ -4610,8 +4646,9 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
             await _emit(campaign_id, dev_id, "info", "Waiting for switch to go offline...", host=ip)
             # Time already spent reading a still-running activate comes off
             # this budget; a session that dropped still gets a short window
-            # for the port to close.
-            down_remaining = max(down_timeout - reply_wait, 60 if session_dropped else 0)
+            # for the port to close.  A stack's wider budget is for that
+            # reading: the offline wait itself keeps the usual window.
+            down_remaining = max(min(down_timeout - reply_wait, offline_cap), 60 if session_dropped else 0)
             went_down = await _wait_for_down(
                 ip, timeout=down_remaining, check_interval=10, campaign_id=campaign_id, dev_id=dev_id
             )
