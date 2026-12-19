@@ -7,6 +7,7 @@ import { deviceGraphs, templateSeries } from './graphTemplateCharts';
 const state = vi.hoisted(() => ({
   graphs: { data: undefined as unknown, error: null as unknown, isLoading: false },
   template: undefined as unknown,
+  templateError: null as unknown,
   samples: {} as Record<string, unknown[]>,
 }));
 
@@ -14,7 +15,7 @@ vi.mock('./useDeviceName', () => ({ useDeviceName: () => 'edge-sw1' }));
 vi.mock('@/api/graphTemplates', () => ({ useHostGraphs: () => state.graphs }));
 vi.mock('@tanstack/react-query', async (orig) => ({
   ...(await orig<typeof import('@tanstack/react-query')>()),
-  useQueries: ({ queries }: { queries: unknown[] }) => queries.map(() => ({ data: state.template })),
+  useQueries: ({ queries }: { queries: unknown[] }) => queries.map(() => ({ data: state.template, error: state.templateError })),
 }));
 vi.mock('@/api/dashboard', () => ({
   useExtraMetricsQueries: (metrics: string[]) => metrics.map((m) => ({ data: { data: state.samples[m] ?? [] }, isLoading: false })),
@@ -53,6 +54,17 @@ describe('GraphTemplatesSection', () => {
   it('says so when no metric of the template has samples', () => {
     state.samples = {};
     expect(render()).toContain('Nothing is recorded for cpu_percent, route_count yet.');
+  });
+
+  it('says the template could not load instead of loading forever', () => {
+    state.graphs = { data: { host_graphs: [GRAPH] }, error: null, isLoading: false };
+    state.template = undefined;
+    state.templateError = new Error('Template not found');
+    const html = render();
+    state.templateError = null;
+    expect(html).toContain("Could not load this graph&#x27;s template");
+    expect(html).toContain('Template not found');
+    expect(html).not.toContain('Loading this graph');
   });
 
   it('says no template applies when the host has no graphs', () => {
