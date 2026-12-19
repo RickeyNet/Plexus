@@ -164,6 +164,10 @@ export function InterfaceDetail({
             <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Optic levels</div>
             {optics.isLoading ? (
               <LoadingState text="Loading optic alarms…" />
+            ) : optics.isError ? (
+              <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                The optic alarms could not be loaded, so this interface&apos;s optic state is unknown.
+              </p>
             ) : alarms.length > 0 ? (
               <ul style={{ margin: 0, paddingLeft: 'var(--space-4)', fontSize: '0.85rem' }}>
                 {alarms.map((a) => (

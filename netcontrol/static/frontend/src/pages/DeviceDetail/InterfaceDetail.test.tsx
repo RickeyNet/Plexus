@@ -10,6 +10,7 @@ import { InterfaceDetail } from './InterfaceDetail';
 const state = vi.hoisted(() => ({
   alerts: [] as unknown[],
   loading: false,
+  opticsError: false,
   neighbors: [] as unknown[],
   neighborsError: false,
   chartProps: [] as Record<string, unknown>[],
@@ -37,7 +38,7 @@ vi.mock('@/api/deviceNeighbors', () => ({
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/api/qos', () => ({ useHostQos: () => ({ data: undefined, isLoading: false }) }));
 vi.mock('@/api/monitoring', () => ({
-  useMonitoringAlerts: () => ({ data: { alerts: state.alerts }, isLoading: state.loading }),
+  useMonitoringAlerts: () => ({ data: state.opticsError ? undefined : { alerts: state.alerts }, isLoading: state.loading, isError: state.opticsError }),
 }));
 
 const poll = {
@@ -66,6 +67,7 @@ describe('InterfaceDetail load and optics', () => {
   beforeEach(() => {
     state.alerts = [];
     state.loading = false;
+    state.opticsError = false;
     state.neighbors = [];
     state.neighborsError = false;
     state.chartProps = [];
@@ -106,6 +108,13 @@ describe('InterfaceDetail load and optics', () => {
   it('tells that no optic level is held when no alarm is open', () => {
     const html = render(ifData([{ if_speed_mbps: 10000, utilization_pct: 1 }]));
     expect(html).toContain('No optic alarm is open for this interface');
+  });
+
+  it('says the optic alarms could not be loaded instead of reporting none open', () => {
+    state.opticsError = true;
+    const html = render(ifData([{ if_speed_mbps: 10000, utilization_pct: 1 }]));
+    expect(html).toContain('The optic alarms could not be loaded');
+    expect(html).not.toContain('No optic alarm is open');
   });
 });
 
