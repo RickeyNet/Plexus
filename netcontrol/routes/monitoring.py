@@ -4345,7 +4345,17 @@ async def monitoring_host_neighbors(request: Request, host_id: int):
     if readable is not None:
         ends &= readable
     names = {int(h["id"]): h for h in await db.get_hosts_by_ids(sorted(ends))}
-    return {"host_id": host_id, "neighbors": device_neighbors.neighbor_rows(host_id, links, names, readable)}
+    hidden: list[dict] = []
+    if readable is not None and any(
+        link.get("source_host_id") is None or link.get("target_host_id") is None for link in links
+    ):
+        # A link that never resolved to a host: match its announced name and
+        # address against the hosts the caller may not read.
+        hidden = [h for h in await db.get_all_hosts(thin=True) if int(h["id"]) not in readable]
+    return {
+        "host_id": host_id,
+        "neighbors": device_neighbors.neighbor_rows(host_id, links, names, readable, hidden),
+    }
 
 
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")
