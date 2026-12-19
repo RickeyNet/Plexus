@@ -201,3 +201,30 @@ def test_whole_group_deployment_mark_follows_the_hosts_it_ran_on(monkeypatch, re
     assert "recorded" in names(moved)
     assert "recorded" not in names(w["two"])
     assert "whole-group" in names(w["two"])  # no hosts recorded: today's group
+
+
+def test_deployment_with_unreadable_host_list_is_skipped_not_an_error(monkeypatch, request):
+    """A stored host list that is not valid JSON but still holds the host's id
+    passes the SQL narrowing; the exact check drops it and the rest still show."""
+    client = admin_client(monkeypatch, request)
+    w = _world()
+
+    async def _seed() -> None:
+        conn = await pg_raw.connect()
+        try:
+            cred = await conn.fetchval("SELECT id FROM credentials LIMIT 1")
+            await conn.execute(
+                """INSERT INTO deployments (name, group_id, credential_id, host_ids, status, started_at)
+                   VALUES ('garbled', $1, $2, $3, 'completed', '2026-01-02 10:15:00')""",
+                w["group"],
+                cred,
+                f"[{w['one']}, oops",
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_seed())
+
+    resp = client.get(f"/api/deployments/hosts/{w['one']}/marks", params=WINDOW)
+    assert resp.status_code == 200, resp.text
+    assert [d["name"] for d in resp.json()["deployments"]] == ["both", "whole-group", "only-one"]
