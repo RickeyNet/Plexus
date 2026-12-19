@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   create: vi.fn(),
   form: null as unknown,
   items: [] as unknown[],
+  truncated: false,
   alertArgs: [] as Record<string, unknown>[],
   alerts: { alerts: [] as unknown[], total: 0 },
   alertsError: null as Error | null,
@@ -33,7 +34,7 @@ vi.mock('@/api/dashboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/dashboard')>()),
   useMetricsQuery: (args: Record<string, unknown>) => {
     state.metricArgs.push(args);
-    return { data: { data: state.items }, isPending: false, error: null };
+    return { data: { data: state.items, truncated: state.truncated }, isPending: false, error: null };
   },
   useExtraMetricsQueries: (metrics: string[], args: Record<string, unknown>) => {
     state.extraArgs.push({ metrics, ...args });
@@ -109,6 +110,7 @@ beforeEach(() => {
   state.create.mockReset();
   state.form = null;
   state.items = [];
+  state.truncated = false;
   state.alertArgs = [];
   state.alerts = { alerts: [], total: 0 };
   state.alertsError = null;
@@ -210,6 +212,14 @@ describe('top list panel', () => {
 
   it('keeps the limit between 1 and 25 and falls back to 10', () => {
     expect([topListLimit(0), topListLimit('x'), topListLimit(3), topListLimit(99), topListLimit(undefined)]).toEqual([10, 10, 3, 25, 10]);
+  });
+
+  it('says so when the server cut the oldest samples, and stays quiet otherwise', () => {
+    state.items = SAMPLES;
+    const panel = { ...PANEL, chart_type: 'toplist', metric_query_json: JSON.stringify({ metric: 'cpu_percent', host: '*' }) };
+    expect(renderPanel({}, panel)).not.toContain('oldest were left out');
+    state.truncated = true;
+    expect(renderPanel({}, panel)).toContain('oldest were left out');
   });
 
   it('draws the ranked rows of the panel, scoped to its group', () => {

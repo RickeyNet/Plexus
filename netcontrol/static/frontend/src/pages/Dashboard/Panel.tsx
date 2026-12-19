@@ -145,6 +145,12 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
           />
         )}
       </div>
+      {/* The server's row cap cut the oldest samples: averages and rankings cover a shorter span than the range. */}
+      {query.data?.truncated && !isAlertList && !isStatus && !isText && (
+        <div className="text-muted" role="note" style={{ fontSize: '0.75rem' }}>
+          Too many samples for this range: the oldest were left out, so averages and rankings cover a shorter span. Pick a shorter range or fewer hosts.
+        </div>
+      )}
       {/* A chart of hosts names each under it, a link to its device page (rule 1); a table links its rows. */}
       {['line', 'bar', 'heatmap'].includes(isLine ? 'line' : panel.chart_type) && items.length > 0 && (
         <div className="panel-hosts" aria-label="Hosts charted">
