@@ -651,8 +651,8 @@ async def get_top_flapping_interfaces(
     the hosts of those inventory groups (object scope).
 
     Each row: ``host_id``, ``hostname``, ``if_index`` (int, or None when the
-    stored id is not a number), ``if_name`` ('' when no sample in the window
-    names it), ``flap_count`` and ``last_change_at``."""
+    stored id is not a number), ``if_name`` (named by a sample in the window,
+    else the newest known name, '' when none ever named it), ``flap_count`` and ``last_change_at``."""
     scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
     scope_where = f" AND {scope_sql}" if scope_sql else ""
     db = await _dbcore.get_db(read_only=True)
@@ -687,6 +687,21 @@ async def get_top_flapping_interfaces(
             )
             for r in rows_to_list(await cursor.fetchall()):
                 names[(int(r["host_id"]), int(r["if_index"]))] = r["if_name"]
+        # An interface with no named sample in the window keeps its newest known name.
+        for r in rows:
+            entity_id = str(r["entity_id"] or "")
+            key = (int(r["host_id"]), int(entity_id)) if entity_id.isdigit() else None
+            if key is None or key in names:
+                continue
+            cursor = await db.execute(
+                """SELECT if_name FROM interface_ts
+                   WHERE host_id = ? AND if_index = ? AND if_name <> ''
+                   ORDER BY sampled_at DESC LIMIT 1""",
+                key,
+            )
+            found = await cursor.fetchone()
+            if found:
+                names[key] = rows_to_list([found])[0]["if_name"]
     finally:
         await db.close()
     result = []
