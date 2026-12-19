@@ -1,5 +1,6 @@
 import type { CustomDashboard, DashboardGroup, DashboardVariable, DeviceHealth, MetricSample } from '@/api/dashboard';
 import { parseJsonObject } from '@/lib/json';
+import { METRIC_LABELS, withCurrentOption } from '@/lib/metricCatalog';
 import { compareDate, compareNumber, compareText, type Comparator, type SortDir } from '@/lib/useTableSort';
 
 // Anchor ids the CriticalIssuesBanner rows and the count links
@@ -534,39 +535,6 @@ export function panelHosts(items: readonly MetricSample[]): { hostId: number | n
   return [...seen].map(([name, hostId]) => ({ hostId, name }));
 }
 
-/** Readable names of the metrics the poller records, for the panel metric picker. */
-const PANEL_METRIC_LABELS: readonly (readonly [string, string])[] = [
-  ['cpu_percent', 'CPU usage (%)'],
-  ['cpu_usage', 'CPU usage'],
-  ['memory_percent', 'Memory usage (%)'],
-  ['memory_usage', 'Memory usage'],
-  ['memory_used_mb', 'Memory used (MB)'],
-  ['memory_total_mb', 'Memory total (MB)'],
-  ['response_time_ms', 'Response time (ms)'],
-  ['ping_rtt', 'Ping round trip'],
-  ['packet_loss_pct', 'Packet loss (%)'],
-  ['uptime_seconds', 'Uptime (seconds)'],
-  ['uptime', 'Uptime'],
-  ['if_in_octets', 'Interface traffic in'],
-  ['if_out_octets', 'Interface traffic out'],
-  ['if_utilization_in', 'Interface utilization in'],
-  ['if_utilization_out', 'Interface utilization out'],
-  ['if_in_errors_rate', 'Interface errors in'],
-  ['if_out_errors_rate', 'Interface errors out'],
-  ['if_in_discards_rate', 'Interface discards in'],
-  ['if_out_discards_rate', 'Interface discards out'],
-  ['if_in_crc_errors_rate', 'Interface CRC errors in'],
-  ['if_in_broadcast_pkts_rate', 'Interface broadcast packets in'],
-  ['if_out_broadcast_pkts_rate', 'Interface broadcast packets out'],
-  ['if_in_multicast_pkts_rate', 'Interface multicast packets in'],
-  ['if_out_multicast_pkts_rate', 'Interface multicast packets out'],
-  ['if_up_count', 'Interfaces up'],
-  ['if_down_count', 'Interfaces down'],
-  ['route_count', 'Route count'],
-  ['vpn_tunnels_up', 'VPN tunnels up'],
-  ['vpn_tunnels_down', 'VPN tunnels down'],
-];
-
 /**
  * The options of the panel metric picker: the readable built-in metrics, then
  * the custom ones, then the panel's own metric when it is none of them (an
@@ -576,11 +544,9 @@ export function panelMetricOptions(
   custom: readonly { value: string; label: string }[],
   current: string,
 ): { value: string; label: string }[] {
-  const options = PANEL_METRIC_LABELS.map(([value, label]) => ({ value, label: `${label} (${value})` }));
+  const options = METRIC_LABELS.map(([value, label]) => ({ value, label: `${label} (${value})` }));
   for (const c of custom) if (!options.some((o) => o.value === c.value)) options.push({ value: c.value, label: c.label });
-  const cur = current.trim();
-  if (cur && !options.some((o) => o.value === cur)) options.push({ value: cur, label: cur });
-  return options;
+  return withCurrentOption(options, current.trim());
 }
 
 /** Who shares a custom dashboard, for the list and its page: its owner for a
