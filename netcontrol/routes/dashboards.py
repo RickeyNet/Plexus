@@ -172,6 +172,26 @@ MAX_IMPORT_PANELS = 100
 MAX_IMPORT_BYTES = 1_000_000
 
 
+# Mirrors TEXT_PANEL_MAX_LENGTH in the frontend (Dashboard/helpers.ts).
+TEXT_PANEL_MAX_LENGTH = 2000
+
+
+def _text_note_too_long(query: Any) -> bool:
+    """Whether a panel query (a dict, or its JSON) holds a text note over the limit."""
+    if isinstance(query, str):
+        try:
+            query = json.loads(query)
+        except ValueError:
+            return False
+    note = query.get("text") if isinstance(query, dict) else None
+    return isinstance(note, str) and len(note) > TEXT_PANEL_MAX_LENGTH
+
+
+def _require_short_note(query: Any) -> None:
+    if _text_note_too_long(query):
+        raise HTTPException(status_code=422, detail=f"A text panel holds at most {TEXT_PANEL_MAX_LENGTH} characters.")
+
+
 def _loads(text: str | None, kind: type, default: Any) -> Any:
     """``text`` as JSON of type ``kind``; ``default`` when empty or damaged,
     so an old row never stops an export."""
@@ -285,6 +305,9 @@ async def _checked_import(request: Request, document: Any) -> dict:
                 errors[f"{at}.{key}"] = "Must be an object."
                 shapes_ok = False
         if not shapes_ok:
+            continue
+        if _text_note_too_long(query):
+            errors[f"{at}.metric_query.text"] = f"Must be at most {TEXT_PANEL_MAX_LENGTH} characters."
             continue
         for kind in ("host", "group"):
             ref = _query_ref(query, kind)
@@ -468,6 +491,7 @@ async def create_panel_api(dashboard_id: int, payload: PanelCreate, request: Req
     if not existing:
         raise HTTPException(status_code=404, detail="Dashboard not found")
     await require_owner_or_admin(request, existing.get("owner"))
+    _require_short_note(payload.metric_query_json)
     panel = await db.create_dashboard_panel(
         dashboard_id=dashboard_id,
         title=payload.title,
@@ -489,6 +513,7 @@ async def update_panel_api(dashboard_id: int, panel_id: int, payload: PanelUpdat
     if not existing:
         raise HTTPException(status_code=404, detail="Dashboard not found")
     await require_owner_or_admin(request, existing.get("owner"))
+    _require_short_note(payload.metric_query_json)
     updated = await db.update_dashboard_panel(
         dashboard_id,
         panel_id,
