@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { InterfaceTimeSeriesEntry } from '@/api/deviceDetail';
+import type { DeviceNeighbor } from '@/api/deviceNeighbors';
 import type { MonitoringAlert } from '@/api/monitoring';
 
-import { formatPct, interfaceLoad, opticAlarms } from './interfaceLevels';
+import { formatPct, interfaceLoad, interfaceNeighbors, opticAlarms } from './interfaceLevels';
 
 const row = (over: Partial<InterfaceTimeSeriesEntry>): InterfaceTimeSeriesEntry => ({
   if_index: 1,
@@ -79,5 +80,34 @@ describe('opticAlarms', () => {
 
   it('matches nothing for an empty name', () => {
     expect(opticAlarms([alert('Optic on x')], ' ')).toEqual([]);
+  });
+});
+
+const neighbor = (over: Partial<DeviceNeighbor>): DeviceNeighbor => ({
+  local_interface: 'Te1/0/1',
+  neighbor_host_id: null,
+  neighbor_name: 'peer-a.example.com',
+  neighbor_ip: '192.0.2.10',
+  neighbor_interface: 'Te1/0/2',
+  protocol: 'lldp',
+  ...over,
+});
+
+describe('interfaceNeighbors', () => {
+  it('matches nothing for an empty name', () => {
+    expect(interfaceNeighbors([neighbor({}), neighbor({ local_interface: '' })], ' ')).toEqual([]);
+  });
+
+  it('matches the short and long forms of the port name against each other', () => {
+    const short = neighbor({ local_interface: 'Te1/0/1' });
+    const long = neighbor({ local_interface: 'TenGigabitEthernet1/0/1', neighbor_name: 'peer-b.example.com' });
+    const other = neighbor({ local_interface: 'Te1/0/10' });
+    expect(interfaceNeighbors([short, long, other], 'Te1/0/1')).toEqual([short, long]);
+    expect(interfaceNeighbors([short, long, other], 'TenGigabitEthernet1/0/1')).toEqual([short, long]);
+  });
+
+  it('keys on the local port only, so a peer seen from the other side is not listed', () => {
+    const remote = neighbor({ local_interface: 'Te1/0/5', neighbor_interface: 'Te1/0/1' });
+    expect(interfaceNeighbors([remote], 'Te1/0/1')).toEqual([]);
   });
 });
