@@ -72,6 +72,11 @@ describe('opticAlarms', () => {
     expect(hit[0].message).toContain('-31.2 dBm');
   });
 
+  it('matches the port spelled in its other name form', () => {
+    const hit = opticAlarms([alert('Optic on TenGigabitEthernet1/0/1 is in a warning alarm'), alert('Optic on Te1/0/10 is in a warning alarm')], 'Te1/0/1');
+    expect(hit).toHaveLength(1);
+  });
+
   it('matches nothing for an empty name', () => {
     expect(opticAlarms([alert('Optic on x')], ' ')).toEqual([]);
   });

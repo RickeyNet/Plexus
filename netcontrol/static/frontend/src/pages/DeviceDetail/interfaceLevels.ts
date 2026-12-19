@@ -70,7 +70,13 @@ export function opticAlarms(alerts: readonly MonitoringAlert[], ifName: string):
   const name = ifName.trim();
   if (!name) return [];
   const token = new RegExp(`(^|[^A-Za-z0-9/.-])${escapeRegex(name)}($|[^A-Za-z0-9/.-])`, 'i');
-  return alerts.filter((a) => a.metric === 'optic_level_alarm' && !a.cleared_at && token.test(a.message || ''));
+  const key = normalizeIfaceName(name);
+  // The message may spell the port in its other form (Te1/0/1 for TenGigabitEthernet1/0/1).
+  const spelled = (message: string) =>
+    message.split(/[\s(),;[\]]+/).some((word) => normalizeIfaceName(word) === key);
+  return alerts.filter(
+    (a) => a.metric === 'optic_level_alarm' && !a.cleared_at && (token.test(a.message || '') || spelled(a.message || '')),
+  );
 }
 
 /**
