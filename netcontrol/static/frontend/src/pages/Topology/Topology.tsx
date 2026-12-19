@@ -1309,7 +1309,13 @@ export function Topology() {
       refreshCrowdedSites();
       // A highlight dims colours the refresh may just have replaced: it is
       // dropped (a path is drawn again by its own effect).
-      if (originalColorsRef.current) restoreOriginalColors();
+      if (originalColorsRef.current) {
+        restoreOriginalColors();
+        // The lit devices are gone, so the banner and the address must not claim them.
+        setHighlightCount(0);
+        setHighlightNote('');
+        if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
+      }
       network.redraw();
       return false;
     }

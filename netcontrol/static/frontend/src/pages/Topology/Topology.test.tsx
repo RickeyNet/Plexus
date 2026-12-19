@@ -48,7 +48,9 @@ const vis = vi.hoisted(() => {
 vi.mock('vis-network/standalone', () => ({ DataSet: vis.FakeDataSet, Network: vis.FakeNetwork }));
 
 const node = (id: number, label: string) => ({ id, label, ip: `192.0.2.${id}`, in_inventory: true, status: 'online' });
-const MAP = { nodes: [node(1, 'core-1'), node(2, 'edge-2')], edges: [{ id: 'e1', from: 1, to: 2 }] };
+const BASE_MAP = { nodes: [node(1, 'core-1'), node(2, 'edge-2')], edges: [{ id: 'e1', from: 1, to: 2 }] };
+
+let MAP = BASE_MAP;
 
 const dialogs: DialogApi = { confirm: async () => true, alert: async () => {} } as unknown as DialogApi;
 
@@ -86,6 +88,7 @@ const calls = (name: string) => vis.built.flatMap((n) => n.calls.filter(([c]) =>
 
 beforeEach(() => {
   vis.built.length = 0;
+  MAP = BASE_MAP;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -123,6 +126,19 @@ describe('Topology page', () => {
     expect(where()).toContain('neighbors=1');
     const clear = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Clear')!;
     await act(async () => clear.click());
+    expect(where()).not.toContain('neighbors');
+    expect(where()).toContain('host=2');
+  });
+
+  it('drops the neighbors banner and neighbors=1 when a refresh of the map data removes the lit devices', async () => {
+    await open('/topology?layout=circular&host=2&neighbors=1');
+    const where = () => host.querySelector('[data-testid="search"]')!.textContent!;
+    expect(host.textContent).toContain('Clear');
+    MAP = { nodes: [...BASE_MAP.nodes, node(3, 'new-3')], edges: BASE_MAP.edges };
+    const refresh = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Refresh')!;
+    await act(async () => refresh.click());
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Clear')).toBe(false);
     expect(where()).not.toContain('neighbors');
     expect(where()).toContain('host=2');
   });
