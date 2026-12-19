@@ -282,7 +282,7 @@ function AlertListPanelBody({ host, raw }: { host: string; raw: ReturnType<typeo
               <span className="dashboard-alert-host">
                 {a.host_id != null ? <DeviceLink hostId={a.host_id} name={a.hostname} /> : about}
               </span>
-              <CountLink to={alertDetailLink(a.id)} label={`Open the alert on ${about}: ${a.message}`} className="dashboard-alert-link">
+              <CountLink to={alertDetailLink(a.id)} label={`Open the alert on ${about}: ${a.message || a.metric}`} className="dashboard-alert-link">
                 <span className="dashboard-alert-msg">{a.message || a.metric}</span>
               </CountLink>
               <span className="dashboard-alert-time">{a.created_at ? formatRelativeTime(a.created_at) : ''}</span>
@@ -309,6 +309,14 @@ function StatusPanelBody({ host, group, limit }: { host: string; group: string |
     return (
       <div className="panel-state" style={{ color: 'var(--danger)' }}>
         Failed to load: {(query.error as Error).message}
+      </div>
+    );
+  }
+  // The server leaves device_health out when the account lacks the monitoring feature.
+  if (!devices) {
+    return (
+      <div className="panel-state">
+        <EmptyState compact message="No device health" description="Your account may not be allowed to see device health." />
       </div>
     );
   }

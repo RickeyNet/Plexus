@@ -421,8 +421,11 @@ describe('status panel', () => {
   it('says so when no device matches or none is known yet', () => {
     state.dashboard.data = { device_health: DEVICES };
     expect(renderPanel({ host: '99' }, { ...STATUS_PANEL, metric_query_json: JSON.stringify({ host: '$host' }) })).toContain('No devices');
-    state.dashboard.data = {};
+    state.dashboard.data = { device_health: [] };
     expect(renderPanel({}, STATUS_PANEL)).toContain('No devices');
+    // No device_health key at all: the account may lack the monitoring feature.
+    state.dashboard.data = {};
+    expect(renderPanel({}, STATUS_PANEL)).toContain('may not be allowed to see device health');
   });
 
   it('reports a failed first load', () => {
