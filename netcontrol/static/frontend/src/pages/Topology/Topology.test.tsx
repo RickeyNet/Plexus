@@ -117,6 +117,16 @@ describe('Topology page', () => {
     expect(search).toContain('layout=circular');
   });
 
+  it('drops neighbors=1 from the address when the neighbors highlight is cleared, keeping the device', async () => {
+    await open('/topology?layout=circular&host=2&neighbors=1');
+    const where = () => host.querySelector('[data-testid="search"]')!.textContent!;
+    expect(where()).toContain('neighbors=1');
+    const clear = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Clear')!;
+    await act(async () => clear.click());
+    expect(where()).not.toContain('neighbors');
+    expect(where()).toContain('host=2');
+  });
+
   it('says a device that is not on the map is not, and drops it from the address', async () => {
     await open('/topology?layout=circular&host=99');
     expect(calls('focus')).toHaveLength(0);

@@ -2668,6 +2668,8 @@ export function Topology() {
     setAppliedSearch('');
     setSearch('');
     applySearchHighlight(null);
+    // A neighbors link's highlight is in the address too; a reload must not light it again.
+    if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
   }
 
   function handleSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
