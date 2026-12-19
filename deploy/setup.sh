@@ -31,6 +31,70 @@ echo "════════════════════════�
 echo "  Plexus Deployment Setup"
 echo "═══════════════════════════════════════════════════"
 
+# ── Memory sizing ─────────────────────────────────────────────────────
+# Sizes from agent-index/server-sizing.md: the smallest supported server has
+# 8 GiB (up to about 300 devices); there the values below equal the compose
+# defaults (app 3g, Postgres 2g, nginx 256m). Larger servers scale up, and the
+# operating system keeps max(1 GiB, an eighth of the memory).
+# PLEXUS_SETUP_MEMORY_MB overrides the detected memory, and
+# PLEXUS_SETUP_MEMINFO the file it is read from (both for testing).
+MIN_SUPPORTED_MB=8192
+
+detect_memory_mb() {
+    local mb=""
+    if [ -n "${PLEXUS_SETUP_MEMORY_MB:-}" ]; then
+        mb="${PLEXUS_SETUP_MEMORY_MB}"
+    elif [ -r "${PLEXUS_SETUP_MEMINFO:-/proc/meminfo}" ]; then
+        # MemTotal leaves out what the kernel reserves, so an 8 GiB server
+        # reads about 7.8 GiB: round up to the next whole GiB.
+        mb=$(awk '/^MemTotal:/ {print int(($2 / 1024 + 1023) / 1024) * 1024}' "${PLEXUS_SETUP_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
+    elif command -v sysctl >/dev/null 2>&1; then
+        local bytes
+        bytes=$(sysctl -n hw.memsize 2>/dev/null || true)
+        case "${bytes}" in ''|*[!0-9]*) ;; *) mb=$(((bytes / 1048576 + 1023) / 1024 * 1024)) ;; esac
+    fi
+    case "${mb}" in ''|*[!0-9]*|0) return 1 ;; esac
+    echo "${mb}"
+}
+
+# Prints the memory settings for a host with $1 MiB, one per line.
+memory_env_lines() {
+    local total=$1 reserve budget app pg nginx shared cache work maint
+    reserve=$((total / 8))
+    [ "${reserve}" -ge 1024 ] || reserve=1024
+    budget=$((total - reserve))
+    [ "${budget}" -gt 0 ] || budget=0
+    app=$((budget * 3 / 7 / 64 * 64))
+    pg=$((budget * 2 / 7 / 64 * 64))
+    [ "${app}" -ge 768 ] || app=768
+    [ "${pg}" -ge 512 ] || pg=512
+    # One process on one core: more than 8 GiB does not help the app.
+    [ "${app}" -le 8192 ] || app=8192
+    nginx=256
+    shared=$((pg / 4))
+    cache=$((pg / 2))
+    work=8
+    [ "${pg}" -lt 8192 ] || work=16
+    [ "${pg}" -lt 16384 ] || work=32
+    maint=128
+    [ "${pg}" -lt 4096 ] || maint=256
+    [ "${pg}" -lt 8192 ] || maint=512
+    echo "PLEXUS_APP_MEMORY_LIMIT=${app}m"
+    echo "POSTGRES_MEMORY_LIMIT=${pg}m"
+    echo "NGINX_MEMORY_LIMIT=${nginx}m"
+    echo "POSTGRES_SHARED_BUFFERS=${shared}MB"
+    echo "POSTGRES_EFFECTIVE_CACHE_SIZE=${cache}MB"
+    echo "POSTGRES_WORK_MEM=${work}MB"
+    echo "POSTGRES_MAINTENANCE_WORK_MEM=${maint}MB"
+}
+
+MEMORY_MB=$(detect_memory_mb) || MEMORY_MB=""
+if [ -n "${MEMORY_MB}" ] && [ "${MEMORY_MB}" -lt "${MIN_SUPPORTED_MB}" ]; then
+    echo ""
+    echo "  WARNING: this server has ${MEMORY_MB} MiB of memory; the smallest supported"
+    echo "  size is 8 GiB (see agent-index/server-sizing.md). Plexus may run out of memory."
+fi
+
 # ── 1. Generate .env if it doesn't exist ──────────────────────────────
 if [ ! -f .env ]; then
     echo ""
@@ -96,6 +160,19 @@ POSTGRES_USER=plexus
 POSTGRES_PASSWORD=${DB_PASSWORD}
 EOF
 
+    if [ -n "${MEMORY_MB}" ]; then
+        {
+            echo ""
+            echo "# ── Memory (sized by setup.sh for ${MEMORY_MB} MiB of server memory) ──"
+            echo "# Container limits and Postgres settings; see deploy/DEPLOYMENT.md."
+            memory_env_lines "${MEMORY_MB}"
+        } >> .env
+        echo "  Memory settings for ${MEMORY_MB} MiB of server memory:"
+        memory_env_lines "${MEMORY_MB}" | sed 's/^/    /'
+    else
+        echo "  Could not read the server memory; compose defaults apply (app 3g, Postgres 2g)."
+    fi
+
     # Holds the DB password: owner-only.
     chmod 600 .env
     if [ -n "${API_TOKEN}" ]; then
@@ -108,6 +185,10 @@ EOF
     echo "  Edit .env to set APP_CORS_ORIGINS to your actual hostname."
 else
     echo "[1/3] .env already exists - skipping."
+    if [ -n "${MEMORY_MB}" ] && ! grep -q '^PLEXUS_APP_MEMORY_LIMIT=' .env; then
+        echo "  .env has no memory settings (left unchanged). For this server (${MEMORY_MB} MiB) you could add:"
+        memory_env_lines "${MEMORY_MB}" | sed 's/^/    /'
+    fi
 fi
 
 # ── 2. Generate self-signed TLS certificate ───────────────────────────
