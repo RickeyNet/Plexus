@@ -138,4 +138,8 @@ The rows are in [new-ui-checklist-observe.md](new-ui-checklist-observe.md) and [
 
 ## Change
 
+The rows are in [new-ui-checklist-change.md](new-ui-checklist-change.md).
+
 ## Settings, Help and sign-in
+
+The rows are in [new-ui-checklist-settings.md](new-ui-checklist-settings.md).
