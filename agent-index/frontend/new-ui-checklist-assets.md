@@ -55,27 +55,27 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] tab: Namespaces
 - [x] tab: Reach rules
 - [x] link: list and details panels (VLANs, VRFs, VLAN groups, Route targets, Aggregates) with the Widen details button; they stack, list first, at phone width
-- [ ] action: + Define Subnet, opens the Define a Subnet dialog (A CIDR I choose, Next free block in a range)
+- [x] action: + Define Subnet, opens the Define a Subnet dialog (A CIDR I choose, Next free block in a range)
 - [ ] action: + Add Source and Sync Now, Sync, Push to IPAM and Delete on a source; Sync interval in minutes
-- [ ] dialog: IPAM source (name, URL, credentials, Enabled, Push host updates)
-- [ ] action: + Add DHCP Server
-- [ ] dialog: DHCP server (name, URL, credentials, Enabled)
-- [ ] action: Import (CSV, YAML or JSON of prefixes, IP addresses, VLANs and VRFs)
+- [x] dialog: IPAM source (name, URL, credentials, Enabled, Push host updates)
+- [x] action: + Add DHCP Server
+- [x] dialog: DHCP server (name, URL, credentials, Enabled)
+- [x] action: Import (CSV, YAML or JSON of prefixes, IP addresses, VLANs and VRFs)
 - [x] action: Export to Excel
 - [x] action: Refresh
-- [ ] filter: Search subnets (address, CIDR, range, VRF, VLAN, source, site, tag)
+- [x] filter: Search subnets (address, CIDR, range, VRF, VLAN, source, site, tag)
 - [ ] filter: source, inventory group and Reach filters; Only the subnets no other source holds; Show all
-- [ ] filter: Sort by utilization
+- [x] filter: Sort by utilization
 - [ ] link: Overlaps card (shared local ranges and ranges inside cloud networks) with Show all
 - [ ] action: Utilization snapshots and fill alerts bar (snapshot schedule, forecast warning)
 - [ ] link: Next free subnet finder
-- [ ] link: subnet drilldown with Utilization trend (Record this subnet)
-- [ ] filter: drilldown address filter "Filter the addresses of this subnet" and Clear filter
+- [x] link: subnet drilldown with Utilization trend (Record this subnet)
+- [x] filter: drilldown address filter "Filter the addresses of this subnet" and Clear filter
 - [ ] action: drilldown + Add IP Allocation and + Add Reservation; Remove local allocation
-- [ ] action: drilldown Edit tags and custom fields
+- [x] action: drilldown Edit tags and custom fields
 - [ ] dialog: Address history (every holder of an address, every address of a host)
-- [ ] action: VRFs Add VRF and Import; Edit route targets
-- [ ] dialog: VRF route targets
+- [x] action: VRFs Add VRF and Import; Edit route targets
+- [x] dialog: VRF route targets
 - [ ] action: VLANs Add VLAN, Import and Show all sites
 - [x] action: Reach rules Add reach rule
 - [ ] action: Aggregates, RIRs, Namespaces and VLAN groups lists with add, edit and delete (network object dialogs)
@@ -128,10 +128,10 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] tab: Compliance
 - [x] link: list and details panels (autonomous systems, instances, peerings) with the Widen details button; they stack at phone width
 - [x] action: Add AS and Add instance and Add peering and Add peer group
-- [ ] action: Suggest from observed, opens the suggestion dialog
-- [ ] filter: autonomous systems search (ASN, description, RIR)
-- [ ] filter: instances and peerings search; Status filters; Local ASN
-- [ ] link: Show the AS, instance, peering and peer group details; peerings of an AS
+- [x] action: Suggest from observed, opens the suggestion dialog
+- [x] filter: autonomous systems search (ASN, description, RIR)
+- [x] filter: instances and peerings search; Status filters; Local ASN
+- [x] link: Show the AS, instance, peering and peer group details; peerings of an AS
 - [ ] dialog: add and edit for autonomous system, routing instance, BGP peering and peer group
 - [ ] link: Peer groups list with the peerings that use each group
 - [ ] link: Observed neighbors without a peering
@@ -147,12 +147,12 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] action: Add circuit
 - [ ] filter: Search circuits (circuit ID or description), Provider, Circuit type and Status; Clear filters
 - [ ] dialog: Add and Edit circuit (A and Z terminations, commit rate, dates, portal URL)
-- [ ] link: circuit details with Utilisation
+- [x] link: circuit details with Utilisation
 - [x] action: Add provider
-- [ ] link: provider details with Provider networks and Add provider network
+- [x] link: provider details with Provider networks and Add provider network
 - [ ] dialog: provider and provider network
 - [x] action: Add circuit type
-- [ ] dialog: circuit type
+- [x] dialog: circuit type
 - [ ] link: Circuits on a device (device page)
 
 ### DCIM (`/dcim/:tab?`)
