@@ -117,6 +117,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Settings/
 
 - `AccessGroupModal.test.tsx`
+- `AppearanceTab.test.tsx`: @vitest-environment jsdom Settings.test.tsx stubs this tab, so the new-interface checkbox is checked here.
 - `CredentialsList.test.tsx`
 - `DiscoveryCrawlSection.test.tsx`
 - `ExportTemplatesTab.test.tsx`

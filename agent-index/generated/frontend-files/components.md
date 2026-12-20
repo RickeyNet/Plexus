@@ -98,6 +98,6 @@
 - `modalFormTesting.ts`: The attributes of the button labelled `label` in rendered markup.
 - `navItems.tsx`: The page list shared by the sidebar (and the new top bar).
 - `navSections.ts`: The shared page list as top bar sections: Dashboard, Assets, Observe, Change and Settings.
-- `navVisibility.ts`: Sidebar visibility rules, kept apart from Sidebar.tsx so they can be unit tested (Sidebar.tsx may only export components).
+- `navVisibility.ts`: Navigation visibility rules, kept apart from Sidebar.tsx so they can be unit tested (Sidebar.tsx may only export components).
 - `useConfirmDelete.ts`: Asks to delete a record (naming it), deletes it, and explains a refusal: a 409 says what still uses the record.
 - `useVisibleNav.ts`: The page list the signed-in user sees, with active plugins' pages: shared by the sidebar and the top bar.

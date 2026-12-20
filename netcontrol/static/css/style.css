@@ -7779,6 +7779,16 @@ code {
     color: var(--text);
 }
 
+/* Compact layouts keep their own height: the shared 40px minimum above would
+   otherwise win by coming later at equal specificity. */
+[data-ui="next"] .time-range-custom .form-input {
+    min-height: var(--control-h-sm);
+}
+
+[data-ui="next"] .ap-radio-head .form-check {
+    min-height: 0;
+}
+
 /* ── Dialogs ──────────────────────────────────────────────────────────────── */
 
 /* Card background, 1px border, 12px radius, no shadow or glass blur. The
