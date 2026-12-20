@@ -19,6 +19,12 @@ describe('dashboardHeadline', () => {
     expect(h?.action?.to).toContain('problems=1');
   });
 
+  it('leaves the devices button off when the user cannot open Monitoring', () => {
+    const h = dashboardHeadline([down(1)], 0, false);
+    expect(h?.text).toBe('1 of 1 device needs attention');
+    expect(h?.action).toBeUndefined();
+  });
+
   it('uses the singular for one device', () => {
     expect(dashboardHeadline([down(1)])?.text).toBe('1 of 1 device needs attention');
   });

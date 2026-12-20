@@ -8,14 +8,16 @@ interface Props {
   loading?: boolean;
   devices?: readonly DeviceHealth[];
   criticalAlertCount?: number;
+  /** The user may open Monitoring, where the Show devices button leads. */
+  canOpenDevices?: boolean;
 }
 
 /** The new interface's one-sentence Dashboard opener; the page shows it only with the switch on. */
-export function DashboardHeadline({ loading = false, devices = [], criticalAlertCount = 0 }: Props) {
+export function DashboardHeadline({ loading = false, devices = [], criticalAlertCount = 0, canOpenDevices = true }: Props) {
   if (loading) {
     return <div className="skeleton dashboard-headline-skeleton" aria-hidden="true" data-testid="dashboard-headline-loading" />;
   }
-  const headline = dashboardHeadline(devices, criticalAlertCount);
+  const headline = dashboardHeadline(devices, criticalAlertCount, canOpenDevices);
   if (!headline) return null;
   return (
     <section

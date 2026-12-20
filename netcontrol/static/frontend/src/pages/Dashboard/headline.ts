@@ -28,13 +28,20 @@ export function devicesNeedingAttention(devices: readonly DeviceHealth[]): numbe
  * The headline, or null when nothing is watched yet (the Get started card
  * speaks for an install with no devices).
  */
-export function dashboardHeadline(devices: readonly DeviceHealth[], criticalAlertCount = 0): Headline | null {
+export function dashboardHeadline(
+  devices: readonly DeviceHealth[],
+  criticalAlertCount = 0,
+  canOpenDevices = true,
+): Headline | null {
   const bad = devicesNeedingAttention(devices);
   if (bad > 0) {
     return {
       text: `${bad} of ${devices.length} ${devices.length === 1 ? 'device needs' : 'devices need'} attention`,
       attention: true,
-      action: { label: 'Show devices', to: devicesListLink({ problems: true }) },
+      // The list is Monitoring's: leave the button off for a user who cannot open it.
+      // The server's flagged list also counts hosts flagged by alerts, SLA or
+      // certificates, so it can hold more than the sentence's number.
+      action: canOpenDevices ? { label: 'Show devices', to: devicesListLink({ problems: true }) } : undefined,
     };
   }
   if (criticalAlertCount > 0) {
