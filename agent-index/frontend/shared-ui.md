@@ -10,7 +10,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 ### Layout and page chrome
 | Component | What / key props |
 |---|---|
-| `PageHeader` | The one page-title row (`.page-header` + `h2.page-title`). `title`, `children` = actions on the right |
+| `PageHeader` | The one page-title row (`.page-header` + `h2.page-title`). `title`, optional `summary` (muted line, new interface only), `children` = actions on the right |
 | `PageHelp` | Dismissible help banner per page/tab. `pageKey`, `title`, `text`, `guide?` (`Page-Name#heading`), `variant: 'banner'\|'heading'` (heading for Settings tabs) |
 | `GuideLink` | Link to a Help guide. `guide`, `children` (default "Read the guide"); `tests/test_help_docs.py` validates `guide` |
 | `TabBar` | Page/section tab row. `tabs: {key,label,badge?,disabled?,title?}[]`, `active`, `onChange`, `size: 'md'\|'sm'` (sub-tabs), `trailing` (search/actions slot). State comes from `usePathTab` |

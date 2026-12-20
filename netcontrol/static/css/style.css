@@ -7059,4 +7059,53 @@ code {
     }
 }
 
+/* ── Page header ──────────────────────────────────────────────────────────── */
+
+/* Title 30px semibold in the plain text colour, a muted one-line summary
+   beside it, the actions at the right end. */
+[data-ui="next"] .page-header {
+    align-items: baseline;
+    column-gap: var(--space-4);
+}
+
+[data-ui="next"] .page-title {
+    font-size: 1.875rem;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0;
+    background: none;
+    animation: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    color: var(--text);
+}
+
+[data-ui="next"] .page-header-summary {
+    flex: 1 1 14rem;
+    min-width: 0;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+[data-ui="next"] .page-header-actions {
+    align-self: center;
+}
+
+@media (max-width: 768px) {
+    [data-ui="next"] .page-title {
+        font-size: var(--text-2xl);
+    }
+
+    [data-ui="next"] .page-header-summary {
+        flex-basis: 100%;
+        white-space: normal;
+    }
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
