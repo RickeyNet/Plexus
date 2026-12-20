@@ -7825,4 +7825,15 @@ code {
     color: var(--text);
 }
 
+/* Settings: inline code in help text (Lab Images allowlist examples) is one
+   long unbroken token and pushed the page sideways at phone width. */
+[data-ui="next"] .settings-panel code {
+    overflow-wrap: anywhere;
+}
+
+/* Plugin pages: the description sat directly on the first card. */
+[data-ui="next"] .page-header + p.text-muted + .stack {
+    margin-top: var(--space-4);
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
