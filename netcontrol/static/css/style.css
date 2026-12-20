@@ -7165,6 +7165,29 @@ code {
 
     [data-ui="next"] .topbar .header-search {
         min-width: 0;
+        /* A zero basis lets the search box take whatever the row has left. */
+        flex: 1 1 0;
+    }
+
+    /* Tighter chrome so brand orb, menu, search and both buttons share one
+       row at 375px with a search box wide enough to type in. */
+    [data-ui="next"] .topbar {
+        gap: var(--space-2);
+        padding: 0 var(--space-3);
+    }
+
+    [data-ui="next"] .topbar .nav-brand {
+        padding-right: 0;
+    }
+
+    [data-ui="next"] .topbar .nav-brand-text {
+        display: none;
+    }
+
+    [data-ui="next"] .topbar .btn.topbar-menu,
+    [data-ui="next"] .topbar .btn.topbar-action {
+        padding-left: var(--space-2);
+        padding-right: var(--space-2);
     }
 
     [data-ui="next"] .topbar-sections {
