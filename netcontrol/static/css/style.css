@@ -7469,10 +7469,24 @@ code {
     background: var(--primary-soft);
 }
 
+/* Compact tables (dialogs, dense lists) stay denser than the 12px by 16px
+   default: smaller type and 8px by 12px cells. */
+[data-ui="next"] .data-table.table-sm {
+    font-size: var(--text-sm);
+}
+
 [data-ui="next"] .data-table.table-sm th,
 [data-ui="next"] .data-table.table-sm td {
     height: auto;
-    padding: 12px 16px;
+    padding: var(--space-2) var(--space-3);
+}
+
+/* Phone: keep the smaller table type the base rule sets at this width. */
+@media (max-width: 768px) {
+    [data-ui="next"] .data-table,
+    [data-ui="next"] .data-table.table-sm {
+        font-size: var(--text-sm);
+    }
 }
 
 [data-ui="next"] .data-table th.num,
