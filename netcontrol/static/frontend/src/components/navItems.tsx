@@ -322,7 +322,6 @@ export const NAV: TopItem[] = [
   { label: 'Settings', icon: ic.settings, to: '/settings' },
 ];
 
-
 /** A plugin page entry as pluginNavEntries returns it. */
 export interface PluginNavEntry {
   label: string;
