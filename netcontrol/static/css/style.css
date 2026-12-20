@@ -7986,14 +7986,8 @@ code {
 
 /* ── Device page (pages/DeviceDetail) ─────────────────────────────────────── */
 
-/* The section tabs sit straight on the page background, so on a theme with a
-   background image (Astral) the muted tab text got lost in the stars: give
-   the strip the theme background behind it. */
-[data-ui="next"] .tab-bar[aria-label="Device sections"] {
-    padding: 0 var(--space-2);
-    background: rgba(from var(--bg) r g b / 0.82);
-    border-radius: var(--radius-md) var(--radius-md) 0 0;
-}
+/* The section tabs sit straight on the page background; the page-colour
+   backing for this strip is declared with the Delegator strips further down. */
 
 /* Phone width: seven tabs wrap onto two rows; keep one row and scroll it
    sideways like the section row above. */
@@ -8131,11 +8125,12 @@ code {
     }
 }
 
-/* Delegator and Configuration (and its Backups sub-tabs): same treatment as the
-   Device page strip above. The strip sat straight on Astral's star photo, so
-   the muted tab names were hard to read. Back it with the page colour and lift
-   the inactive names a step toward the main text colour. Scoped to these three
-   strips: strips inside cards and dialogs keep the card colour behind them. */
+/* Device, Delegator and Configuration (and its Backups sub-tabs): these strips
+   sat straight on Astral's star photo, so the muted tab names were hard to
+   read. Back them with the page colour and lift the inactive names a step
+   toward the main text colour. Scoped to these four strips: strips inside
+   cards and dialogs keep the card colour behind them. */
+[data-ui="next"] .tab-bar[aria-label="Device sections"],
 [data-ui="next"] .tab-bar[aria-label="Delegator sections"],
 [data-ui="next"] .tab-bar[aria-label="Configuration sections"],
 [data-ui="next"] .tab-bar[aria-label="Backups sections"] {
