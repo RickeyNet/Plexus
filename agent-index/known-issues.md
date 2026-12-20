@@ -37,6 +37,7 @@ privately.
 | HTML export | The bundled tidy layout script throws `process is not defined` when the file opens: Vite library mode leaves `process.env.NODE_ENV` in the React code pulled into the bundle, so the export cannot use that layout. | `netcontrol/static/frontend/vite.viewer.config.ts`, `src/pages/Topology/viewerLayout.ts` |
 | Dashboards | Adding or editing a panel through the API (`POST`/`PUT /api/dashboards/{id}/panels`) does not check `chart_type`, so a panel with an unknown type (for example `top_list` for `toplist`) is stored and shown as No data, and the dashboard's export then fails to import with `panels[n].chart_type: Must be one of`. The file import checks it; the panel routes should use the same `CHART_TYPES`. | `netcontrol/routes/dashboards.py` |
 | Dashboard | The new-interface headline counts devices by the dashboard's own CPU, memory, packet-loss and interface rules, but its Show devices button opens Monitoring's `problems=1` list, which counts hosts flagged by alerts, SLA, certificates, probes and services too, so the list can hold more devices than the sentence says. | `headline.ts`, `netcontrol/routes/monitoring.py` (`_flagged_hosts`) |
+| Inventory | The group card's ⋯ menu (Fetch Serials, Edit, New Sub-group, Changelog, Delete) is cut off by the card in a group with few hosts (seen with none), so Edit and Delete are not reachable there; seen in the new interface at 1414px. | `netcontrol/static/frontend/src/pages/Inventory/` group card |
 
 ## CI gaps
 

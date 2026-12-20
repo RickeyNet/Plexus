@@ -9,12 +9,12 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] gate: needs `inventory`
 - [ ] action: + New Group
 - [x] action: + Add Host
-- [ ] action: Discover Devices
-- [ ] action: Import (CSV, YAML or JSON file; tooltip "Add or update hosts and groups from a CSV, YAML or JSON file")
-- [ ] action: Export CSV and Export YAML
-- [ ] action: SNMP Profiles, opens the SNMP Profiles dialog
-- [ ] action: Dynamic Groups, opens the Dynamic Groups dialog
-- [ ] filter: search "Search groups, hosts, IPs…" with Save as dynamic group
+- [x] action: Discover Devices
+- [x] action: Import (CSV, YAML or JSON file; tooltip "Add or update hosts and groups from a CSV, YAML or JSON file")
+- [x] action: Export CSV and Export YAML
+- [x] action: SNMP Profiles, opens the SNMP Profiles dialog
+- [x] action: Dynamic Groups, opens the Dynamic Groups dialog
+- [x] filter: search "Search groups, hosts, IPs…" with Save as dynamic group
 - [ ] filter: Sort groups; Clear filter
 - [ ] action: drag to reorder groups
 - [ ] action: Select all hosts and per-host checkboxes, opening the bulk actions
@@ -30,7 +30,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] dialog: bulk Edit, Move, Tag, Set SNMP profile, Set monitoring and Serial numbers
 - [ ] tab: host panel Config, Rules (OPNsense devices only), Interfaces, VLANs, MAC/ARP, Errors, Audit and Changelog
 - [ ] gate: host panel tab Config and Rules need `config-backups`; Interfaces, VLANs and Audit need `reports`; MAC/ARP needs `mac-tracking`; Errors needs `monitoring`; Changelog has no feature
-- [ ] link: host panel Edit, Open device page and Show on map (Topology map zoomed in on the device, needs `topology`)
+- [x] link: host panel Edit, Open device page and Show on map (Topology map zoomed in on the device, needs `topology`)
 - [ ] gate: Edit and bulk actions follow modify access to `inventory` and the user's group scope
 
 ### Hardware (`/hardware/:tab?`)
@@ -38,9 +38,9 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] gate: needs `inventory`
 - [x] tab: Components (default)
 - [x] tab: Changes
-- [ ] filter: Components search "Search components", Category, Status and Group
-- [ ] action: Components Export CSV
-- [ ] filter: Changes search "Search changes", Change and Category
+- [x] filter: Components search "Search components", Category, Status and Group
+- [x] action: Components Export CSV
+- [x] filter: Changes search "Search changes", Change and Category
 
 ### IPAM (`/ipam/:tab?`)
 
