@@ -810,6 +810,7 @@ export const GroupCard = memo(function GroupCard({
       >
         <div
           {...clickableProps(() => onToggleCollapse(group))}
+          className="inventory-group-header"
           aria-expanded={!collapsed}
           style={{
             display: 'flex',

@@ -8019,7 +8019,7 @@ code {
 /* A group's name took what the profile picker and Sync left (one word or one
    letter per line) on a phone and beside the open host panel. It keeps room
    for 14rem and the controls wrap under it when there is not enough. */
-[data-ui="next"] .card-sm > div > div[role="button"][aria-expanded] {
+[data-ui="next"] .inventory-group-header {
     flex: 1 1 14rem !important;
 }
 
