@@ -7316,6 +7316,9 @@ code {
     background-clip: border-box;
     -webkit-text-fill-color: currentColor;
     color: var(--text);
+    /* Themes add a glow or capitals to the old title; the plain one has neither. */
+    text-shadow: none;
+    text-transform: none;
 }
 
 /* The summary line belongs to the new interface; the old one never styled it. */
