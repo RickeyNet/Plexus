@@ -7855,6 +7855,24 @@ code {
     border-radius: 6px;
 }
 
+/* The 1998 theme keeps its raised window frame, title bar text and square
+   close button under the new interface: the rules above would otherwise win
+   on order and flatten them. */
+[data-theme="1998"][data-ui="next"] .modal {
+    border: 1px solid transparent;
+    border-radius: 0;
+    box-shadow: var(--w98-window);
+}
+
+[data-theme="1998"][data-ui="next"] .modal-header h3 {
+    font-size: var(--text-base);
+    font-weight: 700;
+}
+
+[data-theme="1998"][data-ui="next"] .modal-close {
+    border-radius: 0;
+}
+
 /* ── Dashboard headline ───────────────────────────────────────────────────── */
 
 [data-ui="next"] .dashboard-headline {
