@@ -27,6 +27,7 @@ describe('new interface switch', () => {
     expect(readSavedNewUi()).toBe(false);
     initAppearance();
     expect(document.documentElement.hasAttribute('data-ui')).toBe(false);
+    expect(localStorage.getItem(NEW_UI_KEY)).toBeNull();
   });
 
   it('applies and removes data-ui and saves the choice', () => {

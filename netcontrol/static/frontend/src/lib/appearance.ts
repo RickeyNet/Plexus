@@ -99,9 +99,14 @@ export function readSavedNewUi(): boolean {
 }
 
 /** Sets `data-ui="next"` on the root element when on; removes it when off. */
-export function applyNewUi(on: boolean): void {
+function setNewUiAttribute(on: boolean): void {
   if (on) document.documentElement.setAttribute('data-ui', 'next');
   else document.documentElement.removeAttribute('data-ui');
+}
+
+/** Sets the root attribute and saves the choice (used by the switch). */
+export function applyNewUi(on: boolean): void {
+  setNewUiAttribute(on);
   safeSet(NEW_UI_KEY, on ? 'on' : 'off');
 }
 
@@ -124,5 +129,5 @@ export function initAppearance(): void {
   initPerformanceMode();
   applyTheme(readSavedTheme());
   applySpaceIntensity(readSavedSpaceIntensity());
-  applyNewUi(readSavedNewUi());
+  setNewUiAttribute(readSavedNewUi()); // read only: don't write back what was just read
 }
