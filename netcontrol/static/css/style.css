@@ -7318,7 +7318,13 @@ code {
     color: var(--text);
 }
 
+/* The summary line belongs to the new interface; the old one never styled it. */
+.page-header-summary {
+    display: none;
+}
+
 [data-ui="next"] .page-header-summary {
+    display: block;
     flex: 1 1 14rem;
     min-width: 0;
     margin: 0;
