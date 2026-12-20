@@ -80,6 +80,10 @@ Collapse and phone:
 ### Dashboard (`/`)
 
 - [ ] gate: needs `dashboard`
+- [ ] link: headline sentence under the header, e.g. "2 of 9 devices need attention", with a Show devices action that opens the problem device list
+- [ ] link: headline falls back to "N critical alerts are open" with a Show alerts action that jumps to Active Alerts when no device needs attention
+- [ ] link: headline all-clear wording ("All clear: nothing needs attention across N devices") with no action; hidden when no device is watched yet
+- [ ] link: headline shows a skeleton placeholder while the dashboard loads
 - [ ] action: Setup guide button in the header, shown only when the setup checklist is unfinished and was hidden
 - [x] action: Add source in the header, shown only when available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
 - [x] filter: dashboard switcher "Switch dashboard" (Overview, each custom dashboard, "Manage dashboards…")
