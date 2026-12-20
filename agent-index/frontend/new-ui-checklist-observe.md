@@ -53,18 +53,18 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [x] tab: Floor plans (default)
 - [x] tab: Site map
 - [x] action: + Add Site, opens the Add Site dialog
-- [ ] action: Refresh
+- [x] action: Refresh
 - [x] dialog: Add Site (Name, Address, Latitude, Longitude, Region, Status, Facility, Time zone)
-- [ ] link: site list with floor, pinned, host and status counts; picking a site lists its floors
-- [ ] action: + Add Floor and Upload Floor Plans
-- [ ] action: Edit Floor and Delete Floor (with confirmation)
-- [ ] dialog: Add Floor and Edit Floor (Floor Name, Floor Number)
+- [x] link: site list with floor, pinned, host and status counts; picking a site lists its floors
+- [x] action: + Add Floor and Upload Floor Plans
+- [x] action: Edit Floor and Delete Floor (with confirmation)
+- [x] dialog: Add Floor and Edit Floor (Floor Name, Floor Number)
 - [ ] dialog: Upload Floor Plans (several image files; failed files listed)
-- [ ] link: plan strip of a floor's plans, the main plan marked
-- [ ] action: plan Rename, Replace Image, Make Main and Delete Plan
-- [ ] dialog: Rename Plan and Replace Image
+- [x] link: plan strip of a floor's plans, the main plan marked
+- [x] action: plan Rename, Replace Image, Make Main and Delete Plan
+- [x] dialog: Rename Plan and Replace Image
 - [ ] action: Edit pins toggle; drag a listed device onto the plan, drag a pin to move it
-- [ ] link: UNPLACED DEVICES list
+- [x] link: UNPLACED DEVICES list
 - [ ] link: Site map, a world map of sites coloured by health with "On the map" and "Not on the map" lists; a marker or name opens Flagged devices
 - [ ] dialog: Flagged devices of a site, each device linking to its page
 
@@ -76,7 +76,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [x] tab: Reachability, needs `topology`
 - [x] tab: Summarize, needs `topology`
 - [x] tab: AP Planner, needs `floor-plan`
-- [ ] link: the old paths /mac-tracking, /traffic-analysis, /topology/reachability and /topology/summarize open the matching tab
+- [x] link: the old paths /mac-tracking, /traffic-analysis, /topology/reachability and /topology/summarize open the matching tab
 
 #### MAC Tracking
 
@@ -156,7 +156,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [ ] gate: needs `topology`
 - [x] link: page help "Interactive Network Map"
 - [ ] filter: inventory group ("All Groups") and source (All sources, Inventory only, All integrations)
-- [ ] filter: search, with the search panel
+- [x] filter: search, with the search panel
 - [x] action: MAC / ARP lookup, opens the search panel (Search type Auto, MAC, IP or VLAN; results by host and port)
 - [x] action: Path Mode toggle, opens the path bar
 - [ ] action: Add to inventory…, with a count badge; opens the Add to Inventory dialog
@@ -167,7 +167,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [ ] dialog: STP Topology Events and Topology Changes, each with Acknowledge All
 - [ ] action: saved views (pick one, Save view, delete a saved view)
 - [x] action: Export menu (PNG, SVG, JSON, HTML download and open; with the path when one is traced)
-- [ ] action: Refresh
+- [x] action: Refresh
 - [x] layout: a menu opened near the right edge of the window (View, Layout, Events, Export on Topology) stays inside the window
 - [x] action: Sources, opens Map Sources
 - [ ] filter: STP overlay bar (scan, All VLANs, VLAN)
