@@ -7544,4 +7544,45 @@ code {
     border-radius: var(--radius-lg);
 }
 
+/* ── Sweep: Dashboard, custom dashboards, Top lists, Compare metrics ───────── */
+
+/* The section row sat under the particle canvas, so its links were washed out
+   (Light) or hidden (Astral). Keep it above the canvas, below the top bar menus. */
+[data-ui="next"] .topbar-pages {
+    position: relative;
+    z-index: 50;
+}
+
+/* Buttons that are links (Manage, Edit) read as buttons, not underlined text. */
+[data-ui="next"] a.btn {
+    text-decoration: none;
+}
+
+/* Filter rows on Top lists and Compare metrics: room under the help banner and
+   the action button on the same baseline as the fields. */
+[data-ui="next"] .page-help + .filter-bar {
+    margin-top: var(--space-4);
+}
+
+[data-ui="next"] .filter-bar > .form-group {
+    margin-bottom: 0;
+}
+
+/* Active Alerts rows: the Mute button no longer pushes the page wider than a phone. */
+@media (max-width: 640px) {
+    [data-ui="next"] .dashboard-alert-item {
+        flex-wrap: wrap;
+        align-items: flex-start;
+    }
+
+    [data-ui="next"] .dashboard-alert-item .dashboard-alert-link {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+    }
+
+    [data-ui="next"] .dashboard-alert-item .dashboard-alert-msg {
+        flex-basis: 100%;
+    }
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */

@@ -30,16 +30,16 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 ### Top Lists (`/top-lists`)
 
 - [ ] gate: needs `dashboard`
-- [ ] link: page help "Top lists"
-- [ ] filter: Show (Top 5, 10, 20, 50, 100), kept in the address as `count`
-- [ ] filter: Period (last 1, 6 or 24 hours), kept in the address as `period`
-- [ ] link: Interfaces by utilization percent, Devices by packet loss, Flapping interfaces, Devices with the most alerts and Devices by response time, each with a device link on every row
+- [x] link: page help "Top lists"
+- [x] filter: Show (Top 5, 10, 20, 50, 100), kept in the address as `count`
+- [x] filter: Period (last 1, 6 or 24 hours), kept in the address as `period`
+- [x] link: Interfaces by utilization percent, Devices by packet loss, Flapping interfaces, Devices with the most alerts and Devices by response time, each with a device link on every row
 
 ### Compare Metrics (`/metric-compare`)
 
 - [ ] gate: needs `monitoring`
-- [ ] link: page help "Compare metrics"
-- [ ] filter: shared time range bar (presets, Custom dates, Refresh), as on Dashboard and the device page
+- [x] link: page help "Compare metrics"
+- [x] filter: shared time range bar (presets, Custom dates, Refresh), as on Dashboard and the device page
 - [ ] filter: Device and Metric (CPU, Memory, Response time, Packet loss, and each interface's In, Out and Utilization)
 - [ ] action: Add to chart, disabled at 12 series
 - [ ] action: Remove a series by its chip

@@ -81,14 +81,14 @@ Collapse and phone:
 
 - [ ] gate: needs `dashboard`
 - [ ] action: Setup guide button in the header, shown only when the setup checklist is unfinished and was hidden
-- [ ] action: Add source in the header, shown only when available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
-- [ ] filter: dashboard switcher "Switch dashboard" (Overview, each custom dashboard, "Manage dashboards…")
-- [ ] action: data freshness text with Refresh ("Reload every panel now")
-- [ ] link: page help "Your Network at a Glance"
-- [ ] link: critical issues banner with links that jump to the Active Alerts, devices and backups sections
+- [x] action: Add source in the header, shown only when available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
+- [x] filter: dashboard switcher "Switch dashboard" (Overview, each custom dashboard, "Manage dashboards…")
+- [x] action: data freshness text with Refresh ("Reload every panel now")
+- [x] link: page help "Your Network at a Glance"
+- [x] link: critical issues banner with links that jump to the Active Alerts, devices and backups sections
 - [ ] link: Active Alerts list with an Acknowledge action (needs write access to `monitoring`) and a Mute action on integration problems
 - [ ] dialog: Mute entity
-- [ ] link: setup guide card with a Dismiss action and per-step actions (enable polling, Add source, links)
+- [x] link: setup guide card with a Dismiss action and per-step actions (enable polling, Add source, links)
 - [ ] gate: Integrations section needs `topology`; it has its own Add source action and per-state count links (down, degraded, up, unknown, muted)
 - [ ] link: checks panel (services, probes, path tests, SLA, tracked software), drawn only once the user has any
 - [ ] gate: Network Health and the Site and Device type health rollups need `monitoring`
@@ -107,19 +107,21 @@ Collapse and phone:
 
 ### Dashboards list (`/dashboards`)
 
-- [ ] action: Import (dashboard JSON file)
-- [ ] action: + New Dashboard
+- [x] link: Manage, next to the dashboard switcher, opens the dashboards list
+- [x] action: Import (dashboard JSON file)
+- [x] action: + New Dashboard
 - [ ] dialog: Create Dashboard (Name, Description, Template Variables `$group` and `$host`)
-- [ ] action: Delete dashboard on each card
+- [x] action: Delete dashboard on each card
 - [ ] filter: dashboard switcher
-- [ ] link: each dashboard opens its viewer
+- [x] link: each dashboard opens its viewer
 
 ### Dashboard viewer (`/dashboards/:id`)
 
 - [ ] filter: dashboard switcher
+- [x] link: Manage, next to the dashboard switcher, opens the dashboards list
 - [ ] filter: variable bars "Filter by group" and "Filter by host" (All Groups, All Hosts), shown for dashboards with those variables
 - [ ] action: Wall (full screen wall view with a rotate selector "Rotate dashboards" and an exit button)
-- [ ] action: Export (dashboard JSON)
+- [x] action: Export (dashboard JSON)
 - [ ] action: Share, shown only to those who can edit
 - [ ] dialog: Share dashboard (roles and access groups, Save sharing)
 - [ ] action: Edit toggle, shown only to those who can edit
