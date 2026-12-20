@@ -86,6 +86,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [ ] action: + Add path test, admin only; path test Run now, Edit and Delete
 - [ ] dialog: Add and Edit path test (Name, Target, Inventory host, Protocol, Port, Max hops, Interval, Failures to alert, Latency warning)
 - [ ] dialog: Path test detail (runs, hops, draw on the map)
+- [ ] dialog: "Probe not found" and "Path test not found", a small dialog shown when a linked probe or path test no longer exists or is not visible (there is no "Service not found" dialog)
 - [ ] link: the "managed by administrators" note for other users
 
 #### Capacity
