@@ -8234,4 +8234,35 @@ code {
     max-width: 100%;
 }
 
+/* Software > Versions: the one-column layout keeps its track at the column width,
+   so a wide advisory row cannot push the whole page sideways on a phone. */
+[data-ui="next"] .software-layout-col {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+/* Reports: its tables sit in the page card, so on a phone the card scrolls
+   sideways instead of the page being pushed wide. Only this page: the other
+   pages' tables keep their normal layout, and the table keeps its full-width
+   rows. */
+@media (max-width: 768px) {
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) > .card {
+        overflow-x: auto;
+    }
+
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) > .card table.data-table {
+        width: max-content;
+        min-width: 100%;
+    }
+
+    /* A table in a scrolling wrapper (Reachability results, Reports) keeps its
+       words whole instead of breaking letter by letter; the !important beats the
+       inline wrap those pages set on their cells. */
+    [data-ui="next"] [style*="overflow-x"] > table.data-table th,
+    [data-ui="next"] [style*="overflow-x"] > table.data-table td,
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) table.data-table th,
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) table.data-table td {
+        overflow-wrap: break-word !important;
+    }
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
