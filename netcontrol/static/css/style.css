@@ -8168,8 +8168,11 @@ code {
     color: color-mix(in srgb, var(--text-muted) 60%, var(--text));
 }
 
-[data-ui="next"] .main-content:has(.tab-bar[aria-label="Compliance sections"]) .btn-secondary:not(.page-tab-btn),
-[data-ui="next"] .main-content:has(.tab-bar[aria-label="Change management sections"]) .btn-secondary:not(.page-tab-btn) {
+/* Only buttons sitting straight on the page get the card colour. Buttons in
+   cards, tables and dialogs already sit on a surface, and the hover colour
+   stays (this rule is more specific than the base hover rule). */
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Compliance sections"]) .btn-secondary:not(.page-tab-btn):not(:hover:not(:disabled)):not(:is(.card, .data-table, table, .modal) *),
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Change management sections"]) .btn-secondary:not(.page-tab-btn):not(:hover:not(:disabled)):not(:is(.card, .data-table, table, .modal) *) {
     background: var(--card-bg);
 }
 
