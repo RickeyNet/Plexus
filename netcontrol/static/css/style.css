@@ -7760,6 +7760,38 @@ code {
     background: var(--bg);
 }
 
+/* The 1998 theme keeps its white sunken fields: the rules above would
+   otherwise replace its background and transparent border (same weight,
+   later in the file). */
+[data-theme="1998"][data-ui="next"] .form-input,
+[data-theme="1998"][data-ui="next"] .form-select,
+[data-theme="1998"][data-ui="next"] .form-textarea,
+[data-theme="1998"][data-ui="next"] input[type="search"].form-input:not(:disabled) {
+    background: var(--w98-field);
+    border-color: transparent;
+    box-shadow: var(--w98-sunken);
+}
+
+[data-theme="1998"][data-ui="next"] .form-input:focus,
+[data-theme="1998"][data-ui="next"] .form-select:focus,
+[data-theme="1998"][data-ui="next"] .form-textarea:focus {
+    background: var(--w98-field);
+    border-color: var(--primary);
+    box-shadow: var(--w98-sunken);
+}
+
+[data-theme="1998"][data-ui="next"] .form-input[aria-invalid="true"],
+[data-theme="1998"][data-ui="next"] .form-select[aria-invalid="true"],
+[data-theme="1998"][data-ui="next"] .form-textarea[aria-invalid="true"] {
+    border-color: var(--danger);
+}
+
+[data-theme="1998"][data-ui="next"] .form-input:disabled,
+[data-theme="1998"][data-ui="next"] .form-select:disabled,
+[data-theme="1998"][data-ui="next"] .form-textarea:disabled {
+    background: var(--card-bg);
+}
+
 [data-ui="next"] input[type="checkbox"] {
     border: 1px solid var(--border-light);
     border-radius: 4px;
