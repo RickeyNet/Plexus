@@ -59,8 +59,8 @@ export function Menu({ trigger, align = 'end', label, width, children }: MenuPro
 
   const place = useCallback(() => {
     const el = triggerRef.current;
-    if (el) setPosition(menuPosition(el.getBoundingClientRect(), align, document.documentElement.clientWidth));
-  }, [align]);
+    if (el) setPosition(menuPosition(el.getBoundingClientRect(), align, document.documentElement.clientWidth, undefined, typeof width === 'number' ? width : 180));
+  }, [align, width]);
 
   const close = useCallback((returnFocus: boolean) => {
     setPosition(null);

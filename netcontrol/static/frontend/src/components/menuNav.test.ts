@@ -39,4 +39,8 @@ describe('menuPosition', () => {
   it('aligns the left edges for start', () => {
     expect(menuPosition(trigger, 'start', 1000)).toEqual({ top: 104, left: 40 });
   });
+
+  it('slides a start menu left when it would pass the right edge', () => {
+    expect(menuPosition({ bottom: 100, left: 900, right: 980 }, 'start', 1000, 4, 240)).toEqual({ top: 104, left: 756 });
+  });
 });

@@ -4,8 +4,8 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Observe: line 1, 193 lines, 12.9 KB
-- Observe: line 5, 189 lines, 12.6 KB
+- New interface feature checklist: Observe: line 1, 194 lines, 13.0 KB
+- Observe: line 5, 190 lines, 12.7 KB
   - Reports (`/reports/:tab?`): line 7, 23 lines, 1.4 KB
   - Top Lists (`/top-lists`): line 30, 8 lines, 0.4 KB
   - Compare Metrics (`/metric-compare`): line 38, 11 lines, 0.6 KB
@@ -16,4 +16,4 @@ Each heading with its first line, its length in lines (subsections included) and
     - Reachability and Summarize: line 112, 10 lines, 0.6 KB
     - AP Planner: line 122, 10 lines, 0.8 KB
   - Cloud Visibility (`/cloud-visibility/:tab?`): line 132, 20 lines, 1.1 KB
-  - Topology (`/topology`): line 152, 42 lines, 4.0 KB
+  - Topology (`/topology`): line 152, 43 lines, 4.1 KB

@@ -31,14 +31,16 @@ export interface MenuPosition {
 /**
  * Fixed-position coordinates that put the menu just below its trigger, its
  * left edge on the trigger's left (`start`) or its right edge on the trigger's
- * right (`end`).
+ * right (`end`). A `start` menu of known width that would run past the right edge
+ * of the viewport slides left to fit.
  */
 export function menuPosition(
   trigger: { bottom: number; left: number; right: number },
   align: 'start' | 'end',
   viewportWidth: number,
   gap = 4,
+  menuWidth = 0,
 ): MenuPosition {
   const top = trigger.bottom + gap;
-  return align === 'end' ? { top, right: Math.max(0, viewportWidth - trigger.right) } : { top, left: Math.max(0, trigger.left) };
+  return align === 'end' ? { top, right: Math.max(0, viewportWidth - trigger.right) } : { top, left: Math.max(0, Math.min(trigger.left, viewportWidth - menuWidth - gap)) };
 }

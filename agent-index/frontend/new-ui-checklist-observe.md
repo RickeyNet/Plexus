@@ -48,12 +48,12 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 
 ### Floor Plans (`/floor-plan/:tab?`)
 
-- [ ] link: page help "Place Devices on Floor Plans"
-- [ ] tab: Floor plans (default)
-- [ ] tab: Site map
-- [ ] action: + Add Site, opens the Add Site dialog
+- [x] link: page help "Place Devices on Floor Plans"
+- [x] tab: Floor plans (default)
+- [x] tab: Site map
+- [x] action: + Add Site, opens the Add Site dialog
 - [ ] action: Refresh
-- [ ] dialog: Add Site (Name, Address, Latitude, Longitude, Region, Status, Facility, Time zone)
+- [x] dialog: Add Site (Name, Address, Latitude, Longitude, Region, Status, Facility, Time zone)
 - [ ] link: site list with floor, pinned, host and status counts; picking a site lists its floors
 - [ ] action: + Add Floor and Upload Floor Plans
 - [ ] action: Edit Floor and Delete Floor (with confirmation)
@@ -70,20 +70,20 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 ### Network Tools (`/network-tools/:tab?/:sub?`)
 
 - [ ] gate: needs any of `mac-tracking`, `traffic-analysis`, `topology`, `floor-plan`; a tab shows only when its own feature allows it
-- [ ] tab: MAC Tracking, needs `mac-tracking` (default)
-- [ ] tab: Traffic Analysis, needs `traffic-analysis`
-- [ ] tab: Reachability, needs `topology`
-- [ ] tab: Summarize, needs `topology`
-- [ ] tab: AP Planner, needs `floor-plan`
+- [x] tab: MAC Tracking, needs `mac-tracking` (default)
+- [x] tab: Traffic Analysis, needs `traffic-analysis`
+- [x] tab: Reachability, needs `topology`
+- [x] tab: Summarize, needs `topology`
+- [x] tab: AP Planner, needs `floor-plan`
 - [ ] link: the old paths /mac-tracking, /traffic-analysis, /topology/reachability and /topology/summarize open the matching tab
 
 #### MAC Tracking
 
-- [ ] link: page help "MAC & ARP Table Tracking"
+- [x] link: page help "MAC & ARP Table Tracking"
 - [ ] gate: Collect Now, the Watch List and New Addresses edits, and per-host Collect need modify access to `inventory`
 - [ ] action: Collect Now, with collection progress and result cards
-- [ ] tab: Search (default), Moves, Watch List, New Addresses, Free Ports, By Host
-- [ ] link: summary cards (Total Entries, Unique MACs, Switches Reporting, Meraki Clients, Last Collected)
+- [x] tab: Search (default), Moves, Watch List, New Addresses, Free Ports, By Host
+- [x] link: summary cards (Total Entries, Unique MACs, Switches Reporting, Meraki Clients, Last Collected)
 - [ ] filter: Search by MAC, IP, port or Meraki client name, with Search and Clear
 - [ ] dialog: MAC History, opened by History on a row
 - [ ] filter: Moves status (All statuses, Open, Acknowledged) and switch ("All switches")
@@ -102,10 +102,10 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 
 #### Traffic Analysis
 
-- [ ] link: page help "Traffic Analysis", and a help line for each view
+- [x] link: page help "Traffic Analysis", and a help line for each view
 - [ ] filter: shared time range bar; Filter by host ("All hosts")
 - [ ] link: NetFlow and sFlow running badges
-- [ ] tab: Top Talkers (default), Top Applications, Conversations, DSCP, AS, Timeline, Exporters, Alerts
+- [x] tab: Top Talkers (default), Top Applications, Conversations, DSCP, AS, Timeline, Exporters, Alerts
 - [ ] action: Add application on the Top Applications tab (Name, Protocol, Port or range) and Delete custom application, admin only
 - [ ] action: Alerts Add rule (Name, Watch, IP address, Application or Interface index, Direction, Above, Over, Severity); Delete flow alert rule, admin only
 
@@ -152,21 +152,22 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 ### Topology (`/topology`)
 
 - [ ] gate: needs `topology`
-- [ ] link: page help "Interactive Network Map"
+- [x] link: page help "Interactive Network Map"
 - [ ] filter: inventory group ("All Groups") and source (All sources, Inventory only, All integrations)
 - [ ] filter: search, with the search panel
-- [ ] action: MAC / ARP lookup, opens the search panel (Search type Auto, MAC, IP or VLAN; results by host and port)
-- [ ] action: Path Mode toggle, opens the path bar
+- [x] action: MAC / ARP lookup, opens the search panel (Search type Auto, MAC, IP or VLAN; results by host and port)
+- [x] action: Path Mode toggle, opens the path bar
 - [ ] action: Add to inventory…, with a count badge; opens the Add to Inventory dialog
 - [ ] dialog: Add to Inventory (Show Meraki devices, Group Automatic by source and site or One group, filter, Device type per row, Stop after this batch, Added, Skipped and Errors)
-- [ ] action: View menu (Labels, VPN Tunnels, End Devices, Util Overlay, STP Overlay, Status Overlay)
-- [ ] action: Layout menu (Tidy tree, Physics, Circular, four Hierarchical directions, Fit to screen, Reset Positions, Layout settings)
-- [ ] action: Events menu with count badges (STP Events…, Changes…)
+- [x] action: View menu (Labels, VPN Tunnels, End Devices, Util Overlay, STP Overlay, Status Overlay)
+- [x] action: Layout menu (Tidy tree, Physics, Circular, four Hierarchical directions, Fit to screen, Reset Positions, Layout settings)
+- [x] action: Events menu with count badges (STP Events…, Changes…)
 - [ ] dialog: STP Topology Events and Topology Changes, each with Acknowledge All
 - [ ] action: saved views (pick one, Save view, delete a saved view)
-- [ ] action: Export menu (PNG, SVG, JSON, HTML download and open; with the path when one is traced)
+- [x] action: Export menu (PNG, SVG, JSON, HTML download and open; with the path when one is traced)
 - [ ] action: Refresh
-- [ ] action: Sources, opens Map Sources
+- [x] layout: a menu opened near the right edge of the window (View, Layout, Events, Export on Topology) stays inside the window
+- [x] action: Sources, opens Map Sources
 - [ ] filter: STP overlay bar (scan, All VLANs, VLAN)
 - [ ] link: map with zoom in, zoom out and Fit, the legends (devices, links, link status, utilization, STP port state, status ring) and a click on a device or link opening its details
 - [ ] link: device details panel, resizable, Close; tabs Overview, Device, Interfaces, VLANs, MAC/ARP, Routing, VPN, Firewall, Switching, Wireless, AWS, Config, Rules, Errors, Audit (only those that apply to the device are shown)
@@ -178,7 +179,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [ ] link: link details panel, with the port details of both ends and "Mismatches detected"
 - [ ] gate: Map Sources actions follow the user: Collect All, Load Sample, Collect Now and Edit need modify access to `topology`; Add Source, the collection schedule and the Meraki and Cato alert settings are admin only
 - [ ] action: Map Sources Add Source choices (one per provider; cloud accounts and inventory devices link to their own pages)
-- [ ] dialog: Map Sources (Source, Type, Last Collection, Actions: Collect Now, Edit, Manage, Reload Sample, delete with confirmation)
+- [x] dialog: Map Sources (Source, Type, Last Collection, Actions: Collect Now, Edit, Manage, Reload Sample, delete with confirmation)
 - [ ] dialog: Add and Edit source form, and the setup dialog that checks credentials and runs the first collection
 - [ ] dialog: Collection warnings of a source; delete collection
 - [ ] action: Collect Now on the neighbors source, and Collect All when it includes it, open the Neighbor Discovery dialog

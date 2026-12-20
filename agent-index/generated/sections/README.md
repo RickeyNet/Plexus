@@ -16,10 +16,10 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/other-subsystems.md` | 18.1 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
 | `agent-index/frontend/monitoring-ux.md` | 19.9 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
-| `agent-index/frontend/new-ui-checklist-assets.md` | 12.2 | [frontend-new-ui-checklist-assets](frontend-new-ui-checklist-assets.md) |
+| `agent-index/frontend/new-ui-checklist-assets.md` | 12.6 | [frontend-new-ui-checklist-assets](frontend-new-ui-checklist-assets.md) |
 | `agent-index/frontend/new-ui-checklist-change.md` | 11.5 | [frontend-new-ui-checklist-change](frontend-new-ui-checklist-change.md) |
-| `agent-index/frontend/new-ui-checklist-monitoring.md` | 10.9 | [frontend-new-ui-checklist-monitoring](frontend-new-ui-checklist-monitoring.md) |
-| `agent-index/frontend/new-ui-checklist-observe.md` | 12.9 | [frontend-new-ui-checklist-observe](frontend-new-ui-checklist-observe.md) |
+| `agent-index/frontend/new-ui-checklist-monitoring.md` | 11.4 | [frontend-new-ui-checklist-monitoring](frontend-new-ui-checklist-monitoring.md) |
+| `agent-index/frontend/new-ui-checklist-observe.md` | 13.0 | [frontend-new-ui-checklist-observe](frontend-new-ui-checklist-observe.md) |
 | `agent-index/frontend/new-ui-checklist-settings.md` | 10.0 | [frontend-new-ui-checklist-settings](frontend-new-ui-checklist-settings.md) |
 | `agent-index/frontend/new-ui-checklist.md` | 9.2 | [frontend-new-ui-checklist](frontend-new-ui-checklist.md) |
 | `agent-index/frontend/new-ui.md` | 7.3 | [frontend-new-ui](frontend-new-ui.md) |
