@@ -6946,7 +6946,7 @@ code {
 }
 
 /* The menu button only exists at phone width. */
-[data-ui="next"] .topbar-menu {
+[data-ui="next"] .btn.topbar-menu {
     display: none;
     flex-shrink: 0;
     align-items: center;
@@ -6954,7 +6954,7 @@ code {
 
 /* Phone: the sections collapse behind the menu button and open as a column. */
 @media (max-width: 768px) {
-    [data-ui="next"] .topbar-menu {
+    [data-ui="next"] .btn.topbar-menu {
         display: inline-flex;
     }
 
@@ -7241,6 +7241,154 @@ code {
 [data-ui="next"] .data-table td[style*="text-align: right"]:not(:has(button, a, input, select, textarea, [class*="badge"], [class*="btn"])) {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+}
+
+/* ── Cards ────────────────────────────────────────────────────────────────── */
+
+/* Card background, 1px border, 10px radius, no shadow, no blur. Covers
+   .card, the Dashboard .stat-card tiles and the flat .card-inset block. */
+[data-ui="next"] .card,
+[data-ui="next"] .stat-card {
+    background: var(--card-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: none;
+}
+
+[data-ui="next"] .card-inset {
+    border-radius: 10px;
+}
+
+[data-ui="next"] .card-clickable:hover {
+    background: var(--card-bg-hover);
+    border-color: var(--primary);
+    box-shadow: none;
+}
+
+[data-ui="next"] .card-title,
+[data-ui="next"] .stat-card .stat-label {
+    text-shadow: none;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────────── */
+
+/* 40px tall, 6px radius; primary filled with the primary colour, the rest
+   outlined. .btn-sm and .btn-xs stay compact for table rows and toolbars. */
+[data-ui="next"] .btn {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid var(--border-light);
+    box-shadow: none;
+    color: var(--text);
+}
+
+[data-ui="next"] .btn:hover:not(:disabled) {
+    background: var(--card-bg-hover);
+    border-color: var(--primary);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-sm {
+    min-height: 32px;
+}
+
+[data-ui="next"] .btn-xs {
+    min-height: var(--target-min);
+}
+
+[data-ui="next"] .btn-primary,
+[data-ui="next"] .btn-primary:hover:not(:disabled) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-primary:hover:not(:disabled) {
+    background: var(--primary-light);
+    border-color: var(--primary-light);
+}
+
+[data-ui="next"] .btn-primary::after {
+    display: none;
+}
+
+[data-ui="next"] .btn-secondary,
+[data-ui="next"] .btn-secondary:hover:not(:disabled) {
+    background: transparent;
+    border-color: var(--border-light);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-secondary:hover:not(:disabled) {
+    background: var(--card-bg-hover);
+    border-color: var(--primary);
+}
+
+[data-ui="next"] .btn-danger,
+[data-ui="next"] .btn-danger:hover:not(:disabled) {
+    background: transparent;
+    border-color: var(--danger);
+    color: var(--danger);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-danger:hover:not(:disabled) {
+    background: rgba(from var(--danger) r g b / 0.12);
+}
+
+[data-ui="next"] .btn-ghost,
+[data-ui="next"] .btn-link {
+    border-color: transparent;
+}
+
+[data-ui="next"] .btn:disabled {
+    opacity: 0.5;
+}
+
+/* ── Status chips ─────────────────────────────────────────────────────────── */
+
+/* A small filled label that carries a word (UP, WARN, DOWN): a tinted fill
+   with a matching border, so the colour never stands alone. */
+[data-ui="next"] .badge {
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-weight: 600;
+}
+
+[data-ui="next"] .badge-success:not(.badge-solid) {
+    background: rgba(from var(--success) r g b / 0.18);
+    border-color: rgba(from var(--success) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-warning:not(.badge-solid) {
+    background: rgba(from var(--warning) r g b / 0.18);
+    border-color: rgba(from var(--warning) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-danger:not(.badge-solid) {
+    background: rgba(from var(--danger) r g b / 0.18);
+    border-color: rgba(from var(--danger) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-info:not(.badge-solid) {
+    background: rgba(from var(--info) r g b / 0.18);
+    border-color: rgba(from var(--info) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-solid {
+    border-color: transparent;
 }
 
 /* ═══ New interface (data-ui="next") - END ═══ */
