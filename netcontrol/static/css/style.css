@@ -7276,6 +7276,15 @@ code {
     }
 }
 
+/* Form and dashboard pages (data-page-width set in App.tsx) sit in a centred
+   column at most 1280px wide. The grid stays on the full page area, and the
+   top band keeps its full width. Tables, maps and canvases run full width. */
+[data-ui="next"] .main-content[data-page-width="narrow"] > :not(.shell-topbar) {
+    max-width: 1280px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
 /* No menu button floats over the page, so it needs no room. */
 @media (max-width: 768px) {
     [data-ui="next"] .main-content {

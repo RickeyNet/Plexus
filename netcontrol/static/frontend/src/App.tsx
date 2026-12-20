@@ -66,6 +66,14 @@ const Topology = lazy(() => pageLoaders.topology().then(m => ({ default: m.Topol
 const Virtualization = lazy(() => pageLoaders.virtualization().then(m => ({ default: m.Virtualization })));
 const Organization = lazy(() => pageLoaders.organization().then(m => ({ default: m.Organization })));
 
+// New interface: form and dashboard pages sit in a centred column at most
+// 1280px wide (style.css, "Page area"); tables, maps and canvases stay full width.
+const NARROW_PAGE_PREFIXES = ['/dashboards', '/settings', '/help', '/credentials'];
+function pageWidth(pathname: string): 'narrow' | 'full' {
+  if (pathname === '/') return 'narrow';
+  return NARROW_PAGE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/')) ? 'narrow' : 'full';
+}
+
 function Breadcrumb() {
   const { pathname } = useLocation();
   const trail = breadcrumbTrail(pathname);
@@ -204,7 +212,7 @@ export function App() {
         </>
       )}
 
-      <main className="main-content">
+      <main className="main-content" data-page-width={newUi ? pageWidth(pathname) : undefined}>
         {/* One band: where you are on the left, the metric range on the right. */}
         <div className="shell-topbar">
           <Breadcrumb />
