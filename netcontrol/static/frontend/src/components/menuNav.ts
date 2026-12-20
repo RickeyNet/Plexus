@@ -42,5 +42,20 @@ export function menuPosition(
   menuWidth = 0,
 ): MenuPosition {
   const top = trigger.bottom + gap;
-  return align === 'end' ? { top, right: Math.max(0, viewportWidth - trigger.right) } : { top, left: Math.max(0, Math.min(trigger.left, viewportWidth - menuWidth - gap)) };
+  if (align === 'end') {
+    // Keep the left edge of a menu of known width on screen when its trigger is near the left edge.
+    const right = Math.min(viewportWidth - trigger.right, viewportWidth - menuWidth - gap);
+    return { top, right: Math.max(0, right) };
+  }
+  return { top, left: Math.max(0, Math.min(trigger.left, viewportWidth - menuWidth - gap)) };
+}
+
+/**
+ * Left coordinate that moves a menu occupying [left, left + width] back inside
+ * [gap, viewportWidth - gap], or null when it already fits. Used with the
+ * menu's measured width, which can exceed the declared one.
+ */
+export function fitMenuLeft(left: number, width: number, viewportWidth: number, gap = 4): number | null {
+  const fitted = Math.max(gap, Math.min(left, viewportWidth - width - gap));
+  return fitted === left ? null : fitted;
 }

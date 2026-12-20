@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -15,7 +16,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { menuPosition, nextMenuIndex, type MenuPosition } from './menuNav';
+import { fitMenuLeft, menuPosition, nextMenuIndex, type MenuPosition } from './menuNav';
 
 const MenuContext = createContext<{ close: (returnFocus: boolean) => void }>({ close: () => {} });
 
@@ -66,6 +67,19 @@ export function Menu({ trigger, align = 'end', label, width, children }: MenuPro
     setPosition(null);
     if (returnFocus) triggerRef.current?.focus();
   }, []);
+
+  // The declared width is only a guess when content is wider (min-width, long
+  // labels): measure the real menu and nudge it back inside the window.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!position || !menu) return;
+    const rect = menu.getBoundingClientRect();
+    const fitted = fitMenuLeft(rect.left, rect.width, document.documentElement.clientWidth);
+    if (fitted !== null) {
+      menu.style.left = `${fitted}px`;
+      menu.style.right = 'auto';
+    }
+  }, [position]);
 
   useEffect(() => {
     if (!isOpen) return;
