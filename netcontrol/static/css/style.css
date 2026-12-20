@@ -7965,9 +7965,12 @@ code {
 }
 
 /* Phone: a toolbar label sits above its field instead of dangling at the end of
-   the previous row (Availability > Integrations Period, Source, Organization). */
+   the previous row (Availability > Integrations Period, Source, Organization).
+   Only a label that sits beside its field: a label that wraps its own checkbox
+   or input (IPAM snapshot bar, Hardware tab, alert feed panels) stays inline,
+   or the negative margin would pull the next row up over it. */
 @media (max-width: 640px) {
-    [data-ui="next"] .toolbar > label.text-muted {
+    [data-ui="next"] .toolbar > label.text-muted:not(:has(input, select, textarea)) {
         flex: 1 0 100%;
         margin-bottom: calc(var(--space-2) * -1);
     }
