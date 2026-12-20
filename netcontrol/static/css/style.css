@@ -5359,8 +5359,11 @@ code {
     color: var(--text-muted);
 }
 
-/* Horizontal scroll for wide tables (DataTable wraps its table in this). */
+/* Horizontal scroll for wide tables (DataTable wraps its table in this).
+   Positioned, so visually hidden labels inside a scrolled table stay in it
+   instead of widening the whole page on a phone. */
 .table-scroll {
+    position: relative;
     max-width: 100%;
     overflow-x: auto;
 }
@@ -8102,6 +8105,8 @@ code {
 }
 
 @media (max-width: 640px) {
+    /* Controls beside the tabs take their own row: buttons, a search box or a
+       segmented control wrap at their natural size. */
     [data-ui="next"] .tab-bar-trailing {
         flex-wrap: wrap;
         width: 100%;
@@ -8109,11 +8114,20 @@ code {
         padding: var(--space-2) 0;
     }
 
+    /* Label and field pairs stack one pair per row, so a long account name
+       gets the whole row instead of being cut off at the screen edge. */
+    [data-ui="next"] .tab-bar-trailing:has(> label) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        gap: var(--space-2);
+    }
+
     [data-ui="next"] .tab-bar-trailing .form-select,
     [data-ui="next"] .tab-bar-trailing .form-input {
-        flex: 1 1 8rem;
         min-width: 0;
         max-width: 100%;
+        width: 100%;
     }
 }
 

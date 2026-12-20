@@ -119,7 +119,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [ ] dialog: New and Edit OID Profile (Name, Vendor, Device Type, Assigned groups and devices, Description, Find an OID by name, OID Mappings)
 - [ ] filter: OID Profiles Vendor
 - [x] link: Built-in Vendor OIDs table under OID Profiles (long OIDs wrap at phone width)
-- [ ] link: Syslog rules and SNMP trap rules tables (Patterns column stays readable)
+- [x] link: Syslog rules and SNMP trap rules tables (Patterns column stays readable)
 - [ ] link: MIBs panel (Upload a MIB file, delete a MIB) and OID walk (Device, OID or MIB object name, Max rows), admin only
 - [ ] action: + New REST poller, Test, Edit and Delete, admin only
 - [ ] dialog: New and Edit REST poller (Name, Enabled, URL, Secret header, Secret, Timeout)
