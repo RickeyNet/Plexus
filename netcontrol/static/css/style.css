@@ -7360,7 +7360,6 @@ code {
    44px tall. Covers the shared <TabBar> and the Rack face switch. */
 [data-ui="next"] .tab-bar {
     gap: var(--space-1);
-    margin-bottom: var(--space-4);
     border-bottom: 1px solid var(--border);
 }
 
