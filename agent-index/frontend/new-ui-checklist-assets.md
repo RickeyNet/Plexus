@@ -8,7 +8,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 - [ ] gate: needs `inventory`
 - [ ] action: + New Group
-- [ ] action: + Add Host
+- [x] action: + Add Host
 - [ ] action: Discover Devices
 - [ ] action: Import (CSV, YAML or JSON file; tooltip "Add or update hosts and groups from a CSV, YAML or JSON file")
 - [ ] action: Export CSV and Export YAML
@@ -36,8 +36,8 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 ### Hardware (`/hardware/:tab?`)
 
 - [ ] gate: needs `inventory`
-- [ ] tab: Components (default)
-- [ ] tab: Changes
+- [x] tab: Components (default)
+- [x] tab: Changes
 - [ ] filter: Components search "Search components", Category, Status and Group
 - [ ] action: Components Export CSV
 - [ ] filter: Changes search "Search changes", Change and Category

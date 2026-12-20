@@ -7585,4 +7585,83 @@ code {
     }
 }
 
+/* ── Sweep: Monitoring ─────────────────────────────────────────────────────── */
+
+/* Plain tables inside a card (Built-in Vendor OIDs) have no scroll wrapper: let
+   long values such as OIDs wrap so the table never pushes the page wider. */
+[data-ui="next"] .card > table.data-table td {
+    overflow-wrap: anywhere;
+}
+
+/* Syslog and trap rule tables: the Patterns cell shrank to a few characters
+   and made every row several screens tall. Give it a readable width. */
+[data-ui="next"] table[aria-label="Syslog rules"] td:nth-child(2),
+[data-ui="next"] table[aria-label="SNMP trap rules"] td:nth-child(2) {
+    min-width: 16rem;
+}
+
+/* Phone: a toolbar label sits above its field instead of dangling at the end of
+   the previous row (Availability > Integrations Period, Source, Organization). */
+@media (max-width: 640px) {
+    [data-ui="next"] .toolbar > label.text-muted {
+        flex: 1 0 100%;
+        margin-bottom: calc(var(--space-2) * -1);
+    }
+
+    [data-ui="next"] .toolbar > select.form-select {
+        flex: 1 1 100%;
+        max-width: 100%;
+    }
+}
+
+/* ── Device page (pages/DeviceDetail) ─────────────────────────────────────── */
+
+/* The section tabs sit straight on the page background, so on a theme with a
+   background image (Astral) the muted tab text got lost in the stars: give
+   the strip the theme background behind it. */
+[data-ui="next"] .tab-bar[aria-label="Device sections"] {
+    padding: 0 var(--space-2);
+    background: rgba(from var(--bg) r g b / 0.82);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+/* Phone width: seven tabs wrap onto two rows; keep one row and scroll it
+   sideways like the section row above. */
+@media (max-width: 640px) {
+    [data-ui="next"] .tab-bar[aria-label="Device sections"] {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: thin;
+    }
+
+    [data-ui="next"] .tab-bar[aria-label="Device sections"] .page-tab-btn {
+        flex: none;
+        white-space: nowrap;
+    }
+}
+
+/* Overview chart grids pack three narrow charts in a row at 1280px, and the
+   time axis labels run together ("06:0012:0018:00"). Keep each chart at least
+   440px wide (the grid sets its columns inline). */
+[data-ui="next"] .device-chart-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) !important;
+}
+
+/* ── Sweep: Inventory, Hardware ───────────────────────────────────────────── */
+
+/* A group's name took what the profile picker and Sync left (one word or one
+   letter per line) on a phone and beside the open host panel. It keeps room
+   for 14rem and the controls wrap under it when there is not enough. */
+[data-ui="next"] .card-sm > div > div[role="button"][aria-expanded] {
+    flex: 1 1 14rem !important;
+}
+
+/* Device links in table cells carried no class, so they took the browser's
+   blue and purple (hard to read on Astral, harsh on Light) and broke names at
+   the hyphen on a phone. */
+[data-ui="next"] .data-table td a:not([class]) {
+    color: var(--primary);
+    white-space: nowrap;
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
