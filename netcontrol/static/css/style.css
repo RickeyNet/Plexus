@@ -7160,4 +7160,87 @@ code {
     background: rgba(from var(--text) r g b / 0.12);
 }
 
+/* ── Tables ───────────────────────────────────────────────────────────────── */
+
+/* Card background, 1px border, 10px radius, header row in 12px muted
+   semibold, 12px by 16px cells, row hover, numbers right-aligned in the mono
+   font. Covers <DataTable> and bare .data-table; an existing right-aligned
+   cell (inline text-align) or a .num cell counts as a number. */
+[data-ui="next"] .data-table {
+    border: 1px solid var(--border);
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: 10px;
+    background: var(--card-bg);
+    font-size: var(--text-base);
+}
+
+[data-ui="next"] .data-table th,
+[data-ui="next"] .data-table td {
+    height: auto;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+[data-ui="next"] .data-table th {
+    background: transparent;
+    border-bottom-width: 1px;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+[data-ui="next"] .data-table.table-sticky th {
+    background: var(--card-bg);
+}
+
+[data-ui="next"] .data-table thead tr:first-child th:first-child {
+    border-top-left-radius: 9px;
+}
+
+[data-ui="next"] .data-table thead tr:first-child th:last-child {
+    border-top-right-radius: 9px;
+}
+
+[data-ui="next"] .data-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+[data-ui="next"] .data-table tbody tr:last-child td:first-child {
+    border-bottom-left-radius: 9px;
+}
+
+[data-ui="next"] .data-table tbody tr:last-child td:last-child {
+    border-bottom-right-radius: 9px;
+}
+
+[data-ui="next"] .data-table tbody tr:hover > td {
+    background: var(--card-bg-hover);
+}
+
+[data-ui="next"] .data-table tbody tr.row-selected > td {
+    background: var(--primary-soft);
+}
+
+[data-ui="next"] .data-table.table-sm th,
+[data-ui="next"] .data-table.table-sm td {
+    height: auto;
+    padding: 12px 16px;
+}
+
+[data-ui="next"] .data-table th.num,
+[data-ui="next"] .data-table td.num,
+[data-ui="next"] .data-table th[style*="text-align: right"],
+[data-ui="next"] .data-table td[style*="text-align: right"] {
+    text-align: right;
+}
+
+[data-ui="next"] .data-table td.num,
+[data-ui="next"] .data-table td[style*="text-align: right"]:not(:has(button, a, input, select, textarea, [class*="badge"], [class*="btn"])) {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
