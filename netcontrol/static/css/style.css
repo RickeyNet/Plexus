@@ -360,6 +360,211 @@ button.card {
         0 0 24px rgba(98, 199, 255, 0.16);
 }
 
+/* Vibrant dark themes: Ion, Plasma, Pulse, Lime */
+[data-theme="ion"] {
+    color-scheme: dark;
+    --primary: #4cc9ff;
+    --primary-dark: #1ea7ff;
+    --primary-light: #b5e6ff;
+    --on-primary: #00213a;
+    --secondary: #8aa3c4;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9aa8;
+    --bg: #070c14;
+    --bg-secondary: #0b1322;
+    --bg-dark: #03060c;
+    --card-bg: #0d1520;
+    --card-bg-hover: #121d2c;
+    --text: #e9f2fc;
+    --text-light: #c9dcf2;
+    --text-muted: #94a6bf;
+    --border: #182536;
+    --border-light: #2a3c55;
+    --primary-soft: rgba(76, 201, 255, 0.14);
+    --primary-soft-strong: rgba(76, 201, 255, 0.25);
+    --primary-glow: rgba(76, 201, 255, 0.3);
+    --overlay: rgba(4, 8, 20, 0.82);
+    --topo-accent-rgb: 76, 201, 255;
+    --info: #7db4ff;
+    --violet: #ba91ff;
+
+    --topo-cisco-bg: #0d3560;       --topo-cisco-border: #4cc9ff;
+    --topo-cisco-hi-bg: #0d3560;    --topo-cisco-hi-border: #b5e6ff;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #1a2a42;     --topo-unknown-border: #94a6bf;
+    --topo-unknown-hi-bg: #253d5c; --topo-unknown-hi-border: #c9dcf2;
+
+    --topo-edge-cdp: #4cc9ff;       --topo-edge-cdp-hi: #b5e6ff;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #ba91ff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(76, 201, 255, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
+[data-theme="plasma"] {
+    color-scheme: dark;
+    --primary: #b18cff;
+    --primary-dark: #8b5cf6;
+    --primary-light: #dccbff;
+    --on-primary: #1a0b3d;
+    --secondary: #a398c9;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9aa8;
+    --bg: #0b0914;
+    --bg-secondary: #110e1f;
+    --bg-dark: #06040d;
+    --card-bg: #131022;
+    --card-bg-hover: #191531;
+    --text: #efeaff;
+    --text-light: #d4c9f2;
+    --text-muted: #a39cc0;
+    --border: #221d3a;
+    --border-light: #352d57;
+    --primary-soft: rgba(177, 140, 255, 0.14);
+    --primary-soft-strong: rgba(177, 140, 255, 0.25);
+    --primary-glow: rgba(177, 140, 255, 0.3);
+    --overlay: rgba(8, 5, 20, 0.82);
+    --topo-accent-rgb: 177, 140, 255;
+    --info: #7db4ff;
+    --violet: #d19cff;
+
+    --topo-cisco-bg: #2f1a63;       --topo-cisco-border: #b18cff;
+    --topo-cisco-hi-bg: #2f1a63;    --topo-cisco-hi-border: #dccbff;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #241f42;     --topo-unknown-border: #a39cc0;
+    --topo-unknown-hi-bg: #322b58; --topo-unknown-hi-border: #d4c9f2;
+
+    --topo-edge-cdp: #b18cff;       --topo-edge-cdp-hi: #dccbff;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #d19cff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(177, 140, 255, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
+[data-theme="pulse"] {
+    color-scheme: dark;
+    --primary: #ff6ec7;
+    --primary-dark: #f03ea8;
+    --primary-light: #ffc2e6;
+    --on-primary: #3a0528;
+    --secondary: #c29cbb;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9f8a;
+    --bg: #100912;
+    --bg-secondary: #160d18;
+    --bg-dark: #08040a;
+    --card-bg: #19101b;
+    --card-bg-hover: #211523;
+    --text: #fbeaf7;
+    --text-light: #efd2e8;
+    --text-muted: #b7a0b5;
+    --border: #2a1c2d;
+    --border-light: #422c46;
+    --primary-soft: rgba(255, 110, 199, 0.14);
+    --primary-soft-strong: rgba(255, 110, 199, 0.25);
+    --primary-glow: rgba(255, 110, 199, 0.3);
+    --overlay: rgba(16, 6, 18, 0.82);
+    --topo-accent-rgb: 255, 110, 199;
+    --info: #7db4ff;
+    --violet: #c58cff;
+
+    --topo-cisco-bg: #5a1544;       --topo-cisco-border: #ff6ec7;
+    --topo-cisco-hi-bg: #5a1544;    --topo-cisco-hi-border: #ffc2e6;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #2b1c30;     --topo-unknown-border: #b7a0b5;
+    --topo-unknown-hi-bg: #3d2842; --topo-unknown-hi-border: #efd2e8;
+
+    --topo-edge-cdp: #ff6ec7;       --topo-edge-cdp-hi: #ffc2e6;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #c58cff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(255, 110, 199, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
+[data-theme="lime"] {
+    color-scheme: dark;
+    --primary: #b6f24a;
+    --primary-dark: #8fd91f;
+    --primary-light: #defaa6;
+    --on-primary: #1a2900;
+    --secondary: #9fb08a;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9aa8;
+    --bg: #0a0d08;
+    --bg-secondary: #0f130b;
+    --bg-dark: #050703;
+    --card-bg: #12160e;
+    --card-bg-hover: #171d12;
+    --text: #eef4e6;
+    --text-light: #d6e3c6;
+    --text-muted: #a0ab93;
+    --border: #1f2618;
+    --border-light: #323d27;
+    --primary-soft: rgba(182, 242, 74, 0.14);
+    --primary-soft-strong: rgba(182, 242, 74, 0.25);
+    --primary-glow: rgba(182, 242, 74, 0.3);
+    --overlay: rgba(6, 9, 4, 0.82);
+    --topo-accent-rgb: 182, 242, 74;
+    --info: #7db4ff;
+    --violet: #ba91ff;
+
+    --topo-cisco-bg: #2a4410;       --topo-cisco-border: #b6f24a;
+    --topo-cisco-hi-bg: #2a4410;    --topo-cisco-hi-border: #defaa6;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #1e261a;     --topo-unknown-border: #a0ab93;
+    --topo-unknown-hi-bg: #2b3624; --topo-unknown-hi-border: #d6e3c6;
+
+    --topo-edge-cdp: #b6f24a;       --topo-edge-cdp-hi: #defaa6;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #ba91ff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(182, 242, 74, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
 [data-theme="void"] {
     --primary: #00e5ff;
     --primary-dark: #00b8d4;

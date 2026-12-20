@@ -17,6 +17,10 @@ export const VALID_THEMES = [
   'voyager',
   'matrix',
   '1998',
+  'ion',
+  'plasma',
+  'pulse',
+  'lime',
 ] as const;
 export type ThemeName = (typeof VALID_THEMES)[number];
 
@@ -34,6 +38,10 @@ export const THEME_LABELS: Record<ThemeName, string> = {
   voyager: 'Voyager',
   matrix: 'Matrix',
   '1998': '1998',
+  ion: 'Ion',
+  plasma: 'Plasma',
+  pulse: 'Pulse',
+  lime: 'Lime',
 };
 
 export const DEFAULT_THEME: ThemeName = 'sandstone';
