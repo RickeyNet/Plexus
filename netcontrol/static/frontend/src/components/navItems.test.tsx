@@ -45,10 +45,10 @@ describe('buildVisibleNav', () => {
     expect(labels(group(all, 'assets')?.children ?? [])).not.toContain('Software');
   });
 
-  it('adds a Plugins group before Settings, gated on the plugin feature and never hidden globally', () => {
+  it('adds a Plugins group just before Help, gated on the plugin feature and never hidden globally', () => {
     const entries = [{ label: 'Widgets', to: '/plugins/demo/widgets', feature: 'demo' }];
     const nav = buildVisibleNav(ctx({ access: ['demo'], hidden: ['demo'] }), entries);
-    expect(labels(nav).slice(-2)).toEqual(['Plugins', 'Settings']);
+    expect(labels(nav).slice(-3)).toEqual(['Plugins', 'Help', 'Settings']);
     expect(labels(group(nav, 'plugins')?.children ?? [])).toEqual(['Widgets']);
     expect(labels(buildVisibleNav(ctx(), entries))).not.toContain('Plugins');
   });

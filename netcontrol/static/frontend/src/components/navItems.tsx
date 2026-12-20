@@ -348,7 +348,7 @@ export function buildVisibleNav(ctx: NavVisibilityContext, pluginEntries: Plugin
     visKey: '',
   }));
   const nav: TopItem[] = pluginChildren.length
-    ? [...NAV.slice(0, -1), { id: 'plugins', label: 'Plugins', icon: ic.plugin, children: pluginChildren }, NAV[NAV.length - 1]]
+    ? [...NAV.slice(0, -2), { id: 'plugins', label: 'Plugins', icon: ic.plugin, children: pluginChildren }, ...NAV.slice(-2)]
     : NAV;
 
   return nav.flatMap((item): TopItem[] => {

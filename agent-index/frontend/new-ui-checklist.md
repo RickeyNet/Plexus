@@ -55,7 +55,7 @@ Hidden pages and the page list:
 
 Plugin pages:
 
-- [ ] link: one Plugins section placed just before Help, listing the navigation entries of every active plugin
+- [x] link: one Plugins section placed just before Help, listing the navigation entries of every active plugin
 - [x] gate: a plugin entry needs that plugin's feature (admins see all) and is never hidden globally; the section is absent when there are no entries
 - [x] link: plugin entries load only once the user is signed in
 
