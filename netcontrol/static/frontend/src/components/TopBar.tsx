@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
 
 import { prefetchRoute } from '@/lib/pageLoaders';
@@ -58,6 +59,38 @@ export function TopBar({ username, onOpenUserMenu }: TopBarProps) {
   const sections = navSections(useVisibleNav());
   const activeId = activeSectionId(sections, pathname);
   const pages = sections.find((x) => x.id === activeId)?.pages ?? [];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuId = useId();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const sectionNav = useRef<HTMLElement>(null);
+
+  // Phone width: the sections sit behind a menu button. Escape or a click outside closes it and
+  // returns focus to the button; going to another page closes it too.
+  const [shownAt, setShownAt] = useState(pathname);
+  if (shownAt !== pathname) {
+    setShownAt(pathname);
+    setMenuOpen(false);
+  }
+  useEffect(() => {
+    if (!menuOpen) return;
+    sectionNav.current?.querySelector<HTMLElement>('a')?.focus();
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    const onDown = (ev: MouseEvent) => {
+      const t = ev.target as Node;
+      if (sectionNav.current?.contains(t) || menuButton.current?.contains(t)) return;
+      setMenuOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [menuOpen]);
 
   return (
     <>
@@ -66,7 +99,23 @@ export function TopBar({ username, onOpenUserMenu }: TopBarProps) {
         <div className="nav-orb" aria-hidden="true" />
         <span className="nav-brand-text">PLEXUS</span>
       </div>
-      <nav className="topbar-sections" aria-label="Main navigation">
+      <button
+        ref={menuButton}
+        type="button"
+        className="btn btn-ghost topbar-menu"
+        aria-label="Menu"
+        aria-expanded={menuOpen}
+        aria-controls={menuId}
+        onClick={() => setMenuOpen((o) => !o)}
+      >
+        {ic.menu}
+      </button>
+      <nav
+        id={menuId}
+        ref={sectionNav}
+        className={`topbar-sections${menuOpen ? ' open' : ''}`}
+        aria-label="Main navigation"
+      >
         {sections.map((s) => (
           <SectionTab key={s.id} section={s} active={s.id === activeId} pathname={pathname} />
         ))}

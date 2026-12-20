@@ -160,6 +160,43 @@ describe('TopBar section row', () => {
   });
 });
 
+describe('TopBar phone menu', () => {
+  const nav = () => host.querySelector<HTMLElement>('nav[aria-label="Main navigation"]')!;
+
+  it('opens from the menu button, focuses the first section and closes on Escape with focus back', async () => {
+    await show('/');
+    const btn = button('Menu')!;
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(btn.getAttribute('aria-controls')).toBe(nav().id);
+    expect(nav().classList.contains('open')).toBe(false);
+
+    await act(async () => btn.click());
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(nav().classList.contains('open')).toBe(true);
+    expect(document.activeElement).toBe(tabs()[0]);
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(nav().classList.contains('open')).toBe(false);
+    expect(document.activeElement).toBe(btn);
+  });
+
+  it('closes on a click outside and toggles shut from the button', async () => {
+    await show('/');
+    const btn = button('Menu')!;
+    await act(async () => btn.click());
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(nav().classList.contains('open')).toBe(false);
+    await act(async () => btn.click());
+    await act(async () => btn.click());
+    expect(nav().classList.contains('open')).toBe(false);
+  });
+});
+
 describe('useNewUi', () => {
   it('follows the switch without a reload', async () => {
     const Probe = () => <p>{useNewUi() ? 'on' : 'off'}</p>;

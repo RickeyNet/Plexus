@@ -6945,6 +6945,46 @@ code {
     }
 }
 
+/* The menu button only exists at phone width. */
+[data-ui="next"] .topbar-menu {
+    display: none;
+    flex-shrink: 0;
+    align-items: center;
+}
+
+/* Phone: the sections collapse behind the menu button and open as a column. */
+@media (max-width: 768px) {
+    [data-ui="next"] .topbar-menu {
+        display: inline-flex;
+    }
+
+    [data-ui="next"] .topbar .header-search {
+        min-width: 0;
+    }
+
+    [data-ui="next"] .topbar-sections {
+        display: none;
+        flex-direction: column;
+        align-self: auto;
+        overflow-x: visible;
+    }
+
+    [data-ui="next"] .topbar-sections.open {
+        display: flex;
+    }
+
+    [data-ui="next"] .topbar-section {
+        min-height: 2.75rem;
+        padding: 0 var(--space-3);
+        border-bottom: 0;
+        border-left: 3px solid transparent;
+    }
+
+    [data-ui="next"] .topbar-section.active {
+        border-left-color: var(--primary);
+    }
+}
+
 /* ── Section row (TopBar.tsx) ─────────────────────────────────────────────── */
 
 [data-ui="next"] .topbar-pages {
