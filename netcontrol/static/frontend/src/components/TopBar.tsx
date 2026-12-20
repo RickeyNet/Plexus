@@ -1,10 +1,10 @@
-import { Link, useLocation } from 'react-router';
+import { Link, NavLink, useLocation } from 'react-router';
 
 import { prefetchRoute } from '@/lib/pageLoaders';
 
 import { useAddSource } from './AddSourceProvider-context';
 import { HeaderSearch } from './HeaderSearch';
-import { ic, isRoute } from './navItems';
+import { ic, isRoute, type LegacyItem, type RouteItem } from './navItems';
 import { activeSectionId, navSections, type NavSection } from './navSections';
 import { useVisibleNav } from './useVisibleNav';
 
@@ -28,6 +28,24 @@ function SectionTab({ section, active, pathname }: { section: NavSection; active
   );
 }
 
+function PageLink({ page }: { page: RouteItem | LegacyItem }) {
+  if (!isRoute(page)) {
+    return <a href={page.href} className="topbar-page" title="Open in classic UI">{page.label}</a>;
+  }
+  const warm = () => prefetchRoute(page.to);
+  return (
+    <NavLink
+      to={page.to}
+      end={page.to === '/'}
+      className={({ isActive }) => (isActive ? 'topbar-page active' : 'topbar-page')}
+      onMouseEnter={warm}
+      onFocus={warm}
+    >
+      {page.label}
+    </NavLink>
+  );
+}
+
 interface TopBarProps {
   username: string;
   onOpenUserMenu: () => void;
@@ -39,8 +57,10 @@ export function TopBar({ username, onOpenUserMenu }: TopBarProps) {
   const addSource = useAddSource();
   const sections = navSections(useVisibleNav());
   const activeId = activeSectionId(sections, pathname);
+  const pages = sections.find((x) => x.id === activeId)?.pages ?? [];
 
   return (
+    <>
     <header className="topbar">
       <div className="nav-brand">
         <div className="nav-orb" aria-hidden="true" />
@@ -76,5 +96,13 @@ export function TopBar({ username, onOpenUserMenu }: TopBarProps) {
         <span className="topbar-action-label">{username}</span>
       </button>
     </header>
+    {pages.length > 1 && (
+      <nav className="topbar-pages" aria-label="Section pages">
+        {pages.map((page) => (
+          <PageLink key={isRoute(page) ? page.to : page.href} page={page} />
+        ))}
+      </nav>
+    )}
+    </>
   );
 }

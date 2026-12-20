@@ -42,22 +42,22 @@ every entry; otherwise the user needs one listed feature, or `altFeature` when s
 - [ ] gate: Change > Changes needs any of `risk-analysis`, `deployments` and the `CHANGE_LOG_FEATURES` list (`lib/objectChanges.ts`); hidden-page key `change-management`
 - [ ] gate: Change > Lab / Digital Twin needs `lab`
 - [ ] gate: Help and Settings have no feature, so every signed-in user sees them
-- [ ] gate: a section (Assets, Observe, Change, Plugins) is dropped when none of its pages is visible
+- [x] gate: a section (Assets, Observe, Change, Plugins) is dropped when none of its pages is visible
 
 Hidden pages and the page list:
 
-- [ ] gate: per-user hidden-page rule (`visKey`): an admin can hide a page for everyone in Settings > Features; the key defaults to the page's `feature`, an explicit `visKey` overrides it, and an empty key is never hidden
+- [x] gate: per-user hidden-page rule (`visKey`): an admin can hide a page for everyone in Settings > Features; the key defaults to the page's `feature`, an explicit `visKey` overrides it, and an empty key is never hidden
 - [ ] gate: a page gating on several features is hidden globally only when every one of those features is hidden; hiding one leaves the page (Delegator, Software, Network Tools, Monitoring)
-- [ ] gate: an admin still sees every page except the globally hidden ones
+- [x] gate: an admin still sees every page except the globally hidden ones
 - [ ] link: pages opening the old interface (`href` entries) show the tooltip "Open in classic UI" (none exist today, the code supports them)
-- [ ] link: the page matching the current route is marked active; the Dashboard matches `/` exactly, other pages match by path prefix
-- [ ] link: hovering or focusing a page link preloads its code so the click is instant
+- [x] link: the page matching the current route is marked active; the Dashboard matches `/` exactly, other pages match by path prefix
+- [x] link: hovering or focusing a page link preloads its code so the click is instant
 
 Plugin pages:
 
 - [ ] link: one Plugins section placed just before Help, listing the navigation entries of every active plugin
-- [ ] gate: a plugin entry needs that plugin's feature (admins see all) and is never hidden globally; the section is absent when there are no entries
-- [ ] link: plugin entries load only once the user is signed in
+- [x] gate: a plugin entry needs that plugin's feature (admins see all) and is never hidden globally; the section is absent when there are no entries
+- [x] link: plugin entries load only once the user is signed in
 
 Actions:
 

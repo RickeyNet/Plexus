@@ -44,6 +44,7 @@ async function show(path: string, available = true) {
 const tabs = () => [...host.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Main navigation"] a')];
 const labels = () => tabs().map((a) => a.textContent);
 const active = () => tabs().filter((a) => a.classList.contains('active')).map((a) => [a.textContent, a.getAttribute('aria-current')]);
+const pageLinks = () => [...host.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Section pages"] a')];
 const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 
 beforeEach(() => {
@@ -118,6 +119,44 @@ describe('TopBar', () => {
   it('leaves out Add source when the user may not add one', async () => {
     await show('/', false);
     expect(button('Add source')).toBeNull();
+  });
+});
+
+describe('TopBar section row', () => {
+  it('lists the pages of the active section and marks the current one', async () => {
+    await show('/ipam/vlans');
+    const links = pageLinks();
+    expect(links.map((a) => a.textContent)).toContain('IPAM');
+    expect(links.filter((a) => a.classList.contains('active')).map((a) => a.textContent)).toEqual(['IPAM']);
+    expect(links.map((a) => a.textContent)).not.toContain('Monitoring');
+  });
+
+  it('hides a gated page from a user without its feature', async () => {
+    state.auth = { authenticated: true, role: 'user', feature_access: ['inventory', 'federation'], feature_visibility_hidden: [] };
+    await show('/inventory');
+    const names = pageLinks().map((a) => a.textContent);
+    expect(names).toContain('Inventory');
+    expect(names).toContain('Federation');
+    expect(names).not.toContain('IPAM');
+  });
+
+  it('hides a page an admin hid for everyone', async () => {
+    state.auth = { authenticated: true, role: 'admin', feature_visibility_hidden: ['ipam'] };
+    await show('/inventory');
+    expect(pageLinks().map((a) => a.textContent)).not.toContain('IPAM');
+  });
+
+  it('adds plugin pages and Help to the Settings row', async () => {
+    state.plugins = [{ label: 'Widgets', to: '/plugins/demo/widgets', feature: 'plugin:demo' }];
+    await show('/settings');
+    const links = pageLinks();
+    expect(links.map((a) => a.textContent)).toEqual(['Settings', 'Help', 'Widgets']);
+    expect(links.filter((a) => a.classList.contains('active')).map((a) => a.textContent)).toEqual(['Settings']);
+  });
+
+  it('has no row for the single-page Dashboard section', async () => {
+    await show('/');
+    expect(pageLinks()).toEqual([]);
   });
 });
 
