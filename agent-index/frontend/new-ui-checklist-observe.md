@@ -7,11 +7,11 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 ### Reports (`/reports/:tab?`)
 
 - [ ] gate: needs `reports`
-- [ ] link: page help "Reports", and a help line for each tab
-- [ ] tab: Generate (default)
-- [ ] tab: History
-- [ ] tab: Schedules
-- [ ] tab: Bandwidth Billing
+- [x] link: page help "Reports", and a help line for each tab
+- [x] tab: Generate (default)
+- [x] tab: History
+- [x] tab: Schedules
+- [x] tab: Bandwidth Billing
 - [ ] filter: Generate Report Type (Availability, Compliance, Interface Utilization, SLA, Alerts, Capacity, Network Documentation), Group ("All Groups") and Days (hidden for Compliance and Network Documentation)
 - [ ] action: Generate
 - [ ] action: Export menu on a result (CSV; SVG, draw.io and PDF for Network Documentation)
@@ -48,6 +48,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 
 ### Floor Plans (`/floor-plan/:tab?`)
 
+- [ ] gate: needs `floor-plan`; the route itself is not blocked, so the page opens from a typed address and the floor plan and site data it reads (`/api/geo`) is refused without the feature; adding or changing sites, floors, plans and pins needs modify access to `floor-plan`
 - [x] link: page help "Place Devices on Floor Plans"
 - [x] tab: Floor plans (default)
 - [x] tab: Site map
@@ -132,13 +133,14 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 ### Cloud Visibility (`/cloud-visibility/:tab?`)
 
 - [ ] gate: needs `cloud-visibility`
-- [ ] link: untested-feature banner and a help line for each tab
-- [ ] tab: Accounts (default)
-- [ ] tab: Topology
-- [ ] tab: Flow Logs
-- [ ] tab: Traffic Metrics
-- [ ] tab: Policy
-- [ ] filter: Provider ("All providers") and account filter, shown on every tab but Accounts
+- [x] link: untested-feature banner and a help line for each tab
+- [x] tab: Accounts (default)
+- [x] tab: Topology
+- [x] tab: Flow Logs
+- [x] tab: Traffic Metrics
+- [x] tab: Policy
+- [x] filter: Provider ("All providers") and account filter, shown on every tab but Accounts
+- [x] layout: the Provider and Account filters beside the tabs take their own row on a phone and the page does not scroll sideways
 - [ ] action: Add account, opens the dialog (provider first)
 - [ ] dialog: Add and Edit account (fields follow the provider; stored secrets replaced on request)
 - [ ] action: account Discover (confirmation), Edit and Delete (confirmation)

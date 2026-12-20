@@ -4,14 +4,14 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Observe, Monitoring and the device page: line 1, 158 lines, 10.9 KB
-- Observe: line 5, 154 lines, 10.6 KB
-  - Monitoring (`/monitoring/:tab?/:sub?`): line 7, 121 lines, 8.1 KB
+- New interface feature checklist: Observe, Monitoring and the device page: line 1, 164 lines, 11.6 KB
+- Observe: line 5, 160 lines, 11.4 KB
+  - Monitoring (`/monitoring/:tab?/:sub?`): line 7, 123 lines, 8.3 KB
     - Devices: line 21, 17 lines, 1.1 KB
     - Alerts: line 38, 14 lines, 1.2 KB
     - Events: line 52, 12 lines, 0.5 KB
     - Availability & SLA: line 64, 12 lines, 0.8 KB
     - Services: line 76, 15 lines, 1.0 KB
     - Capacity: line 91, 5 lines, 0.2 KB
-    - Configure: line 96, 32 lines, 2.6 KB
-  - Device page (`/devices/:hostId/:tab?`): line 128, 31 lines, 2.5 KB
+    - Configure: line 96, 34 lines, 2.8 KB
+  - Device page (`/devices/:hostId/:tab?`): line 130, 35 lines, 3.1 KB
