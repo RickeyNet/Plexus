@@ -46,22 +46,23 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 - [ ] gate: needs `ipam`
 - [ ] gate: write actions (Define Subnet, add, edit and delete of records, sources, DHCP servers, reach rules, snapshot schedule, allocations and reservations) are admin-only
-- [ ] tab: Subnets (default)
-- [ ] tab: Aggregates
-- [ ] tab: VRFs
-- [ ] tab: VLANs
-- [ ] tab: VLAN groups
-- [ ] tab: Route targets
-- [ ] tab: Namespaces
-- [ ] tab: Reach rules
+- [x] tab: Subnets (default)
+- [x] tab: Aggregates
+- [x] tab: VRFs
+- [x] tab: VLANs
+- [x] tab: VLAN groups
+- [x] tab: Route targets
+- [x] tab: Namespaces
+- [x] tab: Reach rules
+- [x] link: list and details panels (VLANs, VRFs, VLAN groups, Route targets, Aggregates) with the Widen details button; they stack, list first, at phone width
 - [ ] action: + Define Subnet, opens the Define a Subnet dialog (A CIDR I choose, Next free block in a range)
 - [ ] action: + Add Source and Sync Now, Sync, Push to IPAM and Delete on a source; Sync interval in minutes
 - [ ] dialog: IPAM source (name, URL, credentials, Enabled, Push host updates)
 - [ ] action: + Add DHCP Server
 - [ ] dialog: DHCP server (name, URL, credentials, Enabled)
 - [ ] action: Import (CSV, YAML or JSON of prefixes, IP addresses, VLANs and VRFs)
-- [ ] action: Export to Excel
-- [ ] action: Refresh
+- [x] action: Export to Excel
+- [x] action: Refresh
 - [ ] filter: Search subnets (address, CIDR, range, VRF, VLAN, source, site, tag)
 - [ ] filter: source, inventory group and Reach filters; Only the subnets no other source holds; Show all
 - [ ] filter: Sort by utilization
@@ -76,17 +77,17 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] action: VRFs Add VRF and Import; Edit route targets
 - [ ] dialog: VRF route targets
 - [ ] action: VLANs Add VLAN, Import and Show all sites
-- [ ] action: Reach rules Add reach rule
+- [x] action: Reach rules Add reach rule
 - [ ] action: Aggregates, RIRs, Namespaces and VLAN groups lists with add, edit and delete (network object dialogs)
 - [ ] link: VLAN and VRF links open the VLANs and VRFs tabs filtered
 
 ### Virtualization (`/virtualization/:tab?`)
 
 - [ ] gate: needs `virtualization`; write actions need modify access
-- [ ] tab: Virtual machines (default)
-- [ ] tab: Clusters
-- [ ] tab: Cluster types
-- [ ] tab: Cluster groups
+- [x] tab: Virtual machines (default)
+- [x] tab: Clusters
+- [x] tab: Cluster types
+- [x] tab: Cluster groups
 - [ ] action: Add virtual machine
 - [ ] action: Sync cloud instances
 - [ ] filter: Search virtual machines (name, platform or IP), Status and Cluster
@@ -104,10 +105,10 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 ### Organization (`/organization/:tab?`)
 
 - [ ] gate: needs `organization`; Regions, Tenant groups and Tenants writes need an admin; Sites writes need an admin or the `floor-plan` feature
-- [ ] tab: Regions (default)
-- [ ] tab: Sites
-- [ ] tab: Tenant groups
-- [ ] tab: Tenants
+- [x] tab: Regions (default)
+- [x] tab: Sites
+- [x] tab: Tenant groups
+- [x] tab: Tenants
 - [ ] action: Add region and Add child (a region under a region)
 - [ ] action: Add site
 - [ ] action: Add tenant group
@@ -121,11 +122,12 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 - [ ] gate: needs `routing`
 - [ ] gate: write actions need modify access to `routing`
-- [ ] tab: Autonomous systems (default)
-- [ ] tab: Routing instances
-- [ ] tab: BGP peerings
-- [ ] tab: Compliance
-- [ ] action: Add AS and Add instance and Add peering and Add peer group
+- [x] tab: Autonomous systems (default)
+- [x] tab: Routing instances
+- [x] tab: BGP peerings
+- [x] tab: Compliance
+- [x] link: list and details panels (autonomous systems, instances, peerings) with the Widen details button; they stack at phone width
+- [x] action: Add AS and Add instance and Add peering and Add peer group
 - [ ] action: Suggest from observed, opens the suggestion dialog
 - [ ] filter: autonomous systems search (ASN, description, RIR)
 - [ ] filter: instances and peerings search; Status filters; Local ASN
@@ -138,17 +140,18 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 ### Circuits (`/circuits/:tab?`)
 
 - [ ] gate: needs `circuits`; write actions need modify access
-- [ ] tab: Circuits (default)
-- [ ] tab: Providers
-- [ ] tab: Circuit types
-- [ ] action: Add circuit
+- [x] tab: Circuits (default)
+- [x] tab: Providers
+- [x] tab: Circuit types
+- [x] link: list and details panels (circuits, providers, circuit types) with the Widen details button; they stack at phone width
+- [x] action: Add circuit
 - [ ] filter: Search circuits (circuit ID or description), Provider, Circuit type and Status; Clear filters
 - [ ] dialog: Add and Edit circuit (A and Z terminations, commit rate, dates, portal URL)
 - [ ] link: circuit details with Utilisation
-- [ ] action: Add provider
+- [x] action: Add provider
 - [ ] link: provider details with Provider networks and Add provider network
 - [ ] dialog: provider and provider network
-- [ ] action: Add circuit type
+- [x] action: Add circuit type
 - [ ] dialog: circuit type
 - [ ] link: Circuits on a device (device page)
 
@@ -156,12 +159,12 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 - [ ] gate: needs `dcim`
 - [ ] gate: write actions need modify access to `dcim`; Create components from device type on the device page needs modify access to `inventory`
-- [ ] tab: Racks (default)
-- [ ] tab: Cables
-- [ ] tab: Patch panels
-- [ ] tab: Power
-- [ ] tab: Modules
-- [ ] filter: Racks Site filter (All sites) and search
+- [x] tab: Racks (default)
+- [x] tab: Cables
+- [x] tab: Patch panels
+- [x] tab: Power
+- [x] tab: Modules
+- [x] filter: Racks Site filter (All sites) and search
 - [ ] action: Racks add, edit and delete; Rack roles; Reservations
 - [ ] link: rack elevation with Rack face and Rack units, Place a device (Place here), and "In the rack but not mounted"
 - [ ] link: rack Power feeds
@@ -177,9 +180,9 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 ### Sync (`/sync/:tab?`)
 
 - [ ] gate: needs `sync`; write actions need modify access
-- [ ] tab: Jobs (default)
-- [ ] tab: Run history
-- [ ] tab: Connections
+- [x] tab: Jobs (default)
+- [x] tab: Run history
+- [x] tab: Connections
 - [ ] action: Add job
 - [ ] dialog: Add and Edit job (connection, direction, objects, schedule, delete missing)
 - [ ] action: Dry run and Run now on each job
@@ -196,11 +199,11 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] gate: tab Upgrades needs `upgrades`; `/upgrades` redirects to `/software/upgrades`
 - [ ] gate: tab Lifecycle needs `lifecycle`
 - [ ] gate: a tab the user may not open falls back to the other ones
-- [ ] tab: Versions (default)
-- [ ] tab: Upgrades (firmware upgrade tool, from `pages/Upgrades`)
-- [ ] tab: Upgrades sub-tab Campaigns (default)
-- [ ] tab: Upgrades sub-tab Images
-- [ ] tab: Upgrades sub-tab Backups
+- [x] tab: Versions (default)
+- [x] tab: Upgrades (firmware upgrade tool, from `pages/Upgrades`)
+- [x] tab: Upgrades sub-tab Campaigns (default)
+- [x] tab: Upgrades sub-tab Images
+- [x] tab: Upgrades sub-tab Backups
 - [ ] filter: Search campaigns
 - [ ] action: New Campaign
 - [ ] dialog: campaign form (name, description, model pattern and image mappings, + Add Mapping)
@@ -212,7 +215,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] action: Upload Image; dialog Upload Software Image
 - [ ] action: image Edit (dialog Edit Image) and Delete software image (with confirmation)
 - [ ] action: backup Download and Delete backup file (with confirmation)
-- [ ] tab: Lifecycle
+- [x] tab: Lifecycle
 - [ ] action: Check connectivity
 - [ ] dialog: Check Feed Connectivity (stages and result)
 - [ ] action: Sync all sources
@@ -224,9 +227,9 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] action: advisory Edit and Acknowledge; dialog Advisory
 - [ ] link: device version history dialog
 - [ ] action: + Add Series (end of life) and Edit; links to vendor end-of-life pages
-- [ ] tab: Lifecycle Devices
-- [ ] tab: Lifecycle Support contracts
-- [ ] tab: Lifecycle End-of-life notices
+- [x] tab: Lifecycle Devices
+- [x] tab: Lifecycle Support contracts
+- [x] tab: Lifecycle End-of-life notices
 - [ ] filter: Lifecycle search devices, Stage and Contract coverage
 - [ ] action: Add contract and Add notice; Export CSV; Run alert check
 - [ ] dialog: Lifecycle alert settings and contract and notice dialogs

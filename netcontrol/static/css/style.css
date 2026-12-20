@@ -7664,4 +7664,60 @@ code {
     white-space: nowrap;
 }
 
+/* ── Sweep: IPAM, Routing, Circuits and DCIM ──────────────────────────────── */
+
+/* The list-and-details pages (Circuits, Providers, VLANs, VRFs, Routing, DCIM
+   and the IPAM records) set their two columns inline: the list gets 2.1fr and
+   the details at least 320px. At phone width that leaves the list a sliver, so
+   the two stack, list first. */
+@media (max-width: 768px) {
+    [data-ui="next"] [style*="minmax(320px, 1fr)"] {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+/* A record section (RIRs, Rack roles...) sits in the card of a split layout
+   without a card of its own: no second border and padding inside the first,
+   and a gap above the section that follows it. */
+[data-ui="next"] [style*="minmax(320px, 1fr)"] > .card > .card {
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+}
+
+[data-ui="next"] [style*="minmax(320px, 1fr)"] + .card {
+    margin-top: var(--space-4);
+}
+
+/* Page header actions that wrap under the title (the IPAM Source filter and
+   Export, Refresh) get a row gap and sit at the right like the other pages. */
+[data-ui="next"] .page-header {
+    row-gap: var(--space-3);
+}
+
+[data-ui="next"] .page-header-actions {
+    column-gap: var(--space-4);
+    row-gap: var(--space-2);
+}
+
+/* A count with its unit ("0 sites") stays on one line in a right-aligned cell. */
+[data-ui="next"] .data-table td[style*="text-align: right"]:not(:has(button, a, input, select, textarea)) {
+    white-space: nowrap;
+}
+
+/* Help banners with a long title (Software Versions & Vulnerability Alerts) wrap
+   on a phone instead of pushing the page wider than the screen. */
+@media (max-width: 640px) {
+    [data-ui="next"] .page-help-content strong,
+    [data-ui="next"] .page-help-guide {
+        white-space: normal;
+    }
+
+    [data-ui="next"] .page-help-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
