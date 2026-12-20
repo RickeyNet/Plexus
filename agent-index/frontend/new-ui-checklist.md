@@ -70,7 +70,7 @@ Collapse and phone:
 - [ ] gate: wide screens (over 1024px) follow the saved choice (browser key `plexus-sidebar-collapsed`, expanded when never chosen)
 - [ ] gate: tablet width (1024px or less) starts collapsed; a toggle there lasts until the width leaves that band and is not saved
 - [ ] gate: phone width (768px or less) is an off-canvas drawer, never collapsed
-- [ ] action: the drawer closes after a destination or the Add source action is picked; a section header only opens or closes its list
+- [ ] action: the drawer closes after a destination, the Add source action or the username (user menu) link is picked; a section header only opens or closes its list
 - [ ] link: when collapsed, each page shows only its icon and names itself in a tooltip, and section headers are hidden so every page stays one click away
 - [ ] link: sections start closed except the one holding the current page, which is open; a click on a header overrides that until navigation moves into or out of the section
 - [x] link: the PLEXUS brand (orb and name) shows at the top
