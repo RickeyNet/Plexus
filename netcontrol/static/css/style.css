@@ -7603,6 +7603,17 @@ code {
     border-color: var(--primary);
 }
 
+/* A toggle button marked active (filter chips) keeps its filled look; the
+   rules above would otherwise flatten it. Tab buttons are styled elsewhere. */
+[data-ui="next"] .btn.active:not(.page-tab-btn),
+[data-ui="next"] .btn.active:not(.page-tab-btn):hover:not(:disabled) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
+    box-shadow: none;
+}
+
 [data-ui="next"] .btn-danger,
 [data-ui="next"] .btn-danger:hover:not(:disabled) {
     background: transparent;
