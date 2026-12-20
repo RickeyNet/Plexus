@@ -7391,4 +7391,94 @@ code {
     border-color: transparent;
 }
 
+/* ── Fields ───────────────────────────────────────────────────────────────── */
+
+/* 40px tall, visible label above, 1px border, 6px radius. The small toolbar
+   variants stay level with .btn-sm. Checkboxes keep their size and take the
+   same border and radius family. */
+[data-ui="next"] .form-label {
+    margin-bottom: var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+[data-ui="next"] .form-input,
+[data-ui="next"] .form-select {
+    min-height: 40px;
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    background: var(--card-bg);
+}
+
+[data-ui="next"] select.form-select:not([multiple]):not([size]) {
+    height: 40px;
+}
+
+[data-ui="next"] .form-textarea {
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    background: var(--card-bg);
+}
+
+[data-ui="next"] .form-input-sm,
+[data-ui="next"] .form-select-sm {
+    min-height: 32px;
+}
+
+[data-ui="next"] select.form-select-sm:not([multiple]):not([size]) {
+    height: 32px;
+}
+
+[data-ui="next"] .form-input:hover:not(:disabled):not(:focus),
+[data-ui="next"] .form-select:hover:not(:disabled):not(:focus),
+[data-ui="next"] .form-textarea:hover:not(:disabled):not(:focus) {
+    border-color: var(--text-muted);
+}
+
+[data-ui="next"] .form-input:focus,
+[data-ui="next"] .form-select:focus,
+[data-ui="next"] .form-textarea:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+    background: var(--card-bg);
+}
+
+[data-ui="next"] .form-input[aria-invalid="true"],
+[data-ui="next"] .form-select[aria-invalid="true"],
+[data-ui="next"] .form-textarea[aria-invalid="true"] {
+    border-color: var(--danger);
+}
+
+[data-ui="next"] .form-input:disabled,
+[data-ui="next"] .form-select:disabled,
+[data-ui="next"] .form-textarea:disabled {
+    background: var(--bg);
+}
+
+[data-ui="next"] input[type="checkbox"] {
+    border: 1px solid var(--border-light);
+    border-radius: 4px;
+    background: var(--card-bg);
+}
+
+[data-ui="next"] input[type="checkbox"]:checked {
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+[data-ui="next"] input[type="checkbox"]:checked::after {
+    border-color: var(--on-primary);
+}
+
+[data-ui="next"] input[type="checkbox"]:hover:not(:disabled) {
+    border-color: var(--primary);
+}
+
+[data-ui="next"] .form-check {
+    min-height: 40px;
+    font-size: var(--text-base);
+    color: var(--text);
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
