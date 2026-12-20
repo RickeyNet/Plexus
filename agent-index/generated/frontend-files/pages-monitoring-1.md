@@ -16,6 +16,7 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `CriticalIssuesBanner.tsx`: exports CriticalIssuesBanner
 - `CustomDashboards.tsx`: exports CustomDashboards
 - `Dashboard.tsx`: exports Dashboard
+- `DashboardHeadline.tsx`: The new interface's one-sentence Dashboard opener; the page shows it only with the switch on.
 - `DashboardSwitcher.tsx`: exports DashboardSwitcher
 - `DashboardViewer.tsx`: exports DashboardViewer
 - `DataFreshness.tsx`: "Updated 2m ago" and a Refresh button in the header.
@@ -42,6 +43,7 @@ Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per sourc
 - `dashboardFile.ts`: The file name an exported dashboard is saved under.
 - `dashboardLinks.ts`: exports DEVICES_FILTER_PARAM, DEVICES_GROUP_PARAM, BACKUP_STATE_PARAM, DeviceHealthFilter, DEVICE_HEALTH_FILTERS, deviceHealthFilterOf, countDeviceHealthFilters, parseDeviceHealthFilter, BACKUP_STATES, parseBackupState (+10)
 - `deviceReason.ts`: Why a Dashboard device row is listed (monitoring-ux rule 2), one plain line: the server's top reason (`health.top_reason`, written by lib/h…
+- `headline.ts`: The sentence at the top of the Dashboard in the new interface, built from the devices and open alerts the page already loads.
 - `helpers.ts`: exports ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, DeviceGroupMembers, groupDevices, HealthStatus, HEALTH_COLORS, HEALTH_LABELS, CRITICAL_DOWN_LABEL, PANEL_BODY_HEIGHT (+47)
 - `integrationCards.ts`: The Dashboard's Integrations section: one card per connected source with its collection health and the state of what it collects (the `by_s…
 - `openAlerts.ts`: The open alerts the Dashboard shows, after the user acknowledged some of them here.

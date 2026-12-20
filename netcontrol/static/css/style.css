@@ -7509,4 +7509,39 @@ code {
     border-radius: 6px;
 }
 
+/* ── Dashboard headline ───────────────────────────────────────────────────── */
+
+[data-ui="next"] .dashboard-headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin-bottom: var(--space-4);
+    padding: var(--space-4) var(--space-5);
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--danger);
+    border-radius: var(--radius-lg);
+}
+
+[data-ui="next"] .dashboard-headline-clear {
+    border-left-color: var(--success);
+}
+
+[data-ui="next"] .dashboard-headline-text {
+    margin: 0;
+    min-width: 0;
+    color: var(--text);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+[data-ui="next"] .dashboard-headline-skeleton {
+    height: 4.5rem;
+    margin-bottom: var(--space-4);
+    border-radius: var(--radius-lg);
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */

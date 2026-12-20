@@ -179,6 +179,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `dashboardLinks.test.ts`
 - `dashboardSharing.test.tsx`: Sharing a custom dashboard, rendered without a DOM with invented data: a viewer gets no control that changes it, its owner does.
 - `deviceReason.test.ts`
+- `headline.test.ts`
 - `helpers.test.ts`
 - `integrationCards.test.ts`
 - `openAlerts.test.ts`
