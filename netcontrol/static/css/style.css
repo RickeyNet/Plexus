@@ -7728,10 +7728,16 @@ code {
     height: 32px;
 }
 
-[data-ui="next"] .form-input:hover:not(:disabled):not(:focus),
-[data-ui="next"] .form-select:hover:not(:disabled):not(:focus),
-[data-ui="next"] .form-textarea:hover:not(:disabled):not(:focus) {
+[data-ui="next"] .form-input:hover:not(:disabled):not(:focus):not([aria-invalid="true"]),
+[data-ui="next"] .form-select:hover:not(:disabled):not(:focus):not([aria-invalid="true"]),
+[data-ui="next"] .form-textarea:hover:not(:disabled):not(:focus):not([aria-invalid="true"]) {
     border-color: var(--text-muted);
+}
+
+/* Search inputs get the older secondary background from a more specific rule;
+   give them the card background like every other field. */
+[data-ui="next"] input[type="search"].form-input:not(:disabled) {
+    background-color: var(--card-bg);
 }
 
 [data-ui="next"] .form-input:focus,
