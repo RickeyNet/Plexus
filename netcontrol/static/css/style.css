@@ -8039,10 +8039,11 @@ code {
 
 /* The list-and-details pages (Circuits, Providers, VLANs, VRFs, Routing, DCIM
    and the IPAM records) set their two columns inline: the list gets 2.1fr and
-   the details at least 320px. At phone width that leaves the list a sliver, so
+   the details at least 320px (the selectors match that pair, so the card grids
+   with an auto-fill 320px column keep their layout). At phone width that leaves the list a sliver, so
    the two stack, list first. */
 @media (max-width: 768px) {
-    [data-ui="next"] [style*="minmax(320px, 1fr)"] {
+    [data-ui="next"] [style*="2.1fr) minmax(320px, 1fr)"] {
         grid-template-columns: minmax(0, 1fr) !important;
     }
 }
@@ -8050,14 +8051,14 @@ code {
 /* A record section (RIRs, Rack roles...) sits in the card of a split layout
    without a card of its own: no second border and padding inside the first,
    and a gap above the section that follows it. */
-[data-ui="next"] [style*="minmax(320px, 1fr)"] > .card > .card {
+[data-ui="next"] [style*="2.1fr) minmax(320px, 1fr)"] > .card > .card {
     background: none;
     border: 0;
     border-radius: 0;
     padding: 0;
 }
 
-[data-ui="next"] [style*="minmax(320px, 1fr)"] + .card {
+[data-ui="next"] [style*="2.1fr) minmax(320px, 1fr)"] + .card {
     margin-top: var(--space-4);
 }
 
