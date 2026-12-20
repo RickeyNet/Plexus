@@ -7108,4 +7108,56 @@ code {
     }
 }
 
+/* ── Tabs ─────────────────────────────────────────────────────────────────── */
+
+/* Text tabs on a bottom line, a 2px primary underline on the active tab,
+   44px tall. Covers the shared <TabBar> and the Rack face switch. */
+[data-ui="next"] .tab-bar {
+    gap: var(--space-1);
+    margin-bottom: var(--space-4);
+    border-bottom: 1px solid var(--border);
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn,
+[data-ui="next"] .tab-bar .page-tab-btn:hover:not(:disabled),
+[data-ui="next"] .tab-bar .page-tab-btn.active,
+[data-ui="next"] .tab-bar .page-tab-btn.active:hover:not(:disabled) {
+    min-height: 44px;
+    margin-bottom: -1px;
+    padding: 0 var(--space-4);
+    display: inline-flex;
+    align-items: center;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 1.2;
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn:hover:not(:disabled) {
+    color: var(--text);
+    border-bottom-color: var(--border-light);
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn.active,
+[data-ui="next"] .tab-bar .page-tab-btn.active:hover:not(:disabled) {
+    color: var(--text);
+    font-weight: 600;
+    border-bottom-color: var(--primary);
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn.active .tab-bar-badge {
+    background: rgba(from var(--text) r g b / 0.12);
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
