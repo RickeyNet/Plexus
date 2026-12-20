@@ -87,6 +87,7 @@
 - `TagPicker.tsx`: Chooses tags: the selected ones as removable chips, then a type-ahead over every tag.
 - `TenantSelect.tsx`: The tenant of a record (host, site, prefix, address, VLAN, VRF): every tenant by name plus "No tenant".
 - `TimeRangeBar.tsx`: Muted note shown when a panel can't honor the global range and clamps it.
+- `TopBar.tsx`: The new interface's top bar (agent-index/frontend/new-ui.md), shown in place of the sidebar when the switch is on.
 - `TracePathLink.tsx`: A link to a trace or a run on the Topology map (`to` from lib/tracePath.ts); nothing for a user who may not open the map.
 - `UntestedBanner.tsx`: Prominent, always-visible warning shown at the top of experimental pages whose functionality has not been validated yet.
 - `UpdateBanner.tsx`: The banner's content for a state; null when there is nothing to say.
@@ -96,5 +97,7 @@
 - `modalFocus.ts`: Focus-trap helpers for <Modal>, kept apart from Modal.tsx so they can be unit tested (component files may only export components).
 - `modalFormTesting.ts`: The attributes of the button labelled `label` in rendered markup.
 - `navItems.tsx`: The page list shared by the sidebar (and the new top bar).
+- `navSections.ts`: The shared page list as top bar sections: Dashboard, Assets, Observe, Change and Settings.
 - `navVisibility.ts`: Sidebar visibility rules, kept apart from Sidebar.tsx so they can be unit tested (Sidebar.tsx may only export components).
 - `useConfirmDelete.ts`: Asks to delete a record (naming it), deletes it, and explains a refusal: a 409 says what still uses the record.
+- `useVisibleNav.ts`: The page list the signed-in user sees, with active plugins' pages: shared by the sidebar and the top bar.

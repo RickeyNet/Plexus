@@ -6,7 +6,7 @@ Each heading with its first line, its length in lines (subsections included) and
 
 - Shared UI building blocks: line 1, 172 lines, 19.3 KB
 - Components (`components/`): line 8, 100 lines, 10.8 KB
-  - Layout and page chrome: line 10, 14 lines, 1.5 KB
+  - Layout and page chrome: line 10, 14 lines, 1.6 KB
   - Data display and tables: line 24, 27 lines, 3.3 KB
   - Feedback states: line 51, 11 lines, 0.9 KB
   - Modals and dialogs: line 62, 18 lines, 2.1 KB

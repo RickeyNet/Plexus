@@ -19,7 +19,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `Disclosure` | Collapsible block (body stays mounted). `title`, `badge?`, `summary?`, `defaultOpen` |
 | `WidenToggle` | Widen a side panel to full width. `wide`, `onToggle`; pair with `useWideDetail` / `splitGridStyle` (`lib/wideDetail.ts`) |
 | `UntestedBanner` | Non-dismissible "experimental" warning. `feature` |
-| `Sidebar`, `UserMenu`, `UpdateBanner`, `IdleTimeoutWatcher`, `TimeRangeBar` (+ `ClampedRangeHint {requested, shown}`), `StarfieldCanvas`, `PageLoader`, `ErrorBoundary` (`resetKey`) | App shell; mounted once by `App.tsx`. Only `ClampedRangeHint` is meant for pages |
+| `Sidebar`, `TopBar` (new interface), `UserMenu`, `UpdateBanner`, `IdleTimeoutWatcher`, `TimeRangeBar` (+ `ClampedRangeHint {requested, shown}`), `StarfieldCanvas`, `PageLoader`, `ErrorBoundary` (`resetKey`) | App shell; mounted once by `App.tsx`. Only `ClampedRangeHint` is meant for pages |
 
 ### Data display and tables
 | Component | What / key props |

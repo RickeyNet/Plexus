@@ -14,6 +14,7 @@ import { StarfieldCanvas } from '@/components/StarfieldCanvas';
 import { IdleTimeoutWatcher } from '@/components/IdleTimeoutWatcher';
 import { Sidebar } from '@/components/Sidebar';
 import { TimeRangeBar } from '@/components/TimeRangeBar';
+import { TopBar } from '@/components/TopBar';
 import { hasTimeRange } from '@/lib/timeRangeMap';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { UserMenu } from '@/components/UserMenu';
@@ -21,6 +22,7 @@ import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { DEVICE_ROUTE } from '@/lib/devicePath';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { clearSessionCaches } from '@/lib/queryClient';
+import { useNewUi } from '@/lib/useNewUi';
 import { Login } from '@/pages/Login/Login';
 import { MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
 import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
@@ -109,6 +111,7 @@ export function App() {
   const qc = useQueryClient();
   const { data: auth, isLoading } = useAuthStatus();
   const { pathname } = useLocation();
+  const newUi = useNewUi();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
@@ -172,34 +175,40 @@ export function App() {
     <div className="app-container">
       <AppBackground />
 
-      <button
-        className="hamburger-btn"
-        aria-label="Toggle navigation"
-        onClick={() => setMobileOpen((v) => !v)}
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <line x1="3" y1="6" x2="21" y2="6" />
-          <line x1="3" y1="12" x2="21" y2="12" />
-          <line x1="3" y1="18" x2="21" y2="18" />
-        </svg>
-      </button>
-      <div
-        className={`sidebar-backdrop${mobileOpen ? ' visible' : ''}`}
-        onClick={() => setMobileOpen(false)}
-      />
+      {newUi ? (
+        <TopBar username={username} onOpenUserMenu={() => setUserMenuOpen(true)} />
+      ) : (
+        <>
+          <button
+            className="hamburger-btn"
+            aria-label="Toggle navigation"
+            onClick={() => setMobileOpen((v) => !v)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+          <div
+            className={`sidebar-backdrop${mobileOpen ? ' visible' : ''}`}
+            onClick={() => setMobileOpen(false)}
+          />
 
-      <Sidebar
-        username={username}
-        mobileOpen={mobileOpen}
-        onMobileClose={() => setMobileOpen(false)}
-        onOpenUserMenu={() => setUserMenuOpen(true)}
-      />
+          <Sidebar
+            username={username}
+            mobileOpen={mobileOpen}
+            onMobileClose={() => setMobileOpen(false)}
+            onOpenUserMenu={() => setUserMenuOpen(true)}
+          />
+        </>
+      )}
 
       <main className="main-content">
         {/* One band: where you are on the left, the metric range on the right. */}
         <div className="shell-topbar">
           <Breadcrumb />
-          <HeaderSearch />
+          {!newUi && <HeaderSearch />}
           <MetricTimeRangeBar />
         </div>
         <UpdateBanner />

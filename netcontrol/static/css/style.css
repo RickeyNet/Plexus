@@ -6821,3 +6821,151 @@ code {
     margin-top: 0;
     padding-left: calc(1rem + var(--space-2));
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   New interface (data-ui="next") - START
+   Everything the "Try the new interface" switch changes, and nothing else:
+   every rule here starts with [data-ui="next"], and no rule outside this
+   section is edited for it. Plan: agent-index/frontend/new-ui.md.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Top bar (TopBar.tsx) ─────────────────────────────────────────────────── */
+
+[data-ui="next"] .app-container {
+    flex-direction: column;
+}
+
+/* Above .main-content (z-index 1), so the search results open over the page. */
+[data-ui="next"] .topbar {
+    position: relative;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 2.5rem;
+    background: var(--card-bg);
+    border-bottom: 1px solid var(--border);
+}
+
+[data-ui="next"] .topbar .nav-brand {
+    flex-shrink: 0;
+    padding: var(--space-3) var(--space-2) var(--space-3) 0;
+    /* The orb's glow is wider than the orb. */
+    overflow: visible;
+}
+
+/* 1998 colours the brand for the sidebar's blue title bar; here it is on grey. */
+[data-ui="next"][data-theme="1998"] .topbar .nav-brand-text {
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-sections {
+    display: flex;
+    align-self: stretch;
+    flex-shrink: 0;
+}
+
+[data-ui="next"] .topbar-section {
+    display: flex;
+    align-items: center;
+    min-height: 3.5rem;
+    padding: 3px var(--space-3) 0;
+    border-bottom: 3px solid transparent;
+    color: var(--text-muted);
+    font-size: var(--text-base);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+[data-ui="next"] .topbar-section:hover {
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-section.active {
+    border-bottom-color: var(--primary);
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-section:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+[data-ui="next"] .topbar .header-search {
+    min-width: 8rem;
+}
+
+[data-ui="next"] .topbar-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+
+[data-ui="next"] .topbar-action-label {
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+    [data-ui="next"] .topbar {
+        padding: 0 var(--space-5);
+    }
+
+    /* Icons only; the buttons keep their names for screen readers and tooltips. */
+    [data-ui="next"] .topbar-action-label {
+        display: none;
+    }
+}
+
+/* No room for one row: the sections take a second one and scroll sideways. */
+@media (max-width: 900px) {
+    [data-ui="next"] .topbar {
+        flex-wrap: wrap;
+        row-gap: 0;
+        padding: 0 var(--space-4);
+    }
+
+    [data-ui="next"] .topbar .header-search {
+        flex: 1 1 8rem;
+    }
+
+    [data-ui="next"] .topbar-sections {
+        order: 1;
+        flex: 1 0 100%;
+        min-width: 0;
+        overflow-x: auto;
+    }
+
+    [data-ui="next"] .topbar-section {
+        min-height: 2.75rem;
+    }
+}
+
+/* ── Page area ────────────────────────────────────────────────────────────── */
+
+/* A faint 48px grid over the theme's own background. */
+@media screen {
+    [data-ui="next"] .main-content {
+        background-image:
+            linear-gradient(to right, rgba(from var(--border) r g b / 0.3) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(from var(--border) r g b / 0.3) 1px, transparent 1px);
+        background-size: 48px 48px;
+    }
+}
+
+/* No menu button floats over the page, so it needs no room. */
+@media (max-width: 768px) {
+    [data-ui="next"] .main-content {
+        padding-top: var(--space-4);
+    }
+
+    [data-ui="next"] .breadcrumb-bar {
+        margin-left: 0;
+    }
+}
+
+/* ═══ New interface (data-ui="next") - END ═══ */

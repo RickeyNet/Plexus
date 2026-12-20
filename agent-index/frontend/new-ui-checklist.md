@@ -61,8 +61,8 @@ Plugin pages:
 
 Actions:
 
-- [ ] action: Add source opens the Add source dialog over the current page; shown only when it is available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
-- [ ] action: user menu, opened from the signed-in username at the bottom, showing the username
+- [x] action: Add source opens the Add source dialog over the current page; shown only when it is available to the user; tooltip "Connect Meraki, Cato, a firewall manager or a cloud account"
+- [x] action: user menu, opened from the signed-in username at the bottom, showing the username
 
 Collapse and phone:
 
@@ -73,7 +73,7 @@ Collapse and phone:
 - [ ] action: the drawer closes after a destination or the Add source action is picked; a section header only opens or closes its list
 - [ ] link: when collapsed, each page shows only its icon and names itself in a tooltip, and section headers are hidden so every page stays one click away
 - [ ] link: sections start closed except the one holding the current page, which is open; a click on a header overrides that until navigation moves into or out of the section
-- [ ] link: the PLEXUS brand (orb and name) shows at the top
+- [x] link: the PLEXUS brand (orb and name) shows at the top
 
 ## Dashboard
 

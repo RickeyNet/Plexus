@@ -1,8 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router';
 
-import { useAuthStatus } from '@/api/auth';
-import { pluginNavEntries, usePluginManifest } from '@/api/plugins';
 import { safeGet, safeSet } from '@/lib/appearance';
 import { prefetchRoute } from '@/lib/pageLoaders';
 import {
@@ -16,7 +14,8 @@ import {
 import { useMediaQuery } from '@/lib/useMediaQuery';
 
 import { useAddSource } from './AddSourceProvider-context';
-import { buildVisibleNav, ic, isGroup, isRoute, type LegacyItem, type NavGroup, type RouteItem } from './navItems';
+import { ic, isGroup, isRoute, type LegacyItem, type NavGroup, type RouteItem } from './navItems';
+import { useVisibleNav } from './useVisibleNav';
 
 // `collapsed`: the rail shows icons only, so each link names itself in a tooltip.
 function NavItem({ item, child, collapsed }: { item: RouteItem | LegacyItem; child?: boolean; collapsed: boolean }) {
@@ -117,24 +116,8 @@ export function Sidebar({ username, mobileOpen, onMobileClose, onOpenUserMenu }:
     safeSet(SIDEBAR_COLLAPSED_KEY, serializeCollapsedPref(!collapsed));
   };
   const { pathname } = useLocation();
-  const { data: auth } = useAuthStatus();
   const addSource = useAddSource();
-  // Plugin pages (docs/plugin-development.md): one Plugins group, listing the
-  // entries of every active plugin the user may use.
-  const { data: pluginManifest } = usePluginManifest(Boolean(auth?.authenticated));
-
-  const visibleNav = useMemo(
-    () =>
-      buildVisibleNav(
-        {
-          isAdmin: auth?.role === 'admin',
-          access: new Set(auth?.feature_access ?? []),
-          hidden: new Set(auth?.feature_visibility_hidden ?? []),
-        },
-        pluginNavEntries(pluginManifest),
-      ),
-    [auth?.role, auth?.feature_access, auth?.feature_visibility_hidden, pluginManifest],
-  );
+  const visibleNav = useVisibleNav();
 
   const navClass = [
     'sidebar',
