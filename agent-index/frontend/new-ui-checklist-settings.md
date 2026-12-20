@@ -19,7 +19,7 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [ ] action: Install the offered update, and Roll back, each behind a confirmation
 - [ ] link: System also holds System health (recent monitoring sweeps, background jobs, an alert link when the poll loop is behind), Job Retention and Change log retention (days, each with its own save), and the update progress panel
 - [x] tab: Users (+ New User, Edit, Reset Password, Delete; marks for Disabled and limited inventory groups)
-- [ ] dialog: Create User, Edit User and Reset Password
+- [x] dialog: Create User, Edit User and Reset Password
 - [x] tab: Access Groups (+ New Group, Edit, Delete)
 - [ ] dialog: New and Edit access group (members, features with view or modify, device scope)
 - [x] tab: Authentication (Login rules with Save Login Rules, Sign-in provider Local, RADIUS, TACACS+ or LDAP, Default Credential, Service Credential, Single sign-on with OIDC and SAML, Import from URL, Add Mapping, Save Authentication)
@@ -28,9 +28,9 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [x] tab: Security Check (read only list of warnings, Check again)
 - [x] link: Security Check shows the Last checked time and the warning count above the list
 - [x] tab: Secrets Providers (Add secrets provider, Test, Edit, Delete; admin only actions)
-- [ ] dialog: secrets provider form and Test reference
+- [x] dialog: secrets provider form and Test reference
 - [x] tab: AI Access (Enable the MCP endpoint, limits, Save AI Access Settings, Create token, Change expiry, Revoke token)
-- [ ] dialog: Create token (Name, Owner, Data categories), Copy your token (shown once, Connect a client) and Change expiry
+- [x] dialog: Create token (Name, Owner, Data categories), Copy your token (shown once, Connect a client) and Change expiry
 - [x] tab: Lab Images (Allowed images, Save Allowlist)
 - [x] tab: Discovery (Topology discovery, STP polling, STP root policies, MAC tracking, Discovery crawl)
 - [ ] action: Discovery Save Schedule per block, Run Now, and Save Policy
