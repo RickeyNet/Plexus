@@ -7720,4 +7720,48 @@ code {
     }
 }
 
+/* Cloud Visibility: the Provider and Account filters beside the tabs use the
+   small field text for their labels, and on a phone they take their own row
+   so the Account select no longer pushes the page wider than the screen. */
+[data-ui="next"] .tab-bar-trailing label {
+    font-size: var(--text-sm);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+    [data-ui="next"] .tab-bar-trailing {
+        flex-wrap: wrap;
+        width: 100%;
+        margin-left: 0;
+        padding: var(--space-2) 0;
+    }
+
+    [data-ui="next"] .tab-bar-trailing .form-select,
+    [data-ui="next"] .tab-bar-trailing .form-input {
+        flex: 1 1 8rem;
+        min-width: 0;
+        max-width: 100%;
+    }
+}
+
+/* Delegator and Configuration (and its Backups sub-tabs): same treatment as the
+   Device page strip above. The strip sat straight on Astral's star photo, so
+   the muted tab names were hard to read. Back it with the page colour and lift
+   the inactive names a step toward the main text colour. Scoped to these three
+   strips: strips inside cards and dialogs keep the card colour behind them. */
+[data-ui="next"] .tab-bar[aria-label="Delegator sections"],
+[data-ui="next"] .tab-bar[aria-label="Configuration sections"],
+[data-ui="next"] .tab-bar[aria-label="Backups sections"] {
+    background: rgba(from var(--bg) r g b / 0.82);
+    padding-inline: var(--space-2);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+[data-ui="next"] .tab-bar[aria-label="Delegator sections"] .page-tab-btn:not(.active),
+[data-ui="next"] .tab-bar[aria-label="Configuration sections"] .page-tab-btn:not(.active),
+[data-ui="next"] .tab-bar[aria-label="Backups sections"] .page-tab-btn:not(.active) {
+    color: color-mix(in srgb, var(--text-muted) 70%, var(--text));
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
