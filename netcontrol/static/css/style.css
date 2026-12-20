@@ -7437,6 +7437,15 @@ code {
     text-transform: none;
 }
 
+/* The 1998 theme draws column headers as raised bevelled buttons with a black
+   rule, and its selector is more specific than the rule above. Reset it so a
+   table header looks the same in every theme. */
+[data-ui="next"][data-theme="1998"] .data-table th {
+    background: transparent;
+    border-bottom: 1px solid var(--border);
+    box-shadow: none;
+}
+
 [data-ui="next"] .data-table.table-sticky th {
     background: var(--card-bg);
 }
