@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyNewUi } from '@/lib/appearance';
@@ -189,6 +189,31 @@ describe('TopBar phone menu', () => {
     expect(nav().classList.contains('open')).toBe(true);
     await act(async () => tabs()[0].click());
     expect(nav().classList.contains('open')).toBe(false);
+  });
+
+  it('closes when the page changes from outside the menu', async () => {
+    let go: (to: string) => void = () => {};
+    const Nav = () => {
+      go = useNavigate();
+      return null;
+    };
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <AddSourceContext.Provider value={{ available: true, open: openAddSource }}>
+            <MemoryRouter initialEntries={['/']}>
+              <Nav />
+              <TopBar username="Sam Example" onOpenUserMenu={openUserMenu} />
+            </MemoryRouter>
+          </AddSourceContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => button('Menu')!.click());
+    expect(nav().classList.contains('open')).toBe(true);
+    await act(async () => go('/inventory'));
+    expect(nav().classList.contains('open')).toBe(false);
+    expect(button('Menu')!.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('closes on a click outside and toggles shut from the button', async () => {
