@@ -89,7 +89,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] tab: Cluster types
 - [x] tab: Cluster groups
 - [ ] action: Add virtual machine
-- [ ] action: Sync cloud instances
+- [ ] action: Sync cloud instances (shown to admins only)
 - [ ] filter: Search virtual machines (name, platform or IP), Status and Cluster
 - [ ] dialog: Add and Edit virtual machine (name, cluster, status, role, tenant, platform, resources)
 - [ ] link: virtual machine details panel (cluster, site, tenant, platform, resources, primary IPs, cloud resource, description, comments)
