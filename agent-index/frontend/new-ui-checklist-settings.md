@@ -6,10 +6,10 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 
 ### Settings (`/settings/:tab?/:sub?`)
 
-- [ ] gate: every signed-in user sees the page; a user who is not an admin gets only Appearance, and Authentication when they hold `credentials`
+- [x] gate: every signed-in user sees the page; a user who is not an admin gets only Appearance, and Authentication when they hold `credentials`
 - [x] link: admins get a side navigation in five groups (General, Access, Monitoring, Alerts & logs, Data model); the new interface must keep every one of the 26 tabs reachable
 - [x] link: each tab opens with a page help block naming its guide
-- [ ] gate: switching tabs with unsaved edits asks "Discard unsaved changes" with Discard changes or Keep editing
+- [x] gate: switching tabs with unsaved edits asks "Discard unsaved changes" with Discard changes or Keep editing
 - [ ] link: Admin required message when the admin settings cannot be loaded
 - [x] tab: Appearance (Theme, Space Depth Intensity, and the "Try the new interface" switch)
 - [x] tab: Features (Visible features, Save Visibility)
@@ -17,14 +17,15 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [x] link: Plugins shows the no-plugins message naming PLEXUS_PLUGINS when none is installed
 - [x] tab: System (Current version, Update channel with Save channel settings, Check now, release notes, update progress panel)
 - [ ] action: Install the offered update, and Roll back, each behind a confirmation
-- [ ] link: System also holds System health (recent monitoring sweeps, background jobs, an alert link when the poll loop is behind), Job Retention and Change log retention (days, each with its own save), and the update progress panel
+- [ ] link: System also holds System health (recent monitoring sweeps, background jobs, an alert link when the poll loop is behind) and the update progress panel
+- [x] action: Job Retention and Change log retention (days), each with its own save and saved message, values kept after reload
 - [x] tab: Users (+ New User, Edit, Reset Password, Delete; marks for Disabled and limited inventory groups)
 - [x] dialog: Create User, Edit User and Reset Password
 - [x] tab: Access Groups (+ New Group, Edit, Delete)
-- [ ] dialog: New and Edit access group (members, features with view or modify, device scope)
+- [x] dialog: New and Edit access group (features with view or modify, device scope; members show in the table)
 - [x] tab: Authentication (Login rules with Save Login Rules, Sign-in provider Local, RADIUS, TACACS+ or LDAP, Default Credential, Service Credential, Single sign-on with OIDC and SAML, Import from URL, Add Mapping, Save Authentication)
 - [ ] link: Authentication also holds Device credentials (+ New Credential) and Secret variables (+ New Secret, Usable by), the only part non-admins with `credentials` see
-- [ ] dialog: Create Secret Variable, and the delete confirmations for credentials and secret variables
+- [x] dialog: Create Secret Variable, and the delete confirmations for credentials and secret variables
 - [x] tab: Security Check (read only list of warnings, Check again)
 - [x] link: Security Check shows the Last checked time and the warning count above the list
 - [x] tab: Secrets Providers (Add secrets provider, Test, Edit, Delete; admin only actions)
@@ -33,20 +34,22 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [x] dialog: Create token (Name, Owner, Data categories), Copy your token (shown once, Connect a client) and Change expiry
 - [x] tab: Lab Images (Allowed images, Save Allowlist)
 - [x] tab: Discovery (Topology discovery, STP polling, STP root policies, MAC tracking, Discovery crawl)
-- [ ] action: Discovery Save Schedule per block, Run Now, and Save Policy
-- [ ] dialog: STP root policy (VLAN, Expected Root Bridge ID, Expected Hostname, Enabled) with Delete
+- [x] action: Discovery Save Schedule per block, Run Now, and Save Policy
+- [x] dialog: STP root policy (VLAN, Expected Root Bridge ID, Expected Hostname, Enabled; an inline form, not a dialog) with a Delete confirmation
 - [x] tab: Monitoring, with the views Polling and alerts, Certificates, Remote pollers and Linux server agents
-- [ ] action: Polling and alerts: Poll Now, thresholds, feature monitoring switches, interface history, DHCP pools, alerting and escalation, Save Monitoring Settings
-- [ ] action: Certificates: Check certificates on a schedule, Ports, Every, Hosts at once, Timeout, Warning and Critical days, weak key and replaced alerts, Save Certificate Settings
+- [ ] action: Polling and alerts: Poll Now, thresholds, feature monitoring switches, interface history, DHCP pools, alerting and escalation
+- [x] action: Polling and alerts Save Monitoring Settings, with a saved message and the value kept after reload
+- [x] action: Certificates: Check certificates on a schedule, Ports, Every, Hosts at once, Timeout, Warning and Critical days, weak key and replaced alerts, Save Certificate Settings
 - [ ] action: Certificate overrides for a group or device (For, Group or Device, Checks, Extra ports), Save override and Remove
 - [x] action: Add poller
 - [x] dialog: Add remote poller (Name, Description, When it is offline)
-- [ ] dialog: Copy the poller token (shown once, Copy token, token file and start commands)
-- [ ] action: poller Rotate token and Delete, each behind a confirmation
+- [x] dialog: Copy the poller token (shown once, Copy token, token file and start commands)
+- [x] action: poller Rotate token and Delete, each behind a confirmation
 - [ ] link: Poller setup guide, and "When a poller goes offline" help
-- [ ] action: Enroll a server (Inventory host, Cancel)
-- [ ] action: server agent Readings, Rotate token, Revoke, and First page and Next page
-- [ ] dialog: Copy the server agent token (shown once, Copy token)
+- [x] action: Enroll a server (Inventory host, Cancel)
+- [x] action: server agent Readings, Rotate token and Revoke, the last two behind a confirmation
+- [ ] action: server agents First page and Next page
+- [x] dialog: Copy the server agent token (shown once, Copy token)
 - [ ] dialog: server readings (CPU and memory history range, Filesystems, Required systemd services, Security posture, Package CVEs, Docker image CVEs, Docker containers, Storage health, Posture history)
 - [x] tab: NetFlow (Enabled, ports, retention, Save NetFlow Settings)
 - [x] link: NetFlow and sFlow collector status chips beside the Enabled switch, and the Aggregation interval field
@@ -62,7 +65,7 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [ ] dialog: Add and Edit escalation policy (Name, Description, steps with delay and channels or on-call rotation, Repeat the steps, Minutes after the last step)
 - [ ] action: Add Rotation, rotation Edit and Delete
 - [ ] dialog: Add and Edit on-call rotation (Name, Shift length, First handover, members with the channel each is reached on)
-- [ ] action: Public base URL save
+- [x] action: Public base URL save
 - [x] tab: Webhooks (Add Webhook, Add Header, test result, Edit, Delete, Deliveries)
 - [ ] dialog: Add and Edit webhook (Name, Target URL, Enabled, Content type, objects and actions, Only these inventory groups, Signing secret, headers, Timeout, Max retries, Concurrency, Verify TLS certificate)
 - [ ] dialog: Deliveries of a webhook (Time, Event, Object, Attempt, Status, HTTP, Latency, Error or response, Redeliver)
@@ -98,23 +101,23 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 
 ### Help (`/help/:page?`)
 
-- [ ] gate: no feature, every signed-in user sees it
-- [ ] filter: "Search the guides", filters the list by title and searches the text from two characters
+- [x] gate: no feature, every signed-in user sees it
+- [x] filter: "Search the guides", filters the list by title and searches the text from two characters
 - [x] link: guide list by section, with the current guide marked
-- [ ] link: guide article; links between guides and to headings stay in the app, other links open outside
+- [x] link: guide article; links between guides and to headings stay in the app, other links open outside
 - [x] link: search results list, each opening its guide
 
 ### Plugin page (`/plugins/:name/:pageId`)
 
-- [ ] gate: needs the plugin's own feature; an unavailable page shows "This plugin page is not available."
+- [x] gate: needs the plugin's own feature; an unavailable page shows "This plugin page is not available."
 - [x] link: page title and description from the plugin
 - [x] link: text, table and form blocks, each in its own card
-- [ ] action: form block save, with a saved or error message
+- [x] action: form block save, with a saved or error message
 
 ### Sign-in page (no route, shown instead of the app)
 
 - [x] link: sign-in is shown without the top bar or sidebar
 - [x] action: Sign In with Username and Password
-- [ ] link: single sign-on buttons, first when single sign-on is the default, with "Use a local account"
-- [ ] action: single sign-on error message from a failed sign-in
-- [ ] action: Register with Username, Display Name, Password and Confirm Password, only when self registration is on, and a switch back to Sign In
+- [x] link: single sign-on buttons, first when single sign-on is the default, with "Use a local account"
+- [x] action: single sign-on error message from a failed sign-in
+- [x] action: Register with Username, Display Name, Password and Confirm Password, only when self registration is on, and a switch back to Sign In

@@ -4,9 +4,9 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Settings, Help and sign-in: line 1, 120 lines, 10.5 KB
-- Settings, Help and sign-in: line 5, 116 lines, 10.2 KB
-  - Settings (`/settings/:tab?/:sub?`): line 7, 92 lines, 9.0 KB
-  - Help (`/help/:page?`): line 99, 8 lines, 0.4 KB
-  - Plugin page (`/plugins/:name/:pageId`): line 107, 7 lines, 0.3 KB
-  - Sign-in page (no route, shown instead of the app): line 114, 7 lines, 0.5 KB
+- New interface feature checklist: Settings, Help and sign-in: line 1, 123 lines, 10.7 KB
+- Settings, Help and sign-in: line 5, 119 lines, 10.5 KB
+  - Settings (`/settings/:tab?/:sub?`): line 7, 95 lines, 9.3 KB
+  - Help (`/help/:page?`): line 102, 8 lines, 0.4 KB
+  - Plugin page (`/plugins/:name/:pageId`): line 110, 7 lines, 0.3 KB
+  - Sign-in page (no route, shown instead of the app): line 117, 7 lines, 0.5 KB
