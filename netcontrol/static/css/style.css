@@ -7764,4 +7764,65 @@ code {
     color: color-mix(in srgb, var(--text-muted) 70%, var(--text));
 }
 
+/* Compliance, Changes and Lab sweep. Scoped to those pages through their own
+   tab strips and layout class, so no other page changes. */
+
+/* Compliance and Changes tab strips: same backing as the Delegator strip above,
+   so inactive tab names stay readable on Astral's star photo. */
+[data-ui="next"] .tab-bar[aria-label="Compliance sections"],
+[data-ui="next"] .tab-bar[aria-label="Change management sections"] {
+    background: rgba(from var(--bg) r g b / 0.82);
+    padding-inline: var(--space-2);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+[data-ui="next"] .tab-bar[aria-label="Compliance sections"] .page-tab-btn:not(.active),
+[data-ui="next"] .tab-bar[aria-label="Change management sections"] .page-tab-btn:not(.active) {
+    color: color-mix(in srgb, var(--text-muted) 70%, var(--text));
+}
+
+/* Empty-state text and outlined buttons sat straight on the star photo. */
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Compliance sections"]) .empty-state,
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Change management sections"]) .empty-state {
+    color: color-mix(in srgb, var(--text-muted) 60%, var(--text));
+}
+
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Compliance sections"]) .btn-secondary:not(.page-tab-btn),
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Change management sections"]) .btn-secondary:not(.page-tab-btn) {
+    background: var(--card-bg);
+}
+
+/* Lab: the environment list and the detail panel sit side by side; on a phone
+   they stack, or the page scrolls sideways. */
+@media (max-width: 768px) {
+    [data-ui="next"] .lab-layout {
+        flex-direction: column;
+        align-items: stretch !important;
+    }
+
+    [data-ui="next"] .lab-layout > div {
+        min-width: 0 !important;
+        width: 100%;
+    }
+
+    /* Change Log filters: fields fill the row instead of keeping fixed widths. */
+    [data-ui="next"] .change-log-filters .form-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    [data-ui="next"] .change-log-filters .form-row > * {
+        flex: 1 1 auto !important;
+        width: 100%;
+        min-width: 0;
+    }
+}
+
+/* Maintenance window scope groups: the unselected ones were borderless text
+   and did not read as something to press. */
+[data-ui="next"] .maintenance-scope-chip.btn-ghost {
+    border: 1px solid var(--border-light);
+    color: var(--text);
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */

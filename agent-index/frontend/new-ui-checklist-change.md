@@ -83,19 +83,20 @@ Its other addresses (`/jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instru
 ### Compliance (`/compliance/:tab?`)
 
 - [ ] gate: sidebar entry needs any of `compliance`, `reports`; the CIS Audit tab needs `reports`, the others `compliance`
-- [ ] link: page help "Policy Compliance Auditing", and a help line for each tab
-- [ ] tab: Profiles
-- [ ] tab: Assignments
-- [ ] tab: Scan Results
-- [ ] tab: Host Status
-- [ ] tab: Meraki
-- [ ] tab: CIS Audit
-- [ ] filter: "Search compliance" beside the tabs, not shown on CIS Audit
-- [ ] action: Run Scan
-- [ ] dialog: Run Compliance Scan (Scope, Meraki Organization, Group or Host, Compliance Profile, Credential)
-- [ ] action: New Profile
-- [ ] dialog: Create and Edit Compliance Profile (Profile Name, Description, Severity, Rules JSON, Meraki check picker with Add check)
-- [ ] action: Load Built-in, with a result message
+- [x] link: page help "Policy Compliance Auditing", and a help line for each tab
+- [x] tab: Profiles
+- [x] tab: Assignments
+- [x] tab: Scan Results
+- [x] tab: Host Status
+- [x] tab: Meraki
+- [x] tab: CIS Audit
+- [x] link: summary tiles above the tabs (Profiles, Assignments, Hosts scanned, Non-compliant, Meraki targets, Meraki non-compliant, Last scan)
+- [x] filter: "Search compliance" beside the tabs, not shown on CIS Audit
+- [x] action: Run Scan
+- [x] dialog: Run Compliance Scan (Scope, Meraki Organization, Group or Host, Compliance Profile, Credential)
+- [x] action: New Profile
+- [x] dialog: Create and Edit Compliance Profile (Profile Name, Description, Severity, Rules JSON, Meraki check picker with Add check)
+- [x] action: Load Built-in, with a result message
 - [ ] action: profile Edit, Assign and Delete
 - [ ] dialog: Assign Profiles to Inventory Groups (Credential, Scan Interval) and, for Meraki, Assign Profiles to Meraki Organizations (Scan Interval, Scan now after assigning)
 - [ ] action: Assign to Groups
@@ -122,45 +123,47 @@ Its other addresses (`/jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instru
 Its other addresses (`/risk-analysis`, `/deployments`, `/maintenance-windows`) redirect to a tab.
 
 - [ ] gate: sidebar entry needs any of `risk-analysis`, `deployments` and the change log features; each tab needs its own, State Captures and Maintenance use `deployments`
-- [ ] tab: Risk Analysis
-- [ ] tab: Deployments
-- [ ] tab: State Captures
-- [ ] tab: Maintenance
-- [ ] tab: Change Log
-- [ ] link: a page help banner per tab
+- [x] tab: Risk Analysis
+- [x] tab: Deployments
+- [x] tab: State Captures
+- [x] tab: Maintenance
+- [x] tab: Change Log
+- [x] link: a page help banner per tab
 - [ ] action: Risk Analysis New Analysis, Offline Analysis and Refresh
-- [ ] filter: Risk level, and "Search analyses"
-- [ ] dialog: Pre-Change Risk Analysis (Change Type, Target Group, Credential, Source, Proposed Commands)
-- [ ] dialog: Offline Risk Analysis (Change Type, Current Running Config, Proposed Commands)
+- [x] filter: Risk level, and "Search analyses"
+- [x] link: Risk Analysis summary tiles (Total, High risk, Approved, Pending, Last analysis) and Deployments tiles (Total, Completed, Active, Rolled back, Failed)
+- [x] dialog: Pre-Change Risk Analysis (Change Type, Target Group, Credential, Source, Proposed Commands)
+- [x] dialog: Offline Risk Analysis (Change Type, Current Running Config, Proposed Commands)
 - [ ] action: Details, then Approve Change
 - [ ] dialog: Risk Analysis Details (score, affected devices, Predicted Config Diff)
-- [ ] link: empty state with Run an Analysis
+- [x] link: empty state with Run an Analysis
 - [ ] action: Deployments New Deployment and Refresh
-- [ ] filter: Deployment status, and "Search deployments"
-- [ ] dialog: New Deployment (Name, Description, Inventory Group, Credential, Change Type, Template, Linked Risk Analysis, Commands, State checks)
+- [x] filter: Deployment status, and "Search deployments"
+- [x] dialog: New Deployment (Name, Description, Inventory Group, Credential, Change Type, Template, Linked Risk Analysis, Commands, State checks)
 - [ ] action: deployment Details, Execute (disabled while approval is pending), and a menu with Rollback and Delete
 - [ ] dialog: Deployment Details (Approve and Reject, checkpoints, Correlation, Rollback, Execute, state comparison)
 - [ ] dialog: Deployment Correlation, and the live job stream of a deployment
 - [ ] action: State Captures Compare Captures, enabled with exactly two ticked
-- [ ] action: + Capture State, shown with modify access to `deployments`
-- [ ] dialog: Capture State (Devices, Name)
+- [x] action: + Capture State, shown with modify access to `deployments`
+- [x] dialog: Capture State (Devices, Name)
 - [ ] action: View Capture, Back to captures, and Load older captures
 - [ ] dialog: Capture differences of one device
 - [ ] action: Maintenance + New Window, window Edit and Delete
 - [ ] dialog: New and Edit Maintenance Window (Name, Description, Start, End, Recurrence, Policy, Weekdays, Scope)
+- [x] action: Maintenance window scope group buttons (pick the inventory groups, empty means global); unselected ones keep a visible border
 - [ ] link: Maintenance page help and Active badge
-- [ ] filter: Change Log Object type, Action, User, From and To
+- [x] filter: Change Log Object type, Action, User, From and To
 - [ ] link: change log rows with field by field before and after values
 
 ### Lab / Digital Twin (`/lab`)
 
 - [ ] gate: needs `lab`
-- [ ] link: page help "Pre-Production Change Sandbox"
-- [ ] action: New environment
-- [ ] dialog: Create lab environment (Name, Description, Shared)
-- [ ] link: environment list, with a hint to select an environment
+- [x] link: page help "Pre-Production Change Sandbox"
+- [x] action: New environment
+- [x] dialog: Create lab environment (Name, Description, Shared)
+- [x] link: environment list, with a hint to select an environment
 - [ ] action: Add lab device, and Delete environment
-- [ ] dialog: Add lab device (initial running config, Create blank, Clone from inventory host ID)
+- [x] dialog: Add lab device (initial running config, Create blank, Clone from inventory host ID)
 - [ ] link: device table (Hostname, IP, Type, Runtime, Config, Runs, Source) with Delete per device
 - [ ] action: select a device to open its simulation panel (Proposed commands, Live mode, Persist resulting config, Simulate)
 - [ ] dialog: Lab run detail (Diff, Commands)
