@@ -1030,7 +1030,7 @@ export const GroupCard = memo(function GroupCard({
             </div>
           ) : (
             <div ref={scrollRef} style={{ overflow: 'auto', maxHeight: 480 }}>
-              <table className="data-table">
+              <table className="data-table table-nowrap-links">
                 <thead
                   style={{
                     position: 'sticky',

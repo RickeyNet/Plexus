@@ -8023,11 +8023,15 @@ code {
     flex: 1 1 14rem !important;
 }
 
-/* Device links in table cells carried no class, so they took the browser's
-   blue and purple (hard to read on Astral, harsh on Light) and broke names at
-   the hyphen on a phone. */
+/* Links in table cells carried no class, so they took the browser's blue and
+   purple (hard to read on Astral, harsh on Light). Only the Inventory and
+   Hardware tables also keep a device name on one line (it broke at the hyphen
+   on a phone); other tables let a long link wrap. */
 [data-ui="next"] .data-table td a:not([class]) {
     color: var(--primary);
+}
+
+[data-ui="next"] .data-table.table-nowrap-links td a:not([class]) {
     white-space: nowrap;
 }
 
