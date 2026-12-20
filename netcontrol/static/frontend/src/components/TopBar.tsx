@@ -115,6 +115,10 @@ export function TopBar({ username, onOpenUserMenu }: TopBarProps) {
         ref={sectionNav}
         className={`topbar-sections${menuOpen ? ' open' : ''}`}
         aria-label="Main navigation"
+        onClick={(ev) => {
+          // The address does not change when the section's first page is already open, so close here too.
+          if ((ev.target as HTMLElement).closest('a')) setMenuOpen(false);
+        }}
       >
         {sections.map((s) => (
           <SectionTab key={s.id} section={s} active={s.id === activeId} pathname={pathname} />

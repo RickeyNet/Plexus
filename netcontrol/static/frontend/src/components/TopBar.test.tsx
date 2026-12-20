@@ -150,7 +150,7 @@ describe('TopBar section row', () => {
     state.plugins = [{ label: 'Widgets', to: '/plugins/demo/widgets', feature: 'plugin:demo' }];
     await show('/settings');
     const links = pageLinks();
-    expect(links.map((a) => a.textContent)).toEqual(['Settings', 'Help', 'Widgets']);
+    expect(links.map((a) => a.textContent)).toEqual(['Settings', 'Widgets', 'Help']);
     expect(links.filter((a) => a.classList.contains('active')).map((a) => a.textContent)).toEqual(['Settings']);
   });
 
@@ -181,6 +181,14 @@ describe('TopBar phone menu', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('false');
     expect(nav().classList.contains('open')).toBe(false);
     expect(document.activeElement).toBe(btn);
+  });
+
+  it('closes when the section whose first page is already open is chosen', async () => {
+    await show('/');
+    await act(async () => button('Menu')!.click());
+    expect(nav().classList.contains('open')).toBe(true);
+    await act(async () => tabs()[0].click());
+    expect(nav().classList.contains('open')).toBe(false);
   });
 
   it('closes on a click outside and toggles shut from the button', async () => {
