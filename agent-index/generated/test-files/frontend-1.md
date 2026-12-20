@@ -42,6 +42,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `PollIntervalField.test.tsx`
 - `RequireFeature.test.tsx`
 - `TagPicker.test.tsx`
+- `TopBar.legacy.test.tsx`: @vitest-environment jsdom
 - `TopBar.test.tsx`: @vitest-environment jsdom
 - `UpdateBanner.test.tsx`
 - `menuNav.test.ts`

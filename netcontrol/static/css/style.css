@@ -8220,4 +8220,18 @@ code {
     margin-top: var(--space-4);
 }
 
+/* Dashboard viewer: the group and host filters held their long option labels
+   at full width and pushed the page sideways at phone width. */
+[data-ui="next"] .dashboard-variables {
+    flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
+}
+
+[data-ui="next"] .dashboard-variables .form-select {
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: 100%;
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
