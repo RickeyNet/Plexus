@@ -29,7 +29,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 
 ### Top Lists (`/top-lists`)
 
-- [ ] gate: needs `dashboard`
+- [x] gate: needs `dashboard`; without it the page says "You do not have access to this page"
 - [x] link: page help "Top lists"
 - [x] filter: Show (Top 5, 10, 20, 50, 100), kept in the address as `count`
 - [x] filter: Period (last 1, 6 or 24 hours), kept in the address as `period`
@@ -37,7 +37,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 
 ### Compare Metrics (`/metric-compare`)
 
-- [ ] gate: needs `monitoring`
+- [x] gate: needs `monitoring`; the entry is hidden without it, and the route itself is not blocked, so a typed address opens the page and its metric data is refused
 - [x] link: page help "Compare metrics"
 - [x] filter: shared time range bar (presets, Custom dates, Refresh), as on Dashboard and the device page
 - [ ] filter: Device and Metric (CPU, Memory, Response time, Packet loss, and each interface's In, Out and Utilization)

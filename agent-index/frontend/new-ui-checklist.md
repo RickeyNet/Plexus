@@ -29,8 +29,8 @@ every entry; otherwise the user needs one listed feature, or `altFeature` when s
 - [ ] gate: Assets > Software needs any of `software`, `upgrades`, `lifecycle`
 - [ ] gate: Assets > Federation needs `federation`
 - [ ] gate: Observe > Monitoring needs any of `monitoring`, `graph-templates`
-- [ ] gate: Observe > Compare Metrics needs `monitoring`
-- [ ] gate: Observe > Top Lists needs `dashboard`
+- [x] gate: Observe > Compare Metrics needs `monitoring`
+- [x] gate: Observe > Top Lists needs `dashboard`
 - [ ] gate: Observe > Topology needs `topology`
 - [ ] gate: Observe > Floor Plans needs `floor-plan`
 - [ ] gate: Observe > Network Tools needs any of `mac-tracking`, `traffic-analysis`, `topology`, `floor-plan`
@@ -79,7 +79,7 @@ Collapse and phone:
 
 ### Dashboard (`/`)
 
-- [ ] gate: needs `dashboard`
+- [x] gate: needs `dashboard`; the entry is hidden without it, and the page itself is not blocked: a typed address opens the header with no panels, because the data is refused
 - [ ] link: headline sentence under the header, e.g. "2 of 9 devices need attention", with a Show devices action that opens the problem device list
 - [ ] link: headline falls back to "N critical alerts are open" with a Show alerts action that jumps to Active Alerts when no device needs attention
 - [ ] link: headline all-clear wording ("All clear: nothing needs attention across N devices") with no action; hidden when no device is watched yet
@@ -90,7 +90,8 @@ Collapse and phone:
 - [x] action: data freshness text with Refresh ("Reload every panel now")
 - [x] link: page help "Your Network at a Glance"
 - [x] link: critical issues banner with links that jump to the Active Alerts, devices and backups sections
-- [ ] link: Active Alerts list with an Acknowledge action (needs write access to `monitoring`) and a Mute action on integration problems
+- [x] action: Active Alerts Acknowledge, shown only with write access to `monitoring`
+- [ ] link: Active Alerts list with a Mute action on integration problems
 - [ ] dialog: Mute entity
 - [x] link: setup guide card with a Dismiss action and per-step actions (enable polling, Add source, links)
 - [ ] gate: Integrations section needs `topology`; it has its own Add source action and per-state count links (down, degraded, up, unknown, muted)
@@ -124,11 +125,11 @@ Collapse and phone:
 - [ ] filter: dashboard switcher
 - [x] link: Manage, next to the dashboard switcher, opens the dashboards list
 - [ ] filter: variable bars "Filter by group" and "Filter by host" (All Groups, All Hosts), shown for dashboards with those variables
-- [ ] action: Wall (full screen wall view with a rotate selector "Rotate dashboards" and an exit button)
+- [x] action: Wall (full screen wall view with a rotate selector "Rotate dashboards" and an exit button)
 - [x] action: Export (dashboard JSON)
-- [ ] action: Share, shown only to those who can edit
-- [ ] dialog: Share dashboard (roles and access groups, Save sharing)
-- [ ] action: Edit toggle, shown only to those who can edit
+- [x] action: Share, shown only to those who can edit (its owner or an admin; a dashboard only shared with a user shows neither Share nor Edit)
+- [x] dialog: Share dashboard (roles and access groups, Save sharing)
+- [x] action: Edit toggle, shown only to those who can edit
 - [ ] action: Add Panel and Delete Dashboard while editing
 - [ ] dialog: Add and Edit panel (Panel Title, Chart Type line, bar, gauge, heatmap, table, toplist, alertlist, status, text; Text; Metric and extra metrics; Host; Host group; Severity; Alerts; Alerts, Devices or Hosts shown; Rank; Width; Height)
 - [ ] action: Edit panel and Remove panel on each panel while editing
