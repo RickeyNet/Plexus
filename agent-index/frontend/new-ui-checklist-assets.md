@@ -186,7 +186,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] action: Add job
 - [ ] dialog: Add and Edit job (connection, direction, objects, schedule, delete missing)
 - [ ] action: Dry run and Run now on each job
-- [ ] link: Run history rows open the run detail
+- [x] link: Run history rows open the run detail
 - [ ] dialog: Run detail (counts per object type, Changes filtered by Object type and Outcome, Diff, Previous and Next)
 - [ ] action: Add connection
 - [ ] dialog: Add and Edit connection (System, address, Service credential)
@@ -244,4 +244,4 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [ ] action: Test Connection on a peer
 - [ ] action: Sync Now on a peer
 - [ ] action: Edit and Delete on a peer
-- [ ] link: peers table (Name, Status, Sync, Token, Actions) and the Federation overview text
+- [x] link: peers table (Name, Status, Sync, Token, Actions) and the Federation overview text
