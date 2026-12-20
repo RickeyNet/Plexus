@@ -47,7 +47,8 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [ ] link: vendor feed and Cato check entries listed below the list (Meraki, Cato, AWS, Azure; Show resolved, Show muted, Clear filters)
 - [ ] link: alert page `/monitoring/alerts/:alertId` (Acknowledge, Suppress, Route history, All alerts of this device, Compare metrics, Open device, Show on map; Handling: Take ownership, Assign to, Note, Resolve; what to check; show commands with Run Show Commands and View Output)
 - [ ] dialog: Create Alert Suppression, opened by Suppress; Route snapshots
-- [ ] link: incident page `/monitoring/incidents/:incidentId` (All alerts)
+- [ ] link: incident page `/monitoring/incidents/:incidentId`, titled with the incident (All alerts; summary, Incident facts with the root cause device link, and an Alerts list of the device link and the alert page link of each alert)
+- [ ] dialog: "Alert not found" and "Incident not found" (page with Back to Alerts), shown when the alert or incident is removed by retention or not visible to the user
 
 #### Events
 
