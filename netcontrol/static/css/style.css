@@ -7632,6 +7632,20 @@ code {
     border-color: transparent;
 }
 
+/* A link-style button keeps its link colour and its text height, whatever
+   size class it carries. */
+[data-ui="next"] .btn-link,
+[data-ui="next"] .btn-link:hover:not(:disabled) {
+    min-height: 0;
+    padding: 0;
+    background: none;
+    color: var(--primary-light);
+}
+
+[data-ui="next"] .btn-link:hover:not(:disabled) {
+    color: var(--primary);
+}
+
 [data-ui="next"] .btn:disabled {
     opacity: 0.5;
 }
@@ -7644,6 +7658,11 @@ code {
     border: 1px solid transparent;
     border-radius: 4px;
     font-weight: 600;
+}
+
+/* The "+N more" chip keeps its outline. */
+[data-ui="next"] .badge.tag-chip-more {
+    border-color: var(--border);
 }
 
 [data-ui="next"] .badge-success:not(.badge-solid) {
