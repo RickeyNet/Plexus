@@ -21,7 +21,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 #### Devices
 
 - [x] tab: Devices (default), Wireless, Wireless clients, Certificates, each shown by its own gate
-- [x] link: summary cards, and each device card or row opening its device page
+- [ ] link: summary cards, and each device card or row opening its device page
 - [ ] filter: Search devices, Monitored by, Problems only, and the down filter chip (clear with ×)
 - [ ] action: Export CSV
 - [ ] action: Poll Now, with poll progress and Dismiss

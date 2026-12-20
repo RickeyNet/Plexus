@@ -4,11 +4,11 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Observe: line 1, 196 lines, 13.4 KB
-- Observe: line 5, 192 lines, 13.1 KB
+- New interface feature checklist: Observe: line 1, 196 lines, 13.6 KB
+- Observe: line 5, 192 lines, 13.3 KB
   - Reports (`/reports/:tab?`): line 7, 23 lines, 1.4 KB
-  - Top Lists (`/top-lists`): line 30, 8 lines, 0.4 KB
-  - Compare Metrics (`/metric-compare`): line 38, 11 lines, 0.6 KB
+  - Top Lists (`/top-lists`): line 30, 8 lines, 0.5 KB
+  - Compare Metrics (`/metric-compare`): line 38, 11 lines, 0.8 KB
   - Floor Plans (`/floor-plan/:tab?`): line 49, 22 lines, 1.4 KB
   - Network Tools (`/network-tools/:tab?/:sub?`): line 71, 62 lines, 3.9 KB
     - MAC Tracking: line 81, 23 lines, 1.4 KB
