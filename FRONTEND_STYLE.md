@@ -323,7 +323,7 @@ a new CSS rule.
 - **No CSS Modules / styled-components / emotion.** One styling system.
 - **No `pf-v6-u-*` utility classes.** They're not loaded.
 - **No emojis in UI strings** unless the legacy module had them. Use the
-  inline SVG icons in `Sidebar.tsx` or status glyphs the legacy uses.
+  inline SVG icons in `components/navItems.tsx` or status glyphs the legacy uses.
 
 ---
 
