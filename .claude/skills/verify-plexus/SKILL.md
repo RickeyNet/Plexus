@@ -36,7 +36,10 @@ version equal to `VERSION`, dev admin sign-in, Vite proxying to that backend.
 runs the steps, stopping at the first failure. Copy the
 journey from the feature file; a new journey goes into the map.
 
-Phone width: `--viewport 375x812`.
+Phone width: `--viewport 375x812`. `drive.py` applies the browser's device-size
+emulation (`Emulation.setDeviceMetricsOverride`) at that size, because a headless window
+alone stops at about 486-496px wide, so a sweep at "375px" without it was really ~490px.
+Prove it once per sweep: `--eval "window.innerWidth"` must record 375.
 
 ## Evidence
 
