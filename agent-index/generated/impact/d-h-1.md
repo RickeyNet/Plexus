@@ -88,7 +88,7 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
 - Routes (12): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/hosts/{host_id}/marks`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}` (+6)
 - Requested by (12): `api/dashboard.ts:hostDeploymentMarksQuery`, `api/dashboard.ts:useAnnotations`, `api/dashboard.ts:useHostDeploymentMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment` (+6)
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+15)
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+16)
 
 ## `device_component_templates`
 

@@ -7,6 +7,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 ## .claude/skills/verify-plexus/
 
 - `drive.py`: Drive a running Plexus in a headless Edge or Chrome, as a user would, and keep the evidence.
+- `seeded_app.py`: Make a scratch Plexus database that holds an invented company, for page sweeps.
 
 ## .claude/skills/verify-plexus/features/
 

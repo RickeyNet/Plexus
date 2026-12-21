@@ -4,10 +4,10 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Change: line 1, 175 lines, 11.9 KB
-- Change: line 5, 171 lines, 11.7 KB
+- New interface feature checklist: Change: line 1, 175 lines, 12.0 KB
+- Change: line 5, 171 lines, 11.8 KB
   - Delegator (`/assignments`): line 7, 38 lines, 2.8 KB
-  - Configuration (`/configuration/:tab?/:sub?`): line 45, 38 lines, 2.8 KB
+  - Configuration (`/configuration/:tab?/:sub?`): line 45, 38 lines, 2.9 KB
   - Compliance (`/compliance/:tab?`): line 83, 38 lines, 2.6 KB
   - Changes (`/change-management/:tab?`): line 121, 37 lines, 2.5 KB
   - Lab / Digital Twin (`/lab`): line 158, 18 lines, 1.1 KB
