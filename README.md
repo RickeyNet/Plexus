@@ -14,7 +14,7 @@ stream live job output - all through a REST API with WebSocket support.
 
 *The Topology map in the Coral theme with an invented campus of 32 devices and 34 discovered links, laid out as a tree from the edge to the access points.*
 
-![The Plexus Path Trace in the Coral theme: a trace of tcp/443 from 192.0.2.10 to 198.51.100.20 passes through the hops ACC-A1, DIST-SW1, CORE-SW1 and CORE-SW2 and is allowed at every hop, with the reverse trace also allowed and the first hop's route and interface listed below.](docs/images/path-trace-coral.png)
+![The Plexus Path Trace in the Coral theme: a trace of tcp/443 from 192.0.2.10 to 198.51.100.20 passes through the hops ACC-A1, DIST-SW1, CORE-SW1 and CORE-SW2 and is allowed at every hop, with the reverse trace also allowed, and the whole first hop shown at the bottom of the result panel with its route (a static default route via 10.200.1.2), its link to DIST-SW1 and its in and out interfaces, above a zoomed-out map that does not highlight the path.](docs/images/path-trace-coral.png)
 
 *A completed Path Trace in the Coral theme between two invented endpoints: four hops, each one allowing the traffic, with the reverse direction traced too.*
 

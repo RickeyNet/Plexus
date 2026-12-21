@@ -19,7 +19,10 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
   only new colours are the four themes in "New themes" below.
 - **One shared page list.** The sidebar and the top bar read the same items, feature gates and
   visibility rules from one module. Do not copy the list.
-- **Tick the checklist.** [new-ui-checklist.md](new-ui-checklist.md) lists what each page offers. A
+- **Tick the checklist.** [new-ui-checklist.md](new-ui-checklist.md) lists what each page offers and
+  holds the sidebar and Dashboard rows; the rest are in [Assets](new-ui-checklist-assets.md),
+  [Observe](new-ui-checklist-observe.md), [Monitoring](new-ui-checklist-monitoring.md),
+  [Change](new-ui-checklist-change.md) and [Settings](new-ui-checklist-settings.md). A
   change that covers a page ticks its rows in the same change, and adds a row for anything missing.
 - The tree may hold the user's uncommitted work. Do not revert, reformat or restage files you did not
   need to change. Never commit.

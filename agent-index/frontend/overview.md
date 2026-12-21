@@ -23,7 +23,7 @@ Long-form conventions: `FRONTEND_STYLE.md` (repo root; partly stale, see Gotchas
 | Path | What belongs there |
 |---|---|
 | `src/main.tsx` | Root render: imports `../../css/style.css`, `initAppearance()`, `watchUserInput()`, `createAppQueryClient()`, `startEarlyLoads()`; providers `QueryClientProvider > TimeRangeProvider > BrowserRouter > DialogProvider > AddSourceProvider > App` |
-| `src/App.tsx` | Auth gate (`useAuthStatus` -> `<Login>` or shell), session-expiry wiring, shell (Sidebar, breadcrumb, `TimeRangeBar`, `UpdateBanner`), the one `<Routes>` block inside `ErrorBoundary` + `Suspense` |
+| `src/App.tsx` | Auth gate (`useAuthStatus` -> `<Login>` or shell), session-expiry wiring, shell (`Sidebar`, or `TopBar` when `useNewUi()` is true; breadcrumb, `TimeRangeBar`, `UpdateBanner`), the one `<Routes>` block inside `ErrorBoundary` + `Suspense` |
 | `src/api/` | One module per backend domain: response `interface`s, query-key factory, `use<X>` query hooks, `useCreate<X>`/`useUpdate<X>`/`useDelete<X>` mutations. `client.ts` is the only fetch wrapper |
 | `src/components/` | Cross-page UI building blocks (catalogue: [shared-ui.md](shared-ui.md)). Pure logic split out of a component lives beside it as `*.ts` (`navVisibility.ts`, `menuNav.ts`, `modalFocus.ts`) because component files may only export components |
 | `src/lib/` | Cross-page non-UI helpers and hooks (formatters, tab/path logic, gating, `use*` hooks, ECharts wrapper) |
@@ -91,7 +91,7 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   (the Monitoring views that became sub-tabs: `MOVED_MONITORING_PATHS` in `pages/Monitoring/monitoringTabs.ts`);
   catch-all `*` -> `/`. Delegator (`Jobs.tsx`) maps several top-level paths to its tabs itself.
 - Breadcrumb labels: `LABELS` in `lib/breadcrumbs.ts` (`breadcrumbTrail`), not `App.tsx`. `/page/<tab>` falls back to `/page`.
-- Sidebar: `NAV` in `components/Sidebar.tsx`: Dashboard, groups Assets / Observe / Change, then Help, Settings;
+- Sidebar and top bar (`navSections.ts` folds Help and plugin pages into Settings): `NAV` in `components/navItems.tsx`, read through `useVisibleNav()`: Dashboard, groups Assets / Observe / Change, then Help, Settings;
   plugin pages are inserted before Settings. Each entry `{ label, icon, to, feature?, altFeature?, visKey? }`.
 - Metric time range bar shows only on `/`, `/dashboards*`, `/devices/*`, `/network-tools/traffic*` (`hasTimeRange` in `lib/timeRangeMap.ts`); read it with `useTimeRange()` (`lib/timeRange-context.ts`). On those pages only, the range is `?range=` in the URL (a preset or `YYYY-MM-DD..YYYY-MM-DD`): `rangeQuery` for chart endpoints (`range` or `start`/`end`), `clampPreset` for views that end now. `?compare=previous` (same context, `compare`; toggle only where `comparesOn`): a query hook takes `compare` and returns `previous` (`usePreviousPeriod`), and the chart merges it with `compareSeries` (`lib/compare.ts`).
 
@@ -197,5 +197,5 @@ Add a page, tab, API hook or modal: the `add-frontend-page` skill (`.claude/skil
 - A form whose data failed to load must not render (it could save blanks over the real record).
 - A list-wide mutation's `isPending` disables every row: use `usePendingKeys` for per-row busy state.
 - `usePathTab`'s `allowed` must be `undefined` until auth has loaded, or every tab redirects to the first.
-- Sidebar `NAV` comments still mention legacy `href` items; the legacy SPA is deleted.
+- Sidebar `NAV` (`navItems.tsx`) comments still mention legacy `href` items; the legacy SPA is deleted.
 - Do not `ruff`/format directories or touch `dist/`; the working tree may hold others' uncommitted work.

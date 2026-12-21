@@ -66,7 +66,9 @@ export function MuteEntityModal({ target, targets, onClose, onMuted, onBatchMute
   const batches = Math.ceil(list.length / BULK_MUTE_MAX);
   const base = mutedCount;
   const canMute = list.length > 0 && isMuteReasonValid(reason);
-  const busy = mute.isPending || bulkMute.isPending;
+  // Held for the whole send: the request hooks go idle between two groups.
+  const [sending, setSending] = useState(false);
+  const busy = sending || mute.isPending || bulkMute.isPending;
 
   function done() {
     onMuted?.();
@@ -74,22 +76,27 @@ export function MuteEntityModal({ target, targets, onClose, onMuted, onBatchMute
   }
 
   async function handleMute() {
-    setError(null);
-    let remainingAfter = list.length;
-    setError(
-      one
-        ? await submitMute(mute.mutateAsync, muteRequestBody(one, scope, reason), done)
-        : await submitBulkMute(bulkMute.mutateAsync, bulkMuteRequestBody(list, reason), done, {
-            onProgress: (muted, total) => setProgress({ muted: base + muted, total: base + total }),
-            onBatchMuted: (batch) => {
-              const start = list.length - remainingAfter;
-              remainingAfter -= batch.length;
-              setMutedCount((n) => n + batch.length);
-              onBatchMuted?.(list.slice(start, start + batch.length));
-            },
-          }),
-    );
-    setProgress(null);
+    setSending(true);
+    try {
+      setError(null);
+      let remainingAfter = list.length;
+      setError(
+        one
+          ? await submitMute(mute.mutateAsync, muteRequestBody(one, scope, reason), done)
+          : await submitBulkMute(bulkMute.mutateAsync, bulkMuteRequestBody(list, reason), done, {
+              onProgress: (muted, total) => setProgress({ muted: base + muted, total: base + total }),
+              onBatchMuted: (batch) => {
+                const start = list.length - remainingAfter;
+                remainingAfter -= batch.length;
+                setMutedCount((n) => n + batch.length);
+                onBatchMuted?.(list.slice(start, start + batch.length));
+              },
+            }),
+      );
+    } finally {
+      setProgress(null);
+      setSending(false);
+    }
   }
 
   return (

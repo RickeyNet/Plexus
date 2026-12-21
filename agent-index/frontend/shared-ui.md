@@ -10,7 +10,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 ### Layout and page chrome
 | Component | What / key props |
 |---|---|
-| `PageHeader` | The one page-title row (`.page-header` + `h2.page-title`). `title`, `children` = actions on the right |
+| `PageHeader` | The one page-title row (`.page-header` + `h2.page-title`). `title`, optional `summary` (muted line, new interface only), `children` = actions on the right |
 | `PageHelp` | Dismissible help banner per page/tab. `pageKey`, `title`, `text`, `guide?` (`Page-Name#heading`), `variant: 'banner'\|'heading'` (heading for Settings tabs) |
 | `GuideLink` | Link to a Help guide. `guide`, `children` (default "Read the guide"); `tests/test_help_docs.py` validates `guide` |
 | `TabBar` | Page/section tab row. `tabs: {key,label,badge?,disabled?,title?}[]`, `active`, `onChange`, `size: 'md'\|'sm'` (sub-tabs), `trailing` (search/actions slot). State comes from `usePathTab` |
@@ -19,7 +19,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `Disclosure` | Collapsible block (body stays mounted). `title`, `badge?`, `summary?`, `defaultOpen` |
 | `WidenToggle` | Widen a side panel to full width. `wide`, `onToggle`; pair with `useWideDetail` / `splitGridStyle` (`lib/wideDetail.ts`) |
 | `UntestedBanner` | Non-dismissible "experimental" warning. `feature` |
-| `Sidebar`, `UserMenu`, `UpdateBanner`, `IdleTimeoutWatcher`, `TimeRangeBar` (+ `ClampedRangeHint {requested, shown}`), `StarfieldCanvas`, `PageLoader`, `ErrorBoundary` (`resetKey`) | App shell; mounted once by `App.tsx`. Only `ClampedRangeHint` is meant for pages |
+| `Sidebar`, `TopBar` (new interface), `UserMenu`, `UpdateBanner`, `IdleTimeoutWatcher`, `TimeRangeBar` (+ `ClampedRangeHint {requested, shown}`), `StarfieldCanvas`, `PageLoader`, `ErrorBoundary` (`resetKey`) | App shell; mounted once by `App.tsx`. Only `ClampedRangeHint` is meant for pages |
 
 ### Data display and tables
 | Component | What / key props |

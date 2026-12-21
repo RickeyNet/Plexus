@@ -4,10 +4,13 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: line 1, 23 lines, 0.7 KB
-- Sidebar behaviour: line 11, 4 lines, 0.1 KB
-- Dashboard: line 15, 2 lines, 0.0 KB
-- Assets: line 17, 2 lines, 0.0 KB
-- Observe: line 19, 2 lines, 0.0 KB
-- Change: line 21, 2 lines, 0.0 KB
-- Settings, Help and sign-in: line 23, 1 lines, 0.0 KB
+- New interface feature checklist: line 1, 152 lines, 10.3 KB
+- Sidebar behaviour: line 11, 67 lines, 4.8 KB
+- Dashboard: line 78, 60 lines, 4.4 KB
+  - Dashboard (`/`): line 80, 33 lines, 2.9 KB
+  - Dashboards list (`/dashboards`): line 113, 10 lines, 0.4 KB
+  - Dashboard viewer (`/dashboards/:id`): line 123, 15 lines, 1.1 KB
+- Assets: line 138, 4 lines, 0.1 KB
+- Observe: line 142, 4 lines, 0.2 KB
+- Change: line 146, 4 lines, 0.1 KB
+- Settings, Help and sign-in: line 150, 3 lines, 0.1 KB

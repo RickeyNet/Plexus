@@ -810,6 +810,7 @@ export const GroupCard = memo(function GroupCard({
       >
         <div
           {...clickableProps(() => onToggleCollapse(group))}
+          className="inventory-group-header"
           aria-expanded={!collapsed}
           style={{
             display: 'flex',
@@ -1030,7 +1031,7 @@ export const GroupCard = memo(function GroupCard({
             </div>
           ) : (
             <div ref={scrollRef} style={{ overflow: 'auto', maxHeight: 480 }}>
-              <table className="data-table">
+              <table className="data-table table-nowrap-links">
                 <thead
                   style={{
                     position: 'sticky',
