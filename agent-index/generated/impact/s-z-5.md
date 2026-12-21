@@ -120,7 +120,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - (+8 files)
 - Routes (6): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/summary`, `GET /api/monitoring/certificates`, `GET /api/search`
 - Requested by (6): `api/certificates.ts:useCertificates`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary`, `api/monitoring.ts:useTopologyEntityDetail`, `api/search.ts:useGlobalSearch`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py` (+12)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py` (+13)
 
 ## `topology_links`
 
