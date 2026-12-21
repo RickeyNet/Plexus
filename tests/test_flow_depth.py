@@ -17,7 +17,7 @@ import pytest
 import routes.database as db_module
 from netcontrol.routes import flow_collector
 
-from mcp_helpers import admin_client
+from mcp_helpers import admin_client, user_client
 
 EXPORTER = ("192.0.2.70", 2055)
 V6_SRC = "2001:db8::10"
@@ -507,3 +507,47 @@ async def test_the_rule_api_checks_its_fields_and_closes_the_alert_of_a_removed_
     assert [d["name"] for d in admin.get("/api/flows/applications/definitions").json()["definitions"]] == [
         "Build cache"
     ]
+
+
+def test_who_may_read_and_change_the_rules_and_definitions(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    rules, definitions = "/api/admin/flows/alert-rules", "/api/admin/flows/applications/definitions"
+    groups, made = {}, {}
+    for number, name in enumerate(("mine", "theirs"), start=91):
+        groups[name] = int(admin.post("/api/inventory", json={"name": f"flow-{name}"}).json()["id"])
+        host = admin.post(
+            f"/api/inventory/{groups[name]}/hosts", json={"hostname": f"flow-{name}", "ip_address": f"192.0.2.{number}"}
+        )
+        body = {"name": name, "kind": "interface", "host_id": host.json()["id"], "if_index": 1, "threshold_mbps": 5}
+        made[name] = admin.post(rules, json=body)
+    everywhere = {"name": "everywhere", "kind": "talker", "match_value": "2001:db8::10", "threshold_mbps": 5}
+    made["everywhere"] = admin.post(rules, json=everywhere)
+    assert {r.status_code for r in made.values()} == {201}, [r.text for r in made.values()]
+    ids = {name: resp.json()["id"] for name, resp in made.items()}
+    definition = {"name": "Build cache", "protocol": 6, "port_low": 8000, "port_high": 8100}
+    definition_id = admin.post(definitions, json=definition).json()["id"]
+    before = admin.get("/api/flows/alert-rules").json()
+    assert {r["id"] for r in before["rules"]} == set(ids.values())
+
+    reader = user_client(admin, "flow-reader", features=["traffic-analysis"])
+    scoped = user_client(admin, "flow-scoped", features=["traffic-analysis"], write_groups=[groups["mine"]])
+    outsider = user_client(admin, "flow-outsider", features=["inventory"])
+    assert reader.get("/api/flows/alert-rules").json() == before
+    assert [r["id"] for r in scoped.get("/api/flows/alert-rules").json()["rules"]] == [ids["mine"]]
+    for path in ("/api/flows/alert-rules", "/api/flows/applications/definitions"):
+        assert outsider.get(path).status_code == 403
+
+    for user in (reader, scoped):
+        for refused in (
+            user.post(rules, json=everywhere),
+            user.put(f"{rules}/{ids['mine']}", json=everywhere),
+            user.delete(f"{rules}/{ids['mine']}"),
+            user.post(f"{rules}/evaluate"),
+            user.post(definitions, json=definition),
+            user.put(f"{definitions}/{definition_id}", json={**definition, "name": "Taken"}),
+            user.delete(f"{definitions}/{definition_id}"),
+        ):
+            assert refused.status_code == 403, refused.request.url
+    assert admin.get("/api/flows/alert-rules").json() == before
+    listed = admin.get("/api/flows/applications/definitions").json()["definitions"]
+    assert [(d["id"], d["name"]) for d in listed] == [(definition_id, "Build cache")]
