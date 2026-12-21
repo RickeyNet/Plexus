@@ -15,7 +15,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] tab: Services, needs `monitoring`
 - [x] tab: Capacity, needs `monitoring`
 - [x] tab: Configure, shown when any of its sub-tabs is
-- [ ] link: the old paths /monitoring/routes, /rules, /suppressions and /oid-profiles open the matching view
+- [ ] link: the old paths /monitoring/routes, /rules, /suppressions and /oid-profiles open the matching view, and /graph-templates opens the Graphs tab
 - [ ] gate: write actions on this page (Poll Now, Acknowledge, Resolve, rule, suppression and certificate edits) need modify access to `monitoring`; probes, path tests, OID profiles, SLA targets and feed settings are admin only
 
 #### Devices
@@ -24,7 +24,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [ ] link: summary cards, and each device card or row opening its device page
 - [ ] filter: Search devices, Monitored by, Problems only, and the down filter chip (clear with ×)
 - [ ] action: Export CSV
-- [ ] action: Poll Now, with poll progress and Dismiss
+- [x] action: Poll Now, with poll progress and Dismiss
 - [ ] filter: Wireless Controller ("All controllers") and Search access points
 - [ ] link: wireless controllers table and the access point table, each row with a history dialog
 - [ ] dialog: access point history (period, state, uptime, clients, busiest radio)
@@ -45,10 +45,8 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [ ] dialog: Acknowledge this page, Acknowledge all matching and Resolve selected alerts (confirmations)
 - [ ] link: row Details, Map, the incident link and the rule link
 - [ ] link: vendor feed and Cato check entries listed below the list (Meraki, Cato, AWS, Azure; Show resolved, Show muted, Clear filters)
-- [ ] link: alert page `/monitoring/alerts/:alertId` (Acknowledge, Suppress, Route history, All alerts of this device, Compare metrics, Open device, Show on map; Handling: Take ownership, Assign to, Note, Resolve; what to check; show commands with Run Show Commands and View Output)
-- [ ] dialog: Create Alert Suppression, opened by Suppress; Route snapshots
-- [ ] link: incident page `/monitoring/incidents/:incidentId`, titled with the incident (All alerts; summary, Incident facts with the root cause device link, and an Alerts list of the device link and the alert page link of each alert)
-- [ ] dialog: "Alert not found" and "Incident not found" (page with Back to Alerts), shown when the alert or incident is removed by retention or not visible to the user
+- [ ] link: alert page, see [Alert page](#alert-page-monitoringalertsalertid)
+- [ ] link: incident page, see [Incident page](#incident-page-monitoringincidentsincidentid)
 
 #### Events
 
@@ -128,6 +126,35 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [ ] link: Graphs sections Graph templates, Host templates and Graph trees, with help for each
 - [ ] action: + New Template, + New Host Template and + New Tree, with Edit on each
 - [ ] dialog: Graph template (detail, + Add Series, Edit Data Series), Host template and Graph tree (detail, + Add Node, Edit Node)
+
+### Alert page (`/monitoring/alerts/:alertId`)
+
+- [ ] action: Acknowledge
+- [ ] action: Suppress, opens Create Alert Suppression
+- [ ] action: Route history, opens the Route snapshots dialog
+- [ ] link: All alerts of this device
+- [ ] link: Compare metrics
+- [ ] link: Open device
+- [ ] link: Show on map
+- [ ] action: Handling: Take ownership
+- [ ] action: Handling: Assign to
+- [ ] action: Handling: Note
+- [ ] action: Handling: Resolve
+- [ ] link: what to check
+- [ ] action: show commands: Run Show Commands
+- [ ] action: show commands: View Output
+- [ ] dialog: Create Alert Suppression, opened by Suppress
+- [ ] dialog: Route snapshots, opened by Route history
+- [ ] dialog: "Alert not found" (page with Back to Alerts), shown when the alert is removed by retention or not visible to the user
+
+### Incident page (`/monitoring/incidents/:incidentId`)
+
+- [ ] link: page titled with the incident, with All alerts
+- [ ] link: summary
+- [ ] link: Incident facts with the root cause device link
+- [ ] link: Alerts list with the device link of each alert
+- [ ] link: Alerts list with the alert page link of each alert
+- [ ] dialog: "Incident not found" (page with Back to Alerts), shown when the incident is removed by retention or not visible to the user
 
 ### Device page (`/devices/:hostId/:tab?`)
 
