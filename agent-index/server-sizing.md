@@ -93,10 +93,12 @@ other loops, and the 500-device run without the status poll 0.15 per 100. Pollin
 | 10,000 | 30 | 15 | 40 |
 
 The last column fills each process to 0.75 core, so that users still get pages. Extra processes are
-[remote pollers](../docs/remote-pollers.md): they poll their hosts in place of the server. No run used one, so
-their memory, and the central server's load when it only stores their results, are **not measured**. One measured
-hint: the load tool stored one poll of all 9,000 polled devices in 113 seconds when nothing had to be read over SNMP
-(4,500 in 64 seconds), so storing alone fits in 5 minutes.
+[remote pollers](../docs/remote-pollers.md): they poll their hosts in place of the server. No run on the real compose
+stack used one, so the memory and CPU of real pollers are **not measured**. Two modelled runs (the app's own sweep and
+storing code, with waits and a CPU busy loop in place of SNMP; no containers) did cover the central server: it stored
+the results of 1,000 devices from 2 pollers in 31 s, 5,000 from 10 in 49 s and 10,000 from 20 in 90 s, using 0.82 of
+its core ([Poll settings](server-sizing-polling.md#database-pool-measured)). Storing alone therefore fits in 5
+minutes; the server's memory while storing was not recorded.
 
 ### What to plan
 
