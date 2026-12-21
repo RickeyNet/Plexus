@@ -390,7 +390,7 @@ button.card {
     --violet: #ba91ff;
 
     --topo-cisco-bg: #0d3560;       --topo-cisco-border: #4cc9ff;
-    --topo-cisco-hi-bg: #0d3560;    --topo-cisco-hi-border: #b5e6ff;
+    --topo-cisco-hi-bg: #17508a;    --topo-cisco-hi-border: #b5e6ff;
     --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
     --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
     --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
@@ -441,7 +441,7 @@ button.card {
     --violet: #d19cff;
 
     --topo-cisco-bg: #2f1a63;       --topo-cisco-border: #b18cff;
-    --topo-cisco-hi-bg: #2f1a63;    --topo-cisco-hi-border: #dccbff;
+    --topo-cisco-hi-bg: #432a85;    --topo-cisco-hi-border: #dccbff;
     --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
     --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
     --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
@@ -492,7 +492,7 @@ button.card {
     --violet: #c58cff;
 
     --topo-cisco-bg: #5a1544;       --topo-cisco-border: #ff6ec7;
-    --topo-cisco-hi-bg: #5a1544;    --topo-cisco-hi-border: #ffc2e6;
+    --topo-cisco-hi-bg: #7a2060;    --topo-cisco-hi-border: #ffc2e6;
     --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
     --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
     --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
@@ -543,7 +543,7 @@ button.card {
     --violet: #ba91ff;
 
     --topo-cisco-bg: #2a4410;       --topo-cisco-border: #b6f24a;
-    --topo-cisco-hi-bg: #2a4410;    --topo-cisco-hi-border: #defaa6;
+    --topo-cisco-hi-bg: #3b5a18;    --topo-cisco-hi-border: #defaa6;
     --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
     --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
     --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
@@ -8263,6 +8263,14 @@ code {
     [data-ui="next"] div:has(> [aria-label="Reports sections"]) table.data-table td {
         overflow-wrap: break-word !important;
     }
+}
+
+/* Monitoring Alerts: the row actions (Details, Map, Acknowledge, Resolve) wrap on a phone
+   instead of running past the card edge. */
+@media (max-width: 640px) {
+  [data-ui="next"] .card-sm div[style*="gap: 0.4rem"] {
+    flex-wrap: wrap;
+  }
 }
 
 /* ═══ New interface (data-ui="next") - END ═══ */
