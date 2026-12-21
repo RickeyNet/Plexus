@@ -96,7 +96,7 @@ export function Dashboard() {
   if (isPending) {
     return (
       <>
-        <PageHeader title="Dashboard" />
+        <PageHeader title="Dashboard">{newUi && <TimeRangeBar />}</PageHeader>
         {newUi && <DashboardHeadline loading />}
         <div className="stats-grid">
           <div className="skeleton skeleton-card" />
@@ -116,7 +116,7 @@ export function Dashboard() {
   if (error && !data) {
     return (
       <>
-        <PageHeader title="Dashboard" />
+        <PageHeader title="Dashboard">{newUi && <TimeRangeBar />}</PageHeader>
         <div className="glass-card card" style={{ borderColor: 'var(--danger)' }}>
           <strong>Failed to load dashboard:</strong> {(error as Error).message}
         </div>
