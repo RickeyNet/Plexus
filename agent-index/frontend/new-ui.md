@@ -58,6 +58,7 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
 | Part | Look |
 |---|---|
 | Page header | Title 30px semibold, a muted one-line summary beside it, actions on the right |
+| Dashboard header | One bar: title and the ? help button left; Updated, Refresh, Add source, the selector, Manage and the time range right (`PageHeader` `help`; the shell band is not drawn on `/`) |
 | Tabs | Text tabs on a bottom line, 2px primary underline on the active tab, 44px tall |
 | Tables | Card background, 1px border, 10px radius, header row in 12px muted semibold, 12px by 16px cells, row hover, numbers right-aligned in the mono font |
 | Cards | Card background, 1px border, 10px radius, no shadow |

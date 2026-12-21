@@ -8359,4 +8359,74 @@ code {
   overflow-x: auto;
 }
 
+/* Dashboard header bar: title and the ? help button on the left; Updated,
+   Refresh, Add source, the dashboard selector, Manage and the time range on
+   the right. The bar spans the page area, the same edges as the cards. An
+   opened help banner takes its own full row under the bar. */
+[data-ui="next"] .page-header > .page-help {
+    flex: 1 0 100%;
+    order: 3;
+    margin: 0;
+}
+
+[data-ui="next"] .page-header > .page-help.page-help-collapsed {
+    flex: 0 0 auto;
+    order: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
+[data-ui="next"] .page-header-actions .time-range-bar {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    gap: var(--space-2);
+}
+
+/* Tighter gaps keep title, controls and range on one row at 1280px. */
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-end;
+    column-gap: var(--space-2);
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions .form-select {
+    width: 8rem;
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) {
+    column-gap: var(--space-2);
+}
+
+[data-ui="next"] .page-header-actions .time-range-btn {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions .btn {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+}
+
+[data-ui="next"] .page-header > .page-help.page-help-collapsed {
+    margin-right: auto;
+}
+
+/* On a phone the title and ? stay on one row and the controls take the next
+   ones, left-aligned, wrapping inside the page width. */
+@media (max-width: 768px) {
+    [data-ui="next"] .page-header:has(.time-range-bar) {
+        flex-direction: row;
+        align-items: center;
+    }
+
+    [data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions {
+        flex: 1 1 100%;
+        justify-content: flex-start;
+    }
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
