@@ -13,6 +13,7 @@ import json
 
 import pytest
 from netcontrol import trace_compare
+from netcontrol.integrations.aws import collect as aws_collect
 from netcontrol.integrations.aws.normalize import build_snapshot as build_aws
 from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample as aws_sample
@@ -394,6 +395,9 @@ _SERVER = "db.dev.example.com"
 # address, which the documentation ranges are not.
 _LINKED = {"dev": "8.8.4.4", "prod": "8.8.8.8"}
 _PLACES = {side: f"{side.title()} / {side}-vpc (us-east-1)" for side in _SIDES}
+# The zone of the second name each database has, as a provider gives the
+# endpoints of one service in one region.
+_ZONE = "eu.db.example.com"
 
 
 def _account_rows(kind: str, prod: str) -> tuple[list[dict], list[dict]]:
@@ -451,7 +455,10 @@ def _account_rows(kind: str, prod: str) -> tuple[list[dict], list[dict]]:
             kind="RDS instance",
             vpc_id=vpc,
             subnet_ids=[data],
-            endpoints=[{"dns_name": f"db.{side}.example.com", "port": 5432, "ip_addresses": [address]}],
+            endpoints=[
+                {"dns_name": name, "port": 5432, "ip_addresses": [address]}
+                for name in (f"db.{side}.example.com", f"db-{side}.{_ZONE}")
+            ],
         )
         row("vpn_gateway", f"vgw-{side}", f"vgw-{side}", vpc_ids=[vpc])
         row("customer_gateway", f"cgw-{side}", f"cgw-{side}", ip_address=f"192.0.2.{n}")
@@ -492,11 +499,21 @@ def _cato_site(side: str, kind: str, public: str) -> dict:
 
 
 def _cato_aws_tracer(
-    kind: str, ranges: dict[str, list[str]], *, linked: bool = True, prod: str = _TWIN_ADDRESS
+    kind: str,
+    ranges: dict[str, list[str]],
+    *,
+    linked: bool = True,
+    prod: str = _TWIN_ADDRESS,
+    collected: tuple[str, ...] = tuple(_SIDES),
+    interfaces: dict[str, list[str]] | None = None,
 ) -> Tracer:
     """A Cato user's way into the accounts of ``_account_rows`` over a site
     each, a vSocket or an IPsec tunnel; ``ranges`` are the ranges each
-    site has in Cato. Not ``linked``: nothing ties a site to its VPC."""
+    site has in Cato. Not ``linked``: nothing ties a site to its VPC.
+    ``collected``: the sides whose AWS account was discovered.
+    ``interfaces``: side -> the addresses its VPC has a network interface
+    at, as an unfiltered DescribeNetworkInterfaces lists them (a Redshift
+    cluster's, whose own permissions the account lacks)."""
     raw = cato.build_sample_raw()
     raw["sites"] = [_cato_site(side, kind, _LINKED[side] if linked else "") for side in _SIDES]
     raw["interfaces"] = []
@@ -524,7 +541,30 @@ def _cato_aws_tracer(
                 "metadata": table,
             }
         )
-    accounts = [{**ACCOUNT, "id": account, "name": side.title()} for side, account in _SIDES.items()]
+    for side, held in (interfaces or {}).items():
+        enis = [
+            {
+                "NetworkInterfaceId": f"eni-{side}-dw{n}",
+                "VpcId": f"vpc-{side}",
+                "SubnetId": f"subnet-{side}",
+                "Description": "RedshiftNetworkInterface",
+                "InterfaceType": "interface",
+                "RequesterManaged": True,
+                "RequesterId": "amazon-redshift",
+                "PrivateIpAddress": address,
+            }
+            for n, address in enumerate(held, start=1)
+        ]
+        resources += [
+            {**row, "account_id": _SIDES[side]}
+            for row in aws_collect.vpc_network_interfaces_resources(enis, "us-east-1")
+        ]
+    known = {_SIDES[side] for side in collected}
+    resources = [r for r in resources if r["account_id"] in known]
+    connections = [c for c in connections if c["source_resource_uid"].rsplit("-", 1)[-1] in collected]
+    accounts = [
+        {**ACCOUNT, "id": account, "name": side.title()} for side, account in _SIDES.items() if account in known
+    ]
     snapshots = {3: build_cato(raw), -1: build_aws(accounts, resources, connections)}
     nodes: dict = {}
     edges: list = []
@@ -690,6 +730,143 @@ def test_a_private_server_name_is_not_an_internet_application(monkeypatch):
     result = _looked_up(tracer, _INTERNET, "files.example.com", _TWIN_ADDRESS, monkeypatch)
     assert f"{_TWIN_ADDRESS} is in several places" in result["summary"]
     assert note.format(_TWIN_ADDRESS) in result["notes"] and "destination_app" not in result
+
+
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+def test_a_name_no_collected_service_has_is_not_the_server_at_its_address(kind, monkeypatch):
+    """The dev account is not collected: the name of its database is looked
+    up at an address the prod VPC has too, which is where Cato sends it."""
+    name, asked = f"db-dev.{_ZONE}", {"protocol": "tcp", "port": 5432}
+    tracer = _cato_aws_tracer(kind, {"prod": [_SHARED_RANGE]}, collected=("prod",))
+    prod = tracer.graph_of[(-1, "vpc:vpc-prod")]
+    result = _looked_up(tracer, _USER, name, _TWIN_ADDRESS, monkeypatch, **asked)
+    assert result["verdict"] == "unreachable", result["summary"]
+    assert result["request"]["hops"][-1]["node"] == prod and result["reply"]["hops"] == []
+    assert (
+        f"Traffic to {_TWIN_ADDRESS} reaches {_PLACES['prod']}, where the address is RDS instance db-prod, "
+        f"not the server asked about: {name} is not one of its names"
+    ) in result["summary"]
+    assert result["ports"]["allowed"] == {}
+    # From inside that VPC too.
+    inside = _looked_up(tracer, "10.99.9.20", name, _TWIN_ADDRESS, monkeypatch, **asked)
+    assert inside["verdict"] == "unreachable" and "not the server asked about" in inside["summary"]
+    # No service at the address there: nothing says whose it is.
+    empty = _cato_aws_tracer(kind, {"prod": [_SHARED_RANGE]}, prod=_PROD_ONLY, collected=("prod",))
+    result = _looked_up(empty, _USER, name, _TWIN_ADDRESS, monkeypatch, **asked)
+    assert result["verdict"] == "unknown", result["summary"]
+    assert f"no collected service has the name {name}, though names of its kind are collected here" in result["summary"]
+    # The name the prod database has, and a name of no collected zone, are traced as before.
+    for other in (f"db-prod.{_ZONE}", "files.example.com"):
+        result = _looked_up(tracer, _USER, other, _TWIN_ADDRESS, monkeypatch, **asked)
+        assert result["verdict"] == "allowed", result["summary"]
+        assert result["request"]["hops"][-1]["node"] == prod
+
+
+def test_a_name_no_service_has_asks_which_of_the_networks_with_its_range(monkeypatch):
+    """Both accounts are collected and have the range, but only the prod VPC
+    has a subnet for the address the name gives: that does not make the
+    server prod's."""
+    address, asked = "10.99.2.50", {"protocol": "tcp", "port": 5432}
+    tracer = _cato_aws_tracer("vsocket", {"prod": [_SHARED_RANGE]}, prod=_PROD_ONLY)
+    result = _looked_up(tracer, _USER, "files.example.com", address, monkeypatch, **asked)
+    assert result["verdict"] == "unknown" and result["request"]["hops"] == []
+    assert (
+        f"{address} is in the range of several networks ({_PLACES['dev']}, {_PLACES['prod']}), and no "
+        "collected service has the name files.example.com"
+    ) in result["summary"]
+    assert "destination_app" not in result
+    # The node the caller gives says which.
+    prod = tracer.graph_of[(-1, "vpc:vpc-prod")]
+    picked = _looked_up(tracer, _USER, "files.example.com", address, monkeypatch, destination_node=prod, **asked)
+    assert picked["verdict"] == "allowed", picked["summary"]
+    assert picked["destination"]["node"] == prod
+
+
+# A Redshift cluster's name in the dev account, whose role may not read Redshift.
+_DW_NAME = "dw-dev.c0example.us-east-1.redshift.example.com"
+_DW_ASKED = {"protocol": "tcp", "port": 5439}
+
+
+def _dw_interface(side: str) -> str:
+    """How the network interface ``_cato_aws_tracer`` gives ``side`` is named."""
+    return f"eni-{side}-dw1 (RedshiftNetworkInterface, requested by amazon-redshift)"
+
+
+@pytest.mark.parametrize("name", [_DW_NAME, f"dw-dev.{_ZONE}"], ids=["other_zone", "zone_of_collected_names"])
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+def test_a_name_no_service_has_is_placed_by_the_network_interface_at_its_address(kind, name, monkeypatch):
+    """Both accounts are collected with the same range; the dev VPC alone
+    has a network interface at the address the name gives, and Cato sends
+    the range to prod: the server is dev's, which the flow does not reach."""
+    tracer = _cato_aws_tracer(kind, {"prod": [_SHARED_RANGE]}, prod=_PROD_ONLY, interfaces={"dev": [_TWIN_ADDRESS]})
+    dev, prod = (tracer.graph_of[(-1, f"vpc:vpc-{side}")] for side in ("dev", "prod"))
+    result = _looked_up(tracer, _USER, name, _TWIN_ADDRESS, monkeypatch, **_DW_ASKED)
+    assert result["destination"]["node"] == dev
+    assert (
+        f"{name} gives the private address {_TWIN_ADDRESS}, which network interface {_dw_interface('dev')} "
+        f"has in {_PLACES['dev']}: traced there."
+    ) in result["notes"]
+    assert "destination_app" not in result
+    assert result["verdict"] == "unreachable", result["summary"]
+    visited = [hop["node"] for hop in result["request"]["hops"]]
+    assert visited[-1] == prod and dev not in visited
+    assert (
+        f"traffic to {_TWIN_ADDRESS} reaches {_PLACES['prod']}, not the server asked about in {_PLACES['dev']}"
+        in result["summary"]
+    )
+    assert result["ports"]["allowed"] == {} and result["reply"]["hops"] == []
+    # The node the caller gives is kept, as before.
+    picked = _looked_up(tracer, _USER, name, _TWIN_ADDRESS, monkeypatch, destination_node=prod, **_DW_ASKED)
+    assert picked["destination"]["node"] == prod
+    assert not any("network interface" in note for note in picked["notes"])
+
+
+def test_a_name_no_service_has_asks_which_vpc_with_an_interface_at_its_address(monkeypatch):
+    tracer = _cato_aws_tracer(
+        "vsocket", {"prod": [_SHARED_RANGE]}, interfaces={side: [_TWIN_ADDRESS] for side in _SIDES}
+    )
+    result = _looked_up(tracer, _USER, _DW_NAME, _TWIN_ADDRESS, monkeypatch, **_DW_ASKED)
+    assert result["verdict"] == "unknown" and result["request"]["hops"] == []
+    assert result["summary"] == (
+        f"{_DW_NAME} gives the private address {_TWIN_ADDRESS}, which a network interface has in each of several "
+        f"networks: {_dw_interface('dev')} in {_PLACES['dev']}; {_dw_interface('prod')} in {_PLACES['prod']}. "
+        f"No collected service has the name {_DW_NAME}, so which of them the server is in is not known. "
+        "Pick the subnet of the one you mean."
+    )
+    assert "destination_app" not in result
+    dev = tracer.graph_of[(-1, "vpc:vpc-dev")]
+    picked = _looked_up(tracer, _USER, _DW_NAME, _TWIN_ADDRESS, monkeypatch, destination_node=dev, **_DW_ASKED)
+    assert picked["destination"]["node"] == dev and "Pick the subnet" not in picked["summary"]
+
+
+def test_a_name_no_interface_is_at_is_asked_about_as_before(monkeypatch):
+    """Network interfaces collected, none at the looked-up address: the
+    range alone still names no network."""
+    address = "10.99.2.50"
+    tracer = _cato_aws_tracer("vsocket", {"prod": [_SHARED_RANGE]}, prod=_PROD_ONLY, interfaces={"dev": ["10.99.1.99"]})
+    result = _looked_up(tracer, _USER, "files.example.com", address, monkeypatch, **_DW_ASKED)
+    assert result["verdict"] == "unknown" and result["request"]["hops"] == []
+    assert (
+        f"{address} is in the range of several networks ({_PLACES['dev']}, {_PLACES['prod']}), and no "
+        "collected service has the name files.example.com"
+    ) in result["summary"]
+    assert not any("network interface" in note for note in result["notes"])
+
+
+def test_only_aws_collects_network_interfaces_of_their_own():
+    aws = _cato_aws_tracer("vsocket", {"prod": [_SHARED_RANGE]}, interfaces={"dev": [_TWIN_ADDRESS, "10.99.1.20"]})
+    adapter = aws.clouds[-1]
+    assert adapter.interfaces_at(_TWIN_ADDRESS) == [("vpc-dev", _dw_interface("dev"))]
+    assert adapter.interfaces_at("10.99.1.20") == [("vpc-dev", _dw_interface("dev").replace("dw1", "dw2"))]
+    assert adapter.interfaces_at("10.99.1.0/24") == [] and adapter.interfaces_at("10.99.7.7") == []
+    for provider, org_ref in (("azure", -2), ("gcp", -3)):
+        assert _tracer(provider).clouds[org_ref].interfaces_at("10.231.10.100") == []
+
+
+def test_services_akin_to_a_name_share_its_zone():
+    index = _tracer("aws", _twin_rows(f"db.{_ZONE}")).clouds[-1].services
+    assert [s.name for s in index.akin(f"other.{_ZONE}.")] == ["db-a", "db-b"]
+    assert index.akin("other.example.com") == [] and index.akin("") == []
 
 
 def test_a_public_domain_is_still_an_internet_application(monkeypatch):

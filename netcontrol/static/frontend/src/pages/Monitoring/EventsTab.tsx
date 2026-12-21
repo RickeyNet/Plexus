@@ -1,7 +1,7 @@
 import { useId, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { EVENTS_PAGE_SIZE, useEventVolume, useSyslogEvents, type SyslogEvent } from '@/api/monitoring';
+import { EVENTS_PAGE_SIZE, syslogEventsExportPath, useEventVolume, useSyslogEvents, type SyslogEvent } from '@/api/monitoring';
 import { SeverityBadge } from '@/components/Badge';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -157,6 +157,16 @@ export function EventsTab() {
             onChange={(e) => setText(e.target.value)}
           />
         </div>
+        <a
+          className="btn btn-sm btn-ghost"
+          href={syslogEventsExportPath(filter)}
+          download="events.csv"
+          // A "last hours" window is counted from the click, not from when the page was drawn.
+          onClick={(e) => { e.currentTarget.href = syslogEventsExportPath(filter); }}
+          title="Download the events matching the filters (all pages, the newest 50,000) as a CSV file"
+        >
+          Export CSV
+        </a>
         <EventSavedSearches />
       </div>
 

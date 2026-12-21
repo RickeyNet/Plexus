@@ -61,7 +61,7 @@ export function NetworkHealthPanel() {
           description="A device's health is stored at its next poll, while polling is on."
         />
       ) : (
-        <TimeSeriesChart series={series} area yAxisName="%" unit="%" yMin={0} yMax={100} height={PANEL_BODY_HEIGHT} />
+        <TimeSeriesChart series={series} downloadName="Network health" area yAxisName="%" unit="%" yMin={0} yMax={100} height={PANEL_BODY_HEIGHT} />
       )}
     </section>
   );

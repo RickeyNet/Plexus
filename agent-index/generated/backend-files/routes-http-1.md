@@ -60,6 +60,7 @@
 - `geo_aps.py`: geo_aps.py - AP planner API: Wi-Fi access points on floor plans and the Meraki floor plan import.
 - `geolocation.py`: geolocation.py - Site, floor, floor plan, and device placement API routes.
 - `git_sources.py`: Git data sources: CRUD, "Sync now", the periodic sync loop and the guard that keeps records a source owns read-only.
+- `global_search.py`: The header search: one box that finds things by name.
 - `graph_export.py`: graph_export.py -- Graph image export (PNG/SVG direct URLs)
 - `graph_templates.py`: graph_templates.py -- Cacti-parity graph template system
 - `graphql.py`: HTTP routes of the read-only GraphQL API.
@@ -92,7 +93,7 @@
 - `meraki_compliance.py`: meraki_compliance.py -- Compliance scans of Meraki organizations.
 - `meraki_topology.py` **[large: ~3k lines]**: meraki_topology.py -- Meraki support for the Topology feature.
 - `metrics_engine.py` **[large: ~3k lines]**: metrics_engine.py -- Prometheus-style metrics infrastructure: - Data downsampling (raw → hourly → daily rollups) - Multi-vendor OID registr…
-- `monitoring.py` **[large: ~5k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
+- `monitoring.py` **[large: ~6k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
 - `net_guard.py`: net_guard.py -- Outbound-request (SSRF) validation for admin-configurable URLs.
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
 - `notification_channels.py` **[large: ~1k lines]**: notification_channels.py -- Outbound alert notification channels.
@@ -140,4 +141,3 @@
 - `software_eol.py`: software_eol.py -- Software end of life per release series.
 - `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).
 - `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
-- `source_status.py`: Status-only reads of the topology sources.

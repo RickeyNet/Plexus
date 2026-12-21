@@ -107,6 +107,45 @@ export function isMuteReasonValid(reason: string): boolean {
 /** Most entities one bulk mute, or mutes one bulk unmute, may carry. */
 export const BULK_MUTE_MAX = 500;
 
+/**
+ * Sends a bulk mute of any size in requests of at most BULK_MUTE_MAX entities,
+ * one after the other, with the same reason. Each request is all or nothing; a
+ * request that fails stops the rest. The server skips an entity already muted,
+ * so sending the whole list again finishes what was left. Resolves to null once
+ * everything is stored (`onDone` runs), else to the error message, which says
+ * how many were muted before it stopped.
+ */
+export async function submitBulkMute(
+  post: (body: TopologyMuteBulkCreate) => Promise<unknown>,
+  body: TopologyMuteBulkCreate,
+  onDone: () => void,
+  progress?: {
+    /** Before each request: how many are already muted, of how many in this send. */
+    onProgress?: (muted: number, total: number) => void;
+    /** After each request is stored: the entities it muted. */
+    onBatchMuted?: (batch: TopologyMuteBulkCreate['entities']) => void;
+  },
+): Promise<string | null> {
+  const total = body.entities.length;
+  let sent = 0;
+  for (let i = 0; i < total; i += BULK_MUTE_MAX) {
+    const batch = body.entities.slice(i, i + BULK_MUTE_MAX);
+    progress?.onProgress?.(sent, total);
+    try {
+      await post({ reason: body.reason, entities: batch });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      return sent === 0
+        ? message
+        : `${message} ${sent} of ${total} were muted before it stopped. The other ${total - sent} are not muted; Mute again sends only those.`;
+    }
+    sent += batch.length;
+    progress?.onBatchMuted?.(batch);
+  }
+  onDone();
+  return null;
+}
+
 /** An entity type label inside a sentence: a plain word lower-cased ("tunnel"), an acronym kept ("VPN connection"). */
 function typeWord(label: string): string {
   return /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;

@@ -2307,6 +2307,16 @@ REDUNDANT_VERIFY_WAIT = 2400
 DEFAULT_DOWN_TIMEOUT = 300
 REDUNDANT_DOWN_TIMEOUT = 600
 
+# A stack runs the package checks and provisioning of ``install activate``
+# on every member before it reloads, with the SSH session still open: about
+# 3 minutes a member was seen on a 4-member 9300 stack (11 to 12 minutes in
+# all).  The budget is several times that, so a slow member, slow flash or
+# a full stack of 8 is still read to its end: 4 members get 42 minutes, 8
+# get 74.  A failure line or the session closing ends the wait at once, so
+# the width only costs time when the switch is silent and still connected.
+STACK_DOWN_TIMEOUT_BASE = 600
+STACK_MEMBER_DOWN_TIMEOUT = 480
+
 # ISSU: standby reloads onto the new image, SSO switchover drops our
 # session, then the old active reloads as the new standby.
 ISSU_VERIFY_WAIT = 3600
@@ -2336,6 +2346,27 @@ _DO_NOT_POWER_CYCLE = (
 # channel is read afterwards while the switch is still working on it.
 ACTIVATE_READ_TIMEOUT = 120
 ACTIVATE_REPLY_POLL_INTERVAL = 3
+
+
+def _activate_down_timeouts(issu: bool, redundant: bool, stack_members: int) -> tuple[int, int]:
+    """``(down_timeout, offline_cap)`` for an activate.
+
+    ``down_timeout`` bounds reading a still-running activate plus the wait
+    for the switch to go offline; a stack of two or more members widens it
+    by its member count (``STACK_MEMBER_DOWN_TIMEOUT``).  ``offline_cap`` is
+    the most of it the offline wait alone may use: the window without the
+    stack allowance, so a stack that never reloads is not waited on for the
+    whole widened budget.
+    """
+    if issu:
+        base = ISSU_DOWN_TIMEOUT
+    elif redundant:
+        base = REDUNDANT_DOWN_TIMEOUT
+    else:
+        base = DEFAULT_DOWN_TIMEOUT
+    if stack_members > 1:
+        return max(base, STACK_DOWN_TIMEOUT_BASE + STACK_MEMBER_DOWN_TIMEOUT * stack_members), base
+    return base, base
 
 
 def _install_add_timeout(options: dict, redundant: bool) -> int:
@@ -2379,8 +2410,7 @@ async def _transfer_standby_gate(campaign_id, dev_id, ip, device_type, red, opti
         return None
     peer = red.get("peer_state") or "unknown"
     problem = (
-        f"Standby supervisor is {peer}, not STANDBY HOT - install add would not sync "
-        "packages to it and activate would be refused"
+        f"Standby is {peer}, not STANDBY HOT - install add would not sync packages to it and activate would be refused"
     )
     if options.get("allow_degraded_chassis"):
         await _emit(campaign_id, dev_id, "warn", f"Proceeding despite: {problem} (allow_degraded_chassis set)", host=ip)
@@ -2739,6 +2769,18 @@ async def _environment_problems(conn, device_type) -> list[str]:
         return []
 
 
+def _standby_name(modules: dict | None, stack_members: int = 0) -> str:
+    """What the redundancy peer is called in a message: ``standby switch``
+    on a stack (its standby member also reports STANDBY HOT, but it has no
+    supervisor), ``standby supervisor`` when ``show module`` lists one,
+    else plain ``standby``."""
+    if stack_members > 1:
+        return "standby switch"
+    if any(m.get("supervisor") for m in (modules or {}).get("modules") or []):
+        return "standby supervisor"
+    return "standby"
+
+
 async def _chassis_outstanding(
     conn,
     device_type,
@@ -2758,6 +2800,7 @@ async def _chassis_outstanding(
     """
     problems: list[str] = []
     red: dict | None = None
+    standby_peer = ""  # the peer's state when it is not STANDBY HOT and must be
     if standby != "skip":
         try:
             red = await _check_redundancy(conn, device_type)
@@ -2765,11 +2808,13 @@ async def _chassis_outstanding(
             if standby == "required":
                 problems.append(f"show redundancy did not answer ({exc})")
         else:
-            peer = (red or {}).get("peer_state") or "not reporting"
             if red is not None and not red.get("standby_hot"):
                 if standby == "required" or red.get("redundant"):
-                    problems.append(f"standby supervisor is {peer}, not STANDBY HOT")
+                    standby_peer = (red or {}).get("peer_state") or "not reporting"
     modules, note = await _read_upgrade_show(conn, device_type, "upgrade_module_show_command", "parse_module_state")
+    if standby_peer:
+        name = _standby_name(modules, len(baseline_stack or {}))
+        problems.append(f"{name} is {standby_peer}, not STANDBY HOT")
     if modules is not None:
         problems.extend(_module_problems(modules, expected_version, baseline_modules))
     elif baseline_modules is not None:
@@ -2786,8 +2831,11 @@ async def _chassis_outstanding(
     return problems, modules, red
 
 
-def _chassis_summary(modules: dict | None, red: dict | None, expected_version: str | None) -> str:
-    """``Modules: 7 ok, all on 17.15.05; standby supervisor STANDBY HOT``."""
+def _chassis_summary(
+    modules: dict | None, red: dict | None, expected_version: str | None, stack_members: int = 0
+) -> str:
+    """``Modules: 7 ok, all on 17.15.05; standby supervisor STANDBY HOT``
+    (``standby switch`` on a stack, ``_standby_name``)."""
     parts = []
     if modules:
         text = f"Modules: {len(modules.get('modules') or [])} ok"
@@ -2795,7 +2843,7 @@ def _chassis_summary(modules: dict | None, red: dict | None, expected_version: s
             text += f", all on {expected_version}"
         parts.append(text)
     if red and red.get("standby_hot"):
-        parts.append("standby supervisor STANDBY HOT")
+        parts.append(f"{_standby_name(modules, stack_members)} STANDBY HOT")
     return "; ".join(parts)
 
 
@@ -2825,7 +2873,7 @@ async def _wait_for_chassis_health(
             baseline_stack=baseline_stack,
         )
         if not problems:
-            summary = _chassis_summary(modules, red, expected_version)
+            summary = _chassis_summary(modules, red, expected_version, len(baseline_stack or {}))
             if summary:
                 await _emit(campaign_id, dev_id, "success", f"Chassis healthy after the reload - {summary}", host=ip)
             return []
@@ -2932,7 +2980,7 @@ async def _standby_flash_gate(conn, campaign_id, dev_id, ip, device_type, image_
         needed = _flash_space_needed(os.path.getsize(image_path), on_standby)
         if free <= needed:
             return (
-                f"Not enough free space on the standby supervisor ({fs}): {free / 1024 / 1024:.0f} MB free, "
+                f"Not enough free space on the standby ({fs}): {free / 1024 / 1024:.0f} MB free, "
                 f"{needed / 1024 / 1024:.0f} MB needed. install add copies the unpacked packages to the standby; "
                 "free space there first (for example 'install remove inactive')"
             )
@@ -4466,13 +4514,18 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
         # widened when the in-service path is used.  ``down_timeout`` also
         # bounds how long a still-running activate is read below.
         # A modular chassis reloads every line card even with one
-        # supervisor, so it gets the redundant chassis' windows.
+        # supervisor, so it gets the redundant chassis' windows.  A stack
+        # gets more of ``down_timeout`` per member
+        # (``_activate_down_timeouts``).
         if issu:
-            default_verify_wait, down_timeout = ISSU_VERIFY_WAIT, ISSU_DOWN_TIMEOUT
+            default_verify_wait = ISSU_VERIFY_WAIT
         elif chassis_redundant or chassis_modular:
-            default_verify_wait, down_timeout = REDUNDANT_VERIFY_WAIT, REDUNDANT_DOWN_TIMEOUT
+            default_verify_wait = REDUNDANT_VERIFY_WAIT
         else:
-            default_verify_wait, down_timeout = DEFAULT_VERIFY_WAIT, DEFAULT_DOWN_TIMEOUT
+            default_verify_wait = DEFAULT_VERIFY_WAIT
+        down_timeout, offline_cap = _activate_down_timeouts(
+            issu, chassis_redundant or chassis_modular, len(baseline_stack)
+        )
         verify_wait = int(options.get("verify_wait", default_verify_wait))
         # A stack with a standby member also reports as redundant, so the
         # stack table is asked before the supervisor wording is used.
@@ -4610,8 +4663,9 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
             await _emit(campaign_id, dev_id, "info", "Waiting for switch to go offline...", host=ip)
             # Time already spent reading a still-running activate comes off
             # this budget; a session that dropped still gets a short window
-            # for the port to close.
-            down_remaining = max(down_timeout - reply_wait, 60 if session_dropped else 0)
+            # for the port to close.  A stack's wider budget is for that
+            # reading: the offline wait itself keeps the usual window.
+            down_remaining = max(min(down_timeout - reply_wait, offline_cap), 60 if session_dropped else 0)
             went_down = await _wait_for_down(
                 ip, timeout=down_remaining, check_interval=10, campaign_id=campaign_id, dev_id=dev_id
             )

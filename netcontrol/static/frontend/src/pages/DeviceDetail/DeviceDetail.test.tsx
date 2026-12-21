@@ -31,6 +31,11 @@ vi.mock('react-router', async (importOriginal) => {
 
 const auth = vi.hoisted(() => ({ feature_access: [] as string[] }));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { ...auth, feature_visibility_hidden: ['traffic-analysis'] } }) }));
+// The alert marks need a time range and a query client, which these server renders have none of.
+vi.mock('./HostChart', async () => {
+  const { TimeSeriesChart } = await import('@/lib/echart');
+  return { HostChart: ({ hostId: _hostId, ...props }: { hostId?: number | null } & Record<string, unknown>) => <TimeSeriesChart series={[]} {...props} /> };
+});
 vi.mock('@/pages/Routing/routingHooks', () => ({ useCanReadRouting: () => false }));
 vi.mock('@/lib/timeRange-context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/timeRange-context')>()),
@@ -65,7 +70,9 @@ vi.mock('./DeviceInfoBar', () => ({ DeviceInfoBar: () => null }));
 vi.mock('./HealthLineCard', () => ({ HealthLineCard: () => null }));
 vi.mock('./HostDependencies', () => ({ HostDependencies: () => null }));
 vi.mock('./PollHistory', () => ({ PollHistory: () => null }));
+vi.mock('./PollNowButton', () => ({ PollNowButton: () => null }));
 vi.mock('./CustomValuesCard', () => ({ CustomValuesCard: () => null }));
+vi.mock('./GraphTemplatesSection', () => ({ GraphTemplatesSection: () => null }));
 
 function render(entries: string[]) {
   return renderToStaticMarkup(
@@ -165,6 +172,13 @@ describe('DeviceDetail', () => {
     auth.feature_access = [];
     expect(html).toContain('href="/topology?trace_src=192.0.2.10"');
     expect(html).toContain('href="/topology?trace_dst=192.0.2.10"');
+  });
+
+  it('Show on map zooms in on the device and its neighbors (neighbors=1)', () => {
+    auth.feature_access = ['topology'];
+    const html = render(['/devices/5']);
+    auth.feature_access = [];
+    expect(html).toContain('href="/topology?host=5&amp;neighbors=1"');
   });
 
   it('Back returns to the page it came from, else to Devices', () => {

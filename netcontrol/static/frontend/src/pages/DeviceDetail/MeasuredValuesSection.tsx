@@ -2,6 +2,7 @@ import { useMetricQuery } from '@/api/deviceDetail';
 import { ChartNote } from '@/components/ChartNote';
 import { compareSeries } from '@/lib/compare';
 import { TimeSeriesChart } from '@/lib/echart';
+import { useDeviceName } from './useDeviceName';
 import { IP_SLA_CHARTS, SENSOR_CHARTS, chartsWithPoints, labelledSeries, type MeasuredChartSeries } from './measuredValues';
 
 const GRID = {
@@ -15,7 +16,9 @@ function MeasuredCard({
   text,
   charts,
   queries,
+  deviceName,
 }: {
+  deviceName: string;
   title: string;
   text: string;
   charts: MeasuredChartSeries[];
@@ -33,7 +36,7 @@ function MeasuredCard({
           return (
             <div key={chart.metric}>
               <h5 style={{ margin: '0 0 var(--space-2)' }}>{chart.title}</h5>
-              <TimeSeriesChart series={series} yAxisName={chart.unit} yMin={chart.yMin} yMax={chart.yMax} />
+              <TimeSeriesChart series={series} downloadName={`${chart.title} ${deviceName}`} yAxisName={chart.unit} yMin={chart.yMin} yMax={chart.yMax} />
               <ChartNote text={note} />
             </div>
           );
@@ -57,6 +60,7 @@ export function MeasuredValuesSection({
   range: string;
   compare?: boolean;
 }) {
+  const deviceName = useDeviceName(hostId);
   const rtt = useMetricQuery('ip_sla_rtt_ms', hostId, range, true, compare);
   const jitter = useMetricQuery('ip_sla_jitter_ms', hostId, range, true, compare);
   const loss = useMetricQuery('ip_sla_loss_pct', hostId, range, true, compare);
@@ -78,12 +82,14 @@ export function MeasuredValuesSection({
   return (
     <>
       <MeasuredCard
+        deviceName={deviceName}
         title="IP SLA operations"
         text="The latest result of each running operation at every poll. Jitter and MOS come from UDP jitter operations only."
         charts={sla}
         queries={queries}
       />
       <MeasuredCard
+        deviceName={deviceName}
         title="Sensors"
         text="Temperature, voltage and current sensors the device reports, at every poll."
         charts={sensors}

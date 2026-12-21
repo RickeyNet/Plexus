@@ -10,6 +10,7 @@ import { QueryError } from '@/components/QueryError';
 import { Pager } from '@/components/Pager';
 import {
   MONITORING_PAGE_SIZE,
+  monitoringPollsExportPath,
   useMonitoringPolls,
   useMonitoringSummary,
   type MonitoringPoll,
@@ -149,6 +150,14 @@ export function DevicesTab() {
             {DOWN_FILTER_LABELS[down]} ×
           </Badge>
         )}
+        <a
+          className="btn"
+          href={monitoringPollsExportPath({ q: search, all_hosts: true, monitored_by: monitoredBy || null, down, problems: problems || null })}
+          download="devices.csv"
+          title="Download every device matching the search and filters (all pages) as a CSV file"
+        >
+          Export CSV
+        </a>
         {canWrite && (
           <button className="btn btn-primary" onClick={pollNow} disabled={progress.active}>
             {progress.active ? 'Polling…' : 'Poll Now'}

@@ -36,12 +36,6 @@ Modules imported mostly by `pages-network` files (part 1 of 5). Each exported `s
 - `useDeleteApSource`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`
 - `useSyncApSource`: `POST /api/geo/ap-sources/{sourceId}/sync` → `netcontrol/routes/geo_aps.py:sync_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`, `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`
 
-## netcontrol/static/frontend/src/api/client.ts
-
-- Request helpers (the URL comes from the caller): `apiRequest`
-- `isSessionExpired`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
-- `refreshCsrfToken`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
-
 ## netcontrol/static/frontend/src/api/customData.ts
 
 - Request helpers (the URL comes from the caller): `detailRequest`

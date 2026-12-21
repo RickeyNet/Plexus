@@ -40,12 +40,14 @@ from netcontrol.managed_targets import (
     session_owns_credential,
 )
 from netcontrol.object_scope import (
+    HOST_NOT_FOUND,
     READ_ONLY_DETAIL,
     ObjectScope,
     group_filter,
     request_scope,
     require_group,
     require_host_ids,
+    require_object_host,
     scoped,
     ws_scope,
 )
@@ -74,6 +76,7 @@ from netcontrol.routes.shared import (
     require_credential_access,
     require_owner_or_admin,
     supervise_task,
+    time_window,
     verify_ws_session,
 )
 from netcontrol.routes.state_captures import AFTER, BEFORE, capture_for_deployment, compare_hosts
@@ -1234,6 +1237,24 @@ async def list_deployments(
         request,
         await db.get_deployments(status=status, group_id=group_id, limit=limit, **await group_filter(request)),
     )
+
+
+@router.get("/api/deployments/hosts/{host_id}/marks")
+@scoped("host")
+async def host_deployment_marks(
+    request: Request,
+    host_id: int,
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+):
+    """The deployments that target one host and started from ``start`` to
+    ``end`` (ISO 8601; both kept; no offset: UTC; 400 for anything else), for
+    the marks on the device charts: name, status and times only. A caller
+    limited to some inventory groups sees the deployments within them."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    since, until = time_window(start, end)
+    group_ids = (await group_filter(request)).get("group_ids")
+    return {"deployments": await db.get_host_deployment_marks(host_id, since, until, group_ids=group_ids)}
 
 
 @router.get("/api/deployments/summary")

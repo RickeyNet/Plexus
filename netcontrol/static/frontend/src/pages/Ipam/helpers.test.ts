@@ -8,6 +8,8 @@ import {
   cloudSubnetUse,
   connectionAuthConfig,
   addressSighting,
+  drilldownFilterFor,
+  filterAllocations,
   driftBadgeClass,
   driftLabel,
   filterSubnetsByCustomData,
@@ -292,6 +294,58 @@ describe('searchSubnets', () => {
 
   it('matches a partial address as text', () => {
     expect(names(searchSubnets(subnets, '198.51.'))).toEqual(['198.51.100.0/24']);
+    expect(names(searchSubnets(subnets, '51.100'))).toEqual(['198.51.100.0/24']);
+  });
+
+  it('finds the subnet around a part of it named by leading octets or a first-last run', () => {
+    const pool = [{ subnet: '198.51.0.0/16' }, { subnet: '203.0.113.0/24' }];
+    expect(names(searchSubnets(pool, '198.51.7'))).toEqual(['198.51.0.0/16']);
+    expect(names(searchSubnets(pool, '198.51.7.'))).toEqual(['198.51.0.0/16']);
+    expect(names(searchSubnets(pool, '198.51.7.10-198.51.7.60'))).toEqual(['198.51.0.0/16']);
+    expect(names(searchSubnets(pool, '198.51.7.10-60'))).toEqual(['198.51.0.0/16']);
+    expect(searchSubnets(pool, '192.0.2.10-60')).toEqual([]);
+  });
+});
+
+describe('filterAllocations', () => {
+  const now = Date.parse('2026-01-02T00:00:00Z');
+  const rows = [
+    { ip_address: '198.51.7.20', hostname: 'laptop-7', last_seen: '2026-01-01T22:00:00Z', lease: { provider: 'cato', server_name: 'Example (Cato)', source: 'remote_user', client_id: 'alex@example.com' } },
+    { ip_address: '198.51.7.200', hostname: 'printer-2', description: 'Floor 2' },
+    { ip_address: '198.51.70.5', hostname: 'laptop-9' },
+  ] as Parameters<typeof filterAllocations>[0];
+  const ips = (query: string) => filterAllocations(rows, query, now).map((r) => r.ip_address);
+
+  it('returns the input unchanged for a blank filter', () => {
+    expect(filterAllocations(rows, ' ')).toBe(rows);
+  });
+
+  it('keeps the addresses inside an address, network, run or leading octets', () => {
+    expect(ips('198.51.7.20')).toEqual(['198.51.7.20']);
+    expect(ips('198.51.7.0/25')).toEqual(['198.51.7.20']);
+    expect(ips('198.51.7.10-198.51.7.60')).toEqual(['198.51.7.20']);
+    expect(ips('198.51.7.150-250')).toEqual(['198.51.7.200']);
+    // Leading octets are a range here, not text: 198.51.70.5 does not begin 198.51.7.
+    expect(ips('198.51.7')).toEqual(['198.51.7.20', '198.51.7.200']);
+    expect(ips('203.0.113.0/24')).toEqual([]);
+  });
+
+  it('matches other words against names, description and the Seen line', () => {
+    expect(ips('LAPTOP')).toEqual(['198.51.7.20', '198.51.70.5']);
+    expect(ips('floor printer')).toEqual(['198.51.7.200']);
+    expect(ips('alex@example.com')).toEqual(['198.51.7.20']);
+  });
+});
+
+describe('drilldownFilterFor', () => {
+  it('is the search when it names a part of the subnet, else nothing', () => {
+    expect(drilldownFilterFor(' 198.51.7.0/24 ', '198.51.0.0/16')).toBe('198.51.7.0/24');
+    expect(drilldownFilterFor('198.51.7.10-60', '198.51.0.0/16')).toBe('198.51.7.10-60');
+    expect(drilldownFilterFor('198.51.7.20', '198.51.0.0/16')).toBe('198.51.7.20');
+    expect(drilldownFilterFor('198.51.0.0/16', '198.51.0.0/16')).toBe('');
+    expect(drilldownFilterFor('198.0.0.0/8', '198.51.0.0/16')).toBe('');
+    expect(drilldownFilterFor('cato', '198.51.0.0/16')).toBe('');
+    expect(drilldownFilterFor('', '198.51.0.0/16')).toBe('');
   });
 });
 

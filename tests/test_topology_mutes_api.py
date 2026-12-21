@@ -128,7 +128,7 @@ def _open_alert(entity: dict, org_ref: int) -> None:
 
 
 def _audit_details(action: str) -> list[str]:
-    events = asyncio.run(db_module.get_audit_events(100, "monitoring"))
+    events = asyncio.run(db_module.get_audit_events(1000, "monitoring"))
     return sorted(e["detail"] for e in events if e["action"] == action)
 
 
@@ -249,12 +249,64 @@ def test_bulk_mute_stores_each_entity_once_and_audits_each(client):
     assert _audit_details("topology.muted") == sorted(
         f"meraki:{m['org_ref']} entity {m['entity_type']}:{m['entity_id']}" for m in mutes
     )
-    # Muting the same entities again keeps the mutes and takes the new reason.
+    # Muting the same entities again skips them: id, reason, author and time stay.
+    other_admin_audit = _audit_details("topology.muted")
     again = test_client.post(BULK, json={"reason": "moved", "entities": entities[:2]}, headers=headers)
     assert again.status_code == 201, again.text
-    assert [(m["id"], m["created_at"], m["reason"]) for m in again.json()["mutes"]] == [
-        (m["id"], m["created_at"], "moved") for m in mutes[:2]
+    assert [(m["id"], m["created_at"], m["reason"], m["created"]) for m in again.json()["mutes"]] == [
+        (m["id"], m["created_at"], "partner side not built", False) for m in mutes[:2]
     ]
+    assert _audit_details("topology.muted") == other_admin_audit
+    # A replay with a different reason skips every entity already muted.
+    mixed = test_client.post(BULK, json={"reason": "late", "entities": [*entities[:2], _entity(TUNNELS[2])]}, headers=headers)
+    assert mixed.status_code == 201, mixed.text
+    assert [m["created"] for m in mixed.json()["mutes"]] == [False, False, False]
+
+
+def test_bulk_mute_replay_adds_only_new_rows(client):
+    test_client, headers = client
+    asyncio.run(_seed_more())
+    first = test_client.post(BULK, json={"reason": "first", "entities": [_entity(DEVICE)]}, headers=headers).json()
+    assert [m["created"] for m in first["mutes"]] == [True]
+    resp = test_client.post(
+        BULK, json={"reason": "second", "entities": [_entity(DEVICE), _entity(TUNNELS[0])]}, headers=headers
+    )
+    mutes = resp.json()["mutes"]
+    assert [(m["reason"], m["created"]) for m in mutes] == [("first", False), ("second", True)]
+    assert mutes[0]["id"] == first["mutes"][0]["id"]
+    assert len(test_client.get(MUTES).json()["mutes"]) == 2
+    assert len(_audit_details("topology.muted")) == 2
+
+
+def test_bulk_mute_501_tunnels_in_batches_leaves_the_rest_unchanged(client):
+    """What Mute selected sends for 501 tunnels: 500 then 1, one reason. A
+    batch repeated after an interruption adds nothing; the entities not
+    selected (devices, an uplink, other tunnels) stay unmuted."""
+    test_client, headers = client
+    asyncio.run(_seed_more())
+    many = [
+        {"entity_type": "tunnel", "entity_id": f"vpn:d:Q2XX-AAAA-0001>peer:bulk{n}", "name": f"Bulk VPN {n}",
+         "state": "down", "site": "Branch-12"}
+        for n in range(501)
+    ]
+    uplink = {"entity_type": "uplink", "entity_id": "u:Q2XX-AAAA-0001:wan1", "name": "Branch-12 WAN 1",
+              "state": "down", "site": "Branch-12"}
+    asyncio.run(db_module.apply_topology_entity_states("meraki", 7, [DEVICE, *TUNNELS, *many, uplink], org_name="Example Org"))
+    refs = [_entity(t) for t in many]
+    first = test_client.post(BULK, json={"reason": "Peer gone", "entities": refs[:500]}, headers=headers)
+    assert first.status_code == 201, first.text
+    # The page is closed after the first request: the whole selection is sent again.
+    replay = test_client.post(BULK, json={"reason": "Peer gone", "entities": refs[:500]}, headers=headers)
+    assert [m["created"] for m in replay.json()["mutes"]] == [False] * 500
+    last = test_client.post(BULK, json={"reason": "Peer gone", "entities": refs[500:]}, headers=headers)
+    assert last.status_code == 201, last.text
+    muted = test_client.get(MUTES).json()["mutes"]
+    assert sorted(m["entity_id"] for m in muted) == sorted(t["entity_id"] for t in many)
+    assert {(m["entity_type"], m["reason"], m["scope"]) for m in muted} == {("tunnel", "Peer gone", "entity")}
+    assert len(_audit_details("topology.muted")) == 501
+    # Nothing outside the selection was muted: the device, the uplink and the other tunnels.
+    outside = {DEVICE["entity_id"], uplink["entity_id"], *(t["entity_id"] for t in TUNNELS)}
+    assert not outside & {m["entity_id"] for m in muted}
 
 
 def test_bulk_mute_is_all_or_nothing(client):
@@ -367,6 +419,11 @@ def test_bulk_routes_follow_object_scope(client):
     resp = mute(_entity(DEVICE))
     assert resp.status_code == 201, resp.text
     (mine,) = resp.json()["mutes"]
+    # A repeat keeps the stored mute; a mixed-permission repeat is still refused
+    # and changes nothing.
+    assert mute(_entity(DEVICE)).json()["mutes"][0]["id"] == mine["id"]
+    assert mute(_entity(DEVICE), _entity(OTHER, 8)).status_code == 403
+    assert [(m["id"], m["reason"]) for m in test_client.get(MUTES).json()["mutes"]] == [(mine["id"], "r")]
 
     other, tunnel = admin.post(BULK, json={"reason": "r", "entities": [_entity(OTHER, 8), _entity(TUNNELS[0])]}).json()[
         "mutes"

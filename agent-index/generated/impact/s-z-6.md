@@ -4,6 +4,28 @@
 
 Tables from s to z (part 6 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `topology_node_positions`
+
+- Created in: base schema
+- Queries (3):
+  - `routes/db/topology.py`: `delete_topology_positions`, `get_topology_positions`, `save_topology_positions`
+- Callers (3):
+  - `netcontrol/routes/topology.py:delete_topology_positions` uses `delete_topology_positions`, `get_topology_positions`, `save_topology_positions` · `DELETE /api/topology/positions` ← `api/topology.ts:useDeleteTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:get_topology_positions` uses `get_topology_positions` · `GET /api/topology/positions` ← `api/topology.ts:useTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:save_topology_positions` uses `save_topology_positions` · `PUT /api/topology/positions` ← `api/topology.ts:useSaveTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_topology_saved_views.py`
+
+## `topology_saved_views`
+
+- Created in: base schema, 0226_topology_saved_views
+- Queries (3):
+  - `routes/db/topology.py`: `delete_topology_saved_view`, `list_topology_saved_views`, `save_topology_saved_view`
+- Callers (3):
+  - `netcontrol/routes/topology_views.py:delete_topology_view` uses `delete_topology_saved_view` · `DELETE /api/topology/views/{view_id}` ← `api/topology.ts:useDeleteTopologyView` (used by `pages/Topology/SavedViews.tsx`)
+  - `netcontrol/routes/topology_views.py:list_topology_views` uses `list_topology_saved_views` · `GET /api/topology/views` ← `api/topology.ts:useTopologyViews` (used by `pages/Topology/SavedViews.tsx`, `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology_views.py:save_topology_view` uses `save_topology_saved_view` · `POST /api/topology/views` ← `api/topology.ts:useSaveTopologyView` (used by `pages/Topology/SavedViews.tsx`)
+- Candidate tests: `tests/test_topology_saved_views.py`
+
 ## `topology_sla_target_status`
 
 - Created in: 0091_add_topology_entity_metrics_and_sla
@@ -44,16 +66,16 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Queries (10):
   - `routes/db/metrics.py` (7): `count_trap_syslog_events`, `create_trap_syslog_event`, `create_trap_syslog_events_batch` (+4)
   - `routes/db/syslog_rules.py`: `get_event_with_host`, `get_stored_trap_event`, `list_syslog_messages_since`
-- Callers (13 in 7 files):
+- Callers (14 in 7 files):
   - `netcontrol/routes/cloud_visibility.py`: `ingest_cloud_flow_logs_api`, `ingest_cloud_traffic_metrics_api`
   - `netcontrol/routes/event_viewer.py`: `event_volume`
-  - `netcontrol/routes/metrics_engine.py` (5): `_create_correlated_error_event`, `_flush_trap_syslog_batch`, `run_retention_cleanup` (+2)
+  - `netcontrol/routes/metrics_engine.py` (6): `_create_correlated_error_event`, `_flush_trap_syslog_batch`, `run_retention_cleanup` (+3)
   - `netcontrol/routes/syslog_rules.py`: `try_trap_rules`
   - `netcontrol/syslog_activity.py`: `analyze`
   - `netcontrol/syslog_rules.py`: `_restore_config_changes`, `_restore_counters`
   - `netcontrol/trap_rules.py`: `_restore_counters`
-- Routes (6): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/{event_id}`, `POST /api/monitoring/trap-rules/test`
-- Requested by (5): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
+- Routes (7): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/export`, `GET /api/metrics/events/{event_id}` (+1)
+- Requested by (6): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:syslogEventsExportPath`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
 - Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+7)
 
 ## `upgrade_campaigns`
@@ -127,16 +149,17 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Queries (7):
   - `routes/db/object_scope.py`: `get_user_scope_rules`
   - `routes/db/users.py` (6): `get_access_group`, `get_all_access_groups`, `get_user_effective_features` (+3)
-- Callers (16 in 6 files):
+- Callers (17 in 7 files):
   - `netcontrol/chatops/commands.py`: `_launch`
   - `netcontrol/job_inputs.py`: `_role_and_groups`, `unknown_access_groups`
   - `netcontrol/object_scope.py`: `_load_scope_parts`
   - `netcontrol/routes/admin.py` (7): `_admin_user_payload`, `admin_create_access_group`, `admin_create_user` (+4)
   - `netcontrol/routes/auth.py` (4): `_assign_default_groups`, `_existing_access_group_ids`, `_get_user_features` (+1)
+  - `netcontrol/routes/dashboards.py`: `_shareable_groups`
   - `netcontrol/routes/scope_rules.py`: `_require_access_group`
 - Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
 - Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+42)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+43)
 
 ## `user_inventory_group_order`
 
@@ -146,23 +169,4 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
   - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+84)
-
-## `users`
-
-- Created in: base schema
-- Queries (20):
-  - `routes/db/users.py` (18): `bump_user_session_epoch`, `create_user`, `delete_user` (+15)
-  - `routes/db/chatops.py`: `list_chatops_user_mappings`
-  - `routes/db/mcp_tokens.py`: `list_mcp_tokens`
-- Callers (64 in 22 files):
-  - `netcontrol/routes/auth.py` (16): `_assign_default_groups`, `_authenticate_dev_bootstrap`, `_bound_account_name` (+13)
-  - `netcontrol/routes/admin.py` (9): `_end_sessions_of_unused_sign_ins`, `_mcp_token_warnings`, `_unused_sign_in_warnings` (+6)
-  - `netcontrol/app.py` (4): `_cached_user_row`, `_ensure_default_admin`, `_migrate_auth_json_users` (+1)
-  - `netcontrol/routes/shared.py` (4): `admin_session`, `caller_features`, `require_credential_access` (+1)
-  - `netcontrol/managed_targets.py`: `_actor_confirms_addresses`, `address_writer_id`, `caller_confirms_addresses`
-  - `netcontrol/routes/mcp_tokens.py`: `change_token_expiry`, `create_token`, `list_tokens`
-  - (+16 files)
-- Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
-- Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+91)
+- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+87)

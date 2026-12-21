@@ -663,7 +663,7 @@ async def test_standby_flash_gate(tmp_path, _emits) -> None:
         }
     )
     err = await upgrades._standby_flash_gate(conn, 1, 42, "192.0.2.10", "cisco_xe", str(image), "img.bin")
-    assert err and err.startswith("Not enough free space on the standby supervisor (stby-flash:)")
+    assert err and err.startswith("Not enough free space on the standby (stby-flash:)")
     # Image already on the standby: only 1.1x is needed.
     conn.replies["dir stby-flash:img.bin"] = "  12  -rw-  1000  img.bin\n"
     assert await upgrades._standby_flash_gate(conn, 1, 42, "192.0.2.10", "cisco_xe", str(image), "img.bin") is None
@@ -709,7 +709,7 @@ async def test_transfer_blocks_on_full_standby(monkeypatch: pytest.MonkeyPatch, 
     assert transfers == []
     assert _final_status(_patched["db"], "transfer_status") == "failed"
     _, err = _final_verify_state(_patched["db"])
-    assert "standby supervisor (stby-bootflash:)" in err
+    assert "standby (stby-bootflash:)" in err
 
 
 # ── Check status ────────────────────────────────────────────────────────────

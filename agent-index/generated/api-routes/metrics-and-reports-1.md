@@ -2,7 +2,7 @@
 
 # API routes: metrics-and-reports
 
-Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
+Metrics engine, graph templates, CDEF, dashboards, reports (part 1 of 2). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/routes/cdef_engine.py
 
@@ -23,10 +23,18 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `DELETE /api/dashboards/{dashboard_id}` → `delete_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/annotations` → `get_annotations_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/checks` → `dashboard_checks_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-alerts` → `dashboard_top_device_alerts_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-loss` → `dashboard_top_device_loss_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-device-response-time` → `dashboard_top_device_response_time_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interface-errors` → `dashboard_top_interface_errors_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-interface-flaps` → `dashboard_top_interface_flaps_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-interface-utilization` → `dashboard_top_interface_utilization_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboard/top-interfaces` → `dashboard_top_interfaces_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboards/{dashboard_id}/export` → `export_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboards/{dashboard_id}/share-options` → `dashboard_share_options_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboards/{dashboard_id}` → `get_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `GET /api/dashboards` → `list_dashboards_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `POST /api/dashboards/import` → `import_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `POST /api/dashboards/{dashboard_id}/panels` → `create_panel_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `POST /api/dashboards` → `create_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 - `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` → `update_panel_api` · deps: `require_auth`, `require_feature('dashboard')`
@@ -76,6 +84,7 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `GET /api/admin/metrics/receivers/config` → `admin_get_event_receiver_config` (admin_router) · deps: `require_admin`
 - `GET /api/admin/metrics/receivers/tls` → `admin_get_syslog_tls` (admin_router) · deps: `require_admin`
 - `GET /api/metrics/capacity-planning` → `capacity_planning` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/events/export` → `trap_syslog_events_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events/{event_id}` → `trap_syslog_event_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/events` → `trap_syslog_events` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/metrics/interface-capacity` → `interface_capacity` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -92,39 +101,3 @@ Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI rou
 - `POST /api/metrics/vendor-oids` → `vendor_oids_create` (admin_router) · deps: `require_admin`
 - `PUT /api/admin/metrics/receivers/config` → `admin_update_event_receiver_config` (admin_router) · deps: `require_admin`
 - `PUT /api/admin/metrics/receivers/tls` → `admin_update_syslog_tls` (admin_router) · deps: `require_admin`
-
-## netcontrol/routes/reporting.py
-
-- `DELETE /api/oid-profiles/{profile_id}` → `delete_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
-- `DELETE /api/reports/{report_id}` → `delete_report` · deps: `require_auth`, `require_feature('reports')`
-- `DELETE /api/snmp-mibs/{mib_id}` → `delete_snmp_mib` (oid_profiles_admin_router) · deps: `require_admin`
-- `GET /api/monitoring/hosts/{host_id}/custom-values` → `host_custom_values` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/oid-profiles/{profile_id}` → `get_oid_profile` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/oid-profiles` → `list_oid_profiles` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/reports/artifacts/{artifact_id}` → `download_report_artifact` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/availability` → `export_availability_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/compliance` → `export_compliance_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/interface` → `export_interface_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/ipam_forecast.pdf` → `export_ipam_forecast_pdf` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/ipam_forecast` → `export_ipam_forecast_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/ipam_history` → `export_ipam_history_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/ipam_utilization.pdf` → `export_ipam_utilization_pdf` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/ipam_utilization` → `export_ipam_utilization_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/network_documentation.drawio` → `export_network_documentation_drawio` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/network_documentation.pdf` → `export_network_documentation_pdf` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/network_documentation.svg` → `export_network_documentation_svg` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/export/network_documentation` → `export_network_documentation_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/runs/{run_id}/artifacts` → `list_report_run_artifacts` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/runs/{run_id}/csv` → `export_report_run_csv` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/runs/{run_id}` → `get_report_run_detail` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports/runs` → `list_report_runs` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/reports` → `list_reports` · deps: `require_auth`, `require_feature('reports')`
-- `GET /api/snmp-mibs/objects` → `search_snmp_mib_objects` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/snmp-mibs` → `list_snmp_mibs` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/oid-profiles/walk` → `walk_oid` (oid_profiles_admin_router) · deps: `require_admin`
-- `POST /api/oid-profiles` → `create_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
-- `POST /api/reports/generate` → `generate_report` · deps: `require_auth`, `require_feature('reports')`
-- `POST /api/reports` → `create_report` · deps: `require_auth`, `require_feature('reports')`
-- `POST /api/snmp-mibs` → `upload_snmp_mib` (oid_profiles_admin_router) · deps: `require_admin`
-- `PUT /api/oid-profiles/{profile_id}` → `update_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
-- `PUT /api/reports/{report_id}` → `update_report` · deps: `require_auth`, `require_feature('reports')`

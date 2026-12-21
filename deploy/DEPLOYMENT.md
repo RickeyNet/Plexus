@@ -5,9 +5,155 @@ Complete instructions for deploying Plexus on a VM with Docker, PostgreSQL, and 
 ## Requirements
 
 - VM with Ubuntu 26.04 LTS (or RHEL/Rocky 9)
-- 2 CPU, 4 GB RAM, 40 GB disk
+- 2 CPU, 8 GiB RAM and 40 GB disk for up to 100 polled devices. Larger networks need more CPU, memory and disk; see
+  [Sizing the server](#sizing-the-server) *(the 2 CPU, 8 GiB and 40 GB figures are worked out, not measured)*
 - Static IP on your management network
 - DNS record (optional but recommended): e.g. `plexus.corp.local`
+
+## Sizing the server
+
+Figures without a mark were measured on 2026-12-18 with the compose stack and the code of commit 6ccb3347. The full
+runs are in [agent-index/server-sizing.md](../agent-index/server-sizing.md). Two marks are used for everything else:
+
+- *(worked out)*: calculated from the measured figures, with the rule given where it is used. Not measured.
+- *(assumed)*: an input chosen for an example. Not measured.
+
+"Devices" means devices Plexus polls itself (SNMP or ping). Devices read from a vendor API or a cloud account add
+almost no CPU or disk, and are counted in the examples only where stated.
+
+What decides the size:
+
+- **CPU is the limit, memory is not.** The app is one process and does its SNMP work on one core. It never held more
+  than 727 MiB and Postgres 679 MiB at any size measured. A bigger server does not poll faster: past about 500
+  devices, split the polling over remote pollers (see [Remote pollers](#remote-pollers)).
+- **Disk grows with interfaces, syslog and flows**, and with the retention days of each table. See
+  [Disk](#disk-by-device-type-syslog-and-flows).
+
+### Sizes by company
+
+Devices are the ones Plexus polls. Each size lists the central server and, where it needs them, remote pollers.
+
+| Company size | Devices polled | Servers | Central CPU | Central memory | Disk (live data plus room) | Container limits | Poll settings |
+|---|---|---|---|---|---|---|---|
+| Small office | up to 100 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 40 GB *(worked out)* | Defaults: `plexus-app` 3g, `plexus-postgres` 2g, `plexus-nginx` 256m | Defaults |
+| Growing office | 100 to 300 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 100 GB *(worked out)* | Defaults | Defaults. A 100-device round took 47 to 73 s; at 300 the round is worked out to stay inside 5 minutes |
+| Medium | 300 to 500 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 120 GB *(worked out)* | Defaults | Status poll off (`status_poll_interval_seconds` 0), worked out for 300 and measured at 500: a round took 201 to 266 s. With the status poll on, a 500-device round took 580 s |
+| Large | 500 to 1,500 | 1 + 3 to 5 remote pollers *(worked out)* | 4 cores *(worked out)* | 8 GiB *(worked out)* | 300 GB at 1,500 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | Pollers poll every device and the central server only stores. 1,000 devices did not finish a round on one server, with or without the status poll |
+| Very large | 1,500 to 2,500 | 1 + 9 remote pollers at 2,500 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 500 GB at 2,500 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | Pollers take at most 500 devices each. `poll_concurrency` 16 for answer times up to 2 s, 32 at 10 s |
+| Enterprise | 2,500 to 5,000 | 1 + 19 remote pollers at 5,000 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 1 TB at 5,000 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | As above. `APP_DB_POOL_MAX` stays at 30 |
+| Large enterprise | 5,000 to 10,000 | 1 + 39 remote pollers at 10,000 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 2 TB at 10,000 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | As above |
+
+How the rows were worked out:
+
+- **CPU**: 0.30 core per 100 devices with the status poll on, 0.15 with it off (measured at 100 and 500 devices).
+  Processes are that CPU divided by 0.75 core each, rounded up, so users still get pages *(worked out)*. Each process
+  is one core. A single server runs up to about 300 devices.
+- **Memory**: the measured peaks are far below 8 GiB at every size. The 16 GiB row is for a long history, which was
+  not measured (databases were under 400 MB).
+- **Disk**: the live data at default retention (see [Disk](#disk-by-device-type-syslog-and-flows)) times 1.5, rounded
+  up to a whole size. The room in the 1.5 (vacuum, write-ahead log, backups, images, logs) was not measured.
+- **Container limits**: the defaults are kept at every size, because no measured run reached them. Raise them with
+  `.env` ([Container memory limits](#container-memory-limits)) if a long history needs it.
+
+From 500 devices up the central server also has to store the results of the pollers and serve the pages, so it gets
+4 cores where the small sizes get 2. In the 10,000-device run with a topology collection, Postgres peaked at 1.08
+cores and the app at 1.04 cores in their highest 10 seconds (measured). The 4-core figure itself is *(worked out)*.
+
+### Remote pollers
+
+A remote poller is a second Plexus process that polls the devices in place of the central server. The central server
+stores the results. Pollers run no status poll; the central server runs it only for the devices it polls itself.
+
+- Each poller needs a CPU core of its own, and takes at most 500 devices.
+- Pollers are not measured for memory or for the central server's load when it only stores results. Plan a poller
+  like the app container (3g) and check with `docker stats`. This is *(assumed)*.
+- The measured settings that keep a round inside 5 minutes are in
+  [agent-index/server-sizing.md](../agent-index/server-sizing.md#poll-settings-by-number-of-devices). For 1,000 devices
+  with answer times up to 2 s, that guide gives 2 pollers at the 500-device cap, while the CPU count above gives 3.
+  The CPU count is the one used here.
+
+### Device types: what each one adds
+
+| Device type | Disk kept per device, MiB (measured) | Poll CPU per device, status poll / full poll, s (measured) |
+|---|---|---|
+| 48-port switch (52 interfaces, 38 in use) | 372.5 | 0.13 / 0.58 |
+| Router (8 interfaces, 200 routes) | 78.8 | not measured alone; inside the 0.30 core per 100 devices |
+| Firewall (12 interfaces, 10 VPN tunnels) | 100.7 | not measured alone; inside the 0.30 core per 100 devices |
+| Access point polled by Plexus (3 interfaces) | 46.2 | 0.11 / 0.31 |
+| Ping-only device | 18.1 | not measured (ping only) |
+| Device read from a vendor API (Meraki) | 0.05 | not polled over SNMP; API collection not measured |
+| Cloud resource (AWS) | 0.01 | not measured |
+
+Memory per device, from the 100 and 10,000 device runs *(worked out)*: the app grows by about 0.008 MiB per device
+and Postgres by about 0.024 MiB per device. A switch's disk is about 7 MiB per interface *(worked out)*.
+
+### Cost of syslog, flows and longer retention
+
+Kept figures are for the default retention of each table. They are *(worked out)* from the measured size per
+million rows, at the rate given.
+
+| Feed or setting | Disk added | Basis |
+|---|---|---|
+| Syslog at 1 message per second, 30 days (default) | 1,107 MiB (1.1 GiB) | worked out |
+| Syslog, each extra day at 1 message per second | 37 MiB | worked out |
+| Syslog at 1 message per second, 90 days | 3.2 GiB | worked out |
+| Flow records at 1 record per second, 48 hours (default) | 54 MiB | worked out |
+| Flow records, each extra day at 1 record per second | 27 MiB | worked out |
+| Hourly flow summaries, 90 days (default), per flow exporter | 60 MiB | worked out |
+| CPU of receiving and storing syslog and flows | not measured | not measured |
+
+A syslog message averages 136 characters in the test (94 to 159); longer messages cost more. The receive buffer
+lost messages at 1,500 a second on the busy test machine (measured), so a feed above that needs a check. Cost scales
+in a straight line with the days kept for each table: the SLA and daily tables keep 400 days by default, and
+`metric_samples` only 48 hours.
+
+### Disk by device type, syslog and flows
+
+To estimate the live data: add devices of each type times the kept size in the device table, syslog messages per
+second times 1,107 MiB, flow records per second times 54 MiB, 60 MiB per flow exporter, and about 31 MiB for an empty
+database and the poll log *(worked out)*. Current-state rows add up to 1 MiB per switch and 0.25 MiB for other
+devices *(worked out)*. The total is the live data; the sizes in the table above add room on top.
+
+### Worked examples
+
+The examples use the figures above. Their inputs are *(assumed)*: they show the method, not a survey.
+
+**1. Small office, 40 devices** *(assumed inputs)*: 12 switches, 1 router, 1 firewall, 15 access points polled, 8
+ping-only devices, 3 devices from a vendor API; syslog 0.5 messages a second; no flows; 5 signed-in users.
+
+- Server: 2 cores, 8 GiB, 40 GB disk. Live data about 5.9 GiB *(worked out)*.
+- CPU: 0.12 core of polling *(worked out)*, so one process with the defaults.
+- Syslog adds about 0.5 GiB over 30 days *(worked out)*.
+
+**2. Hospital campus, 1,500 devices** *(assumed inputs)*: 450 switches, 40 routers, 25 firewalls, 500 access points,
+485 ping-only devices (for example, medical equipment); syslog 100 messages a second; flows 300 records a second from
+30 exporters; 30 signed-in users (only 5 were measured, so the user load is *(assumed)*).
+
+- Central server: 4 cores, 8 GiB. Live data about 327 GiB *(worked out)*, so a 500 GB disk.
+- Syslog is about 108 GiB of that and flows about 18 GiB *(worked out)*.
+- CPU: 4.5 cores of polling *(worked out)*, so 6 processes: the central server and 5 remote pollers *(worked out)*.
+- Concurrency 16, since the answer times of the devices are not known; check with the poll settings in the server
+  sizing guide.
+- Syslog's and flows' CPU is not measured. The 4 cores leave room for it, but a real site should check its CPU
+  after a week *(assumed)*.
+
+**3. Large mixed network, 6,000 devices** *(assumed inputs)*: 1,500 switches, 150 routers, 60 firewalls, 1,800 access
+points, 1,490 ping-only devices, 1,000 from a vendor API; syslog 500 messages a second; flows 1,000 records a second
+from 60 exporters; 50 signed-in users *(assumed)*.
+
+- Central server: 4 cores, 8 GiB, 16 GiB if the history is kept for months *(worked out)*. Live data about 1,270 GiB
+  *(worked out)*, so a 2 TB disk. Syslog is about 540 GiB and flows about 56 GiB of that *(worked out)*.
+- CPU: 18 cores of polling for 6,000 devices *(worked out)*, so 24 processes: the central server and 23 remote
+  pollers *(worked out)*. The 500-device cap alone would need 10 pollers for 5,000 polled devices.
+- Syslog and flows at this rate, and 50 users, were not measured. Treat the central server's 4 cores and its
+  storage as a plan to be checked on the real site *(assumed)*.
+
+### Sizing checklist
+
+1. Count the devices Plexus polls, by type, and the devices read from a vendor API.
+2. Pick the row of [Sizes by company](#sizes-by-company) for the count, and add the syslog and flow rates.
+3. Estimate the live data with the method above, and check the disk has at least 1.5 times it.
+4. Run `docker stats` for a day after the start, and compare with the limits.
 
 ## Quick Start (Ubuntu, one command)
 
@@ -174,6 +320,9 @@ auto-generated by the setup script.
 | `POSTGRES_DB`              | `plexus`         | Database name                      |
 | `POSTGRES_USER`            | `plexus`         | Database user                      |
 | `POSTGRES_PASSWORD`        | (auto-generated) | Database password                  |
+| `PLEXUS_APP_MEMORY_LIMIT`  | `3g`             | Memory limit of the `plexus-app` container (see "Container memory limits") |
+| `POSTGRES_MEMORY_LIMIT`    | `2g`             | Memory limit of the `plexus-postgres` container |
+| `NGINX_MEMORY_LIMIT`       | `256m`           | Memory limit of the `plexus-nginx` container |
 | `POSTGRES_SHARED_BUFFERS`  | `512MB`          | Postgres `shared_buffers` (see "Postgres memory settings") |
 | `POSTGRES_EFFECTIVE_CACHE_SIZE` | `1GB`       | Postgres `effective_cache_size`    |
 | `POSTGRES_WORK_MEM`        | `8MB`            | Postgres `work_mem`                |
@@ -200,9 +349,32 @@ This starts 3 containers and mounts persistent state into Docker volumes (`/app/
 | `plexus-postgres` | PostgreSQL 16 database | 5432 (internal)             |
 | `plexus-nginx`    | HTTPS reverse proxy    | 443 (public), 80 (redirect) |
 
+### Container memory limits
+
+Each container has a memory limit, set in `.env`. Memory added to the server
+is not used until you raise them:
+
+| Container | Default | `.env` variable |
+|-----------|---------|-----------------|
+| `plexus-app` | `3g` | `PLEXUS_APP_MEMORY_LIMIT` |
+| `plexus-postgres` | `2g` | `POSTGRES_MEMORY_LIMIT` |
+| `plexus-nginx` | `256m` | `NGINX_MEMORY_LIMIT` |
+
+`deploy/setup.sh` reads the server's memory and writes these limits and the
+Postgres memory settings below into a new `.env`, leaving the larger of 1 GiB
+or an eighth of the memory to the operating system (an 8 GiB server gets the
+defaults above). It warns below 8 GiB, the smallest supported size
+(`agent-index/server-sizing.md`), and never changes an existing `.env`; it
+prints the values it would suggest instead.
+
+Use a number with `m` or `g`, for example `PLEXUS_APP_MEMORY_LIMIT=6g`. Apply
+a change with `docker compose up -d`. When you raise the Postgres limit, raise
+the Postgres memory settings below with it.
+
 ### Postgres memory settings
 
-The `postgres` service in `docker-compose.yml` has a 2 GB memory limit and
+The `postgres` service in `docker-compose.yml` has a 2 GB memory limit by
+default and
 starts Postgres with settings sized for it, instead of the stock 128 MB
 `shared_buffers`:
 

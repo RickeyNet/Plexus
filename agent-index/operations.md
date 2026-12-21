@@ -41,6 +41,8 @@ floor plans, software images), `plexus-postgres`, `plexus-geoip`; bind mounts `.
 `postgres`), `APP_SESSION_KEY_FILE`, `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_SOFTWARE_IMAGES_DIR`, `PLEXUS_UPDATES_DIR`,
 `PLEXUS_UPDATE_STATUS_DIR`, `APP_FLOW_ASN_DB`, `GEO_FLOOR_PLAN_DIR`, `FORWARDED_ALLOW_IPS` (= nginx's address).
 `deploy/nginx.conf` overwrites `X-Forwarded-For` with `$remote_addr`; the app trusts it only from nginx.
+Memory and CPU at 100 to 10,000 devices, and disk per device, syslog message and flow record:
+[server-sizing.md](server-sizing.md).
 
 ## `deploy/`
 

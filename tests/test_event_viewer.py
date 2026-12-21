@@ -6,10 +6,13 @@ retention setting ``event_retention_days``."""
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import UTC, datetime, timedelta
 
 import netcontrol.routes.state as state
 import routes.database as db
+from netcontrol.csv_cells import csv_text_cell
 from netcontrol.routes import metrics_engine
 
 from mcp_helpers import user_client
@@ -83,6 +86,127 @@ def test_text_and_time_search_paging_and_scope(admin):  # noqa: F811
     reader = user_client(admin, "ev-view-reader", features=["monitoring"], read_groups=[group_id])
     body = reader.get("/api/metrics/events", params={"q": "evview", "with_total": True}).json()
     assert body["total"] == 3 and all(e["host_id"] == host_id for e in body["events"])
+
+
+def _event_csv(response) -> list[list[str]]:
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "events.csv" in response.headers["content-disposition"]
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert rows[0][:3] == ["Received", "Type", "Severity"]
+    return rows
+
+
+def test_events_export_matches_the_list_filters_scope_and_pages(admin, monkeypatch):  # noqa: F811
+    portal = admin.raw.portal
+    group_id = portal.call(db.create_group, "grp-ev-export")
+    host_id = portal.call(db.add_host, group_id, "ev-export-core1", "192.0.2.211", "cisco_ios")
+    portal.call(
+        _insert,
+        [
+            ("192.0.2.211", host_id, "syslog", "error", "evexp link down", 60),
+            ("192.0.2.211", host_id, "syslog", "notice", "evexp =cmd|'x' configured", 120),
+            ("192.0.2.211", host_id, "syslog", "warning", "evexp old packet", 7200),
+            ("198.51.100.212", None, "syslog", "error", "evexp unknown sender", 180),
+            ("192.0.2.211", host_id, "trap", "warning", "evexp trap", 90),
+            ("192.0.2.211", host_id, "syslog", "info", "=evxf formula", 30),
+        ],
+    )
+
+    def exported(client, **params) -> list[str]:
+        return [r[9] for r in _event_csv(client.get("/api/metrics/events/export", params=params))[1:]]
+
+    def listed(client, **params) -> list[str]:
+        body = client.get("/api/metrics/events", params={**params, "limit": 5000, "with_total": True}).json()
+        assert body["total"] == len(body["events"])
+        return [csv_text_cell(e["message"]) for e in body["events"]]
+
+    for params in (
+        {"q": "evexp"},
+        {"q": "evexp", "event_type": "syslog"},
+        {"q": "evexp", "event_type": "trap"},
+        {"q": "evexp", "severity": "error"},
+        {"q": "evexp", "host_id": host_id},
+        {"q": "evexp", "since": _ago(3600)},
+        {"q": "evexp", "since": _ago(3 * 3600), "until": _ago(100)},
+        {"q": "ev-export-core1"},
+        {"q": "evexp%"},
+    ):
+        assert exported(admin, **params) == listed(admin, **params), params
+    assert len(exported(admin, q="evexp")) == 5
+    # A formula in a message is defused; the sender outside the inventory is marked.
+    rows = _event_csv(admin.get("/api/metrics/events/export", params={"q": "evexp"}))
+    assert any(r[9] == "evexp =cmd|'x' configured" for r in rows[1:])  # starts mid-text: unchanged
+    assert exported(admin, q="evxf") == ["'=evxf formula"]
+    unknown = next(r for r in rows[1:] if "unknown sender" in r[9])
+    assert unknown[4] == "198.51.100.212" and unknown[5] == "no"
+    # Same validation as the list.
+    assert admin.get("/api/metrics/events/export", params={"since": "yesterday"}).status_code == 400
+    assert admin.get("/api/metrics/events/export", params={"since": _ago(60), "until": _ago(120)}).status_code == 400
+
+    # Past the export's page size, each event once, in the list's order.
+    monkeypatch.setattr(metrics_engine, "_EVENT_EXPORT_PAGE", 2)
+    assert exported(admin, q="evexp") == listed(admin, q="evexp")
+    monkeypatch.setattr(metrics_engine, "_EVENT_EXPORT_PAGE", 5)  # divides exactly: the last fetch is empty
+    assert exported(admin, q="evexp") == listed(admin, q="evexp")
+
+    # A user limited to the host's group gets its events only.
+    reader = user_client(admin, "ev-export-reader", features=["monitoring"], read_groups=[group_id])
+    assert exported(reader, q="evexp") == listed(reader, q="evexp")
+    assert "evexp unknown sender" not in exported(reader, q="evexp") and len(exported(reader, q="evexp")) == 4
+    nomon = user_client(admin, "ev-export-nomon", features=["inventory"], read_groups=[group_id])
+    assert nomon.get("/api/metrics/events/export").status_code == 403
+
+
+def test_events_export_pages_through_events_with_the_same_receive_time(admin, monkeypatch):  # noqa: F811
+    portal = admin.raw.portal
+
+    async def store() -> None:
+        conn = await db.get_db()
+        try:
+            for i, stamp in enumerate(["2030-01-01 10:00:00"] * 5 + ["2030-01-01 09:00:00"] * 3 + ["2030-01-01 10:00:01"]):
+                await conn.execute(
+                    "INSERT INTO trap_syslog_events (source_ip, host_id, event_type, facility, severity, message, "
+                    "raw_data, received_at) VALUES ('192.0.2.231', NULL, 'syslog', '23', 'info', ?, '', ?)",
+                    (f"evtie {i}", stamp),
+                )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    portal.call(store)
+    listed = admin.get("/api/metrics/events", params={"q": "evtie", "limit": 5000, "with_total": True}).json()["events"]
+    expected = [e["message"] for e in listed]
+    assert len(expected) == 9
+    for page in (1, 2, 3, 4):  # boundaries fall inside each group of equal times
+        monkeypatch.setattr(metrics_engine, "_EVENT_EXPORT_PAGE", page)
+        got = [r[9] for r in _event_csv(admin.get("/api/metrics/events/export", params={"q": "evtie"}))[1:]]
+        assert got == expected, page
+
+
+def test_events_export_is_capped_and_ignores_events_that_arrive_meanwhile(admin, monkeypatch):  # noqa: F811
+    portal = admin.raw.portal
+    portal.call(_insert, [("192.0.2.221", None, "syslog", "info", f"evcap {i:02d}", 100 - i) for i in range(10)])
+    monkeypatch.setattr(metrics_engine, "EVENT_EXPORT_MAX_ROWS", 7)
+    monkeypatch.setattr(metrics_engine, "_EVENT_EXPORT_PAGE", 3)
+    rows = _event_csv(admin.get("/api/metrics/events/export", params={"q": "evcap"}))[1:]
+    # The newest 7 only, each once, newest first.
+    assert [r[9] for r in rows] == [f"evcap {i:02d}" for i in range(9, 2, -1)]
+
+    # An event stored between two page reads must not push a row onto the next page.
+    real = db.get_trap_syslog_events
+    state_ = {"calls": 0}
+
+    async def racing(*args, **kwargs):
+        state_["calls"] += 1
+        if state_["calls"] == 2:
+            await _insert([("192.0.2.221", None, "syslog", "info", "evcap arrived late", 0)])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(metrics_engine.db, "get_trap_syslog_events", racing)
+    monkeypatch.setattr(metrics_engine, "EVENT_EXPORT_MAX_ROWS", 100)
+    again = [r[9] for r in _event_csv(admin.get("/api/metrics/events/export", params={"q": "evcap"}))[1:]]
+    assert len(again) == len(set(again)) == 10 and "evcap arrived late" not in again
 
 
 def test_volume_by_severity_and_sender(admin):  # noqa: F811

@@ -18,6 +18,7 @@ import {
   useTopology,
   useTopologyOverlayStatus,
   useTopologyPositions,
+  useTopologyViews,
   type AuditSeverity,
   type ErrorSeverity,
   type StpState,
@@ -124,6 +125,8 @@ import {
   TopologySearchPanel,
   type HighlightTarget,
 } from './TopologySearchPanel';
+import { HOST_PARAM, NEIGHBORS_PARAM, groupIsKnown, matchingView, focusPlan, readFocus, readNeighbors, readGroup, readLayout, readOverlays, readViewState, viewParams, viewState } from './mapUrl';
+import { SavedViews } from './SavedViews';
 import {
   LAYOUT_OPTIONS,
   badgeText,
@@ -223,14 +226,17 @@ function tidySwatch(kind: keyof typeof TIDY_LINES) {
 export function Topology() {
   const qc = useQueryClient();
   const { confirm } = useDialogs();
-  const [groupFilter, setGroupFilter] = useState<string>('');
-  const [layout, setLayout] = useState<LayoutMode>('tidy');
+  // The map's group, layout, overlays and focused device are in the URL
+  // (`mapUrl.ts`), so a reload or a shared link opens the same view.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [urlGroup, setGroupFilter] = useState<string>(() => readGroup(searchParams));
+  const [layout, setLayout] = useState<LayoutMode>(() => readLayout(searchParams));
   const [labelsVisible, setLabelsVisible] = useState(false);
   // The phones, servers and cameras CDP / LLDP found on access ports stay off
   // the map until asked for: hundreds of leaves make a large map crawl.
   const [showEndDevices, setShowEndDevices] = useState(false);
-  const [utilOverlay, setUtilOverlay] = useState(false);
-  const [stpOverlay, setStpOverlay] = useState(false);
+  const [utilOverlay, setUtilOverlay] = useState(() => readOverlays(searchParams).util);
+  const [stpOverlay, setStpOverlay] = useState(() => readOverlays(searchParams).stp);
   // The VLAN field's raw text, so it can be cleared and retyped; the number is derived.
   const [stpVlanText, setStpVlanText] = useState('1');
   const stpVlan = parseBoundedInt(stpVlanText, 1, 4094, 1);
@@ -282,7 +288,7 @@ export function Topology() {
   const [changeBadge, setChangeBadge] = useState(0);
   const [stpBadge, setStpBadge] = useState(0);
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
-  const [statusOverlay, setStatusOverlay] = useState(false);
+  const [statusOverlay, setStatusOverlay] = useState(() => readOverlays(searchParams).status);
   // `?provider=<provider>` (the Dashboard's integration cards) opens the map
   // filtered to that integration; the parameter is dropped once read.
   const [linkedProvider, clearLinkedProvider] = useLinkedParam('provider');
@@ -292,11 +298,22 @@ export function Topology() {
   useEffect(() => clearLinkedProvider(), [clearLinkedProvider]);
   // `?host=<id>` (the Inventory host panel's Show on map) opens the map
   // zoomed in on that inventory device with its details open, once drawn.
-  const [linkedHost, clearLinkedHost] = useLinkedParam('host');
-  const pendingFocusRef = useRef<number | null>(linkedHost && /^\d+$/.test(linkedHost) ? Number(linkedHost) : null);
-  useEffect(() => clearLinkedHost(), [clearLinkedHost]);
+  // The parameter stays while that device's details are open (a reload focuses
+  // it again); one that is not a device id is dropped.
+  const pendingFocusRef = useRef<number | null>(readFocus(searchParams));
+  // `&neighbors=1` also lights the devices linked to it and dims the rest.
+  const pendingNeighborsRef = useRef<boolean>(readNeighbors(searchParams));
+  const setMapParams = useSetParams();
+  useEffect(() => {
+    // Only for a ?host= that is not a device id. The write is built from the
+    // parameters first rendered, so it also drops ?provider= (read above and
+    // dropped by its own write) rather than putting it back.
+    if (searchParams.has(HOST_PARAM) && pendingFocusRef.current == null) {
+      setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null, provider: null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
   // `?sources` (the Dashboard's source health chips) opens the Sources dialog.
-  const [searchParams, setSearchParams] = useSearchParams();
   const [sourcesOpen, setSourcesOpen] = useState(() => searchParams.has('sources'));
   const closeSources = useCallback(() => {
     setSourcesOpen(false);
@@ -335,6 +352,8 @@ export function Topology() {
   // Meraki tabs can mark the rows that matched.
   const [appliedSearch, setAppliedSearch] = useState('');
   const [highlightCount, setHighlightCount] = useState(0);
+  // The banner's own wording for a highlight that is not a search (a map link with neighbors).
+  const [highlightNote, setHighlightNote] = useState('');
   // null = automatic: all VPN tunnels on a small map, on demand on a large one.
   const [tunnelPref, setTunnelPref] = useState<boolean | null>(null);
 
@@ -400,10 +419,52 @@ export function Topology() {
     };
   }, []);
 
-  const groupId = groupFilter ? parseInt(groupFilter, 10) : null;
-  const topologyQuery = useTopology(groupId);
-  const positionsQuery = useTopologyPositions();
   const groupsQuery = useInventoryGroups();
+  // A group the link names that this account cannot see (or that is gone) is
+  // the all-groups map; the map waits for the group list to tell.
+  const groupKnown = groupIsKnown(urlGroup, groupsQuery.isError ? null : groupsQuery.data?.map((g) => g.id));
+  const groupFilter = groupKnown ? urlGroup : '';
+  const groupPending = !!urlGroup && groupsQuery.isPending;
+  const groupId = groupFilter ? parseInt(groupFilter, 10) : null;
+  const topologyQuery = useTopology(groupId, !groupPending);
+  const positionsQuery = useTopologyPositions();
+  useEffect(() => {
+    const changes = viewParams(groupFilter, layout, { util: utilOverlay, stp: stpOverlay, status: statusOverlay });
+    const changed = Object.entries(changes).some(([k, v]) => (searchParams.get(k) ?? null) !== v);
+    if (changed) setMapParams(changes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- written when the view changes, not when the URL does
+  }, [groupFilter, layout, utilOverlay, stpOverlay, statusOverlay]);
+  useEffect(() => {
+    if (!groupKnown) flash('That group is not available, showing all groups');
+  }, [groupKnown]);
+  // The focused device: the open details of an inventory device, kept in `?host=`.
+  const focusedHost = typeof detailsNode?.id === 'number' ? detailsNode.id : null;
+  useEffect(() => {
+    if (pendingFocusRef.current != null) return;
+    if (searchParams.get(HOST_PARAM) !== (focusedHost == null ? null : String(focusedHost))) {
+      setMapParams({
+        [HOST_PARAM]: focusedHost == null ? null : String(focusedHost),
+        ...(focusedHost == null || focusedHost !== readFocus(searchParams) ? { [NEIGHBORS_PARAM]: null } : {}),
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the details only
+  }, [focusedHost]);
+  // The user's saved views: applying one sets the group, layout and overlays
+  // (the URL follows); a group this account cannot see falls back to all groups.
+  const savedViews = useTopologyViews();
+  const overlaysNow = { util: utilOverlay, stp: stpOverlay, status: statusOverlay };
+  const [pickedViewId, setPickedViewId] = useState<number | null>(null);
+  const currentView = matchingView(savedViews.data ?? [], groupFilter, layout, overlaysNow, pickedViewId);
+  const applySavedView = (view: { id?: number; state: Parameters<typeof readViewState>[0] }) => {
+    setPickedViewId(view.id ?? null);
+    const next = readViewState(view.state);
+    const visible = groupsQuery.isError ? null : groupsQuery.data?.map((g) => g.id);
+    setGroupFilter(groupIsKnown(next.group, visible) ? next.group : '');
+    setLayout(next.layout);
+    setUtilOverlay(next.overlays.util);
+    setStpOverlay(next.overlays.stp);
+    setStatusOverlay(next.overlays.status);
+  };
   const savePositions = useSaveTopologyPositions();
   const deletePositions = useDeleteTopologyPositions();
   const stpScan = useDiscoverTopologyStp();
@@ -1248,7 +1309,13 @@ export function Topology() {
       refreshCrowdedSites();
       // A highlight dims colours the refresh may just have replaced: it is
       // dropped (a path is drawn again by its own effect).
-      if (originalColorsRef.current) restoreOriginalColors();
+      if (originalColorsRef.current) {
+        restoreOriginalColors();
+        // The lit devices are gone, so the banner and the address must not claim them.
+        setHighlightCount(0);
+        setHighlightNote('');
+        if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
+      }
       network.redraw();
       return false;
     }
@@ -1533,11 +1600,27 @@ export function Topology() {
     const target = pendingFocusRef.current;
     if (target != null) {
       pendingFocusRef.current = null;
-      if (nodesDSRef.current?.get(target as never)) {
+      const withNeighbors = pendingNeighborsRef.current;
+      pendingNeighborsRef.current = false;
+      const plan = focusPlan(
+        data?.edges ?? [],
+        (id) => !!nodesDSRef.current?.get(id as never),
+        target,
+        nodeMetaRef.current.get(target)?.raw.label ?? 'That device',
+        withNeighbors,
+      );
+      if (plan.kind === 'focus') {
         focusNode(target);
+        if (plan.banner) {
+          setHighlightCount(plan.lit.length);
+          setHighlightNote(plan.banner);
+          applySearchHighlight({ nodeIds: plan.lit, ports: [] });
+        }
+        if (plan.notice) flash(plan.notice);
         return;
       }
-      flash('That device is not on the map with the current filters');
+      flash(plan.notice);
+      setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null });
     }
     network.fit({ animation: duration ? { duration, easingFunction: 'easeInOutQuad' } : false });
   }
@@ -2580,15 +2663,19 @@ export function Topology() {
     if (searchPanelOpen) setSearchPanelOpen(false);
     setAppliedSearch(search);
     setHighlightCount(searchResults.length);
+    setHighlightNote('');
     applySearchHighlight({ nodeIds: searchResults.map((r) => r.node.id), ports: [] });
     setSearchResultsVisible(false);
   }
 
   function clearSearchHighlight() {
     setHighlightCount(0);
+    setHighlightNote('');
     setAppliedSearch('');
     setSearch('');
     applySearchHighlight(null);
+    // A neighbors link's highlight is in the address too; a reload must not light it again.
+    if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
   }
 
   function handleSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -2878,6 +2965,7 @@ export function Topology() {
               </span>
             </MenuItem>
           </Menu>
+          <SavedViews selected={currentView} state={viewState(groupFilter, layout, overlaysNow)} onApply={applySavedView} />
           <ExportMenu
             onPNG={handleExportPNG}
             onSVG={handleExportSVG}
@@ -2893,7 +2981,7 @@ export function Topology() {
 
         {highlightCount > 0 && (
           <div className="card card-sm" style={{ borderLeft: '3px solid var(--primary)' }}>
-            {highlightCount} device{highlightCount === 1 ? '' : 's'} matching “{appliedSearch}” highlighted. Click one to see the matching details.
+            {highlightNote || `${highlightCount} device${highlightCount === 1 ? '' : 's'} matching “${appliedSearch}” highlighted. Click one to see the matching details.`}
             <button type="button" className="btn btn-sm btn-secondary" onClick={clearSearchHighlight} style={{ marginLeft: '0.6rem' }}>Clear</button>
           </div>
         )}

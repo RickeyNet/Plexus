@@ -4,6 +4,7 @@
 
 export const THEME_KEY = 'plexus-theme';
 export const SPACE_INTENSITY_KEY = 'plexus_space_intensity';
+export const NEW_UI_KEY = 'plexus-new-ui';
 
 export const VALID_THEMES = [
   'forest',
@@ -16,6 +17,10 @@ export const VALID_THEMES = [
   'voyager',
   'matrix',
   '1998',
+  'ion',
+  'plasma',
+  'pulse',
+  'lime',
 ] as const;
 export type ThemeName = (typeof VALID_THEMES)[number];
 
@@ -33,6 +38,10 @@ export const THEME_LABELS: Record<ThemeName, string> = {
   voyager: 'Voyager',
   matrix: 'Matrix',
   '1998': '1998',
+  ion: 'Ion',
+  plasma: 'Plasma',
+  pulse: 'Pulse',
+  lime: 'Lime',
 };
 
 export const DEFAULT_THEME: ThemeName = 'sandstone';
@@ -84,6 +93,23 @@ export function readSavedSpaceIntensity(): SpaceIntensity {
   return isIntensity(v) ? v : DEFAULT_SPACE_INTENSITY;
 }
 
+/** The new interface is off unless the browser saved 'on'. */
+export function readSavedNewUi(): boolean {
+  return safeGet(NEW_UI_KEY) === 'on';
+}
+
+/** Sets `data-ui="next"` on the root element when on; removes it when off. */
+function setNewUiAttribute(on: boolean): void {
+  if (on) document.documentElement.setAttribute('data-ui', 'next');
+  else document.documentElement.removeAttribute('data-ui');
+}
+
+/** Sets the root attribute and saves the choice (used by the switch). */
+export function applyNewUi(on: boolean): void {
+  setNewUiAttribute(on);
+  safeSet(NEW_UI_KEY, on ? 'on' : 'off');
+}
+
 export function applyTheme(theme: ThemeName): void {
   document.documentElement.setAttribute('data-theme', theme);
   safeSet(THEME_KEY, theme);
@@ -103,4 +129,5 @@ export function initAppearance(): void {
   initPerformanceMode();
   applyTheme(readSavedTheme());
   applySpaceIntensity(readSavedSpaceIntensity());
+  setNewUiAttribute(readSavedNewUi()); // read only: don't write back what was just read
 }

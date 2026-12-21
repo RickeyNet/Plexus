@@ -478,6 +478,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `IpsecPeersSection`: The IPsec peers the Cisco tunnel read tracks on the host (seen up, or in its configuration backup) with their state at the last poll, and "Stop tracking" for a peer removed on purpose. Nothing for a host the read does not apply to, or with no peer.
 
+## netcontrol/static/frontend/src/pages/DeviceDetail/interfaceTable.ts
+
+- `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.
@@ -523,6 +527,8 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: How long an open trace must stay put before its URL is written.
 - `Topology.applyDetail`: With their place as it is now: an update must not move a dragged node.
 - `Topology.renderGraph`: A fit queued for the instance just replaced must not fire on this one.
+- `Topology.renderGraph`: The lit devices are gone, so the banner and the address must not claim them.
+- `Topology.clearSearchHighlight`: A neighbors link's highlight is in the address too; a reload must not light it again.
 - `Topology`: Top edge in the page, not in the viewport: scrolling must not resize the map.
 
 ## netcontrol/static/frontend/src/pages/Topology/helpers.ts

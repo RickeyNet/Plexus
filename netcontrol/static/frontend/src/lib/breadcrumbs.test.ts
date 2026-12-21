@@ -20,6 +20,14 @@ describe('breadcrumbTrail', () => {
     ]);
   });
 
+  it('names every Changes tab, including Change Log', () => {
+    expect(breadcrumbTrail('/change-management')[1]).toEqual({ label: 'Risk Analysis' });
+    expect(breadcrumbTrail('/change-management/changelog')).toEqual([
+      { label: 'Changes', to: '/change-management' },
+      { label: 'Change Log' },
+    ]);
+  });
+
   it('links a tab back to its page', () => {
     expect(breadcrumbTrail('/monitoring/alerts')).toEqual([
       { label: 'Monitoring', to: '/monitoring' },

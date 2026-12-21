@@ -15,6 +15,7 @@ import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
 import { FlowAsnAttribution, FlowTalkerAddress } from '@/pages/NetworkTools/FlowAsnDetails';
 import { FlowApplicationsTable } from '@/pages/NetworkTools/FlowApplicationsTable';
 import { flowInterfaceLabel, formatBytes } from '@/pages/NetworkTools/formatting';
+import { useDeviceName } from './useDeviceName';
 import {
   FLOW_RANGES,
   FlowConversation,
@@ -424,6 +425,7 @@ function InterfacesView({
 // ── Timeline ────────────────────────────────────────────────────────────────
 
 function TimelineView({ scope }: { scope: FlowScope }) {
+  const deviceName = useDeviceName(scope.hostId);
   const timeline = useFlowTimeline(scope);
   const hours = scope.hours;
 
@@ -451,7 +453,13 @@ function TimelineView({ scope }: { scope: FlowScope }) {
   return (
     <div className="card-inset">
       <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.95rem' }}>Traffic over time</h4>
-      <TimeSeriesChart series={series} area yAxisName="bps" height={300} />
+      <TimeSeriesChart
+        series={series}
+        downloadName={`Flow traffic ${deviceName}${scope.ifName ? ` ${scope.ifName}` : ''}`}
+        area
+        yAxisName="bps"
+        height={300}
+      />
       <div className="text-muted" style={{ fontSize: '0.78rem', marginTop: '0.25rem' }}>
         Bucket size: {bucketMinutes} min. Bytes are normalised to bps assuming a full bucket
         - the last bucket may underestimate if it hasn't closed yet.

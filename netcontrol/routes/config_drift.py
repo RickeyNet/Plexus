@@ -26,6 +26,7 @@ from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.db_errors import client_error_for
 from netcontrol.object_scope import (
+    HOST_NOT_FOUND,
     ObjectScope,
     group_filter,
     request_scope,
@@ -60,6 +61,7 @@ from netcontrol.routes.shared import (
     limit_websocket,
     require_credential_access,
     supervise_task,
+    time_window,
     verify_ws_session,
 )
 from netcontrol.telemetry import configure_logging, increment_metric, redact_value
@@ -1277,6 +1279,22 @@ async def delete_config_snapshot_endpoint(snapshot_id: int, request: Request):
 
 
 # ── Routes: Drift Events ─────────────────────────────────────────────────────
+
+
+@router.get("/api/config-drift/hosts/{host_id}/change-marks")
+@scoped("host")
+async def host_config_change_marks(
+    request: Request,
+    host_id: int,
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+):
+    """The config changes detected on one host from ``start`` to ``end``
+    (ISO 8601; both kept; no offset: UTC; 400 for anything else; default the last day), for the
+    marks on the device charts: no diff text, and no other host's changes."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    since, until = time_window(start, end)
+    return {"changes": await db.get_host_config_change_marks(host_id, since, until)}
 
 
 @router.get("/api/config-drift/events")

@@ -117,45 +117,44 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 ## `interface_stats`
 
 - Created in: base schema
-- Queries (5):
+- Queries (6):
   - `routes/db/flows.py`: `get_flow_interface_names`
+  - `routes/db/inventory.py`: `search_interfaces`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
   - `routes/db/topology.py`: `get_interface_stats_by_hosts`, `get_interface_stats_for_host`, `upsert_interface_stats_batch`
-- Callers (14):
-  - `netcontrol/routes/circuits.py:_with_utilisation` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/flow_collector.py:_flow_interface` uses `get_flow_interface_names`
-  - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/metrics_engine.py:store_interface_ts_from_poll` uses `upsert_interface_stats_batch`
-  - `netcontrol/routes/monitoring.py:_critical_interfaces_payload` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_stats_by_hosts`
-  - `netcontrol/routes/routing.py:compliance_report` uses `hosts_with_neighbor_discovery`
-  - `netcontrol/routes/routing.py:suggestions` uses `hosts_with_neighbor_discovery` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_interface_stats_by_hosts`
-  - `netcontrol/routes/topology.py:_compute_util_map_and_links` uses `get_interface_stats_by_hosts`
-  - `netcontrol/routes/topology.py:_topology_stat_rows` uses `get_interface_stats_for_host`
-  - `netcontrol/routes/topology.py:_write_links_and_stats` uses `upsert_interface_stats_batch`
-  - `netcontrol/telemetry_receiver.py:_fill_if_indexes` uses `get_interface_stats_for_host`
-  - `netcontrol/telemetry_receiver.py:store_samples` uses `get_interface_stats_for_host`
-- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py`, `tests/test_interface_rules.py` (+1)
+- Callers (16 in 9 files):
+  - `netcontrol/routes/circuits.py`: `_with_utilisation`
+  - `netcontrol/routes/flow_collector.py`: `_flow_interface`
+  - `netcontrol/routes/global_search.py`: `search`
+  - `netcontrol/routes/metrics_engine.py`: `compute_interface_rates`, `store_interface_ts_from_poll`
+  - `netcontrol/routes/monitoring.py`: `_alert_interface_index`, `_critical_interfaces_payload`
+  - `netcontrol/routes/path_details.py`: `_attach_interfaces`
+  - `netcontrol/routes/routing.py`: `compliance_report`, `suggestions`
+  - `netcontrol/routes/topology.py` (4): `_build_topology`, `_compute_util_map_and_links`, `_topology_stat_rows` (+1)
+  - `netcontrol/telemetry_receiver.py`: `_fill_if_indexes`, `store_samples`
+- Routes (2): `GET /api/routing/suggestions`, `GET /api/search`
+- Requested by (2): `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
+- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+3)
 
 ## `interface_ts`
 
 - Created in: base schema, 0200_interface_history_tiers
-- Queries (19):
+- Queries (21):
   - `routes/db/billing.py`: `get_billing_samples_for_period`, `get_billing_samples_start`
   - `routes/db/interface_history.py`: `interface_ts_heaps_before`, `interface_window_p95`, `rollup_interface_tier`
-  - `routes/db/metrics.py` (13): `_interface_latest`, `_interface_parts_sql`, `_top_interfaces_from_rollups` (+10)
+  - `routes/db/metrics.py` (14): `_interface_latest`, `_interface_parts_sql`, `_top_interfaces_from_rollups` (+11)
+  - `routes/db/monitoring.py`: `get_top_flapping_interfaces`
   - `routes/db/reporting.py`: `generate_interface_report_data`
-- Callers (12 in 6 files):
+- Callers (14 in 6 files):
   - `netcontrol/interface_history.py`: `run_tier_rollup`
   - `netcontrol/routes/billing.py`: `_partial_from`, `generate_billing_for_circuit`, `get_period_usage`
-  - `netcontrol/routes/dashboards.py`: `dashboard_top_interfaces_api`
+  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`, `dashboard_top_interface_utilization_api`, `dashboard_top_interfaces_api`
   - `netcontrol/routes/metrics_engine.py`: `interface_timeseries`, `run_interface_rollup`, `store_interface_ts_from_poll`
   - `netcontrol/routes/monitoring.py`: `interface_utilization_summary_api`, `port_detail_api`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
-- Routes (6): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary`, `GET /api/metrics/interfaces/{host_id}`, `GET /api/reports/export/interface`
-- Requested by (3): `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/reports.ts:useBillingPeriodUsage`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+11)
+- Routes (8): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interface-flaps`, `GET /api/dashboard/top-interface-utilization`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary` (+2)
+- Requested by (6): `api/dashboard.ts:useTopInterfaceFlaps`, `api/dashboard.ts:useTopInterfaceUtilization`, `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+13)
 
 ## `interface_ts_rollup_coverage`
 

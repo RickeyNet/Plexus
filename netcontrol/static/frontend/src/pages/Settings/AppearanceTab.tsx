@@ -1,8 +1,10 @@
 import { useState } from 'react';
 
 import {
+  applyNewUi,
   applySpaceIntensity,
   applyTheme,
+  readSavedNewUi,
   readSavedSpaceIntensity,
   readSavedTheme,
   SPACE_INTENSITY_OPTIONS,
@@ -25,6 +27,12 @@ const INTENSITY_LABELS: Record<SpaceIntensity, string> = {
 export function AppearanceTab() {
   const [theme, setTheme] = useState<ThemeName>(readSavedTheme);
   const [intensity, setIntensity] = useState<SpaceIntensity>(readSavedSpaceIntensity);
+  const [newUi, setNewUi] = useState<boolean>(readSavedNewUi);
+
+  function onNewUi(value: boolean) {
+    setNewUi(value);
+    applyNewUi(value);
+  }
 
   function onTheme(value: ThemeName) {
     setTheme(value);
@@ -68,6 +76,19 @@ export function AppearanceTab() {
             ))}
           </select>
           <div className="form-help">How strongly the space-depth background effect shows behind the page.</div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="appearance-new-ui">
+            <input
+              id="appearance-new-ui"
+              type="checkbox"
+              checked={newUi}
+              onChange={(e) => onNewUi(e.target.checked)}
+            />{' '}
+            Try the new interface
+          </label>
+          <div className="form-help">Switches to the new look in this browser. Turn it off here to go back.</div>
         </div>
       </SettingList>
     </div>

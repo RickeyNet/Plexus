@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MONITORING_PAGE_SIZE, type MonitoringPoll, monitoringPollsPath } from '@/api/monitoring';
+import { MONITORING_PAGE_SIZE, type MonitoringPoll, monitoringPollsExportPath, monitoringPollsPath } from '@/api/monitoring';
 
 import { DevicesTab } from './DevicesTab';
 
@@ -200,5 +200,14 @@ describe('DevicesTab', () => {
     expect(render()).toContain('Poll Now');
     auth.current = READ_ONLY;
     expect(render()).not.toContain('Poll Now');
+  });
+
+  it('offers the list as a CSV file with the same search and filters, not the page', () => {
+    const html = render('/monitoring?q=edge&offset=200&problems=1&down=vpn_down&by=remote');
+    expect(html).toContain(
+      'href="/api/monitoring/polls/export?q=edge&amp;all_hosts=true&amp;monitored_by=remote&amp;down=vpn_down&amp;problems=true"',
+    );
+    expect(html).toContain('download="devices.csv"');
+    expect(monitoringPollsExportPath({ all_hosts: true })).toBe('/api/monitoring/polls/export?all_hosts=true');
   });
 });

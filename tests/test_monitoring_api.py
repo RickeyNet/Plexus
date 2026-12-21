@@ -1168,6 +1168,85 @@ def test_manual_poll_while_a_sweep_runs_answers_409(monkeypatch, request):
     assert calls == [True, True]
 
 
+def test_one_device_poll_checks_write_and_object_access(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    elsewhere = asyncio.run(db.create_group("poll-elsewhere"))
+    lock = _fresh_fleet_lock(monkeypatch)
+    calls: list[tuple[bool, frozenset | None]] = []
+
+    async def fake_once(*, force=False, host_ids=None):
+        calls.append((force, host_ids))
+        return {"enabled": True, "hosts_polled": 1, "alerts_created": 2, "errors": 0}
+
+    monkeypatch.setattr(monitoring, "_run_monitoring_poll_once", fake_once)
+    url = f"/api/monitoring/hosts/{w['one']}/poll-now"
+
+    # Read-only on its group, no monitoring write, another group, an unknown host.
+    read_only = user_client(admin, "poll-reader", features=["monitoring", "monitoring.write"], read_groups=[w["group"]])
+    assert read_only.post(url).status_code == 403
+    no_write = user_client(admin, "poll-nowrite", features=["monitoring"], write_groups=[w["group"]])
+    assert no_write.post(url).status_code == 403
+    other = user_client(admin, "poll-other", features=["monitoring", "monitoring.write"], write_groups=[elsewhere])
+    assert other.post(url).status_code == 404
+    assert admin.post("/api/monitoring/hosts/999999/poll-now").status_code == 404
+    assert calls == []
+
+    # A writer of the group polls that one device, even while a fleet sweep runs.
+    writer = user_client(admin, "poll-writer", features=["monitoring", "monitoring.write"], write_groups=[w["group"]])
+    asyncio.run(lock.acquire())
+    resp = writer.post(url)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["host_id"] == w["one"] and body["hosts_polled"] == 1 and body["message"] == ""
+    assert calls == [(True, frozenset({w["one"]}))]
+    assert lock.locked()
+
+
+def test_one_device_poll_says_why_it_was_not_polled(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+
+    async def fake_once(*, force=False, host_ids=None):
+        return {
+            "enabled": True,
+            "hosts_polled": 0,
+            "alerts_created": 0,
+            "errors": 0,
+            "remote_message": "Polled by Remote A.",
+        }
+
+    monkeypatch.setattr(monitoring, "_run_monitoring_poll_once", fake_once)
+    resp = admin.post(f"/api/monitoring/hosts/{w['one']}/poll-now")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["message"] == "Polled by Remote A."
+
+
+def test_one_device_poll_failure_and_plain_fallback_messages(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    answers = [
+        {"enabled": True, "hosts_polled": 0, "alerts_created": 0, "errors": 1},
+        {"enabled": True, "hosts_polled": 0, "alerts_created": 0, "errors": 0},
+    ]
+
+    async def fake_once(*, force=False, host_ids=None):
+        return answers.pop(0)
+
+    monkeypatch.setattr(monitoring, "_run_monitoring_poll_once", fake_once)
+    url = f"/api/monitoring/hosts/{w['one']}/poll-now"
+    failed = admin.post(url).json()["message"]
+    assert "failed or timed out" in failed and "no SNMP" not in failed
+    assert "application log" in failed and "Poll history" not in failed
+    assert "no SNMP or ping monitoring" in admin.post(url).json()["message"]
+
+
 def test_fleet_poll_lock_is_released_when_the_poll_fails(monkeypatch, request):
     from netcontrol.routes import monitoring
 
@@ -1437,3 +1516,149 @@ async def test_a_sweep_does_not_store_a_reading_another_sweep_took(monkeypatch):
     result = await monitoring._run_monitoring_poll_once(force=True)
     assert (result["hosts_polled"], result["alerts_created"]) == (1, 2)
     assert polls == [7] and seen == {"stored": [7], "backoff": [(7, True)]}
+
+
+# ── Alert marks of one device ────────────────────────────────────────────────
+
+
+def _alert_marks_world() -> dict[str, int]:
+    """Two hosts. Host one: an alert raised inside the window and cleared
+    after it, one raised before and cleared inside it, one wholly before, one
+    wholly after. Host two: an alert inside the window, plus 600 newer ones."""
+
+    async def _seed() -> dict[str, int]:
+        conn = await pg_raw.connect()
+        try:
+            group = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('marks') RETURNING id")
+            w = {"group": group}
+            for key, name, ip in (("one", "marks-one", "192.0.2.31"), ("two", "marks-two", "192.0.2.32")):
+                w[key] = await conn.fetchval(
+                    "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, $2, $3) RETURNING id",
+                    group,
+                    name,
+                    ip,
+                )
+
+            async def alert(host: int, metric: str, created: str, cleared: str | None, n: int = 0) -> None:
+                await conn.execute(
+                    """INSERT INTO monitoring_alerts (host_id, alert_type, metric, message, severity, dedup_key,
+                                                      created_at, cleared_at)
+                       VALUES ($1, 'threshold', $2, $2 || ' high', 'warning', $3, $4, $5)""",
+                    host,
+                    metric,
+                    f"{host}:{metric}:{n}",
+                    created,
+                    cleared,
+                )
+
+            await alert(w["one"], "inside", "2026-01-02 10:00:00", "2026-01-03 09:00:00")
+            await alert(w["one"], "clears_inside", "2026-01-01 23:00:00", "2026-01-02 11:00:00")
+            await alert(w["one"], "before", "2026-01-01 01:00:00", "2026-01-01 02:00:00")
+            await alert(w["one"], "after", "2026-01-02 13:00:00", None)
+            await alert(w["one"], "at_edge", "2026-01-02 12:00:00", None)
+            await alert(w["two"], "other_host", "2026-01-02 10:30:00", None)
+            for i in range(600):
+                await alert(w["two"], f"busy{i}", "2026-01-02 11:30:00", None, i)
+            return w
+        finally:
+            await conn.close()
+
+    return asyncio.run(_seed())
+
+
+def test_host_alert_marks_return_only_that_hosts_alerts_in_the_window(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    window = {"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"}
+
+    resp = client.get(f"/api/monitoring/hosts/{w['one']}/alert-marks", params=window)
+    assert resp.status_code == 200, resp.text
+    metrics = sorted(a["metric"] for a in resp.json()["alerts"])
+    # Raised in the window, cleared in it, and on the end edge; never before, after, or host two's.
+    assert metrics == ["at_edge", "clears_inside", "inside"]
+
+    other = client.get(f"/api/monitoring/hosts/{w['two']}/alert-marks", params=window).json()["alerts"]
+    assert len(other) == 500 and "inside" not in {a["metric"] for a in other}
+
+    assert (
+        client.get(f"/api/monitoring/hosts/{w['one']}/alert-marks", params={**window, "start": "soon"}).status_code
+        == 400
+    )
+    assert client.get("/api/monitoring/hosts/987654/alert-marks", params=window).json() == {"alerts": []}
+
+
+def test_host_alert_marks_follow_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    elsewhere = asyncio.run(db.create_group("marks-elsewhere"))
+    scoped = user_client(admin, "marks-reader", features=["monitoring"], read_groups=[elsewhere])
+    resp = scoped.get(
+        f"/api/monitoring/hosts/{w['one']}/alert-marks",
+        params={"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"},
+    )
+    assert resp.status_code == 404
+
+
+def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+
+    async def _seed() -> dict[str, int]:
+        hidden_group = await db.create_group("neighbors-hidden")
+        conn = await pg_raw.connect()
+        try:
+            hidden = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'hidden-sw', '192.0.2.77') RETURNING id",
+                hidden_group,
+            )
+        finally:
+            await conn.close()
+        # one -> two (resolved), one -> hidden (other group), one -> phone (not in inventory),
+        # hidden -> one (seen from the other side), two lists one back.
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/1", w["two"], "192.0.2.32", "marks-two", "Gi0/2", "cdp"
+        )
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/3", hidden, "192.0.2.77", "hidden-sw", "Gi0/9", "cdp"
+        )
+        await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/4", None, "192.0.2.90", "phone-1", "eth0", "lldp")
+        await db.upsert_topology_link(
+            hidden, "192.0.2.77", "Gi0/8", w["one"], "192.0.2.31", "marks-one", "Gi0/5", "cdp"
+        )
+        await db.upsert_topology_link(
+            w["two"], "192.0.2.32", "Gi0/2", w["one"], "192.0.2.31", "marks-one", "Gi0/1", "cdp"
+        )
+        # never resolved to a host, but it is the hidden device (by name / by address)
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/6", None, "192.0.2.150", "Hidden-SW", "Gi0/7", "cdp"
+        )
+        await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/10", None, "192.0.2.77", "other-name", "e1", "lldp")
+        # the hidden device again, announcing its name with a domain
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/11", None, "192.0.2.151", "Hidden-SW.example.com", "Gi0/12", "lldp"
+        )
+        return {"hidden": hidden}
+
+    ids = asyncio.run(_seed())
+    url = f"/api/monitoring/hosts/{w['one']}/neighbors"
+
+    rows = admin.get(url).json()["neighbors"]
+    by_name = {r["neighbor_name"]: r for r in rows}
+    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1", "Hidden-SW", "other-name", "Hidden-SW.example.com"}
+    assert by_name["marks-two"]["neighbor_host_id"] == w["two"]
+    assert by_name["marks-two"]["local_interface"] == "Gi0/1" and by_name["marks-two"]["neighbor_interface"] == "Gi0/2"
+    assert by_name["phone-1"]["neighbor_host_id"] is None
+    assert len(rows) == 7
+
+    reader = user_client(admin, "neighbors-reader", features=["monitoring"], read_groups=[w["group"]])
+    scoped_rows = reader.get(url).json()["neighbors"]
+    assert {r["neighbor_name"] for r in scoped_rows} == {"marks-two", "phone-1"}
+    assert ids["hidden"] not in {r["neighbor_host_id"] for r in scoped_rows}
+    assert "192.0.2.77" not in reader.get(url).text
+    assert "idden-" not in reader.get(url).text and "other-name" not in reader.get(url).text
+
+    other = user_client(
+        admin, "neighbors-other", features=["monitoring"], read_groups=[asyncio.run(db.create_group("nb-else"))]
+    )
+    assert other.get(url).status_code == 404
+    assert admin.get("/api/monitoring/hosts/999999/neighbors").status_code == 404

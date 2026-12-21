@@ -37,6 +37,8 @@ export interface RowSelection<K> {
   /** Ticks every row listed now, or clears them all. */
   toggleAll: (on: boolean) => void;
   clear: () => void;
+  /** Unticks these keys and keeps the rest of the selection. */
+  deselect: (keys: Iterable<K>) => void;
 }
 
 /**
@@ -53,5 +55,10 @@ export function useRowSelection<K>(listed: readonly K[]): RowSelection<K> {
     toggle: (key, on) => setPicked(withKey(selected, key, on)),
     toggleAll: (on) => setPicked(new Set(on ? listed : [])),
     clear: () => setPicked(new Set()),
+    deselect: (keys) =>
+      setPicked((prev) => {
+        const drop = new Set(keys);
+        return new Set([...prev].filter((k) => !drop.has(k)));
+      }),
   };
 }

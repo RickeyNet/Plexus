@@ -74,7 +74,7 @@ export function UtilizationTrend({ subnet, vrf }: Props) {
     body = (
       <div className="stack stack-sm">
         {points.length >= 2 ? (
-          <TimeSeriesChart series={series} unit="%" yMin={0} yMax={100} height={180} />
+          <TimeSeriesChart series={series} downloadName={`Subnet use ${subnet}${vrf ? ` ${vrf}` : ''}`} unit="%" yMin={0} yMax={100} height={180} />
         ) : (
           <div className="text-muted" style={{ fontSize: '0.9em' }}>
             One snapshot so far; the chart appears from the second.

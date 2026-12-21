@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { availabilityExportPath } from '@/api/monitoring';
+
 import { AvailabilityTab } from './AvailabilityTab';
 
 const state = vi.hoisted(() => ({ calls: [] as { hook: string; args: unknown[] }[] }));
@@ -99,6 +101,14 @@ describe('AvailabilityTab', () => {
     expect(html).toMatch(/<option value="30" selected="">Last 30 days<\/option>/);
     expect(html).toMatch(/<option value="4" selected="">/);
     expect(state.calls.find((c) => c.hook === 'summary')?.args).toEqual([4, 30]);
+  });
+
+  it('offers the list as a CSV file for the period and group shown', () => {
+    const html = render('/monitoring/availability?days=30&group=4');
+    expect(html).toContain('href="/api/availability/summary/export?group_id=4&amp;days=30"');
+    expect(html).toContain('download="availability.csv"');
+    expect(render()).toContain('href="/api/availability/summary/export?days=7"');
+    expect(availabilityExportPath(null, 90)).toBe('/api/availability/summary/export?days=90');
   });
 
   it('lands an old table tab link (`?view=`) on the one page', () => {

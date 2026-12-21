@@ -57,6 +57,7 @@ describe('compareSeries', () => {
       color: 'var(--info)',
       dashed: true,
       area: false,
+      shifted: true,
     });
     expect(series[3]).toMatchObject({ name: 'Out (previous)', color: 'var(--success)' });
     expect(series[3].data).toEqual([{ time: '2026-10-20T11:30:00.000Z', value: 2 }]);

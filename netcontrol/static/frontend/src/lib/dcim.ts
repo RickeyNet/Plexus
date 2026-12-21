@@ -108,6 +108,8 @@ export interface FieldSpec {
   help?: string;
   min?: number;
   max?: number;
+  /** `select`: send the chosen value as a number (the server expects an integer). */
+  numeric?: boolean;
 }
 
 /**
@@ -130,6 +132,7 @@ export function fieldValue(field: FieldSpec, raw: string | boolean): { value?: u
     return { value: n };
   }
   if (field.required && text === '') return { error: `${field.label} is required.` };
+  if (field.kind === 'select' && field.numeric && text !== '') return { value: Number(text) };
   return { value: text };
 }
 
