@@ -5,8 +5,8 @@ Complete instructions for deploying Plexus on a VM with Docker, PostgreSQL, and 
 ## Requirements
 
 - VM with Ubuntu 26.04 LTS (or RHEL/Rocky 9)
-- 2 CPU, 8 GiB RAM and 40 GB disk for up to 100 polled devices. Larger networks need more CPU, memory and disk; see
-  [Sizing the server](#sizing-the-server) *(the 2 CPU, 8 GiB and 40 GB figures are worked out, not measured)*
+- 2 CPU, 8 GiB RAM and 40 GiB disk for up to 100 polled devices. Larger networks need more CPU, memory and disk; see
+  [Sizing the server](#sizing-the-server) *(the 2 CPU, 8 GiB and 40 GiB figures are worked out, not measured)*
 - Static IP on your management network
 - DNS record (optional but recommended): e.g. `plexus.corp.local`
 
@@ -35,13 +35,13 @@ Devices are the ones Plexus polls. Each size lists the central server and, where
 
 | Company size | Devices polled | Servers | Central CPU | Central memory | Disk (live data plus room) | Container limits | Poll settings |
 |---|---|---|---|---|---|---|---|
-| Small office | up to 100 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 40 GB *(worked out)* | Defaults: `plexus-app` 3g, `plexus-postgres` 2g, `plexus-nginx` 256m | Defaults |
-| Growing office | 100 to 300 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 100 GB *(worked out)* | Defaults | Defaults. A 100-device round took 47 to 73 s; at 300 the round is worked out to stay inside 5 minutes |
-| Medium | 300 to 500 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 120 GB *(worked out)* | Defaults | Status poll off (`status_poll_interval_seconds` 0), worked out for 300 and measured at 500: a round took 201 to 266 s. With the status poll on, a 500-device round took 580 s |
-| Large | 500 to 1,500 | 1 + 3 to 5 remote pollers *(worked out)* | 4 cores *(worked out)* | 8 GiB *(worked out)* | 300 GB at 1,500 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | Pollers poll every device and the central server only stores. 1,000 devices did not finish a round inside 5 minutes on one server, with or without the status poll |
-| Very large | 1,500 to 2,500 | 1 + 9 remote pollers at 2,500 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 500 GB at 2,500 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | Pollers take at most 500 devices each. `poll_concurrency` 16 for answer times up to 2 s, 32 at 10 s |
-| Enterprise | 2,500 to 5,000 | 1 + 19 remote pollers at 5,000 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 1 TB at 5,000 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | As above. `APP_DB_POOL_MAX` stays at 30 |
-| Large enterprise | 5,000 to 10,000 | 1 + 39 remote pollers at 10,000 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 2 TB at 10,000 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | As above |
+| Small office | up to 100 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 40 GiB *(worked out)* | Defaults: `plexus-app` 3g, `plexus-postgres` 2g, `plexus-nginx` 256m | Defaults |
+| Growing office | 100 to 300 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 100 GiB *(worked out)* | Defaults | Defaults. A 100-device round took 47 to 73 s; at 300 the round is worked out to stay inside 5 minutes |
+| Medium | 300 to 500 | 1 | 2 cores *(worked out)* | 8 GiB *(worked out)* | 120 GiB *(worked out)* | Defaults | Status poll off (`status_poll_interval_seconds` 0), worked out for 300 and measured at 500: a round took 201 to 266 s. With the status poll on, a 500-device round took 580 s |
+| Large | 500 to 1,500 | 1 + 3 to 5 remote pollers *(worked out)* | 4 cores *(worked out)* | 8 GiB *(worked out)* | 300 GiB at 1,500 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | Pollers poll every device and the central server only stores. 1,000 devices did not finish a round inside 5 minutes on one server, with or without the status poll |
+| Very large | 1,500 to 2,500 | 1 + 9 remote pollers at 2,500 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 500 GiB at 2,500 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | Pollers take at most 500 devices each. `poll_concurrency` 16 for answer times up to 2 s, 32 at 10 s |
+| Enterprise | 2,500 to 5,000 | 1 + 19 remote pollers at 5,000 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 1 TiB at 5,000 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | As above. `APP_DB_POOL_MAX` stays at 30 |
+| Large enterprise | 5,000 to 10,000 | 1 + 39 remote pollers at 10,000 *(worked out)* | 4 cores *(worked out)* | 8 GiB; 16 GiB with months of history *(worked out)* | 2 TiB at 10,000 devices, without syslog *(worked out)* | Defaults for the central server; pollers *(assumed)* | As above |
 
 How the rows were worked out:
 
@@ -51,7 +51,7 @@ How the rows were worked out:
 - **Memory**: the measured peaks are far below 8 GiB at every size. The 16 GiB row is for a long history, which was
   not measured (databases were under 400 MB).
 - **Disk**: the live data at default retention (see [Disk](#disk-by-device-type-syslog-and-flows)) times 1.5, rounded
-  up to a whole size. The room in the 1.5 (vacuum, write-ahead log, backups, images, logs) was not measured.
+  up to a whole size. Sizes are in GiB and TiB (binary), the same unit as the live data, never GB or TB, which are about 7% smaller. The room in the 1.5 (vacuum, write-ahead log, backups, images, logs) was not measured.
 - **Container limits**: the defaults are kept at every size, because no measured run reached them. Raise them with
   `.env` ([Container memory limits](#container-memory-limits)) if a long history needs it.
 
@@ -121,7 +121,7 @@ The examples use the figures above. Their inputs are *(assumed)*: they show the 
 **1. Small office, 40 devices** *(assumed inputs)*: 12 switches, 1 router, 1 firewall, 15 access points polled, 8
 ping-only devices, 3 devices from a vendor API; syslog 0.5 messages a second; no flows; 5 signed-in users.
 
-- Server: 2 cores, 8 GiB, 40 GB disk. Live data about 5.9 GiB *(worked out)*.
+- Server: 2 cores, 8 GiB, 40 GiB disk. Live data about 5.9 GiB *(worked out)*.
 - CPU: 0.12 core of polling *(worked out)*, so one process with the defaults.
 - Syslog adds about 0.5 GiB over 30 days *(worked out)*.
 
@@ -129,7 +129,7 @@ ping-only devices, 3 devices from a vendor API; syslog 0.5 messages a second; no
 485 ping-only devices (for example, medical equipment); syslog 100 messages a second; flows 300 records a second from
 30 exporters; 30 signed-in users (only 5 were measured, so the user load is *(assumed)*).
 
-- Central server: 4 cores, 8 GiB. Live data about 327 GiB *(worked out)*, so a 500 GB disk.
+- Central server: 4 cores, 8 GiB. Live data about 327 GiB *(worked out)*, so a 500 GiB disk.
 - Syslog is about 108 GiB of that and flows about 18 GiB *(worked out)*.
 - CPU: 4.5 cores of polling *(worked out)*, so 6 processes: the central server and 5 remote pollers *(worked out)*.
 - Concurrency 16, since the answer times of the devices are not known; check with the poll settings in the server
@@ -142,7 +142,7 @@ points, 1,490 ping-only devices, 1,000 from a vendor API; syslog 500 messages a 
 from 60 exporters; 50 signed-in users *(assumed)*.
 
 - Central server: 4 cores, 8 GiB, 16 GiB if the history is kept for months *(worked out)*. Live data about 1,270 GiB
-  *(worked out)*, so a 2 TB disk. Syslog is about 540 GiB and flows about 56 GiB of that *(worked out)*.
+  *(worked out)*, so a 2 TiB disk. Syslog is about 540 GiB and flows about 56 GiB of that *(worked out)*.
 - CPU: 18 cores of polling for 6,000 devices *(worked out)*, so 24 processes: the central server and 23 remote
   pollers *(worked out)*. The 500-device cap alone would need 10 pollers for 5,000 polled devices.
 - Syslog and flows at this rate, and 50 users, were not measured. Treat the central server's 4 cores and its
