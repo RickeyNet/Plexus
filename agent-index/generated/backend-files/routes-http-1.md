@@ -139,5 +139,5 @@
 - `software_connectivity.py`: software_connectivity.py -- Whether the advisory feeds of the software tracker can be reached from the Plexus server, and if not, why (docs…
 - `software_cve.py`: software_cve.py -- NVD and CISA KEV enrichment of the software advisories.
 - `software_eol.py`: software_eol.py -- Software end of life per release series.
+- `software_firmware.py`: Firmware status findings of the software tracker.
 - `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).
-- `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.

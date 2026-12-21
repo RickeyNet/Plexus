@@ -442,6 +442,8 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
                 "major_upgrade": canonical_version(_version_row(node, MAJOR_UPGRADE_ROW_KEYS)),
                 "host_id": inventory.get("host_id") if inventory else None,
             }
+            # The firmware status a collector read (Meraki), for the firmware findings.
+            | ({"firmware_status": node["firmware_status"]} if isinstance(node.get("firmware_status"), dict) else {})
         )
     return devices
 

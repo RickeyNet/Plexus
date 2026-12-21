@@ -27,7 +27,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.integrations.link_metrics import DEFAULT_LOOKBACK_SECONDS, aligned_windows
-from netcontrol.integrations.meraki import dhcp_subnets, vpn_stats, wireless as meraki_wireless
+from netcontrol.integrations.meraki import (
+    dhcp_subnets,
+    firmware as meraki_firmware,
+    vpn_stats,
+    wireless as meraki_wireless,
+)
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient
 from netcontrol.integrations.meraki.normalize import _device_kind
 from netcontrol.integrations.meraki.payload_cache import is_reusable
@@ -167,6 +172,8 @@ class _Collection:
     ) -> None:
         self.client = client
         self.errors: list[dict[str, Any]] = []
+        # Set when the API key was refused (HTTP 403) a read made with ``info``.
+        self.info_denied = False
         self._progress = progress
         self._remember = remember
         self.done = 0
@@ -180,9 +187,12 @@ class _Collection:
         payload.update(fields)
         self._progress(payload)
 
-    def _record_error(self, scope: str, path: str, exc: MerakiApiError) -> None:
+    def _record_error(self, scope: str, path: str, exc: MerakiApiError, *, info: bool = False) -> None:
         if len(self.errors) < _MAX_RECORDED_ERRORS:
-            self.errors.append({"scope": scope, "path": path, "status": exc.status_code, "message": str(exc)})
+            entry: dict[str, Any] = {"scope": scope, "path": path, "status": exc.status_code, "message": str(exc)}
+            if info:
+                entry["info"] = True
+            self.errors.append(entry)
 
     async def optional(
         self,
@@ -193,11 +203,15 @@ class _Collection:
         per_page: int | None = None,
         params: dict[str, Any] | None = None,
         beta: bool = False,
+        info: bool = False,
     ) -> Any:
         """Best-effort GET: ``None`` when not applicable or failed (recorded
         in ``errors``; a refused ``beta`` endpoint is not). A read of
         a reusable path (``payload_cache.is_reusable``) that answered or was
-        not applicable is passed to ``remember``; a failed one is not."""
+        not applicable is passed to ``remember``; a failed one is not.
+        ``info``: a failure is recorded as an informational warning that does
+        not make the collection incomplete (a key without access to firmware
+        status still collects the topology)."""
         keep = self._remember if self._remember is not None and params is None and is_reusable(path) else None
         try:
             if paginated:
@@ -206,7 +220,9 @@ class _Collection:
                 data = await self.client.get(path, params=params)
         except MerakiApiError as exc:
             if exc.status_code not in (_BETA_REFUSED_STATUSES if beta else _NOT_APPLICABLE_STATUSES):
-                self._record_error(scope, path, exc)
+                self._record_error(scope, path, exc, info=info)
+                if info and exc.status_code == 403:
+                    self.info_denied = True
             elif keep is not None:
                 keep(path, None)
             return None
@@ -417,6 +433,15 @@ async def collect_organization(
     org_jobs.append(
         (org_data, "third_party_vpn_peers", col.optional("org", f"{org_path}/appliance/vpn/thirdPartyVPNPeers"))
     )
+    # Upgrades scheduled across the networks, in one call. A key without
+    # access to firmware status is an informational warning, not a failure.
+    org_jobs.append(
+        (
+            org_data,
+            meraki_firmware.ORG_KEY,
+            col.optional("org", meraki_firmware.org_path(org_path), paginated=True, info=True),
+        )
+    )
     if opts["include_firewall"]:
         # Organisation-wide: applied to traffic leaving over AutoVPN.
         org_jobs.append((org_data, "vpn_firewall", col.optional("org", f"{org_path}/appliance/vpn/vpnFirewallRules")))
@@ -540,6 +565,15 @@ async def collect_organization(
             net_jobs.append((_detail, key, col.optional(_scope, f"{_base}/{suffix}")))
 
         add("link_layer", "topology/linkLayer")
+        if products and not col.info_denied:
+            # Running and available firmware per product (see ``firmware``).
+            net_jobs.append(
+                (
+                    detail,
+                    meraki_firmware.NETWORK_KEY,
+                    col.optional(scope, meraki_firmware.network_path(net_id), info=True),
+                )
+            )
         if "appliance" in products:
             add("appliance_settings", "appliance/settings")  # deploymentMode: routed / passthrough
             add("vlans", "appliance/vlans")

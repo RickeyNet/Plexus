@@ -89,16 +89,17 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 - Created in: 0067_add_software_tables
 - Queries (7):
   - `routes/db/software.py` (7): `apply_advisory_enrichment`, `delete_software_advisory`, `get_software_advisory` (+4)
-- Callers (22 in 6 files):
+- Callers (23 in 7 files):
   - `netcontrol/mcp/tools/software.py`: `list_advisories`, `list_software_versions`
   - `netcontrol/routes/opnsense_collection.py`: `sync_audit_advisories`
   - `netcontrol/routes/software.py` (14): `_notify`, `_overview_payload`, `_store_meraki_advisory` (+11)
   - `netcontrol/routes/software_cve.py`: `_enrich`, `apply_cached_enrichment`
   - `netcontrol/routes/software_eol.py`: `sync_lifecycle_advisories`
+  - `netcontrol/routes/software_firmware.py`: `sync_firmware_advisories`
   - `netcontrol/routes/software_ghsa.py`: `_withdraw`, `sync`
 - Routes (8): `GET /api/software/advisories`, `POST /api/software/advisories`, `POST /api/software/advisories/import`, `DELETE /api/software/advisories/{advisory_id}`, `PUT /api/software/advisories/{advisory_id}`, `GET /api/software/alerts` (+2)
 - Requested by (5): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useImportSoftwareAdvisories`, `api/software.ts:useSaveSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+3)
+- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+4)
 
 ## `software_alerts`
 
@@ -112,7 +113,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_eol.py`: `sync_lifecycle_advisories`
 - Routes (4): `DELETE /api/software/advisories/{advisory_id}`, `GET /api/software/alerts`, `POST /api/software/alerts/{alert_id}/acknowledge`, `GET /api/software/history`
 - Requested by (3): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_app_monitors.py` (+4)
+- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_app_monitors.py` (+5)
 
 ## `software_eol_entries`
 
@@ -157,7 +158,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/software.py:refresh_software` uses `replace_software_versions`
   - `netcontrol/routes/software.py:software_history_api` uses `get_software_history` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory` (used by `pages/Software/DeviceHistoryModal.tsx`)
-- Candidate tests: `tests/test_fmc_topology.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_software.py`, `tests/test_software_meraki_advisories.py`
+- Candidate tests: `tests/test_fmc_topology.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_meraki_firmware.py`, `tests/test_software.py`, `tests/test_software_meraki_advisories.py`
 
 ## `software_versions`
 
@@ -177,7 +178,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software.py:run_psirt_sync` uses `list_software_versions`
   - `netcontrol/routes/software.py:software_history_api` uses `list_software_versions` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory` (used by `pages/Software/DeviceHistoryModal.tsx`)
   - `netcontrol/routes/software_eol.py:sync_lifecycle_advisories` uses `list_software_versions`
-- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py`, `tests/test_cve_enrichment.py` (+4)
+- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_meraki_firmware.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+5)
 
 ## `source_status_reads`
 

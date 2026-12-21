@@ -557,6 +557,25 @@ acknowledged like any other advisory's without anyone opening the page:
   supported again (an entry moved the date), the advisory is withdrawn: it
   keeps its settings but affects no version, so its alerts resolve.
 
+### Meraki firmware status
+
+Each Meraki collection also reads the firmware status of every network
+(`GET /networks/{networkId}/firmwareUpgrades`) and the upgrades scheduled
+across the organization (`GET /organizations/{organizationId}/firmware/upgrades`,
+one call). A device's detail page shows a **Firmware status** section, and
+each software refresh raises an alert (source `firmware`, severity `info`) for
+a device that is:
+
+- **behind the latest stable release** (severity `low` when two or more
+  release trains behind),
+- **running a beta or candidate release**, or
+- **waiting for a scheduled upgrade**.
+
+The alert resolves when the device's firmware changes or the finding no
+longer holds, as an end-of-life alert does. A key that may not read firmware
+status gives one informational collection warning; the topology is still
+collected and no firmware alerts are raised.
+
 ## API reference
 
 | Method | Path | Notes |

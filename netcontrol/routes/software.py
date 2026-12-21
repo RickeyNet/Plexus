@@ -111,6 +111,7 @@ from netcontrol.routes import (
 from netcontrol.routes.meraki_topology import latest_snapshots
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.software_eol import device_statuses, router as eol_router, sync_lifecycle_advisories
+from netcontrol.routes.software_firmware import sync_firmware_advisories
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -561,6 +562,7 @@ async def refresh_software(*, notify: bool = True) -> dict[str, Any]:
         result = await db.replace_software_versions(entries)
         # The end-of-life advisories of the series the devices now run.
         result["lifecycle"] = await sync_lifecycle_advisories()
+        result["firmware"] = await sync_firmware_advisories()
         result["alerts"] = await evaluate_software_alerts(notify=notify)
         await db.set_software_settings(
             {
@@ -778,9 +780,7 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
                         # answer gets a record of its own: never merge into
                         # it or blank its platform.
                         moved = f"{existing['advisory_id']}:{existing.get('platform') or 'meraki'}"
-                        await db.upsert_software_advisory(
-                            {**existing, "advisory_id": moved}, override_severity=True
-                        )
+                        await db.upsert_software_advisory({**existing, "advisory_id": moved}, override_severity=True)
                         await db.delete_software_advisory(existing["advisory_id"])
                         existing = None
                     platform = os_platform

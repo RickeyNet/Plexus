@@ -66,6 +66,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_meraki_advisories.py`: Meraki advisories: affected-version specifications from invented CSAF documents.
 - `test_meraki_alerts.py`: Near-real-time Meraki alerts: the normaliser (``netcontrol.integrations.meraki.alerts``), the pipeline, the poll and the webhook receiver (…
 - `test_meraki_compliance.py`: Tests for Meraki security compliance.
+- `test_meraki_firmware.py`: Meraki firmware status findings: read from the firmware upgrade endpoints, turned into software alerts (behind the latest stable release, a…
 - `test_meraki_topology.py` **[large: ~2k lines]**: Tests for the Meraki topology integration.
 - `test_netgear_drivers.py`: Netgear support: the managed switch driver (SSH) and the SNMP-only smart switch and access point types.
 - `test_opnsense_alias_tables.py`: OPNsense alias tables: the pf tables behind the aliases config.xml cannot resolve, read by the collection and used by the path trace.
