@@ -575,12 +575,21 @@ async def get_upgrade_devices(campaign_id):
         await db.close()
 
 
+# One rule for "this device's upgrade succeeded": the verify step completed and
+# the Firmware (CPLD) step neither failed nor is still running.  It reads the
+# status columns, not a phase name, because a finished device ends in
+# ``completed``, ``verified`` or a ``cpld_*`` phase depending on the steps run.
+UPGRADE_DEVICE_DONE_SQL = "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running'))"
+UPGRADE_DEVICE_FAILED_SQL = f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed'))"
+
+
 async def get_upgrade_device_counts():
     """Per-campaign device tallies via a single grouped query.
 
     Lets the campaigns list compute device_count / devices_completed /
     devices_failed without an N+1 over get_upgrade_devices (which fetched and
     materialized every device row of every campaign just to count them).
+    A device counts as completed by ``UPGRADE_DEVICE_DONE_SQL``.
     Returns ``{campaign_id: {device_count, devices_completed, devices_failed}}``.
     """
     db = await _dbcore.get_db(read_only=True)
@@ -588,8 +597,8 @@ async def get_upgrade_device_counts():
         cursor = await db.execute(
             "SELECT campaign_id, "
             "COUNT(*) AS device_count, "
-            "SUM(CASE WHEN phase = 'completed' THEN 1 ELSE 0 END) AS devices_completed, "
-            "SUM(CASE WHEN phase = 'failed' THEN 1 ELSE 0 END) AS devices_failed "
+            f"SUM(CASE WHEN {UPGRADE_DEVICE_DONE_SQL} THEN 1 ELSE 0 END) AS devices_completed, "
+            f"SUM(CASE WHEN {UPGRADE_DEVICE_FAILED_SQL} THEN 1 ELSE 0 END) AS devices_failed "
             "FROM upgrade_devices GROUP BY campaign_id"
         )
         out = {}

@@ -101,7 +101,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (22): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+19)
 - Routes (7): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm` (+1)
 - Requested by (7): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign`, `api/upgrades.ts:useUpgradeCampaign` (+1)
-- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+11)
+- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrades_operations.py` (+11)
 
 ## `upgrade_events`
 
