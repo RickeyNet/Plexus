@@ -6,7 +6,7 @@ Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tes
 
 | File | Area | KB |
 |------|------|----|
-| [integrations.md](integrations.md) | Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers | 14.9 |
+| [integrations.md](integrations.md) | Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers | 15.1 |
 | [auth-and-security.md](auth-and-security.md) | Sign-in, accounts, sessions, credentials, secrets, scopes, audit, HTTP hardening | 12.7 |
 | [jobs-and-config.md](jobs-and-config.md) | Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab | 9.9 |
 | [monitoring.md](monitoring.md) | Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards | 15.1 |

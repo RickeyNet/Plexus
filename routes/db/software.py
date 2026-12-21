@@ -18,7 +18,12 @@ import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from netcontrol.integrations.software.versions import ADVISORY_KINDS, advisory_search_terms
+from netcontrol.integrations.software.versions import (
+    ADVISORY_KINDS,
+    UNCONFIRMED,
+    advisory_match_confidence,
+    advisory_search_terms,
+)
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
@@ -586,7 +591,7 @@ async def list_software_alerts(
                        adv.title, adv.url, adv.cvss, adv.source AS advisory_source,
                        adv.fixed_versions_json, adv.cves_json, adv.severity_source, adv.cvss_source,
                        adv.known_exploited, adv.kev_date_added, adv.kev_due_date, adv.kev_ransomware,
-                       adv.kind, adv.bug_ids_json,
+                       adv.kind, adv.bug_ids_json, adv.affected_versions_json,
                        v.name AS device_name, v.model, v.version, v.platform, v.site, v.org_name,
                        v.source AS device_source, v.host_id
                 FROM software_alerts a
@@ -604,6 +609,14 @@ async def list_software_alerts(
         alert["fixed_versions"] = _parse_list(alert.pop("fixed_versions_json", "[]"))
         alert["cves"] = _parse_list(alert.pop("cves_json", "[]"))
         alert["bug_ids"] = _parse_list(alert.pop("bug_ids_json", "[]"))
+        # An advisory that names no affected version is an unconfirmed match.
+        alert["match_confidence"] = advisory_match_confidence(
+            {
+                "source": alert.get("advisory_source"),
+                "affected_versions": _parse_list(alert.pop("affected_versions_json", "[]")),
+            }
+        )
+        alert["match_note"] = "Affected version not stated by Cisco" if alert["match_confidence"] == UNCONFIRMED else ""
         alert["kind"] = alert.get("kind") or ADVISORY_KINDS[0]
         alert["title"] = alert.get("title") or alert["advisory_id"]
         alert["acknowledged"] = bool(alert.get("acknowledged_at"))

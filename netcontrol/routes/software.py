@@ -60,14 +60,22 @@ from netcontrol.integrations.software.lifecycle import (
     status_counts,
     warn_days_setting,
 )
+from netcontrol.integrations.software.meraki_advisories import (
+    FAMILY_PLATFORMS,
+    advisory_with_meraki_versions,
+    families_in_text,
+)
 from netcontrol.integrations.software.psirt import OS_TYPES, PsirtApiError, PsirtClient
 from netcontrol.integrations.software.versions import (
     ADVISORY_KINDS,
     EVERY_VERSION,
     FIELD_NOTICE,
+    MERAKI_ADVISORY_SOURCE,
     PLATFORMS,
     SEVERITIES,
+    UNCONFIRMED,
     UPS_FIRMWARE_PLATFORM,
+    advisory_match_confidence,
     advisory_matches_search,
     classify_host,
     compare_versions,
@@ -115,6 +123,8 @@ _refresh_lock = asyncio.Lock()
 _psirt_running = False
 # Injectable for tests (httpx.MockTransport).
 _PSIRT_TRANSPORT: Any = None
+# Transport for the Meraki advisories' CSAF documents (tests only).
+_CSAF_TRANSPORT: Any = None
 
 DEFAULT_REFRESH_INTERVAL = 6 * 60 * 60
 MIN_REFRESH_INTERVAL = 5 * 60
@@ -122,6 +132,9 @@ MAX_REFRESH_INTERVAL = 7 * 24 * 60 * 60
 DEFAULT_PSIRT_INTERVAL = 24 * 60 * 60
 MIN_PSIRT_INTERVAL = 60 * 60
 INITIAL_REFRESH_DELAY = 120
+# Pages of one Cisco product search for a Meraki family (clamped 1-20).
+DEFAULT_MERAKI_MAX_PAGES = 5
+MAX_MERAKI_MAX_PAGES = 20
 
 SETTING_DEFAULTS = {
     "refresh_interval_seconds": str(DEFAULT_REFRESH_INTERVAL),
@@ -130,6 +143,8 @@ SETTING_DEFAULTS = {
     "psirt_enabled": "false",
     "psirt_client_id": "",
     "psirt_interval_seconds": str(DEFAULT_PSIRT_INTERVAL),
+    "meraki_advisories_enabled": "false",
+    "meraki_max_pages": str(DEFAULT_MERAKI_MAX_PAGES),
     WARN_DAYS_SETTING: "60",
     **software_ghsa.SETTING_DEFAULTS,
     **software_connectivity.SETTING_DEFAULTS,
@@ -215,6 +230,9 @@ class SettingsBody(BaseModel):
     # Write-only: omitted keeps the stored secret, "" clears it.
     psirt_client_secret: str | None = Field(default=None, max_length=400)
     psirt_interval_seconds: int | None = None
+    # Also ask Cisco about the Meraki families of the tracked devices.
+    meraki_advisories_enabled: bool | None = None
+    meraki_max_pages: int | None = None
     # Days before a release series' end of life that it counts as ending.
     eol_warn_days: int | None = None
     # NVD / CISA KEV enrichment (``software_cve``). The API key is
@@ -343,6 +361,8 @@ def _public_settings(raw: dict[str, str]) -> dict[str, Any]:
         "psirt_interval_seconds": _clamp(
             raw.get("psirt_interval_seconds"), DEFAULT_PSIRT_INTERVAL, MIN_PSIRT_INTERVAL, MAX_REFRESH_INTERVAL * 4
         ),
+        "meraki_advisories_enabled": _true(raw.get("meraki_advisories_enabled")),
+        "meraki_max_pages": _clamp(raw.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
         "psirt_last_sync_at": raw.get("psirt_last_sync_at") or "",
         "psirt_last_sync_status": raw.get("psirt_last_sync_status") or "",
         "psirt_last_sync_message": raw.get("psirt_last_sync_message") or "",
@@ -458,6 +478,8 @@ async def _notify(alerts: list[dict], raw_settings: dict[str, str]) -> int:
             continue
         device = devices.get(alert["device_key"]) or {}
         advisory = advisories.get(alert["advisory_id"]) or {}
+        if advisory and advisory_match_confidence(advisory) == UNCONFIRMED:
+            continue  # the affected version is not stated: shown, never sent
         label = PLATFORMS.get(device.get("platform") or "", PLATFORMS["other"])["label"]
         fixed = advisory.get("fixed_versions") or []
         bug_ids = advisory.get("bug_ids") or []
@@ -632,6 +654,88 @@ def _psirt_targets(devices: list[dict]) -> list[tuple[str, str]]:
     return sorted(targets)
 
 
+def _meraki_queries(devices: list[dict]) -> list[tuple[str, str]]:
+    """``(platform, search text)`` for each Meraki family with a tracked version."""
+    letters = {platform: family.upper() for family, platform in FAMILY_PLATFORMS.items()}
+    tracked = sorted({d["platform"] for d in devices if d.get("platform") in letters and d.get("version")})
+    return [(platform, f"Meraki {letters[platform]}") for platform in tracked]
+
+
+async def _store_meraki_advisory(advisory: dict[str, Any], stored: dict[str, dict]) -> int:
+    """Store one Meraki advisory answered by the product search, one record
+    per family it names (``<id>:<platform>`` when it names several, each
+    family having its own affected versions; the plain ID for one), by ID, so
+    a second run replaces rather than adds. Returns the records written."""
+    base = advisory["advisory_id"]
+    found = await advisory_with_meraki_versions(advisory, transport=_CSAF_TRANSPORT)
+    platforms = found["platforms"]
+    wanted: dict[str, str] = {}
+    # The plain ID belongs to a record of another source (an advisory that
+    # also covers IOS XE, say) when one exists: never replace it.
+    plain_taken = stored.get(base, {}).get("source", MERAKI_ADVISORY_SOURCE) != MERAKI_ADVISORY_SOURCE
+    for platform, item in platforms.items():
+        advisory_id = f"{base}:{platform}" if len(platforms) > 1 or plain_taken else base
+        wanted[advisory_id] = platform
+        if not _ADVISORY_ID_RE.match(advisory_id):
+            continue
+        existing = stored.get(advisory_id)
+        fixed = item["fixed_versions"] or ([] if advisory_id != base else advisory.get("fixed_versions") or [])
+        record = await db.upsert_software_advisory(
+            {
+                **advisory,
+                "advisory_id": advisory_id,
+                "source": MERAKI_ADVISORY_SOURCE,
+                "platform": platform,
+                "affected_versions": item["affected_versions"],
+                "fixed_versions": fixed,
+                "bug_ids": normalize_bug_ids(advisory.get("bug_ids") or [])[0],
+                "severity_source": "vendor",
+                # An administrator's switch-off survives the sync.
+                "enabled": existing.get("enabled", True) if existing else True,
+            }
+        )
+        if record:
+            stored[advisory_id] = record
+    # A record of an earlier run under the other spelling of the ID is stale.
+    for advisory_id, record in list(stored.items()):
+        if (
+            record.get("source") == MERAKI_ADVISORY_SOURCE
+            and (advisory_id == base or advisory_id.startswith(f"{base}:"))
+            and advisory_id not in wanted
+        ):
+            await db.delete_software_advisory(advisory_id)
+            del stored[advisory_id]
+    return len(wanted)
+
+
+async def _sync_meraki_advisories(
+    client: PsirtClient, devices: list[dict], max_pages: int, errors: list[str], job_id: str, done: int
+) -> int:
+    """Ask Cisco for the advisories of each tracked Meraki family and store
+    them. A failed query only skips its family. Returns the records written."""
+    stored = {a["advisory_id"]: a for a in await db.list_software_advisories()}
+    seen: set[str] = set()
+    written = 0
+    for platform, text in _meraki_queries(devices):
+        background_jobs.update_progress(job_id, done=done, current=text)
+        done += 1
+        try:
+            advisories = await client.advisories_by_product(text, max_pages=max_pages)
+        except PsirtApiError as exc:
+            errors.append(f"{text}: {_psirt_error_message(exc)}")
+            if exc.status_code in (401, 403):
+                break
+            continue
+        for advisory in advisories:
+            # The search is a wildcard: keep what names this family.
+            named = [platform in families_in_text(name) for name in advisory.get("product_names") or []]
+            if not any(named) or advisory["advisory_id"] in seen:
+                continue
+            seen.add(advisory["advisory_id"])
+            written += await _store_meraki_advisory(advisory, stored)
+    return written
+
+
 async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
     """Ask Cisco PSIRT about every tracked Cisco version and store the
     advisories it answers with, then re-evaluate the alerts."""
@@ -640,12 +744,18 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
     started = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
     errors: list[str] = []
     found = 0
+    meraki_found = 0
+    meraki_queries: list[tuple[str, str]] = []
     targets: list[tuple[str, str]] = []
     status = "completed"
     try:
         client_id, secret = await _psirt_credentials()
-        targets = _psirt_targets(await db.list_software_versions())
-        background_jobs.update_progress(job_id, phase="querying", done=0, total=len(targets))
+        devices = await db.list_software_versions()
+        targets = _psirt_targets(devices)
+        raw_settings = await _settings()
+        if _true(raw_settings.get("meraki_advisories_enabled")):
+            meraki_queries = _meraki_queries(devices)
+        background_jobs.update_progress(job_id, phase="querying", done=0, total=len(targets) + len(meraki_queries))
         async with _psirt_client(client_id, secret) as client:
             # A refused login fails the whole sync; a failed query only skips its version.
             await client.authenticate()
@@ -661,6 +771,18 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
                 os_platform = _PLATFORM_OF_OS_TYPE[os_type]
                 for advisory in advisories:
                     existing = await db.get_software_advisory(advisory["advisory_id"])
+                    if existing and existing.get("source") == MERAKI_ADVISORY_SOURCE:
+                        # The Meraki part stored this ID first. It keeps its
+                        # own record (moved to the per-family ID the Meraki
+                        # part uses when the plain ID is taken); the IOS
+                        # answer gets a record of its own: never merge into
+                        # it or blank its platform.
+                        moved = f"{existing['advisory_id']}:{existing.get('platform') or 'meraki'}"
+                        await db.upsert_software_advisory(
+                            {**existing, "advisory_id": moved}, override_severity=True
+                        )
+                        await db.delete_software_advisory(existing["advisory_id"])
+                        existing = None
                     platform = os_platform
                     if existing and existing.get("platform") != os_platform:
                         # Answered for more than one platform (now or by an
@@ -680,16 +802,28 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
                         merge_lists=True,
                     )
                     found += 1
-        background_jobs.update_progress(job_id, phase="matching", done=len(targets))
+            if meraki_queries:
+                meraki_found = await _sync_meraki_advisories(
+                    client,
+                    devices,
+                    _clamp(raw_settings.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
+                    errors,
+                    job_id,
+                    len(targets),
+                )
+        background_jobs.update_progress(job_id, phase="matching", done=len(targets) + len(meraki_queries))
         alerts = await evaluate_software_alerts(notify=True)
         if errors:
             status = "partial"
         message = f"{len(targets)} version(s) checked, {found} advisory match(es)"
+        if meraki_queries:
+            message += f", {len(meraki_queries)} Meraki family search(es), {meraki_found} Meraki advisory record(s)"
         if errors:
             message += f", {len(errors)} query failure(s)"
         result = {
             "versions_checked": len(targets),
             "advisories": found,
+            "meraki_advisories": meraki_found,
             "errors": errors[:20],
             "alerts": alerts,
             "message": message,
@@ -1147,6 +1281,14 @@ async def update_settings_api(body: SettingsBody, request: Request):
                 detail=f"psirt_interval_seconds must be between {MIN_PSIRT_INTERVAL} and {MAX_REFRESH_INTERVAL * 4}",
             )
         values["psirt_interval_seconds"] = str(body.psirt_interval_seconds)
+    if body.meraki_advisories_enabled is not None:
+        values["meraki_advisories_enabled"] = "true" if body.meraki_advisories_enabled else "false"
+    if body.meraki_max_pages is not None:
+        if not 1 <= body.meraki_max_pages <= MAX_MERAKI_MAX_PAGES:
+            raise HTTPException(
+                status_code=400, detail=f"meraki_max_pages must be between 1 and {MAX_MERAKI_MAX_PAGES}"
+            )
+        values["meraki_max_pages"] = str(body.meraki_max_pages)
     if body.eol_warn_days is not None:
         if not 1 <= body.eol_warn_days <= MAX_WARN_DAYS:
             raise HTTPException(status_code=400, detail=f"eol_warn_days must be between 1 and {MAX_WARN_DAYS}")

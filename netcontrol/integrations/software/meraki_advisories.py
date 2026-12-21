@@ -33,15 +33,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from netcontrol.integrations.software.versions import (
+    CONFIRMED,
     EVERY_VERSION,
+    UNCONFIRMED,
     canonical_version,
     validate_version_spec,
     version_tokens,
 )
 from netcontrol.routes import outbound_http
-
-CONFIRMED = "confirmed"
-UNCONFIRMED = "unconfirmed"
 
 # Product family letters -> tracker platform (the platforms of
 # ``versions.PLATFORMS``; ``meraki`` is the family-unknown platform).
