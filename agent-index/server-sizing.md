@@ -112,7 +112,7 @@ hint: the load tool stored one poll of all 9,000 polled devices in 113 seconds w
 
 1. One compose project per size, with its own network and volumes, and an image built from an export of the commit.
    The memory limits were raised to 24 GiB (app) and 16 GiB (Postgres); no container was killed or restarted.
-2. The load tool (load_scratch.py, commit 5edcca9a) filled the empty database with the devices and one first poll. Its invented
+2. The load tool (`tools/load_scratch.py`) filled the empty database with the devices and one first poll. Its invented
    readings skip the network, and SNMP turned out to be nearly all of the cost, so the app then polled for real: a
    simulator container answered ping and SNMP v2c for every address, with the load tool's interfaces and counters
    and CDP neighbors in a tree. SNMP was on for the groups whose devices speak it.
@@ -225,23 +225,36 @@ What moves the total:
 
 ## Method (disk)
 
-The load tool (load_scratch.py, commit 5edcca9a, not merged into main at this date) supplied the invented devices, the
+The load tool (`tools/load_scratch.py`) supplied the invented devices, the
 poll readings, the Meraki and AWS collections, and the syslog and NetFlow v5 datagrams. All are stored by the app's
-own code. It polls in real time, so a driver script ran the same steps on a simulated clock:
+own code. It polls in real time, so the disk figures come from its simulated-clock mode, `--simulate SECONDS`,
+which steps a clock without waiting. To repeat the tables (4 days and 1 hour, 5-minute polls) on an empty scratch
+database, one device type at a time, e.g. 1,000 switches:
+
+```
+PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch python tools/load_scratch.py \
+  --switches 1000 --simulate 349200 --duration 0
+```
+
+The JSON report's `growth` has the KiB of every table (table with TOAST, indexes) at the start, at the end of each
+simulated day and at the end, and `kib_growth_per_day` (last reading minus first, over the simulated days). The steps:
 
 1. An export of the commit, not the shared working tree, ran against a new, empty scratch database per device type
    and run, on a server of its own.
 2. The clock of Python and the database's `now()` were both moved 5 minutes per step. Each step ran the scheduled
    poll sweep and the rollup pass; every hour also the SLA pass and, for API and cloud, a collection; every 6 hours
    the baselines. Retention was off, so nothing was deleted while growth was measured.
-3. 1,165 sweeps cover 4 days and 1 hour. Every device was polled in every sweep, in both runs.
-4. At 01:00 on each of the 5 days: `VACUUM (ANALYZE)`, then `pg_table_size` (with TOAST) and `pg_indexes_size` of every
+3. 1,164 sweeps (`--simulate 349200`) cover 4 days and 1 hour. Every device was polled in every sweep, in both runs.
+4. At the start and after each simulated day: `VACUUM (ANALYZE)`, then `pg_table_size` (with TOAST) and `pg_indexes_size` of every
    table, partitions added to their parent. Growth is the last reading minus the first, over 4 days and the device count.
 5. Kept = growth per day × the default retention of the table. Two tables hold an hourly and a daily level with
    their own retention; their size is split by row count.
 6. Syslog and flows: one million sent by 20 devices, in four parts an hour apart, sizes divided by the rows stored.
    Syslog lost 32,455 and 14,117 messages to a full receive buffer, at 1,500 a second on a busy machine.
+   The size is divided by the rows stored, so the losses do not move it: run 1 (3.2% lost) and run 2 (1.4% lost)
+   differ by 0.2%. A lower send rate would not change the figure; only the message length does.
 
+The simulated period ends when the run does (rows are stamped back from then), so a repeat has other dates.
 Run 1 simulated 2026-12-10 to 2026-12-14, run 2 2026-12-03 to 2026-12-07, each from empty databases. Outages,
 port flaps and counters depend on the date, so they differ between the runs.
 
@@ -253,7 +266,8 @@ port flaps and counters depend on the date, so they differ between the runs.
 - API devices: no uplink latency or loss samples, and no state changes, so a real source uses more. Their 10 stored
   snapshots per organization are replaced, not added to. Cloud traffic metrics and flow logs are off by default.
 - The invented syslog messages average 136 characters (94 to 159), and each is stored twice, parsed and raw. Longer
-  messages use more.
+  messages use more, roughly in proportion to the text; the guide has no sample of real messages, so a rerun with
+  realistic lengths needs a few (with names and addresses invented) from the sites it is meant for.
 - Config backups, job logs, reports, software images and the change log depend on use, not on device type.
 
 ## Raw numbers

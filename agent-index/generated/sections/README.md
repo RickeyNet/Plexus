@@ -29,6 +29,6 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/operations.md` | 19.1 | [operations](operations.md) |
 | `agent-index/server-sizing-polling.md` | 4.8 | [server-sizing-polling](server-sizing-polling.md) |
 | `agent-index/server-sizing-raw.md` | 5.3 | [server-sizing-raw](server-sizing-raw.md) |
-| `agent-index/server-sizing.md` | 17.5 | [server-sizing](server-sizing.md) |
+| `agent-index/server-sizing.md` | 18.5 | [server-sizing](server-sizing.md) |
 | `agent-index/testing-and-ci.md` | 19.9 | [testing-and-ci](testing-and-ci.md) |
 | `AGENTS.md` | 10.9 | [agents](agents.md) |
