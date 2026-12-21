@@ -2430,10 +2430,10 @@ export function useUnmuteTopologyEntity() {
   });
 }
 
-/** Mutes many entities in one request; `acknowledged` counts the open host alerts acknowledged as `muted`. */
+/** Mutes many entities in one request; an already-muted entity is skipped (`created` false, reason and author kept); `acknowledged` counts the open host alerts acknowledged as `muted`. */
 export function useBulkMuteTopologyEntities() {
   const qc = useQueryClient();
-  return useMutation<{ mutes: TopologyMute[]; acknowledged: number }, Error, TopologyMuteBulkCreate>({
+  return useMutation<{ mutes: Array<TopologyMute & { created: boolean }>; acknowledged: number }, Error, TopologyMuteBulkCreate>({
     mutationFn: (body) => apiRequest('/availability/topology/mutes/bulk', { method: 'POST', body }),
     onSuccess: () => invalidateTopologyMutes(qc),
   });

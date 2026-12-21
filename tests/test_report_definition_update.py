@@ -75,3 +75,32 @@ def test_bad_edits_are_refused(admin):
     assert admin.put(url, json={"name": "x", "parameters_json": '{"days": 99999}'}).status_code == 422
     assert admin.put("/api/reports/999999", json={"name": "x"}).status_code == 404
     assert _get(admin, saved["id"])["name"] == "checked availability"
+
+
+def test_a_scoped_user_edits_only_reports_of_their_own_groups(admin):
+    mine, theirs = (
+        int(admin.post("/api/inventory", json={"name": name}).json()["id"]) for name in ("report-mine", "report-theirs")
+    )
+
+    def body(name: str, group_id: int) -> dict:
+        return {"name": name, "parameters_json": json.dumps({"days": 7, "group_id": group_id}), "schedule": "off"}
+
+    def save(client, name: str, group_id: int) -> int:
+        resp = client.post("/api/reports", json={**body(name, group_id), "report_type": "availability"})
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    scoped = user_client(admin, "report-scoped", features=["reports"], write_groups=[mine])
+    own, hidden = save(scoped, "own", mine), save(admin, "hidden", theirs)
+    assert scoped.put(f"/api/reports/{own}", json=body("renamed", mine)).status_code == 200
+
+    refused = scoped.put(f"/api/reports/{hidden}", json=body("taken", mine))
+    unknown = scoped.put("/api/reports/987654", json=body("taken", mine))
+    assert refused.status_code == unknown.status_code == 404
+    assert refused.json() == unknown.json()
+    # Nor can their own report be pointed at a group they may not read.
+    assert scoped.put(f"/api/reports/{own}", json=body("moved", theirs)).status_code == 404
+
+    assert _get(admin, hidden)["name"] == "hidden"
+    kept = _get(admin, own)
+    assert (kept["name"], json.loads(kept["parameters_json"])["group_id"]) == ("renamed", mine)

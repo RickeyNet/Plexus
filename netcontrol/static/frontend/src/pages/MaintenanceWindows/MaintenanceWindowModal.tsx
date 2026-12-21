@@ -310,7 +310,7 @@ function WindowForm({ formId, initial, groups, onSubmit }: WindowFormProps) {
               <button
                 key={g.id}
                 type="button"
-                className={`btn btn-sm ${on ? 'btn-primary' : 'btn-ghost'}`}
+                className={`btn btn-sm maintenance-scope-chip ${on ? 'btn-primary' : 'btn-ghost'}`}
                 aria-pressed={on}
                 onClick={() => toggleGroup(g.id)}
               >

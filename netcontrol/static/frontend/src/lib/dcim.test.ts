@@ -54,6 +54,8 @@ describe('labels', () => {
 describe('form values and trace links', () => {
   it('converts field input', () => {
     expect(fieldValue({ key: 'u', label: 'Units', kind: 'units' }, '1-2')).toEqual({ value: [1, 2] });
+    expect(fieldValue({ key: 'w', label: 'Width', kind: 'select', numeric: true }, '19')).toEqual({ value: 19 });
+    expect(fieldValue({ key: 's', label: 'Status', kind: 'select' }, 'active')).toEqual({ value: 'active' });
     expect(fieldValue({ key: 'h', label: 'Height', kind: 'number', min: 1 }, '0').error).toMatch(/at least 1/);
     expect(fieldValue({ key: 'r', label: 'Role', kind: 'ref' }, '')).toEqual({
       value: null,
