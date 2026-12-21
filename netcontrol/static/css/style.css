@@ -8429,4 +8429,28 @@ code {
     }
 }
 
+/* A checkbox list row (CheckList.tsx) lets a long name shrink beside its box
+   instead of dropping to a line of its own on a phone. */
+[data-ui="next"] [role="group"] > label:has(> input[type="checkbox"]) > input + span {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+/* Phone: a one-column grid built inline in a card (the CIS Audit findings, a
+   table per category) grew to its widest table and pushed the page to 892px
+   at 375px. Pin its column to the card so the tables scroll on their own. */
+@media (max-width: 768px) {
+    [data-ui="next"] .card > div[style*="display: grid"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Phone: the header of a collapsible group in a card (CIS Audit category with
+   its severity badges) wraps instead of running past the card edge. */
+@media (max-width: 768px) {
+    [data-ui="next"] .card div[aria-expanded][style*="display: flex"] {
+        flex-wrap: wrap;
+    }
+}
+
 /* ═══ New interface (data-ui="next") - END ═══ */
