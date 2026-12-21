@@ -32,8 +32,9 @@ version equal to `VERSION`, dev admin sign-in, Vite proxying to that backend.
 ## Drive
 
 `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name <journey> <steps>`
-(`--help` lists steps): its own headless browser signs in and runs the
-steps, stopping at the first failure. Copy the journey from the feature file.
+(`--help` lists steps): its own headless Edge or Chrome signs in and runs the
+steps, stopping at the first failure. Copy the journey from the feature file;
+a new journey goes into the map.
 
 Phone width: `--viewport 375x812`; prove it once per sweep with
 `--eval "window.innerWidth"` = 375 (a bare headless window stops near 490px).

@@ -4,7 +4,8 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Server sizing: how the poll settings were measured: line 1, 75 lines, 4.8 KB
+- Server sizing: how the poll settings were measured: line 1, 99 lines, 6.4 KB
 - Rounds measured: line 7, 39 lines, 2.1 KB
 - Database pool measured: line 46, 17 lines, 1.2 KB
-- Method and limits (poll settings): line 63, 13 lines, 1.2 KB
+- Real SNMP reads and the pool: line 63, 24 lines, 1.5 KB
+- Method and limits (poll settings): line 87, 13 lines, 1.2 KB

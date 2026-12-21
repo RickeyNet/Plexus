@@ -53,12 +53,36 @@ On a full core a higher concurrency makes the pages worse: a one-row query, time
 | Storing 10,000 devices from 20 pollers at once | 10 / 30 | 98 / 90 s | 10 / 20 | 47 / 0% |
 
 - The server stores with at most 8 workers (`RESULT_WORKERS_MAX`), one connection each, whatever the concurrency; the
-  ninth is the timed query. A simulated read holds none;
-  a real one can take one for a moment, to look up a secret variable. The spread between pools is run to run noise.
+  ninth is the timed query. A simulated read holds none. The spread between pools is run to run noise.
+- A real read holds connections too, so these runs undercount: see [Real SNMP reads](#real-snmp-reads-and-the-pool).
 - Each poller that sends results uses one connection. 30 therefore leaves about 10 for pages with 20 pollers; with
   more pollers, add one per poller. The app allows at most 80.
 - The server keeps up with storing: 31 s for 1,000 devices from 2 pollers, 49 s for 5,000 from 10, 90 s for 10,000 from 20
   (0.82 of its core meanwhile, all pollers sending at the same moment).
+
+## Real SNMP reads and the pool
+
+Measured 2026-12-20, code of commit c81ed506: the app's own sweep with the real SNMP read (`_poll_host_monitoring`,
+SNMP v2c, ping and SSH off) of 400 switches with 52 interfaces each, against a local responder that answered every
+request after 0.2 seconds. One run each.
+
+| Concurrency | Pool | Round | Polled / failed | Most connections in use | Most held by reads | Samples with the pool full |
+|---|---|---|---|---|---|---|
+| 16 | 30 | 305 s | 400 / 0 | 17 | 12 | 0% |
+| 64 | 30 | 273 s | 400 / 0 | 30 | 25 | 0.9% |
+| 64 | 10 | 320 s | 400 / 0 | 10 | 8 | 3.9% |
+| 128 | 30 | 294 s | 104 / 296 | 27 | 19 | 0% |
+| 128 | 10 | 288 s | 120 / 280 | 10 | 10 | 7.3% |
+
+- Each read takes a connection for a moment three times: the host's last config backup (`ipsec_health.configured_peers`),
+  its stored hardware state (`hardware_components.collect_in_poll`) and its wireless controller
+  (`wireless_health.collect_in_poll`). With many reads in flight these overlap, so the connections held by reads grow
+  with the concurrency, on top of the 8 storing workers.
+- So keep `APP_DB_POOL_MAX` above `poll_concurrency`, as the [user guide](../docs/monitoring.md#rules-worth-knowing)
+  says. A pool below it made no poll fail here, but the round was slower.
+- At 128 every failure was "poll exceeded 90s": the one core was full with the SNMP work, not short of connections.
+- Connections were counted every 10 ms by wrapping the pool's acquire and release; the event loop was busy, so the
+  samples came every 0.1 to 0.3 seconds and short peaks can be missed.
 
 ## Method and limits (poll settings)
 

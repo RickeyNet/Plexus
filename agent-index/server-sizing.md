@@ -147,7 +147,9 @@ above. The answer time is how long the whole poll of one device waits for the de
 - **From 1,000 devices up, use remote pollers, at most 500 devices each, at every answer time.** The CPU work of
   SNMP fills the one core of a process, and no concurrency or pool size changes that.
 - **Concurrency**: 16 is enough for 500 devices per poller at 0.5 and 2 seconds; set 32 at 10 seconds.
-- **Database pool**: the default of 30 is enough everywhere. Raising it made no round faster.
+- **Database pool**: the default of 30 is enough for the concurrency in the table. Raising it made no round faster
+  with simulated reads, but real SNMP reads hold connections too, so keep it above the concurrency
+  ([measured](server-sizing-polling.md#real-snmp-reads-and-the-pool)).
 
 ### Settings to use
 
