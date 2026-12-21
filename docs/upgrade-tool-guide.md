@@ -417,7 +417,7 @@ Ask the site contact or Verifier to confirm users, phones, and Wi-Fi are working
 
 ### Step 4a. Firmware (CPLD) - optional, Catalyst 9400 supervisors
 
-Cisco does not upgrade a Catalyst 9400 supervisor's CPLD (its field-programmable hardware) with the software image: the release notes say to upgrade it by hand after the image. **Firmware (CPLD)** (step 5 in the campaign) does that. It is never needed for the release itself to work; run it when the release notes' "ROMMON and CPLD Versions" table lists a newer CPLD than the supervisor reports. It runs now only (no scheduling), on the devices you select or on all of them.
+Cisco does not upgrade a Catalyst 9400 supervisor's CPLD (its field-programmable hardware) with the software image: the release notes say to upgrade it by hand after the image. **Firmware (CPLD)** (step 5 in the campaign) does that. It is never needed for the release itself to work; run it when the release notes' "ROMMON and CPLD Versions" table lists a newer CPLD than the supervisor reports. It runs now only (no scheduling), on the devices you select or on all of them. The step, and its column in the device table, appear only when the campaign holds at least one device the step applies to: a device whose stored model is a Catalyst 9400 and whose driver can read the CPLD versions, or, when no model is stored yet, a device whose driver can read them.
 
 It runs on a device only after **Verify upgrade** succeeded on it, and only while the device still runs the target. It reads first and changes nothing until every check passes:
 
@@ -456,6 +456,7 @@ The **Operation history** table inside the campaign records every phase run with
 - **Cancel scheduled reload** - cancels a pending scheduled Activate before it fires.
 - **Cancel selected activate** - during a running or scheduled Activate, cancels only the selected devices. The rest continue.
 - **Retry** - re-running a phase with failed or cancelled devices selected clears their state and runs them again.
+- **Campaign percentage** - the Campaigns list shows completed devices out of the device count, with the percentage. A device counts as completed once its upgrade succeeded: Verify upgrade completed on it, and Firmware (CPLD) has not failed and is not still running. That includes a device whose Firmware (CPLD) step was skipped.
 - A campaign is the team's event: everyone with access to the Upgrades page who can see all of its devices can open it and follow its progress, device status and live logs. Only the campaign's creator and admins can edit, run, cancel or delete it; for everyone else the campaign opens read-only, with its controls disabled. Backups are visible only to the campaign's creator and admins. Backups taken before backup names carried the campaign id are visible to admins only.
 
 ---
