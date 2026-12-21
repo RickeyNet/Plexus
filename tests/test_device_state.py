@@ -120,9 +120,18 @@ def _read(answers: dict[str, str]) -> dict[str, tuple[str, str]]:
     return {command: (text, "") for command, text in answers.items()}
 
 
+BASE = ("routes", "neighbors", "interfaces", "mac", "arp", "stp", "trunks", "port_channels")
+
+
+def _commands(area: str) -> tuple[str, ...]:
+    return get_driver("cisco_xe").show_commands.state.get(area, ())
+
+
 def _state(**change) -> dict:
     """The state of the IOS device, with some answers changed."""
-    return ds.parse_state("cisco_xe", {**_read(IOS), **change.get("answers", {})})
+    # The areas of the other test files read empty answers here.
+    quiet = {command: ("", "") for area in ds.AREAS if area not in BASE for command in _commands(area)}
+    return ds.parse_state("cisco_xe", {**quiet, **_read(IOS), **change.get("answers", {})})
 
 
 # ── What is sent ─────────────────────────────────────────────────────────────
@@ -476,7 +485,7 @@ def test_an_area_not_read_after_the_change_fails_and_one_not_read_before_is_not_
     rows = _rows(unread, _state())
     assert rows["arp"]["result"] == "not_compared" and ds.judge(list(rows.values()), ds.StateRule()) == []
     # No session at all after the change: the five areas a rule limits fail, the switching areas do not.
-    assert len(ds.judge(ds.compare_states(_state(), {}), ds.StateRule())) == len(ds.AREAS) - 3
+    assert len(ds.judge(ds.compare_states(_state(), {}), ds.StateRule())) == 5  # the five areas a rule limits
 
 
 def test_a_long_list_of_differences_is_cut_with_its_totals_kept():
