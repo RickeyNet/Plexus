@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   bootModeDisplay,
+  campaignShowsCpld,
   campaignStatusBadgeClass,
   campaignStatusLabel,
   formatBytes,
@@ -175,5 +176,20 @@ describe('Firmware (CPLD) step', () => {
 
   it('describes the reload in the switch step copy', () => {
     expect(upgradeStepCopy(false).cpld).toContain('standby reloads');
+  });
+});
+
+describe('campaignShowsCpld', () => {
+  it('hides the CPLD step when no device applies', () => {
+    expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: false }], false)).toBe(false);
+  });
+  it('shows it when one device applies', () => {
+    expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: true }], false)).toBe(true);
+  });
+  it('hides it for a UPS campaign', () => {
+    expect(campaignShowsCpld([{ cpld_applies: true }], true)).toBe(false);
+  });
+  it('keeps showing it when the server does not send the field', () => {
+    expect(campaignShowsCpld([{}, {}], false)).toBe(true);
   });
 });

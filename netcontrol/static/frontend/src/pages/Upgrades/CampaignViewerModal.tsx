@@ -32,6 +32,7 @@ import {
   formatBytes,
   formatEta,
   formatScheduledTime,
+  campaignShowsCpld,
   isUpsCampaign,
   type LiveStreamState,
   liveStreamStatus,
@@ -461,8 +462,9 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   );
   const upsCampaign = isUpsCampaign(imageMap, devices);
   const steps = upgradeStepCopy(upsCampaign);
-  // A UPS has no supervisor CPLD: no CPLD column for a UPS campaign.
-  const tableColumns = upsCampaign ? PHASE_COLUMNS.filter((p) => p !== 'cpld') : PHASE_COLUMNS;
+  // No CPLD column or step unless a device in the campaign has one to upgrade.
+  const showCpld = campaignShowsCpld(devices, upsCampaign);
+  const tableColumns = showCpld ? PHASE_COLUMNS : PHASE_COLUMNS.filter((p) => p !== 'cpld');
 
   const status = campaign?.status || 'created';
   const hasActiveTask = Boolean(campaign?.is_actively_running);
@@ -1051,7 +1053,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   </button>
                 </PhaseStep>
 
-                {!upsCampaign && (
+                {showCpld && (
                   <PhaseStep
                     n={5}
                     title="Firmware (CPLD)"
@@ -1165,7 +1167,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                           const status = (live?.[key] as string | undefined) ?? d[key];
                           return (
                             <td key={p} style={{ textAlign: 'center' }}>
-                              {statusIcon(status)}
+                              {statusIcon(p === 'cpld' && d.cpld_applies === false ? 'skipped' : status)}
                             </td>
                           );
                         })}

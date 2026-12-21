@@ -241,6 +241,9 @@ export interface UpgradeDevice {
   // Firmware (CPLD) phase: 'skipped' when it does not apply to the device,
   // 'manual' when the switchover is left to the operator.
   cpld_status?: string | null;
+  // False when the CPLD step does not apply to the device; absent from
+  // older servers.
+  cpld_applies?: boolean | null;
   error_message?: string | null;
   // APC Smart-UPS devices: the UPS ID read from the NMC, and who confirmed
   // the manual Logic Reset a Smart-UPS Ultra (UPS ID 1226/1227) needs.

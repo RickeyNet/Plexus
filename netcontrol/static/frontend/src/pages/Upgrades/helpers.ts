@@ -90,6 +90,18 @@ export function isUpsCampaign(
   return images.length > 0 && images.every(isUpsFirmwareFile);
 }
 
+// The Firmware (CPLD) column and step show only when the campaign has a
+// device the step applies to. A UPS campaign never shows it. An answer
+// without the cpld_applies field (an older server) keeps showing it.
+export function campaignShowsCpld(
+  devices: { cpld_applies?: boolean | null }[],
+  ups: boolean,
+): boolean {
+  if (ups) return false;
+  if (!devices.some((d) => d.cpld_applies !== undefined && d.cpld_applies !== null)) return true;
+  return devices.some((d) => d.cpld_applies === true);
+}
+
 export interface UpgradeStepCopy {
   prestage: string;
   transfer: string;
