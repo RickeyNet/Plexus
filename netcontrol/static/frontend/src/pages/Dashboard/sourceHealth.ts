@@ -137,7 +137,11 @@ export async function submitBulkMute(
       const message = e instanceof Error ? e.message : String(e);
       return sent === 0
         ? message
-        : `${message} ${sent} of ${total} were muted before it stopped. The other ${total - sent} are not muted; Mute again sends only those.`;
+        : `${message} ${sent} of ${total} were muted before it stopped. ${
+            total - sent === 1
+              ? 'The other 1 is not muted; Mute again sends only that one.'
+              : `The other ${total - sent} are not muted; Mute again sends only those.`
+          }`;
     }
     sent += batch.length;
     progress?.onBatchMuted?.(batch);
