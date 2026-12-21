@@ -101,7 +101,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (22): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+19)
 - Routes (7): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm` (+1)
 - Requested by (7): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign`, `api/upgrades.ts:useUpgradeCampaign` (+1)
-- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrades_operations.py` (+11)
+- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrades_operations.py` (+12)
 
 ## `upgrade_events`
 
@@ -141,7 +141,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py:execute_phase` uses `create_upgrade_operation` · `POST /api/upgrades/campaigns/{campaign_id}/execute` ← `api/upgrades.ts:useExecuteUpgradePhase` (used by `pages/Upgrades/PhaseConfirmModal.tsx`)
   - `netcontrol/routes/upgrades.py:get_campaign` uses `get_upgrade_operations` · `GET /api/upgrades/campaigns/{campaign_id}` ← `api/upgrades.ts:useUpgradeCampaign` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/CampaignViewerModal.tsx`)
   - `netcontrol/routes/upgrades.py:rehydrate_scheduled_upgrades` uses `create_upgrade_operation`, `get_latest_upgrade_operation`, `update_upgrade_operation`
-- Candidate tests: `tests/test_upgrade_scheduled_credential_recheck.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_operations.py`, `tests/test_apc_ups_upgrade_api.py` (+3)
+- Candidate tests: `tests/test_upgrade_scheduled_credential_recheck.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_operations.py`, `tests/test_apc_ups_upgrade_api.py` (+4)
 
 ## `user_group_memberships`
 

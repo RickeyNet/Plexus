@@ -1417,6 +1417,8 @@ async def get_campaign(campaign_id: int, request: Request):
     campaign = await _repair_stale_running_campaign(campaign)
     campaign["is_actively_running"] = campaign_id in _running_campaigns
     campaign["devices"] = await db.get_upgrade_devices(campaign_id)
+    for dev in campaign["devices"]:
+        dev["cpld_applies"] = _cpld_applies(await _resolve_device_type(dev), dev.get("model"))
     campaign["operations"] = await db.get_upgrade_operations(campaign_id)
     await _flag_can_manage(request, [campaign])
     return campaign
@@ -5461,6 +5463,37 @@ async def _wait_for_standby_reload(conn, device_type, max_wait: int) -> bool:
         await asyncio.sleep(CPLD_CHECK_INTERVAL)
 
 
+def _cpld_driver_supports(device_type: str) -> bool:
+    """True when the driver for ``device_type`` can read supervisor CPLD versions."""
+    try:
+        get_driver(device_type).upgrade_cpld_show_command()
+    except DriverCapabilityError:
+        return False
+    return True
+
+
+def _cpld_model_is_9400(model: str | None) -> bool:
+    """True for a Catalyst 9400 model string (``C94xx``)."""
+    return str(model or "").strip().upper().startswith("C94")
+
+
+def _cpld_applies(device_type: str, model: str | None = None) -> bool:
+    """Whether Firmware (CPLD) does anything for a device, or skips it as not applicable.
+
+    Shared by ``_device_cpld`` and the campaign API so they cannot disagree.
+    The chassis model is only known once the switch has been read, so this
+    goes by the model stored on the device when there is one; without one it
+    falls back to the driver capability alone.  A stored 9400 model on a
+    ``cisco_ios`` inventory entry counts as IOS XE, the driver the run
+    switches to once the switch reports IOS XE (``_upgrade_device_type``).
+    """
+    if device_type == "cisco_ios" and _cpld_model_is_9400(model):
+        device_type = "cisco_xe"
+    if not _cpld_driver_supports(device_type):
+        return False
+    return _cpld_model_is_9400(model) if model else True
+
+
 async def _device_cpld(campaign_id, dev, credentials, image_map, options):
     """Firmware (CPLD): bring the supervisor CPLD up to the version the running release documents.
 
@@ -5498,9 +5531,7 @@ async def _device_cpld(campaign_id, dev, credentials, image_map, options):
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
         device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
         driver = get_driver(device_type)
-        try:
-            driver.upgrade_cpld_show_command()
-        except DriverCapabilityError:
+        if not _cpld_driver_supports(device_type):
             await _cpld_finish(
                 campaign_id,
                 dev_id,
@@ -5524,7 +5555,7 @@ async def _device_cpld(campaign_id, dev, credentials, image_map, options):
         state, note = await _read_upgrade_show(conn, device_type, "upgrade_cpld_show_command", "parse_cpld_state")
         chassis = str((state or {}).get("chassis_type") or "")
         if state is None or not chassis:
-            if model and not model.upper().startswith("C94"):
+            if model and not _cpld_model_is_9400(model):
                 await _cpld_finish(
                     campaign_id,
                     dev_id,
