@@ -105,8 +105,8 @@ minutes; the server's memory while storing was not recorded.
 - Up to about 300 devices: 2 cores, 8 GiB of memory, the compose limits as they are (worked out).
 - 300 to 500 devices: the same server with the status poll off or at a longer interval (a down device is then seen
   later), or with fewer devices polled over SNMP.
-- More: a bigger server does not help. Split the polling over remote pollers, at most 500 devices each
-  ([Poll settings](#poll-settings-by-number-of-devices)), and measure before relying on it.
+- More: a bigger server does not help. Split the polling over remote pollers, at most 500 devices each with
+  `poll_concurrency` 32 ([Poll settings](#poll-settings-by-number-of-devices)); fewer where most devices are switches.
 - Postgres: the 2 GiB limit was enough at every size. On a server with months of history plan for all of its
   512 MiB shared buffers plus about 310 MiB of process memory (the most measured), about 0.8 GiB (worked out).
 
@@ -144,11 +144,14 @@ Which `poll_concurrency` (devices polled at once, 16 by default) and `APP_DB_POO
 default) end a round inside the 300-second interval. Measured 2026-12-18, code of commit 6ccb3347, the mix of devices
 above. The answer time is how long the whole poll of one device waits for the device, not one SNMP request. In short:
 
-- **From 1,000 devices up, use remote pollers, at most 500 devices each, at every answer time.** The CPU work of
+- **From 1,000 devices up, use remote pollers, at most 500 devices each, at every answer time, with concurrency 32.**
+  A [real poller](server-sizing-polling.md#real-remote-poller-measured) held 500 only so, with little room at 2 and
+  10 seconds. The CPU work of
   SNMP fills the one core of a process, and no concurrency or pool size changes that.
-- **Concurrency**: 16 is enough for 500 devices per poller at 0.5 and 2 seconds; set 32 at 10 seconds.
-- **Database pool**: the default of 30 is enough for the concurrency in the table. Raising it made no round faster
-  with simulated reads, but real SNMP reads hold connections too, so keep it above the concurrency
+- **Concurrency**: 32 for 500 devices per poller. With 16 the real poller's round did not end in time at 2 and
+  10 seconds, nor in its first round at 0.5 seconds.
+- **Database pool**: 40, above the concurrency of 32. Raising it made no round faster with simulated reads, but real
+  SNMP reads on the server hold connections too, so keep it above the concurrency
   ([measured](server-sizing-polling.md#real-snmp-reads-and-the-pool)).
 
 ### Settings to use
@@ -158,15 +161,15 @@ can stay on: the server runs it only for devices it polls itself.
 
 | Devices (polled) | Answer time | Enough for the waiting alone, one server | Remote pollers needed | `poll_concurrency` with them | `APP_DB_POOL_MAX` |
 |---|---|---|---|---|---|
-| 1,000 (900) | 0.5 s | 16 (30 s) | yes, 2 | 16 | 30 |
-| 1,000 (900) | 2 s | 16 (115 s) | yes, 2 | 16 | 30 |
-| 1,000 (900) | 10 s | 48 (191 s) | yes, 2 | 32 | 30 |
-| 5,000 (4,500) | 0.5 s | 16 (146 s) | yes, 10 | 16 | 30 |
-| 5,000 (4,500) | 2 s | 48 (191 s) | yes, 10 | 16 | 30 |
-| 5,000 (4,500) | 10 s | 192 (243 s) | yes, 10 | 32 | 30 |
-| 10,000 (9,000) | 0.5 s | 32 (155 s) | yes, 20 | 16 | 30 |
-| 10,000 (9,000) | 2 s | 96 (213 s) | yes, 20 | 16 | 30 |
-| 10,000 (9,000) | 10 s | none: 365 s at 256, the highest value | yes, 20 | 32 | 30 |
+| 1,000 (900) | 0.5 s | 16 (30 s) | yes, 2 | 32 | 40 |
+| 1,000 (900) | 2 s | 16 (115 s) | yes, 2 | 32 | 40 |
+| 1,000 (900) | 10 s | 48 (191 s) | yes, 2 | 32 | 40 |
+| 5,000 (4,500) | 0.5 s | 16 (146 s) | yes, 10 | 32 | 40 |
+| 5,000 (4,500) | 2 s | 48 (191 s) | yes, 10 | 32 | 40 |
+| 5,000 (4,500) | 10 s | 192 (243 s) | yes, 10 | 32 | 40 |
+| 10,000 (9,000) | 0.5 s | 32 (155 s) | yes, 20 | 32 | 40 |
+| 10,000 (9,000) | 2 s | 96 (213 s) | yes, 20 | 32 | 40 |
+| 10,000 (9,000) | 10 s | none: 365 s at 256, the highest value | yes, 20 | 32 | 40 |
 
 **The third column is not a setting to copy**: it leaves out the CPU work of SNMP. It shows where waiting alone
 already rules out one server (10,000 devices at 10 seconds), and would matter if that CPU work became much smaller.

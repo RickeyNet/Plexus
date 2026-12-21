@@ -4,18 +4,18 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Server sizing: memory, CPU and disk: line 1, 279 lines, 18.9 KB
-- Memory and CPU by number of devices: line 9, 132 lines, 9.2 KB
+- Server sizing: memory, CPU and disk: line 1, 282 lines, 19.1 KB
+- Memory and CPU by number of devices: line 9, 132 lines, 9.3 KB
   - Does a poll round end inside 5 minutes?: line 26, 16 lines, 1.1 KB
   - Memory and CPU measured: line 42, 37 lines, 2.7 KB
   - CPU the work would need (worked out): line 79, 24 lines, 1.5 KB
   - What to plan: line 103, 10 lines, 0.7 KB
   - Method (memory and CPU): line 113, 20 lines, 1.5 KB
   - Not covered (memory and CPU): line 133, 8 lines, 0.6 KB
-- Poll settings by number of devices: line 141, 40 lines, 2.5 KB
-  - Settings to use: line 154, 27 lines, 1.6 KB
-- Disk per device and per message: line 181, 24 lines, 1.7 KB
-- Estimate the disk: line 205, 25 lines, 1.3 KB
-- Method (disk): line 230, 47 lines, 3.5 KB
-  - Not covered (disk): line 265, 12 lines, 0.9 KB
-- Raw numbers: line 277, 3 lines, 0.1 KB
+- Poll settings by number of devices: line 141, 43 lines, 2.7 KB
+  - Settings to use: line 157, 27 lines, 1.6 KB
+- Disk per device and per message: line 184, 24 lines, 1.7 KB
+- Estimate the disk: line 208, 25 lines, 1.3 KB
+- Method (disk): line 233, 47 lines, 3.5 KB
+  - Not covered (disk): line 268, 12 lines, 0.9 KB
+- Raw numbers: line 280, 3 lines, 0.1 KB

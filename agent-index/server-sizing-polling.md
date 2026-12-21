@@ -43,6 +43,36 @@ With the CPU work of SNMP added (0.58 s per switch, router or firewall and 0.31 
 On a full core a higher concurrency makes the pages worse: a one-row query, timed every half second, took 1.9 seconds
 (95th percentile) at 16 and 10.9 at 64.
 
+## Real remote poller measured
+
+Measured 2026-12-21, code of commit 7a6ef9ac: the remote poller's own cycle (`Agent.run_cycle`: work, poll, results
+POST) against the server over plain HTTP, with real SNMP v2c and ping, for 500 devices of the mix (450 polled: 150
+switches, 15 routers, 10 firewalls, 175 access points, 100 ping-only). Two rounds per setting, the second 300 s later on
+the poller's clock. Round = work + poll + sending the results; the earlier model's round is beside it.
+
+| Answer time | Concurrency | Rounds | CPU of the polls | Model | Inside 5 minutes |
+|---|---|---|---|---|---|
+| 0.5 s | 16 | 307 / 260 s | 235 / 215 s | 186 s | **no** (first round) |
+| 0.5 s | 32 | 220 / 225 s | 191 / 191 s | | yes |
+| 2 s | 16 | 360 / 352 s | 243 / 238 s | 190 s | **no** |
+| 2 s | 32 | 272 / 253 s | 216 / 206 s | | yes, little to spare |
+| 10 s | 16 | 399 / 375 s | 199 / 238 s | 309 s | **no** |
+| 10 s | 32 | 288 / 242 s | 190 / 183 s | 215 s | yes, little to spare |
+
+- So 500 devices per poller hold only with `poll_concurrency` 32, at every answer time, and with little room at 2 and
+  10 seconds. 16 is not enough: every round was longer than the model's, by 13 to 89%.
+- The polls took 183 to 243 s of CPU a round, about 0.4 to 0.54 s per polled device (the model: 156 s). With no answer
+  delay, 500 48-port switches alone took 0.65 s of CPU each (327 s), so a poller of mostly switches holds fewer.
+- Sending 450 results (3 POSTs) took 22 to 31 s of the round. In 3 of the 12 rounds a POST took more than the
+  poller's 30-second request timeout (`REQUEST_TIMEOUT_SECONDS`): the server stored it, the poller counted it as
+  failed and sent it again next cycle. Not looked into further.
+- Each poll waited for about 8 SNMP answers in turn, so the responder answered every request after an eighth of the
+  answer time. Each kind of device answered from its own responder (52, 3, 8 or 12 interfaces); every ping went to
+  this machine.
+- Server, PostgreSQL 16 (in a container), responders and poller ran on the machine of
+  [the sizing guide](server-sizing.md#method-memory-and-cpu), one setting at a time, while other work kept about 7 of
+  its 32 threads busy; the CPU per round varied by about 30% between runs for that reason.
+
 ## Database pool measured
 
 | Work | Pool | Round | Most connections in use | Samples with the pool full |
@@ -92,8 +122,9 @@ request after 0.2 seconds. One run each.
 2. Remote pollers: the same read, through the agent's polling code (`_poll_target` under one semaphore), without HTTPS.
    Their results were stored through the server's own `_store_results`, 200 a request, not over HTTP.
 3. SNMP work was a busy loop of that much CPU time in ten parts between the waits, so it is a model, not real SNMP. The
-   [real stack](server-sizing.md#does-a-poll-round-end-inside-5-minutes) took longer (447 s for 1,000 devices, 360 here), so do not go past 500 devices.
+   [real stack](server-sizing.md#does-a-poll-round-end-inside-5-minutes) took longer (447 s for 1,000 devices, 360 here),
+   and so did a [real remote poller](#real-remote-poller-measured): use those figures, not the model's, for pollers.
 4. Each setting ran once, up to 10 runs side by side, on the machine of that guide (Windows, PostgreSQL 16.11, no containers).
 
-Not covered: users, topology, syslog and flows beside the polling; pollers on real hardware; many silent
+Not covered: users, topology, syslog and flows beside the polling; pollers on real hardware or over HTTPS; many silent
 devices; SSH reads. The thread pool for SSH reads is sized from `poll_concurrency` at start, so restart after a change.
