@@ -64,6 +64,55 @@ Total Mac Addresses for this criterion: 3
 Internet  192.0.2.1               5   0200.0000.0001  ARPA   Vlan10
 Internet  192.0.2.44              0   Incomplete      ARPA
 """,
+    "show spanning-tree root": """                                        Root    Hello Max Fwd
+Vlan                   Root ID          Cost    Time  Age Dly  Root Port
+---------------- -------------------- --------- ----- --- ---  ------------
+VLAN0010         24586 0000.5e00.5301         4    2   20  15  Gi1/0/48
+VLAN0020         32788 0000.5e00.5302         0    2   20  15
+""",
+    "show spanning-tree": """VLAN0010
+  Spanning tree enabled protocol rstp
+  Root ID    Priority    24586
+             Address     0000.5e00.5301
+Interface           Role Sts Cost      Prio.Nbr Type
+------------------- ---- --- --------- -------- --------------------------------
+Gi1/0/1             Desg FWD 4         128.1    P2p Edge
+Gi1/0/2             Altn BLK 4         128.2    P2p
+Gi1/0/48            Root FWD 4         128.48   P2p
+
+VLAN0020
+  Spanning tree enabled protocol rstp
+Interface           Role Sts Cost      Prio.Nbr Type
+------------------- ---- --- --------- -------- --------------------------------
+Gi1/0/48            Desg FWD 4         128.48   P2p
+""",
+    "show interfaces trunk": """Port        Mode         Encapsulation  Status        Native vlan
+Gi1/0/48    on           802.1q         trunking      1
+Po1         desirable    n-802.1q       trunking      99
+
+Port        Vlans allowed on trunk
+Gi1/0/48    10-20,30
+Po1         1-4094
+
+Port        Vlans allowed and active in management domain
+Gi1/0/48    10-20,30
+Po1         1,10,
+            20
+
+Port        Vlans in spanning tree forwarding state and not pruned
+Gi1/0/48    10-15,30
+Po1         none
+""",
+    "show etherchannel summary": """Flags:  D - down        P - bundled in port-channel
+        s - suspended   w - waiting to be aggregated
+Number of channel-groups in use: 2
+Number of aggregators:           2
+
+Group  Port-channel  Protocol    Ports
+------+-------------+-----------+-----------------------------------------------
+1      Po1(SU)         LACP      Gi1/0/1(P)   Gi2/0/1(P)
+2      Po2(SD)         -         Gi1/0/3(D)
+""",
 }
 
 
@@ -426,8 +475,8 @@ def test_an_area_not_read_after_the_change_fails_and_one_not_read_before_is_not_
     assert ds.judge(list(rows.values()), ds.StateRule(arp_drop_pct=None)) == []
     rows = _rows(unread, _state())
     assert rows["arp"]["result"] == "not_compared" and ds.judge(list(rows.values()), ds.StateRule()) == []
-    # No session at all after the change.
-    assert len(ds.judge(ds.compare_states(_state(), {}), ds.StateRule())) == len(ds.AREAS)
+    # No session at all after the change: the five areas a rule limits fail, the switching areas do not.
+    assert len(ds.judge(ds.compare_states(_state(), {}), ds.StateRule())) == len(ds.AREAS) - 3
 
 
 def test_a_long_list_of_differences_is_cut_with_its_totals_kept():
@@ -440,3 +489,125 @@ def test_a_long_list_of_differences_is_cut_with_its_totals_kept():
 def test_a_stored_rule_falls_back_to_the_defaults():
     assert ds.stored_rule("") == ds.stored_rule(None) == ds.stored_rule("not json") == ds.StateRule()
     assert ds.stored_rule('{"enabled": false}').enabled is False
+
+
+# ── Spanning tree, trunks and port-channels ──────────────────────────────────
+
+SWITCHING = ("stp", "trunks", "port_channels")
+
+
+def test_spanning_tree_trunks_and_port_channels_are_read_without_noise():
+    state = _state()
+    assert state["stp"]["items"] == {
+        "VLAN0010 root": "24586 0000.5e00.5301 via Gi1/0/48",
+        "VLAN0020 root": "32788 0000.5e00.5302 via -",
+        "VLAN0010 Gi1/0/1": "Desg FWD",
+        "VLAN0010 Gi1/0/2": "Altn BLK",
+        "VLAN0010 Gi1/0/48": "Root FWD",
+        "VLAN0020 Gi1/0/48": "Desg FWD",
+    }
+    assert state["trunks"]["items"] == {
+        "Gi1/0/48": "on trunking native 1 allowed 10-20,30 active 10-20,30 fwd 10-15,30",
+        "Po1": "desirable trunking native 99 allowed 1-4094 active 1,10,20 fwd none",
+    }
+    assert state["port_channels"]["items"] == {
+        "Po1": "SU LACP Gi1/0/1(P) Gi2/0/1(P)",
+        "Po2": "SD - Gi1/0/3(D)",
+    }
+    assert [state[area]["status"] for area in SWITCHING] == ["ok"] * 3
+
+
+def test_the_switching_commands_are_sent_and_allowed():
+    allowed = get_driver("cisco_ios").show_commands
+    sent = ds.first_commands("cisco_ios")
+    for command in (
+        "show spanning-tree root",
+        "show spanning-tree",
+        "show interfaces trunk",
+        "show etherchannel summary",
+    ):
+        assert command in sent and allowed.allows(command)
+    assert all(
+        ds.first_commands(t) == () or "show interfaces trunk" in ds.first_commands(t)
+        for t in ("cisco_ios", "cisco_xe", "apc_ups")
+    )
+
+
+def test_other_platforms_report_the_switching_areas_as_absent():
+    state = ds.parse_state("cisco_asa", {})
+    assert [state[area]["status"] for area in SWITCHING] == ["absent"] * 3
+    rows = {r["area"]: r for r in ds.compare_states(state, state)}
+    assert {rows[a]["result"] for a in SWITCHING} == {"not_compared"}
+
+
+def test_an_empty_answer_is_no_items_and_a_refused_command_is_absent():
+    empty = _state(
+        answers={"show spanning-tree root": ("", ""), "show spanning-tree": ("", ""), "show interfaces trunk": ("", "")}
+    )
+    assert (empty["stp"]["status"], empty["stp"]["count"]) == ("ok", 0)
+    assert (empty["trunks"]["status"], empty["trunks"]["count"]) == ("ok", 0)
+    refused = _state(answers={c: (REFUSED, "") for c in ("show spanning-tree root", "show spanning-tree")})
+    assert refused["stp"]["status"] == "absent"
+    # One command refused, the other read.
+    half = _state(answers={"show spanning-tree root": (REFUSED, "")})
+    assert half["stp"]["status"] == "ok" and "VLAN0010 Gi1/0/1" in half["stp"]["items"]
+    late = _state(answers={"show etherchannel summary": ("", "ReadTimeout")})
+    assert late["port_channels"]["status"] == "failed"
+
+
+def _after(**answers: str) -> dict[str, dict]:
+    return _state(answers={command.replace("_", " "): (text, "") for command, text in answers.items()})
+
+
+def test_timers_costs_and_types_do_not_change_the_switching_areas():
+    stp = IOS["show spanning-tree"].replace("4         128.1    P2p Edge", "19        128.1    P2p")
+    root = IOS["show spanning-tree root"].replace("   4    2   20  15", "   9    3   10   8")
+    trunk = IOS["show interfaces trunk"].replace("802.1q ", "n-802.1q")
+    rows = _rows(
+        _state(), _after(**{"show_spanning-tree": stp, "show_spanning-tree_root": root, "show_interfaces_trunk": trunk})
+    )
+    assert {rows[a]["result"] for a in SWITCHING} == {"same"}
+
+
+def test_losses_in_the_switching_areas():
+    before = _state()
+    stp = IOS["show spanning-tree"].replace("Desg FWD 4         128.1", "Desg BLK 4         128.1")
+    root = IOS["show spanning-tree root"].replace("Gi1/0/48", "Gi1/0/47")
+    trunk = IOS["show interfaces trunk"].replace("10-15,30", "10-12,30")
+    chan = IOS["show etherchannel summary"].replace("Gi2/0/1(P)", "Gi2/0/1(s)").replace("Po1(SU)", "Po1(SD)")
+    after = _state(
+        answers={
+            "show spanning-tree": (stp, ""),
+            "show spanning-tree root": (root, ""),
+            "show interfaces trunk": (trunk, ""),
+            "show etherchannel summary": (chan, ""),
+        }
+    )
+    rows = _rows(before, after)
+    assert {a: rows[a]["lost"] for a in SWITCHING} == {"stp": 2, "trunks": 1, "port_channels": 1}
+    assert rows["trunks"]["items"][0]["item"] == "Gi1/0/48"
+
+
+def test_settling_ports_are_not_losses_and_a_gone_trunk_is():
+    settling = IOS["show spanning-tree"].replace("Desg FWD 4         128.1", "Desg LRN 4         128.1")
+    chan = IOS["show etherchannel summary"].replace("Gi2/0/1(P)", "Gi2/0/1(w)")
+    rows = _rows(_state(), _after(**{"show_spanning-tree": settling, "show_etherchannel_summary": chan}))
+    assert rows["stp"]["total"] == 1 and rows["stp"]["lost"] == 0
+    assert rows["port_channels"]["total"] == 1 and rows["port_channels"]["lost"] == 0
+    gone = _rows(_state(), _after(**{"show_interfaces_trunk": ""}))
+    assert gone["trunks"]["lost"] == 2
+
+
+def test_a_rule_is_not_failed_by_the_switching_areas():
+    after = _after(**{"show_interfaces_trunk": "", "show_etherchannel_summary": "", "show_spanning-tree": ""})
+    rows = ds.compare_states(_state(), after)
+    assert sum(r["lost"] for r in rows if r["area"] in SWITCHING) > 0
+    assert ds.judge(rows, ds.StateRule()) == []
+
+
+def test_a_state_stored_with_five_areas_still_compares():
+    old = {k: v for k, v in _state().items() if k in ("routes", "neighbors", "interfaces", "mac", "arp")}
+    rows = ds.compare_states(old, old)
+    assert [r["area"] for r in rows] == ["routes", "neighbors", "interfaces", "mac", "arp"]
+    mixed = {r["area"]: r["result"] for r in ds.compare_states(old, _state())}
+    assert mixed["stp"] == "not_compared"

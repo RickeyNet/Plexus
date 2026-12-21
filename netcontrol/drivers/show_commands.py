@@ -69,7 +69,18 @@ TOPICS: tuple[str, ...] = (
 # What a state capture reads (``netcontrol/device_state.py``), beside the
 # route table (``Driver.route_table_commands``). A platform leaves out what
 # it does not have: a firewall no MAC table.
-STATE_READS: tuple[str, ...] = ("bgp", "ospf", "isis", "eigrp", "interfaces", "mac", "arp")
+STATE_READS: tuple[str, ...] = (
+    "bgp",
+    "ospf",
+    "isis",
+    "eigrp",
+    "interfaces",
+    "mac",
+    "arp",
+    "stp",
+    "trunks",
+    "port_channels",
+)
 
 # One word of a command. Letters, digits and what names, addresses, prefixes
 # and interfaces are written with; never ``| > < ; & ? ! " ' ` $ \``, a
@@ -238,6 +249,9 @@ _IOS_STATE: dict[str, tuple[str, ...]] = {
     "interfaces": ("show interfaces description",),
     "mac": ("show mac address-table",),
     "arp": ("show ip arp",),
+    "stp": ("show spanning-tree root", "show spanning-tree"),
+    "trunks": ("show interfaces trunk",),
+    "port_channels": ("show etherchannel summary",),
 }
 
 CISCO_IOS = ShowCommands(_IOS_ALLOWED, {**_IOS_SETS, "environment": ("show environment",)}, _IOS_TOPICS, _IOS_STATE)

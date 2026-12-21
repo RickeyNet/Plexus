@@ -114,6 +114,9 @@ def test_a_capture_on_demand_is_stored_per_device_and_compared(admin, devices):
         "interfaces": 3,
         "mac": 0,
         "arp": 1,
+        "stp": 0,
+        "trunks": 0,
+        "port_channels": 0,
     }
     assert "items" not in hosts[switch]["areas"]["routes"]
     assert (hosts[ups]["status"], hosts[ups]["error"]) == ("skipped", "This device type has no command line")
@@ -130,7 +133,16 @@ def test_a_capture_on_demand_is_stored_per_device_and_compared(admin, devices):
     assert (compared["before"]["id"], compared["after"]["id"]) == (before["id"], after["id"])
     (host,) = compared["hosts"]
     results = {row["area"]: row["result"] for row in host["areas"]}
-    assert results == {"routes": "same", "neighbors": "changed", "interfaces": "same", "mac": "same", "arp": "same"}
+    assert results == {
+        "routes": "same",
+        "neighbors": "changed",
+        "interfaces": "same",
+        "mac": "same",
+        "arp": "same",
+        "stp": "same",
+        "trunks": "same",
+        "port_channels": "same",
+    }
     assert [c["id"] for c in admin.get(API).json()] == [after["id"], before["id"]]
 
 

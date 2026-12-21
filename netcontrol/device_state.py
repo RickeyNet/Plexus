@@ -44,7 +44,12 @@ AREAS: dict[str, str] = {
     "interfaces": "Interfaces",
     "mac": "MAC addresses",
     "arp": "ARP entries",
+    "stp": "Spanning tree",
+    "trunks": "Trunks",
+    "port_channels": "Port-channels",
 }
+# Areas a deployment's rule can limit; the others are shown, not judged.
+_JUDGED = ("routes", "neighbors", "interfaces", "mac", "arp")
 _PROTOCOLS = {"bgp": "BGP", "ospf": "OSPF", "isis": "IS-IS", "eigrp": "EIGRP"}
 
 # A larger route table is compared by its size only.
@@ -423,6 +428,137 @@ def _entries(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tu
     return _area("ok", count=count)
 
 
+def _tables(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]], parse) -> dict[str, Any]:
+    """An area read from tables the commands print: ``parse`` turns one
+    answer into items. A command the device refuses is skipped; every one
+    refused: the platform has no such table."""
+    if not reads.get(read):
+        return _area("absent")
+    items: dict[str, str] = {}
+    answered = 0
+    for command in reads[read]:
+        text, error = outputs.get(command, ("", "NotRead"))
+        if error:
+            return _unread(error)
+        if not command_rejected(text):
+            answered += 1
+            items.update(parse(text))
+    return _area("ok", items=items) if answered else _area("absent")
+
+
+_STP_ROOT = re.compile(
+    r"^(?P<vlan>(?:VLAN|MST)\d+)\s+(?P<prio>\d+)\s+(?P<mac>[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})"
+    r"(?:\s+\d+){4}(?:\s+(?P<port>\S+))?\s*$",
+    re.IGNORECASE,
+)
+_STP_HEADING = re.compile(r"^(?P<vlan>(?:VLAN|MST)\d+)\s*$", re.IGNORECASE)
+_STP_PORT = re.compile(
+    r"^(?P<name>\S+)\s+(?P<role>Root|Desg|Altn|Back|Mstr|Boun)\s+(?P<state>FWD|BLK|BKN|LRN|LIS|DIS)\*?\s",
+    re.IGNORECASE,
+)
+
+
+def _stp(text: str) -> dict[str, str]:
+    """The root of each VLAN (``show spanning-tree root``) and the role and
+    state of each port (``show spanning-tree``). Costs, priorities, timers
+    and the port type are left out."""
+    items: dict[str, str] = {}
+    vlan = ""
+    for line in text.splitlines():
+        root = _STP_ROOT.match(line.strip())
+        if root:
+            items[f"{root['vlan'].upper()} root"] = f"{root['prio']} {root['mac'].lower()} via {root['port'] or '-'}"
+            continue
+        heading = _STP_HEADING.match(line.strip())
+        if heading:
+            vlan = heading["vlan"].upper()
+            continue
+        port = _STP_PORT.match(line)
+        if port and vlan:
+            items[f"{vlan} {port['name']}"] = f"{port['role'].capitalize()} {port['state'].upper()}"
+    return items
+
+
+def _vlan_ranges(text: str) -> str:
+    """A VLAN list as ranges in order (``1,3,2`` is ``1-3``); ``none`` when
+    it holds nothing."""
+    ids: set[int] = set()
+    for part in text.replace(" ", "").split(","):
+        low, _, high = part.partition("-")
+        if low.isdigit() and (not high or high.isdigit()):
+            ids.update(range(int(low), int(high or low) + 1))
+    spans: list[list[int]] = []
+    for vlan in sorted(ids):
+        if spans and vlan == spans[-1][1] + 1:
+            spans[-1][1] = vlan
+        else:
+            spans.append([vlan, vlan])
+    return ",".join(str(low) if low == high else f"{low}-{high}" for low, high in spans) or "none"
+
+
+_TRUNK_HEADS = {
+    "Mode": "modes",
+    "Vlans allowed on trunk": "allowed",
+    "Vlans allowed and active": "active",
+    "Vlans in spanning tree forwarding": "fwd",
+}
+
+
+def _trunks(text: str) -> dict[str, str]:
+    """The trunks of ``show interfaces trunk``: its four tables joined per
+    port. The encapsulation column is left out. A long VLAN list continues
+    on the next line."""
+    tables: dict[str, dict[str, str]] = {"modes": {}, "allowed": {}, "active": {}, "fwd": {}}
+    table, port = "", ""
+    for line in text.splitlines():
+        words = line.split()
+        if not words:
+            port = ""
+            continue
+        if words[0] == "Port":
+            heading = " ".join(words[1:])
+            table = next((name for head, name in _TRUNK_HEADS.items() if heading.startswith(head)), "")
+            port = ""
+        elif not table:
+            continue
+        elif line[0].isspace() and port and table != "modes":
+            tables[table][port] += "," + "".join(words)
+        elif table == "modes" and len(words) >= 5:
+            port = words[0]
+            tables["modes"][port] = f"{words[1]} {words[3]} native {words[4]}"
+        elif table != "modes" and len(words) >= 2:
+            port = words[0]
+            tables[table][port] = "".join(words[1:])
+    return {
+        name: f"{mode} allowed {_vlan_ranges(tables['allowed'].get(name, ''))}"
+        f" active {_vlan_ranges(tables['active'].get(name, ''))} fwd {_vlan_ranges(tables['fwd'].get(name, ''))}"
+        for name, mode in tables["modes"].items()
+    }
+
+
+_CHANNEL = re.compile(r"^\s*\d+\s+(?P<name>Po\d+)\((?P<flags>\w+)\)\s*(?P<rest>.*)$", re.IGNORECASE)
+_MEMBER = re.compile(r"(\S+)\((\w+)\)")
+
+
+def _port_channels(text: str) -> dict[str, str]:
+    """The port-channels of ``show etherchannel summary``: bundle flags,
+    protocol and each member with its flags. The group number is left out;
+    a long member list continues on the next line."""
+    items: dict[str, tuple[str, str, list[str]]] = {}
+    current = ""
+    for line in text.splitlines():
+        found = _CHANNEL.match(line)
+        if found:
+            current = found["name"].capitalize()
+            rest = found["rest"].split(None, 1)
+            protocol = rest[0] if rest and "(" not in rest[0] else "-"
+            members = rest[1] if protocol != "-" and len(rest) > 1 else (found["rest"] if protocol == "-" else "")
+            items[current] = (found["flags"], protocol, [f"{n}({f})" for n, f in _MEMBER.findall(members)])
+        elif current and line[:1].isspace() and _MEMBER.search(line) and not line.strip().startswith("-"):
+            items[current][2].extend(f"{n}({f})" for n, f in _MEMBER.findall(line))
+    return {name: " ".join((flags, protocol, *sorted(members))) for name, (flags, protocol, members) in items.items()}
+
+
 def parse_state(device_type: str | None, outputs: dict[str, tuple[str, str]]) -> dict[str, dict[str, Any]]:
     """The state of a device from ``{command: (output, error type)}``."""
     reads = get_driver(device_type).show_commands.state
@@ -433,6 +569,9 @@ def parse_state(device_type: str | None, outputs: dict[str, tuple[str, str]]) ->
         "interfaces": _interfaces(reads, plain),
         "mac": _entries("mac", reads, plain),
         "arp": _entries("arp", reads, plain),
+        "stp": _tables("stp", reads, plain, _stp),
+        "trunks": _tables("trunks", reads, plain, _trunks),
+        "port_channels": _tables("port_channels", reads, plain, _port_channels),
     }
 
 
@@ -446,11 +585,61 @@ def summarise(state: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
 _GOOD = {"neighbors": ("Established", "Full", "2-Way", "Up"), "interfaces": ("up",)}
 
 
+def _stp_worse(before: str, after: str | None) -> bool:
+    if " via " in before:  # the root bridge or root port of a VLAN
+        return after != before
+    if not before.endswith("FWD"):
+        return False
+    return after is None or after.split()[-1] not in ("FWD", "LRN", "LIS")  # learning and listening are settling
+
+
+def _vlan_set(text: str) -> set[int]:
+    ids: set[int] = set()
+    for part in text.split(","):
+        low, _, high = part.partition("-")
+        if low.isdigit():
+            ids.update(range(int(low), int(high or low) + 1))
+    return ids
+
+
+def _trunk_worse(before: str, after: str | None) -> bool:
+    """A trunk that is gone or no longer trunking, a VLAN that left the
+    forwarding list, or another native VLAN."""
+    if after is None:
+        return True
+    old, new = before.split(), after.split()
+    if len(old) < 10 or len(new) < 10:
+        return False
+    return (
+        (old[1] == "trunking" and new[1] != "trunking")
+        or old[3] != new[3]
+        or bool(_vlan_set(old[-1]) - _vlan_set(new[-1]))
+    )
+
+
+def _channel_worse(before: str, after: str | None) -> bool:
+    """A channel that was up and is not, or a member that was bundled
+    (``P``) and is now neither bundled nor still joining (``w``)."""
+    if after is None:
+        return True
+    old, new = before.split(), after.split()
+    if "U" in old[0] and "U" not in new[0]:
+        return True
+    now = {name: flag for name, flag in _MEMBER.findall(" ".join(new[2:]))}
+    return any(flag == "P" and now.get(name) not in ("P", "w") for name, flag in _MEMBER.findall(" ".join(old[2:])))
+
+
+_AREA_WORSE = {"stp": _stp_worse, "trunks": _trunk_worse, "port_channels": _channel_worse}
+
+
 def _worse(area: str, before: str | None, after: str | None) -> bool:
     """Whether a difference is a loss: a route that is gone, a neighbor or
-    an interface that was up and no longer is."""
+    an interface that was up and no longer is, and what the three
+    switching areas call one."""
     if area == "routes":
         return after is None
+    if area in _AREA_WORSE:
+        return before is not None and _AREA_WORSE[area](before, after)
     good = _GOOD[area]
     return before in good and after not in good
 
@@ -463,6 +652,8 @@ def compare_states(before: dict[str, dict] | None, after: dict[str, dict] | None
     the first ``MAX_LISTED`` of them, losses first."""
     rows: list[dict[str, Any]] = []
     for area, label in AREAS.items():
+        if area not in _JUDGED and (before or after) and area not in (before or {}) and area not in (after or {}):
+            continue  # states stored before the area existed
         old = (before or {}).get(area) or _area("failed", error="Not read")
         new = (after or {}).get(area) or _area("failed", error="Not read")
         row: dict[str, Any] = {
@@ -527,7 +718,7 @@ def judge(rows: list[dict[str, Any]], rule: StateRule) -> list[str]:
     }
     reasons: list[str] = []
     for row in rows:
-        area, limit = row["area"], limits[row["area"]]
+        area, limit = row["area"], limits.get(row["area"])
         if limit is None or row["result"] in ("same", "not_compared"):
             continue
         if row["result"] == "unread":
