@@ -60,6 +60,7 @@ export function RacksTab() {
       label: 'Width (inches)',
       kind: 'select',
       options: ['19', '23'],
+      numeric: true,
       initial: '19',
     },
     { key: 'facility_id', label: 'Facility ID', kind: 'text' },

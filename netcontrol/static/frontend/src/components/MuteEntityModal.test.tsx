@@ -173,7 +173,8 @@ describe('MuteEntityModal with several targets', () => {
     const many = Array.from({ length: BULK_MUTE_MAX + 1 }, (_, i) => ({ ...tunnels[0], entity_id: `vpn:peer>${i}` }));
     const html = renderMany(many);
     expect(html).toContain('501 are muted in 2 requests of up to 500');
-    expect(muteButton(html)).toBeDefined();
+    // Enabled once a reason is typed: see MuteEntityModal.reason.test.tsx.
+    expect(muteButton(html)).toContain('disabled');
   });
 
   it('posts one bulk body and closes once stored', async () => {

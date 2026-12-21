@@ -12,7 +12,7 @@ description: Use when adding to the Plexus React frontend (netcontrol/static/fro
   (`agent-index/generated/sections/frontend-overview.md`).
 - `agent-index/frontend/shared-ui.md`: reuse its components and hooks first.
 - Code (under `src/`): `App.tsx`, `lib/pageLoaders.ts`, `lib/breadcrumbs.ts`,
-  `components/Sidebar.tsx`, `api/certificates.ts` (model API module).
+  `components/navItems.tsx`, `api/certificates.ts` (model API module).
 
 ## A page
 
@@ -23,7 +23,7 @@ description: Use when adding to the Plexus React frontend (netcontrol/static/fro
 3. `App.tsx`: `const Foo = lazy(() => pageLoaders.foo().then(m => ({ default: m.Foo })))`
    and `<Route path="/foo/:tab?" element={<Foo />} />`.
 4. `lib/breadcrumbs.ts` `LABELS`: `'/foo': 'Foo'`.
-5. `components/Sidebar.tsx` `NAV`: an entry in the right group with `feature`
+5. `components/navItems.tsx` `NAV`: an entry in the right group with `feature`
    (prefer a tab on an existing page over a new entry).
 6. A new feature key needs the backend catalogue (`agent-index/backend/app-and-auth.md`).
 7. Help: `<PageHelp pageKey title text guide="Page-Name#heading">`;

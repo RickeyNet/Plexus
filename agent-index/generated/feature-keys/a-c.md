@@ -7,7 +7,7 @@ Keys from a to c. What each feature key gates and where it is enforced; grep ``^
 ## `change-management` (Changes)
 
 - Registry: not gateable (nav visibility only); in nav. Permissions: none.
-- Frontend: `components/Sidebar.tsx`: nav `/change-management` visibility
+- Frontend: `components/navItems.tsx`: nav `/change-management` visibility
 
 ## `chatops` (ChatOps)
 
@@ -21,40 +21,40 @@ Keys from a to c. What each feature key gates and where it is enforced; grep ``^
 - Note: Circuits, providers, provider networks and circuit types (docs/circuits.md).
 - Routes: `netcontrol/routes/circuits.py` 25 routes `/api/circuits` (`require_feature_method`)
 - Checks: `netcontrol/graphql_api/models.py`: `Circuit.circuit_type`, `Circuit.provider`, `Circuit.terminations`, `CircuitProvider.circuits` +12 more; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/circuits`; `pages/Circuits/DeviceCircuits.tsx`: `canUseFeature`; `pages/Circuits/hooks.ts`: `canWriteFeature` (`circuits.write`)
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/circuits`; `pages/Circuits/DeviceCircuits.tsx`: `canUseFeature`; `pages/Circuits/hooks.ts`: `canWriteFeature` (`circuits.write`)
 
 ## `cloud-visibility` (Cloud Visibility)
 
 - Registry: gateable, writable; in nav, hidden by default. Permissions: `cloud-visibility`, `cloud-visibility.write`.
 - Routes: `netcontrol/routes/cloud_visibility.py` 33 routes `/api/cloud` (`require_feature_method`)
 - Checks: `netcontrol/routes/global_search.py`: `search`
-- Frontend: `components/Sidebar.tsx`: nav `/cloud-visibility`; `lib/addSource.ts`: `canUseFeature`; `pages/Topology/SourcesModal.tsx`: `canUseFeature`
+- Frontend: `components/navItems.tsx`: nav `/cloud-visibility`; `lib/addSource.ts`: `canUseFeature`; `pages/Topology/SourcesModal.tsx`: `canUseFeature`
 
 ## `compliance` (Compliance)
 
 - Registry: gateable, writable; in nav. Permissions: `compliance`, `compliance.write`.
 - Routes: `netcontrol/routes/compliance.py` 22 routes `/api/compliance` (`require_feature_method`); `netcontrol/routes/compliance_remediation.py` 5 routes `/api/compliance` (`require_feature_method`); `netcontrol/routes/meraki_compliance.py` 17 routes `/api/compliance` (`require_feature_method`)
 - Checks: `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/compliance`; `pages/Compliance/Compliance.tsx`: tab `assignments`, tab `meraki`, tab `profiles`, tab `results`, tab `status`
+- Frontend: `components/navItems.tsx`: nav `/compliance`; `pages/Compliance/Compliance.tsx`: tab `assignments`, tab `meraki`, tab `profiles`, tab `results`, tab `status`
 
 ## `config-backups` (Config Backups)
 
 - Registry: gateable, writable; in nav. Permissions: `config-backups`, `config-backups.write`.
 - Routes: `netcontrol/routes/config_backups.py` 16 routes `/api/config-backups` (`require_feature_method`); `netcontrol/routes/opnsense_rules.py` 2 routes `/api/opnsense` (`require_feature_method`)
 - Checks: `netcontrol/graphql_api/schema.py`: `Host.latest_config_backup`; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/config_visibility.py`: `RAW_CONFIG_FEATURE` (`config-backups.write`), `has_raw_config_feature` (`config-backups.write`); `netcontrol/routes/jobs.py`: `websocket_job` (`config-backups.write`); `netcontrol/routes/lab.py`: `clone_host`; `netcontrol/routes/meraki_topology.py`: `_CONFIG_FEATURE`, `_export_config_sections`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/configuration`; `pages/Configuration/Configuration.tsx`: tab `backups`; `pages/Configuration/scopeGating.ts`: `canWriteFeature` (`config-backups.write`); `pages/Dashboard/useSetupGuide.ts`: `canUseFeature`; `pages/Inventory/HostPanel.tsx`: tab `config`, tab `rules`
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/configuration`; `pages/Configuration/Configuration.tsx`: tab `backups`; `pages/Configuration/scopeGating.ts`: `canWriteFeature` (`config-backups.write`); `pages/Dashboard/useSetupGuide.ts`: `canUseFeature`; `pages/Inventory/HostPanel.tsx`: tab `config`, tab `rules`
 
 ## `config-drift` (Config Drift)
 
 - Registry: gateable, writable; in nav. Permissions: `config-drift`, `config-drift.write`.
 - Routes: `netcontrol/routes/config_drift.py` 25 routes `/api/config-drift` (`require_feature_method`); `netcontrol/routes/intended_config.py` 10 routes `/api/intended-config` (`require_feature`, `require_feature_method`)
 - Checks: `netcontrol/mcp/tools/configs.py`: `(module)`; `netcontrol/routes/config_drift.py`: `websocket_config_capture`, `ws_config_revert`; `netcontrol/routes/deployments.py`: `create_intended_remediation_deployments`; `netcontrol/routes/lab.py`: `clone_host`
-- Frontend: `components/Sidebar.tsx`: nav `/configuration`; `pages/Configuration/Configuration.tsx`: tab `drift`, tab `intended`
+- Frontend: `components/navItems.tsx`: nav `/configuration`; `pages/Configuration/Configuration.tsx`: tab `drift`, tab `intended`
 
 ## `configuration` (Configuration)
 
 - Registry: not gateable (nav visibility only); in nav. Permissions: none.
-- Frontend: `components/Sidebar.tsx`: nav `/configuration` visibility
+- Frontend: `components/navItems.tsx`: nav `/configuration` visibility
 
 ## `credentials` (Credentials)
 

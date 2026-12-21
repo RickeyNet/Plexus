@@ -163,7 +163,7 @@ export function Lab() {
         text="Clone a production device, apply proposed commands or templates against the simulated snapshot, and review the diff and risk score before making the change on the real device."
       />
 
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
+      <div className="lab-layout" style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
         <div style={{ minWidth: 280 }}>
           <div className="glass-card card">
             <div className="card-title" style={{ marginBottom: '0.75rem' }}>

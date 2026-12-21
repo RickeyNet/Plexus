@@ -76,7 +76,7 @@
 - `SecretsMaskedNote.tsx`: Shown above configuration text the server returned with `secrets_masked`.
 - `SegmentedControl.tsx`: Mutually exclusive button group for a small set of choices (time range, list/canvas view, open/resolved filter).
 - `ShowMoreButton.tsx`: The "Show more" control for a list capped by `useShowMore`.
-- `Sidebar.tsx`: Navigation mirrors the legacy SPA sidebar (netcontrol/static/index.html).
+- `Sidebar.tsx`: exports Sidebar
 - `SortableTh.tsx`: A sortable column header: a real button inside the `<th>`, with `aria-sort` on the cell and an arrow on the active column.
 - `StarfieldCanvas.tsx`: exports StarfieldCanvas
 - `StatTile.tsx`: exports StatTileProps, StatTile, StatGridProps, StatGrid
@@ -87,6 +87,7 @@
 - `TagPicker.tsx`: Chooses tags: the selected ones as removable chips, then a type-ahead over every tag.
 - `TenantSelect.tsx`: The tenant of a record (host, site, prefix, address, VLAN, VRF): every tenant by name plus "No tenant".
 - `TimeRangeBar.tsx`: Muted note shown when a panel can't honor the global range and clamps it.
+- `TopBar.tsx`: The new interface's top bar (agent-index/frontend/new-ui.md), shown in place of the sidebar when the switch is on.
 - `TracePathLink.tsx`: A link to a trace or a run on the Topology map (`to` from lib/tracePath.ts); nothing for a user who may not open the map.
 - `UntestedBanner.tsx`: Prominent, always-visible warning shown at the top of experimental pages whose functionality has not been validated yet.
 - `UpdateBanner.tsx`: The banner's content for a state; null when there is nothing to say.
@@ -95,5 +96,8 @@
 - `menuNav.ts`: Keyboard navigation for <Menu>, kept apart from Menu.tsx so it can be unit tested (component files may only export components).
 - `modalFocus.ts`: Focus-trap helpers for <Modal>, kept apart from Modal.tsx so they can be unit tested (component files may only export components).
 - `modalFormTesting.ts`: The attributes of the button labelled `label` in rendered markup.
-- `navVisibility.ts`: Sidebar visibility rules, kept apart from Sidebar.tsx so they can be unit tested (Sidebar.tsx may only export components).
+- `navItems.tsx`: The page list shared by the sidebar (and the new top bar).
+- `navSections.ts`: The shared page list as top bar sections: Dashboard, Assets, Observe, Change and Settings.
+- `navVisibility.ts`: Navigation visibility rules, kept apart from Sidebar.tsx so they can be unit tested (Sidebar.tsx may only export components).
 - `useConfirmDelete.ts`: Asks to delete a record (naming it), deletes it, and explains a refusal: a 409 says what still uses the record.
+- `useVisibleNav.ts`: The page list the signed-in user sees, with active plugins' pages: shared by the sidebar and the top bar.

@@ -191,6 +191,16 @@ to present it.
 **Theme** and **Space Depth Intensity** (**Off**, **Low**, **Medium**,
 **High**). Changes apply at once and are saved in this browser only.
 
+**Try the new interface** (a checkbox at the bottom of the tab) switches the
+app to the new layout in this browser: a top bar with the sections
+**Dashboard**, **Assets**, **Observe**, **Change** and **Settings**, and a row
+of that section's pages under it, in place of the sidebar. The pages, tabs,
+buttons and permissions are the same; only the layout changes. The sidebar
+stays the default. To go back, clear **Try the new interface** on
+**Settings > Appearance**; the sidebar returns at once. The
+choice is kept in this browser only, so other browsers and other users keep
+the layout they chose.
+
 ### Authentication
 
 - **Login Rules.** **Max attempts** (default 5) failed logins from one

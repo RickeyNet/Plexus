@@ -2,7 +2,7 @@
 
 # Frontend files: lib
 
-`src/lib/`: shared helpers. One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
+`src/lib/`: shared helpers (part 1 of 2). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
 
 ## netcontrol/static/frontend/src/lib/
 
@@ -114,6 +114,7 @@
 - `useMediaQuery.ts`: True while the viewport matches `query`; re-renders when that changes.
 - `useMountedRef.ts`: True while the component is mounted.
 - `useNameField.ts`: A required name of at most `max` characters that is unique ignoring case (tags, manufacturers, roles...).
+- `useNewUi.ts`: Whether the new interface is on (applyNewUi in lib/appearance.ts); follows the switch without a reload.
 - `usePathTab.ts`: Tab state for a page whose tab lives in the URL path (`/page`, `/page/<tab>`).
 - `usePendingKeys.ts`: Per-row busy state for async row actions.
 - `usePolledByDraft.ts`: The "Polled by" choice of a host or group being edited: loads the saved one (a new host inherits its group's, a new group is central), keep…
@@ -123,5 +124,3 @@
 - `useTableSort.ts`: Client-side column sorting for a table: which column, which direction, and the rows in that order.
 - `userActivity.ts`: When the user last touched the page.
 - `virtualization.ts`: Pure helpers of the Virtualization page: VM status labels and tones, the optional number inputs, the address list input, and size formattin…
-- `wideDetail.ts`: exports WIDE_DETAIL_KEY, useWideDetail, splitGridStyle, DETAIL_STACK_STYLE, bringIntoView
-- `zip.ts`: Zip archives built in the browser, store-only (method 0, no compression): the entries are PNG files, already compressed.
