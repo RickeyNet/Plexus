@@ -231,7 +231,7 @@ describe('MuteEntityModal with several targets', () => {
       const onDone = vi.fn();
       const error = await submitBulkMute(post, bulkMuteRequestBody(many, 'r'), onDone);
       expect(error).toBe(
-        'Server busy. 500 of 501 were muted before it stopped. The other 1 are not muted; Mute again sends only those.',
+        'Server busy. 500 of 501 were muted before it stopped. The other 1 is not muted; Mute again sends only that one.',
       );
       expect(onDone).not.toHaveBeenCalled();
     });
