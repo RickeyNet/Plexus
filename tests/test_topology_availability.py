@@ -1061,8 +1061,14 @@ def test_api_outages_mark_muted_entities_and_can_leave_them_out(api):
     assert {o["muted"] for o in marked if (o["entity_type"], o["entity_id"]) == key} == {True}
     unmuted = [o for o in marked if not o["muted"]]
     assert unmuted and len(unmuted) < len(marked)
-    assert client.get(f"{url}&include_muted=false").json()["outages"] == unmuted
-    assert client.get(f"{url}&include_muted=false&limit=1").json()["outages"] == unmuted[:1]
+
+    # An ongoing outage's duration grows with the clock, so two requests a
+    # second apart differ in it; compare everything else.
+    def _steady(rows):
+        return [{k: v for k, v in o.items() if k != "duration_seconds"} for o in rows]
+
+    assert _steady(client.get(f"{url}&include_muted=false").json()["outages"]) == _steady(unmuted)
+    assert _steady(client.get(f"{url}&include_muted=false&limit=1").json()["outages"]) == _steady(unmuted[:1])
 
 
 # ── Metrics and SLA targets of topology entities ─────────────────────────────
