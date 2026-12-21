@@ -43,7 +43,9 @@ description: Use when fixing or refactoring an existing Plexus frontend page, ta
 9. UX: use the optional VectorLab audit if available; otherwise use
    `FRONTEND_STYLE.md` and check narrow and wide viewports, form focus,
    validation, and loading/error/empty states.
-10. Tests: a co-located `*.test.tsx` (node, `renderToStaticMarkup`). In
+10. New interface: switch on, check Astral and Light at 1280px and 375px; fix only `[data-ui="next"]` CSS;
+    tick checklist rows ([new-ui.md](../../../agent-index/frontend/new-ui.md)).
+11. Tests: a co-located `*.test.tsx` (node, `renderToStaticMarkup`). In
     `netcontrol/static/frontend` run `npx vitest related --run <files>`,
     `npm run lint`, `npm run typecheck`; `npm run build` is CI's job unless
     the build config changed.
