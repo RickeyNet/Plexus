@@ -23,7 +23,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/frontend/new-ui-checklist-settings.md` | 10.7 | [frontend-new-ui-checklist-settings](frontend-new-ui-checklist-settings.md) |
 | `agent-index/frontend/new-ui-checklist.md` | 10.3 | [frontend-new-ui-checklist](frontend-new-ui-checklist.md) |
 | `agent-index/frontend/new-ui.md` | 7.5 | [frontend-new-ui](frontend-new-ui.md) |
-| `agent-index/frontend/overview.md` | 18.3 | [frontend-overview](frontend-overview.md) |
+| `agent-index/frontend/overview.md` | 18.8 | [frontend-overview](frontend-overview.md) |
 | `agent-index/frontend/shared-ui.md` | 19.3 | [frontend-shared-ui](frontend-shared-ui.md) |
 | `agent-index/known-issues.md` | 12.6 | [known-issues](known-issues.md) |
 | `agent-index/operations.md` | 19.1 | [operations](operations.md) |

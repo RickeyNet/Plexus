@@ -53,5 +53,9 @@ wrapping `<ModalForm id={fid} onSubmit={save}>`; `fid = useId()`; fields use
 Confirms: `await useDialogs().confirm({ title, message, confirmLabel })`;
 deletes: `useConfirmDelete()`. Never `window.confirm`/`alert`.
 
+## New interface
+
+Switch on, check Astral and Light at 1280px and 375px; fix only `[data-ui="next"]` CSS; tick checklist rows ([new-ui.md](../../../agent-index/frontend/new-ui.md)).
+
 Finish: `python tools/verify.py` (rebuilds the agent index, runs lint,
 typecheck and the vitest tests related to the changed files).
