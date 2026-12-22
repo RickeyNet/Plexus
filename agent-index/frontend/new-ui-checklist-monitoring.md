@@ -107,7 +107,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] dialog: Create and Edit Syslog Rule (with Test Message)
 - [x] action: Scope on a built-in syslog or trap rule, opens Scope and channels (shown with modify access)
 - [x] dialog: Scope and channels (the device or group a built-in rule covers and the channels its alerts go to; Save Scope)
-- [ ] link: syslog from unknown sources, unmatched messages with Create rule, and the time window with Refresh — unmatched messages, Create rule, the time window and Refresh seen; the unknown-sources list not seen: the seeded syslog all comes from inventory hosts, so it has no message from an unknown source
+- [x] link: syslog from unknown sources, unmatched messages with Create rule, and the time window with Refresh
 - [x] action: + New Trap Rule, Edit (not built-in), Disable or Enable and Delete
 - [x] dialog: Create and Edit Trap Rule (with + Add Condition and Test Trap)
 - [x] link: Vendor alert feeds: Meraki, Cato, AWS and Azure feed settings with Poll Now (admin only) and Cato checks with Run Check
