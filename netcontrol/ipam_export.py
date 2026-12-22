@@ -13,7 +13,9 @@ says how the sites and VPCs that hold it reach it ("local at 38, routed
 at 2").
 ``summary_rows`` turns the overview's counts into Metric / Value rows. ``subnets_workbook``
 lays both out as tabs, **Subnets** then **Summary**, in the layout of every
-Plexus workbook (``netcontrol.xlsx``), with every other row shaded.
+Plexus workbook (``netcontrol.xlsx``), with every other row shaded. After
+them comes one tab per holder (``source_rows``) with the rows of the subnets
+it holds, named as **Used by** names it.
 """
 
 from __future__ import annotations
@@ -113,53 +115,88 @@ def subnet_rows(
     address. ``prefix_records`` (``db.list_ipam_prefix_records``) give a
     subnet its description, IPAM source names, status and site: those of
     every prefix record with its CIDR and VRF."""
+    return [row for _subnet, row in _subnet_table(subnets, prefix_records, custom_fields)]
+
+
+def _subnet_table(
+    subnets: Iterable[dict[str, Any]],
+    prefix_records: Iterable[dict[str, Any]] = (),
+    custom_fields: Sequence[dict[str, Any]] = (),
+) -> list[tuple[dict[str, Any], list[Any]]]:
+    """Each subnet of ``subnets`` with its row (``subnet_rows``), by address."""
     records: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for record in prefix_records:
         key = (str(record.get("subnet") or "").strip(), str(record.get("vrf") or "").strip())
         records.setdefault(key, []).append(record)
 
-    rows: list[list[Any]] = []
+    rows: list[tuple[dict[str, Any], list[Any]]] = []
     for subnet in sorted(subnets, key=_address_order):
         cidr = str(subnet.get("subnet") or "")
         vrf = str(subnet.get("vrf_name") or "").strip()
         held = records.get((cidr, vrf), [])
         fields = subnet.get("custom_fields") or {}
         rows.append(
-            [
-                cidr,
-                vrf,
-                ", ".join(str(v) for v in subnet.get("vlan_ids") or []),
-                _names(subnet.get("used_by") or []),
-                _names(r.get("description") for r in held),
-                subnet.get("version") or None,
-                subnet.get("prefix_length") if subnet.get("version") else None,
-                _count(subnet.get("total_addresses")),
-                _count(subnet.get("total_count")),
-                _count(subnet.get("allocated_address_count")),
-                _count(subnet.get("seen_address_count")),
-                _count(subnet.get("unrecorded_address_count")),
-                _count(subnet.get("in_use_address_count")),
-                _count(subnet.get("reserved_address_count")),
-                _count(subnet.get("available_address_count")),
-                subnet.get("utilization_pct") or 0,
-                ", ".join(str(s) for s in subnet.get("source_types") or []),
-                _names(subnet.get("group_names") or []),
-                int(subnet.get("inventory_host_count") or 0),
-                _names(subnet.get("gateways_preview") or []),
-                _names(subnet.get("cloud_resource_names_preview") or []),
-                _names(subnet.get("topology_sites_preview") or []),
-                ", ".join(str(p) for p in subnet.get("topology_providers") or []),
-                _names(r.get("source_name") for r in held),
-                _names(r.get("status") for r in held),
-                _names(r.get("site") for r in held),
-                int(subnet.get("external_allocation_count") or 0),
-                int(subnet.get("overlap_count") or 0),
-                reach_split_text(subnet.get("reach_counts") or {}),
-                _names(t.get("name") for t in subnet.get("tags") or [] if isinstance(t, dict)),
-                *(_field_text(fields.get(f.get("key"))) for f in custom_fields),
-            ]
+            (
+                subnet,
+                [
+                    cidr,
+                    vrf,
+                    ", ".join(str(v) for v in subnet.get("vlan_ids") or []),
+                    _names(subnet.get("used_by") or []),
+                    _names(r.get("description") for r in held),
+                    subnet.get("version") or None,
+                    subnet.get("prefix_length") if subnet.get("version") else None,
+                    _count(subnet.get("total_addresses")),
+                    _count(subnet.get("total_count")),
+                    _count(subnet.get("allocated_address_count")),
+                    _count(subnet.get("seen_address_count")),
+                    _count(subnet.get("unrecorded_address_count")),
+                    _count(subnet.get("in_use_address_count")),
+                    _count(subnet.get("reserved_address_count")),
+                    _count(subnet.get("available_address_count")),
+                    subnet.get("utilization_pct") or 0,
+                    ", ".join(str(s) for s in subnet.get("source_types") or []),
+                    _names(subnet.get("group_names") or []),
+                    int(subnet.get("inventory_host_count") or 0),
+                    _names(subnet.get("gateways_preview") or []),
+                    _names(subnet.get("cloud_resource_names_preview") or []),
+                    _names(subnet.get("topology_sites_preview") or []),
+                    ", ".join(str(p) for p in subnet.get("topology_providers") or []),
+                    _names(r.get("source_name") for r in held),
+                    _names(r.get("status") for r in held),
+                    _names(r.get("site") for r in held),
+                    int(subnet.get("external_allocation_count") or 0),
+                    int(subnet.get("overlap_count") or 0),
+                    reach_split_text(subnet.get("reach_counts") or {}),
+                    _names(t.get("name") for t in subnet.get("tags") or [] if isinstance(t, dict)),
+                    *(_field_text(fields.get(f.get("key"))) for f in custom_fields),
+                ],
+            )
         )
     return rows
+
+
+def _by_source(table: Iterable[tuple[dict[str, Any], list[Any]]]) -> dict[str, list[list[Any]]]:
+    """The rows of ``table`` (``_subnet_table``) by holder, in its order: a
+    subnet several hold is under each of them, one nobody holds under none.
+    The holders are in the order of their names, whatever the case."""
+    held: dict[str, list[list[Any]]] = {}
+    for subnet, row in table:
+        for name in _distinct(subnet.get("used_by") or []):
+            held.setdefault(name, []).append(row)
+    return dict(sorted(held.items(), key=lambda item: (item[0].casefold(), item[0])))
+
+
+def source_rows(
+    subnets: Iterable[dict[str, Any]],
+    prefix_records: Iterable[dict[str, Any]] = (),
+    custom_fields: Sequence[dict[str, Any]] = (),
+) -> dict[str, list[list[Any]]]:
+    """The rows of ``subnet_rows`` by holder (each ``used_by`` name of a
+    subnet: "On-prem", "Meraki", "AWS", "NetBox"...), by address, the
+    holders by name. A subnet several holders hold is in the rows of each;
+    one nobody holds is in none; a holder of no subnet has no entry."""
+    return _by_source(_subnet_table(subnets, prefix_records, custom_fields))
 
 
 def summary_rows(
@@ -172,12 +209,15 @@ def summary_rows(
     include_cloud: bool = True,
     include_topology: bool = True,
     include_inferred: bool = False,
+    by_source: Iterable[tuple[str, int]] = (),
 ) -> list[list[Any]]:
     """The Summary tab: when and of what the export was made, then the
     overview's counts. ``group`` names the inventory group the inventory
     hosts were limited to (empty: every group), ``source`` the holder the
     subnets were limited to (empty: every source); ``include_inferred`` says
-    whether the subnets guessed for hosts that no subnet holds are listed."""
+    whether the subnets guessed for hosts that no subnet holds are listed.
+    ``by_source`` gives each holder with the number of exported subnets it
+    holds: one line each, after the number of subnets in the export."""
 
     def count(key: str) -> int:
         return int(summary.get(key) or 0)
@@ -190,6 +230,7 @@ def summary_rows(
         ["Topology subnets", "Included" if include_topology else "Left out"],
         ["Inferred subnets", "Included" if include_inferred else "Left out"],
         ["Subnets in this export", exported],
+        *([f"Subnets held by {name}", held] for name, held in by_source),
         ["Tracked hosts", count("inventory_host_count")],
         ["Hosts in no known subnet", count("unplaced_host_count")],
         ["On-prem subnets", count("inventory_subnets")],
@@ -224,8 +265,14 @@ def subnets_workbook(
     include_inferred: bool = False,
 ) -> bytes:
     """The export of ``overview`` as an ``.xlsx`` file: **Subnets** (one row
-    per subnet and VRF), then **Summary**, both with every other row shaded."""
-    rows = subnet_rows(overview.get("subnets") or [], prefix_records, custom_fields)
+    per subnet and VRF), then **Summary**, then one tab per holder with at
+    least one of the subnets (``source_rows``), named as **Used by** names it
+    and with the columns of **Subnets**; every tab with every other row
+    shaded. The writer makes the tab names valid and distinct: a name over
+    31 characters is cut, a repeat gets a ``(2)``."""
+    table = _subnet_table(overview.get("subnets") or [], prefix_records, custom_fields)
+    rows = [row for _subnet, row in table]
+    held = _by_source(table)
     summary = summary_rows(
         overview.get("summary") or {},
         generated_at=generated_at,
@@ -235,10 +282,13 @@ def subnets_workbook(
         include_cloud=include_cloud,
         include_topology=include_topology,
         include_inferred=include_inferred,
+        by_source=[(name, len(of_holder)) for name, of_holder in held.items()],
     )
+    columns = subnet_columns(custom_fields)
     return xlsx.workbook_of(
         [
-            xlsx.Sheet("Subnets", subnet_columns(custom_fields), rows, banded=True),
+            xlsx.Sheet("Subnets", columns, rows, banded=True),
             xlsx.Sheet("Summary", SUMMARY_COLUMNS, summary, banded=True),
+            *(xlsx.Sheet(name, columns, of_holder, banded=True) for name, of_holder in held.items()),
         ]
     )

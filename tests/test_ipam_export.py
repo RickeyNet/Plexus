@@ -18,6 +18,7 @@ from netcontrol import xlsx
 from netcontrol.ipam_export import (
     MAX_NAMES,
     SUBNET_COLUMNS,
+    source_rows,
     subnet_columns,
     subnet_rows,
     subnets_workbook,
@@ -296,6 +297,122 @@ def test_banded_workbook_opens_in_a_spreadsheet_library(count):
     assert ranges == ([f"A2:{xlsx.column_name(len(SUBNET_COLUMNS) - 1)}{count + 1}"] if count else [])
 
 
+# ── One sheet per source ─────────────────────────────────────────────────────
+
+_LONG_EAST = "External address management system east"
+_LONG_WEST = "External address management system west"
+
+
+def _held(subnet: str, *holders: str) -> dict:
+    return {"subnet": subnet, "version": 4, "prefix_length": 24, "used_by": list(holders)}
+
+
+def _shared_overview() -> dict:
+    """Subnets out of address order: one two sources hold, one nobody holds,
+    and holders whose names collide as sheet names."""
+    return {
+        "subnets": [
+            _held("203.0.113.0/24", "Meraki"),
+            _held("198.51.100.0/24"),
+            _held("192.0.2.0/24", "On-prem", "Meraki"),
+            _held("192.0.2.128/25", _LONG_WEST, "NETBOX", "Summary"),
+            _held("192.0.2.0/25", _LONG_EAST, "NetBox", "a/b"),
+        ]
+    }
+
+
+def test_source_rows_put_a_shared_subnet_under_each_holder():
+    subnets = _shared_overview()["subnets"]
+    by_source = source_rows(subnets)
+    every = subnet_rows(subnets)
+    # The holders by name whatever the case; each with its rows by address.
+    assert list(by_source) == ["a/b", _LONG_EAST, _LONG_WEST, "Meraki", "NETBOX", "NetBox", "On-prem", "Summary"]
+    assert [row[0] for row in by_source["Meraki"]] == ["192.0.2.0/24", "203.0.113.0/24"]
+    assert [row[0] for row in by_source["On-prem"]] == ["192.0.2.0/24"]
+    # The rows are those of Subnets, cell for cell.
+    assert by_source["Meraki"] == [row for row in every if row[0] in ("192.0.2.0/24", "203.0.113.0/24")]
+    # A subnet nobody holds is under no holder; a blank or repeated name counts once or not at all.
+    assert all(row[0] != "198.51.100.0/24" for rows in by_source.values() for row in rows)
+    repeated = source_rows([_held("192.0.2.0/24", "Meraki", " ", "", "Meraki")])
+    assert list(repeated) == ["Meraki"] and len(repeated["Meraki"]) == 1
+    assert source_rows([]) == {} and source_rows([_held("192.0.2.0/24")]) == {}
+
+
+def test_workbook_has_one_sheet_per_source_after_subnets_and_summary():
+    fields = [{"key": "owner", "label": "Owner"}]
+    payload = subnets_workbook(_shared_overview(), custom_fields=fields, generated_at="2026-01-01 00:00")
+    book = xlsx_reader.sheets(payload)
+    titles = list(book)
+    # Names over 31 characters are cut and made distinct, names alike but for
+    # the case too, a forbidden character is replaced, and a holder named as
+    # a fixed sheet does not take its place.
+    assert titles == [
+        "Subnets",
+        "Summary",
+        "a b",
+        "External address management sys",
+        "External address management (2)",
+        "Meraki",
+        "NETBOX",
+        "NetBox (2)",
+        "On-prem",
+        "Summary (2)",
+    ]
+    assert all(0 < len(title) <= 31 for title in titles)
+    assert len({title.lower() for title in titles}) == len(titles)
+    subnets = book["Subnets"]
+    assert [row[0] for row in subnets[1:]] == [
+        "192.0.2.0/24",
+        "192.0.2.0/25",
+        "192.0.2.128/25",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+    ]
+    by_cidr = {row[0]: row for row in subnets[1:]}
+    # The columns of Subnets (custom fields included), the rows by address.
+    assert book["Meraki"] == [subnets[0], by_cidr["192.0.2.0/24"], by_cidr["203.0.113.0/24"]]
+    assert book["Meraki"][0] == subnet_columns(fields)
+    assert book["On-prem"] == [subnets[0], by_cidr["192.0.2.0/24"]]
+    assert book["External address management sys"] == [subnets[0], by_cidr["192.0.2.0/25"]]
+    assert book["External address management (2)"] == [subnets[0], by_cidr["192.0.2.128/25"]]
+    assert book["NetBox (2)"] == [subnets[0], by_cidr["192.0.2.0/25"]]
+    assert book["Summary (2)"] == [subnets[0], by_cidr["192.0.2.128/25"]]
+    # The subnet nobody holds is on Subnets only.
+    assert [title for title, rows in book.items() if any(r[0] == "198.51.100.0/24" for r in rows)] == ["Subnets"]
+    # Summary: one line per source, by its full name, with its subnet count.
+    summary = {row[0]: row[1] for row in book["Summary"][1:]}
+    assert summary["Subnets in this export"] == "5"
+    assert {k: v for k, v in summary.items() if k.startswith("Subnets held by ")} == {
+        "Subnets held by a/b": "1",
+        f"Subnets held by {_LONG_EAST}": "1",
+        f"Subnets held by {_LONG_WEST}": "1",
+        "Subnets held by Meraki": "2",
+        "Subnets held by NETBOX": "1",
+        "Subnets held by NetBox": "1",
+        "Subnets held by On-prem": "1",
+        "Subnets held by Summary": "1",
+    }
+    # Every source sheet is banded over its own data rows.
+    rules = xlsx_reader.banding(payload)
+    last = xlsx.column_name(len(subnet_columns(fields)) - 1)
+    assert rules["Meraki"] == {
+        "range": f"A2:{last}3",
+        "formula": "MOD(SUBTOTAL(103,$A$2:$A2),2)=0",
+        "fill": xlsx.BAND_FILL,
+    }
+    assert all(rules[title] is not None for title in titles)
+
+
+def test_workbook_with_source_sheets_opens_in_a_spreadsheet_library():
+    openpyxl = pytest.importorskip("openpyxl")
+    payload = subnets_workbook(_shared_overview(), generated_at="2026-01-01 00:00")
+    book = openpyxl.load_workbook(io.BytesIO(payload))
+    assert book.sheetnames == list(xlsx_reader.sheets(payload))
+    meraki = book["Meraki"]
+    assert meraki.max_row == 3 and meraki.freeze_panes == "A2" and meraki.auto_filter.ref
+    assert len(meraki.conditional_formatting) == 1
+
+
 @pytest.fixture(autouse=True)
 def _fresh_limits(monkeypatch):
     monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
@@ -375,12 +492,96 @@ def _export(client: CsrfClient, query: str = "") -> tuple[dict[str, dict[str, st
     disposition = resp.headers["content-disposition"]
     assert disposition.startswith('attachment; filename="ipam-subnets-') and disposition.endswith('.xlsx"')
     book = xlsx_reader.sheets(resp.content)
-    assert list(book) == ["Subnets", "Summary"]
+    assert list(book)[:2] == ["Subnets", "Summary"]
     assert xlsx_reader.banding(resp.content)["Summary"] is not None
     header, *rows = book["Subnets"]
     assert header[: len(SUBNET_COLUMNS)] == list(SUBNET_COLUMNS)
     by_subnet = {row[0]: dict(zip(header, [*row, *[""] * (len(header) - len(row))], strict=True)) for row in rows}
     return by_subnet, {row[0]: row[1] for row in book["Summary"][1:]}
+
+
+def _source_sheets(client: CsrfClient, query: str = "") -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The CIDRs of each source sheet of the export, and its Summary."""
+    resp = client.get(f"/api/ipam/export{query}")
+    assert resp.status_code == 200, resp.text
+    book = xlsx_reader.sheets(resp.content)
+    subnets = book["Subnets"]
+    for title, rows in book.items():
+        if title not in ("Subnets", "Summary"):
+            # The header and the rows of Subnets, in its order.
+            assert rows[0] == subnets[0]
+            assert rows[1:] == [row for row in subnets[1:] if row in rows[1:]]
+    sheets = {
+        title: [row[0] for row in rows[1:]] for title, rows in book.items() if title not in ("Subnets", "Summary")
+    }
+    return sheets, {row[0]: row[1] for row in book["Summary"][1:]}
+
+
+@pytest.fixture
+def shared_space(admin, address_space, monkeypatch) -> dict[str, int]:
+    """``address_space`` with the core subnet also a Meraki VLAN: a subnet
+    two sources hold."""
+    before = ipam_routes.topology_subnets
+
+    async def _topology() -> list[dict]:
+        shared = {
+            "cidr": "192.0.2.0/24",
+            "kind": "vlan",
+            "name": "VLAN 10 Core",
+            "site_name": "Branch-1",
+            "site_id": "site-1",
+            "provider": "meraki",
+            "org_ref": 1,
+            "org_name": "Example Org",
+            "in_vpn": False,
+        }
+        return [*await before(), shared]
+
+    monkeypatch.setattr(ipam_routes, "topology_subnets", _topology)
+    return address_space
+
+
+def test_export_has_a_sheet_per_source(admin, shared_space):
+    sheets, summary = _source_sheets(admin)
+    # By name; the shared subnet is on the sheet of each of its holders.
+    assert list(sheets) == ["Meraki", "On-prem", "Plexus"]
+    assert sheets["Meraki"] == ["192.0.2.0/24", "192.168.10.0/24"]
+    assert sheets["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    assert sheets["Plexus"] == ["203.0.113.0/24"]
+    assert (summary["Subnets held by Meraki"], summary["Subnets held by On-prem"]) == ("2", "2")
+    assert summary["Subnets held by Plexus"] == "1" and summary["Subnets in this export"] == "4"
+
+
+def test_source_sheets_follow_the_choices_of_the_export(admin, shared_space):
+    # A source picked: its subnets, and on another's sheet only those it shares.
+    sheets, summary = _source_sheets(admin, "?used_by=Meraki")
+    assert sheets == {"Meraki": ["192.0.2.0/24", "192.168.10.0/24"], "On-prem": ["192.0.2.0/24"]}
+    assert (summary["Subnets held by Meraki"], summary["Subnets held by On-prem"]) == ("2", "1")
+    assert "Subnets held by Plexus" not in summary
+    # Only there: no other source has a sheet.
+    only, _ = _source_sheets(admin, "?used_by=Meraki&used_by_only=true")
+    assert only == {"Meraki": ["192.168.10.0/24"]}
+    # A source with none of the exported subnets has no sheet.
+    no_topology, no_topology_summary = _source_sheets(admin, "?include_topology=false")
+    assert list(no_topology) == ["On-prem", "Plexus"] and "Subnets held by Meraki" not in no_topology_summary
+    assert no_topology["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    # The guessed subnets on request, on a sheet of their own.
+    inferred, _ = _source_sheets(admin, "?include_inferred=true")
+    assert "100.64.9.0/24" in inferred["On-prem (inferred)"]
+    assert "On-prem (inferred)" not in _source_sheets(admin)[0]
+    # An inventory group: the sheets of its subnets' holders.
+    edge, _ = _source_sheets(admin, f"?group_id={shared_space['edge']}")
+    assert edge == {"On-prem": ["198.51.100.0/24"]}
+
+
+def test_source_sheets_of_a_scoped_account_hold_its_subnets_only(admin, shared_space):
+    scoped = user_client(admin, "export-sheet-reader", features=["ipam"], read_groups=[shared_space["core"]])
+    sheets, summary = _source_sheets(scoped)
+    # No sheet of a topology vendor, of the other group or of a subnet out of scope.
+    assert sheets == {"On-prem": ["192.0.2.0/24"]}
+    assert {k: v for k, v in summary.items() if k.startswith("Subnets held by ")} == {"Subnets held by On-prem": "1"}
+    assert _source_sheets(scoped, "?used_by=Meraki")[0] == {}
+    assert _source_sheets(scoped, f"?group_id={shared_space['edge']}")[0] == {}
 
 
 def test_export_lists_every_subnet_with_every_name(admin, address_space):

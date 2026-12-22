@@ -137,7 +137,7 @@ next 200.
 Select **Export to Excel** at the top of the page. The download is an Excel
 workbook (`ipam-subnets-<date>-<time>.xlsx`) in the layout of the other
 Plexus workbooks: a grey sheet, a header row that stays in view, a filter on
-every column and columns as wide as their text. On both tabs every other row
+every column and columns as wide as their text. On every tab every other row
 is shaded a lighter grey, so a long sheet is easier to read across. The
 shading follows the rows in view: it still alternates after you sort or
 filter a column.
@@ -158,7 +158,22 @@ filter a column.
   of the tiles (overlapping ranges, VPN conflicts, shadowed ranges, and the
   shared local ranges and ranges inside cloud networks that are not
   findings), the addresses seen in the
-  last 7 days and how many of them nothing records.
+  last 7 days and how many of them nothing records. It has one line per
+  source, **Subnets held by Meraki** and so on, with the number of exported
+  subnets that source holds.
+- **One sheet per source** follows: **On-prem**, **Meraki**, **Cato**,
+  **AWS**, **Plexus**, **NetBox** and so on, by name, as the **Used by**
+  column names them. Each has the columns of **Subnets** and the rows of the
+  subnets that source holds, by address. A subnet several sources hold is on
+  the sheet of each of them, a subnet nobody holds is on **Subnets** only,
+  and a source that holds none of the exported subnets has no sheet. Excel
+  allows 31 characters in a sheet name and no two alike, so a longer name is
+  cut and a repeated one ends in `(2)`.
+
+The source sheets hold the subnets of the **Subnets** sheet and no other.
+With a **Source** picked, a subnet that source shares with another is also
+on the other's sheet, which then lists only the shared subnets, not all that
+the other source holds.
 
 The export covers the **Source** (with **Only there**), **Include Cloud
 CIDRs**, **Include Topology Subnets** and **Include Inferred Subnets**
@@ -1521,7 +1536,8 @@ With `group_id` the subnet list holds only the subnets with hosts or device
 interfaces of that group; the summary counts stay those of the whole address space. The export
 answers the same subnets as an `.xlsx` file and takes the same parameters,
 the `tag=` and `cf.<key>=` filters included; an account limited to selected
-inventory groups gets the subnets of its scope.
+inventory groups gets the subnets of its scope. Its sheets per source hold
+those same subnets and no other.
 
 Change a subnet: send at least one field; one left out stays as it is.
 `""` clears `description`, `site` or `vlan`, and `tenant_id` `null` clears

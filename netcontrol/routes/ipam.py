@@ -492,7 +492,9 @@ async def export_ipam_subnets_api(
     """Every subnet of the overview as a workbook: **Subnets** (one row per
     subnet and VRF with its capacity, sources, every gateway, cloud resource and
     topology site, the description, source, status and site of its IPAM
-    prefixes, its tags and a column per custom field), then **Summary**.
+    prefixes, its tags and a column per custom field), then **Summary**,
+    then one sheet per holder of at least one of those subnets, with the
+    rows of the subnets it holds.
     The parameters are those of ``/api/ipam/overview``, the ``tag=`` and
     ``cf.<key>=`` filters included. ``used_by`` keeps the subnets one
     holder holds ("On-prem", "Meraki", "AWS", "NetBox"...), as the Source
