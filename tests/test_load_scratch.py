@@ -104,6 +104,59 @@ async def test_a_database_with_other_hosts_is_refused():
     assert len(await db.get_all_hosts()) == 1
 
 
+async def test_a_copy_with_notification_channels_or_foreign_sources_is_refused_even_without_hosts():
+    await db.set_auth_setting("notification_channels", {"channels": [{"id": "c1", "name": "Ops", "type": "slack"}]})
+    with pytest.raises(load.LoadError, match=r"1 notification channel\(s\)"):
+        await load.run_load(load.Plan(switches=1, duration=0))
+    await db.set_auth_setting("notification_channels", {"channels": []})
+    await db.create_meraki_org("Example Org", org_id="1", auto_collect=False, created_by="someone")
+    with pytest.raises(load.LoadError, match=r"1 vendor source\(s\)"):
+        await load.run_load(load.Plan(switches=1, duration=0))
+    assert await db.get_all_hosts() == []
+
+
+async def test_log_sinks_webhooks_and_foreign_cloud_accounts_are_refused_too():
+    await db.set_auth_setting("siem_sinks", {"sinks": [{"id": "s1", "type": "syslog"}]})
+    with pytest.raises(load.LoadError, match=r"1 log forwarding sink\(s\)"):
+        await load.run_load(load.Plan(switches=1, duration=0))
+    await db.set_auth_setting("siem_sinks", {"sinks": []})
+    await db.create_webhook({"name": "hook", "url": "https://example.com/hook"})
+    with pytest.raises(load.LoadError, match=r"1 webhook\(s\)"):
+        await load.run_load(load.Plan(switches=1, duration=0))
+    await db.delete_webhook((await db.list_webhooks())[0]["id"])
+    await db.create_cloud_account("aws", "Example", created_by="someone")
+    with pytest.raises(load.LoadError, match=r"1 cloud account\(s\)"):
+        await load.run_load(load.Plan(switches=1, duration=0))
+
+
+async def test_a_simulated_clock_stamps_rows_over_the_simulated_time_and_rolls_them_up():
+    started = time.time()
+    report = await load.run_load(
+        load.Plan(switches=2, simulate=2 * 3600, poll_interval=300, collect_interval=3600, duration=0)
+    )
+
+    assert len(report["sweeps"]) == 24 and report["polls_stored"] == 48
+    # Rows are stamped over the two simulated hours, which ended when the run did.
+    span, last = (
+        await _rows(
+            "SELECT EXTRACT(EPOCH FROM MAX(polled_at::timestamptz) - MIN(polled_at::timestamptz)), "
+            "EXTRACT(EPOCH FROM MAX(polled_at::timestamptz)) FROM monitoring_polls"
+        )
+    )[0]
+    assert float(span) == pytest.approx(23 * 300, abs=60) and abs(float(last) - started) < 300
+    # What the roll-up and SLA passes make from them is there too.
+    assert (await _rows("SELECT COUNT(*) FROM metric_rollups WHERE time_window = 'hourly'"))[0][0] > 0
+    assert (await _rows("SELECT COUNT(*) FROM interface_ts_rollups"))[0][0] > 0
+    assert (await _rows("SELECT COUNT(*) FROM sla_metrics"))[0][0] > 0
+    # The sizes are read at the start and the end, per table, with the growth per day.
+    assert len(next(iter(report["growth"]["kib_readings"].values()))) == 2
+    assert report["growth"]["kib_growth_per_day"]["monitoring_polls"] > 0
+    # The real clock and search path are back.
+    assert abs(time.time() - started) < 600
+    assert await _rows("SHOW search_path") != [("public, simclock, pg_catalog",)]
+    assert (await _rows("SELECT now() > clock_timestamp() - interval '1 minute'")) == [(True,)]
+
+
 @pytest.mark.parametrize(
     "plan",
     [
