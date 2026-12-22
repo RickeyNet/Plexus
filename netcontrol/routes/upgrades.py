@@ -1494,8 +1494,11 @@ async def get_campaign(campaign_id: int, request: Request):
     campaign = await _repair_stale_running_campaign(campaign)
     campaign["is_actively_running"] = campaign_id in _running_campaigns
     campaign["devices"] = await db.get_upgrade_devices(campaign_id)
+    # One query for every device's host instead of one read per device.
+    device_types = await _device_types_by_host(campaign["devices"])
     for dev in campaign["devices"]:
-        dev["cpld_applies"] = _cpld_applies(await _resolve_device_type(dev), dev.get("model"))
+        dev_type = device_types.get(dev.get("host_id"), _DEFAULT_DEVICE_TYPE)
+        dev["cpld_applies"] = _cpld_applies(dev_type, dev.get("model"))
     campaign["operations"] = await db.get_upgrade_operations(campaign_id)
     await _flag_can_manage(request, [campaign])
     return campaign
@@ -3688,6 +3691,26 @@ async def _wait_for_standby_hot(conn, campaign_id, dev_id, ip, device_type, max_
                 host=ip,
             )
         await asyncio.sleep(check_interval)
+
+
+_DEFAULT_DEVICE_TYPE = "cisco_xe"
+
+
+async def _device_types_by_host(devs) -> dict:
+    """Map host_id -> stored device_type for many devices with one read.
+
+    Same fallbacks as ``_resolve_device_type``: ad-hoc devices (no host_id),
+    unknown hosts, a blank type or a failed read are left out, so callers use
+    ``cisco_xe`` for them.
+    """
+    host_ids = sorted({d["host_id"] for d in devs if d.get("host_id")})
+    if not host_ids:
+        return {}
+    try:
+        hosts = await db.get_hosts_by_ids(host_ids)
+    except Exception:
+        return {}
+    return {h["id"]: h["device_type"] for h in hosts if h.get("device_type")}
 
 
 async def _resolve_device_type(dev) -> str:

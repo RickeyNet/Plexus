@@ -28,15 +28,22 @@ async def test_campaign_devices_flag_cpld_applies(monkeypatch) -> None:
     async def _ops(campaign_id):
         return []
 
-    async def _host(host_id):
-        return {"device_type": _HOSTS[host_id]}
+    reads = []
+
+    async def _hosts(host_ids):
+        reads.append(list(host_ids))
+        return [{"id": i, "device_type": _HOSTS[i]} for i in host_ids]
+
+    async def _no_single(host_id):
+        raise AssertionError("one read per device")
 
     monkeypatch.setattr(upgrades, "_require_campaign", _require)
     monkeypatch.setattr(upgrades, "_repair_stale_running_campaign", _repair)
     monkeypatch.setattr(upgrades, "_flag_can_manage", _noop)
     monkeypatch.setattr(upgrades.db, "get_upgrade_devices", _devs)
     monkeypatch.setattr(upgrades.db, "get_upgrade_operations", _ops)
-    monkeypatch.setattr(upgrades.db, "get_host", _host)
+    monkeypatch.setattr(upgrades.db, "get_hosts_by_ids", _hosts)
+    monkeypatch.setattr(upgrades.db, "get_host", _no_single)
 
     answer = (
         await upgrades.get_campaign.__wrapped__(7, None)
@@ -44,6 +51,7 @@ async def test_campaign_devices_flag_cpld_applies(monkeypatch) -> None:
         else await upgrades.get_campaign(7, None)
     )
     assert [d["cpld_applies"] for d in answer["devices"]] == [True, False, False]
+    assert reads == [[1, 2, 3]]  # a single batched read
 
 
 def test_helper_fallbacks() -> None:
