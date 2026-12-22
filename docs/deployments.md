@@ -142,6 +142,8 @@ One capture is one SSH session per device with read-only commands:
 
 On Cisco IOS and IOS-XE the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports. Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
 
+On Netgear managed switches the capture reads most of the same areas with their own commands; see [the Netgear guide](netgear.md#state-captures).
+
 ### The limits
 
 The verification fails when a device loses more than its deployment allows.
