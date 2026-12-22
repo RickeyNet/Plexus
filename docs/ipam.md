@@ -767,7 +767,8 @@ addresses. In the API, each of `conflicts` has the `address`, `vrf_name` and `su
 and one entry in `holders` per MAC: its `mac_address` and `seen_by`, the
 devices that see it, each with `hostname`, `interface` and `last_seen`.
 `total` counts the conflicts and `window_minutes` is how old an ARP entry
-may be.
+may be. Plexus also alerts on these addresses: see
+[Conflict alerts](#conflict-alerts).
 
 What counts, and what is left out so that the list has few false alarms:
 
@@ -1102,6 +1103,29 @@ After each scheduled pass Plexus judges every subnet:
   subnet IPAM no longer lists resolves its alert at the next pass.
 - **Take snapshot** and `POST /api/ipam/utilization/snapshot` record
   snapshots but raise or resolve no alert.
+
+### Conflict alerts
+
+After each scheduled pass Plexus also reads the addresses
+[two devices answer on](#two-devices-on-one-address):
+
+- An address found by two passes in a row raises one warning (type and metric
+  `ipam_ip_conflict`), so with the default interval about a day after the
+  first pass saw it. A range used at separate sites can be in conflict at
+  both, each with its own alert.
+- The first pass that no longer finds it resolves the alert. That is also so
+  when the ARP tables are no longer collected and their entries grow too old
+  to count.
+- The alert is raised on a device that sees the conflict: the subnet's
+  gateway when it is one of them. It names the address, subnet and VRF; the
+  MAC addresses are in IPAM, for users with `mac-tracking`.
+- An acknowledged alert is not raised again while the conflict lasts. An
+  alert suppression of the metric **IPAM Address Conflict** (on the alert's
+  device, its group, or global) holds the alert back; it is raised by the
+  first pass after the suppression ends if the conflict is still there.
+- The **Subnet fill alerts** setting does not turn these off. Turning the
+  snapshots off resolves the open ones.
+- A restart raises no alert a second time.
 
 ## Rules worth knowing
 

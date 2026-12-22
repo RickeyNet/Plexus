@@ -55,7 +55,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
 - Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+5)
 
 ## `monitoring_alert_notes`
 
@@ -109,7 +109,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+30 files)
 - Routes (24): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+18)
 - Requested by (24): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+18)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+78)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+79)
 
 ## `monitoring_incidents`
 

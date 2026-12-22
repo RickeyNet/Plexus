@@ -136,7 +136,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
 - Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
 - Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+23)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+24)
 
 ## `arp_table`
 
@@ -145,15 +145,15 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`
   - `routes/db/mac_tracking.py`: `get_arp_table_for_host`, `get_mac_collection_by_host`, `list_arp_entries_since`, `search_arp_addresses`, `upsert_arp_entries_batch`, `upsert_arp_entry`
 - Callers (8):
+  - `netcontrol/ipam_conflict_alerts.py:read_live_conflicts` uses `list_arp_entries_since`
   - `netcontrol/routes/global_search.py:search` uses `search_arp_addresses` · `GET /api/search` ← `api/search.ts:useGlobalSearch` (used by `components/HeaderSearch.tsx`)
-  - `netcontrol/routes/ipam.py:ipam_live_conflicts_api` uses `list_arp_entries_since` · `GET /api/ipam/live-conflicts` ← `api/ipam.ts:useIpamLiveConflicts` (used by `pages/Ipam/LiveConflicts.tsx`)
   - `netcontrol/routes/mac_tracking.py:_collect_mac_arp_tables` uses `upsert_arp_entries_batch`
   - `netcontrol/routes/mac_tracking.py:get_host_mac_arp` uses `get_arp_table_for_host` · `GET /api/mac-tracking/host/{host_id}` ← `api/host-details.ts:useHostMacArp` (used by `pages/Topology/HostDataTabs.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_tracking_by_host` uses `get_mac_collection_by_host` · `GET /api/mac-tracking/by-host` ← `api/networkTools.ts:useMacTrackingByHost` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/opnsense_collection.py:_store_neighbours` uses `upsert_arp_entries_batch`
   - `netcontrol/routes/path_details.py:_end_access` uses `get_arp_table_for_host`
   - `netcontrol/routes/topology.py:_correlate_fdb_topology` uses `get_arp_table_for_host`
-- Candidate tests: `tests/test_global_search.py`, `tests/test_ipam_live_conflicts.py`, `tests/test_opnsense_clients.py`, `tests/test_path_trace_paths.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_allocate.py` (+4)
+- Candidate tests: `tests/test_global_search.py`, `tests/test_opnsense_clients.py`, `tests/test_path_trace_paths.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_conflict_alerts.py` (+5)
 
 ## `audit_events`
 

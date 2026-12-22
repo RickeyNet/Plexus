@@ -339,6 +339,7 @@ export function CreateSuppressionModal({
             <option value="wireless_ap_clients">Wireless AP Clients</option>
             <option value="dhcp_pool">DHCP Pool Utilization</option>
             <option value="ipam_subnet_full">IPAM Subnet Filling</option>
+            <option value="ipam_ip_conflict">IPAM Address Conflict</option>
             <option value="ap_needs_location">AP Needs a Location (AP Planner)</option>
             <option value="ups_on_battery">UPS On Battery</option>
             <option value="ups_battery">UPS Battery</option>

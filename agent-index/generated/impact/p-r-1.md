@@ -82,7 +82,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_delete`, `_next_prefix_target` (+19)
 - Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
 - Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
 
 ## `power_outlets`
 
@@ -97,7 +97,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+16)
 - Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+5)
 
 ## `power_panels`
 
@@ -113,7 +113,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/geo/sites/{site_id}` (+16)
 - Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`, `api/organization.ts:useDeleteSite`
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_csrf_session_binding.py`, `tests/test_dcim.py`, `tests/test_geolocation.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py` (+7)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_csrf_session_binding.py`, `tests/test_dcim.py`, `tests/test_geolocation.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py` (+8)
 
 ## `power_ports`
 
@@ -128,7 +128,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+16)
 - Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_sql_scope_paging.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+4)
+- Candidate tests: `tests/test_sql_scope_paging.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py` (+5)
 
 ## `provider_networks`
 
@@ -166,7 +166,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
 - Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
 
 ## `rack_roles`
 
@@ -180,4 +180,4 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
 - Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)

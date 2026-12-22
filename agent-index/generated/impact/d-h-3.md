@@ -62,7 +62,7 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_delete`, `_next_prefix_target` (+19)
 - Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+16)
 - Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+5)
 
 ## `geo_ap_alerts`
 
@@ -140,7 +140,7 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
   - (+7 files)
 - Routes (35): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power` (+29)
 - Requested by (36): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+30)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_body_limit.py` (+10)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_body_limit.py` (+11)
 
 ## `geo_placements`
 

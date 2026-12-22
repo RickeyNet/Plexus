@@ -23,8 +23,8 @@ import netcontrol.routes.state as state
 from netcontrol import xlsx
 from netcontrol.data_validation import enforce as enforce_validation_rules
 from netcontrol.endpoint_watch import fresh_for
+from netcontrol.ipam_conflict_alerts import clear_conflict_alerts, read_live_conflicts
 from netcontrol.ipam_export import subnets_workbook
-from netcontrol.ipam_live_conflicts import find_live_conflicts
 from netcontrol.ipam_scope import parse_sync_scope
 from netcontrol.ipam_snapshots import clear_fill_alerts, subnet_forecast, wake_ipam_snapshots
 from netcontrol.object_scope import (
@@ -612,14 +612,7 @@ async def ipam_live_conflicts_api(request: Request) -> dict:
     old an entry may be. A scoped caller gets what their devices saw.
     """
     window = fresh_for()
-    cutoff = (datetime.now(UTC) - window).strftime("%Y-%m-%d %H:%M:%S")
-    # Judged off the event loop: a large network has 100,000 entries.
-    conflicts = await asyncio.to_thread(
-        find_live_conflicts,
-        await db.list_arp_entries_since(cutoff),
-        await db.list_interface_networks(),
-        host_ids=await readable_host_ids(request),
-    )
+    conflicts = await read_live_conflicts(await readable_host_ids(request))
     mac_visible = await sees_mac_tracking(request)
     if not mac_visible:
         for conflict in conflicts:
@@ -995,6 +988,8 @@ async def update_ipam_snapshot_config_api(body: IpamSnapshotConfigUpdate, reques
     if not (cfg["enabled"] and cfg["alerts_enabled"]):
         # No pass judges the subnets any more: their open alerts resolve.
         await clear_fill_alerts()
+    if not cfg["enabled"]:
+        await clear_conflict_alerts()
     session = _get_session(request) or {}
     await _audit(
         "ipam",

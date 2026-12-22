@@ -429,6 +429,19 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         None,
     ),
+    "ipam_ip_conflict": _entry(
+        "Two devices use one IP address",
+        "Devices on one subnet hold the same IP address with different MAC addresses.",
+        (
+            "A fixed address also handed out by DHCP.",
+            "A new or replaced device given an address already in use.",
+        ),
+        (
+            "Open Seen on the network with two MACs in IPAM for both MAC addresses and the devices that see them.",
+            "Find both devices and give one of them another address.",
+        ),
+        None,
+    ),
     "hardware_lifecycle": _entry(
         "Hardware is at or near end of life",
         "A device's model passed (or is close to) an end-of-life milestone, or its support contract ended.",

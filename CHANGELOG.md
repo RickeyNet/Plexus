@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPAM: Plexus now alerts when two devices answer on one IP address: an address found by two scheduled IPAM snapshot passes in a row raises one `ipam_ip_conflict` warning, which resolves when the conflict is gone. It can be suppressed as **IPAM Address Conflict**. See [IPAM](docs/ipam.md#conflict-alerts).
 - IPAM: the **Duplicate IP Conflicts** card now lists addresses **Seen on the network with two MACs**: each address and VRF, and for each MAC address the devices that see it, the interface and when it was last seen. Shown to users with MAC Tracking. See [IPAM](docs/ipam.md#two-devices-on-one-address).
 - IPAM: the API now lists IP addresses that two devices answer on, found in the ARP tables of your devices and not only in the inventory records. `GET /api/ipam/live-conflicts` gives each address with its VRF, and for each MAC address the devices that see it, the interface and when it was last seen. Ranges reused at separate sites, HSRP, VRRP and GLBP addresses, replaced network cards and proxy ARP are left out. MAC addresses are shown only to users with MAC Tracking. See [IPAM](docs/ipam.md#two-devices-on-one-address).
 - IPAM: the **DHCP Servers** card now lists **Fixed addresses in a DHCP range**: each address, what holds it, the scope and the server, so you can move the address or exclude it on the DHCP server. See [IPAM](docs/ipam.md#fixed-addresses-in-a-dynamic-range).

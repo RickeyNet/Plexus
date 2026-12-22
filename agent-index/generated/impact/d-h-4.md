@@ -25,7 +25,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - (+17 files)
 - Routes (50): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+44)
 - Requested by (33): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+27)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py` (+34)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py` (+35)
 
 ## `git_sources`
 
