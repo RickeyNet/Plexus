@@ -22,6 +22,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 - `arista_eos.py`: Arista EOS driver - second non-Cisco vendor after Juniper Junos.
 - `aruba.py`: HPE Aruba switch drivers: AOS-CX, AOS-Switch (HP ProCurve) and Instant On.
 - `base.py`: Driver ABC, registry, and shared dataclasses.
+- `cato.py`: Cato Socket (an edge appliance of a cloud network service).
 - `cisco_ftd.py`: Cisco FTD / ASA driver - monitoring-only firewall surface + SNMPv3.
 - `cisco_ios.py`: Cisco IOS driver (classic, pre-Flexible-NetFlow).
 - `cisco_nxos.py`: Cisco NX-OS driver (Flexible NetFlow, requires ``feature netflow``).

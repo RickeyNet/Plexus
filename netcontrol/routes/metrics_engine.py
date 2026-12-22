@@ -153,6 +153,18 @@ VENDOR_OID_DEFAULTS: dict[str, dict] = {
         "mem_total_oid": "1.3.6.1.2.1.25.2.3.1.5",  # hrStorageSize
         "uptime_oid": "1.3.6.1.2.1.1.3",
     },
+    # Cato Socket: SNMP only; CPU, memory and uptime come from the standard
+    # HOST-RESOURCES entries (the private MIB is read by integrations/cato).
+    "cato_socket": {
+        "vendor": "Cato",
+        "device_type": "cato_socket",
+        "cpu_oid": "1.3.6.1.2.1.25.3.3.1.2",  # hrProcessorLoad
+        "cpu_walk": 1,
+        "mem_used_oid": "1.3.6.1.2.1.25.2.3.1.6",  # hrStorageUsed
+        "mem_free_oid": "",
+        "mem_total_oid": "1.3.6.1.2.1.25.2.3.1.5",  # hrStorageSize
+        "uptime_oid": "1.3.6.1.2.1.1.3",
+    },
     "fortinet": {
         "vendor": "Fortinet",
         "device_type": "fortinet",

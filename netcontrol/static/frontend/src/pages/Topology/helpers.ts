@@ -187,6 +187,7 @@ export const DEVICE_ROLES = ['', 'router', 'switch', 'firewall', 'wireless', 'wl
 const DEVICE_TYPE_ROLES: Record<string, string> = {
   apc_ups: 'ups',
   synology_dsm: 'server',
+  cato_socket: 'firewall',
 };
 
 const FIREWALL_DEVICE_TYPES = new Set([

@@ -12,7 +12,7 @@ One line per tracked Python file outside `tests/`, from its module docstring. On
 | [routes-http-2.md](routes-http-2.md) | `netcontrol/routes/`: the HTTP routers (part 2 of 2) | 2.4 |
 | [integrations-1.md](integrations-1.md) | `netcontrol/integrations/`: vendor API integrations (part 1 of 2) | 13.3 |
 | [integrations-2.md](integrations-2.md) | `netcontrol/integrations/`: vendor API integrations (part 2 of 2) | 3.4 |
-| [subsystems.md](subsystems.md) | Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, traps | 7.3 |
+| [subsystems.md](subsystems.md) | Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, traps | 7.4 |
 | [database.md](database.md) | `routes/` and `routes/db/`: the database facade and query modules | 11.4 |
 | [migrations-1.md](migrations-1.md) | `routes/migrations/`: every migration, in order (part 1 of 2) | 14.9 |
 | [migrations-2.md](migrations-2.md) | `routes/migrations/`: every migration, in order (part 2 of 2) | 8.2 |
