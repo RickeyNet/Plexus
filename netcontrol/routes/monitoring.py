@@ -2340,7 +2340,12 @@ async def _process_poll_result(
     # by the per-interface alert rules and stored by the metrics engine ──
     if_rates: InterfaceRates | None = None
     try:
-        if_rates = await compute_interface_rates(res["host_id"], res.get("if_details", []), read_at=poll_read_time(res))
+        if_rates = await compute_interface_rates(
+            res["host_id"],
+            res.get("if_details", []),
+            read_at=poll_read_time(res),
+            restarted=bool(res.get("restart")),
+        )
     except Exception as exc:
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
