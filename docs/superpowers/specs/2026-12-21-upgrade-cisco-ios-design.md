@@ -312,14 +312,18 @@ unless stated.
 | MD5 missing or different (the campaign's `skip_md5` skips this check, with a `warn`) | "Image on flash does not match the server copy" |
 | 2960-X or 2960-XR, target 15.2(7)E3 or later, and the configuration has `tacacs-server` lines (RN) | "Move to the `tacacs server` form first" |
 | The same target, and a TACACS+ server group (`aaa group server tacacs+`) has `server-private` lines (RN) | "Replace `server-private` with a public server and `server name` first" |
+| 2960-X or 2960-XR, target earlier than 15.2(7)E3, and the configuration has a Type 6 TACACS+ key (RN) | "Remove Type 6 encryption from the TACACS+ keys first" |
 | 2960-X or 2960-XR running a release earlier than 15.2(3)E3, target later than 15.2(3)E3 (RN) | "Upgrade to 15.2(3)E3 first, then to this release" |
 | 2960-X or 2960-XR running a release later than 15.2(3)E3, target earlier than 15.2(3)E3 (RN) | "This downgrade is not supported" |
 | "Before" snapshot reads nothing | As in the state verification design |
 
-Both TACACS checks read the running configuration that Prestage already backs
+The TACACS checks read the running configuration that Prestage already backs
 up, and Activate reads it again. A configuration that cannot be read refuses.
-`server-private` under a RADIUS group does not count. Plexus does not edit the
-configuration.
+`server-private` under a RADIUS group does not count. A Type 6 TACACS+ key is
+`key 6` in a `tacacs server` block, on a `tacacs-server` line, or on a
+`server-private` line in a TACACS+ group; how these lines read in the running
+configuration is **unconfirmed**. A `key 6` under RADIUS does not count. Plexus
+does not edit the configuration.
 
 A change of feature set (LAN Lite to LAN Base and the like) is out of scope.
 
@@ -337,6 +341,11 @@ All output is invented (`lab-sw-01`, `lab-rtr-01`, `192.0.2.0/24`).
   15.2(7)E8 to 15.0(2)EX is refused. For a 15.2(7)E3 or later target, a
   `tacacs-server` line and a `server-private` line in a TACACS+ group each
   refuse; `server-private` in a RADIUS group does not.
+- `tests/test_cisco_ios_upgrade.py`, Type 6 keys: from 15.2(7)E8 to 15.2(7)E2,
+  `key 6` in a `tacacs server` block, on a `tacacs-server` line and on a
+  `server-private` line in a TACACS+ group each refuse; a type 7 key and a RADIUS
+  `key 6` do not; a 15.2(7)E3 target with `key 6` in a `tacacs server` block
+  passes.
 - `tests/test_upgrades_activate_commit.py` (fake connection): previous boot
   stored before the first change; a wrong read-back restores it and sends no
   reload; each refusal sends no configuration command; back on the old release
