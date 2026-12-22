@@ -302,7 +302,7 @@ releases differ.
 
 ## Snapshot commands
 
-All commands below already pass the AOS-CX allow list. The new areas are added
+All commands below pass the AOS-CX allow list. The new areas are added
 to `ARUBA_AOSCX.state`. The existing parsers in `device_state.py` read other
 vendors' layouts, so **every AOS-CX parser needs real output first**: the
 columns are **unconfirmed** for all the new areas.
@@ -318,12 +318,12 @@ columns are **unconfirmed** for all the new areas.
 | `trunks` | `show interface` | Port: trunk mode, native and allowed VLANs | Parsed like `parse_interfaces`; forwarding VLANs are not known |
 | `port_channels` | `show lacp interfaces` | LAG: members and their state | Static LAGs are not listed |
 | `modules` | `show module` | Slot: model and status | |
-| `stack` | `show vsf`, `show vsx status` | Member: status; VSX: ISL and keepalive state | Which member is conductor is noise |
-| `environment` | `show environment` | Power supply and fan: status | If the plain command prints no status, the area is `absent` |
+| `stack` | `show vsf`, `show vsx status`, `show vsx brief` | Member: status; VSX: ISL and keepalive state | Which member is conductor is noise |
+| `environment` | `show environment power-supply`, `show environment fan` | Power supply and fan: status | |
 | `cdp_lldp` | `show lldp neighbor-info`, `show cdp neighbor-info` | Local port: neighbor and port | |
 | `fhrp` | `show vrrp brief` | VRRP group: state and address | No HSRP on AOS-CX |
 | `vlans` | `show vlan` | VLAN: name and status | `admin_down` is suspended, as `parse_vlans` reads it |
-| `poe` | `show power-over-ethernet` | Port: state and class | |
+| `poe` | `show power-over-ethernet brief` | Port: state and class | |
 | `err_disabled` | none | none | No confirmed command: the area is `absent` and not compared |
 
 A command the model does not have gives `absent`. `VSX` and `VSF` lines settle
