@@ -117,7 +117,9 @@ unless a contrast check needs one.
    scan result (a failing "No telnet" rule), one invented compliance profile, assignment and login, a UPS
    reading on the first and a NAS reading on the second. Other devices have none of those rows.
    It also holds one row each for IPAM (an invented source with subnets `198.51.100.0/24` and `203.0.113.0/24`
-   and a DHCP server, Invented DHCP, off, with a scope and a lease on the first), Software (the first loaded router, model Invented-48 and version 15.2(1), with one open match of advisory INV-2026-0001), Sync
+   and a DHCP server, Invented DHCP, off, with a scope and a lease on the first, all in the page's DHCP Servers
+   card), Monitoring > Capacity (a DHCP pool, Invented users, on `198.51.100.0/24`: its own rows, listed on
+   that tab and not on the IPAM page), Software (the first loaded router, model Invented-48 and version 15.2(1), with one open match of advisory INV-2026-0001), Sync
    (a connection and a job), Changes (a risk analysis and a deployment), Delegator (a playbook and a finished
    job, status success, so the app's job queue never runs it) and Lab (an environment with device `inv-lab-1`).
 2. Open every tab of the page in the Astral and Light themes at 1280px and 375px.
