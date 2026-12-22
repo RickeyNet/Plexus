@@ -367,3 +367,33 @@ def test_the_drill_down_preview_skips_addresses_next_ip_holds(monkeypatch, reque
 
     asyncio.run(expire())
     assert preview("")[0] == "203.0.113.1"
+
+
+def test_allocate_next_ip_at_once_gives_distinct_addresses(alloc_db):
+    async def _go():
+        results = await asyncio.gather(
+            *(db_module.allocate_next_ip(subnet="198.51.100.0/24", vrf_name="tenant-a") for _ in range(30))
+        )
+        addresses = [r["address"] for r in results]
+        assert len(set(addresses)) == len(addresses), sorted(addresses)
+
+    asyncio.run(_go())
+
+
+def test_allocate_next_ip_at_once_fills_the_subnet_once(alloc_db):
+    """More requests than addresses: each address goes out once and the rest
+    are refused, so a refusal gives up its turn too."""
+
+    async def _go():
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                *(db_module.allocate_next_ip(subnet="203.0.113.0/29") for _ in range(10)),
+                return_exceptions=True,
+            ),
+            timeout=30,
+        )
+        addresses = sorted(r["address"] for r in results if isinstance(r, dict))
+        assert addresses == [f"203.0.113.{n}" for n in range(1, 7)]
+        assert sum(isinstance(r, ValueError) for r in results) == 4
+
+    asyncio.run(_go())

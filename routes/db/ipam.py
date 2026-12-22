@@ -3141,6 +3141,11 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
     return occupied
 
 
+# First key of the Postgres advisory lock next-IP holds on a subnet and VRF;
+# the second is their hash.
+_NEXT_IP_PG_LOCK_SPACE = 0x49504E58  # "IPNX"
+
+
 async def allocate_next_ip(
     *,
     subnet: str,
@@ -3152,6 +3157,9 @@ async def allocate_next_ip(
     created_by: str = "",
 ) -> dict:
     """Reserve the first available IP in `subnet` and persist a pending row.
+
+    Requests for one subnet and VRF take turns, across app processes: each
+    sees the addresses the earlier ones hold.
 
     Raises ValueError on bad subnet or when no addresses are available.
     Returns a serialized pending-allocation dict including `address` and `id`.
@@ -3167,6 +3175,12 @@ async def allocate_next_ip(
 
     db = await _dbcore.get_db()
     try:
+        # Held until the commit below, or the rollback when the section is
+        # released, so the next request reads this one's pending row.
+        async with db.atomic():
+            await db.execute(
+                "SELECT pg_advisory_xact_lock(?, hashtext(?))", (_NEXT_IP_PG_LOCK_SPACE, f"{net} {vrf_name}")
+            )
         occupied = await _occupied_ips_for_subnet(db, str(net), vrf_name)
 
         chosen: str | None = None

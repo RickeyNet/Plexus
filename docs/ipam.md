@@ -1224,7 +1224,8 @@ or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet
 gives `409`, and so does a commit when the address was allocated in that VRF
 meanwhile (the pending allocation stays pending). `POST
 /api/ipam/subnets/{subnet}/allocations` gives `409` for an address already
-allocated in its VRF.
+allocated in its VRF. Requests for the same subnet and `vrf_name` are handled
+one at a time, so two made at the same moment get different addresses.
 
 Find the next free subnet (the `ipam` feature):
 
