@@ -472,7 +472,12 @@ async def test_meraki_advisories_turn_on_the_cisco_hosts_and_nvd_only_with_their
     assert all(advisories[key]["enabled"] for key in ("psirt_token", "psirt_api", "meraki_csaf"))
     assert not advisories["nvd"]["enabled"]
 
-    with_nvd = await _check(raw={"meraki_advisories_enabled": "true", "meraki_nvd_enabled": "true"})
+    # The Meraki NVD source needs CVE enrichment too: without it Plexus never calls NVD.
+    no_enrichment = await _check(raw={"meraki_advisories_enabled": "true", "meraki_nvd_enabled": "true"})
+    assert not no_enrichment["nvd"]["enabled"]
+    with_nvd = await _check(
+        raw={"meraki_advisories_enabled": "true", "meraki_nvd_enabled": "true", "cve_enrichment_enabled": "true"}
+    )
     assert with_nvd["nvd"]["enabled"]
     # The NVD setting alone, with the advisories off, adds no host.
     assert not (await _check(raw={"meraki_nvd_enabled": "true"}))["nvd"]["enabled"]

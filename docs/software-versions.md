@@ -220,8 +220,11 @@ addresses set in Settings), the Cisco PSIRT sign-in (`id.cisco.com`) and API
 (`apix.cisco.com`), the Cisco advisory documents Meraki advisories read
 (`sec.cloudapps.cisco.com`, on only with **Check Meraki devices against Cisco
 advisories**), and the GitHub advisories API (`api.github.com`). Turning on
-that setting and the Meraki NVD setting also turns on the Cisco sign-in, API
-and NVD rows. The Meraki Dashboard address that firmware status is read from is not in this list; the Meraki source reads through its own address.
+that setting also turns on the Cisco sign-in and API rows. The NVD row follows
+**CVE enrichment** alone: the Meraki NVD setting adds a second source only while
+CVE enrichment is on, so with enrichment off Plexus does not call the NVD. The
+Meraki Dashboard address that firmware status is read from is not in this list;
+the Meraki source reads through its own address.
 
 Enter the Plexus server's address on its network, as the map knows it (for
 example `192.0.2.10`), and **Run Check**. The address is saved with the run

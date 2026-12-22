@@ -87,8 +87,8 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 ## `software_advisories`
 
 - Created in: 0067_add_software_tables
-- Queries (7):
-  - `routes/db/software.py` (7): `apply_advisory_enrichment`, `delete_software_advisory`, `get_software_advisory` (+4)
+- Queries (8):
+  - `routes/db/software.py` (8): `apply_advisory_enrichment`, `delete_software_advisory`, `get_software_advisory` (+5)
 - Callers (23 in 7 files):
   - `netcontrol/mcp/tools/software.py`: `list_advisories`, `list_software_versions`
   - `netcontrol/routes/opnsense_collection.py`: `sync_audit_advisories`
@@ -104,8 +104,8 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 ## `software_alerts`
 
 - Created in: 0067_add_software_tables
-- Queries (8):
-  - `routes/db/software.py` (8): `acknowledge_software_alert`, `count_open_alerts_by_device`, `delete_software_advisory` (+5)
+- Queries (9):
+  - `routes/db/software.py` (9): `acknowledge_software_alert`, `count_open_alerts_by_device`, `delete_software_advisory` (+6)
 - Callers (13 in 4 files):
   - `netcontrol/dashboard_checks.py`: `_software`
   - `netcontrol/mcp/tools/software.py`: `list_advisories`, `list_software_versions`
@@ -113,7 +113,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_eol.py`: `sync_lifecycle_advisories`
 - Routes (4): `DELETE /api/software/advisories/{advisory_id}`, `GET /api/software/alerts`, `POST /api/software/alerts/{alert_id}/acknowledge`, `GET /api/software/history`
 - Requested by (3): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_app_monitors.py` (+5)
+- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_software_meraki_advisories.py` (+5)
 
 ## `software_eol_entries`
 
@@ -136,7 +136,8 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 - Created in: 0067_add_software_tables
 - Queries (2):
   - `routes/db/software.py`: `get_software_settings`, `set_software_settings`
-- Callers (11):
+- Callers (12):
+  - `netcontrol/routes/meraki_topology.py:_run_build` uses `get_software_settings`
   - `netcontrol/routes/opnsense_collection.py:note_software_lifecycle` uses `get_software_settings`
   - `netcontrol/routes/software.py:_psirt_credentials` uses `get_software_settings`
   - `netcontrol/routes/software.py:_settings` uses `get_software_settings`
@@ -148,7 +149,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_eol.py:_warn_days` uses `get_software_settings`
   - `netcontrol/routes/software_ghsa.py:sync` uses `set_software_settings`
   - `netcontrol/trace_source.py:trace_sources` uses `get_software_settings`
-- Candidate tests: `tests/test_cve_enrichment.py`, `tests/test_path_tests.py`, `tests/test_software.py`, `tests/test_software_connectivity.py`, `tests/test_app_monitors.py`, `tests/test_meraki_nvd.py` (+2)
+- Candidate tests: `tests/test_cve_enrichment.py`, `tests/test_path_tests.py`, `tests/test_software.py`, `tests/test_software_connectivity.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+2)
 
 ## `software_version_history`
 

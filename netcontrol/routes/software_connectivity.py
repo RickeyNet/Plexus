@@ -167,7 +167,6 @@ def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
     cve_on = bool(software_cve.public_settings(raw)["cve_enrichment_enabled"])
     psirt_on = _true(raw.get("psirt_enabled"))
     meraki_on = _true(raw.get("meraki_advisories_enabled"))
-    meraki_nvd_on = meraki_on and _true(raw.get("meraki_nvd_enabled"))
     ghsa_on = bool(software_ghsa.public_settings(raw)["ghsa_enabled"])
     nvd = (raw.get("nvd_base_url") or "").strip()
     kev = (raw.get("kev_url") or "").strip()
@@ -180,7 +179,7 @@ def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
             nvd_url,
             str(httpx.URL(nvd_url, params={"cveId": PROBE_CVE})),
             bool(nvd),
-            cve_on or meraki_nvd_on,
+            cve_on,
         ),
         FeedSource("kev", "CISA KEV catalogue", "CVE enrichment", kev or KEV_URL, kev or KEV_URL, bool(kev), cve_on),
         FeedSource(

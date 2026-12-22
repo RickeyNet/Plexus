@@ -321,7 +321,7 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <input type="checkbox" checked={merakiNvd} onChange={(e) => setMerakiNvd(e.target.checked)} />
-          Take missing firmware ranges from the NVD (services.nvd.nist.gov)
+          Take missing firmware ranges from the NVD (services.nvd.nist.gov); needs CVE enrichment on
         </label>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-meraki-pages`}>Pages per Meraki search</label>
