@@ -136,6 +136,27 @@ async def test_an_address_only_device_is_stored_with_no_host_and_no_backup() -> 
     assert capture
 
 
+async def test_an_address_only_before_and_after_pair_reads_back_whole() -> None:
+    _campaign, device, _host, _backup = await _device(host=False)
+    ids = []
+    for phase, state in (("before", {"routes": {"count": 1}}), ("after", {"routes": {"count": 2}})):
+        capture, rows = await db.create_state_capture(
+            name="", group_id=None, created_by="t", hosts=[_host_row(None, None)], upgrade_device_id=device,
+            phase=phase,
+        )  # fmt: skip
+        await db.finish_state_capture_host(rows[-1], "success", "", {}, state)
+        await db.finish_state_capture(capture)
+        ids.append(capture)
+    before, after = await db.get_upgrade_state_captures(device)
+    assert (before["id"], after["id"]) == tuple(ids)
+    for capture, count in zip(ids, (1, 2), strict=True):
+        assert await db.get_state_capture_states(capture) == []  # inventory callers key by host_id
+        (row,) = await db.get_state_capture_states(capture, include_address_only=True)
+        assert row["host_id"] is None and row["hostname"] == "sw-links"
+        assert row["state"] == {"routes": {"count": count}}
+        assert await db.get_state_capture_states(capture, group_ids=[1], include_address_only=True) == []
+
+
 async def test_upgrade_captures_stay_out_of_the_list_and_of_retention() -> None:
     _campaign, device, host_id, backup = await _device()
     capture, rows = await db.create_state_capture(

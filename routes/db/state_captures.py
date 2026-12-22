@@ -243,15 +243,22 @@ async def get_state_capture(
     return {**found[0], "hosts": [{**h, "areas": json.loads(h.pop("summary_json") or "{}")} for h in hosts]}
 
 
-async def get_state_capture_states(capture_id: int, *, group_ids: Iterable[int] | None = None) -> list[dict]:
+async def get_state_capture_states(
+    capture_id: int, *, group_ids: Iterable[int] | None = None, include_address_only: bool = False
+) -> list[dict]:
     """The readable inventory hosts of a capture with their whole ``state``
-    (empty for a host that was not read), by name."""
+    (empty for a host that was not read), by name. Callers that key rows by
+    ``host_id`` keep the default; an upgrade capture of a device added by
+    address only has ``host_id`` ``None`` and is read with
+    ``include_address_only=True`` (only for an unscoped read: a scoped one
+    cannot place such a host in a group)."""
     readable, params = _readable(group_ids)
+    linked = "1 = 1" if include_address_only and group_ids is None else "rh.host_id IS NOT NULL"
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             f"""SELECT rh.host_id, rh.hostname, rh.status, rh.error, rh.config_backup_id, rh.state_json FROM state_capture_hosts rh
-                 WHERE rh.capture_id = ? AND rh.host_id IS NOT NULL AND {readable}
+                 WHERE rh.capture_id = ? AND {linked} AND {readable}
                  ORDER BY rh.hostname, rh.id""",  # nosec B608 - fixed fragments, values bound
             (capture_id, *params),
         )
