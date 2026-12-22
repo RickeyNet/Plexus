@@ -8,7 +8,9 @@ import {
   applyCampaignCacheEvent,
   useCancelUpgradeCampaign,
   useCancelUpgradeDevices,
+  useCommitUpgradeDevices,
   useConfirmUpgradeLogicReset,
+  useReadUpgradeInstallState,
   useUpgradeCampaign,
 } from '@/api/upgrades';
 import { Badge } from '@/components/Badge';
@@ -25,6 +27,7 @@ import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
 
 import { DeviceUpgradeLogModal } from './DeviceUpgradeLogModal';
 import { PhaseConfirmModal } from './PhaseConfirmModal';
+import { UpgradeStateSection } from './UpgradeStateSection';
 import {
   bootModeDisplay,
   campaignStatusBadgeClass,
@@ -33,6 +36,12 @@ import {
   formatEta,
   formatScheduledTime,
   campaignShowsCpld,
+  commitWaitText,
+  isAwaitingCommit,
+  OVERRIDE_REASON_MAX,
+  overrideReasonError,
+  planCommit,
+  stateReasons,
   isUpsCampaign,
   type LiveStreamState,
   liveStreamStatus,
@@ -417,6 +426,60 @@ function PhaseStep({
   );
 }
 
+/** A held device: its wait text, Read timer and Commit. */
+function HeldDevice({
+  device,
+  now,
+  canAct,
+  busy,
+  onCommit,
+  onReadTimer,
+}: {
+  device: UpgradeDevice;
+  now: number;
+  canAct: boolean;
+  busy: boolean;
+  onCommit: () => void;
+  onReadTimer: () => void;
+}) {
+  const wait = commitWaitText(device.commit_deadline, device.held_at, device.phase_detail, now);
+  const reasons = stateReasons(device.state_reasons);
+  const failed = device.state_verdict !== 'passed';
+  return (
+    <div onClick={(e) => e.stopPropagation()} style={{ marginTop: '0.35rem' }}>
+      <Badge tone={failed ? 'warning' : 'info'} size="sm">
+        Waiting for Commit
+      </Badge>
+      <div
+        style={{
+          fontSize: '0.85em',
+          color:
+            wait.tone === 'danger'
+              ? 'var(--danger)'
+              : wait.tone === 'warning'
+                ? 'var(--warning)'
+                : 'var(--text-muted)',
+        }}
+      >
+        {wait.text}
+      </div>
+      {failed && (
+        <div style={{ fontSize: '0.85em', color: 'var(--warning)' }}>
+          State comparison did not pass{reasons.length ? `: ${reasons.join('; ')}` : ''}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.25rem' }}>
+        <button type="button" className="btn btn-sm btn-primary" onClick={onCommit} disabled={!canAct || busy}>
+          Commit
+        </button>
+        <button type="button" className="btn btn-sm btn-secondary" onClick={onReadTimer} disabled={!canAct || busy}>
+          Read timer
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function CampaignViewerModal({ campaignId, onClose }: Props) {
   const qc = useQueryClient();
   const query = useUpgradeCampaign(campaignId);
@@ -424,6 +487,15 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   const cancelDevices = useCancelUpgradeDevices();
   const confirmLogicReset = useConfirmUpgradeLogicReset();
   const [logicResetTarget, setLogicResetTarget] = useState<UpgradeDevice | null>(null);
+  const commit = useCommitUpgradeDevices();
+  const readTimer = useReadUpgradeInstallState();
+  // Devices a Commit click covers (null: no dialog), and the typed override reason.
+  const [commitIds, setCommitIds] = useState<number[] | null>(null);
+  const [overrideText, setOverrideText] = useState('');
+  const [overrideTouched, setOverrideTouched] = useState(false);
+  const [stateDevice, setStateDevice] = useState<UpgradeDevice | null>(null);
+  // Ticks so a held device's countdown follows the clock.
+  const [now, setNow] = useState(() => Date.now());
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [phaseReq, setPhaseReq] = useState<PhaseRequest | null>(null);
@@ -718,6 +790,50 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
     });
   };
 
+  const commitPlan = planCommit(devices, commitIds ?? undefined);
+  const waitingCount = devices.filter(isAwaitingCommit).length;
+  const closeCommit = () => {
+    setCommitIds(null);
+    setOverrideText('');
+    setOverrideTouched(false);
+  };
+  const overrideError = commitPlan.needsOverride ? overrideReasonError(overrideText) : undefined;
+  const handleCommitConfirm = () => {
+    if (commitPlan.ids.length === 0) {
+      closeCommit();
+      return;
+    }
+    if (overrideError) {
+      setOverrideTouched(true);
+      return;
+    }
+    commit.mutate(
+      {
+        campaignId,
+        deviceIds: commitPlan.ids,
+        overrideReason: commitPlan.needsOverride ? overrideText : undefined,
+      },
+      {
+        onSuccess: closeCommit,
+        onError: (e) => {
+          closeCommit();
+          setAlert({ title: 'Commit failed', message: (e as Error).message });
+        },
+      },
+    );
+  };
+  useEffect(() => {
+    if (waitingCount === 0) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [waitingCount]);
+  const handleReadTimer = (deviceId: number) => {
+    readTimer.mutate(
+      { campaignId, deviceId },
+      { onError: (e) => setAlert({ title: 'Could not read the timer', message: (e as Error).message }) },
+    );
+  };
+
   const handleDeviceCancelConfirm = () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -786,6 +902,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   // Another user's campaign: its progress and logs are shown, its controls are off.
   const readOnly = campaign?.can_manage === false;
   const selectedCount = selectedIds.size;
+  const anyWaiting = waitingCount > 0;
   const allSelected = devices.length > 0 && selectedCount === devices.length;
   const targetText =
     selectedCount > 0
@@ -952,6 +1069,16 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                 >
                   Check status
                 </button>
+                {anyWaiting && !readOnly && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setCommitIds(devices.filter(isAwaitingCommit).map((d) => d.id))}
+                    disabled={isRunning || commit.isPending}
+                    title="Commit every device waiting for it. Each is checked again first."
+                  >
+                    Commit all waiting ({waitingCount})
+                  </button>
+                )}
                 {canCancelActivateDevices && (
                   <button
                     className="btn btn-sm btn-danger"
@@ -1183,6 +1310,29 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                               {d.phase || 'pending'}
                             </span>
                           )}
+                          {isAwaitingCommit(d) && (
+                            <HeldDevice
+                              device={d}
+                              now={now}
+                              canAct={!readOnly && !isRunning}
+                              busy={commit.isPending || readTimer.isPending}
+                              onCommit={() => setCommitIds([d.id])}
+                              onReadTimer={() => handleReadTimer(d.id)}
+                            />
+                          )}
+                          {d.state_verdict && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              style={{ marginTop: '0.35rem', marginLeft: isAwaitingCommit(d) ? '0.35rem' : 0 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setStateDevice(d);
+                              }}
+                            >
+                              Before / after
+                            </button>
+                          )}
                           {awaitingLogicReset && (
                             <button
                               type="button"
@@ -1335,6 +1485,83 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
         }}
         onConfirm={handleLogicResetConfirm}
       />
+      <Modal
+        isOpen={commitIds !== null}
+        onClose={() => {
+          if (!commit.isPending) closeCommit();
+        }}
+        title={commitPlan.needsOverride ? 'Commit anyway' : 'Commit'}
+        size="small"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={closeCommit} disabled={commit.isPending}>
+              Not yet
+            </button>
+            <button
+              type="button"
+              className={`btn ${commitPlan.needsOverride ? 'btn-danger' : 'btn-primary'}`}
+              onClick={handleCommitConfirm}
+              disabled={commit.isPending || commitPlan.ids.length === 0}
+            >
+              {commit.isPending ? 'Committing…' : commitPlan.needsOverride ? 'Commit anyway' : 'Commit'}
+            </button>
+          </>
+        }
+      >
+        <div className="stack stack-sm">
+          <div>
+            Commit {commitPlan.ids.length} device{commitPlan.ids.length === 1 ? '' : 's'}:{' '}
+            {commitPlan.ids
+              .map((id) => devices.find((d) => d.id === id))
+              .map((d) => d?.hostname || d?.ip_address)
+              .join(', ') || 'none are waiting any more'}
+            . Each is checked again first, then the new version is made permanent.
+          </div>
+          {commitPlan.failed.length > 0 && (
+            <>
+              <Callout tone="warning">
+                The state comparison did not pass for:
+                <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>
+                  {commitPlan.failed.map((f) => {
+                    const d = devices.find((x) => x.id === f.id);
+                    return (
+                      <li key={f.id}>
+                        {d?.hostname || d?.ip_address}: {f.reasons.join('; ') || 'the state was not compared'}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Callout>
+              <div className="form-group">
+                <label htmlFor="commit-override-reason">Reason for committing anyway</label>
+                <textarea
+                  id="commit-override-reason"
+                  rows={3}
+                  maxLength={OVERRIDE_REASON_MAX}
+                  value={overrideText}
+                  onChange={(e) => setOverrideText(e.target.value)}
+                  onBlur={() => setOverrideTouched(true)}
+                  aria-invalid={overrideTouched && !!overrideError}
+                />
+                {overrideTouched && overrideError && (
+                  <div style={{ color: 'var(--danger)', fontSize: '0.85em' }}>{overrideError}</div>
+                )}
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85em' }}>
+                  Recorded in the campaign log and the audit log with your name.
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+      <Modal
+        isOpen={stateDevice !== null}
+        onClose={() => setStateDevice(null)}
+        title={`State before and after: ${stateDevice?.hostname || stateDevice?.ip_address || ''}`}
+        size="large"
+      >
+        {stateDevice && <UpgradeStateSection campaignId={campaignId} deviceId={stateDevice.id} />}
+      </Modal>
       <AlertDialog
         isOpen={alert !== null}
         title={alert?.title ?? ''}
