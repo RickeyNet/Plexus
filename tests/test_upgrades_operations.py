@@ -412,6 +412,18 @@ async def test_campaign_device_counts_treat_every_successful_ending_as_done() ->
             "phase": "cpld_not_applicable",
         },
         "failed-sw": {"verify_status": "failed", "phase": "failed"},
+        # Verified, but the firmware (CPLD) step failed: not done, counts as failed.
+        "cpld-failed-sw": {
+            "verify_status": "completed",
+            "cpld_status": "failed",
+            "phase": "verified",
+        },
+        # Verified, firmware (CPLD) step still running: neither done nor failed.
+        "cpld-running-sw": {
+            "verify_status": "completed",
+            "cpld_status": "running",
+            "phase": "verified",
+        },
     }
     for i, (name, fields) in enumerate(endings.items(), start=1):
         dev_id = await db_module.add_upgrade_device(campaign, None, f"192.0.2.{i}", name)
@@ -419,4 +431,4 @@ async def test_campaign_device_counts_treat_every_successful_ending_as_done() ->
 
     counts = (await db_module.get_upgrade_device_counts())[campaign]
 
-    assert counts == {"device_count": 4, "devices_completed": 3, "devices_failed": 1}
+    assert counts == {"device_count": 6, "devices_completed": 3, "devices_failed": 2}
