@@ -387,6 +387,13 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
                     "#",
                 ],
             },
+            {
+                # No remediation: the policy-map differs on every network.
+                "name": "Control-plane policing applied",
+                "type": "section_match",
+                "section": r"^control-plane\b",
+                "pattern": r"^\s+service-policy input \S+",
+            },
         ],
     ),
     (
