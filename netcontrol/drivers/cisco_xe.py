@@ -170,6 +170,9 @@ class CiscoXEDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     def upgrade_supports_issu(self) -> bool:
         return True
 
+    def upgrade_supports_commit_hold(self) -> bool:
+        return True
+
     def upgrade_redundancy_show_command(self) -> str:
         return "show redundancy"
 
@@ -810,6 +813,17 @@ _ENV_BAD = re.compile(
 # ``IMG   C    17.09.04a.0.6`` - package type, one-letter state, version
 # or package file name.  The legend and header rows never match: their
 # second column is not a single state letter.
+# ``show switch`` stack member rows: ``*1  Active  0000.5e00.5344  15  V02  Ready``.
+_STACK_MEMBER = re.compile(
+    r"^\s*\*?(\d+)\s+\S+\s+.*?(Ready|Removed|Progressing|Provisioned|Invalid|Added|Syncing|Version Mismatch)\s*$"
+)
+
+
+def parse_stack_members(output: str) -> dict[str, str]:
+    """Member number -> state from ``show switch`` ({} when not a stack)."""
+    return {m[1]: m[2] for line in (output or "").splitlines() if (m := _STACK_MEMBER.match(line))}
+
+
 _INSTALL_PACKAGE_LINE = re.compile(r"^\s*([A-Z]{2,8})\s+([IUCD])\s+(\S+)")
 _INSTALL_LOG_START = re.compile(r"\b(install_\w+)(?:\([^)]*\))?\]?\s*:\s*START\b")
 _INSTALL_LOG_RESULT = re.compile(r"\bEND\s+(SUCCESS|FAILED)\b|^(SUCCESS|FAILED)\s*:", re.IGNORECASE)

@@ -144,6 +144,9 @@ export interface SoftwareAlert {
   url: string;
   cvss: number | null;
   advisory_source: string;
+  /** `unconfirmed`: a Meraki advisory that states no affected version, matched to every device of the family. */
+  match_confidence?: 'confirmed' | 'unconfirmed' | string;
+  match_note?: string;
   fixed_versions: string[];
   cves: string[];
   bug_ids: string[];
@@ -186,6 +189,12 @@ export interface SoftwareSettings {
   psirt_last_sync_status: string;
   psirt_last_sync_message: string;
   psirt_platforms: string[];
+  /** Cisco product search for Meraki families (needs the PSIRT credentials). */
+  meraki_advisories_enabled?: boolean;
+  meraki_firmware_status_enabled?: boolean;
+  /** NVD second source for Meraki advisories that state no versions. */
+  meraki_nvd_enabled?: boolean;
+  meraki_max_pages?: number;
   last_refresh_at: string;
   /** Days before a series' end of life that it counts as ending. */
   eol_warn_days?: number;
@@ -235,6 +244,11 @@ export interface SoftwareSettingsPayload {
   /** Write-only: omit to keep the stored secret, '' to clear it. */
   psirt_client_secret?: string;
   psirt_interval_seconds?: number;
+  meraki_advisories_enabled?: boolean;
+  meraki_firmware_status_enabled?: boolean;
+  meraki_nvd_enabled?: boolean;
+  /** 1-20. */
+  meraki_max_pages?: number;
   eol_warn_days?: number;
   cve_enrichment_enabled?: boolean;
   /** Write-only: omit to keep the stored key, '' to clear it. */

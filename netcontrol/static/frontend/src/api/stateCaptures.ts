@@ -8,7 +8,23 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiRequest } from './client';
 import type { CommandRun, CommandRunHost, CommandRunStatus } from './commandRuns';
 
-export type StateArea = 'routes' | 'neighbors' | 'interfaces' | 'mac' | 'arp';
+export type StateArea =
+  | 'routes'
+  | 'neighbors'
+  | 'interfaces'
+  | 'mac'
+  | 'arp'
+  | 'stp'
+  | 'trunks'
+  | 'port_channels'
+  | 'modules'
+  | 'stack'
+  | 'environment'
+  | 'cdp_lldp'
+  | 'fhrp'
+  | 'vlans'
+  | 'poe'
+  | 'err_disabled';
 
 export interface StateCapture
   extends Pick<CommandRun, 'hosts_total' | 'hosts_ok' | 'hosts_partial' | 'hosts_failed' | 'hosts_skipped'> {

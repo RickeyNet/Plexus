@@ -19,8 +19,14 @@ only thing under test is the commit/verify branch of
 
 from __future__ import annotations
 
+import asyncio
+import json
+from datetime import datetime, timedelta
+
 import pytest
-from netcontrol.routes import upgrades
+from netcontrol.device_state import _area
+from netcontrol.drivers.cisco_xe import CiscoXEDriver
+from netcontrol.routes import device_config, upgrades
 
 
 class _FakeConn:
@@ -64,6 +70,10 @@ class _FakeConn:
         pass
 
 
+_STATE_OK = {"interfaces": _area("ok", items={"Gi1/0/1": "up", "Gi1/0/2": "up"})}
+_STATE_LOSS = {"interfaces": _area("ok", items={"Gi1/0/1": "up", "Gi1/0/2": "down"})}
+
+
 @pytest.fixture
 def _patched(monkeypatch: pytest.MonkeyPatch):
     """Stub _emit, the DB writes, and the reboot-wait helpers.
@@ -98,6 +108,20 @@ def _patched(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(upgrades.db, "update_upgrade_device", fake_update)
     monkeypatch.setattr(upgrades, "_share_running_version", fake_share)
 
+    # The state snapshots: the same state before and after unless a test
+    # sets ``snapshots[phase]``; ``taken`` lists the phases read, in order.
+    taken: list[str] = []
+    snapshots: dict[str, dict] = {"before": dict(_STATE_OK), "after": dict(_STATE_OK)}
+
+    async def fake_snapshot(_cid, _dev, _conn, _device_type, _ip, phase, backup_id=None):
+        taken.append(phase)
+        capture = snapshots[phase]
+        if isinstance(capture, Exception):
+            raise capture
+        return {"status": "success", "error": "", "state": capture}, backup_id
+
+    monkeypatch.setattr(upgrades, "_take_state_snapshot", fake_snapshot)
+
     async def fake_resolve_device_type(_dev):
         return "cisco_xe"
 
@@ -126,7 +150,15 @@ def _patched(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(upgrades, "CHASSIS_HEALTH_WAIT", 0)
     monkeypatch.setattr(upgrades, "REDUNDANT_CHASSIS_HEALTH_WAIT", 0)
 
-    return {"emits": emits, "db": db_writes, "status": status_emits, "holder": holder, "shared": shared}
+    return {
+        "emits": emits,
+        "db": db_writes,
+        "status": status_emits,
+        "holder": holder,
+        "shared": shared,
+        "taken": taken,
+        "snapshots": snapshots,
+    }
 
 
 def _final_verify_state(db_writes: list[dict]) -> tuple[str | None, str | None]:
@@ -231,6 +263,8 @@ async def test_successful_commit_and_reverify_marks_verified(monkeypatch: pytest
     assert any(w.get("phase") == "verified" for w in _patched["db"])
     # The verified version goes to the inventory host, once.
     assert _patched["shared"] == ["17.15.05"]
+    # The passed state comparison reaches open viewers, not only the database.
+    assert {"state_verdict": "passed", "state_reasons": "[]"} in _patched["status"]
 
 
 class _ClosingConn(_FakeConn):
@@ -1086,3 +1120,303 @@ async def test_prestage_warns_about_pending_install(monkeypatch: pytest.MonkeyPa
     assert ok is True
     assert any(c.startswith("install add file") for c in conn.commands), "a pending install must not block install add"
     assert any(lvl == "warn" and "Activate will be refused until it is closed" in msg for lvl, msg in emits)
+
+
+# -- The state before and after the reload ------------------------------------
+
+_SNAP_DEV = {"id": 42, "ip_address": "10.0.0.1", "target_image": "cat9k_lite_iosxe.17.15.05.SPA.bin"}
+_NO_WAIT = {"state_settle_wait": 0, "state_settle_interval": 0}
+
+
+@pytest.mark.asyncio
+async def test_matching_state_commits_and_stores_a_passed_verdict(_patched) -> None:
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, dict(_NO_WAIT))
+
+    assert _patched["taken"] == ["before", "after"]
+    assert "install commit" in conn.commands
+    assert _final_verify_state(_patched["db"])[0] == "completed"
+    assert any(w.get("state_verdict") == "passed" for w in _patched["db"])
+    assert any("State matches" in m for _, m in _patched["emits"])
+
+
+@pytest.mark.asyncio
+async def test_failed_comparison_keeps_the_commit_back(_patched) -> None:
+    """A port that was up and is down: no ``install commit``; the device waits
+    for Commit with the failed verdict, the timer text is shown as the other
+    not-committed messages do, the difference is an event."""
+    _patched["snapshots"]["after"] = dict(_STATE_LOSS)
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, dict(_NO_WAIT))
+
+    assert "install commit" not in conn.commands
+    verify, err = _final_verify_state(_patched["db"])
+    assert verify == "pending"
+    assert _final_status(_patched["db"], "activate_status") == "held"
+    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
+    assert err and "install commit was NOT sent (auto-abort timer state unknown)" in err
+    assert "Gi1/0/2" in err
+    verdicts = [w for w in _patched["db"] if w.get("state_verdict")]
+    assert verdicts[-1]["state_verdict"] == "failed"
+    assert "Interfaces down" in json.loads(verdicts[-1]["state_reasons"])[0]
+    assert any(level == "warn" and m.startswith("Interfaces:") and "Gi1/0/2" in m for level, m in _patched["emits"])
+    assert _patched["shared"] == []
+
+
+@pytest.mark.asyncio
+async def test_unreadable_state_before_blocks_activate(monkeypatch: pytest.MonkeyPatch, _patched) -> None:
+    async def failed(*_a, **_k):
+        return {"status": "failed", "error": "Nothing could be read", "state": {}}, None
+
+    monkeypatch.setattr(upgrades, "_take_state_snapshot", failed)
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, dict(_NO_WAIT))
+
+    assert not any(c.startswith("install activate") for c in conn.commands)
+    assert _final_status(_patched["db"], "activate_status") == "failed"
+    _, err = _final_verify_state(_patched["db"])
+    assert err and "state before Activate could not be read" in err and "Activate was NOT sent" in err
+
+
+@pytest.mark.asyncio
+async def test_unchanged_config_adds_no_backup_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both snapshots go through ``store_device_config``: an unchanged
+    config is re-checked, not stored again, and both link to the same row."""
+    rows: list[dict] = [{"id": 7, "config_text": "hostname sw1", "config_text_full": "hostname sw1"}]
+    created: list[dict] = []
+    checked: list[int] = []
+
+    async def newest(_host_id):
+        return rows[-1]
+
+    async def mark_checked(backup_id):
+        checked.append(backup_id)
+
+    async def create_backup(**kw):
+        created.append(kw)
+        return 99
+
+    async def nothing(*_a, **_k):
+        return None
+
+    captured: list[tuple] = []
+
+    async def fake_capture(device_id, phase, _conn, _device_type, _host_row, *, config_backup_id=None, **_k):
+        captured.append((device_id, phase, config_backup_id))
+        return {"capture_id": 1, "status": "success", "error": "", "state": {}}
+
+    async def fake_emit(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(device_config.db, "get_newest_host_config_backup", newest)
+    monkeypatch.setattr(device_config.db, "mark_config_backup_checked", mark_checked)
+    monkeypatch.setattr(device_config.db, "create_config_backup", create_backup)
+    monkeypatch.setattr(device_config, "sync_host_bindings", nothing)
+    monkeypatch.setattr(device_config, "recompare_host", nothing)
+    monkeypatch.setattr(upgrades, "_read_device_configs", lambda _c, _t: ("hostname sw1", "hostname sw1"))
+    monkeypatch.setattr(upgrades, "capture_for_upgrade", fake_capture)
+    monkeypatch.setattr(upgrades, "_emit", fake_emit)
+
+    dev = {"id": 42, "host_id": 5, "hostname": "sw1"}
+    _, first = await upgrades._take_state_snapshot(1, dev, object(), "cisco_xe", "192.0.2.1", "before")
+    _, second = await upgrades._take_state_snapshot(1, dev, object(), "cisco_xe", "192.0.2.1", "after")
+
+    assert created == []
+    assert checked == [7, 7]
+    assert first == second == 7
+    assert captured == [(42, "before", 7), (42, "after", 7)]
+
+
+# -- Hold before commit --------------------------------------------------------
+
+_TARGET_HELD = _summary("IMG   U    17.15.05.0.2\n", "active on install_activate, time before rollback - 01:52:08")
+
+
+def _held_conn(committed_after: bool = False) -> _InstallConn:
+    """Install summaries in order: before Activate, after the reload, then
+    the one the hold reads, or the one read after ``install commit``."""
+    return _InstallConn(
+        ["17.15.04", "17.15.05", "17.15.05"],
+        [_READY, _TARGET_HELD, _TARGET_COMMITTED if committed_after else _TARGET_HELD],
+    )
+
+
+@pytest.mark.asyncio
+async def test_hold_before_commit_waits_with_the_deadline_from_the_switch(_patched) -> None:
+    conn = _held_conn()
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, {**_NO_WAIT, "hold_before_commit": True})
+
+    assert "install commit" not in conn.commands
+    assert _patched["taken"] == ["before", "after"]
+    held = next(w for w in _patched["db"] if w.get("phase") == "awaiting_commit")
+    assert (held["activate_status"], held["verify_status"], held["state_verdict"]) == ("held", "pending", "passed")
+    assert held["error_message"] == ""
+    deadline = datetime.fromisoformat(held["commit_deadline"]) - datetime.fromisoformat(held["held_at"])
+    assert deadline == timedelta(hours=1, minutes=52, seconds=8)
+    assert any(m.startswith("Waiting for Commit: auto-abort timer active (01:52:08") for _, m in _patched["emits"])
+    assert _patched["shared"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "held"),
+    [({"verify_upgrade": False}, True), ({"verify_upgrade": True}, False), ({}, False)],
+)
+async def test_a_campaign_saved_without_verify_is_verified_and_held(_patched, options, held) -> None:
+    """The retired option off no longer skips the reload wait: the state is
+    compared, and the device waits for Commit instead of being left alone."""
+    conn = _held_conn(committed_after=not held)
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, {**_NO_WAIT, **options})
+
+    assert _patched["taken"] == ["before", "after"], "the state is compared after the reload"
+    assert ("install commit" in conn.commands) is not held
+    assert _final_status(_patched["db"], "activate_status") == ("held" if held else "completed")
+
+
+def test_hold_option_reader_and_stored_form() -> None:
+    assert upgrades._hold_before_commit({"verify_upgrade": False}) is True
+    assert upgrades._hold_before_commit({"verify_upgrade": False, "hold_before_commit": False}) is False
+    assert upgrades._hold_before_commit({}) is False
+    assert upgrades._normalise_options({"verify_upgrade": False, "retries": 2}) == {
+        "retries": 2,
+        "hold_before_commit": True,
+    }
+    assert upgrades._normalise_options({"hold_before_commit": True}) == {"hold_before_commit": True}
+
+
+@pytest.mark.asyncio
+async def test_platform_that_commits_on_activate_ignores_the_hold(monkeypatch, _patched) -> None:
+    monkeypatch.setattr(CiscoXEDriver, "upgrade_commit_command", lambda self: "")
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, {**_NO_WAIT, "hold_before_commit": True})
+
+    assert any(lvl == "warn" and "nothing to hold" in m for lvl, m in _patched["emits"])
+    assert _final_status(_patched["db"], "verify_status") == "completed"
+    assert not any(w.get("phase") == "awaiting_commit" for w in _patched["db"])
+
+
+@pytest.mark.asyncio
+async def test_platform_that_commits_on_activate_fails_a_lost_state(monkeypatch, _patched) -> None:
+    monkeypatch.setattr(CiscoXEDriver, "upgrade_commit_command", lambda self: "")
+    _patched["snapshots"]["after"] = dict(_STATE_LOSS)
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, dict(_NO_WAIT))
+
+    assert _final_status(_patched["db"], "verify_status") == "failed"
+    assert _final_status(_patched["db"], "state_verdict") == "failed"
+    assert not any(w.get("phase") == "awaiting_commit" for w in _patched["db"])
+
+
+@pytest.mark.asyncio
+async def test_activate_interrupted_after_the_reload_is_held_not_committed(_patched) -> None:
+    """Plexus restarted mid-activate: the device row still says running, the
+    switch runs the target uncommitted, and no verdict was stored."""
+    conn = _InstallConn(["17.15.05"], [_TARGET_HELD])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, {**_SNAP_DEV, "activate_status": "running"}, {}, {}, dict(_NO_WAIT))
+
+    assert "install commit" not in conn.commands
+    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
+    assert _final_status(_patched["db"], "state_verdict") == "unread"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [None, "soon", "", [5]])
+async def test_bad_settle_options_fall_back_to_the_defaults(monkeypatch: pytest.MonkeyPatch, bad) -> None:
+    """Options saved through the API are not checked: a null or text settle
+    wait or interval reads as the default instead of failing Activate."""
+    real_sleep = asyncio.sleep
+    slept: list[int] = []
+    judged: list[int] = []
+
+    async def no_timer(*_a, **_k):
+        return None, ""
+
+    async def snapshot(*_a, **_k):
+        return {"status": "ok", "error": None, "state": {}}, None
+
+    def judge_once_then_pass(_before, _after, _options):
+        judged.append(1)
+        return [], (["Interfaces down: Gi1/0/2"] if len(judged) == 1 else [])
+
+    async def quiet(*_a, **_k):
+        return None
+
+    async def record_sleep(seconds):
+        slept.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(upgrades, "_read_install_state", no_timer)
+    monkeypatch.setattr(upgrades, "_take_state_snapshot", snapshot)
+    monkeypatch.setattr(upgrades, "_judge_upgrade_state", judge_once_then_pass)
+    monkeypatch.setattr(upgrades, "_emit", quiet)
+    monkeypatch.setattr(upgrades.asyncio, "sleep", record_sleep)
+
+    options = {"state_settle_wait": bad, "state_settle_interval": bad}
+    _, _, reasons = await upgrades._state_after_reload(1, _SNAP_DEV, object(), "cisco_xe", "192.0.2.10", {}, options)
+
+    assert reasons == []
+    assert slept == [upgrades.STATE_SETTLE_INTERVAL]
+
+
+@pytest.mark.asyncio
+async def test_each_settle_retry_replaces_the_stored_after_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow-settling switch is read again, and each read removes the one
+    before it: only the last 'after' capture stays, and it is stored first."""
+    real_sleep = asyncio.sleep
+    events: list[tuple] = []
+    judged: list[int] = []
+    ids = iter([11, 12, 13])
+
+    async def no_timer(*_a, **_k):
+        return None, ""
+
+    async def snapshot(*_a, **_k):
+        capture_id = next(ids)
+        events.append(("stored", capture_id))
+        return {"capture_id": capture_id, "status": "ok", "error": None, "state": {}}, None
+
+    def judge(_before, _after, _options):
+        judged.append(1)
+        return [], (["Interfaces down: Gi1/0/2"] if len(judged) < 3 else [])
+
+    async def delete(capture_id, device_id):
+        events.append(("deleted", capture_id, device_id))
+
+    async def quiet(*_a, **_k):
+        return None
+
+    async def fast_sleep(_seconds):
+        await real_sleep(0)
+
+    monkeypatch.setattr(upgrades, "_read_install_state", no_timer)
+    monkeypatch.setattr(upgrades, "_take_state_snapshot", snapshot)
+    monkeypatch.setattr(upgrades, "_judge_upgrade_state", judge)
+    monkeypatch.setattr(upgrades, "_emit", quiet)
+    monkeypatch.setattr(upgrades.db, "delete_upgrade_state_capture", delete)
+    monkeypatch.setattr(upgrades.asyncio, "sleep", fast_sleep)
+
+    capture, _, reasons = await upgrades._state_after_reload(
+        1, _SNAP_DEV, object(), "cisco_xe", "192.0.2.10", {}, {"state_settle_wait": 600, "state_settle_interval": 1}
+    )
+
+    assert reasons == [] and capture["capture_id"] == 13
+    assert events == [
+        ("stored", 11),
+        ("stored", 12),
+        ("deleted", 11, 42),
+        ("stored", 13),
+        ("deleted", 12, 42),
+    ]
+
+
+def test_settle_options_still_read_numbers_given_as_text() -> None:
+    assert upgrades._seconds_option({"state_settle_wait": "120"}, "state_settle_wait", 300) == 120
+    assert upgrades._seconds_option({}, "state_settle_wait", 300) == 300

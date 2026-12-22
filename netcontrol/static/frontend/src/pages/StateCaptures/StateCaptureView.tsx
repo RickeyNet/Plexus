@@ -19,6 +19,17 @@ const COLUMNS: { area: StateArea; label: string }[] = [
   { area: 'interfaces', label: 'Interfaces' },
   { area: 'mac', label: 'MAC' },
   { area: 'arp', label: 'ARP' },
+  { area: 'stp', label: 'Spanning tree' },
+  { area: 'trunks', label: 'Trunks' },
+  { area: 'port_channels', label: 'Port-channels' },
+  { area: 'modules', label: 'Modules' },
+  { area: 'stack', label: 'Stack' },
+  { area: 'environment', label: 'Power and fans' },
+  { area: 'cdp_lldp', label: 'CDP/LLDP' },
+  { area: 'fhrp', label: 'HSRP/VRRP' },
+  { area: 'vlans', label: 'VLANs' },
+  { area: 'poe', label: 'PoE' },
+  { area: 'err_disabled', label: 'Err-disabled' },
 ];
 
 /** Why the device, or some of its areas, could not be read. */

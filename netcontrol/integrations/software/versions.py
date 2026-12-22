@@ -442,6 +442,8 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
                 "major_upgrade": canonical_version(_version_row(node, MAJOR_UPGRADE_ROW_KEYS)),
                 "host_id": inventory.get("host_id") if inventory else None,
             }
+            # The firmware status a collector read (Meraki), for the firmware findings.
+            | ({"firmware_status": node["firmware_status"]} if isinstance(node.get("firmware_status"), dict) else {})
         )
     return devices
 
@@ -529,6 +531,35 @@ def advisory_matches_search(advisory: dict, term: Any) -> bool:
 # ── Advisory matching ────────────────────────────────────────────────────────
 
 
+# The ``software_advisories.source`` of a Meraki advisory taken from the Cisco
+# product search. One that names a family but no affected version is stored
+# with the specification ``*`` and is an *unconfirmed* match.
+MERAKI_ADVISORY_SOURCE = "cisco-psirt-meraki"
+CONFIRMED = "confirmed"
+UNCONFIRMED = "unconfirmed"
+
+
+def advisory_match_confidence(advisory: dict) -> str:
+    """``unconfirmed`` for a Meraki advisory that gives no affected version
+    (it matches every device of its family), else ``confirmed``."""
+    if advisory.get("source") == MERAKI_ADVISORY_SOURCE and EVERY_VERSION in (advisory.get("affected_versions") or []):
+        return UNCONFIRMED
+    return CONFIRMED
+
+
+def _fixed_for_train(version: Any, fixed_versions: list[str]) -> bool:
+    """Whether ``version`` is at or above the fixed release of its own train
+    (the first number: ``18`` for ``18.107.2``); a train with no fix is not."""
+    key = version_tokens(version)
+    if not key:
+        return False
+    for fixed in fixed_versions:
+        other = version_tokens(fixed)
+        if other and other[:1] == key[:1] and key >= other:
+            return True
+    return False
+
+
 def advisory_applies(device: dict, advisory: dict) -> bool:
     """Whether ``advisory`` names the platform, product and version of
     ``device``. An advisory without a platform applies to every platform;
@@ -546,7 +577,11 @@ def advisory_applies(device: dict, advisory: dict) -> bool:
     product = str(advisory.get("product_match") or "").strip().lower()
     if product and product not in str(device.get("model") or "").lower():
         return False
-    return version_affected(device.get("version"), list(advisory.get("affected_versions") or []))
+    if not version_affected(device.get("version"), list(advisory.get("affected_versions") or [])):
+        return False
+    if advisory_match_confidence(advisory) == UNCONFIRMED:
+        return not _fixed_for_train(device.get("version"), list(advisory.get("fixed_versions") or []))
+    return True
 
 
 def find_advisory_matches(devices: list[dict], advisories: list[dict]) -> list[dict[str, Any]]:
@@ -556,11 +591,16 @@ def find_advisory_matches(devices: list[dict], advisories: list[dict]) -> list[d
     for device in devices:
         for advisory in advisories:
             if advisory_applies(device, advisory):
+                # An unconfirmed match is information, never a page.
+                confidence = advisory_match_confidence(advisory)
                 matches.append(
                     {
                         "device_key": device["device_key"],
                         "advisory_id": advisory["advisory_id"],
-                        "severity": normalize_severity(advisory.get("severity")),
+                        "severity": "info"
+                        if confidence == UNCONFIRMED
+                        else normalize_severity(advisory.get("severity")),
+                        "match_confidence": confidence,
                     }
                 )
     matches.sort(key=lambda m: (_SEVERITY_RANK[m["severity"]], m["device_key"], m["advisory_id"]))

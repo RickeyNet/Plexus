@@ -416,6 +416,11 @@ class NvdClient:
     async def lookup(self, cve_id: str) -> dict[str, Any]:
         """The cache entry of ``cve_id`` (see :func:`parse_nvd_cve`). Raises
         :class:`CveFeedError` when NVD refuses or fails after the retries."""
+        return parse_nvd_cve(await self.fetch(cve_id), normalize_cve_id(cve_id))
+
+    async def fetch(self, cve_id: str) -> Any:
+        """NVD's answer for ``cve_id`` as parsed JSON (``{}`` for an unknown
+        CVE), with the same pacing, retries and errors as :meth:`lookup`."""
         cve = normalize_cve_id(cve_id)
         if not cve:
             raise CveFeedError(f"{cve_id!r} is not a CVE id")
@@ -425,11 +430,11 @@ class NvdClient:
             resp = await self._get(cve)
             if resp is not None and resp.status_code == 200:
                 try:
-                    return parse_nvd_cve(resp.json(), cve)
+                    return resp.json()
                 except ValueError as exc:
                     raise CveFeedError("NVD answered with something other than JSON", status_code=200) from exc
             if resp is not None and resp.status_code == 404:
-                return parse_nvd_cve({}, cve)
+                return {}
             status = resp.status_code if resp is not None else 0
             refused = status in (403, 429)
             retryable = resp is None or refused or status >= 500
