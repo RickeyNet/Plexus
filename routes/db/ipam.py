@@ -24,7 +24,7 @@ from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES, usable_span
 from netcontrol.integrations.meraki.clients import search_entry as _meraki_client_entry
 from netcontrol.integrations.pathtrace.route_tables import interface_key
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
-from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID
+from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID, OVERLAP_CHECKED_KINDS
 from netcontrol.prefix_index import PrefixIndex
 
 import routes.database as _dbcore
@@ -796,13 +796,7 @@ _CLOUD_RANGE_KEYS = (
     "secondary_ranges",
     "ipv6_cidr",
 )
-# Topology subnet kinds that are address space a site owns. Static routes and
-# the subnets behind a VPN peer are routes to someone else's space and are
-# listed but not checked for overlaps (a hub's summary route legitimately
-# covers its spokes' VLANs). ``vpn_nat``: the range a Meraki VLAN is
-# advertised into the VPN as (VPN subnet translation).
-_TOPOLOGY_OWNED_KINDS = ("vlan", "lan", "svi", "range", "pool", "subnet", "vpn_nat")
-# Owned kinds that are no LAN of the site: a VPN address pool and the range a
+# Checked kinds that are no LAN of the site: a VPN address pool and the range a
 # VLAN is advertised into the VPN as. Whether a site sits in a cloud network
 # is decided by its LAN ranges alone.
 _NOT_LAN_KINDS = ("pool", "vpn_nat")
@@ -1519,7 +1513,7 @@ async def get_ipam_overview(
             vlan_match = _VLAN_IN_NAME.search(name)
             if vlan_match and kind in ("vlan", "svi", "range"):
                 topology_vlans.setdefault(k, set()).add(vlan_match.group(1))
-            if kind in _TOPOLOGY_OWNED_KINDS:
+            if kind in OVERLAP_CHECKED_KINDS:
                 owned_ranges.append(
                     {
                         "cidr": sn,

@@ -23,7 +23,7 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
    count one set, `list_ipam_known_subnets`; a define reuses
    `define_local_prefix`.
 2. New topology source or VPN pool: emit a `subnet_index` row (meraki
-   `subnets.py`) of a kind in `IPAM_SUBNET_KINDS`; a "VPN address
+   `subnets.py`) of a kind in `IPAM_SUBNET_KINDS` (`netcontrol/ipam_model.py`); a "VPN address
    pools" row is kind `pool`. A range only presented sets
    `configured` False (out of IPAM, map, Path Mode). Pool use:
    `netcontrol/routes/lease_feed.py`.
@@ -31,7 +31,8 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
    `get_ipam_provider_catalog`); add the badge to the holders table in
    `docs/ipam.md`.
 4. Overlaps (`find_subnet_overlaps`): VPCs/VNets, GCP subnets,
-   `_TOPOLOGY_OWNED_KINDS`, classed by reach (`netcontrol/ipam_reach.py`;
+   `OVERLAP_CHECKED_KINDS` (derived from the listed
+   kinds in `ipam_model.py`), classed by reach (`netcontrol/ipam_reach.py`;
    rules: `routes/db/ipam_reach.py`): `range_groups`, nested `overlaps`,
    `cloud_ranges`. UI: `pages/Ipam/OverlapsCard.tsx`, `helpers.ts`.
 5. VRF/VLAN: parsing is `bindings_from_config`, stored by

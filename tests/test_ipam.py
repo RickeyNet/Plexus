@@ -2167,3 +2167,12 @@ def test_source_routes_accept_auto_reconcile(monkeypatch, request):
     fed = asyncio.run(db_module.create_ipam_source(provider="opnsense", name="edge-fw (OPNsense)"))
     refused = client.put(f"/api/ipam/sources/{fed['id']}", json={"auto_reconcile": True})
     assert refused.status_code == 400
+
+
+def test_listed_and_overlap_checked_kinds_differ_only_as_stated():
+    """A kind is in both lists unless ``ipam_model`` says why not. A change to
+    either difference must be made here too, with docs/ipam.md."""
+    from netcontrol.ipam_model import IPAM_SUBNET_KINDS, OVERLAP_CHECKED_KINDS
+
+    assert set(IPAM_SUBNET_KINDS) - set(OVERLAP_CHECKED_KINDS) == {"connected"}
+    assert set(OVERLAP_CHECKED_KINDS) - set(IPAM_SUBNET_KINDS) == {"subnet"}
