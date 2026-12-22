@@ -899,6 +899,7 @@ _JUNOS_MUX = re.compile(
     r"(?P<mux>Collecting distributing|Collecting|Distributing|Attached|Waiting|Detached)\s*$"
 )
 _BUNDLED = "Collecting distributing"
+_JOINING = ("Waiting", "Attached", "Collecting")  # mux states on the way to bundled
 
 
 def _junos_port_channels(text: str) -> dict[str, str]:
@@ -1126,9 +1127,9 @@ def _trunk_worse(before: str, after: str | None) -> bool:
 def _channel_worse(before: str, after: str | None) -> bool:
     """A channel that was up and is not, or a member that was bundled
     (``P``) and is now neither bundled nor still joining (``w``). A Junos
-    value is one member's state."""
+    value is one member's state, judged the same way (``_JOINING``)."""
     if before in (_BUNDLED, "Collecting", "Distributing", "Attached", "Waiting", "Detached"):
-        return before == _BUNDLED and after != _BUNDLED
+        return before == _BUNDLED and after not in (_BUNDLED, *_JOINING)
     if after is None:
         return True
     old, new = before.split(), after.split()
@@ -1153,10 +1154,12 @@ def _module_healthy(value: str) -> bool:
 
 def _module_worse(before: str, after: str | None) -> bool:
     """A module that was healthy (``ok``, or an in-chassis standby idling as
-    ``Provisioned``) and is gone or not; one still ``booting`` is settling."""
+    ``Provisioned``) and is gone or not; one still ``booting`` (Junos
+    ``Onlining``) is settling. Junos ``Present`` is a loss: it also says the
+    release does not support the card."""
     if not _module_healthy(before):
         return False
-    return after is None or not (_module_healthy(after) or "booting" in after.split())
+    return after is None or not (_module_healthy(after) or after == "Onlining" or "booting" in after.split())
 
 
 def _stack_worse(before: str, after: str | None) -> bool:
