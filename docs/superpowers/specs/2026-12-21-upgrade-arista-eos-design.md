@@ -257,9 +257,14 @@ EOS has no switch stacking in this design: the stack readers are not used.
 
 - Both supervisors must get the image, which `install source` does **[vendor]**.
 - Candidates for reading redundancy are `show redundancy status` and `show module`;
-  their output is **[unconfirmed]**. Until a lab answer fixes the parser, a modular
-  chassis is **refused** unless the campaign's "Allow a degraded chassis" option is
-  on, because Plexus cannot prove the standby is there.
+  their output is **[unconfirmed]**. Until a lab answer fixes the parser, Plexus
+  cannot tell how many supervisors a modular chassis holds, so every modular chassis
+  is **refused** at Activate.
+- A dual-supervisor chassis stays refused, even with a healthy standby, until its
+  upgrade has been seen on hardware. The "Dual supervisor" steps in this file are the
+  plan for that day.
+- The campaign's "Allow a degraded chassis" option lifts neither refusal: it must not
+  lead to the **[unconfirmed]** `reload all now`.
 - A full reload takes both supervisors down. The campaign viewer says so.
 
 ### MLAG pairs
@@ -390,7 +395,7 @@ after boot-config was changed also says whether the previous image was put back 
 | boot-config cannot be read, or does not name the target after it was set | the line read |
 | The save fails | the switch's error, and whether the previous image was put back |
 | The snapshot before Activate cannot be read | as the state verification design says |
-| Modular chassis whose standby cannot be shown healthy, without "Allow a degraded chassis" | what was read |
+| Modular chassis that has two supervisors, or that Plexus cannot show to have only one ("Allow a degraded chassis" does not lift this) | what was read |
 | An MLAG check fails, the reload delay cannot be read, the peer is mid-upgrade, or a modular chassis is in an MLAG pair | the check |
 | ISSU on and the SSU precheck lists a blocker, is unconfirmed, or the target is lower | the switch's lines |
 | The switch already runs the target | not a refusal: marked done, no reload |
@@ -415,8 +420,9 @@ the full suite and coverage gate are CI's.
   image is put back and read back, and the message says boot-config may still name the
   new image when that fails or none is recorded; previous image recorded
   and kept across a second Activate; Hold ignored with the warning; a failed
-  comparison fails the device and names the previous image; each row of "Refusals";
-  two MLAG peers never reload together.
+  comparison fails the device and names the previous image; each row of "Refusals",
+  the modular chassis one also with "Allow a degraded chassis" on; two MLAG peers
+  never reload together.
 - **Transfer**: SHA-512 match, mismatch and unreadable; `/mnt/flash` passed to the
   transfer; an image row with no stored hash.
 - **MLAG wait** (fake clock): with a 900 s reload delay, `mlag-issu` ports that clear
