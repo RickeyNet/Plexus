@@ -578,7 +578,10 @@ def test_api_overview_tracks_inventory_hosts_and_topology_devices(api):
     assert summary["sources"]["inventory"] == 2  # the host without a version is not tracked
     assert summary["sources"]["meraki"] > 0 and summary["sources"]["fmc"] == 6
     assert summary["devices"] == sum(summary["sources"].values())
-    assert summary["open_alerts"] == 0 and summary["advisories"] == 0 and summary["last_refresh_at"]
+    assert summary["advisories"] == summary["open_alerts"] > 0 and summary["last_refresh_at"]
+    # The sample Meraki networks carry firmware findings (behind, beta, upgrade
+    # scheduled), each an advisory with an open alert; no version advisory is loaded.
+    assert {a["advisory_id"].split(":")[0] for a in overview["alerts"]} == {"firmware"}
 
     core = _device(overview, "core-1")
     assert core["device_key"] == "host:9001" and core["source"] == "inventory"
