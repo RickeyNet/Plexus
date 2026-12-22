@@ -52,13 +52,18 @@ def is_collection_fed(provider: str | None) -> bool:
     return str(provider or "").strip().lower() in COLLECTION_FED_PROVIDERS
 
 
-async def collection_fed_server(*, provider: str, base_url: str, name: str, notes: str, created_by: str) -> dict | None:
+async def collection_fed_server(
+    *, provider: str, base_url: str, name: str, notes: str, created_by: str, create: bool = True
+) -> dict | None:
     """The ``dhcp_servers`` row a collection of a collection-fed
     ``provider`` fills, matched by ``base_url`` (its stable key), created on
-    first use and renamed to ``name`` when its source was renamed."""
+    first use (unless ``create`` is off: ``None`` then) and renamed to
+    ``name`` when its source was renamed."""
     servers = await db.list_dhcp_servers()
     server = next((s for s in servers if s.get("provider") == provider and s.get("base_url") == base_url), None)
     if server is None:
+        if not create:
+            return None
         return await db.create_dhcp_server(
             provider=provider, name=name, base_url=base_url, auth_type="none", notes=notes, created_by=created_by
         )

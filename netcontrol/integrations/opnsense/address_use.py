@@ -31,8 +31,11 @@ hold no lease: the firewall lists no user with an address for them.
 
 Who is connected is read when the OpenVPN status was (``raw["openvpn"]`` a
 list): with **VPN tunnels** off, or the call refused, ``address_use``
-answers ``None`` and the stored leases stay. It also answers ``None`` for a
-firewall with no OpenVPN server, pool or client, so no server is made for it.
+answers ``None`` and the stored leases stay. For a firewall whose status
+was read and shows no OpenVPN server, pool or client it answers an empty
+result with ``new_server`` ``False``: no server is made for it, and a server
+an earlier collection made is emptied (the last OpenVPN server and pool were
+removed from the firewall, so its stored leases are no longer in use).
 """
 
 from __future__ import annotations
@@ -126,7 +129,9 @@ def address_use(raw: dict, snapshot: dict) -> dict[str, Any] | None:
     """The ``leases``, ``scopes`` (``None``: the pools were not read, the
     stored ones are kept), ``counts`` and the firewall node's section rows
     (``panels``) of one collection; ``None`` when the OpenVPN status was not
-    read, or the firewall has no OpenVPN server, pool or connected client."""
+    read. ``new_server`` is ``False`` when the firewall has no OpenVPN server,
+    pool or connected client: the lease feed then makes no server for it, and
+    only empties one it already has."""
     users = connected_users(raw)
     if users is None:
         return None
@@ -134,8 +139,7 @@ def address_use(raw: dict, snapshot: dict) -> dict[str, Any] | None:
     leases: dict[str, dict[str, Any]] = {}
     networks = by_specificity((p["cidr"], p["name"]) for p in pools or [])
     in_pools, outside = remote_user_leases(users, networks, leases)
-    if not pools and not leases and not _server_rows(raw):
-        return None
+    nothing = not pools and not leases and not _server_rows(raw)
     scopes = pool_scopes(pools, holding_addresses(leases.values())) if pools is not None else None
     counts = {
         "remote_users": in_pools + outside,
@@ -150,6 +154,7 @@ def address_use(raw: dict, snapshot: dict) -> dict[str, Any] | None:
     return {
         "leases": list(leases.values()),
         "scopes": scopes,
+        "new_server": not nothing,
         "counts": counts,
         "panels": [{"node_id": _firewall_id(snapshot), "rows": rows}],
     }

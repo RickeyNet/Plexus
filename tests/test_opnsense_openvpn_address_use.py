@@ -103,12 +103,14 @@ def test_the_builder_says_what_was_not_read():
     # An OpenVPN server with nobody connected and no config.xml still empties its leases.
     no_config["openvpn"] = [r for r in no_config["openvpn"] if not r.get("is_client")]
     assert opnsense_use.address_use(no_config, build_snapshot(no_config))["leases"] == []
-    # A firewall with no OpenVPN server, pool or client gets no server.
-    none = copy.deepcopy(raw)
-    none["openvpn"], none["vpn_pools"] = [], [p for p in raw["vpn_pools"] if p["type"] != "OpenVPN"]
-    assert opnsense_use.address_use(none, build_snapshot(none)) is None
+    # A firewall with no OpenVPN server, pool or client gets no server; one it has is emptied.
+    none = _no_openvpn(raw)
+    found = opnsense_use.address_use(none, build_snapshot(none))
+    assert found["new_server"] is False and found["leases"] == [] and found["scopes"] == []
     none["vpn_pools"] = None
-    assert opnsense_use.address_use(none, build_snapshot(none)) is None
+    found = opnsense_use.address_use(none, build_snapshot(none))
+    assert found["new_server"] is False and found["leases"] == [] and found["scopes"] is None
+    assert opnsense_use.address_use(raw, build_snapshot(raw))["new_server"] is True
 
 
 # ── Stored: two servers, each replaced by its own read only ──────────────────
@@ -151,6 +153,13 @@ async def stored(monkeypatch):
     snapshot = await _collect(raw)
     yield raw, snapshot
     await _forget()
+
+
+def _no_openvpn(raw: dict) -> dict:
+    """The next collection: every OpenVPN server and pool was removed."""
+    none = copy.deepcopy(raw)
+    none["openvpn"], none["vpn_pools"] = [], [p for p in raw["vpn_pools"] if p["type"] != "OpenVPN"]
+    return none
 
 
 def _changed(raw: dict) -> dict:
@@ -238,6 +247,56 @@ async def test_a_first_collection_with_one_read_failed_makes_only_the_other_serv
     no_openvpn["openvpn"] = None
     await _collect(no_openvpn)
     assert set(await _servers()) == {DHCP_KEY} and len(await _addresses(DHCP_KEY)) == 6
+
+
+@pytest.mark.asyncio
+async def test_every_openvpn_server_and_pool_removed_the_stored_leases_are_emptied(stored):
+    raw, _ = stored
+    none = _no_openvpn(raw)
+    for _ in range(2):  # a restart partway repeats the collection: the same rows
+        snapshot = await _collect(none)
+        server = (await _servers())[OPENVPN_KEY]
+        assert await _addresses(OPENVPN_KEY) == set()
+        assert await db.list_dhcp_scopes(server_id=int(server["id"])) == []
+        assert await db.list_dhcp_pools(source_ref=f"dhcp_server:{server['id']}") == []
+        assert len(await _addresses(DHCP_KEY)) == 6, "the DHCP leases are the other server's"
+        section = _kv(_node(snapshot, FIREWALL), SECTION_ADDRESS_USE)
+        assert section["IPAM DHCP server"].startswith("0 addresses and 0 ranges")
+    detail = await db.get_ipam_subnet_detail("192.0.2.224/28")
+    assert not [a for a in (detail or {}).get("allocations", []) if a["ip_address"] == USER]
+
+    # Without config.xml the pools are not known: the clients go, the stored pools stay.
+    await _collect(raw)
+    none["vpn_pools"] = None
+    await _collect(none)
+    server = (await _servers())[OPENVPN_KEY]
+    assert await _addresses(OPENVPN_KEY) == set()
+    scopes = await db.list_dhcp_scopes(server_id=int(server["id"]))
+    assert len(scopes) == 2 and {s["used_addresses"] for s in scopes} == {0}
+
+    # The status not read: nothing changes.
+    await _collect(raw)
+    none["openvpn"] = None
+    await _collect(none)
+    assert await _addresses(OPENVPN_KEY) == {USER}
+
+    # A disabled server keeps its rows.
+    await db.update_dhcp_server(int(server["id"]), enabled=False)
+    await _collect(_no_openvpn(raw))
+    assert await _addresses(OPENVPN_KEY) == {USER}
+
+
+@pytest.mark.asyncio
+async def test_a_firewall_without_openvpn_gets_no_openvpn_server(stored):
+    raw, _ = stored
+    await _forget()
+    for pools_read in (True, False):
+        none = _no_openvpn(raw)
+        if not pools_read:
+            none["vpn_pools"] = None
+        snapshot = await _collect(none)
+        assert set(await _servers()) == {DHCP_KEY}
+        assert not any(s["title"] == SECTION_ADDRESS_USE for s in _node(snapshot, FIREWALL)["sections"])
 
 
 @pytest.mark.asyncio

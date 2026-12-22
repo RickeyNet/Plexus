@@ -809,7 +809,10 @@ read (refused, or **VPN tunnels** off), the stored OpenVPN clients stay and
 the DHCP leases are still replaced; when no DHCP lease call answered, the
 stored DHCP leases stay and the OpenVPN clients are still replaced.
 Disabling one server stops only its rows. A firewall with no OpenVPN
-server gets no second server.
+server gets no second server. When every OpenVPN server and tunnel network
+is removed from a firewall that has one, the next collection that read the
+OpenVPN status empties the second server, so its last clients no longer
+count as in use; the empty server stays in IPAM, where it can be deleted.
 
 WireGuard and IPsec mobile clients are not counted: the firewall lists no
 user with an address for them, so their pools are IPAM subnets with no

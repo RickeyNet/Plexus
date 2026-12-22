@@ -26,7 +26,9 @@ in use into DHCP leases and scopes, and ``store_address_use``:
 
 IPAM counts the leases as addresses seen in use with no change of its own.
 Nothing changes when the builder answers ``None`` (who is connected was not
-read). The bundled sample sources store nothing (their builds do not run
+read). A builder that read it and found nothing to make a server for
+answers ``new_server`` ``False``: a server an earlier collection made is
+emptied, and none is made. The bundled sample sources store nothing (their builds do not run
 ``_run_build``), and deleting a source leaves its server in IPAM, where it
 can be deleted. Best-effort: a failure is logged by its exception type and
 the collection is stored anyway.
@@ -84,7 +86,8 @@ class Feed:
     ``label``: the vendor as the server's name and the logs say it.
     ``kind``: what the collection names the source by ("account").
     ``build(raw, snapshot)``: the pure builder (``None``: nothing to change;
-    its ``scopes`` ``None``: the pools were not read, the stored scopes stay).
+    its ``scopes`` ``None``: the pools were not read, the stored scopes stay;
+    its ``new_server`` ``False``: only a server that exists is replaced).
     ``key(raw, snapshot)``: the stable id the server is found by (``""``:
     none). ``source``: the section's Source row.
     """
@@ -183,12 +186,14 @@ async def store_address_use(feed: Feed, raw: dict, snapshot: dict, *, name: str 
     """Replace the leases and scopes of the source's DHCP server with this
     collection's (``feed.build``), then store the scopes as DHCP pools.
     ``name``: the source's name (the snapshot's by default). ``None`` when
-    nothing was collected to store; else ``leases_stored`` and
+    nothing was collected to store (also when the builder found nothing to
+    make a server for and there is none); else ``leases_stored`` and
     ``scopes_stored`` (``None``: not stored) and ``dhcp_server_id``."""
     found = feed.build(raw, snapshot)
     if found is None:
         return None
     result: dict[str, Any] = {"leases_stored": None, "scopes_stored": None, "dhcp_server_id": None}
+    new_server = found.get("new_server", True)
     try:
         server = None
         base_url = feed.key(raw, snapshot)
@@ -200,7 +205,10 @@ async def store_address_use(feed: Feed, raw: dict, snapshot: dict, *, name: str 
                 name=f"{source_name or feed.label + ' ' + feed.kind} ({feed.label})",
                 notes=feed.notes,
                 created_by=f"{feed.provider}-collection",
+                create=new_server,
             )
+        if server is None and not new_server:
+            return None
         if server is None:
             text = f"Not stored: the collection names no {feed.kind}"
         elif not server.get("enabled"):
