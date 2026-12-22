@@ -240,7 +240,9 @@ and a separate EPLD image picked per model for releases through 10.5(2)F.
    `Success` fails the step.
 
 The `golden` form is never sent. A modular chassis with two supervisors needs
-a standby-first order with a switchover and is refused for EPLD.
+a standby-first order with a switchover and is refused for EPLD. The step
+reloads the switch, so on a vPC pair it also follows "EPLD on a vPC pair"
+below.
 
 ## Verify
 
@@ -372,6 +374,23 @@ port-channel, spanning tree, neighbor and HSRP/VRRP areas. So:
 - Unsupported: pairs that need both peers upgraded together (very old -R series
   releases) are refused by the release check.
 
+**EPLD on a vPC pair.** **Upgrade EPLD** reloads the switch too, so it also runs
+on one peer at a time.
+
+- Plexus never runs it on both peers at once, or on one peer while the other is
+  in Activate, whatever the campaign's `parallel` setting and across campaigns.
+  Order as for Activate: primary first.
+- Before `install epld` is sent to either peer, `show vpc` is healthy on that
+  switch, and on its peer when the campaign holds it.
+- The second peer starts only when the first passed its `show version module`
+  check and `show vpc` is healthy on both, with the vPCs up that were up before
+  the first reloaded. Until then it waits. No confirmation skips this wait: the
+  releases match here, so the pair is expected to come back healthy.
+- A first peer that failed the step blocks the second, which is not touched.
+- Each device stores its EPLD result and the vPCs that were up, so the wait
+  survives a Plexus restart. A rerun that finds nothing to upgrade does not
+  count as passed until the `show version module` check passes.
+
 ## Snapshot commands
 
 `ShowCommands.state` of `CISCO_NXOS` gains these. The first five exist today.
@@ -422,7 +441,9 @@ Each is checked before anything that reloads, with the reason on the device.
 | A module not healthy, or the standby not in `ha-standby` | Prestage, Activate |
 | The vPC peer is being upgraded, or failed its own checks | Activate (waits for the first, fails for the second) |
 | The vPC pair is not healthy after the first peer, and nobody confirmed | Activate of the second peer (waits) |
-| vPC is on and the role cannot be read | Activate |
+| vPC is on and the role cannot be read | Activate, EPLD |
+| The vPC peer is in Activate or EPLD, or failed its EPLD step | EPLD (waits for the first, fails for the second) |
+| `show vpc` is not healthy before an EPLD reload | EPLD (waits) |
 | The BEFORE snapshot reads nothing | Activate |
 | EPLD step on a dual-supervisor chassis, or a module needing it is not `Upgradable` | EPLD |
 
@@ -453,7 +474,12 @@ invented, with names such as `lab-nx-01` and `192.0.2.0/24` addresses.
     full comparison against the snapshots from before the first, and a vPC
     still down then fails it;
   - vPC: peers never run together, primary first, a failed first peer blocks
-    the second, the rule survives a restart.
+    the second, the rule survives a restart;
+  - EPLD on a vPC pair: peers never run together, nor while the other is in
+    Activate, across campaigns too; primary first; nothing sent while `show vpc`
+    is unhealthy; the second waits for the first's module check and a healthy
+    pair, with no confirm to skip it; a failed first peer blocks the second; the
+    wait survives a restart.
 - `tests/test_device_state.py`: each NX-OS parser; every `CISCO_NXOS.state`
   command passes `allows`; a rejected command gives `absent`; stored
   five-area states still compare.
