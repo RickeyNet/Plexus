@@ -774,12 +774,30 @@ def _err_disabled(text: str) -> dict[str, str]:
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
 
 
+# The switching areas and the parser of each; a driver's ``state_parsers``
+# take the place of those its platform prints its own way.
+_PARSERS = {
+    "stp": _stp,
+    "trunks": _trunks,
+    "port_channels": _port_channels,
+    "modules": _modules,
+    "stack": _stack,
+    "environment": _environment,
+    "cdp_lldp": _layer2_neighbors,
+    "fhrp": _fhrp,
+    "vlans": _vlans,
+    "poe": _poe,
+    "err_disabled": _err_disabled,
+}
+
+
 def parse_state(
     device_type: str | None, outputs: dict[str, tuple[str, str]], areas: Iterable[str] = ALL_AREAS
 ) -> dict[str, dict[str, Any]]:
     """The state of a device from ``{command: (output, error type)}``: the
     ``areas`` asked for only (the others are left out, not ``absent``)."""
-    reads = get_driver(device_type).show_commands.state
+    driver = get_driver(device_type)
+    reads, own = driver.show_commands.state, driver.state_parsers()
     plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
     state = {
         "routes": _routes(str(device_type or ""), plain),
@@ -787,17 +805,7 @@ def parse_state(
         "interfaces": _interfaces(reads, plain),
         "mac": _entries("mac", reads, plain),
         "arp": _entries("arp", reads, plain),
-        "stp": _tables("stp", reads, plain, _stp),
-        "trunks": _tables("trunks", reads, plain, _trunks),
-        "port_channels": _tables("port_channels", reads, plain, _port_channels),
-        "modules": _tables("modules", reads, plain, _modules),
-        "stack": _tables("stack", reads, plain, _stack),
-        "environment": _tables("environment", reads, plain, _environment),
-        "cdp_lldp": _tables("cdp_lldp", reads, plain, _layer2_neighbors),
-        "fhrp": _tables("fhrp", reads, plain, _fhrp),
-        "vlans": _tables("vlans", reads, plain, _vlans),
-        "poe": _tables("poe", reads, plain, _poe),
-        "err_disabled": _tables("err_disabled", reads, plain, _err_disabled),
+        **{area: _tables(area, reads, plain, own.get(area, parse)) for area, parse in _PARSERS.items()},
     }
     wanted = set(areas)
     return {area: read for area, read in state.items() if area in wanted}
@@ -836,6 +844,9 @@ def _trunk_worse(before: str, after: str | None) -> bool:
     if after is None:
         return True
     old, new = before.split(), after.split()
+    if old[0] == "untagged":  # an AOS-Switch tagged port: "untagged 1 tagged 20"
+        # ``multi`` names no VLAN: one that becomes several may have kept it.
+        return old[1] != new[1] or new[3] not in (old[3], "multi")
     if len(old) < 10 or len(new) < 10:
         return False
     return (
@@ -851,6 +862,8 @@ def _channel_worse(before: str, after: str | None) -> bool:
     if after is None:
         return True
     old, new = before.split(), after.split()
+    if re.match(r"(?:Trk|Dt|Dyn)\d", before):  # an AOS-Switch member port: "Trk1 up success"
+        return old[0] != new[0] or bool({"up", "success"} & set(old[1:]) - set(new[1:]))
     if "U" in old[0] and "U" not in new[0]:
         return True
     now = {name: flag for name, flag in _MEMBER.findall(" ".join(new[2:]))}

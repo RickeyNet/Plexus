@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -256,6 +257,12 @@ class Driver:
         (``vrf *`` on IOS, ``vrf all`` on NX-OS and EOS).
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement route_table_commands()")
+
+    def state_parsers(self) -> dict[str, Callable[[str], dict[str, str]]]:
+        """The parsers of the state-capture areas whose output this platform
+        prints its own way (area -> one answer to ``{name: text}``). An area
+        left out is read by ``netcontrol/device_state.py``'s own parser."""
+        return {}
 
     def save_config_commands(self) -> list[str]:
         """Return the command(s) that persist running-config to startup.

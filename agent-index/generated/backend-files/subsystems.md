@@ -18,6 +18,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 ## netcontrol/drivers/
 
 - `__init__.py`: Multi-vendor device driver framework.
+- `aos_switch_state.py`: The switching areas of a state capture for ArubaOS-Switch (HP ProCurve), chosen through ``ArubaOSSwitchDriver.state_parsers``.
 - `apc.py`: APC Smart-UPS behind an APC Network Management Card (NMC2 / NMC3).
 - `arista_eos.py`: Arista EOS driver - second non-Cisco vendor after Juniper Junos.
 - `aruba.py`: HPE Aruba switch drivers: AOS-CX, AOS-Switch (HP ProCurve) and Instant On.

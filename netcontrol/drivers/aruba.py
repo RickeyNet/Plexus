@@ -29,8 +29,9 @@ pushed to it).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
-from netcontrol.drivers import show_commands as show
+from netcontrol.drivers import aos_switch_state, show_commands as show
 from netcontrol.drivers.base import (
     CiscoStyleTables,
     Driver,
@@ -47,7 +48,6 @@ from netcontrol.drivers.base import (
 _SERIAL = re.compile(r"Serial\s+(?:Number|Nbr)\s*:\s*(\S+)", re.IGNORECASE)
 # The device id of a ``show cdp neighbors detail`` entry that AOS-Switch
 # learned over LLDP: the neighbor's MAC address, not a name.
-_MAC_DEVICE_ID = re.compile(r"^(?:[0-9a-f]{2}[ :-]?){5}[0-9a-f]{2}$|^[0-9a-f]{6}-[0-9a-f]{6}$", re.IGNORECASE)
 # The Mode column of ``show interfaces brief``: 1000FDx, 100HDx, 10GigFD.
 _MODE_SPEED = re.compile(r"^(\d+)(gig)?", re.IGNORECASE)
 
@@ -165,6 +165,9 @@ class ArubaOSSwitchDriver(Driver):
         # One routing table: no summary command and no VRFs.
         return RouteTableCommands(None, "show ip route", None)
 
+    def state_parsers(self) -> dict[str, Callable[[str], dict[str, str]]]:
+        return aos_switch_state.PARSERS
+
     def capture_running_config_command(self) -> str:
         return "show running-config"
 
@@ -238,7 +241,9 @@ class ArubaOSSwitchDriver(Driver):
         if protocol == "cdp":
             # The CDP table also lists LLDP neighbors, by MAC address; the
             # LLDP table names them.
-            rows = [row for row in rows or [] if not _MAC_DEVICE_ID.match(_row_value(row, "chassis_id"))]
+            rows = [
+                row for row in rows or [] if not aos_switch_state.MAC_DEVICE_ID.match(_row_value(row, "chassis_id"))
+            ]
         else:
             # In the summary table this column is the neighbor's port
             # description, not its platform.
