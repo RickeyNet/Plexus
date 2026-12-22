@@ -382,6 +382,7 @@ async def collect_organization(
     metrics_lookback_seconds: int = DEFAULT_LOOKBACK_SECONDS,
     now: datetime | None = None,
     remember: RememberCallback | None = None,
+    firmware_status: bool = True,
 ) -> dict[str, Any]:
     """Collect one organization. Raises ``MerakiApiError`` only if the core
     inventory (organization / networks / devices) cannot be read.
@@ -390,7 +391,8 @@ async def collect_organization(
     ``topology_availability.metrics_lookback_seconds``). ``remember``
     receives ``(path, payload)`` of each reusable configuration read
     (``payload_cache.is_reusable``) for a later compliance scan; ``None``
-    payload = not applicable."""
+    payload = not applicable. ``firmware_status=False`` makes no firmware
+    request (the ``meraki_firmware_status_enabled`` setting)."""
     opts = sanitize_options(options)
     col = _Collection(client, progress, remember)
     org_path = f"organizations/{org_id}"
@@ -435,13 +437,14 @@ async def collect_organization(
     )
     # Upgrades scheduled across the networks, in one call. A key without
     # access to firmware status is an informational warning, not a failure.
-    org_jobs.append(
-        (
-            org_data,
-            meraki_firmware.ORG_KEY,
-            col.optional("org", meraki_firmware.org_path(org_path), paginated=True, info=True),
+    if firmware_status:
+        org_jobs.append(
+            (
+                org_data,
+                meraki_firmware.ORG_KEY,
+                col.optional("org", meraki_firmware.org_path(org_path), paginated=True, info=True),
+            )
         )
-    )
     if opts["include_firewall"]:
         # Organisation-wide: applied to traffic leaving over AutoVPN.
         org_jobs.append((org_data, "vpn_firewall", col.optional("org", f"{org_path}/appliance/vpn/vpnFirewallRules")))
@@ -565,7 +568,7 @@ async def collect_organization(
             net_jobs.append((_detail, key, col.optional(_scope, f"{_base}/{suffix}")))
 
         add("link_layer", "topology/linkLayer")
-        if products and not col.info_denied:
+        if firmware_status and products and not col.info_denied:
             # Running and available firmware per product (see ``firmware``).
             net_jobs.append(
                 (

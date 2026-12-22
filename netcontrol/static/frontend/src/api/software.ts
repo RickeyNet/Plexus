@@ -191,6 +191,7 @@ export interface SoftwareSettings {
   psirt_platforms: string[];
   /** Cisco product search for Meraki families (needs the PSIRT credentials). */
   meraki_advisories_enabled?: boolean;
+  meraki_firmware_status_enabled?: boolean;
   /** NVD second source for Meraki advisories that state no versions. */
   meraki_nvd_enabled?: boolean;
   meraki_max_pages?: number;
@@ -244,6 +245,7 @@ export interface SoftwareSettingsPayload {
   psirt_client_secret?: string;
   psirt_interval_seconds?: number;
   meraki_advisories_enabled?: boolean;
+  meraki_firmware_status_enabled?: boolean;
   meraki_nvd_enabled?: boolean;
   /** 1-20. */
   meraki_max_pages?: number;

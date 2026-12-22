@@ -312,3 +312,16 @@ def test_sample_data_shows_each_finding():
         "prerelease",
         "scheduled",
     }
+
+
+@pytest.mark.asyncio
+async def test_firmware_status_switched_off_makes_no_firmware_request():
+    calls: list[str] = []
+    async with MerakiClient(
+        "k", transport=httpx.MockTransport(_handler(refuse=False, calls=calls)), max_retries=0
+    ) as client:
+        raw = await collect_organization(client, "1", {}, firmware_status=False)
+    assert not [c for c in calls if "firmware" in c.lower()]
+    assert "firmware_upgrades" not in raw["org"]
+    assert all("firmware_upgrades" not in d for d in raw["networks_detail"].values())
+    assert raw["errors"] == []

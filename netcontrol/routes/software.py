@@ -150,6 +150,7 @@ SETTING_DEFAULTS = {
     "psirt_client_id": "",
     "psirt_interval_seconds": str(DEFAULT_PSIRT_INTERVAL),
     "meraki_advisories_enabled": "false",
+    "meraki_firmware_status_enabled": "true",
     "meraki_nvd_enabled": "false",
     "meraki_max_pages": str(DEFAULT_MERAKI_MAX_PAGES),
     WARN_DAYS_SETTING: "60",
@@ -239,6 +240,7 @@ class SettingsBody(BaseModel):
     psirt_interval_seconds: int | None = None
     # Also ask Cisco about the Meraki families of the tracked devices.
     meraki_advisories_enabled: bool | None = None
+    meraki_firmware_status_enabled: bool | None = None
     meraki_nvd_enabled: bool | None = None
     meraki_max_pages: int | None = None
     # Days before a release series' end of life that it counts as ending.
@@ -370,6 +372,7 @@ def _public_settings(raw: dict[str, str]) -> dict[str, Any]:
             raw.get("psirt_interval_seconds"), DEFAULT_PSIRT_INTERVAL, MIN_PSIRT_INTERVAL, MAX_REFRESH_INTERVAL * 4
         ),
         "meraki_advisories_enabled": _true(raw.get("meraki_advisories_enabled")),
+        "meraki_firmware_status_enabled": _true(raw.get("meraki_firmware_status_enabled")),
         "meraki_nvd_enabled": _true(raw.get("meraki_nvd_enabled")),
         "meraki_max_pages": _clamp(raw.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
         "psirt_last_sync_at": raw.get("psirt_last_sync_at") or "",
@@ -1346,6 +1349,8 @@ async def update_settings_api(body: SettingsBody, request: Request):
         values["psirt_interval_seconds"] = str(body.psirt_interval_seconds)
     if body.meraki_advisories_enabled is not None:
         values["meraki_advisories_enabled"] = "true" if body.meraki_advisories_enabled else "false"
+    if body.meraki_firmware_status_enabled is not None:
+        values["meraki_firmware_status_enabled"] = "true" if body.meraki_firmware_status_enabled else "false"
     if body.meraki_nvd_enabled is not None:
         values["meraki_nvd_enabled"] = "true" if body.meraki_nvd_enabled else "false"
     if body.meraki_max_pages is not None:

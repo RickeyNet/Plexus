@@ -269,6 +269,10 @@ def test_meraki_part_is_off_by_default_and_when_switched_off(api, monkeypatch):
     assert api.put("/api/software/settings", json={"meraki_max_pages": 99}).status_code == 400
     assert api.put("/api/software/settings", json={"meraki_max_pages": 3}).status_code == 200
     assert api.get("/api/software/settings").json()["settings"]["meraki_max_pages"] == 3
+    # Firmware status reads are on by default and can be switched off.
+    assert api.get("/api/software/settings").json()["settings"]["meraki_firmware_status_enabled"] is True
+    assert api.put("/api/software/settings", json={"meraki_firmware_status_enabled": False}).status_code == 200
+    assert api.get("/api/software/settings").json()["settings"]["meraki_firmware_status_enabled"] is False
 
 
 def test_meraki_part_never_replaces_a_cisco_advisory_of_the_same_id(api, monkeypatch):
