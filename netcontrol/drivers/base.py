@@ -649,6 +649,13 @@ class Driver:
     # Junos host and get a clear ``DriverCapabilityError`` instead of
     # silently shipping Cisco syntax to a Juniper SSH session.
 
+    # A device type that may turn out to run another one's platform once it is
+    # asked (classic IOS inventory entries often run IOS XE): the upgrade tool
+    # treats it as that type until the device says otherwise.
+    upgrade_as: str = ""
+    # The software image platform this driver's upgrades take.
+    image_platform: str = "iosxe"
+
     def upgrade_has_discrete_prestage(self) -> bool:
         """Return True if the platform has a separate "stage image" step.
 
@@ -1081,6 +1088,58 @@ def session_platform(device_type: str) -> str:
     """The Netmiko platform a session to a ``device_type`` is opened as
     (see ``Driver.session_type``)."""
     return get_driver(device_type).session_type or device_type
+
+
+# The platform an uploaded software image is recorded with when nothing about
+# the file names another one.
+DEFAULT_IMAGE_PLATFORM = "iosxe"
+
+
+def _upgrade_driver(device_type: str | None) -> Driver:
+    """The driver an upgrade of ``device_type`` runs with: its own, or the one
+    named by ``upgrade_as`` when the device may report that platform."""
+    driver = get_driver(device_type)
+    return get_driver(driver.upgrade_as) if driver.upgrade_as else driver
+
+
+def upgrade_steps(device_type: str | None) -> frozenset[str]:
+    """The upgrade campaign steps a ``device_type`` supports, read from the
+    ``upgrade_*`` methods of its driver: ``prestage``, ``transfer``,
+    ``activate``, ``verify``, ``commit``, ``rollback`` and ``issu``.
+
+    A driver that cannot activate an image supports none of them. ``commit``
+    needs a commit command of its own, ``rollback`` a release that stays
+    uncommitted until then (``upgrade_supports_commit_hold``).
+    """
+    driver = _upgrade_driver(device_type)
+    if type(driver).upgrade_activate_commands is Driver.upgrade_activate_commands:
+        return frozenset()
+    steps = {"prestage", "transfer", "activate", "verify"}
+    if type(driver).upgrade_commit_command is not Driver.upgrade_commit_command and driver.upgrade_commit_command():
+        steps.add("commit")
+    if driver.upgrade_supports_commit_hold():
+        steps.add("rollback")
+    if driver.upgrade_supports_issu():
+        steps.add("issu")
+    return frozenset(steps)
+
+
+def upgrade_refusal(device_type: str | None) -> str:
+    """Why a ``device_type`` cannot be upgraded, or ``""`` when it can."""
+    if upgrade_steps(device_type):
+        return ""
+    name = type(_upgrade_driver(device_type)).__name__
+    return f"Activate not supported on this platform: {name} does not implement upgrade_activate_commands()"
+
+
+def upgrade_image_platform(device_type: str | None) -> str:
+    """The software image platform a ``device_type`` takes."""
+    return _upgrade_driver(device_type).image_platform
+
+
+def image_fits_device(image_platform: str | None, device_type: str | None) -> bool:
+    """Whether an image recorded as ``image_platform`` is for a ``device_type``."""
+    return (image_platform or DEFAULT_IMAGE_PLATFORM) == upgrade_image_platform(device_type)
 
 
 def registered_device_types() -> tuple[str, ...]:

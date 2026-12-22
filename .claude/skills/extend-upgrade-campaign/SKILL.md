@@ -16,7 +16,8 @@ A mistake here reloads a real switch. Refuse rather than guess.
 - Folder rules: `netcontrol/drivers/CLAUDE.md`, `netcontrol/routes/CLAUDE.md`.
 - Code: `netcontrol/routes/upgrades.py` (outline it), `netcontrol/drivers/base.py`,
   `netcontrol/drivers/cisco_xe.py`, frontend `src/pages/Upgrades/`.
-- Generic driver work: the `add-playbook-or-driver` skill.
+- Driver work: the `add-playbook-or-driver` skill.
+- Upgradable: `upgrade_steps`.
 
 ## Steps
 
