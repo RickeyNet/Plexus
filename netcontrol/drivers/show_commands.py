@@ -448,6 +448,12 @@ CISCO_XR = ShowCommands(
         "isis": ("show isis adjacency",),
         "interfaces": ("show interfaces description",),
         "arp": ("show arp vrf all",),
+        "port_channels": ("show bundle",),
+        "modules": ("show platform",),
+        "stack": ("show redundancy summary",),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+        "fhrp": ("show hsrp brief", "show vrrp brief"),
     },
 )
 
