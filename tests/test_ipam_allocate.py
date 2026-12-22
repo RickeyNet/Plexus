@@ -185,6 +185,55 @@ def test_allocate_skips_device_interface_addresses(alloc_db):
     asyncio.run(_go())
 
 
+def test_a_device_interface_address_is_not_counted_available(alloc_db):
+    async def _go():
+        # A router's interfaces hold .1 in the global table and .2 in tenant-a; no host,
+        # allocation or sighting records either. The reserved .6 is an interface address too.
+        await _seed_host("G1", "edge-rtr", "198.51.100.9")
+        db = await db_module.get_db()
+        try:
+            cur = await db.execute("SELECT id FROM hosts WHERE hostname = 'edge-rtr'")
+            host_id = int((await cur.fetchone())[0])
+            await db.executemany(
+                """INSERT INTO interface_addresses
+                   (host_id, interface, interface_key, address, prefix_length, network, vrf_name, role,
+                    protocol, svi_vid, collected_at)
+                   VALUES (?, ?, ?, ?, 29, '192.0.2.0/29', ?, 'primary', 'ipv4', 0, '2026-01-01T00:00:00')""",
+                [
+                    (host_id, "Gi0/0/1", "gi0/0/1", "192.0.2.1", ""),
+                    (host_id, "Gi0/0/3", "gi0/0/3", "192.0.2.6", ""),
+                    (host_id, "Gi0/0/2", "gi0/0/2", "192.0.2.2", "tenant-a"),
+                ],
+            )
+            await db.commit()
+        finally:
+            await db.close()
+        await db_module.create_ipam_reservation(subnet="192.0.2.0/29", start_ip="192.0.2.6", end_ip="192.0.2.6")
+
+        def counts(row: dict) -> tuple[int, int, int]:
+            return row["in_use_address_count"], row["reserved_address_count"], row["available_address_count"]
+
+        # Six usable addresses, one reserved; the reserved interface address is in use, counted once.
+        for vrf, in_use, available in (("", 2, 4), ("tenant-a", 1, 4), (None, 3, 3)):
+            detail = await db_module.get_ipam_subnet_detail("192.0.2.0/29", vrf=vrf)
+            assert counts(detail["summary"]) == (in_use, 1, available), vrf
+        # A caller whose scope leaves the router out counts them too, as next-IP does for it.
+        scoped = await db_module.get_ipam_subnet_detail("192.0.2.0/29", vrf="", group_ids=[])
+        assert counts(scoped["summary"]) == (2, 1, 4)
+
+        for group_ids in (None, []):
+            overview = await db_module.get_ipam_overview(group_ids=group_ids)
+            rows = {(s["subnet"], s["vrf_name"]): s for s in overview["subnets"]}
+            if group_ids is None:
+                assert counts(rows[("192.0.2.0/29", "")]) == (2, 1, 4)
+                assert counts(rows[("192.0.2.0/29", "tenant-a")]) == (1, 1, 4)
+            else:
+                # Out of scope the subnet is not listed, so nothing of it is counted.
+                assert ("192.0.2.0/29", "") not in rows
+
+    asyncio.run(_go())
+
+
 def test_allocate_in_a_vrf_skips_only_that_vrfs_sightings(alloc_db):
     async def _go():
         # An ARP row of tenant-a, and a lease (global table: it has no VRF).

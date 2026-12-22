@@ -1418,8 +1418,9 @@ async def get_ipam_overview(
     ``SEEN_WINDOW_DAYS``; matched to subnets like inventory hosts),
     ``unrecorded_address_count`` those of them that no inventory host,
     device interface or IPAM allocation has and no reserved range holds.
-    ``in_use_address_count`` is the union of the host, allocation and seen
-    addresses; ``utilization_pct`` is its share of the usable addresses and
+    ``in_use_address_count`` is the union of the host, allocation, device
+    interface (of every device, in scope or not) and seen addresses;
+    ``utilization_pct`` is its share of the usable addresses and
     ``available_address_count`` the usable addresses neither in use nor
     reserved, each address counted once. ``seen=False`` reads no seen
     address (a caller that wants the subnet list only); the addresses cloud
@@ -1768,6 +1769,24 @@ async def get_ipam_overview(
             if seen_key is not None:
                 seen_values.setdefault(seen_key, {})[int(addr)] = addr
 
+        # ── 3e. Device interface addresses, each into the subnet that holds it
+        # In use there, recorded or not, of every device (in scope or not):
+        # next-IP passes over them (``_interface_addresses_in``). Matched
+        # like the seen addresses.
+        interface_values: dict[tuple[str, str], set[int]] = {}
+        cursor = await db.execute("SELECT address, vrf_name FROM interface_addresses")
+        for row in rows_to_list(await cursor.fetchall()):
+            iface_addr = _parse_address(row.get("address"))
+            if iface_addr is None:
+                continue
+            vrf = _vrf_of(row)
+            iface_key = holding[vrf].match(iface_addr) if vrf in holding else None
+            if iface_key is None and inferred_keys:
+                guess_key = (_guess_subnet(iface_addr), vrf)
+                iface_key = guess_key if guess_key in inferred_keys else None
+            if iface_key is not None:
+                interface_values.setdefault(iface_key, set()).add(int(iface_addr))
+
         # ── 4. Merge all (subnet, vrf) keys ─────────────────────────────────
         inventory_keys = interface_keys | stated_keys | inferred_keys
         all_keys: set[tuple[str, str]] = inventory_keys | cloud_keys | external_keys | local_keys | topology_keys
@@ -1812,12 +1831,12 @@ async def get_ipam_overview(
                 total = usable = 0
             used = len(unique_ips)
             reserved = min(subnet_reserved.get(sn, 0), usable)
-            # In use: the hosts, the allocations inside the subnet and the
-            # seen addresses, each address once; one in a reserved range is
+            # In use: the hosts, the allocations inside the subnet, the
+            # device interface addresses and the seen addresses, each once; one in a reserved range is
             # in use but not counted again in what is left available.
             spans = reserved_spans.get(sn, [])
             seen_here = seen_values.get(k, {})
-            in_use = host_values.get(k, set()) | seen_here.keys()
+            in_use = host_values.get(k, set()) | interface_values.get(k, set()) | seen_here.keys()
             if subnet_net is not None:
                 in_use |= {int(a) for a in alloc_addresses.get(k, ()) if a.version == version and a in subnet_net}
             in_use_unreserved = sum(1 for v in in_use if not _in_spans(v, spans)) if spans else len(in_use)
@@ -2009,7 +2028,8 @@ async def get_ipam_subnet_detail(
     ``unrecorded_address_count``). The summary counts them as in the
     overview: ``seen_address_count``, ``in_use_address_count`` (hosts,
     allocations and seen addresses, each once), ``utilization_pct``, and
-    ``available_address_count`` (usable, neither in use nor reserved)."""
+    ``available_address_count`` (usable, neither in use nor reserved). A
+    device interface address (``_interface_addresses_in``) is in use."""
     db = await _dbcore.get_db(read_only=True)
     try:
         net = ipaddress.ip_network(subnet, strict=False)
@@ -2134,7 +2154,12 @@ async def get_ipam_subnet_detail(
         # ── Addresses seen live (ARP rows of the VRF; leases, Meraki, cloud: global)
         seen = await _seen_details(db, net, group_ids=group_ids, vrf=vrf)
         await _with_locations(seen.values(), group_ids=group_ids, mac_details=mac_details)
-        in_use_values = {int(ipaddress.ip_address(ip)) for ip in inv_unique_ips | ext_unique_ips} | seen.keys()
+        # A device's interface address is in use whether or not a host, an
+        # allocation or a sighting records it (next-IP passes over it), of
+        # every device, in scope or not.
+        interface_held = await _interface_addresses_in(db, net, vrf)
+        in_use_values = {int(ipaddress.ip_address(ip)) for ip in inv_unique_ips | ext_unique_ips | interface_held}
+        in_use_values |= seen.keys()
         unrecorded = sorted(v for v in seen if v not in recorded_values and not _in_spans(v, reserved_spans))
         in_use_unreserved = sum(1 for v in in_use_values if not _in_spans(v, reserved_spans))
         available_count = max(0, usable - reserved_count - in_use_unreserved)
@@ -2248,7 +2273,7 @@ async def get_ipam_subnet_detail(
         # device's interface address (next-IP passes over all three).
         # Reserved and DHCP dynamic ranges are stepped over whole.
         occupied = inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
-        occupied |= await _interface_addresses_in(db, net, vrf)
+        occupied |= interface_held
         skipped = sorted([*reserved_spans, *await _dhcp_dynamic_spans(db, net, vrf)])
         available_preview: list[str] = []
         for addr in _hosts_outside(net, skipped):

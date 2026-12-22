@@ -70,8 +70,8 @@ export function addressSighting(item: IpamAllocation, now: number = Date.now()):
   return parts.join(' · ');
 }
 
-/** A subnet's Capacity cell: what is in use (hosts, allocations and seen
- * addresses, each once; the allocated count on a server without seen
+/** A subnet's Capacity cell: what is in use (hosts, allocations, device
+ * interfaces and seen addresses, each once; the allocated count on a server without seen
  * addresses), what that is made of, and the share used. */
 export function subnetCapacity(item: IpamSubnet): { inUse: string; breakdown: string; pct: number } {
   const inUse = item.in_use_address_count ?? item.allocated_address_count ?? 0;

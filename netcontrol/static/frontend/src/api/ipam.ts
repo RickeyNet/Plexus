@@ -56,7 +56,7 @@ export interface IpamSubnet {
   seen_address_count?: number;
   /** Seen, but no host, device interface or allocation has them and no reserved range holds them. */
   unrecorded_address_count?: number;
-  /** Host, allocation and seen addresses together, each once. */
+  /** Host, allocation, device interface and seen addresses together, each once. */
   in_use_address_count?: number;
   reserved_address_count?: number;
   /** The in-use addresses' share of the usable ones. */

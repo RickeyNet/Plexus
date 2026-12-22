@@ -622,8 +622,8 @@ refreshes. Without a snapshot the section says "No snapshots yet."
 In the list, **allocated** counts the distinct inventory host addresses in
 the subnet, **seen** the addresses seen on the network and **unrecorded**
 those of them that nothing records (see below). **In use** is the
-inventory host addresses, the IPAM allocations and the seen addresses
-together, each address once; the percent used is its share of the usable
+inventory host addresses, the IPAM allocations, the device interface
+addresses and the seen addresses together, each address once; the percent used is its share of the usable
 addresses. Usable addresses leave out the network and broadcast addresses
 for prefixes shorter than /31. Available is usable minus reserved minus the
 in-use addresses outside the reserved ranges. The drill-down of a row
@@ -1430,7 +1430,8 @@ with `include_inferred=true`). `summary.unplaced_host_count` counts the
 inventory hosts that no subnet holds. A subnet's `allocated_address_count`
 counts its inventory host addresses, `seen_address_count`,
 `unrecorded_address_count` and `in_use_address_count` the
-[seen addresses](#addresses-seen-on-the-network); `utilization_pct` and
+[seen addresses](#addresses-seen-on-the-network) (`in_use_address_count`
+the device interface addresses too); `utilization_pct` and
 `available_address_count` follow the in-use count. A subnet with no VRF
 carries `reach_counts` (`routed`, `local`, `nat`, `unknown`: the holders of
 exactly that range) and `overlap_count` (the findings it is part of).

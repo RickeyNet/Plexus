@@ -94,7 +94,8 @@ SUBNETS_LIMIT_MAX = 100
 
 def _subnet_row(row: dict[str, Any]) -> dict[str, Any]:
     """One overview subnet as the tool lists it: ``used`` is the addresses
-    in use (hosts, allocations and seen addresses, each once), ``free`` the
+    in use (hosts, allocations, device interfaces and seen addresses, each
+    once), ``free`` the
     usable addresses neither in use nor reserved, ``percent`` the share of
     the usable addresses in use."""
     return {
