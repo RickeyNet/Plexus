@@ -72,6 +72,7 @@ __all__ = [
     "list_pending_allocations",
     "update_pending_allocation_state",
     "expire_stale_pending_allocations",
+    "pending_allocation_expired",
     "record_ip_assignment",
     "record_ip_release",
     "get_ip_history",
@@ -3049,6 +3050,14 @@ def _pending_live(row: dict, now_iso: str) -> bool:
     Python, so they compare as text."""
     expires = row.get("expires_at") or ""
     return not (expires and expires < now_iso)
+
+
+def pending_allocation_expired(row: dict) -> bool:
+    """Whether a next-IP hold ran out of time: still ``pending`` past its
+    ``expires_at``, or released at or after it (the retention pass)."""
+    if row.get("state") == "released":
+        return not _pending_live(row, row.get("released_at") or "")
+    return row.get("state") == "pending" and not _pending_live(row, _utc_now_iso())
 
 
 async def _pending_addresses(db, net: _Network, vrf: str | None) -> set[str]:

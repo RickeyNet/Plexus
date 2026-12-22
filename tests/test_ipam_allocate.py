@@ -7,7 +7,7 @@ import time
 
 import pytest
 import routes.database as db_module
-from netcontrol.routes import state
+from netcontrol.routes import monitoring, state
 
 from mcp_helpers import admin_client
 
@@ -330,6 +330,78 @@ def test_committing_an_address_allocated_meanwhile_is_refused(monkeypatch, reque
     assert refused.status_code == 409, refused.text
     assert asyncio.run(db_module.get_pending_allocation(pending["id"]))["state"] == "pending"
     assert _holders(admin, pending["address"], "") == [("manual", True)]
+
+
+async def _backdate_hold(allocation_id: int) -> None:
+    db = await db_module.get_db()
+    try:
+        await db.execute(
+            "UPDATE ipam_pending_allocations SET expires_at = '2000-01-01T00:00:00' WHERE id = ?", (allocation_id,)
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+def test_committing_an_expired_hold_is_refused(monkeypatch, request):
+    """409 before and after the retention pass closes the hold, and nothing
+    is allocated."""
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    resp = admin.post("/api/ipam/allocate", json={"subnet": "198.51.100.16/29", "hostname": "app-d"})
+    assert resp.status_code == 201, resp.text
+    pending = resp.json()["allocation"]
+    asyncio.run(_backdate_hold(pending["id"]))
+
+    def commit_refused() -> None:
+        refused = admin.post(f"/api/ipam/allocate/{pending['id']}/commit")
+        assert refused.status_code == 409, refused.text
+        assert f"The hold on {pending['address']} ran out" in refused.text
+        assert _holders(admin, pending["address"], "") == []
+
+    commit_refused()
+    assert asyncio.run(db_module.get_pending_allocation(pending["id"]))["state"] == "pending"
+    assert asyncio.run(monitoring.run_retention_cleanup()) == []
+    assert asyncio.run(db_module.get_pending_allocation(pending["id"]))["state"] == "released"
+    commit_refused()
+
+
+def test_committing_a_hold_given_back_in_time_says_released(monkeypatch, request):
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    resp = admin.post("/api/ipam/allocate", json={"subnet": "198.51.100.24/29"})
+    assert resp.status_code == 201, resp.text
+    pending = resp.json()["allocation"]
+    assert admin.post(f"/api/ipam/allocate/{pending['id']}/release").status_code == 200
+    refused = admin.post(f"/api/ipam/allocate/{pending['id']}/commit")
+    assert refused.status_code == 409 and "already released" in refused.text
+
+
+def test_the_retention_pass_closes_expired_holds_only(alloc_db):
+    async def _go():
+        old = await db_module.allocate_next_ip(subnet="203.0.113.8/29")
+        live = await db_module.allocate_next_ip(subnet="203.0.113.8/29")
+        await _backdate_hold(old["id"])
+        assert await monitoring.run_retention_cleanup() == []
+        assert (await db_module.get_pending_allocation(old["id"]))["state"] == "released"
+        assert (await db_module.get_pending_allocation(live["id"]))["state"] == "pending"
+
+    asyncio.run(_go())
+
+
+def test_a_failed_hold_cleanup_does_not_stop_the_retention_pass(alloc_db, monkeypatch):
+    ran: list[str] = []
+
+    async def broken():
+        raise RuntimeError("table locked")
+
+    async def later(*_args, **_kwargs):
+        ran.append("tls_certificates")
+
+    monkeypatch.setattr(db_module, "expire_stale_pending_allocations", broken)
+    monkeypatch.setattr(db_module, "purge_tls_certificates", later)
+    assert asyncio.run(monitoring.run_retention_cleanup()) == ["ip_holds"]
+    assert ran == ["tls_certificates"]
 
 
 def test_the_drill_down_preview_skips_addresses_next_ip_holds(monkeypatch, request):

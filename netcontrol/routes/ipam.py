@@ -1292,6 +1292,16 @@ async def commit_allocation_api(allocation_id: int, request: Request):
     pending = await db.get_pending_allocation(allocation_id)
     if not pending:
         raise HTTPException(status_code=404, detail="Pending allocation not found")
+    # Checked before the state: the retention pass releases an expired hold,
+    # and the answer is the same whether it has run yet or not.
+    if db.pending_allocation_expired(pending):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The hold on {pending['address']} ran out, so the address may be in use by someone else. "
+                "Request a new one."
+            ),
+        )
     if pending["state"] != "pending":
         raise HTTPException(
             status_code=409,

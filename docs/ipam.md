@@ -1227,7 +1227,10 @@ a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
 not count, nor does a DHCP lease, a Meraki client or a cloud resource (they have no VRF); an allocation with no VRF
 counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`
 (the allocation it makes is in the same VRF, and so is its address history)
-or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet
+or give it back with `POST /api/ipam/allocate/{id}/release`. A hold that
+is not confirmed within `ttl_seconds` runs out: a commit then gives `409`,
+since the address may be somebody else's by now (request a new one), and the
+hourly retention pass marks the hold `released`. A full subnet
 gives `409` (its message says when the only free addresses are in a DHCP
 range), and so does a commit when the address was allocated in that VRF
 meanwhile (the pending allocation stays pending). `POST
