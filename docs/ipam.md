@@ -1001,7 +1001,9 @@ each drift:
 
 - **Push to IPAM** writes the Plexus host name for the address to the
   source. It shows only when the source has push on, and not for **Missing
-  in Plexus**. It asks first.
+  in Plexus**. It asks first. If someone else closes the drift while the
+  push is under way, the push has still gone out: a message says so, the
+  audit log records it, and the drift stays closed the way they closed it.
 - **Accept IPAM** closes the drift. It does not change inventory hosts.
 - **Ignore** closes the drift with no action.
 

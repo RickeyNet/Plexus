@@ -159,4 +159,24 @@ describe('ReconcileCard selection', () => {
     expect(box('Select Missing in Plexus for 192.0.2.12').checked).toBe(true);
     expect(box('Select Hostname mismatch for 192.0.2.11').checked).toBe(false);
   });
+
+  it('says so when a push went out although the drift was closed meanwhile', async () => {
+    const source = { id: 4, name: 'Example IPAM', push_enabled: 1 } as never;
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ReconcileCard runs={[]} diffs={DRIFTS} sources={[source]} runsError={null} diffsError={null} />
+        </QueryClientProvider>,
+      ),
+    );
+    request.mockResolvedValue({ ok: true, notice: 'Pushed. The drift was closed by someone else.' });
+    await click(button('Push to IPAM'));
+    expect(request).toHaveBeenCalledWith('/ipam/reconciliation/diffs/11/resolve', {
+      method: 'POST',
+      body: { resolution: 'accept_plexus', note: '' },
+    });
+    expect(dialogs.alert.mock.calls[0][0]).toEqual({
+      message: 'Pushed. The drift was closed by someone else.',
+    });
+  });
 });

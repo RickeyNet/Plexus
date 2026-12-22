@@ -726,3 +726,62 @@ def test_a_diff_closed_meanwhile_is_not_recorded_or_counted_again(ipam_db):
     assert second is None
     assert asyncio.run(db_module.get_reconciliation_diff(ids[0]))["resolution"] == "ignored"
     assert asyncio.run(db_module.list_reconciliation_runs(source_id=source_id))[0]["resolved_count"] == 1
+
+
+def _single_audits() -> list[dict]:
+    events = asyncio.run(db_module.get_audit_events(limit=200))
+    return [e for e in events if e["action"] == "reconcile_resolve"]
+
+
+def test_a_push_is_audited_and_reported_when_the_drift_is_closed_meanwhile(admin, monkeypatch):
+    source_id, ids = _open_drifts()
+    target = next(d for d in asyncio.run(db_module.list_reconciliation_diffs()) if d["address"] == "192.0.2.1")
+    pushed: list[str] = []
+
+    async def _push_while_someone_closes(src, auth_config, *, address, dns_name, description=""):
+        pushed.append(address)
+        await db_module.mark_reconciliation_diff_resolved(target["id"], resolution="ignored", resolved_by="amy")
+
+    monkeypatch.setattr(reconcile_mod, "push_allocation_to_provider", _push_while_someone_closes)
+    resp = admin.post(f"/api/ipam/reconciliation/diffs/{target['id']}/resolve", json={"resolution": "accept_plexus"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert pushed == ["192.0.2.1"]
+    assert body["notice"] == (
+        "Pushed Plexus hostname 'example-sw-1' for 192.0.2.1. "
+        "The drift was closed by someone else while the push was under way."
+    )
+    # The other person's close stands, and is counted once.
+    assert (body["diff"]["resolution"], body["diff"]["resolved_by"]) == ("ignored", "amy")
+    assert "pushed_after_close" not in body["diff"] and "push_message" not in body["diff"]
+    assert asyncio.run(db_module.list_reconciliation_runs(source_id=source_id))[0]["resolved_count"] == 1
+    [audit] = _single_audits()
+    assert audit["detail"] == (
+        f"diff_id={target['id']},resolution=accept_plexus,address=192.0.2.1,pushed=1,already_closed_as=ignored"
+    )
+
+    # A push that closes the drift itself answers and audits as before.
+    other = next(i for i in ids if i != target["id"] and i in _open_ids())
+    monkeypatch.setattr(reconcile_mod, "push_allocation_to_provider", _noop_push)
+    resp = admin.post(f"/api/ipam/reconciliation/diffs/{other}/resolve", json={"resolution": "accept_plexus"})
+    assert resp.status_code == 200, resp.text
+    assert "notice" not in resp.json()
+    assert sum("pushed=1" in a["detail"] for a in _single_audits()) == 1
+    assert len(_single_audits()) == 2
+
+
+async def _noop_push(*args, **kwargs):
+    return None
+
+
+def test_closing_without_a_push_still_refuses_a_drift_closed_meanwhile(ipam_db, monkeypatch):
+    _, ids = _open_drifts()
+    real = db_module.mark_reconciliation_diff_resolved
+
+    async def _lost_race(diff_id, **kwargs):
+        await real(diff_id, resolution="ignored", resolved_by="amy", message="")
+        return await real(diff_id, **kwargs)
+
+    monkeypatch.setattr(db_module, "mark_reconciliation_diff_resolved", _lost_race)
+    with pytest.raises(ValueError, match="already resolved"):
+        asyncio.run(reconcile_mod.resolve_diff(ids[0], resolution="accept_ipam", resolved_by="bob"))

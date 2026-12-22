@@ -67,7 +67,9 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
   const handleResolve = (diffId: number, resolution: DiffResolution) =>
     resolving.run(`${diffId}:${resolution}`, async () => {
       try {
-        await resolve.mutateAsync({ diffId, resolution });
+        const outcome = await resolve.mutateAsync({ diffId, resolution });
+        // A push that went out although someone else closed the drift meanwhile.
+        if (outcome?.notice) void alert({ message: outcome.notice });
       } catch (e) {
         void alert({
           message: `Failed to resolve drift: ${(e as Error).message}`,

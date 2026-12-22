@@ -280,6 +280,10 @@ async def resolve_diff(
     ``accept_ipam`` we update the cached IPAM allocation row locally so that a
     subsequent reconciliation sees no drift; the caller is responsible for any
     Plexus-side inventory changes (we deliberately do not auto-rename hosts).
+
+    When the drift is closed by someone else while a push is under way, the
+    push has still happened: the drift comes back as it now stands, with
+    ``pushed_after_close`` set and the push in ``push_message``.
     """
     if resolution not in VALID_RESOLUTIONS:
         raise ValueError(f"Unsupported resolution: {resolution}")
@@ -350,5 +354,11 @@ async def resolve_diff(
         message=message,
     )
     if not resolved:
-        raise ValueError("Diff is already resolved")
+        if resolution != RESOLUTION_ACCEPT_PLEXUS:
+            raise ValueError("Diff is already resolved")
+        # Someone closed (or a run removed) the drift while the push was under
+        # way. The external source is already changed: answer with what was
+        # done, so the caller records it, instead of an error that hides it.
+        current = await db.get_reconciliation_diff(diff_id) or diff
+        return {**current, "pushed_after_close": True, "push_message": message}
     return resolved

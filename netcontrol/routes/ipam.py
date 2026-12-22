@@ -1454,13 +1454,23 @@ async def resolve_reconciliation_diff_api(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    # The drift was closed by someone else during the push: the external
+    # source is changed all the same, so the push is audited and reported.
+    late = bool(resolved.pop("pushed_after_close", False))
+    push_message = resolved.pop("push_message", "")
+    detail = f"diff_id={diff_id},resolution={body.resolution},address={resolved.get('address')}"
+    if late:
+        detail += f",pushed=1,already_closed_as={resolved.get('resolution') or 'removed'}"
     await _audit(
         "ipam",
         "reconcile_resolve",
         user=user,
-        detail=(f"diff_id={diff_id},resolution={body.resolution},address={resolved.get('address')}"),
+        detail=detail,
         correlation_id=_corr_id(request),
     )
+    if late:
+        notice = f"{push_message}. The drift was closed by someone else while the push was under way."
+        return {"ok": True, "diff": resolved, "notice": notice}
     return {"ok": True, "diff": resolved}
 
 

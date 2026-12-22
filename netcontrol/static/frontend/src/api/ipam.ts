@@ -1118,7 +1118,7 @@ export function useResolveDiff() {
       resolution: 'accept_plexus' | 'accept_ipam' | 'ignored';
       note?: string;
     }) =>
-      apiRequest(`/ipam/reconciliation/diffs/${diffId}/resolve`, {
+      apiRequest<{ notice?: string } | undefined>(`/ipam/reconciliation/diffs/${diffId}/resolve`, {
         method: 'POST',
         body: { resolution, note },
       }),
