@@ -86,6 +86,22 @@ def test_status_schedule_from_network_or_organization_list():
     assert firmware.device_status(None, org, "N1", "appliance") == {"next_upgrade": status["next_upgrade"]}
 
 
+def test_status_schedule_open_state_spellings():
+    for spelling in ("In Progress", "in_progress", "IN-PROGRESS", "started", "Pending"):
+        org = [
+            {
+                "status": spelling,
+                "time": "2027-01-02T00:00:00Z",
+                "productTypes": ["appliance"],
+                "network": {"id": "N1"},
+                "toVersion": _rel("MX 18.2.12"),
+            }
+        ]
+        assert firmware.device_status(None, org, "N1", "appliance")["next_upgrade"]["to"] == "18.2.12", spelling
+    done = [{"status": "Canceled", "productTypes": ["appliance"], "network": {"id": "N1"}, "toVersion": _rel("MX 1.1")}]
+    assert firmware.device_status(None, done, "N1", "appliance") == {}
+
+
 def test_findings_one_per_condition():
     device = {"device_key": "meraki:1:Q1", "name": "branch-sw", "platform": "meraki-ms", "version": "15.21.1"}
     behind = {

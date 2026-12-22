@@ -33,7 +33,13 @@ _NETWORK_SUFFIX = "firmwareUpgrades"
 
 STABLE = "stable"
 # Upgrade states of the organization list that still lie ahead or are running.
-_OPEN_STATES = frozenset({"scheduled", "started", "pending"})
+# The Dashboard does not document the values, so spacing, case and ``_``/``-``
+# are ignored ("In Progress", "in_progress").
+_OPEN_STATES = frozenset({"scheduled", "started", "pending", "inprogress"})
+
+
+def _state(value: Any) -> str:
+    return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
 def network_path(network_id: str) -> str:
@@ -66,7 +72,7 @@ def _scheduled_from_org(org_rows: Any, network_id: str, product: str) -> dict[st
             continue
         if product not in [str(p) for p in item.get("productTypes") or []]:
             continue
-        if str(item.get("status") or "").strip().lower() not in _OPEN_STATES:
+        if _state(item.get("status")) not in _OPEN_STATES:
             continue
         return {"time": str(item.get("time") or ""), "to": _release(item.get("toVersion"))["version"]}
     return {}
