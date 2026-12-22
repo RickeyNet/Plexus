@@ -162,7 +162,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Queries (4):
   - `routes/db/ipam.py`: `get_reconciliation_diff`, `insert_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`
 - Callers (3):
-  - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`)
+  - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`)
   - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
   - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `insert_reconciliation_diff`
 - Candidate tests: `tests/test_ipam_reconciliation.py`

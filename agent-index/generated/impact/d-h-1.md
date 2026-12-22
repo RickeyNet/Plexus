@@ -148,14 +148,25 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`
   - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
-  - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer` (used by `pages/Ipam/Ipam.tsx`)
-  - `netcontrol/routes/dhcp.py:dhcp_correlation_api` uses `list_dhcp_leases` · `GET /api/dhcp/correlation` ← `api/ipam.ts:useDhcpCorrelation` (used by `pages/Ipam/Ipam.tsx`)
+  - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer`
+  - `netcontrol/routes/dhcp.py:dhcp_correlation_api` uses `list_dhcp_leases` · `GET /api/dhcp/correlation` ← `api/ipam.ts:useDhcpCorrelation`
   - `netcontrol/routes/dhcp.py:get_dhcp_server_api` uses `get_dhcp_server` · `GET /api/dhcp/servers/{server_id}`
   - `netcontrol/routes/dhcp.py:list_dhcp_leases_api` uses `list_dhcp_leases` · `GET /api/dhcp/leases`
-  - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers` (used by `pages/Ipam/Ipam.tsx`)
+  - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers`
   - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
-  - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer` (used by `pages/Ipam/DhcpServerModal.tsx`)
+  - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer`
   - `netcontrol/routes/dhcp_adapters.py:collection_fed_server` uses `list_dhcp_servers`
   - `netcontrol/routes/lease_feed.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `replace_dhcp_server_snapshot`
 - Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+4)
+
+## `dhcp_pool_samples`
+
+- Created in: base schema, 0163_dhcp_pools
+- Queries (3):
+  - `routes/db/dhcp_pools.py`: `list_dhcp_pool_samples`, `purge_dhcp_pool_samples`, `save_dhcp_pools`
+- Callers (3):
+  - `netcontrol/dhcp_pools.py:apply_pools` uses `save_dhcp_pools`
+  - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `list_dhcp_pool_samples` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_dhcp_pool_samples`
+- Candidate tests: `tests/test_dhcp_pools.py`

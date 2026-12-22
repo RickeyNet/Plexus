@@ -13,24 +13,24 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useIpamSources`: `GET /api/ipam/sources` → `netcontrol/routes/ipam.py:ipam_sources_api` · used by `pages/Ipam/Ipam.tsx`
 - `useIpamSyncConfig`: `GET /api/ipam/sync-config` → `netcontrol/routes/ipam.py:get_ipam_sync_config_api` · used by `pages/Ipam/Ipam.tsx`
 - `useIpamSnapshotConfig`: `GET /api/ipam/snapshot-config` → `netcontrol/routes/ipam.py:get_ipam_snapshot_config_api` · used by `pages/Ipam/SnapshotScheduleBar.tsx`, `pages/Ipam/UtilizationTrend.tsx`
-- `useReconcileRuns`: `GET /api/ipam/reconciliation/runs` → `netcontrol/routes/ipam.py:list_reconciliation_runs_api` · used by `pages/Ipam/Ipam.tsx`
-- `useReconcileDiffs`: `GET /api/ipam/reconciliation/diffs` → `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` · used by `pages/Ipam/Ipam.tsx`
+- `useReconcileRuns`: `GET /api/ipam/reconciliation/runs` → `netcontrol/routes/ipam.py:list_reconciliation_runs_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`
+- `useReconcileDiffs`: `GET /api/ipam/reconciliation/diffs` → `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`
 - `useDhcpProviders`: `GET /api/dhcp/providers` → `netcontrol/routes/dhcp.py:list_dhcp_providers_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useDhcpServers`: `GET /api/dhcp/servers` → `netcontrol/routes/dhcp.py:list_dhcp_servers_api` · used by `pages/Ipam/Ipam.tsx`
-- `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/Ipam.tsx`
-- `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/Ipam.tsx`
+- `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
+- `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useNextPrefix`: `GET /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:next_prefix` · used by `pages/Ipam/NextFreePrefix.tsx`
 - `useIpamIpHistory`: `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
 - `useIpamIpOwnerAt`: `GET /api/ipam/history/{address}/at` → `netcontrol/routes/ipam.py:get_ip_owner_at_api`; `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
 - `useIpamHostHistory`: `GET /api/ipam/history/host/{hostname}` → `netcontrol/routes/ipam.py:get_history_for_hostname_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
 - `useIpamUtilization`: `GET /api/ipam/utilization` → `netcontrol/routes/ipam.py:list_subnet_utilization_api` · used by `pages/Ipam/UtilizationTrend.tsx`
 - `useCreateIpamSource`: `POST /api/ipam/sources` → `netcontrol/routes/ipam.py:create_ipam_source_api` · used by `pages/Ipam/IpamSourceModal.tsx`
-- `useUpdateIpamSource`: `PUT /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:update_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/IpamSourceModal.tsx`
-- `useDeleteIpamSource`: `DELETE /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:delete_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
-- `useSyncIpamSource`: `POST /api/ipam/sources/{id}/sync` → `netcontrol/routes/ipam.py:sync_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
-- `useRunReconcile`: `POST /api/ipam/sources/{id}/reconcile` → `netcontrol/routes/ipam.py:reconcile_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
-- `useResolveDiff`: `POST /api/ipam/reconciliation/diffs/{diffId}/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diff_api` · used by `pages/Ipam/Ipam.tsx`
-- `useUpdateIpamSyncConfig`: `PUT /api/ipam/sync-config` → `netcontrol/routes/ipam.py:update_ipam_sync_config_api` · used by `pages/Ipam/Ipam.tsx`
+- `useUpdateIpamSource`: `PUT /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:update_ipam_source_api` · used by `pages/Ipam/IpamSourceModal.tsx`, `pages/Ipam/SourcesCard.tsx`
+- `useDeleteIpamSource`: `DELETE /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:delete_ipam_source_api` · used by `pages/Ipam/SourcesCard.tsx`
+- `useSyncIpamSource`: `POST /api/ipam/sources/{id}/sync` → `netcontrol/routes/ipam.py:sync_ipam_source_api` · used by `pages/Ipam/SourcesCard.tsx`
+- `useRunReconcile`: `POST /api/ipam/sources/{id}/reconcile` → `netcontrol/routes/ipam.py:reconcile_ipam_source_api` · used by `pages/Ipam/SourcesCard.tsx`
+- `useResolveDiff`: `POST /api/ipam/reconciliation/diffs/{diffId}/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diff_api` · used by `pages/Ipam/ReconcileCard.tsx`
+- `useUpdateIpamSyncConfig`: `PUT /api/ipam/sync-config` → `netcontrol/routes/ipam.py:update_ipam_sync_config_api` · used by `pages/Ipam/SourcesCard.tsx`
 - `useUpdateIpamSnapshotConfig`: `PUT /api/ipam/snapshot-config` → `netcontrol/routes/ipam.py:update_ipam_snapshot_config_api` · used by `pages/Ipam/SnapshotScheduleBar.tsx`
 - `useCreateIpamPrefix`: `POST /api/ipam/prefixes` → `netcontrol/routes/ipam.py:create_ipam_prefix_api` · used by `pages/Ipam/DefineSubnetModal.tsx`
 - `useDefineNextPrefix`: `POST /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:define_next_prefix` · used by `pages/Ipam/DefineSubnetModal.tsx`, `pages/Ipam/NextFreePrefix.tsx`
@@ -41,8 +41,8 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useTakeUtilizationSnapshot`: `POST /api/ipam/utilization/snapshot` → `netcontrol/routes/ipam.py:snapshot_utilization_api` · used by `pages/Ipam/UtilizationTrend.tsx`
 - `useCreateDhcpServer`: `POST /api/dhcp/servers` → `netcontrol/routes/dhcp.py:create_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useUpdateDhcpServer`: `PATCH /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:update_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
-- `useDeleteDhcpServer`: `DELETE /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:delete_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
-- `useSyncDhcpServer`: `POST /api/dhcp/servers/{id}/sync` → `netcontrol/routes/dhcp.py:sync_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
+- `useDeleteDhcpServer`: `DELETE /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:delete_dhcp_server_api` · used by `pages/Ipam/DhcpCard.tsx`
+- `useSyncDhcpServer`: `POST /api/dhcp/servers/{id}/sync` → `netcontrol/routes/dhcp.py:sync_dhcp_server_api` · used by `pages/Ipam/DhcpCard.tsx`
 
 ## netcontrol/static/frontend/src/api/ipamReach.ts
 

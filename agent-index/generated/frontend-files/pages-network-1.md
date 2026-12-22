@@ -24,8 +24,9 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 
 - `AddressHistoryModal.tsx`: The subnet drill-down's History dialog: who held an address, newest first, who held it at a chosen time, and every address a host name has…
 - `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
+- `DhcpCard.tsx`: exports DhcpCard
 - `DhcpServerModal.tsx`: exports DhcpServerModal
-- `Ipam.tsx` **[large: ~1k lines]**: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
+- `Ipam.tsx`: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
 - `IpamRecordsTabs.tsx`: The IPAM page's Namespaces, Route targets, VLAN groups and Aggregates tabs: catalogue records on the shared record section (read with IPAM…
 - `IpamSourceModal.tsx`: exports IpamSourceModal
 - `NetworkObjectModals.tsx`: Creates a VRF, or edits one's route distinguisher and description (the name cannot change).
@@ -33,7 +34,9 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `NextFreePrefix.tsx`: The next free subnet of an aggregate or a parent range: the free blocks a lookup found (shared with the Define Subnet modal), and the aggre…
 - `OverlapsCard.tsx`: The Overlapping Ranges panel of the IPAM page: range groups, nested ranges, shared local ranges and the site ranges inside cloud networks.
 - `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site, for the sources that do not report…
+- `ReconcileCard.tsx`: exports ReconcileCard
 - `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
+- `SourcesCard.tsx`: exports SourcesCard
 - `SubnetDrilldown.tsx`: exports SubnetDrilldown
 - `UtilizationTrend.tsx`: The subnet drill-down's Utilization trend: the percent used of each snapshot of the subnet in its VRF over time, and (admins) Take snapshot.
 - `VlansTab.tsx`: The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes.
