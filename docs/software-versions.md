@@ -569,24 +569,28 @@ acknowledged like any other advisory's without anyone opening the page:
 
 ### Meraki advisories in Settings
 
-**Settings → Meraki advisories** has three controls: **Check Meraki devices
+**Settings → Meraki advisories** has four controls: **Check Meraki devices
 against Cisco advisories** (a Cisco PSIRT product search per Meraki family in
 use; the PSIRT client ID and secret above are needed), **Take missing
-firmware ranges from the NVD** (only with the first one on, and CVE enrichment on), and **Pages per
+firmware ranges from the NVD** (only with the first one on, and CVE enrichment on), **Read Meraki
+firmware status from the Dashboard** (on by default), and **Pages per
 Meraki search** (a whole number from 1 to 20, default 5). Meraki advisory
 rows show the source **Cisco PSIRT (Meraki)**. An advisory that states no
 affected firmware carries an **Unconfirmed** marker ("Affected version not
 stated by Cisco"): it is shown against every device of the family, and never
 sent through a notification channel. Firmware status findings are listed
 with the marker **Firmware** and the source **Meraki firmware status**; they
-need no setting.
+need no Cisco credentials and are controlled by **Read Meraki firmware status
+from the Dashboard**.
 
 ### Meraki firmware status
 
-Each Meraki collection also reads the firmware status of every network
+With **Read Meraki firmware status from the Dashboard** on (the default), each
+Meraki collection also reads the firmware status of every network
 (`GET /networks/{networkId}/firmwareUpgrades`) and the upgrades scheduled
 across the organization (`GET /organizations/{organizationId}/firmware/upgrades`,
-one call). A device's detail page shows a **Firmware status** section, and
+one call). With it off, these reads are skipped, so there is no **Firmware status**
+section and no firmware alerts. A device's detail page shows a **Firmware status** section, and
 each software refresh raises an alert (source `firmware`, severity `info`) for
 a device that is:
 
