@@ -429,6 +429,24 @@ async def test_psirt_product_search_follows_pages_and_respects_the_cap():
 
 
 @pytest.mark.asyncio
+async def test_psirt_product_search_ignored_paging_does_not_repeat_advisories():
+    rows = [_product_advisory(n) for n in range(100)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "id.cisco.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3599})
+        calls.append(request.url.params["pageIndex"])
+        return httpx.Response(200, json={"advisories": rows})  # same full page every time
+
+    calls: list[str] = []
+    client = PsirtClient("client", "secret", transport=httpx.MockTransport(handler), requests_per_second=1000)
+    async with client:
+        found = await client.advisories_by_product("Example Cloud MX")
+    assert len(found) == 100 and len({a["advisory_id"] for a in found}) == 100
+    assert calls == ["1", "2"]
+
+
+@pytest.mark.asyncio
 async def test_psirt_product_search_no_results_and_blank_text():
     fake = _FakeProductSearch(0)
     async with _product_client(fake) as client:

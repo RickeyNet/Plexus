@@ -268,13 +268,21 @@ class PsirtClient:
         if not _PRODUCT_RE.fullmatch(product):
             raise PsirtApiError("Cisco PSIRT product search text has characters it does not accept")
         advisories: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for page in range(1, max(1, min(int(max_pages), 20)) + 1):
             params = {"product": product, "pageIndex": str(page), "pageSize": str(PRODUCT_PAGE_SIZE)}
             body = await self._fetch(f"{API_URL}/product", params)
             if body is None:
                 break
-            found = self._advisories_of(body)
-            advisories.extend(found)
+            # Paging is unconfirmed: if Cisco ignores pageIndex the same page
+            # comes back, so keep each advisory ID once and stop on a page
+            # that adds nothing new.
+            fresh = [a for a in self._advisories_of(body) if a["advisory_id"] not in seen]
+            if not fresh:
+                break
+            for adv in fresh:
+                seen.add(adv["advisory_id"])
+            advisories.extend(fresh)
             raw = body.get("advisories") if isinstance(body, dict) else body
             if not isinstance(raw, list) or len(raw) < PRODUCT_PAGE_SIZE:
                 break
