@@ -225,7 +225,7 @@ function statusIcon(s: string | null | undefined) {
 // Waiting only occurs on APC Smart-UPS devices; Manual on a UPS, or a
 // supervisor CPLD that needs the operator's switchover; Not applicable on
 // a device the CPLD step skipped.
-function PhaseIconLegend({ ups }: { ups: boolean }) {
+function PhaseIconLegend({ ups, showCpld }: { ups: boolean; showCpld: boolean }) {
   const items: Array<[string, string]> = [
     ['completed', 'Completed'],
     ['running', 'Running'],
@@ -235,7 +235,9 @@ function PhaseIconLegend({ ups }: { ups: boolean }) {
     ['manual', 'Manual'],
     ...(ups
       ? ([['waiting', 'Waiting for Logic Reset']] as Array<[string, string]>)
-      : ([['skipped', 'Not applicable']] as Array<[string, string]>)),
+      : showCpld
+        ? ([['skipped', 'Not applicable']] as Array<[string, string]>)
+        : []),
   ];
   return (
     <div
@@ -1201,7 +1203,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
             </div>
             </fieldset>
 
-            <PhaseIconLegend ups={upsCampaign} />
+            <PhaseIconLegend ups={upsCampaign} showCpld={showCpld} />
 
             <div className="table-scroll">
               <table
