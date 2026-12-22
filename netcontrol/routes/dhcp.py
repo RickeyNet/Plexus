@@ -13,7 +13,9 @@ lease; every write is admin only.
 
 from __future__ import annotations
 
+import heapq
 import ipaddress
+from bisect import bisect_right
 from typing import Any
 
 import routes.database as db
@@ -21,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from netcontrol.dhcp_pools import record_server_scopes
+from netcontrol.integrations.dhcp_pools import lease_holds_address
 from netcontrol.object_scope import (
     ScopeModel,
     filter_rows,
@@ -401,6 +404,19 @@ def _normalize_ip_for_match(value: str) -> str:
         return ""
 
 
+async def _readable_records(scope_or_request: Any, *, thin: bool) -> tuple[list[dict], dict, list[dict]]:
+    """The records with an address that the caller may read: inventory hosts
+    (``thin``: only id, name and address), their interface addresses by host
+    id, and IPAM allocations."""
+    host_ids = await readable_host_ids(scope_or_request)
+    hosts = await db.get_all_hosts(host_ids=host_ids, thin=thin)
+    addresses = await db.get_interface_addresses_for_hosts(h["id"] for h in hosts)
+    allocations = await db.list_ipam_allocation_records(
+        scope_condition=await sql_condition("ipam_allocation", scope_or_request, alias="a")
+    )
+    return hosts, addresses, allocations
+
+
 async def _correlate_leases_to_inventory(leases: list[dict], scope_or_request: Any) -> dict:
     """Split leases into known (Plexus records the address) and unknown.
 
@@ -410,23 +426,18 @@ async def _correlate_leases_to_inventory(leases: list[dict], scope_or_request: A
     the device of the first two. Leases have no VRF, so any VRF matches.
     Only records the caller may read are matched.
     """
-    host_ids = await readable_host_ids(scope_or_request)
-    hosts = await db.get_all_hosts(host_ids=host_ids, thin=True)
+    hosts, addresses, allocations = await _readable_records(scope_or_request, thin=True)
     host_by_ip: dict[str, str] = {}
     for h in hosts:
         ip = _normalize_ip_for_match(str(h.get("ip_address") or ""))
         if ip:
             host_by_ip[ip] = str(h.get("hostname") or "")
     interface_by_ip: dict[str, str] = {}
-    addresses = await db.get_interface_addresses_for_hosts(h["id"] for h in hosts)
     for h in hosts:
         for row in addresses.get(int(h["id"]), []):
             ip = _normalize_ip_for_match(str(row.get("address") or ""))
             if ip:
                 interface_by_ip.setdefault(ip, str(h.get("hostname") or ""))
-    allocations = await db.list_ipam_allocation_records(
-        scope_condition=await sql_condition("ipam_allocation", scope_or_request, alias="a")
-    )
     allocated = {_normalize_ip_for_match(str(a.get("address") or "")) for a in allocations}
 
     known: list[dict] = []
@@ -470,6 +481,153 @@ async def dhcp_correlation_api(
         "totals": {name: len(entries) for name, entries in classified.items()},
         **{name: entries[:limit] for name, entries in classified.items()},
     }
+
+
+def _address_key(value: Any) -> tuple[int, int] | None:
+    """(IP version, number) of the address ``value`` names, to sort and compare by."""
+    ip = _normalize_ip_for_match(str(value or ""))
+    if not ip:
+        return None
+    addr = ipaddress.ip_address(ip)
+    return addr.version, int(addr)
+
+
+def _address_range(first: Any, last: Any) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """The keys of an inclusive range; ``None`` when it is blank or invalid."""
+    start, end = _address_key(first), _address_key(last)
+    if start is None or end is None or start[0] != end[0] or start > end:
+        return None
+    return start, end
+
+
+def _merged_ranges(ranges: list[tuple]) -> list[tuple]:
+    """``ranges`` sorted, with overlapping ones joined."""
+    merged: list[tuple] = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+async def _fixed_address_records(scope_or_request: Any) -> list[tuple[tuple[int, int], dict]]:
+    """(address key, record) for every global table record the caller may
+    read, by address. A record in a VRF is left out: a scope names none."""
+    hosts, addresses, allocations = await _readable_records(scope_or_request, thin=False)
+    records: list[dict] = []
+    for h in hosts:
+        host = {"host_id": h["id"], "hostname": h.get("hostname") or ""}
+        records.append({"kind": "inventory", "address": h.get("ip_address"), "vrf_name": h.get("vrf_name"), **host})
+        records.extend(
+            {
+                "kind": "interface",
+                "address": row.get("address"),
+                "vrf_name": row.get("vrf_name"),
+                "interface": row.get("interface") or "",
+                **host,
+            }
+            for row in addresses.get(int(h["id"]), [])
+        )
+    records.extend(
+        {
+            "kind": "ipam",
+            "address": a.get("address"),
+            "vrf_name": a.get("vrf_name"),
+            "allocation_id": a.get("id"),
+            "hostname": a.get("dns_name") or "",
+            "status": a.get("status") or "",
+            "description": a.get("description") or "",
+            "source_id": a.get("source_id"),
+            "source_name": a.get("source_name") or "",
+            "provider": a.get("provider") or "",
+        }
+        for a in allocations
+    )
+    keyed: list[tuple[tuple[int, int], dict]] = []
+    for record in records:
+        key = _address_key(record.pop("address"))
+        if key is not None and not str(record.pop("vrf_name") or "").strip():
+            keyed.append((key, record))
+    keyed.sort(key=lambda item: item[0])
+    return keyed
+
+
+@router.get("/api/dhcp/range-conflicts")
+@scoped("list")
+async def dhcp_range_conflicts_api(request: Request) -> dict:
+    """Fixed addresses inside the dynamic range of a DHCP scope, by address.
+
+    Each entry pairs a record (inventory host, device interface or IPAM
+    allocation) with one scope whose range holds its address, that scope's
+    server, and the lease that server has on the address now, if any. Only
+    enabled servers that are synced count (a collection-fed server's scopes
+    are VPN pools and site ranges). Records in a VRF and addresses inside a
+    reserved range are left out.
+    """
+    visible = await _visible_server_ids(request)
+    servers = {
+        int(s["id"]): s
+        for s in _of_servers(
+            [{**s, "server_id": s["id"]} for s in await db.list_dhcp_servers(enabled_only=True)], visible
+        )
+        if not is_collection_fed(s.get("provider"))
+    }
+    scopes: list[tuple[tuple, tuple, dict]] = []
+    for row in await db.list_dhcp_scopes():
+        bounds = _address_range(row.get("range_start"), row.get("range_end"))
+        if bounds and int(row["server_id"]) in servers:
+            scopes.append((*bounds, row))
+    if not scopes:
+        return {"conflicts": [], "total": 0}
+    scopes.sort(key=lambda item: item[0])
+    reserved = _merged_ranges(
+        [
+            bounds
+            for r in await db.list_ipam_reservations()
+            if (bounds := _address_range(r.get("start_ip"), r.get("end_ip")))
+        ]
+    )
+    reserved_starts = [start for start, _end in reserved]
+
+    # One pass over both sorted lists: ``open_scopes`` holds the ranges that
+    # have started, the one ending first on top.
+    found: list[tuple[tuple[int, int], dict, dict]] = []
+    open_scopes: list[tuple[tuple[int, int], int, dict]] = []
+    started = 0
+    for key, record in await _fixed_address_records(request):
+        while started < len(scopes) and scopes[started][0] <= key:
+            heapq.heappush(open_scopes, (scopes[started][1], started, scopes[started][2]))
+            started += 1
+        while open_scopes and open_scopes[0][0] < key:
+            heapq.heappop(open_scopes)
+        if not open_scopes:
+            continue
+        at = bisect_right(reserved_starts, key) - 1
+        if at >= 0 and key <= reserved[at][1]:
+            continue
+        found.extend((key, record, scope) for _end, _i, scope in sorted(open_scopes, key=lambda item: item[1]))
+
+    leases: dict[tuple[int, tuple[int, int]], dict] = {}
+    if found:
+        for lease in await db.list_dhcp_leases(limit=None, server_ids=set(servers)):
+            leased = _address_key(lease.get("address"))
+            if leased is not None and lease_holds_address(lease.get("state")):
+                leases[(int(lease["server_id"]), leased)] = lease
+    conflicts = []
+    for key, record, scope in found:
+        server = servers[int(scope["server_id"])]
+        current = leases.get((int(scope["server_id"]), key))
+        conflicts.append(
+            {
+                "address": str((ipaddress.IPv4Address if key[0] == 4 else ipaddress.IPv6Address)(key[1])),
+                "record": record,
+                "scope": _serialize_scope(scope),
+                "server": {"id": server["id"], "name": server["name"], "provider": server["provider"]},
+                "lease": _serialize_lease(current) if current else None,
+            }
+        )
+    return {"conflicts": conflicts, "total": len(conflicts)}
 
 
 @router.get("/api/dhcp/exhaustion")

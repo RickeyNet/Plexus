@@ -62,7 +62,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/data_validation.py`: `_objects`
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`
   - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
-  - `netcontrol/routes/dhcp.py`: `_correlate_leases_to_inventory`
+  - `netcontrol/routes/dhcp.py`: `_readable_records`
   - `netcontrol/routes/export_templates.py`: `_addresses`
   - `netcontrol/routes/ipam.py` (16): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+13)
   - `netcontrol/routes/ipam_push.py`: `push_inventory_host_allocation`

@@ -30,21 +30,16 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 
 - Created in: base schema, 0018_add_ipam_sync_tables
 - Queries (8):
-  - `routes/db/ipam.py`: `allocate_next_ip`, `capture_subnet_utilization`, `create_ipam_reservation`, `delete_ipam_reservation`, `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_reservations`, `snapshot_subnet_utilization`
-- Callers (12):
-  - `netcontrol/chatops/commands.py:_ip` uses `get_ipam_subnet_detail`
-  - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
-  - `netcontrol/routes/ipam.py:_read_overview` uses `get_ipam_overview`
-  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate` ← `api/ipam.ts:useTakeNextIp`
-  - `netcontrol/routes/ipam.py:create_ipam_reservation_api` uses `create_ipam_reservation` · `POST /api/ipam/subnets/{subnet:path}/reservations` ← `api/ipam.ts:useCreateIpamReservation`
-  - `netcontrol/routes/ipam.py:delete_ipam_reservation_api` uses `delete_ipam_reservation` · `DELETE /api/ipam/reservations/{reservation_id}` ← `api/ipam.ts:useDeleteIpamReservation`
-  - `netcontrol/routes/ipam.py:ipam_address_context_api` uses `get_ipam_overview` · `GET /api/ipam/address/{ip}` ← `api/deviceDetail.ts:useIpamAddressContext`
-  - `netcontrol/routes/ipam.py:ipam_reservations_api` uses `list_ipam_reservations` · `GET /api/ipam/subnets/{subnet:path}/reservations`
-  - `netcontrol/routes/ipam.py:ipam_subnet_detail_api` uses `get_ipam_subnet_detail` · `GET /api/ipam/subnets/{subnet:path}` ← `api/ipam.ts:useIpamSubnetDetail`
-  - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
-  - `netcontrol/routes/ipam.py:subnet_scope` uses `get_ipam_overview`
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_ipam_overview`
-- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_snapshot.py` (+11)
+  - `routes/db/ipam.py` (8): `allocate_next_ip`, `capture_subnet_utilization`, `create_ipam_reservation` (+5)
+- Callers (13 in 5 files):
+  - `netcontrol/chatops/commands.py`: `_ip`
+  - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
+  - `netcontrol/routes/dhcp.py`: `dhcp_range_conflicts_api`
+  - `netcontrol/routes/ipam.py` (9): `_read_overview`, `allocate_ip_api`, `create_ipam_reservation_api` (+6)
+  - `netcontrol/routes/topology.py`: `_build_topology`
+- Routes (8): `GET /api/dhcp/range-conflicts`, `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `DELETE /api/ipam/reservations/{reservation_id}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/subnets/{subnet:path}/reservations` (+2)
+- Requested by (6): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamReservation`, `api/ipam.ts:useDeleteIpamReservation`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useTakeNextIp`, `api/ipam.ts:useTakeUtilizationSnapshot`
+- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_dhcp.py` (+12)
 
 ## `ipam_sources`
 

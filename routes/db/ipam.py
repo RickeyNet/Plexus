@@ -2563,8 +2563,15 @@ async def set_ipam_source_sync_status(
         await db.close()
 
 
-async def list_ipam_reservations(subnet: str) -> list[dict]:
-    """Return all custom reservations for a subnet."""
+async def list_ipam_reservations(subnet: str | None = None) -> list[dict]:
+    """Custom reservations of a subnet (``None``: of every subnet)."""
+    if subnet is None:
+        db = await _dbcore.get_db(read_only=True)
+        try:
+            cursor = await db.execute("SELECT * FROM ipam_reservations ORDER BY subnet, start_ip")
+            return rows_to_list(await cursor.fetchall())
+        finally:
+            await db.close()
     try:
         net = ipaddress.ip_network(subnet, strict=False)
         subnet_key = str(net)

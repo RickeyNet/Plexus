@@ -609,6 +609,145 @@ async def test_dhcp_sync_loop_applies_a_new_interval_at_once(monkeypatch):
 # ── Searching and paging the leases ───────────────────────────────────────────
 
 
+async def _seed_server(name: str, ranges: list[tuple[str, str]], leases=(), **kwargs) -> int:
+    server = await db_module.create_dhcp_server(
+        provider=kwargs.pop("provider", "kea"), name=name, base_url="http://dhcp.example.com/", **kwargs
+    )
+    scopes = [
+        {"external_id": str(n), "subnet": "192.0.2.0/24", "range_start": start, "range_end": end}
+        for n, (start, end) in enumerate(ranges)
+    ]
+    await db_module.replace_dhcp_server_snapshot(int(server["id"]), scopes=scopes, leases=list(leases))
+    return int(server["id"])
+
+
+def _conflicts(result: dict) -> list[tuple[str, str, str]]:
+    return [(c["address"], c["record"]["kind"], c["server"]["name"]) for c in result["conflicts"]]
+
+
+def test_range_conflicts_names_each_record_scope_and_lease(monkeypatch, request):
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+
+    async def _seed():
+        await _seed_records()
+        # The range ends are inclusive; blank and backwards ranges are ignored.
+        await _seed_server(
+            "dc-kea",
+            [("192.0.2.1", "192.0.2.2"), ("198.51.100.2", "198.51.100.2"), ("", ""), ("203.0.113.9", "203.0.113.1")],
+            leases=[
+                {"address": "192.0.2.1", "mac_address": "00:00:5e:00:53:01", "state": "active"},
+                {"address": "192.0.2.2", "state": "expired"},
+            ],
+        )
+        # A second server over the same address, and an IPv6 range.
+        await _seed_server("dr-kea", [("192.0.2.2", "192.0.2.200"), ("2001:db8::1", "2001:db8::ff")])
+
+    asyncio.run(_seed())
+    body = admin.get("/api/dhcp/range-conflicts").json()
+    assert _conflicts(body) == [
+        ("192.0.2.1", "inventory", "dc-kea"),
+        ("192.0.2.1", "ipam", "dc-kea"),
+        ("192.0.2.2", "inventory", "dc-kea"),
+        ("192.0.2.2", "inventory", "dr-kea"),
+        ("198.51.100.2", "interface", "dc-kea"),
+        ("2001:db8::5", "ipam", "dr-kea"),
+    ]
+    assert body["total"] == 6
+    first = body["conflicts"][0]
+    assert first["record"]["hostname"] == "near-sw"
+    assert (first["scope"]["range_start"], first["scope"]["range_end"]) == ("192.0.2.1", "192.0.2.2")
+    assert first["server"]["provider"] == "kea"
+    assert first["lease"]["mac_address"] == "00:00:5e:00:53:01"
+    # An expired lease holds nothing, and another server's lease is not this one's.
+    assert [c["lease"] for c in body["conflicts"][2:4]] == [None, None]
+    assert body["conflicts"][4]["record"]["interface"] == "Vlan10"
+
+
+def test_range_conflicts_leaves_out_what_is_no_conflict(monkeypatch, request):
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+
+    async def _seed():
+        group_id = await db_module.create_group("lab")
+        await db_module.add_host(group_id, "plain-sw", "192.0.2.10")
+        await db_module.add_host(group_id, "vrf-sw", "192.0.2.11", vrf_name="blue")
+        host_id = await db_module.add_host(group_id, "vrf-port-sw", "203.0.113.10")
+        await db_module.replace_host_bindings(
+            host_id,
+            [
+                {
+                    "interface": "Vlan20",
+                    "interface_key": "vlan20",
+                    "address": "192.0.2.12",
+                    "prefix_length": 24,
+                    "network": "192.0.2.0/24",
+                    "vrf_name": "blue",
+                    "role": "primary",
+                    "protocol": "",
+                    "svi_vid": 20,
+                }
+            ],
+            {},
+        )
+        source = await db_module.get_or_create_builtin_ipam_source()
+        await db_module.create_local_ipam_allocation(source["id"], "192.0.2.0/24", "192.0.2.13", vrf_name="blue")
+        await db_module.create_local_ipam_allocation(source["id"], "192.0.2.0/24", "192.0.2.20")
+        await db_module.create_local_ipam_allocation(source["id"], "192.0.2.0/24", "192.0.2.30")
+        await db_module.create_ipam_reservation("192.0.2.0/24", "192.0.2.20", "192.0.2.29")
+        ranges = [("192.0.2.1", "192.0.2.99")]
+        await _seed_server("off-kea", ranges, enabled=False)
+        for provider in ("opnsense", "cato", "meraki"):
+            await _seed_server(f"fed-{provider}", ranges, provider=provider)
+
+    asyncio.run(_seed())
+    assert admin.get("/api/dhcp/range-conflicts").json() == {"conflicts": [], "total": 0}
+    asyncio.run(_seed_server("on-kea", [("192.0.2.1", "192.0.2.99")]))
+    assert _conflicts(admin.get("/api/dhcp/range-conflicts").json()) == [
+        ("192.0.2.10", "inventory", "on-kea"),
+        ("192.0.2.30", "ipam", "on-kea"),
+    ]
+
+
+def test_range_conflicts_of_a_scoped_caller(monkeypatch, request):
+    from mcp_helpers import admin_client, user_client
+
+    admin = admin_client(monkeypatch, request)
+
+    async def _seed():
+        ids = await _seed_records()
+        ids["server"] = await _seed_server(
+            "dc-kea", [("192.0.2.1", "192.0.2.9"), ("198.51.100.1", "198.51.100.9"), ("203.0.113.1", "203.0.113.9")]
+        )
+        return ids
+
+    ids = asyncio.run(_seed())
+    reader = user_client(admin, "dhcp-ranges", features=["ipam"], read_groups=[ids["near_group"]])
+    # A DHCP server is in no group, so a scoped caller sees no conflict.
+    assert reader.get("/api/dhcp/range-conflicts").json() == {"conflicts": [], "total": 0}
+
+    # Should a caller read the server, only the records it reads are named.
+    scope = ObjectScope(
+        unrestricted=False,
+        read_groups=frozenset({ids["near_group"]}),
+        rules=(ScopeRule("ipam_allocation", "tenant", ids["tenant"]),),
+    )
+
+    async def _servers(_request):
+        return {ids["server"]}
+
+    monkeypatch.setattr(dhcp_routes, "_visible_server_ids", _servers)
+    found = _conflicts(asyncio.run(dhcp_routes.dhcp_range_conflicts_api(scope)))
+    assert found == [
+        ("192.0.2.1", "inventory", "dc-kea"),
+        ("192.0.2.1", "ipam", "dc-kea"),
+        ("198.51.100.1", "interface", "dc-kea"),
+        ("203.0.113.1", "ipam", "dc-kea"),
+    ]
+
+
 def _seed_leases() -> tuple[int, int]:
     """Two servers; their ids. MACs are stored as various collections wrote them."""
 

@@ -931,6 +931,24 @@ the device whose host or interface address it is. `server_id` narrows to one
 server. Users limited to some inventory groups, tenants or sites get no
 leases.
 
+### Fixed addresses in a dynamic range
+
+A server can lease an address of its dynamic range to any device, so a device
+with that address set by hand can end up in a conflict.
+`GET /api/dhcp/range-conflicts` lists such addresses: `conflicts`, ordered by
+address, and `total`. Each entry has the `address`, the `record` that has it
+(`kind` `inventory`, `interface` or `ipam`, the latter local or synced from an
+external source, whatever its status), the `scope` whose range holds it, that
+scope's `server`, and `lease`, the lease the server has on the address now
+(`null` when none). An address with several records, or in the range of
+several scopes, has one entry for each pair.
+
+Only enabled servers count, and not those a Map source feeds (OPNsense, Cato
+and the others above): their scopes are VPN pools and site ranges. Addresses
+in a [reserved range](#reserve-a-range) and records in a VRF are left out.
+Users limited to some inventory groups, tenants or sites get no entries, as
+for the DHCP servers themselves.
+
 ### Searching DHCP leases
 
 `GET /api/dhcp/leases` answers one page of `leases`, ordered by address, and
@@ -1123,6 +1141,7 @@ GET    /api/dhcp/sync-config
 PUT    /api/dhcp/sync-config               {enabled?, interval_seconds?}
 GET    /api/dhcp/leases                    ?q=&server_id=&scope_subnet=&limit=&offset=
 GET    /api/dhcp/exhaustion
+GET    /api/dhcp/range-conflicts
 GET    /api/dhcp/correlation               ?server_id=&limit=
 GET    /api/ipam/namespaces[?q=]
 POST   /api/ipam/namespaces                 {name, description?}
