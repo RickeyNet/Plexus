@@ -694,45 +694,90 @@ async def get_seen_addresses(
 _ALL_SIGHTINGS_DAYS = 36500
 
 
+# The addresses one query of ``_last_seen_times`` asks for.
+_SIGHTING_IN_LIMIT = 1000
+
+
+def _sighting_batches(addresses: Iterable[_Address]) -> list[tuple[list[str], bool]]:
+    """``addresses`` as the batches ``_last_seen_times`` asks for, each the
+    IPv4 texts of one query and whether it also reads every IPv6 row (the
+    first batch only, when an IPv6 address is asked for)."""
+    wanted = set(addresses)
+    texts = sorted(str(addr) for addr in wanted if addr.version == 4)
+    batches = [texts[i : i + _SIGHTING_IN_LIMIT] for i in range(0, len(texts), _SIGHTING_IN_LIMIT)] or [[]]
+    any_v6 = any(addr.version == 6 for addr in wanted)
+    return [(batch, any_v6 and index == 0) for index, batch in enumerate(batches) if batch or (any_v6 and index == 0)]
+
+
+def _sighting_condition(columns: Mapping[int, str], texts: list[str], any_v6: bool) -> tuple[str, tuple]:
+    """An SQL condition (with its parameters) that keeps the rows whose
+    IPv4 column (``columns[4]``) is one of ``texts`` and, with ``any_v6``,
+    those whose IPv6 column holds IPv6 text (``_address_pattern``: its
+    spelling is not fixed, so the caller picks the addresses)."""
+    parts: list[str] = []
+    if texts:
+        parts.append(f"{columns[4]} IN ({','.join('?' * len(texts))})")
+    if any_v6:
+        parts.append(f"{columns[6]} LIKE '%:%'")
+    return " AND (" + " OR ".join(parts) + ")", tuple(texts)
+
+
 async def _last_seen_times(
-    db, group_ids: Iterable[int] | None, interface_vrfs: Mapping[tuple[int, str], str]
+    db,
+    group_ids: Iterable[int] | None,
+    interface_vrfs: Mapping[tuple[int, str], str],
+    addresses: Iterable[_Address],
 ) -> dict[_Address, list[tuple[str, str]]]:
-    """Per address, ``(vrf, when)`` of the sightings still stored, however
-    old (``_seen_filters``; ``group_ids`` as there), ``when`` as
-    ``utc_text``; ``interface_vrfs`` as for ``_seen_addresses``."""
-    filters = _seen_filters(group_ids, None, days=_ALL_SIGHTINGS_DAYS)
+    """Per address of ``addresses``, ``(vrf, when)`` of its sightings still
+    stored, however old (``_seen_filters``; ``group_ids`` as there), ``when``
+    as ``utc_text``; ``interface_vrfs`` as for ``_seen_addresses``.
+
+    Only the rows of those addresses are read: an IPv4 address by its text
+    (``_SIGHTING_IN_LIMIT`` a query), IPv6 rows all at once when one is asked
+    for. The cloud resources, which hold their addresses in JSON, are read
+    whole (current rows only: ``SEEN_CURRENT_ONLY``)."""
+    wanted = set(addresses)
     found: dict[_Address, list[tuple[str, str]]] = {}
+    if not wanted:
+        return found
+    filters = _seen_filters(group_ids, None, days=_ALL_SIGHTINGS_DAYS)
 
     def add(vrf: str, text: object, when: object) -> None:
         addr = _parse_address(text)
         stamp = utc_text(when)
-        if addr is not None and stamp:
+        if addr in wanted and stamp:
             found.setdefault(addr, []).append((vrf, stamp))
 
-    cursor = await db.execute(
-        "SELECT a.vrf, a.ip_address, a.host_id, a.interface_name, MAX(a.last_seen) AS seen FROM arp_table a"
-        + filters.arp.sql  # nosec B608 - fixed fragments, placeholders only
-        + " GROUP BY a.vrf, a.ip_address, a.host_id, a.interface_name",
-        filters.arp.params,
-    )
-    for row in rows_to_list(await cursor.fetchall()):
-        learned_on = (int(row["host_id"]), interface_key(str(row.get("interface_name") or "")))
-        add(_vrf_of(row, "vrf") or interface_vrfs.get(learned_on, ""), row.get("ip_address"), row.get("seen"))
-    if filters.lease is not None:
+    for texts, any_v6 in _sighting_batches(wanted):
+        only, only_params = _sighting_condition({4: "a.ip_address", 6: "a.ip_address"}, texts, any_v6)
         cursor = await db.execute(
-            "SELECT l.address, l.discovered_at FROM dhcp_leases l" + filters.lease.sql,  # nosec B608 - fixed fragments, placeholders only
-            filters.lease.params,
+            "SELECT a.vrf, a.ip_address, a.host_id, a.interface_name, MAX(a.last_seen) AS seen FROM arp_table a"
+            + filters.arp.sql  # nosec B608 - fixed fragments, placeholders only
+            + only
+            + " GROUP BY a.vrf, a.ip_address, a.host_id, a.interface_name",
+            (*filters.arp.params, *only_params),
         )
         for row in rows_to_list(await cursor.fetchall()):
-            add("", row.get("address"), row.get("discovered_at"))
-    if filters.client is not None:
-        cursor = await db.execute(
-            "SELECT c.ip_address, c.ip6_address, c.last_seen FROM meraki_clients c" + filters.client.sql,  # nosec B608 - fixed fragments, placeholders only
-            filters.client.params,
-        )
-        for row in rows_to_list(await cursor.fetchall()):
-            for column in _CLIENT_ADDRESS_COLUMNS.values():
-                add("", row.get(column), row.get("last_seen"))
+            learned_on = (int(row["host_id"]), interface_key(str(row.get("interface_name") or "")))
+            add(_vrf_of(row, "vrf") or interface_vrfs.get(learned_on, ""), row.get("ip_address"), row.get("seen"))
+        if filters.lease is not None:
+            only, only_params = _sighting_condition({4: "l.address", 6: "l.address"}, texts, any_v6)
+            cursor = await db.execute(
+                "SELECT l.address, l.discovered_at FROM dhcp_leases l" + filters.lease.sql + only,  # nosec B608 - fixed fragments, placeholders only
+                (*filters.lease.params, *only_params),
+            )
+            for row in rows_to_list(await cursor.fetchall()):
+                add("", row.get("address"), row.get("discovered_at"))
+        if filters.client is not None:
+            client_columns = {version: f"c.{column}" for version, column in _CLIENT_ADDRESS_COLUMNS.items()}
+            only, only_params = _sighting_condition(client_columns, texts, any_v6)
+            cursor = await db.execute(
+                "SELECT c.ip_address, c.ip6_address, c.last_seen FROM meraki_clients c" + filters.client.sql + only,  # nosec B608 - fixed fragments, placeholders only
+                (*filters.client.params, *only_params),
+            )
+            for row in rows_to_list(await cursor.fetchall()):
+                for column in _CLIENT_ADDRESS_COLUMNS.values():
+                    add("", row.get(column), row.get("last_seen"))
     if filters.cloud is not None:
         cursor = await db.execute(
             "SELECT cr.resource_type, cr.metadata_json, cr.updated_at FROM cloud_resources cr" + filters.cloud.sql,  # nosec B608 - fixed fragments, placeholders only
@@ -3288,7 +3333,6 @@ async def list_reclaimable_allocations(
         hosts += rows_to_list(await cursor.fetchall())
         interface_vrfs = {(int(r["host_id"]), interface_key(str(r["interface"]))): _vrf_of(r) for r in interfaces}
         seen_pairs = await _seen_addresses(db, days=days, interface_vrfs=interface_vrfs)
-        sightings = await _last_seen_times(db, group_ids, interface_vrfs)
     finally:
         await db.close()
     taken = [*seen_pairs]
@@ -3301,6 +3345,7 @@ async def list_reclaimable_allocations(
 
     silent: dict[tuple[_Network, str], bool] = {}
     found: list[tuple[tuple[int, int], dict]] = []
+    listed: dict[int, _Address] = {}
     for row in candidates:
         addr = _parse_address(row.get("address"))
         if addr is None:
@@ -3327,13 +3372,24 @@ async def list_reclaimable_allocations(
                     "description": row.get("description") or "",
                     "tenant_id": row.get("tenant_id"),
                     "allocated_at": utc_text(row.get("discovered_at")),
-                    "last_seen": max(
-                        (when for seen_vrf, when in sightings.get(addr, ()) if _may_be_in_vrf(vrf, (seen_vrf,))),
-                        default=None,
-                    ),
+                    "last_seen": None,
                 },
             )
         )
+        listed[int(row["id"])] = addr
+    if listed:
+        # Only the listed addresses need their older sightings.
+        db = await _dbcore.get_db(read_only=True)
+        try:
+            sightings = await _last_seen_times(db, group_ids, interface_vrfs, listed.values())
+        finally:
+            await db.close()
+        for _key, item in found:
+            times = sightings.get(listed[int(item["id"])], ())
+            item["last_seen"] = max(
+                (when for seen_vrf, when in times if _may_be_in_vrf(item["vrf_name"], (seen_vrf,))),
+                default=None,
+            )
     found.sort(key=lambda item: (item[0], item[1]["vrf_name"], item[1]["id"]))
     return {
         "allocations": [item for _key, item in found],

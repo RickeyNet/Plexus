@@ -358,3 +358,61 @@ def test_an_older_sighting_is_the_last_seen(admin, router):
     _arp(router, "192.0.2.100", interface="Vlan10")
     asyncio.run(_write("UPDATE arp_table SET last_seen = ? WHERE ip_address = ?", (_ago(45), "192.0.2.100")))
     assert _get(admin)["allocations"][0]["last_seen"][:10] == _ago(45)[:10]
+
+
+def test_the_last_seen_of_each_source_is_read_for_the_listed_addresses_only(admin, router, monkeypatch):
+    """Older sightings are asked for by address, a batch at a time; an IPv6
+    address is found under any spelling."""
+    from routes.db import ipam as ipam_db
+
+    monkeypatch.setattr(ipam_db, "_SIGHTING_IN_LIMIT", 1)
+    for n in (51, 52, 53, 55):
+        _allocate(admin, f"192.0.2.{n}")
+    _allocate(admin, "2001:db8:0:10::50", subnet=V6)
+    server = asyncio.run(db_module.create_dhcp_server(provider="kea", name="dhcp-lab"))
+    account = asyncio.run(db_module.create_cloud_account(provider="aws", name="cloud-lab"))
+    org = asyncio.run(db_module.create_meraki_org("Example Branches", org_id="example-branches"))
+    asyncio.run(
+        _write(
+            "INSERT INTO dhcp_leases (server_id, address, state, discovered_at) VALUES (?, ?, ?, ?)",
+            (server["id"], "192.0.2.51", "active", _ago(20)),
+        )
+    )
+    asyncio.run(
+        _write(
+            """INSERT INTO meraki_clients (org_ref, network_id, mac_address, ip_address, last_seen)
+               VALUES (?, 'N_100', ?, ?, ?)""",
+            (org["id"], MAC, "192.0.2.52", _ago(21)),
+        )
+    )
+    asyncio.run(
+        _write(
+            """INSERT INTO cloud_resources (account_id, provider, resource_uid, resource_type, metadata_json, updated_at)
+               VALUES (?, 'aws', 'aws:instance:i-0example', 'instance', ?, ?)""",
+            (account["id"], json.dumps({"private_ip": "192.0.2.53"}), _ago(22)),
+        )
+    )
+    _arp(router, "2001:DB8:0:10:0:0:0:50", days=23, interface="Vlan10")
+    _arp(router, "2001:db8:0:10::99", interface="Vlan10")
+    _arp(router, "192.0.2.77", days=24, interface="Vlan10")  # no allocation: not asked for
+    seen = {a["address"]: (a["last_seen"] or "")[:10] for a in _get(admin, days=19)["allocations"]}
+    assert seen == {
+        "192.0.2.51": _ago(20)[:10],
+        "192.0.2.52": _ago(21)[:10],
+        "192.0.2.53": _ago(22)[:10],
+        "192.0.2.55": "",
+        "2001:db8:0:10::50": _ago(23)[:10],
+    }
+
+    async def times(*addresses: str) -> set[str]:
+        import ipaddress
+
+        conn = await db_module.get_db(read_only=True)
+        try:
+            found = await ipam_db._last_seen_times(conn, None, {}, [ipaddress.ip_address(a) for a in addresses])
+        finally:
+            await conn.close()
+        return {str(addr) for addr in found}
+
+    assert asyncio.run(times("192.0.2.51", "192.0.2.55")) == {"192.0.2.51"}
+    assert asyncio.run(times()) == set()
