@@ -287,10 +287,13 @@ applies.
   8000 rules from 25.2.1.
 
 **A failed or unexpected reload during the install.** The router recovers to the
-old software by itself only below 25.2.1, and in the transactional case above.
-The 8000 guide's caveat CSCwq98264, listed for 25.2.1 and 25.3.1, says there is
-"no automatic recovery back to start software if unexpected reload occurs during
-install". For other upgrades to 25.2.1 or later:
+old software by itself only when both releases are below 25.2.1, and in the
+transactional case above. The 8000 guide's caveat CSCwq98264, listed for 25.2.1
+and 25.3.1, says there is "no automatic recovery back to start software if
+unexpected reload occurs during install". The guide's caveat tables for those
+releases list it for downgrades as well as upgrades, including downgrades to
+releases below 25.2.1. For every other change from or to 25.2.1 or later,
+upgrade or downgrade:
 
 - **Back on the target:** Plexus cannot tell this reload from the planned one. It
   runs every check in Verify and the comparison, logs
@@ -298,9 +301,9 @@ install". For other upgrades to 25.2.1 or later:
   the install state. Anything unread holds the device (or, if already committed,
   fails it). The operator reads that history before clicking Commit.
 - **Not back within the wait:** the device fails with "The router did not come
-  back. On this release it may not recover by itself: check it on the console".
-  Plexus sends nothing more. The operator recovers it by hand, with PXE or USB
-  if it cannot boot.
+  back. After this release change it may not recover by itself: check it on the
+  console". Plexus sends nothing more. The operator recovers it by hand, with
+  PXE or USB if it cannot boot.
 - **Back on the old release:** the device fails, as for any release.
 
 **Going back** after a commit is a new campaign with the previous ISO. On a Cisco
@@ -420,8 +423,9 @@ addresses. Local runs cover these files; the full suite is CI's.
 - Rollback text for each row: 24.1.2 to 24.4.2, 24.4.2 to 25.2.1, 25.2.1 to
   25.4.1 (may not return) and 25.4.1 to a later release (returns, with the
   "do not reload" warning).
-- To 25.2.1 or later: a router that never returns gets the console text; one
-  back on the target with an unreadable install state is held.
+- From or to 25.2.1 or later: a router that never returns gets the console text,
+  on 24.4.2 to 25.2.1 and on the downgrade 25.2.1 to 24.4.2; one back on the
+  target with an unreadable install state is held.
 - Interrupted activate with an open install holds.
 
 **`tests/test_device_state.py`**: each new XR parser; `mac` and the switching
