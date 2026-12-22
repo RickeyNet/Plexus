@@ -194,6 +194,19 @@ during ISSU is **Unconfirmed**: success is decided by the version and install
 status, never by the switch having gone offline. The guide gives under 120 s of
 control-plane downtime for standard ISSU on top-of-rack switches.
 
+**Reload still needed after ISSU.** The 10.6(x) guide says, of `install all`
+with `non-disruptive`: from 10.5(3)F the new BIOS and EPLD are programmed, but
+a switch reload is required for them to take effect. So when an ISSU to
+10.5(3)F or later is verified, the device is marked verified with a `warn`
+event: "Reload still needed: the new BIOS and EPLD take effect only after the
+switch is reloaded" (BIOS only when `skip-epld` was on). Plexus does not reload
+the switch for it; the operator picks the time. The ISSU option's help text
+says this before the campaign starts. Verify takes it from the campaign's
+stored ISSU option and target, so a Plexus restart does not lose it. An
+**Upgrade EPLD** step that sends nothing does not withdraw the warning; how
+its preview and `show version module <slot> epld` read between the ISSU and
+the reload is **Unconfirmed**.
+
 **EPLD images.** From 10.5(3)F the EPLD image is inside the NX-OS image.
 
 - From 10.5(3)F onward, `install all` upgrades NX-OS and EPLD together,
@@ -426,6 +439,9 @@ invented, with names such as `lab-nx-01` and `192.0.2.0/24` addresses.
   - a failure line adds the failure reason; a dropped session goes to Verify;
   - hold option ignored with the `warn`; a failed comparison fails the device;
   - restart after the reload: compares instead of skipping;
+  - ISSU to 10.5(3)F or later warns that a reload is still needed, also after a
+    restart; `skip-epld` names BIOS only; no such warning after a disruptive
+    upgrade or for an older target;
   - EPLD: nothing sent when nothing needs it; `y` sent once to the `[n]`
     question; `n` for a module not upgradable; no question means failure;
   - peer-link and keep-alive down after the first peer: it is not failed, the
