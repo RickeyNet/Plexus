@@ -104,7 +104,20 @@ Configure > Rules (Kind Vendor alert feeds) with the Cato checks.
 `--wait-text "Acknowledge all matching ("` fails because the precondition is
 missing (see Gotchas); do not replace it with Acknowledge page.
 
-Show commands: needs the SSH stand-in and the credential owner of
+Show commands, on a sweep database (`seeded_app.py start`, then the backend
+through `seeded_app.py backend --port <api>`): the open CPU alert of
+`inv-cli-1` (its id: Monitoring > Alerts, search `inv-cli-1`, **Details**).
+The default credential is the admin's Invented login, so no credential is
+chosen. Proved 2026-12-22 with the new interface on:
+
+```
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name alert-commands \
+  --goto /monitoring/alerts/<id> --wait-text "Not run for this alert yet." --wait-text "Invented login" \
+  --click-text "Run Show Commands" --wait-text "View Output" --absent-text "No credential configured" --shot run \
+  --click-text "View Output" --wait-text "Invented answer of inv-cli-1 to: show" --shot output
+```
+
+On a demo database (no sweep data) it needs the SSH stand-in and the credential owner of
 [show-commands.md](show-commands.md), and an alert other than `host_down`
 (which has no commands), such as a `cpu` one raised in the backend process
 with `db.create_monitoring_alert`:

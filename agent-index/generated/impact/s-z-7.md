@@ -31,7 +31,7 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - (+16 files)
 - Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
 - Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+94)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+95)
 
 ## `validation_rules`
 

@@ -7318,9 +7318,9 @@ code {
     }
 }
 
-/* Form and dashboard pages (data-page-width set in App.tsx) sit in a centred
-   column at most 1280px wide. The grid stays on the full page area, and the
-   top band keeps its full width. Tables, maps and canvases run full width. */
+/* Form pages (data-page-width set in App.tsx) sit in a centred column at most
+   1280px wide. The grid stays on the full page area, and the top band keeps
+   its full width. The Dashboard, tables, maps and canvases run full width. */
 [data-ui="next"] .main-content[data-page-width="narrow"] > :not(.shell-topbar) {
     max-width: 1280px;
     margin-left: auto;
@@ -8028,6 +8028,14 @@ code {
     min-width: 16rem;
 }
 
+/* Received messages: the one-line Sample cell held 24rem, so at 1280px the
+   table was 65px wider than its card and Create rule was cut off. Scale the
+   cell with the window (the full message stays in its tooltip); !important
+   because the 24rem is an inline style. */
+[data-ui="next"] table[aria-label="Unmatched syslog messages"] td:nth-child(6) {
+    max-width: clamp(12rem, 20vw, 24rem) !important;
+}
+
 /* Phone: a toolbar label sits above its field instead of dangling at the end of
    the previous row (Availability > Integrations Period, Source, Organization).
    Only a label that sits beside its field: a label that wraps its own checkbox
@@ -8335,18 +8343,20 @@ code {
 }
 
 /* Create Alert Suppression on a phone: Starts At and Ends At sat side by side and the
-   second date field ran past the dialog edge; stack them. */
+   second date field ran past the dialog edge; stack them. The row carries its own class so
+   no other form with a date-time field in a flex row is restacked. */
 @media (max-width: 640px) {
-  [data-ui="next"] form[id] > div[style*="display: flex"]:has(input[type="datetime-local"]) {
+  [data-ui="next"] .suppression-window-row {
     flex-direction: column;
   }
 }
 
 /* Instruction set card on a phone: the title column had a zero flex basis, so the four
    action buttons took the whole row and the title was squeezed under them; give the title a
-   basis so the buttons wrap below it. */
+   basis so the buttons wrap below it. The title column carries a class so the rule does not
+   depend on the card's inline styles (which still set flex, hence !important). */
 @media (max-width: 640px) {
-  [data-ui="next"] .card-sm > div[style*="justify-content: space-between"] > div[style*="min-width: 0"] {
+  [data-ui="next"] .card-sm .template-card-title {
     flex: 1 1 12rem !important;
   }
 }

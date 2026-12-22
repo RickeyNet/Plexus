@@ -140,8 +140,6 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 
 - `BackupsTab.tsx`: exports BackupsTab
 - `CampaignFormModal.tsx`: exports CampaignFormModal
-- `CampaignFormModal.tsx`: exports CampaignFormModal
-- `CampaignFormModal.tsx`: exports CampaignFormModal
 - `CampaignViewerModal.tsx` **[large: ~1k lines]**: exports CampaignViewerModal
 - `CampaignsTab.tsx`: exports CampaignsTab
 - `DeviceUpgradeLogModal.tsx`: exports DeviceUpgradeLogModal

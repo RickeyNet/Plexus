@@ -158,4 +158,4 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp_adapters.py:collection_fed_server` uses `list_dhcp_servers`
   - `netcontrol/routes/lease_feed.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `replace_dhcp_server_snapshot`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+4)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+5)

@@ -214,5 +214,3 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 - `UpgradeStateSection.test.tsx`
 - `helpers.test.ts`
-- `helpers.test.ts`
-- `helpers.test.ts`
