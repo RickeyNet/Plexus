@@ -99,14 +99,14 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - (+4 files)
-- Callers (78 in 36 files):
+- Callers (79 in 37 files):
   - `netcontrol/routes/monitoring.py` (31): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+28)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
-  - (+30 files)
+  - (+31 files)
 - Routes (24): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+18)
 - Requested by (24): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+18)
 - Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+79)

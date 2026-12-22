@@ -168,6 +168,86 @@ def test_a_stop_after_the_alert_went_out_does_not_raise_it_twice(lan, monkeypatc
     assert [a["occurrence_count"] for a in _open()] == [2]  # counted on, one alert
 
 
+def test_deleting_the_alert_device_raises_the_alert_on_another(lan):
+    async def _third() -> int:
+        group_id = (await db_module.get_host(lan["hosts"][0]))["group_id"]
+        host_id = await db_module.add_host(group_id, "sw-conflict-03", "203.0.113.3")
+        binding = {
+            "interface": "Vlan10",
+            "interface_key": "vlan10",
+            "address": "192.0.2.3",
+            "prefix_length": 24,
+            "network": SUBNET,
+            "vrf_name": "",
+            "role": "primary",
+            "protocol": "ipv4",
+            "svi_vid": 10,
+        }
+        assert await db_module.replace_host_bindings(host_id, [binding], {})
+        return host_id
+
+    async def _learn_third(host_id: int) -> None:
+        entries = [
+            {"ip_address": ADDRESS, "mac_address": MAC_A, "interface_name": "Vlan10", "vrf": ""},
+            {"ip_address": "192.0.2.9", "mac_address": "00:11:22:33:44:09", "interface_name": "Vlan10", "vrf": ""},
+        ]
+        await db_module.upsert_arp_entries_batch(host_id, entries)
+
+    third = asyncio.run(_third())
+    _learn(lan)
+    asyncio.run(_learn_third(third))
+    _pass()
+    assert _pass()["raised"] == 1
+    assert [a["host_id"] for a in _open()] == [lan["hosts"][0]]
+    # While the alert is there, a pass raises nothing.
+    assert _pass()["raised"] == 0
+    assert [a["occurrence_count"] for a in _alerts()] == [1]
+
+    asyncio.run(db_module.remove_host(lan["hosts"][0]))
+    assert _alerts() == []
+    # The other two devices still see the conflict: alerted again at once.
+    assert _pass() == {"conflicts": 1, "raised": 1, "resolved": 0, "suppressed": 0}
+    (alert,) = _open()
+    assert alert["host_id"] in (lan["hosts"][1], third)
+    assert _pass()["raised"] == 0
+    assert [a["occurrence_count"] for a in _alerts()] == [1]
+
+
+def test_an_acknowledged_alert_is_not_raised_again(lan):
+    _learn(lan)
+    _pass()
+    _pass()
+
+    async def _acknowledge() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "UPDATE monitoring_alerts SET acknowledged = 1, acknowledged_by = 'operator',"
+                " acknowledged_at = datetime('now') WHERE metric = ?",
+                (conflicts.METRIC,),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_acknowledge())
+    assert _pass()["raised"] == 0
+    assert [(a["acknowledged"], a["occurrence_count"]) for a in _alerts()] == [(1, 1)]
+
+
+def test_alerts_that_cannot_be_read_leave_the_conflict_raised(lan, monkeypatch):
+    _learn(lan)
+    _pass()
+    _pass()
+
+    async def _fails(*args, **kwargs) -> list[str]:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(db_module, "list_open_monitoring_alert_keys", _fails)
+    assert _pass()["raised"] == 0
+    assert [a["occurrence_count"] for a in _alerts()] == [1]
+
+
 def test_a_suppression_holds_the_alert_until_it_ends(lan):
     async def _suppress() -> int:
         return await db_module.create_alert_suppression(

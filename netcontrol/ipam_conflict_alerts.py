@@ -17,6 +17,10 @@ did), and that device's and global suppressions of the metric apply. A
 suppressed or failed alert is tried again at the next pass. Its message and
 dedup key hold no MAC address: alerts are read without the MAC Tracking
 feature, which the conflict list asks for them.
+
+Deleting the alert's device from the inventory deletes the alert with it.
+A conflict the other devices still see is then alerted again, on one of
+them, by the next pass.
 """
 
 from __future__ import annotations
@@ -125,6 +129,21 @@ async def _resolve(key: str) -> bool:
     return True
 
 
+async def _alert_gone(entries: list[dict]) -> set[str]:
+    """The keys of ``entries`` marked raised whose alert is neither open nor
+    held by an acknowledgement: its device was deleted, and the alert with
+    it. None when the alerts cannot be read (asked again next pass)."""
+    keys = {entry["key"] for entry in entries if entry["raised"]}
+    if not keys:
+        return set()
+    try:
+        live = await db.list_open_monitoring_alert_keys(None, METRIC, alert_type=ALERT_TYPE, include_held=True)
+    except Exception as exc:  # noqa: BLE001 - best effort, tried again next pass
+        LOGGER.warning("ipam conflicts: reading the open alerts failed: %s", type(exc).__name__)
+        return set()
+    return keys - set(live)
+
+
 async def _raise(entry: dict, gateways: dict) -> str:
     """``raised``, ``suppressed`` or ``failed``."""
     from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
@@ -183,6 +202,10 @@ async def evaluate_conflict_alerts() -> dict[str, int]:
             entry.update(key=_new_key(entry, taken), passes=1, raised=False)
             taken.add(entry["key"])
         current.append(entry)
+    gone = await _alert_gone(current)
+    for entry in current:
+        if entry["key"] in gone:
+            entry["raised"] = False
 
     # Kept before an alert goes out: the key stays the same after a restart,
     # so the alert already open for it is not raised again.

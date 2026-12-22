@@ -1266,6 +1266,9 @@ After each scheduled pass Plexus also reads the addresses
 - The alert is raised on a device that sees the conflict: the subnet's
   gateway when it is one of them. It names the address, subnet and VRF; the
   MAC addresses are in IPAM, for users with `mac-tracking`.
+- Deleting that device from the inventory deletes the alert with it. If other
+  devices still see the conflict, the next pass raises the alert again on one
+  of them.
 - An acknowledged alert is not raised again while the conflict lasts. An
   alert suppression of the metric **IPAM Address Conflict** (on the alert's
   device, its group, or global) holds the alert back; it is raised by the
