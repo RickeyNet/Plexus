@@ -379,6 +379,7 @@ Each stops before anything is changed. None has an override unless it names one.
 | The REST API cannot be reached, refuses the login or is read-only | The upload cannot be done; names the setting to check |
 | The target release is older than the running one | Downgrades are done by hand (see Rollback) |
 | A VSF member is missing or unhealthy | Stack not healthy (`allow_degraded_chassis` lifts it) |
+| Any VSX member, until the `vsx update-software` prompts are captured on a lab pair (see VSX pairs) | VSX pairs cannot be upgraded yet |
 | One VSX member without the other, different slots, ISL out of sync, or releases that differ | The pair is not ready |
 | ISSU option on | ISSU not supported on this platform |
 | Parts need a non-failsafe update and `allow_unsafe_updates` is off | Names the parts and the option |
