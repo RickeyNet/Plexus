@@ -143,6 +143,7 @@
 ## netcontrol/integrations/opnsense/
 
 - `__init__.py`: OPNsense firewall - topology collection (read-only, phase 1).
+- `address_use.py`: OPNsense addresses in use: the connected OpenVPN clients' tunnel addresses as the leases, and the OpenVPN tunnel networks as the scopes, of…
 - `certificates.py`: OPNsense certificates and certificate authorities, for expiry tracking.
 - `client.py`: OPNsense API client - paced, read-only.
 - `collector.py`: OPNsense collector - gathers every payload a topology build needs.

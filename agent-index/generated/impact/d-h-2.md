@@ -13,7 +13,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_seeded_app_extras.py`
+- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_opnsense_openvpn_address_use.py`, `tests/test_seeded_app_extras.py`
 
 ## `dhcp_scopes`
 
@@ -29,7 +29,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
 - Routes (7): `GET /api/dhcp/exhaustion`, `GET /api/dhcp/range-conflicts`, `GET /api/dhcp/scopes`, `GET /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}` (+1)
 - Requested by (6): `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpExhaustion`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useDhcpScopes`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_vpn_pool_address_use.py` (+2)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_opnsense_openvpn_address_use.py` (+3)
 
 ## `dhcp_servers`
 
@@ -46,7 +46,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
 - Routes (6): `GET /api/dhcp/range-conflicts`, `GET /api/dhcp/servers`, `POST /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}`, `PATCH /api/dhcp/servers/{server_id}`
 - Requested by (5): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+4)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+5)
 
 ## `discovery_crawl_finds`
 
@@ -167,17 +167,3 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/flow_collector.py:_flush_application_names` uses `upsert_flow_application_names`
   - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_application_names`
-
-## `flow_exporters`
-
-- Created in: base schema, 0036_add_flow_exporters
-- Queries (4):
-  - `routes/db/flows.py`: `list_flow_exporters`, `relink_flow_exporters`, `update_flow_exporter_host_id`, `upsert_flow_exporter`
-- Callers (6):
-  - `netcontrol/mcp/tools/traffic.py:get_top_talkers` uses `list_flow_exporters`
-  - `netcontrol/routes/flow_collector.py:_flush_exporter_stats` uses `upsert_flow_exporter`
-  - `netcontrol/routes/flow_collector.py:api_flow_exporters` uses `list_flow_exporters` · `GET /api/flows/exporters` ← `api/networkTools.ts:useFlowExporters` (used by `pages/DeviceDetail/FlowTab.tsx`, `pages/NetworkTools/TrafficAnalysis.tsx`)
-  - `netcontrol/routes/flow_collector.py:on_host_changed` uses `update_flow_exporter_host_id`
-  - `netcontrol/routes/flow_collector.py:sync_exporter_hosts` uses `relink_flow_exporters`
-  - `netcontrol/routes/opnsense_netflow.py:_exporter_rows` uses `list_flow_exporters`
-- Candidate tests: `tests/test_flow_collector.py`, `tests/test_opnsense_netflow.py`, `tests/test_remote_poller_checks.py`

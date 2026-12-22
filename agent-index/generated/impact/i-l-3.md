@@ -39,7 +39,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology.py`: `_build_topology`
 - Routes (8): `GET /api/dhcp/range-conflicts`, `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `DELETE /api/ipam/reservations/{reservation_id}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/subnets/{subnet:path}/reservations` (+2)
 - Requested by (7): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamReservation`, `api/ipam.ts:useDeleteIpamReservation`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useTakeNextIp` (+1)
-- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_dhcp.py` (+13)
+- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_dhcp.py` (+14)
 
 ## `ipam_sources`
 
@@ -58,7 +58,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - (+9 files)
 - Routes (17): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export` (+11)
 - Requested by (16): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+10)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+23)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+24)
 
 ## `ipam_subnet_alerts`
 

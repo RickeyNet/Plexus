@@ -294,6 +294,9 @@ Click the firewall for its sections:
 - **Clients**: the ARP, NDP and lease counts (per DHCP server) and what
   the collection stored in MAC tracking and IPAM (see
   [ARP, NDP and DHCP leases](#arp-ndp-and-dhcp-leases))
+- **IPAM addresses in use**: the connected OpenVPN clients' tunnel
+  addresses and what the collection stored in IPAM (see
+  [OpenVPN clients in IPAM](#openvpn-clients-in-ipam))
 - **Names and reservations**: the DNS names and DHCP reservations read from
   config.xml and what the collection stored in IPAM (see
   [DNS names and DHCP reservations](#dns-names-and-dhcp-reservations))
@@ -775,6 +778,42 @@ The ISC DHCPv4 answer and the ARP / NDP answers follow the OPNsense core
 source; the Kea, Dnsmasq and ISC DHCPv6 row fields and the ISC time format
 (`YYYY/MM/DD HH:MM:SS`, read as UTC) were inferred and are not verified
 against a firewall. A field that is missing only leaves that column empty.
+
+### OpenVPN clients in IPAM
+
+With **VPN tunnels** on, each collection that read the OpenVPN status also
+tells IPAM which tunnel addresses the connected clients hold. They are
+stored as the leases of a second DHCP server of the firewall, named
+`<source name> (OPNsense OpenVPN)`, on the IPAM page's **DHCP Servers** list
+(provider **OPNsense**), next to `<source name> (OPNsense)`, which holds the
+DHCP leases. The first such collection creates it and every one replaces
+its leases; it cannot be synced or added by hand. Each client connected to
+an OpenVPN server instance is an *active* lease for its virtual address
+(and its virtual IPv6 address), named after the user (else the
+certificate's common name), with the server instance. An address in no
+OpenVPN tunnel network is stored too. An OpenVPN client instance, where the
+firewall dials out, is a tunnel and not a user.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder, such as "OPNsense remote user ana". Each IPv4 OpenVPN
+tunnel network of config.xml is a scope of the server (the network less its
+first and last address, used = the client addresses in it), which [DHCP
+pool utilization](monitoring.md#dhcp-pool-utilization) tracks and alerts on.
+Without config.xml (the **Config backup** option off, or the download
+failed) the scopes of the last collection that had it are kept and counted
+against the new clients.
+
+The two servers are replaced separately. When the OpenVPN status was not
+read (refused, or **VPN tunnels** off), the stored OpenVPN clients stay and
+the DHCP leases are still replaced; when no DHCP lease call answered, the
+stored DHCP leases stay and the OpenVPN clients are still replaced.
+Disabling one server stops only its rows. A firewall with no OpenVPN
+server gets no second server.
+
+WireGuard and IPsec mobile clients are not counted: the firewall lists no
+user with an address for them, so their pools are IPAM subnets with no
+address shown in use from this source.
 
 ## DNS names and DHCP reservations
 

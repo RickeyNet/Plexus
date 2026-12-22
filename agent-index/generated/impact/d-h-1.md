@@ -153,7 +153,7 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
 - Routes (7): `GET /api/dhcp/correlation`, `GET /api/dhcp/leases`, `GET /api/dhcp/range-conflicts`, `GET /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}` (+1)
 - Requested by (6): `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpCorrelation`, `api/ipam.ts:useDhcpLeases`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+5)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_batched_writes.py` (+6)
 
 ## `dhcp_pool_samples`
 

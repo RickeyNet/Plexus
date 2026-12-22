@@ -4,7 +4,8 @@ lease_feed.py -- The lease feed: a topology collection's addresses in use, store
 Called by the source build (``netcontrol.routes.meraki_topology``
 ``_run_build``) after a collection's snapshot was built, before it is stored
 (``after_collection``). For a source with a feed (``FEEDS``: Cato accounts,
-Appgate collectives, Cisco FMCs, Palo Alto Panoramas, Meraki organizations)
+Appgate collectives, Cisco FMCs, Palo Alto Panoramas, Meraki organizations,
+OPNsense firewalls' OpenVPN servers)
 the vendor's pure builder (``netcontrol.integrations.<vendor>.address_use``,
 see ``netcontrol.integrations.address_use``) turns what the collection found
 in use into DHCP leases and scopes, and ``store_address_use``:
@@ -15,7 +16,9 @@ in use into DHCP leases and scopes, and ``store_address_use``:
     feed's ``key``), named ``<source name> (<vendor>)`` and renamed with the
     source;
   - replaces its leases and scopes (``replace_dhcp_server_snapshot``),
-    unless the server is disabled in IPAM;
+    unless the server is disabled in IPAM; a builder that read who is
+    connected but not the pools answers ``scopes`` ``None``, and the stored
+    scopes are kept with their use counted again (``address_use.kept_scopes``);
   - stores the scopes as DHCP pools (``dhcp_pools.record_server_scopes``,
     which raises the ``dhcp_pool`` alerts);
   - adds an "IPAM addresses in use" section saying what was stored to the
@@ -28,6 +31,16 @@ read). The bundled sample sources store nothing (their builds do not run
 can be deleted. Best-effort: a failure is logged by its exception type and
 the collection is stored anyway.
 
+An OPNsense firewall has two collection-fed servers of provider
+``opnsense``, each replaced only when its own read answered: the DHCP
+leases' (``netcontrol.routes.opnsense_collection.sync_clients``, found by
+the firewall's API address, replaced when the DHCP leases were read) and
+this feed's (``OPNSENSE``, found by ``opnsense:openvpn:<API address>``,
+named ``<source name> (OPNsense OpenVPN)``, replaced when the OpenVPN
+status was read). ``opnsense_collection.after_collection`` calls
+``after_collection`` here for it, after ``sync_clients``. WireGuard and
+IPsec mobile pools have no user list and feed nothing.
+
 A new vendor: its pure builder on ``netcontrol.integrations.address_use``
 (``vpn_pools``, ``remote_user_leases``, ``pool_scopes``,
 ``remote_access_use``), a ``Feed`` in ``FEEDS``, and its provider in
@@ -35,7 +48,7 @@ A new vendor: its pure builder on ``netcontrol.integrations.address_use``
 ``COLLECTION_FED_PROVIDERS`` of the frontend's ``pages/Ipam/helpers.ts``; a
 new ``metadata.source`` of a lease gets its words in ``LEASE_HOLDER_WORDS``
 there. Tests: ``tests/test_vpn_pool_address_use.py``,
-``tests/test_cato_address_use.py``.
+``tests/test_cato_address_use.py``, ``tests/test_opnsense_openvpn_address_use.py``.
 """
 
 from __future__ import annotations
@@ -47,11 +60,13 @@ from typing import Any
 import routes.database as db
 
 from netcontrol.dhcp_pools import record_server_scopes
+from netcontrol.integrations.address_use import kept_scopes
 from netcontrol.integrations.appgate import address_use as appgate_use
 from netcontrol.integrations.cato import address_use as cato_use
 from netcontrol.integrations.fmc import address_use as fmc_use
 from netcontrol.integrations.meraki import address_use as meraki_use
 from netcontrol.integrations.meraki.normalize import _add, kv_section
+from netcontrol.integrations.opnsense import address_use as opnsense_use
 from netcontrol.integrations.panorama import address_use as panorama_use
 from netcontrol.routes.dhcp_adapters import collection_fed_server
 from netcontrol.telemetry import configure_logging
@@ -68,7 +83,8 @@ class Feed:
     ``provider``: the topology provider, also the DHCP server's provider.
     ``label``: the vendor as the server's name and the logs say it.
     ``kind``: what the collection names the source by ("account").
-    ``build(raw, snapshot)``: the pure builder (``None``: nothing to change).
+    ``build(raw, snapshot)``: the pure builder (``None``: nothing to change;
+    its ``scopes`` ``None``: the pools were not read, the stored scopes stay).
     ``key(raw, snapshot)``: the stable id the server is found by (``""``:
     none). ``source``: the section's Source row.
     """
@@ -138,8 +154,20 @@ MERAKI = Feed(
     build=meraki_use.address_use,
     key=meraki_use.source_key,
 )
+OPNSENSE = Feed(
+    provider="opnsense",
+    label="OPNsense OpenVPN",
+    kind="firewall",
+    notes=_notes(
+        "OPNsense firewall (the connected OpenVPN clients' tunnel addresses and the OpenVPN tunnel networks they "
+        "fill; the firewall's DHCP leases are in its other server)"
+    ),
+    source="OPNsense API: the virtual address of each connected OpenVPN client",
+    build=opnsense_use.address_use,
+    key=opnsense_use.source_key,
+)
 
-FEEDS: dict[str, Feed] = {feed.provider: feed for feed in (CATO, APPGATE, FMC, PANORAMA, MERAKI)}
+FEEDS: dict[str, Feed] = {feed.provider: feed for feed in (CATO, APPGATE, FMC, PANORAMA, MERAKI, OPNSENSE)}
 
 
 def _holders(snapshot: dict, panel: dict) -> list[dict]:
@@ -178,14 +206,16 @@ async def store_address_use(feed: Feed, raw: dict, snapshot: dict, *, name: str 
         elif not server.get("enabled"):
             text = f"Not stored: DHCP server '{server.get('name')}' is disabled in IPAM"
         else:
+            scopes, leases = found["scopes"], found["leases"]
+            if scopes is None:
+                # The pools were not read: those stored before, counted again.
+                scopes, leases = kept_scopes(await db.list_dhcp_scopes(server_id=int(server["id"])), leases)
             stored = await db.replace_dhcp_server_snapshot(
                 int(server["id"]),
-                scopes=found["scopes"],
-                leases=found["leases"],
+                scopes=scopes,
+                leases=leases,
                 sync_status="success",
-                sync_message=(
-                    f"{feed.label} collection: {len(found['leases'])} addresses, {len(found['scopes'])} ranges"
-                ),
+                sync_message=f"{feed.label} collection: {len(leases)} addresses, {len(scopes)} ranges",
             )
             result.update(leases_stored=stored["leases"], scopes_stored=stored["scopes"], dhcp_server_id=server["id"])
             text = f"{stored['leases']} addresses and {stored['scopes']} ranges in DHCP server '{server.get('name')}'"

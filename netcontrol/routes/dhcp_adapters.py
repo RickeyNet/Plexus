@@ -30,10 +30,11 @@ _VALID_PROVIDERS = {"kea", "windows", "infoblox"}
 # and their leases replaced by another collection (an OPNsense firewall's
 # topology source, ``netcontrol.routes.opnsense_collection``; the sources of
 # the lease feed, ``netcontrol.routes.lease_feed.FEEDS``, by their topology
-# provider). They cannot be added or synced from the DHCP servers API.
+# provider; an OPNsense firewall has one server of each kind, see
+# ``lease_feed``). They cannot be added or synced from the DHCP servers API.
 DHCP_PROVIDER_OPNSENSE = "opnsense"
 DHCP_PROVIDER_CATO = "cato"
-LEASE_FEED_PROVIDERS = frozenset({DHCP_PROVIDER_CATO, "appgate", "fmc", "panorama", "meraki"})
+LEASE_FEED_PROVIDERS = frozenset({DHCP_PROVIDER_CATO, DHCP_PROVIDER_OPNSENSE, "appgate", "fmc", "panorama", "meraki"})
 COLLECTION_FED_PROVIDERS = frozenset({DHCP_PROVIDER_OPNSENSE, *LEASE_FEED_PROVIDERS})
 # What refusing to sync such a server says.
 COLLECTION_FED_SYNC_MESSAGE = (

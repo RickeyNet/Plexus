@@ -1020,6 +1020,13 @@ server of provider **OPNsense** named `<source name> (OPNsense)`: every
 collection of the source replaces its leases (ISC, Kea and Dnsmasq) and its
 scopes (its DHCP ranges). See
 [OPNsense in the Topology Map](opnsense-topology.md#arp-ndp-and-dhcp-leases).
+A firewall that runs an OpenVPN server gets a second server, named
+`<source name> (OPNsense OpenVPN)`: every collection that read the OpenVPN
+status replaces its leases (the connected clients' tunnel addresses, which
+IPAM counts as in use) and its scopes (each IPv4 OpenVPN tunnel network).
+The two are replaced separately, so a failed read of one leaves the other's
+rows as they are. WireGuard and IPsec mobile clients are not counted. See
+[OpenVPN clients in IPAM](opnsense-topology.md#openvpn-clients-in-ipam).
 A Cato account added as a Map source appears the same way, as a server of
 provider **Cato** named `<source name> (Cato)`: every collection replaces
 its leases (the addresses in use: remote users in a VPN pool, SDP static IP
