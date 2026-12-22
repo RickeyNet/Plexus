@@ -6127,7 +6127,7 @@ def _cpld_model_is_9400(model: str | None) -> bool:
     return str(model or "").strip().upper().startswith("C94")
 
 
-def _cpld_applies(device_type: str, model: str | None = None) -> bool:
+def _cpld_applies(device_type: str, model: str | None = None) -> bool | None:
     """Whether Firmware (CPLD) does anything for a device, or skips it as not applicable.
 
     Shared by ``_device_cpld`` and the campaign API so they cannot disagree.
@@ -6136,7 +6136,12 @@ def _cpld_applies(device_type: str, model: str | None = None) -> bool:
     falls back to the driver capability alone.  A stored 9400 model on a
     ``cisco_ios`` inventory entry counts as IOS XE, the driver the run
     switches to once the switch reports IOS XE (``_upgrade_device_type``).
+    A ``cisco_ios`` entry with no stored model returns ``None`` (not known yet).
     """
+    if device_type == "cisco_ios" and not model:
+        # Unknown until prechecks store the model: the run may switch this
+        # entry to IOS XE and apply the step if it is a 9400.
+        return None
     if device_type == "cisco_ios" and _cpld_model_is_9400(model):
         device_type = "cisco_xe"
     if not _cpld_driver_supports(device_type):

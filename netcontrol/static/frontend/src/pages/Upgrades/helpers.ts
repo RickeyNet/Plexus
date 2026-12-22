@@ -111,7 +111,8 @@ export function campaignShowsCpld(
 ): boolean {
   if (ups) return false;
   if (!devices.some((d) => d.cpld_applies !== undefined && d.cpld_applies !== null)) return true;
-  return devices.some((d) => d.cpld_applies === true);
+  // null = not known yet (model not read), so the step may still apply.
+  return devices.some((d) => d.cpld_applies !== false);
 }
 
 export interface UpgradeStepCopy {

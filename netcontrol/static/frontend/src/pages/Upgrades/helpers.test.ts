@@ -203,6 +203,9 @@ describe('campaignShowsCpld', () => {
   it('shows it when one device applies', () => {
     expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: true }], false)).toBe(true);
   });
+  it('shows it while a device is not known yet', () => {
+    expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: null }], false)).toBe(true);
+  });
   it('hides it for a UPS campaign', () => {
     expect(campaignShowsCpld([{ cpld_applies: true }], true)).toBe(false);
   });

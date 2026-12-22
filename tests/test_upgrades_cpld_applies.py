@@ -59,3 +59,4 @@ def test_helper_fallbacks() -> None:
     assert upgrades._cpld_applies("cisco_ios", "C9410R") is True
     assert upgrades._cpld_applies("cisco_ios", "C9200L-24P") is False
     assert upgrades._cpld_applies("apc_ups", "C9407R") is False
+    assert upgrades._cpld_applies("cisco_ios") is None  # model not read yet: unknown
