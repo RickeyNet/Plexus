@@ -8,13 +8,14 @@ import { PossiblyUnused } from './PossiblyUnused';
 
 const request = vi.hoisted(() => vi.fn());
 const confirm = vi.hoisted(() => vi.fn());
+const alert = vi.hoisted(() => vi.fn());
 const auth = vi.hoisted(() => ({ role: 'admin' }));
 vi.mock('@/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiRequest: request,
 }));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: auth }) }));
-vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ confirm, alert: vi.fn() }) }));
+vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ confirm, alert }) }));
 
 let root: Root;
 let host: HTMLElement;
@@ -58,6 +59,7 @@ beforeEach(() => {
   auth.role = 'admin';
   request.mockReset();
   confirm.mockReset();
+  alert.mockReset();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -119,6 +121,31 @@ describe('PossiblyUnused', () => {
     expect(deletes()).toEqual(['/ipam/allocations/2']);
     expect(removeButton('192.0.2.11')).toBeNull();
     expect(removeButton('192.0.2.10')).not.toBeNull();
+  });
+
+  it('shows the error and reloads the list when a removal fails', async () => {
+    // Someone else removed 192.0.2.11 after the list was loaded.
+    let rows = [entry(1, '192.0.2.10', null), entry(2, '192.0.2.11', null)];
+    request.mockImplementation(async (_path: string, options?: { method?: string }) => {
+      if (options?.method === 'DELETE') {
+        rows = rows.filter((r) => r.id !== 2);
+        throw new Error('Allocation not found');
+      }
+      return answer(rows);
+    });
+    await render();
+    const lists = () => request.mock.calls.filter((c) => c[1]?.method !== 'DELETE').length;
+    const before = lists();
+
+    confirm.mockResolvedValueOnce(true);
+    await act(async () => removeButton('192.0.2.11')!.click());
+    await settle();
+    expect(request.mock.calls.filter((c) => c[1]?.method === 'DELETE').map((c) => c[0])).toEqual(['/ipam/allocations/2']);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith({ message: 'Allocation not found', variant: 'error' });
+    expect(lists()).toBeGreaterThan(before);
+    expect(removeButton('192.0.2.11')).toBeNull();
+    expect(removeButton('192.0.2.10')!.disabled).toBe(false);
   });
 
   it('offers no removal to someone who is not an admin', async () => {
