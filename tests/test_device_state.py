@@ -708,6 +708,70 @@ def test_a_router_that_only_knows_the_bare_environment_command():
     assert ds.parse_state("cisco_ios", _read(answers))["environment"]["items"] == {"fan 1": "ok"}
 
 
+# The layouts of a 2960-X (Cisco's command reference) and of an ISR G2 router.
+FIXED_SWITCH = """FAN is OK
+SYSTEM TEMPERATURE is OK
+SW  PID                 Serial#     Status           Sys Pwr  PoE Pwr  Watts
+--  ------------------  ----------  ---------------  -------  -------  -----
+ 1  Built-in                                         Good
+ 2  Built-in                                         Good
+
+SW  Status          RPS Name          RPS Serial#  RPS Port#
+--  -------------   ----------------  -----------  ---------
+1   Not Present     <>
+"""
+ROUTER = """SYSTEM POWER SUPPLY STATUS
+==========================
+ Internal Power Supply 1 Type: AC-POE
+ Internal Power Supply 1 12V Output Status: Normal
+ Internal Power Supply 1 POE -48V Voltage Status: Normal
+ Internal Power Supply 2 Type: AC
+ Internal Power Supply 2 12V Output Status: Normal
+ External Redundant Power Supply is absent or powered off
+
+SYSTEM FAN STATUS
+=================
+ Fan 1 OK, Low speed setting
+ Fan 2 OK, Low speed setting
+
+ Power Supply Unit 1 temperature: 24 Celsius, Normal
+"""
+
+
+def _environment_of(answer: str) -> dict:
+    return ds.parse_state("cisco_ios", _read({**CLASSIC, "show environment all": answer}))
+
+
+def test_the_built_in_supply_of_a_fixed_switch():
+    before = _environment_of(FIXED_SWITCH)
+    assert before["environment"]["items"] == {"fan": "ok", "PS 1": "good", "PS 2": "good"}
+    after = _environment_of(FIXED_SWITCH.replace("Good", "Bad", 1))
+    row = _rows(before, after)["environment"]
+    assert [(c["item"], c["worse"]) for c in row["items"]] == [("PS 1", True)]
+
+
+def test_the_supplies_and_fans_of_a_router():
+    before = _environment_of(ROUTER)
+    assert before["environment"]["items"] == {
+        "PS 1": "normal",
+        "PS 1 PoE": "normal",
+        "PS 2": "normal",
+        "fan 1": "ok",
+        "fan 2": "ok",
+    }
+    failed = ROUTER.replace("2 12V Output Status: Normal", "2 12V Output Status: Fail")
+    failed = failed.replace("Fan 2 OK, Low speed setting", "Fan 2 Low RPM    ")
+    row = _rows(before, _environment_of(failed))["environment"]
+    assert sorted((c["item"], c["worse"]) for c in row["items"]) == [("PS 2", True), ("fan 2", True)]
+    faster = ROUTER.replace("Low speed", "Maximum speed")
+    assert _environment_of(faster)["environment"]["items"] == before["environment"]["items"]
+
+
+def test_the_only_supply_of_a_router_has_no_number():
+    answer = " Internal Power Supply  Type: AC\n Internal Power Supply  12V Output Status: Normal\n"
+    assert _environment_of(answer)["environment"]["items"] == {"PS": "normal"}
+
+
 def test_empty_answers_of_a_classic_ios_device():
     state = ds.parse_state("cisco_ios", _read(dict.fromkeys(CLASSIC, "")))
     unread = ("routes", "interfaces", "environment")
