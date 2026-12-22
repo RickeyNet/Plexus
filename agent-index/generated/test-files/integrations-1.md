@@ -2,7 +2,7 @@
 
 # Test files: integrations
 
-Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
+Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers (part 1 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## tests/
 
@@ -63,8 +63,11 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_mcp_tools_ipam.py`: MCP IPAM tool ``ipam_next_prefix`` (``netcontrol.mcp.tools.ipam``): the answer of ``GET /api/ipam/next-prefix`` through the same function;…
 - `test_mcp_tools_monitoring_topology.py`: MCP monitoring and topology tools, including the stored-data path trace.
 - `test_mcp_tools_traffic_audit.py`: MCP traffic tools (MAC/IP location, flow rankings) and the audit log tool.
+- `test_meraki_advisories.py`: Meraki advisories: affected-version specifications from invented CSAF documents.
 - `test_meraki_alerts.py`: Near-real-time Meraki alerts: the normaliser (``netcontrol.integrations.meraki.alerts``), the pipeline, the poll and the webhook receiver (…
 - `test_meraki_compliance.py`: Tests for Meraki security compliance.
+- `test_meraki_firmware.py`: Meraki firmware status findings: read from the firmware upgrade endpoints, turned into software alerts (behind the latest stable release, a…
+- `test_meraki_nvd.py`: NVD as the second source of Meraki version ranges.
 - `test_meraki_topology.py` **[large: ~2k lines]**: Tests for the Meraki topology integration.
 - `test_netgear_drivers.py`: Netgear support: the managed switch driver (SSH) and the SNMP-only smart switch and access point types.
 - `test_opnsense_alias_tables.py`: OPNsense alias tables: the pf tables behind the aliases config.xml cannot resolve, read by the collection and used by the path trace.
@@ -109,11 +112,10 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_software.py`: Tests for the software version tracker and vulnerability alerts.
 - `test_software_connectivity.py`: Tests for the advisory feed connectivity check of the software tracker (``netcontrol/routes/software_connectivity.py``, ``POST /api/softwar…
 - `test_software_lifecycle.py`: Tests for the software end of life per release series.
+- `test_software_meraki_advisories.py`: Meraki advisories in the Cisco PSIRT sync: stored by advisory ID, matched against Meraki firmware, unconfirmed matches shown but not sent,…
 - `test_source_import.py`: Tests for importing a topology source's devices into the inventory (``netcontrol.routes.source_import``).
 - `test_source_schedule.py`: Tests for scheduled collection of the integration sources.
 - `test_source_status_read.py`: Status-only reads of the topology sources (netcontrol/routes/source_status.py).
 - `test_sync_framework.py`: Sync framework: value normalisation and mappings, the diff engine, the plan for every direction and conflict policy, the NetBox / Nautobot…
 - `test_synology_nas.py`: Synology NAS (DSM) support: the SNMP-only ``synology_dsm`` device type, its detection by Synology's enterprise subtree, the software platfo…
 - `test_synology_readings.py`: Synology NAS (DSM) readings: the Synology MIB objects parsed into the NAS state, every enum value classified, the metric samples and the bu…
-- `test_ubuntu_host_monitor.py`: Host report tests use sample Ubuntu/Docker outputs, without host privileges or network.
-- `test_webhooks.py`: Outbound event webhooks (``netcontrol.routes.webhooks``): object-change events from the DB facade reach only the matching webhooks, filters…

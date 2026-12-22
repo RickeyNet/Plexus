@@ -14,6 +14,8 @@ import {
   cveRunSummary,
   idsToShow,
   isFieldNotice,
+  isFirmwareFinding,
+  isUnconfirmedMatch,
   knownExploitedTitle,
   listedCves,
   matchesAdvisoryKind,
@@ -22,12 +24,14 @@ import {
   parseAdvisoryImport,
   parseAdvisoryKind,
   parseBugIds,
+  parseMerakiPages,
   parseVersionList,
   searchMatchText,
   severityLabel,
   severitySourceLabel,
   softwareEolChip,
   softwareEolTone,
+  unconfirmedTitle,
   sourceLabel,
   validateSoftwareEolEntry,
 } from './helpers';
@@ -322,5 +326,39 @@ describe('software end of life', () => {
     expect(validateSoftwareEolEntry({ ...ok, eol_date: '2027-02-30' }).eol_date).toBeTruthy();
     expect(validateSoftwareEolEntry({ ...ok, release_date: '2027-06-01' }).release_date).toBeTruthy();
     expect(validateSoftwareEolEntry({ ...ok, url: 'ftp://example.com' }).url).toBeTruthy();
+  });
+});
+
+describe('Meraki advisory helpers', () => {
+  it('names the Meraki sources', () => {
+    expect(sourceLabel('cisco-psirt-meraki')).toBe('Cisco PSIRT (Meraki)');
+    expect(sourceLabel('firmware')).toBe('Meraki firmware status');
+  });
+
+  it('judges an alert by the server confidence and an advisory by its source and versions', () => {
+    expect(isUnconfirmedMatch({ match_confidence: 'unconfirmed' })).toBe(true);
+    expect(isUnconfirmedMatch({ match_confidence: 'confirmed', advisory_source: 'cisco-psirt-meraki', affected_versions: ['*'] })).toBe(false);
+    expect(isUnconfirmedMatch({ source: 'cisco-psirt-meraki', affected_versions: ['*'] })).toBe(true);
+    expect(isUnconfirmedMatch({ source: 'cisco-psirt-meraki', affected_versions: ['<18.107.2'] })).toBe(false);
+    // A hardware field notice that applies to every version is not a Meraki unconfirmed match.
+    expect(isUnconfirmedMatch({ source: 'manual', affected_versions: ['*'] })).toBe(false);
+    expect(isUnconfirmedMatch(null)).toBe(false);
+  });
+
+  it('words the unconfirmed tooltip, preferring the server note', () => {
+    expect(unconfirmedTitle({ match_note: 'Affected version not stated by Cisco' })).toBe('Affected version not stated by Cisco');
+    expect(unconfirmedTitle({})).toContain('not stated by Cisco');
+  });
+
+  it('spots a firmware finding on an advisory or an alert', () => {
+    expect(isFirmwareFinding({ source: 'firmware' })).toBe(true);
+    expect(isFirmwareFinding({ advisory_source: 'firmware' })).toBe(true);
+    expect(isFirmwareFinding({ source: 'cisco-psirt' })).toBe(false);
+  });
+
+  it('accepts only a whole page count from 1 to 20', () => {
+    expect(parseMerakiPages('5')).toBe(5);
+    expect(parseMerakiPages(' 20 ')).toBe(20);
+    for (const bad of ['', '0', '21', '2.5', 'abc', '-1']) expect(parseMerakiPages(bad)).toBeNull();
   });
 });

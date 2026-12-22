@@ -1652,6 +1652,10 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
                     progress,
                     metrics_lookback_seconds=lookback,
                     remember=await _compliance_payload_sink(org_ref),
+                    firmware_status=(await db.get_software_settings()).get("meraki_firmware_status_enabled", "true")
+                    .strip()
+                    .lower()
+                    not in ("0", "false", "no", "off"),
                 )
 
         progress({"phase": "building map"})

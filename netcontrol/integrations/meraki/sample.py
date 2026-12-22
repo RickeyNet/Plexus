@@ -302,6 +302,35 @@ def _client_seen(now: datetime | None) -> str:
     return now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _sample_firmware(idx: int) -> dict[str, Any]:
+    """The firmware upgrade status of a sample network: most are current, the
+    switches of the second one are behind a newer stable release, the access
+    points of the third run a beta release and the appliance of the fourth has
+    an upgrade scheduled."""
+
+    def release(name: str, kind: str = "stable") -> dict[str, str]:
+        return {"id": name, "shortName": name, "releaseType": kind}
+
+    def product(current: str, available: list[str], kind: str = "stable", upcoming: dict | None = None) -> dict:
+        return {
+            "currentVersion": release(current, kind),
+            "availableVersions": [release(v) for v in available],
+            "nextUpgrade": upcoming or {},
+        }
+
+    return {
+        "products": {
+            "appliance": product(
+                "MX 18.2.11",
+                ["MX 18.2.12"] if idx == 3 else [],
+                upcoming={"time": "2027-01-10T03:00:00Z", "toVersion": release("MX 18.2.12")} if idx == 3 else None,
+            ),
+            "switch": product("MS 17.1.4", ["MS 17.1.6"] if idx == 1 else []),
+            "wireless": product("MR 31.1.4", [], "beta" if idx == 2 else "stable"),
+        }
+    }
+
+
 def build_sample_raw(branches: int = 10, *, now: datetime | None = None) -> dict[str, Any]:
     """Two VPN hubs plus ``branches`` spoke sites.
 
@@ -636,6 +665,7 @@ def build_sample_raw(branches: int = 10, *, now: datetime | None = None) -> dict
                 if idx == 0
                 else []
             )
+        detail["firmware_upgrades"] = _sample_firmware(idx)
         networks_detail[net_id] = detail
 
         wan2_status = "active" if is_hub else ("failed" if idx == 3 else "ready")

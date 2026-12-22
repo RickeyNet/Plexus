@@ -368,6 +368,112 @@ async def test_psirt_client_renews_an_expired_token_and_retries_a_rate_limit(mon
     assert fake.tokens == 2 and client.stats["rate_limited"] == 1 and client.stats["logins"] == 2
 
 
+def _product_advisory(n: int) -> dict:
+    return {"advisoryId": f"cisco-sa-example-{n:03d}", "sir": "High", "productNames": ["Example Cloud MX Series"]}
+
+
+class _FakeProductSearch:
+    """The product search endpoint with an invented advisory list."""
+
+    def __init__(self, total: int) -> None:
+        self.total = total
+        self.calls: list[dict[str, str]] = []
+        self.expire_first_token = False
+        self.tokens = 0
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host == "id.cisco.com":
+            self.tokens += 1
+            return httpx.Response(200, json={"access_token": f"tok{self.tokens}", "expires_in": 3599})
+        if self.expire_first_token and request.headers["Authorization"] == "Bearer tok1":
+            return httpx.Response(401, json={"errorCode": "UNAUTHORIZED"})
+        assert request.url.path.endswith("/advisories/v2/product")
+        params = dict(request.url.params)
+        self.calls.append(params)
+        size, index = int(params["pageSize"]), int(params["pageIndex"])
+        rows = [_product_advisory(n) for n in range(self.total)][(index - 1) * size : index * size]
+        if not rows:
+            return httpx.Response(404, json={"errorCode": "NOT_FOUND", "errorMessage": "No data found"})
+        return httpx.Response(200, json={"advisories": rows})
+
+
+def _product_client(fake: _FakeProductSearch) -> PsirtClient:
+    return PsirtClient("client", "secret", transport=httpx.MockTransport(fake.handler), requests_per_second=1000)
+
+
+@pytest.mark.asyncio
+async def test_psirt_product_search_one_page():
+    fake = _FakeProductSearch(3)
+    async with _product_client(fake) as client:
+        found = await client.advisories_by_product("Example  Cloud MX")
+    assert [a["advisory_id"] for a in found] == ["cisco-sa-example-000", "cisco-sa-example-001", "cisco-sa-example-002"]
+    assert found[0]["product_names"] == ["Example Cloud MX Series"]
+    assert fake.calls == [{"product": "Example Cloud MX", "pageIndex": "1", "pageSize": "100"}]
+
+
+@pytest.mark.asyncio
+async def test_psirt_product_search_follows_pages_and_respects_the_cap():
+    fake = _FakeProductSearch(150)
+    async with _product_client(fake) as client:
+        assert len(await client.advisories_by_product("Example Cloud MX")) == 150
+    assert [c["pageIndex"] for c in fake.calls] == ["1", "2"]
+    fake = _FakeProductSearch(350)
+    async with _product_client(fake) as client:
+        assert len(await client.advisories_by_product("Example Cloud MX", max_pages=2)) == 200
+    assert len(fake.calls) == 2
+    # An exact multiple of the page size ends on Cisco's not-found answer.
+    fake = _FakeProductSearch(100)
+    async with _product_client(fake) as client:
+        assert len(await client.advisories_by_product("Example Cloud MX")) == 100
+    assert len(fake.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_psirt_product_search_ignored_paging_does_not_repeat_advisories():
+    rows = [_product_advisory(n) for n in range(100)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "id.cisco.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3599})
+        calls.append(request.url.params["pageIndex"])
+        return httpx.Response(200, json={"advisories": rows})  # same full page every time
+
+    calls: list[str] = []
+    client = PsirtClient("client", "secret", transport=httpx.MockTransport(handler), requests_per_second=1000)
+    async with client:
+        found = await client.advisories_by_product("Example Cloud MX")
+    assert len(found) == 100 and len({a["advisory_id"] for a in found}) == 100
+    assert calls == ["1", "2"]
+
+
+@pytest.mark.asyncio
+async def test_psirt_product_search_no_results_and_blank_text():
+    fake = _FakeProductSearch(0)
+    async with _product_client(fake) as client:
+        assert await client.advisories_by_product("Example Cloud MX") == []
+        assert await client.advisories_by_product("   ") == []
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_psirt_product_search_refuses_odd_product_text_without_a_request():
+    fake = _FakeProductSearch(3)
+    async with _product_client(fake) as client:
+        for bad in ("MX&pageSize=1", "MX;drop", "../x", "MX\u00e9", "x" * 101):
+            with pytest.raises(PsirtApiError):
+                await client.advisories_by_product(bad)
+    assert fake.calls == [] and fake.tokens == 0
+
+
+@pytest.mark.asyncio
+async def test_psirt_product_search_renews_an_expired_token():
+    fake = _FakeProductSearch(2)
+    fake.expire_first_token = True
+    async with _product_client(fake) as client:
+        assert len(await client.advisories_by_product("Example Cloud MX")) == 2
+    assert fake.tokens == 2
+
+
 # ── HTTP API ─────────────────────────────────────────────────────────────────
 
 
@@ -472,7 +578,10 @@ def test_api_overview_tracks_inventory_hosts_and_topology_devices(api):
     assert summary["sources"]["inventory"] == 2  # the host without a version is not tracked
     assert summary["sources"]["meraki"] > 0 and summary["sources"]["fmc"] == 6
     assert summary["devices"] == sum(summary["sources"].values())
-    assert summary["open_alerts"] == 0 and summary["advisories"] == 0 and summary["last_refresh_at"]
+    assert summary["advisories"] == summary["open_alerts"] > 0 and summary["last_refresh_at"]
+    # The sample Meraki networks carry firmware findings (behind, beta, upgrade
+    # scheduled), each an advisory with an open alert; no version advisory is loaded.
+    assert {a["advisory_id"].split(":")[0] for a in overview["alerts"]} == {"firmware"}
 
     core = _device(overview, "core-1")
     assert core["device_key"] == "host:9001" and core["source"] == "inventory"
@@ -1185,3 +1294,51 @@ def test_api_requires_the_software_feature(monkeypatch, request):
     request.addfinalizer(lambda: client.__exit__(None, None, None))
     assert client.get("/api/software/overview").status_code == 401
     assert "software" in app_module.FEATURE_FLAGS and "software.write" in app_module.FEATURE_FLAGS
+
+def test_an_open_alert_whose_severity_rises_is_listed_as_escalated(api):
+    """An unconfirmed (info) alert that becomes confirmed once Cisco adds
+    version data is open already, so only the rise lets it be notified."""
+
+    def _sync(severity):
+        return asyncio.run(
+            db_module.sync_software_alerts(
+                [{"device_key": "host:1", "advisory_id": "example-sa-0002", "severity": severity}]
+            )
+        )
+
+    first = _sync("info")
+    assert len(first["new"]) == 1 and first["escalated"] == []
+    assert _sync("info")["escalated"] == []
+    rose = _sync("high")
+    assert rose["new"] == [] and rose["reopened"] == []
+    assert [(a["advisory_id"], a["severity"]) for a in rose["escalated"]] == [("example-sa-0002", "high")]
+    assert _sync("high")["escalated"] == []
+    assert _sync("critical")["escalated"] == []  # a rise between real severities stays quiet
+    assert _sync("low")["escalated"] == []  # a fall is not notified
+
+
+def test_evaluate_notifies_an_escalated_alert(api, monkeypatch):
+    sent: list[list[dict]] = []
+
+    async def _sync(_matches):
+        return {
+            "new": [],
+            "reopened": [],
+            "escalated": [{"id": 7, "device_key": "host:1", "advisory_id": "a", "severity": "high"}],
+            "resolved": 0,
+            "open": 1,
+        }
+
+    async def _fake_notify(alerts, _settings):
+        sent.append(alerts)
+        return len(alerts)
+
+    async def _no_settings():
+        return {}
+
+    monkeypatch.setattr(software_routes.db, "sync_software_alerts", _sync)
+    monkeypatch.setattr(software_routes, "_notify", _fake_notify)
+    monkeypatch.setattr(software_routes, "_settings", _no_settings)
+    result = asyncio.run(software_routes.evaluate_software_alerts())
+    assert result["notified"] == 1 and sent[0][0]["id"] == 7
+
