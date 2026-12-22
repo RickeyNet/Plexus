@@ -4901,7 +4901,9 @@ async def record_reconciliation_diffs(*, run_id: int, source_id: int, drifts: li
 
     A drift somebody ignored is not opened again. One that is already open
     keeps its row (and id), moved to this run with the current values; further
-    open copies of it are removed.
+    open copies of it are removed. An open drift the run no longer finds is
+    closed as ``cleared``; it was nobody's action, so no run counts it as
+    resolved.
     """
     db = await _dbcore.get_db()
     try:
@@ -4926,7 +4928,7 @@ async def record_reconciliation_diffs(*, run_id: int, source_id: int, drifts: li
             address, drift_type = drift["address"], drift["drift_type"]
             plexus_state = drift.get("plexus_state") or {}
             ipam_state = drift.get("ipam_state") or {}
-            existing = open_rows.get((address, drift_type), [])
+            existing = open_rows.pop((address, drift_type), [])
             if _drift_identity(address, drift_type, plexus_state, ipam_state) not in ignored:
                 recorded.append(drift)
                 states = (
@@ -4955,6 +4957,15 @@ async def record_reconciliation_diffs(*, run_id: int, source_id: int, drifts: li
                        WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
                     (diff_id,),
                 )
+        # What is left was open and is not drift any more.
+        for diff_id in (i for ids in open_rows.values() for i in ids):
+            await db.execute(
+                """UPDATE ipam_reconciliation_diffs
+                   SET resolution = 'cleared', resolved_at = datetime('now'),
+                       resolution_message = 'No longer found by a reconciliation run'
+                   WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
+                (diff_id,),
+            )
         await db.commit()
         return recorded
     finally:

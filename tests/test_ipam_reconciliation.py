@@ -528,6 +528,68 @@ def test_a_run_clears_open_copies_left_by_earlier_runs(ipam_db):
     assert sorted(addresses) == ["10.0.0.1", "10.0.0.2", "10.0.0.99"]
 
 
+def _rename_host(ip_address: str, hostname: str) -> None:
+    async def _rename():
+        db = await db_module.get_db()
+        try:
+            await db.execute("UPDATE hosts SET hostname = ? WHERE ip_address = ?", (hostname, ip_address))
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_rename())
+
+
+def test_a_run_closes_an_open_drift_it_no_longer_finds(ipam_db, monkeypatch):
+    source_id = _auto_source()
+    _scheduled_pass(monkeypatch)
+    first = {d["address"]: d for d in _state(source_id)[2]}
+    asyncio.run(reconcile_mod.resolve_diff(first["10.0.0.99"]["id"], resolution="ignored", resolved_by="amy"))
+
+    # The host name is corrected, and the ignored allocation leaves the source.
+    _rename_host("10.0.0.2", "stale-name")
+
+    async def fake_collect(source, auth_config):
+        allocations = [{"address": "10.0.0.2", "dns_name": "stale-name", "status": "active"}]
+        return {"prefixes": [], "allocations": allocations, "summary": {}}
+
+    monkeypatch.setattr(app_module, "collect_ipam_snapshot", fake_collect)
+    asyncio.run(app_module._ipam_sync_pass())
+
+    _, runs, open_now = _state(source_id)
+    assert [(d["address"], d["id"]) for d in open_now] == [("10.0.0.1", first["10.0.0.1"]["id"])]
+    assert runs[0]["diff_count"] == 1
+    closed = asyncio.run(db_module.get_reconciliation_diff(first["10.0.0.2"]["id"]))
+    assert closed["resolution"] == "cleared" and closed["resolved_at"] and closed["resolved_by"] == ""
+    # Nobody resolved it, so no run counts it; what somebody ignored is left as it was.
+    assert [r["resolved_count"] for r in runs] == [0, 1]
+    ignored = asyncio.run(db_module.get_reconciliation_diff(first["10.0.0.99"]["id"]))
+    assert (ignored["resolution"], ignored["resolved_by"]) == ("ignored", "amy")
+    with pytest.raises(ValueError):
+        asyncio.run(reconcile_mod.resolve_diff(closed["id"], resolution="ignored"))
+
+    # The same drift coming back is a new entry.
+    _rename_host("10.0.0.2", "core-02")
+    asyncio.run(app_module._ipam_sync_pass())
+    again = {d["address"]: d["id"] for d in _state(source_id)[2]}
+    assert sorted(again) == ["10.0.0.1", "10.0.0.2"]
+    assert again["10.0.0.2"] != closed["id"]
+
+
+def test_a_failed_run_closes_nothing(ipam_db, monkeypatch):
+    source_id = int(_seed_source_and_inventory()["id"])
+    asyncio.run(reconcile_mod.run_reconciliation(source_id))
+    _rename_host("10.0.0.2", "stale-name")
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(db_module, "list_ipam_allocations_for_source", boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(reconcile_mod.run_reconciliation(source_id))
+    assert len(_state(source_id)[2]) == 3
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # POST /api/ipam/reconciliation/diffs/resolve
 # ─────────────────────────────────────────────────────────────────────────────

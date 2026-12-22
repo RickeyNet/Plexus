@@ -1015,7 +1015,10 @@ message and the others are still closed. **Push to IPAM** stays one drift at
 a time.
 
 Each run, manual or scheduled, lists an open drift once: one found again stays
-the same entry and counts for the latest run. An ignored drift is not opened
+the same entry and counts for the latest run. An open drift that a run no
+longer finds, for example after the host name was corrected, is closed by
+that run and leaves **Open Drifts**; it is not counted as resolved. A run that
+fails closes nothing. An ignored drift is not opened
 again while the address, the kind of drift, the host names and the IPAM
 status stay the same; when one of them changes, it is listed as new.
 
