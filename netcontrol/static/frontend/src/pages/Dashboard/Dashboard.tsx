@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { DASHBOARD_REFRESH_MS, useDashboard } from '@/api/dashboard';
@@ -64,6 +65,13 @@ const CHART_CARD_HEIGHT = PANEL_BODY_HEIGHT + PANEL_CHROME_HEIGHT;
 
 function PanelSkeleton({ height = CHART_CARD_HEIGHT }: { height?: number }) {
   return <div className="skeleton skeleton-card" style={{ height }} />;
+}
+
+// Two panels side by side in the new interface on wide screens (style.css
+// .dashboard-pair). A panel that draws nothing leaves its partner the full
+// row; the legacy interface keeps its single column (display: contents).
+function PanelPair({ children }: { children: ReactNode }) {
+  return <div className="dashboard-pair">{children}</div>;
 }
 
 export function Dashboard() {
@@ -154,6 +162,12 @@ export function Dashboard() {
     />
   );
 
+  const responseTime = (
+    <Suspense fallback={<PanelSkeleton height={CHART_CARD_HEIGHT + RESPONSE_SUMMARY_HEIGHT} />}>
+      <ResponseTimePanel />
+    </Suspense>
+  );
+
   return (
     <>
       <PageHeader title="Dashboard" help={newUi ? helpBanner : undefined}>
@@ -223,8 +237,10 @@ export function Dashboard() {
                 <Suspense fallback={<PanelSkeleton />}>
                   <NetworkHealthPanel />
                 </Suspense>
-                <HealthRollupPanel by="site" />
-                <HealthRollupPanel by="device_type" />
+                <PanelPair>
+                  <HealthRollupPanel by="site" />
+                  <HealthRollupPanel by="device_type" />
+                </PanelPair>
               </>
             )}
             <div className="dashboard-overview-grid">
@@ -233,44 +249,51 @@ export function Dashboard() {
               </Suspense>
               <GroupHealthPanel groups={groups} devices={devices} />
             </div>
-            <AvailabilityPanel devices={devices} />
+            {/* The new interface pairs Availability with Response Time; the
+                legacy one keeps Response Time under the top five lists. */}
+            <PanelPair>
+              <AvailabilityPanel devices={devices} />
+              {newUi && responseTime}
+            </PanelPair>
             {/* CPU and memory come only from SNMP; so do the interface counters of the errors card. */}
             {(showInterfaceErrors || hasUsageData(devices)) && (
               <TopFivePanels devices={devices} showErrors={showInterfaceErrors} />
             )}
-            <Suspense fallback={<PanelSkeleton height={CHART_CARD_HEIGHT + RESPONSE_SUMMARY_HEIGHT} />}>
-              <ResponseTimePanel />
-            </Suspense>
+            {!newUi && responseTime}
           </>
         )}
-        {/* Interface counters come only from SNMP: hidden while every device answers ping only. */}
-        {panels.bandwidth === 'shown' && (
-          <Suspense fallback={<PanelSkeleton />}>
-            <BandwidthTrendPanel />
-          </Suspense>
-        )}
-        {panels.talkers === 'pending' && <PanelSkeleton />}
-        {panels.talkers === 'shown' && (
-          <Suspense fallback={<PanelSkeleton />}>
-            <TopTalkersPanel />
-          </Suspense>
-        )}
+        <PanelPair>
+          {/* Interface counters come only from SNMP: hidden while every device answers ping only. */}
+          {panels.bandwidth === 'shown' && (
+            <Suspense fallback={<PanelSkeleton />}>
+              <BandwidthTrendPanel />
+            </Suspense>
+          )}
+          {panels.talkers === 'pending' && <PanelSkeleton />}
+          {panels.talkers === 'shown' && (
+            <Suspense fallback={<PanelSkeleton />}>
+              <TopTalkersPanel />
+            </Suspense>
+          )}
+        </PanelPair>
         {showDevicePanels && (
           <div id={ISSUE_ANCHORS.devices}>
             <DevicesPanel devices={devices} groups={groups} />
           </div>
         )}
-        {panels.backups === 'pending' && <PanelSkeleton />}
-        {panels.backups === 'shown' && (
-          <div id={ISSUE_ANCHORS.backups}>
-            <Suspense fallback={<PanelSkeleton />}>
-              <BackupStatusPanel devices={devices} />
-            </Suspense>
-          </div>
-        )}
-        <Suspense fallback={<PanelSkeleton />}>
-          <EventsFeedPanel />
-        </Suspense>
+        <PanelPair>
+          {panels.backups === 'pending' && <PanelSkeleton />}
+          {panels.backups === 'shown' && (
+            <div id={ISSUE_ANCHORS.backups}>
+              <Suspense fallback={<PanelSkeleton />}>
+                <BackupStatusPanel devices={devices} />
+              </Suspense>
+            </div>
+          )}
+          <Suspense fallback={<PanelSkeleton />}>
+            <EventsFeedPanel />
+          </Suspense>
+        </PanelPair>
         <StatRings
           hosts={stats.total_hosts ?? 0}
           playbooks={stats.total_playbooks ?? 0}
