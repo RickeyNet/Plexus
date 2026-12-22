@@ -198,6 +198,12 @@ async def open_nvd_client(raw: dict[str, str]) -> tuple[NvdClient, int] | None:
     if not _enabled(raw):
         return None
     nvd_url, _kev_url = await _feed_urls(raw)
+    return _build_nvd_client(raw, nvd_url)
+
+
+def _build_nvd_client(raw: dict[str, str], nvd_url: str) -> tuple[NvdClient, int]:
+    """The one place an NVD client is set up (address, API key, pace) and its
+    lookup budget; shared by the enrichment run and :func:`open_nvd_client`."""
     api_key = _api_key(raw)
     client = NvdClient(
         base_url=nvd_url, api_key=api_key, requests_per_second=_REQUESTS_PER_SECOND, transport=_TRANSPORT
@@ -215,7 +221,7 @@ async def _enrich(job_id: str | None, raw: dict[str, str], evaluate: Evaluate) -
     checked_at = now.strftime(_TIME_FORMAT)
     errors: list[str] = []
     nvd_url, kev_url = await _feed_urls(raw)
-    api_key = _api_key(raw)
+    client, lookup_budget = _build_nvd_client(raw, nvd_url)
     advisories = await db.list_software_advisories()
     wanted = sorted({cve for advisory in advisories for cve in cve_ids(advisory.get("cves"))})
 
@@ -232,13 +238,11 @@ async def _enrich(job_id: str | None, raw: dict[str, str], evaluate: Evaluate) -
 
     cache = await db.list_cve_enrichment()
     due = lookup_order(wanted, cache, now.replace(tzinfo=None))
-    batch = due[: max_lookups_per_run(bool(api_key))]
+    batch = due[:lookup_budget]
     looked_up = failed = consecutive = 0
     stopped = 0
     _progress(job_id, phase="nvd", done=0, total=len(batch))
-    async with NvdClient(
-        base_url=nvd_url, api_key=api_key, requests_per_second=_REQUESTS_PER_SECOND, transport=_TRANSPORT
-    ) as client:
+    async with client:
         for index, cve in enumerate(batch):
             _progress(job_id, done=index, current=cve)
             try:
