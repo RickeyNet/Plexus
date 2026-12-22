@@ -211,3 +211,14 @@ def test_csaf_url_rules():
     assert csaf_url({"advisory_id": "a", "csaf_url": "https://evil.example.com/a.json"}) == ""
     assert csaf_url({"advisory_id": "a", "csaf_url": "http://sec.cisco.com/a.json"}) == ""
     assert csaf_url({"advisory_id": "a", "csaf_url": "https://sec.cisco.com/a.json"}) == "https://sec.cisco.com/a.json"
+
+
+def test_prior_to_second_release_is_excluded_from_the_range():
+    assert version_specs_from_text("18.1 releases prior to 18.107.2") == [">=18.1,<18.107.2"]
+    specs = version_specs_from_text("18.1 releases prior to 18.107.2")
+    from netcontrol.integrations.software.versions import version_affected
+
+    assert all(version_affected(v, specs) for v in ("18.1", "18.1.5", "18.106.9"))
+    assert not version_affected("18.107.2", specs)
+    assert version_specs_from_text("18.1 to 18.5") == ["18.1..18.5"]
+    assert version_specs_from_text("prior to 18.107.2") == ["<18.107.2"]

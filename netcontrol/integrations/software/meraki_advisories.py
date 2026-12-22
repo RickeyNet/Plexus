@@ -71,7 +71,8 @@ _FIRMWARE_NAME_RE = re.compile(
 )
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+(?:\.[x*])?|\d+\.[x*]", re.IGNORECASE)
 _OPERATOR_RE = re.compile(r"^\s*(<=|>=|!=|==|<|>|=)\s*(" + _VERSION_RE.pattern + ")", re.IGNORECASE)
-_RANGE_WORDS_RE = re.compile(r"\b(?:through|thru|to)\b|\s-\s")
+_RANGE_WORDS_RE = re.compile(r"\b(?:through|thru|(?<!prior\s)to)\b|\s-\s")
+_PRIOR_TO_RE = re.compile(r"\bprior\s+to\b")
 _AND_EARLIER_RE = re.compile(r"\b(?:and|or)\s+(?:earlier|prior|below|older|lower)\b")
 _AND_LATER_RE = re.compile(r"\b(?:and|or)\s+(?:later|above|newer|higher)\b")
 _BEFORE_RE = re.compile(r"\b(?:before|prior\s+to|earlier\s+than|older\s+than|below|less\s+than)\b")
@@ -174,6 +175,9 @@ def _spec_from_words(text: str) -> list[str]:
     if not found:
         return []
     first = _prefix_spec(found[0])
+    if len(found) >= 2 and _PRIOR_TO_RE.search(lower) and not _RANGE_WORDS_RE.search(lower):
+        # "18.1 releases prior to 18.107.2": the second release is the fix, so it stays out.
+        return [f">={found[0]},<{found[1]}"]
     if len(found) >= 2 and _RANGE_WORDS_RE.search(lower):
         return [f"{found[0]}..{found[1]}"]
     if first.endswith("*"):
