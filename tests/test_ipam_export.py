@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib
 import io
 import ipaddress
+import os
 import zipfile
 
 import netcontrol.routes.ipam as ipam_routes
@@ -285,9 +287,20 @@ def test_unbanded_workbook_is_unchanged():
     assert digest.hexdigest() == "ca5c619523c046f5abd6310d943650945aa7d1f10780d39e2117e372163a05b6"
 
 
+def _spreadsheet_library():
+    """openpyxl, from requirements-dev.txt.
+
+    A dev venv made before it was listed skips these tests; CI installs
+    requirements-dev.txt, so there a missing library fails instead of skipping.
+    """
+    if os.environ.get("CI"):
+        return importlib.import_module("openpyxl")
+    return pytest.importorskip("openpyxl")
+
+
 @pytest.mark.parametrize("count", [0, 1, 7])
 def test_banded_workbook_opens_in_a_spreadsheet_library(count):
-    openpyxl = pytest.importorskip("openpyxl")
+    openpyxl = _spreadsheet_library()
     payload = subnets_workbook(_overview(count), generated_at="2026-01-01 00:00")
     book = openpyxl.load_workbook(io.BytesIO(payload))
     assert book.sheetnames == ["Subnets", "Summary"]
@@ -404,7 +417,7 @@ def test_workbook_has_one_sheet_per_source_after_subnets_and_summary():
 
 
 def test_workbook_with_source_sheets_opens_in_a_spreadsheet_library():
-    openpyxl = pytest.importorskip("openpyxl")
+    openpyxl = _spreadsheet_library()
     payload = subnets_workbook(_shared_overview(), generated_at="2026-01-01 00:00")
     book = openpyxl.load_workbook(io.BytesIO(payload))
     assert book.sheetnames == list(xlsx_reader.sheets(payload))
