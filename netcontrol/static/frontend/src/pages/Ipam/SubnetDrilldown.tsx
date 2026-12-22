@@ -128,7 +128,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
         <div className="text-muted" style={{ lineHeight: 1.5 }}>
           {availablePreview.length
             ? availablePreview.join(', ')
-            : 'Preview unavailable for this subnet size.'}
+            : 'No free addresses to show.'}
         </div>
       </div>
 

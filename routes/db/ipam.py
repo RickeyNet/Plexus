@@ -13,7 +13,7 @@ import json
 import os
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -1803,7 +1803,9 @@ async def get_ipam_subnet_detail(
 ) -> dict:
     """Return per-subnet utilisation detail: allocations, reservations, available preview.
     The preview also leaves out the addresses next-IP holds (unexpired
-    pending allocations of the VRF, ``_pending_addresses``).
+    pending allocations of the VRF, ``_pending_addresses``) and, outside a
+    named VRF, the DHCP dynamic ranges (``_dhcp_dynamic_spans``), which the
+    counts do not.
 
     ``vrf``: the subnet's VRF ("" the global table), as the overview keys
     its rows: only the inventory hosts, device interface addresses, IPAM
@@ -2080,7 +2082,7 @@ async def get_ipam_subnet_detail(
         # next-IP holds for a caller that has not committed it yet.
         occupied = reserved_ips | inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
         available_preview: list[str] = []
-        for addr in net.hosts():
+        for addr in _hosts_outside(net, await _dhcp_dynamic_spans(db, net, vrf)):
             if len(available_preview) >= 20:
                 break
             if str(addr) not in occupied and int(addr) not in seen:
@@ -3067,6 +3069,45 @@ async def _pending_addresses(db, net: _Network, vrf: str | None) -> set[str]:
     return held
 
 
+async def _dhcp_dynamic_spans(db, net: _Network, vrf: str | None) -> list[tuple[int, int]]:
+    """The dynamic ranges of enabled DHCP servers, as sorted (first, last)
+    address values of ``net``'s version: a server may lease any of them, so
+    none is free. A scope has no VRF, as a lease has none, so a named ``vrf``
+    has none. A blank or invalid range is ignored."""
+    if vrf:
+        return []
+    cursor = await db.execute(
+        """SELECT p.range_start, p.range_end FROM dhcp_scopes p
+           JOIN dhcp_servers s ON s.id = p.server_id WHERE s.enabled = 1"""
+    )
+    spans: list[tuple[int, int]] = []
+    for row in rows_to_list(await cursor.fetchall()):
+        try:
+            start = ipaddress.ip_address((row["range_start"] or "").strip())
+            end = ipaddress.ip_address((row["range_end"] or "").strip())
+        except ValueError:
+            continue
+        if start.version == end.version == net.version and start <= end:
+            spans.append((int(start), int(end)))
+    return sorted(spans)
+
+
+def _hosts_outside(net: _Network, spans: list[tuple[int, int]]) -> Iterator[_Address]:
+    """``net.hosts()`` without the addresses of ``spans`` (sorted), stepping
+    over each span whole: an IPv6 range is too long to walk."""
+    value, last = int(net.network_address), int(net.broadcast_address)
+    if net.num_addresses > 2:
+        value += 1
+        if net.version == 4:
+            last -= 1
+    address = type(net.network_address)
+    for start, end in [*spans, (last + 1, last + 1)]:
+        while value < start and value <= last:
+            yield address(value)
+            value += 1
+        value = max(value, end + 1)
+
+
 async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
     """Return the set of IPs already taken in this subnet+vrf.
 
@@ -3161,6 +3202,9 @@ async def allocate_next_ip(
     Requests for one subnet and VRF take turns, across app processes: each
     sees the addresses the earlier ones hold.
 
+    An address in a DHCP dynamic range (``_dhcp_dynamic_spans``) is never
+    handed out.
+
     Raises ValueError on bad subnet or when no addresses are available.
     Returns a serialized pending-allocation dict including `address` and `id`.
     """
@@ -3183,19 +3227,14 @@ async def allocate_next_ip(
             )
         occupied = await _occupied_ips_for_subnet(db, str(net), vrf_name)
 
-        chosen: str | None = None
-        if net.prefixlen == 32 or net.prefixlen == 128:
-            candidate_iter = iter([net.network_address])
-        else:
-            candidate_iter = net.hosts()
-        for addr in candidate_iter:
-            s = str(addr)
-            if s not in occupied:
-                chosen = s
-                break
+        dynamic = await _dhcp_dynamic_spans(db, net, vrf_name)
+        chosen = next((str(a) for a in _hosts_outside(net, dynamic) if str(a) not in occupied), None)
 
         if chosen is None:
-            raise ValueError(f"No available addresses in {net}")
+            reason = f"No available addresses in {net}"
+            if dynamic and any(str(a) not in occupied for a in _hosts_outside(net, [])):
+                reason += ": the only free ones are in a DHCP server's dynamic range"
+            raise ValueError(reason)
 
         cursor = await db.execute(
             """INSERT INTO ipam_pending_allocations

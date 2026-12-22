@@ -397,3 +397,107 @@ def test_allocate_next_ip_at_once_fills_the_subnet_once(alloc_db):
         assert sum(isinstance(r, ValueError) for r in results) == 4
 
     asyncio.run(_go())
+
+
+async def _seed_scopes(*ranges: tuple[str, str], enabled: bool = True, name: str = "dhcp-branch") -> None:
+    server = await db_module.create_dhcp_server("kea", name, enabled=enabled)
+    scopes = [
+        {"external_id": str(n), "subnet": "192.0.2.0/24", "range_start": start, "range_end": end}
+        for n, (start, end) in enumerate(ranges)
+    ]
+    await db_module.replace_dhcp_server_snapshot(server["id"], scopes, [])
+
+
+async def _next(subnet: str, vrf: str = "") -> str:
+    return (await db_module.allocate_next_ip(subnet=subnet, vrf_name=vrf))["address"]
+
+
+async def _preview(subnet: str, vrf: str | None = None) -> list[str]:
+    return (await db_module.get_ipam_subnet_detail(subnet, vrf=vrf))["available_preview"]
+
+
+DHCP_ONLY = "the only free ones are in a DHCP server's dynamic range"
+
+
+def test_next_ip_and_preview_skip_dhcp_ranges(alloc_db):
+    async def _go():
+        # Two overlapping ranges, and one that starts below the subnet.
+        await _seed_scopes(("192.0.2.2", "192.0.2.3"), ("192.0.2.3", "192.0.2.4"), ("192.0.1.200", "192.0.2.0"))
+        assert await _preview("192.0.2.0/29") == ["192.0.2.1", "192.0.2.5", "192.0.2.6"]
+        assert await _preview("192.0.2.0/29", "") == ["192.0.2.1", "192.0.2.5", "192.0.2.6"]
+        assert [await _next("192.0.2.0/29") for _ in range(3)] == ["192.0.2.1", "192.0.2.5", "192.0.2.6"]
+        with pytest.raises(ValueError, match=DHCP_ONLY):
+            await _next("192.0.2.0/29")
+
+    asyncio.run(_go())
+
+
+def test_a_dhcp_range_does_not_apply_in_a_named_vrf(alloc_db):
+    async def _go():
+        await _seed_scopes(("192.0.2.1", "192.0.2.6"))
+        assert await _preview("192.0.2.0/29", "blue") == [f"192.0.2.{n}" for n in range(1, 7)]
+        assert await _next("192.0.2.0/29", "blue") == "192.0.2.1"
+        assert await _preview("192.0.2.0/29", "") == []
+
+    asyncio.run(_go())
+
+
+def test_a_disabled_dhcp_server_takes_no_addresses(alloc_db):
+    async def _go():
+        await _seed_scopes(("192.0.2.1", "192.0.2.6"), enabled=False)
+        assert (await _preview("192.0.2.0/29"))[0] == "192.0.2.1"
+        assert await _next("192.0.2.0/29") == "192.0.2.1"
+
+    asyncio.run(_go())
+
+
+def test_a_blank_or_invalid_dhcp_range_is_ignored(alloc_db):
+    async def _go():
+        await _seed_scopes(
+            ("", ""),
+            ("192.0.2.1", ""),
+            ("", "192.0.2.6"),
+            ("pool-a", "192.0.2.6"),
+            ("192.0.2.6", "192.0.2.1"),
+            ("192.0.2.1", "2001:db8::6"),
+        )
+        assert await _preview("192.0.2.0/29") == [f"192.0.2.{n}" for n in range(1, 7)]
+        assert await _next("192.0.2.0/29") == "192.0.2.1"
+
+    asyncio.run(_go())
+
+
+def test_an_ipv6_dhcp_range_is_stepped_over_whole(alloc_db):
+    async def _go():
+        # Far too long a range to walk or list address by address.
+        await _seed_scopes(("2001:db8::1", "2001:db8::ffff:ffff:ffff"))
+        assert (await _preview("2001:db8::/64"))[0] == "2001:db8:0:0:1::"
+        assert await _next("2001:db8::/64") == "2001:db8:0:0:1::"
+        # IPv4 subnets are untouched by it.
+        assert await _next("192.0.2.0/29") == "192.0.2.1"
+        with pytest.raises(ValueError, match=DHCP_ONLY):
+            await _next("2001:db8::/80")
+
+    asyncio.run(_go())
+
+
+def test_a_full_subnet_does_not_blame_a_dhcp_range(alloc_db):
+    async def _go():
+        # The range lies elsewhere, then covers only an address already taken.
+        await _seed_scopes(("198.51.100.1", "198.51.100.9"), ("192.0.2.1", "192.0.2.1"))
+        await _seed_host("G1", "h1", "192.0.2.1")
+        await _seed_host("G1", "h2", "192.0.2.2")
+        with pytest.raises(ValueError) as refused:
+            await _next("192.0.2.0/30")
+        assert str(refused.value) == "No available addresses in 192.0.2.0/30"
+
+    asyncio.run(_go())
+
+
+def test_the_409_says_when_only_dhcp_addresses_are_left(monkeypatch, request):
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    asyncio.run(_seed_scopes(("203.0.113.1", "203.0.113.6")))
+    resp = admin.post("/api/ipam/allocate", json={"subnet": "203.0.113.0/29"})
+    assert resp.status_code == 409, resp.text
+    assert DHCP_ONLY in resp.text

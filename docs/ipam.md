@@ -342,7 +342,10 @@ subnet holds its addresses in every VRF's drill-down.
 - **Tags and Custom Fields** for the subnet. Admins see an **Edit** button.
 - **Available Address Preview**: the first 20 free addresses. An address
   seen on the network is not free, nor one that next-IP allocation handed
-  out in this VRF and nobody has confirmed yet (until its hold expires).
+  out in this VRF and nobody has confirmed yet (until its hold expires). In
+  the global table, nor is an address in the dynamic range of an enabled
+  [DHCP server](#dhcp-servers), leased or not; the **Available** tile still
+  counts the unleased ones.
 - **Reserved Ranges**: each range, its size and its reason.
 - **Allocations**: every address in use, from inventory hosts, local
   allocations, external IPAM allocations and addresses seen on the network
@@ -1215,13 +1218,17 @@ This holds the first free address as a pending allocation for
 `ttl_seconds` (60 to 86,400, default 900). An address is not free when an
 inventory host, an allocation, a reserved range or another pending
 allocation holds it, or when it was seen on the network in the last 7 days
-(see [Addresses seen on the network](#addresses-seen-on-the-network)). With
+(see [Addresses seen on the network](#addresses-seen-on-the-network)).
+Without a `vrf_name`, nor is an address in the dynamic range of an enabled
+[DHCP server](#dhcp-servers), leased or not (a scope with a blank or invalid
+range is ignored). With
 a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
 not count, nor does a DHCP lease, a Meraki client or a cloud resource (they have no VRF); an allocation with no VRF
 counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`
 (the allocation it makes is in the same VRF, and so is its address history)
 or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet
-gives `409`, and so does a commit when the address was allocated in that VRF
+gives `409` (its message says when the only free addresses are in a DHCP
+range), and so does a commit when the address was allocated in that VRF
 meanwhile (the pending allocation stays pending). `POST
 /api/ipam/subnets/{subnet}/allocations` gives `409` for an address already
 allocated in its VRF. Requests for the same subnet and `vrf_name` are handled
