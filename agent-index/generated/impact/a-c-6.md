@@ -78,7 +78,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - (+7 files)
 - Routes (24): `POST /api/admin/users`, `DELETE /api/admin/users/{user_id}`, `POST /api/credentials`, `GET /api/credentials/secrets-providers`, `POST /api/credentials/service`, `DELETE /api/credentials/service/{cred_id}` (+18)
 - Requested by (20): `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/inventory.ts:useDiscoverySshDefaults`, `api/jobs.ts:useCreateCredential`, `api/jobs.ts:useCredentialUsage` (+14)
-- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+86)
+- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+87)
 
 ## `critical_interfaces`
 

@@ -28,4 +28,4 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 | [pages-other.md](pages-other.md) | Modules imported mostly by `pages-other` files | 2.2 |
 | [components.md](components.md) | Modules imported mostly by `components` files | 1.4 |
 | [outside-api.md](outside-api.md) | Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/` | 2.6 |
-| [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.4 |
+| [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.2 |

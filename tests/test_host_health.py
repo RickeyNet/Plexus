@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
-from netcontrol import host_health as hh, interface_rules
+from netcontrol import app as app_module, host_health as hh, interface_rules
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.routes import monitoring
 from netcontrol.routes.monitoring import _track_availability_from_poll
@@ -122,8 +122,15 @@ def test_state_is_reachability_first_then_the_worst_reason():
 # ── The endpoints ────────────────────────────────────────────────────────────
 
 
+async def _never(_loop_fn) -> None:
+    """Stands in for ``_start_jittered``: the background loops never start, so
+    their statements are not counted with a route's."""
+    return None
+
+
 @pytest.fixture
 def admin(monkeypatch, request):
+    monkeypatch.setattr(app_module, "_start_jittered", _never)
     monkeypatch.setitem(state.MONITORING_CONFIG, "host_down_after_polls", 2)
     monkeypatch.setitem(state.MONITORING_CONFIG, "critical_links_auto", False)
     monitoring.clear_critical_interface_cache()
@@ -540,11 +547,9 @@ def _measured(admin, monkeypatch, url: str) -> list[str]:
     the process-wide caches (the critical interface sets, the schema
     reads after a cache reset) are read once, not counted.
 
-    Measured twice, the shorter list kept: the app's background loops run
-    during the test and the counter also records their statements, which can
-    only add to one of the two calls."""
-    from netcontrol import app as app_module
-
+    Measured twice, the shorter list kept: the counter also records the
+    statements of work the app does on the side (the loops that run at start,
+    which ``_never`` does not stop), which can only add to a call."""
     app_module._dashboard_cache.clear()
     _ok(admin.get(url))
     runs: list[list[str]] = []
