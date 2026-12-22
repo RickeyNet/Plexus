@@ -124,6 +124,15 @@ def test_vendor_family_kept_while_another_family_is_filled():
     assert found["platforms"]["meraki-mr"]["affected_versions"] == ["30.5.1"]
 
 
+def test_per_model_cpe_with_a_version_does_not_become_a_family_range():
+    body = _body(_cpe("meraki_mx64_firmware", "16.1"), _cpe("meraki_mx64_firmware", versionEndExcluding="17.0"))
+    assert meraki_cpe_versions(body) == {"meraki-mx": {"affected_versions": [], "models": ["mx64"]}}
+    found = _fill(_advisory("Cisco Meraki MX Series"), None, _source(body)[0])
+    mx = found["platforms"]["meraki-mx"]
+    assert mx["affected_versions"] == ["*"] and mx["match_confidence"] == "unconfirmed"
+    assert mx["product_match"] == "mx64"
+
+
 def test_per_model_cpe_without_a_version_stays_unconfirmed_for_that_model():
     body = _body(_cpe("meraki_mx64_firmware", "-"))
     assert meraki_cpe_versions(body) == {"meraki-mx": {"affected_versions": [], "models": ["mx64"]}}

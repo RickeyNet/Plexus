@@ -526,7 +526,9 @@ def _read_cpe_match(match: dict[str, Any], result: dict[str, dict[str, list[str]
         return
     family, series, model = product.group(1).lower(), product.group(2), product.group(3)
     platform = FAMILY_PLATFORMS[family]
-    spec = _cpe_range_spec(match) or _cpe_version_spec(fields[5])
+    # A per-model CPE names one model: its version must not become a range for
+    # the whole family, so only the model is kept and the family stays open.
+    spec = "" if model else (_cpe_range_spec(match) or _cpe_version_spec(fields[5]))
     if not spec and not model:
         return  # a family or series with no readable version says nothing
     entry = result.setdefault(platform, {"affected_versions": [], "models": []})
