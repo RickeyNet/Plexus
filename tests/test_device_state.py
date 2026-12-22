@@ -839,6 +839,23 @@ def test_nxos_area_with_an_empty_or_refused_answer(area):
     assert _nxos(area, NXOS_REFUSED)["status"] == "absent"
 
 
+def test_nxos_module_with_a_blank_model_takes_no_word_of_its_type():
+    text = (
+        "Mod Ports             Module-Type                       Model          Status\n"
+        "--- ----- ------------------------------------- --------------------- ---------\n"
+        "1    0    Supervisor Module                                           ok\n"
+        "2    48   Example module type filling the whole                       ok\n"
+        "3    0    Module present                                              powered-dn\n"
+        "4    48   48x10G Ethernet Module                N9K-X9748             ok\n"
+    )
+    items = ds.parse_state("cisco_nxos", {"show module": (text, "")}, ("modules",))["modules"]["items"]
+    assert items == {"slot 1": "- ok", "slot 2": "- ok", "slot 3": "- powered-dn", "slot 4": "N9K-X9748 ok"}
+    assert ds._worse("modules", items["slot 1"], "- powered-dn") is True
+    assert ds._worse("modules", items["slot 1"], items["slot 1"]) is False
+    # A capture stored with the type's word as the model still compares.
+    assert ds._worse("modules", "Module ok", items["slot 1"]) is False
+
+
 def test_nxos_single_supervisor_without_vpc_has_no_redundancy_item():
     single = (
         "Redundancy mode\n      administrative:   HA\n         operational:   None\n\n"

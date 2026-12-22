@@ -798,17 +798,24 @@ _NXOS_MODULE = re.compile(r"^(?P<slot>\d+)\s+\d+\s+.*?\s(?P<model>\S+)\s+(?P<sta
 
 def _nxos_modules(text: str) -> dict[str, str]:
     """The modules and fabric modules of ``show module``: model and status per
-    slot. The software, serial number and diagnostic tables are left out."""
+    slot, the model ``-`` where its column is blank. The software, serial
+    number and diagnostic tables are left out."""
     items: dict[str, str] = {}
     kind = ""
+    model_column = 0
     for line in text.splitlines():
         words = line.split()
         if words[:2] in (["Mod", "Ports"], ["Xbar", "Ports"]) and words[-1] == "Status":
-            kind = "slot" if words[0] == "Mod" else "xbar"
+            kind, model_column = "slot" if words[0] == "Mod" else "xbar", 0
         elif not words:
             kind = ""
+        elif kind and words[0].startswith("-"):
+            columns = [dashes.start() for dashes in re.finditer("-+", line)]
+            model_column = columns[3] if len(columns) > 3 else 0
         elif kind and (found := _NXOS_MODULE.match(line)):
-            items[f"{kind} {found['slot']}"] = f"{found['model']} {found['status']}"
+            # A word that ends before the model column is the module type's.
+            model = found["model"] if found.end("model") > model_column else "-"
+            items[f"{kind} {found['slot']}"] = f"{model} {found['status']}"
     return items
 
 
