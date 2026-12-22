@@ -1054,6 +1054,17 @@ one network is in two network views, its ranges are listed once, on the
 first. The account Plexus signs in with must be able to read ranges: a sync
 that cannot read them fails and keeps the scopes of the last good sync.
 
+A Windows DHCP scope is listed without its exclusion ranges: what is left of
+its range is one scope for each part, in address order, the first with the
+scope's used and free counts and each further one its range alone. A scope
+whose whole range is excluded has a blank range. Plexus reads the exclusions
+from `GET <base URL>/exclusions` (the rows of
+`Get-DhcpServerv4ExclusionRange`: `ScopeId`, `StartRange`, `EndRange`) and
+from an `ExclusionRanges` list on a scope of `/scopes` (`StartRange`,
+`EndRange`). A gateway with no `/exclusions` endpoint (it answers 404) is
+synced as before, with no exclusions; any other failure of that read fails
+the sync.
+
 An OPNsense firewall added as a Map source appears here on its own, as a
 server of provider **OPNsense** named `<source name> (OPNsense)`: every
 collection of the source replaces its leases (ISC, Kea and Dnsmasq) and its

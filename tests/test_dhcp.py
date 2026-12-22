@@ -239,6 +239,101 @@ def test_windows_adapter_calculates_utilization_from_inuse_free():
     assert lease["scope_subnet"] == "192.168.1.0/24"
 
 
+def _windows_fetch(scopes, exclusions=None, *, exclusions_status=200):
+    """A fake Windows DHCP gateway: ``scopes``, no leases, and ``exclusions``
+    (or an HTTP error of ``exclusions_status``) at /exclusions."""
+    import httpx
+
+    async def _fake_fetch(url, *, method="GET", headers=None, params=None, json_body=None, auth=None, verify=True):
+        if url.endswith("/scopes"):
+            return scopes
+        if url.endswith("/exclusions"):
+            if exclusions_status != 200:
+                request = httpx.Request("GET", url)
+                raise httpx.HTTPStatusError(
+                    "error", request=request, response=httpx.Response(exclusions_status, request=request)
+                )
+            return exclusions or []
+        return []
+
+    return _fake_fetch
+
+
+_WINDOWS_SERVER = {"provider": "windows", "base_url": "https://winsrv.example", "auth_type": "none", "verify_tls": 1}
+_WINDOWS_SCOPE = {
+    "ScopeId": "192.0.2.0",
+    "SubnetMask": "255.255.255.0",
+    "Name": "office",
+    "StartRange": "192.0.2.10",
+    "EndRange": "192.0.2.200",
+    "AddressesInUse": 20,
+    "AddressesFree": 160,
+    "State": "Active",
+}
+
+
+def _windows_ranges(snapshot):
+    return [(s["external_id"], s["range_start"], s["range_end"], s["total_addresses"]) for s in snapshot["scopes"]]
+
+
+def test_windows_adapter_cuts_exclusion_ranges_out_of_a_scope_range():
+    other = {**_WINDOWS_SCOPE, "ScopeId": "198.51.100.0", "StartRange": "198.51.100.10", "EndRange": "198.51.100.50"}
+    exclusions = [
+        {"ScopeId": "192.0.2.0", "StartRange": "192.0.2.50", "EndRange": "192.0.2.59"},
+        # At the start of the range, and overlapping the one above.
+        {"ScopeId": "192.0.2.0", "StartRange": "192.0.2.1", "EndRange": "192.0.2.19"},
+        {"ScopeId": "192.0.2.0", "StartRange": "192.0.2.55", "EndRange": "192.0.2.64"},
+        # Of another scope, and not a range: neither cuts anything here.
+        {"ScopeId": "198.51.100.0", "StartRange": "198.51.100.50", "EndRange": "198.51.100.50"},
+        {"ScopeId": "192.0.2.0", "StartRange": "192.0.2.90", "EndRange": "192.0.2.80"},
+        {"ScopeId": "192.0.2.0", "StartRange": "bogus", "EndRange": "192.0.2.80"},
+    ]
+    snapshot = asyncio.run(
+        collect_dhcp_snapshot(_WINDOWS_SERVER, {}, fetch_json=_windows_fetch([_WINDOWS_SCOPE, other], exclusions))
+    )
+    assert _windows_ranges(snapshot) == [
+        ("192.0.2.0", "192.0.2.20", "192.0.2.49", 180),
+        # The rest of the range: a row of its own, with no count.
+        ("192.0.2.0:pool2", "192.0.2.65", "192.0.2.200", 0),
+        ("198.51.100.0", "198.51.100.10", "198.51.100.49", 180),
+    ]
+    assert snapshot["scopes"][1]["state"] == "Active"
+    assert snapshot["scopes"][1]["metadata"] == {"pool_of": "192.0.2.0", "pool": 2}
+
+
+def test_windows_adapter_reads_exclusions_listed_on_the_scope():
+    scope = {
+        **_WINDOWS_SCOPE,
+        "ExclusionRanges": [{"StartRange": "192.0.2.100", "EndRange": "192.0.2.200"}],
+    }
+    snake = {
+        "subnet": "198.51.100.0/24",
+        "range_start": "198.51.100.10",
+        "range_end": "198.51.100.20",
+        "exclusion_ranges": [{"range_start": "198.51.100.10", "range_end": "198.51.100.20"}],
+    }
+    snapshot = asyncio.run(collect_dhcp_snapshot(_WINDOWS_SERVER, {}, fetch_json=_windows_fetch([scope, snake])))
+    assert _windows_ranges(snapshot) == [
+        ("192.0.2.0", "192.0.2.10", "192.0.2.99", 180),
+        # Wholly excluded: the scope stays, with no range to lease from.
+        ("198.51.100.0/24", "", "", 0),
+    ]
+
+
+def test_windows_adapter_syncs_a_gateway_without_an_exclusions_endpoint():
+    fetch = _windows_fetch([_WINDOWS_SCOPE], exclusions_status=404)
+    snapshot = asyncio.run(collect_dhcp_snapshot(_WINDOWS_SERVER, {}, fetch_json=fetch))
+    assert _windows_ranges(snapshot) == [("192.0.2.0", "192.0.2.10", "192.0.2.200", 180)]
+
+
+def test_windows_adapter_fails_the_sync_when_the_exclusions_read_fails():
+    import httpx
+
+    fetch = _windows_fetch([_WINDOWS_SCOPE], exclusions_status=500)
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(collect_dhcp_snapshot(_WINDOWS_SERVER, {}, fetch_json=fetch))
+
+
 def test_infoblox_adapter_falls_back_to_subnet_size_when_total_missing():
     server = {"provider": "infoblox", "base_url": "https://ib.example/wapi/v2.10", "auth_type": "none", "verify_tls": 1}
 

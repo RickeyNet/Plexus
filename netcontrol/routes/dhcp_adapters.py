@@ -21,6 +21,7 @@ import ipaddress
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import routes.database as db
 
 from netcontrol.integrations.dhcp_pools import pool_bounds
@@ -75,7 +76,10 @@ _PROVIDER_INFO = {
     "windows": {
         "name": "Windows DHCP",
         "auth_types": ["basic", "token"],
-        "notes": "Expects /scopes and /leases endpoints returning normalized JSON arrays.",
+        "notes": (
+            "Expects /scopes and /leases endpoints returning normalized JSON arrays. Exclusion ranges are read "
+            "from an optional /exclusions endpoint or each scope's ExclusionRanges."
+        ),
     },
     "infoblox": {
         "name": "Infoblox DHCP",
@@ -235,6 +239,63 @@ def _further_pool_rows(external_id: str, subnet_text: str, name: str, ranges: li
         }
         for number, (start, end) in enumerate(ranges[1:], start=2)
     ]
+
+
+def _address_pair(start: object, end: object) -> tuple[Any, Any] | None:
+    """``start`` and ``end`` as addresses; ``None`` unless they are an
+    ascending pair of one family."""
+    try:
+        first, last = ipaddress.ip_address(str(start or "").strip()), ipaddress.ip_address(str(end or "").strip())
+    except ValueError:
+        return None
+    if first.version != last.version or int(first) > int(last):
+        return None
+    return first, last
+
+
+def _windows_exclusions(payload: object) -> list[tuple[str, tuple[Any, Any]]]:
+    """The exclusion ranges of a Windows DHCP read as (scope id, (first,
+    last)): the rows of ``Get-DhcpServerv4ExclusionRange`` (``ScopeId``,
+    ``StartRange``, ``EndRange``) or their snake_case form. The scope id is
+    blank when the row names none. A row whose ends are no ascending pair of
+    one family is left out."""
+    found: list[tuple[str, tuple[Any, Any]]] = []
+    for item in _coerce_list(payload):
+        pair = _address_pair(
+            item.get("StartRange") or item.get("range_start") or item.get("start"),
+            item.get("EndRange") or item.get("range_end") or item.get("end"),
+        )
+        if pair:
+            found.append((str(item.get("ScopeId") or item.get("scope_id") or "").strip(), pair))
+    return found
+
+
+def _ranges_less_exclusions(start: object, end: object, exclusions: list[tuple[Any, Any]]) -> list[tuple[str, str]]:
+    """What a server leases from ``start``-``end`` once ``exclusions`` are
+    taken out, as (first, last) in address order; empty when all of it is
+    excluded. A range that is no ascending pair of one family is returned as
+    it was given (nothing can be cut from it), a blank one as no range."""
+    pair = _address_pair(start, end)
+    if pair is None:
+        text = (str(start or "").strip(), str(end or "").strip())
+        return [text] if any(text) else []
+    kind = type(pair[0])
+    left = [(int(pair[0]), int(pair[1]))]
+    for ex_first, ex_last in exclusions:
+        if ex_first.version != pair[0].version:
+            continue
+        low_cut, high_cut = int(ex_first), int(ex_last)
+        kept: list[tuple[int, int]] = []
+        for low, high in left:
+            if high_cut < low or low_cut > high:
+                kept.append((low, high))
+                continue
+            if low < low_cut:
+                kept.append((low, low_cut - 1))
+            if high > high_cut:
+                kept.append((high_cut + 1, high))
+        left = kept
+    return [(str(kind(low)), str(kind(high))) for low, high in sorted(left)]
 
 
 def _infoblox_ranges(payload: object, subnets: list[str]) -> dict[str, list[tuple[str, str]]]:
@@ -431,6 +492,23 @@ async def _collect_windows(server: dict, auth_config: dict, fetch_json) -> dict:
         auth=auth,
         verify=verify,
     )
+    # Exclusion ranges are not part of a scope on Windows
+    # (Get-DhcpServerv4ExclusionRange), so they are a read of their own. A
+    # gateway from before this read has no such endpoint: its 404 means no
+    # exclusions are known, and any other failure fails the sync, so a range
+    # is never widened again by a read that did not answer.
+    try:
+        exclusions_payload = await fetch_json(
+            f"{base_url}/exclusions",
+            headers=headers,
+            auth=auth,
+            verify=verify,
+        )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 404:
+            raise
+        exclusions_payload = []
+    server_exclusions = _windows_exclusions(exclusions_payload)
 
     scopes: list[dict] = []
     for item in _coerce_list(scopes_payload):
@@ -455,19 +533,35 @@ async def _collect_windows(server: dict, auth_config: dict, fetch_json) -> dict:
             total_raw = int(item.get("total_addresses") or 0)
             used_raw = int(item.get("used_addresses") or 0)
         total_n, used_n, free_n = _scope_utilization(total_raw, used_raw)
+        # The scope's own exclusions, and those of the /exclusions read that
+        # name it (a row naming no scope is matched by its addresses alone).
+        embedded = item.get("ExclusionRanges") or item.get("exclusion_ranges")
+        excluded = [pair for _sid, pair in _windows_exclusions(embedded if isinstance(embedded, list) else [])]
+        excluded.extend(pair for sid, pair in server_exclusions if not sid or sid == scope_id)
+        ranges = _ranges_less_exclusions(
+            item.get("StartRange") or item.get("range_start"),
+            item.get("EndRange") or item.get("range_end"),
+            excluded,
+        )
+        range_start, range_end = ranges[0] if ranges else ("", "")
+        external_id = scope_id or subnet_text
+        name = str(item.get("Name") or item.get("name") or "").strip()
         scopes.append(
             {
-                "external_id": scope_id or subnet_text,
+                "external_id": external_id,
                 "subnet": subnet_text,
-                "name": str(item.get("Name") or item.get("name") or "").strip(),
-                "range_start": str(item.get("StartRange") or item.get("range_start") or "").strip(),
-                "range_end": str(item.get("EndRange") or item.get("range_end") or "").strip(),
+                "name": name,
+                "range_start": range_start,
+                "range_end": range_end,
                 "total_addresses": total_n,
                 "used_addresses": used_n,
                 "free_addresses": free_n,
                 "state": str(item.get("State") or item.get("state") or "").strip(),
                 "metadata": item,
             }
+        )
+        scopes.extend(
+            {**row, "state": scopes[-1]["state"]} for row in _further_pool_rows(external_id, subnet_text, name, ranges)
         )
 
     leases: list[dict] = []
