@@ -20,7 +20,7 @@ from the repo root with the repo's ``.venv`` Python.
            config backups, a config drift event and a compliance scan result. It adds a UPS device
            (inv-ups-1) and a NAS device (inv-nas-1), each with a poll and its vendor reading. It adds a
            compliance profile and its assignment, and one invented login for the assignment.
-           It also adds one invented row set each for the IPAM (subnets and a DHCP scope), Software
+           It also adds one invented row set each for the IPAM (subnets and a DHCP server with a scope), Software
            (a version and an advisory match), Sync, Changes, Delegator and Lab pages.
            It writes through the app's own functions, with invented names and 192.0.2.0/24.
 ``stop``   removes the container ``start`` made (or drops the database it made) and its
@@ -253,7 +253,8 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
     from routes.db import sync as sync_db
 
     group_id = int(host["group_id"])
-    # IPAM: a source with two subnets, one with a DHCP scope.
+    # IPAM: a source with two subnets, and a DHCP server with a scope and a lease on the first. The server is
+    # off, so the app's DHCP sync never calls its invented address and never replaces these rows.
     source = await db.create_ipam_source("netbox", "Invented IPAM", "https://ipam.example.com", enabled=False)
     for subnet, text in (("198.51.100.0/24", "Invented users"), ("203.0.113.0/24", "Invented servers")):
         await db.create_ipam_prefix(int(source["id"]), subnet, text)
@@ -262,6 +263,18 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
         "device_name": "invented-dhcp", "pool_name": "Invented users", "subnet": "198.51.100.0/24",
         "address_range": "198.51.100.10-198.51.100.200", "size": 191, "used": 40, "free": 151,
         "utilization_pct": 21, "level": "ok",
+    }])  # fmt: skip
+    # That pool is the one Monitoring > Capacity lists; the IPAM page's DHCP Servers card reads this server.
+    server = await db.create_dhcp_server(
+        "kea", "Invented DHCP", "https://dhcp.example.com", notes="Invented", enabled=False, created_by="seed"
+    )
+    await db.replace_dhcp_server_snapshot(int(server["id"]), [{
+        "external_id": "1", "subnet": "198.51.100.0/24", "name": "Invented users",
+        "range_start": "198.51.100.10", "range_end": "198.51.100.200",
+        "total_addresses": 191, "used_addresses": 40, "free_addresses": 151, "state": "active",
+    }], [{
+        "scope_subnet": "198.51.100.0/24", "address": "198.51.100.10", "mac_address": "02:00:5e:00:53:01",
+        "hostname": "inv-client-1", "state": "active",
     }])  # fmt: skip
     # Software: the first device gets a model and version; the app's own refresh tracks it (a row written
     # straight into the tracker is removed by the app's next refresh) and matches one advisory to it.

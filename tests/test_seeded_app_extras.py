@@ -79,6 +79,11 @@ async def test_extras_fill_the_ipam_software_sync_changes_delegator_and_lab_page
     await _two_devices()
     assert (await seeded.add_extras())["pages"] == seeded.PAGE_ROWS
     assert len(await db.list_dhcp_pools()) == 1
+    # The IPAM page's DHCP Servers card lists servers, not the monitoring pools: one, off, with its scope.
+    servers = await db.list_dhcp_servers()
+    assert [(s["name"], s["scope_count"], s["lease_count"]) for s in servers] == [("Invented DHCP", 1, 1)]
+    assert await db.list_dhcp_servers(enabled_only=True) == []  # so the app's DHCP sync leaves it alone
+    assert [s["subnet"] for s in await db.list_dhcp_scopes(servers[0]["id"])] == ["198.51.100.0/24"]
     subnets = {p["subnet"] for p in await db.list_ipam_known_subnets(None)}
     assert {"198.51.100.0/24", "203.0.113.0/24"} <= subnets
     from netcontrol.routes.software import refresh_software
