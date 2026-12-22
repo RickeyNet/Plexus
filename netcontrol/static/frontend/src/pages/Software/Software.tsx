@@ -54,6 +54,9 @@ import {
   advisoriesEmptyText,
   advisoryKindLabel,
   affectedVersionsText,
+  isFirmwareFinding,
+  isUnconfirmedMatch,
+  unconfirmedTitle,
   barWidth,
   isFieldNotice,
   knownExploitedTitle,
@@ -788,6 +791,7 @@ function AlertsCard({ alerts, search, canWrite, onAcknowledge, isAcknowledging }
                     {a.cvss != null ? ` ${a.cvss}` : ''}
                   </SeverityBadge>
                   <FieldNoticeBadge item={a} />
+                  <MerakiBadges item={a} />
                   <KnownExploitedBadge item={a} />
                   {a.url ? (
                     <a href={a.url} target="_blank" rel="noreferrer">
@@ -801,6 +805,7 @@ function AlertsCard({ alerts, search, canWrite, onAcknowledge, isAcknowledging }
                     <strong>{a.device_name ?? a.device_key}</strong>
                     {a.model ? ` (${a.model})` : ''} runs {a.version ?? '?'}
                     {a.site ? ` · ${a.site}` : ''}
+                    {a.advisory_source ? ` · ${sourceLabel(a.advisory_source)}` : ''}
                     {a.fixed_versions.length > 0 ? ` · fixed in ${a.fixed_versions.slice(0, 3).join(', ')}` : ''}
                   </div>
                   <CveLinks item={a} max={3} search={search} />
@@ -837,6 +842,24 @@ function KnownExploitedBadge({ item }: { item: SoftwareAdvisory | SoftwareAlert 
     <Badge tone="danger" size="sm" title={title} style={{ marginRight: '0.4rem' }}>
       Known exploited
     </Badge>
+  );
+}
+
+/** "Unconfirmed" on a Meraki advisory that states no version; "Firmware" on a firmware-status finding. */
+function MerakiBadges({ item }: { item: SoftwareAdvisory | SoftwareAlert }) {
+  return (
+    <>
+      {isUnconfirmedMatch(item) && (
+        <Badge tone="warning" size="sm" title={unconfirmedTitle(item)} style={{ marginRight: '0.4rem' }}>
+          Unconfirmed
+        </Badge>
+      )}
+      {isFirmwareFinding(item) && (
+        <Badge tone="info" size="sm" title="Firmware status read from the Meraki Dashboard" style={{ marginRight: '0.4rem' }}>
+          Firmware
+        </Badge>
+      )}
+    </>
   );
 }
 
@@ -957,6 +980,7 @@ function AdvisoriesCard({
                   {adv.cvss != null ? ` ${adv.cvss}` : ''}
                 </SeverityBadge>
                 <FieldNoticeBadge item={adv} />
+                <MerakiBadges item={adv} />
                 <KnownExploitedBadge item={adv} />
                 {adv.url ? (
                   <a href={adv.url} target="_blank" rel="noreferrer">

@@ -31,6 +31,7 @@ HOSTS = {
     "kev": "www.cisa.gov",
     "psirt_token": "id.cisco.com",
     "psirt_api": "apix.cisco.com",
+    "meraki_csaf": "sec.cloudapps.cisco.com",
     "github": "api.github.com",
 }
 
@@ -109,12 +110,12 @@ def _stages(entry: dict) -> dict[str, dict]:
 async def test_every_feed_reachable_reports_every_stage_ok(monkeypatch):
     _resolve(monkeypatch)
     _map(monkeypatch)
-    feeds = _Feeds({HOSTS["psirt_token"]: 405, HOSTS["psirt_api"]: 401})
+    feeds = _Feeds({HOSTS["psirt_token"]: 405, HOSTS["psirt_api"]: 401, HOSTS["meraki_csaf"]: 404})
     _transport(monkeypatch, feeds)
 
     sources = await _check(raw={"cve_enrichment_enabled": "true"})
 
-    assert list(sources) == ["nvd", "kev", "psirt_token", "psirt_api", "github"]
+    assert list(sources) == ["nvd", "kev", "psirt_token", "psirt_api", "meraki_csaf", "github"]
     for key, entry in sources.items():
         stages = _stages(entry)
         assert list(stages) == ["address", "dns", "guard", "path", "request"]
@@ -137,7 +138,7 @@ async def test_every_feed_reachable_reports_every_stage_ok(monkeypatch):
     assert path["message"] == f"{FEED_ADDRESS}: reaches the internet through HQ MX out wan1"
 
     # One small public request per feed: no credentials, NVD asks about one public CVE.
-    assert len(feeds.requests) == 5
+    assert len(feeds.requests) == 6
     nvd = next(r for r in feeds.requests if r.url.host == HOSTS["nvd"])
     assert nvd.url.params["cveId"] == "CVE-2021-44228"
     for request in feeds.requests:
@@ -411,8 +412,8 @@ def test_api_check_saves_the_source_address_and_sends_no_secret(admin):
     resp = admin.post("/api/software/sources/check", json={"source_address": SOURCE})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["source_address"] == SOURCE and len(body["sources"]) == 5
-    assert body["counts"]["ok"] == 5
+    assert body["source_address"] == SOURCE and len(body["sources"]) == 6
+    assert body["counts"]["ok"] == 6
     for secret in ("psirt-secret-value", "nvd-api-key-value"):
         assert secret not in resp.text
     assert admin.get("/api/software/settings").json()["settings"]["connectivity_source_address"] == SOURCE
@@ -458,3 +459,20 @@ def test_api_check_is_admin_only(admin):
     overview = reader.get("/api/software/overview")
     assert overview.status_code == 200 and "connectivity_source_address" not in overview.json()["settings"]
     assert "connectivity_source_user" not in overview.json()["settings"]
+
+
+async def test_meraki_advisories_turn_on_the_cisco_hosts_and_nvd_only_with_their_settings(monkeypatch):
+    _resolve(monkeypatch)
+    _map(monkeypatch)
+    _transport(monkeypatch, _Feeds({HOSTS["psirt_token"]: 405, HOSTS["psirt_api"]: 401, HOSTS["meraki_csaf"]: 404}))
+    plain = await _check()
+    assert not any(plain[key]["enabled"] for key in ("psirt_token", "psirt_api", "meraki_csaf", "nvd"))
+
+    advisories = await _check(raw={"meraki_advisories_enabled": "true"})
+    assert all(advisories[key]["enabled"] for key in ("psirt_token", "psirt_api", "meraki_csaf"))
+    assert not advisories["nvd"]["enabled"]
+
+    with_nvd = await _check(raw={"meraki_advisories_enabled": "true", "meraki_nvd_enabled": "true"})
+    assert with_nvd["nvd"]["enabled"]
+    # The NVD setting alone, with the advisories off, adds no host.
+    assert not (await _check(raw={"meraki_nvd_enabled": "true"}))["nvd"]["enabled"]

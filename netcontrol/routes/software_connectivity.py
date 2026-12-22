@@ -72,6 +72,7 @@ from netcontrol.integrations.pathtrace.model import (
 )
 from netcontrol.integrations.pathtrace.sweep import _deciding
 from netcontrol.integrations.software.cve_enrichment import KEV_URL, NVD_API_URL
+from netcontrol.integrations.software.meraki_advisories import CSAF_URL_TEMPLATE
 from netcontrol.integrations.software.psirt import API_URL as PSIRT_API_URL, TOKEN_URL as PSIRT_TOKEN_URL
 from netcontrol.object_scope import ObjectScope
 from netcontrol.routes import meraki_topology, net_guard, software_cve, software_ghsa
@@ -103,6 +104,7 @@ _STAGE_LABELS = dict(STAGES)
 
 # A public CVE every NVD answers about (the request asks for one record).
 PROBE_CVE = "CVE-2021-44228"
+PROBE_ADVISORY = "cisco-sa-meraki-example-0001"  # a made-up ID: a 404 still proves the path
 DNS_TIMEOUT_SECONDS = 5.0
 REQUEST_TIMEOUT_SECONDS = 8.0
 REQUEST_TOTAL_SECONDS = 12.0
@@ -164,6 +166,8 @@ def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
     Settings or the default) and whether each is turned on."""
     cve_on = bool(software_cve.public_settings(raw)["cve_enrichment_enabled"])
     psirt_on = _true(raw.get("psirt_enabled"))
+    meraki_on = _true(raw.get("meraki_advisories_enabled"))
+    meraki_nvd_on = meraki_on and _true(raw.get("meraki_nvd_enabled"))
     ghsa_on = bool(software_ghsa.public_settings(raw)["ghsa_enabled"])
     nvd = (raw.get("nvd_base_url") or "").strip()
     kev = (raw.get("kev_url") or "").strip()
@@ -176,7 +180,7 @@ def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
             nvd_url,
             str(httpx.URL(nvd_url, params={"cveId": PROBE_CVE})),
             bool(nvd),
-            cve_on,
+            cve_on or meraki_nvd_on,
         ),
         FeedSource("kev", "CISA KEV catalogue", "CVE enrichment", kev or KEV_URL, kev or KEV_URL, bool(kev), cve_on),
         FeedSource(
@@ -186,7 +190,7 @@ def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
             PSIRT_TOKEN_URL,
             PSIRT_TOKEN_URL,
             False,
-            psirt_on,
+            psirt_on or meraki_on,
             auth_endpoint=True,
         ),
         FeedSource(
@@ -196,7 +200,19 @@ def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
             PSIRT_API_URL,
             PSIRT_API_URL,
             False,
-            psirt_on,
+            psirt_on or meraki_on,
+            auth_endpoint=True,
+        ),
+        # Meraki advisories: the product search reuses the two Cisco hosts above;
+        # the per-advisory documents come from Cisco's security centre.
+        FeedSource(
+            "meraki_csaf",
+            "Cisco advisory documents",
+            "Meraki advisories",
+            CSAF_URL_TEMPLATE.split("{id}")[0],
+            CSAF_URL_TEMPLATE.format(id=PROBE_ADVISORY),
+            False,
+            meraki_on,
             auth_endpoint=True,
         ),
         FeedSource(

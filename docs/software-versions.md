@@ -217,7 +217,11 @@ it: DNS, the outbound address guard, the network (firewall, routes, NAT) or
 the proxy. It checks every feed, whether it is turned on in Settings or not
 (each row says which): the NVD API and the CISA KEV catalogue (or the mirror
 addresses set in Settings), the Cisco PSIRT sign-in (`id.cisco.com`) and API
-(`apix.cisco.com`), and the GitHub advisories API (`api.github.com`).
+(`apix.cisco.com`), the Cisco advisory documents Meraki advisories read
+(`sec.cloudapps.cisco.com`, on only with **Check Meraki devices against Cisco
+advisories**), and the GitHub advisories API (`api.github.com`). Turning on
+that setting and the Meraki NVD setting also turns on the Cisco sign-in, API
+and NVD rows.
 
 Enter the Plexus server's address on its network, as the map knows it (for
 example `192.0.2.10`), and **Run Check**. The address is saved with the run
@@ -556,6 +560,20 @@ acknowledged like any other advisory's without anyone opening the page:
 - when no device runs the series any more (it was upgraded) or the series is
   supported again (an entry moved the date), the advisory is withdrawn: it
   keeps its settings but affects no version, so its alerts resolve.
+
+### Meraki advisories in Settings
+
+**Settings → Meraki advisories** has three controls: **Check Meraki devices
+against Cisco advisories** (a Cisco PSIRT product search per Meraki family in
+use; the PSIRT client ID and secret above are needed), **Take missing
+firmware ranges from the NVD** (only with the first one on), and **Pages per
+Meraki search** (a whole number from 1 to 20, default 5). Meraki advisory
+rows show the source **Cisco PSIRT (Meraki)**. An advisory that states no
+affected firmware carries an **Unconfirmed** marker ("Affected version not
+stated by Cisco"): it is shown against every device of the family, and never
+sent through a notification channel. Firmware status findings are listed
+with the marker **Firmware** and the source **Meraki firmware status**; they
+need no setting.
 
 ### Meraki firmware status
 
