@@ -405,7 +405,7 @@ While a device waits:
 - **Before / after** on a device whose state was compared shows what differs, and links to the configuration backups taken with the two captures (downloading one needs write access in Config Backups). A device that is not in the inventory has no backup.
 - Only **Commit** and **Check status** run on the device. Activate, Verify and the other phases refuse it with "This device is waiting for Commit; use Commit", so nothing reinstalls or commits it past its comparison.
 - Editing the campaign cannot remove a waiting device: its checkbox is locked, and it stays in the campaign even if its ad-hoc address is deleted from the list.
-- **Cancel** on a waiting device marks it cancelled and logs "Not committed: the switch rolls back when its auto-abort timer runs out". Plexus sends no `install abort`.
+- **Cancel** on a waiting device marks it cancelled and logs "Not committed: the switch rolls back when its auto-abort timer runs out". Plexus sends no `install abort`. Running **Activate** on it again while the switch still runs the uncommitted version does not commit it: it waits for **Commit** again, and the Commit needs a reason.
 
 **Commit** on one waiting device, or **Commit all waiting** in the campaign toolbar, opens a confirmation that names the devices. A device whose comparison did not pass lists its reasons, the dialog asks for an override reason of 10 to 500 characters, and the button reads **Commit anyway**. Only the campaign's creator or an admin can commit, with the campaign's credential as Activate uses it. Two clicks cannot commit the same device twice.
 

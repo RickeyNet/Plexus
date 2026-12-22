@@ -827,6 +827,24 @@ async def test_on_target_but_uncommitted_is_held_not_committed(_patched, activat
 
 
 @pytest.mark.asyncio
+async def test_activate_after_cancelling_a_held_device_holds_it_again(monkeypatch, _patched) -> None:
+    """Held on a failed comparison, then Cancelled: the stored before state and
+    verdict do not let a second Activate commit."""
+
+    async def stored_before(_dev_id):
+        return {"status": "success", "state": dict(_STATE_OK)}
+
+    monkeypatch.setattr(upgrades.db, "get_upgrade_before_state", stored_before)
+    conn = _InstallConn(["17.15.05"], [_TARGET_UNCOMMITTED])
+    _patched["holder"]["conn"] = conn
+    dev = {**_DEV, "phase": "cancelled", "activate_status": "cancelled", "state_verdict": "failed"}
+    await upgrades._device_activate(campaign_id=1, dev=dev, credentials={}, image_map={}, options={})
+    assert "install commit" not in conn.commands
+    assert _activate_cmds(conn) == []
+    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
+
+
+@pytest.mark.asyncio
 async def test_on_target_and_committed_skips_as_before(_patched) -> None:
     conn = _InstallConn(["17.15.05"], [_TARGET_COMMITTED])
     _patched["holder"]["conn"] = conn
