@@ -4672,8 +4672,18 @@ async def _state_after_reload(campaign_id, dev, conn, device_type, ip, before_st
         wait = min(wait, left // 2)
     give_up = time.monotonic() + wait
     backup_id = None
+    previous_id = None
     while True:
         capture, backup_id = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "after", backup_id)
+        if previous_id is not None:
+            # Each try replaces the last: one stored "after" per Activate.
+            # Deleted only once the new one is stored, so a restart between
+            # the two leaves the older read, never none.
+            try:
+                await db.delete_upgrade_state_capture(previous_id, int(dev["id"]))
+            except Exception as exc:  # noqa: BLE001 - a stale extra row must not stop the upgrade
+                LOGGER.warning("upgrade %s: older after capture not removed: %s", dev["id"], type(exc).__name__)
+        previous_id = capture.get("capture_id")
         rows, reasons = _judge_upgrade_state(before_state, capture["state"], options)
         if capture["status"] == "failed" and not reasons:
             reasons = [f"The state after the reload could not be read: {capture['error']}"]

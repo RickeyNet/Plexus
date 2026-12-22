@@ -33,6 +33,7 @@ __all__ = [
     "count_active_state_captures",
     "create_state_capture",
     "delete_expired_state_captures",
+    "delete_upgrade_state_capture",
     "finish_state_capture",
     "finish_state_capture_host",
     "get_deployment_state_captures",
@@ -315,6 +316,15 @@ async def get_upgrade_before_state(upgrade_device_id: int) -> dict | None:
     if not row or dict(row)["status"] == "failed":
         return None
     return json.loads(dict(row)["state_json"] or "{}") or None
+
+
+async def delete_upgrade_state_capture(capture_id: int, upgrade_device_id: int) -> int:
+    """Delete one capture of an upgrade device (its hosts go with it), as a
+    later read of the same state replaces it. A capture of anything else is
+    left alone. Returns how many."""
+    return await _write(
+        "DELETE FROM state_captures WHERE id = ? AND upgrade_device_id = ?", (capture_id, upgrade_device_id)
+    )
 
 
 async def delete_expired_state_captures(retention_days: int) -> int:
