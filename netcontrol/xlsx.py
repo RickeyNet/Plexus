@@ -12,6 +12,8 @@ the spreadsheet fits on opening) instead of running off the column.
 A sheet that asks for it (``Sheet(..., banded=True)``) shades every other
 data row a lighter grey, by a conditional formatting rule that counts the
 rows in view, so the shading still alternates after a sort or a filter.
+The count starts again every ``BAND_SPAN`` rows, which keeps a long sheet
+quick to scroll and filter.
 
 Text cells are written inline (no shared strings table), numbers as
 numbers. The parts are the smallest set a spreadsheet application needs:
@@ -261,29 +263,56 @@ def _is_empty(value: Any) -> bool:
     return not _is_number(value) and not _text(value)
 
 
-def _band_formula(table: Sequence[Sequence[Any]], width: int) -> str:
-    """The condition under which a data row is shaded. It counts the rows in
-    view from the first data row down to this one, in a column with no empty
-    cell, so the rows a filter hides are passed over and the shading keeps
-    alternating. With no such column it goes by the row number, which
-    alternates after a sort but not under a filter."""
+# The data rows one shading rule covers. A rule counts the rows in view from
+# its first row down to each row it shades, so one rule over a whole sheet
+# costs more the further down the sheet is scrolled. Measured: in one
+# spreadsheet program a screen at row 50,000 took about a hundred times a
+# screen at the top, and another took 17 times as long to render 20,000 rows
+# as with a rule that counts nothing. An even span keeps the shading
+# alternating from one rule to the next.
+BAND_SPAN = 1000
+
+
+def _band_column(table: Sequence[Sequence[Any]], width: int) -> str | None:
+    """The first column with no empty cell, whose cells a shading rule counts;
+    none when every column has one."""
     for index in range(width):
         if all(index < len(row) and not _is_empty(row[index]) for row in table):
-            column = column_name(index)
-            return f"MOD(SUBTOTAL(103,${column}$2:${column}2),2)=0"
-    return "MOD(ROW(),2)=1"
+            return column_name(index)
+    return None
+
+
+def _band_formula(column: str | None, first: int = 2) -> str:
+    """The condition under which a data row is shaded, for a rule whose range
+    starts at row ``first``. It counts the rows in view from that row down to
+    this one in ``column``, so the rows a filter hides are passed over and
+    the shading keeps alternating. With no column it goes by the row number,
+    which alternates after a sort but not under a filter."""
+    if column is None:
+        return "MOD(ROW(),2)=1"
+    return f"MOD(SUBTOTAL(103,${column}${first}:${column}{first}),2)=0"
 
 
 def _banding(table: Sequence[Sequence[Any]], width: int) -> str:
     """The conditional formatting of a banded sheet over its data rows; none
-    for a sheet with no data row, which has no range to format."""
+    for a sheet with no data row, which has no range to format. A sheet of
+    more than ``BAND_SPAN`` data rows has one rule per span, each counting
+    from its own first row: with no filter the shading alternates down the
+    whole sheet, and under a filter two neighbouring rows can share a shade
+    only where one span meets the next."""
     if not table:
         return ""
-    return (
-        f'<conditionalFormatting sqref="A2:{column_name(max(width, 1) - 1)}{len(table) + 1}">'
-        f'<cfRule type="expression" dxfId="{_BAND_DXF}" priority="1">'
-        f"<formula>{escape(_band_formula(table, width))}</formula></cfRule>"
+    column = _band_column(table, width)
+    last_column = column_name(max(width, 1) - 1)
+    last_row = len(table) + 1
+    # The row-number rule costs the same on every row: one rule covers it all.
+    firsts = range(2, last_row + 1, BAND_SPAN) if column else (2,)
+    return "".join(
+        f'<conditionalFormatting sqref="A{first}:{last_column}{min(first + BAND_SPAN - 1, last_row) if column else last_row}">'
+        f'<cfRule type="expression" dxfId="{_BAND_DXF}" priority="{priority}">'
+        f"<formula>{escape(_band_formula(column, first))}</formula></cfRule>"
         "</conditionalFormatting>"
+        for priority, first in enumerate(firsts, start=1)
     )
 
 

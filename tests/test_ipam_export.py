@@ -255,6 +255,39 @@ def test_banding_counts_a_column_with_no_empty_cell():
     assert xlsx_reader.banding(by_row)["T"]["formula"] == "MOD(ROW(),2)=1"
 
 
+def test_banding_of_a_long_sheet_counts_in_spans(monkeypatch):
+    # One rule over a whole sheet counts from the first data row down to
+    # every row it shades, which slows a spreadsheet the further down it is
+    # scrolled. Past the span each rule counts from its own first row.
+    assert xlsx.BAND_SPAN % 2 == 0 and xlsx.BAND_SPAN >= 1000
+    monkeypatch.setattr(xlsx, "BAND_SPAN", 4)
+    rows = [[f"192.0.2.{n}", None] for n in range(9)]
+    long = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), rows, banded=True)])
+    assert xlsx_reader.band_rules(long)["T"] == [
+        {"range": "A2:B5", "formula": "MOD(SUBTOTAL(103,$A$2:$A2),2)=0", "priority": "1", "fill": xlsx.BAND_FILL},
+        {"range": "A6:B9", "formula": "MOD(SUBTOTAL(103,$A$6:$A6),2)=0", "priority": "2", "fill": xlsx.BAND_FILL},
+        {"range": "A10:B10", "formula": "MOD(SUBTOTAL(103,$A$10:$A10),2)=0", "priority": "3", "fill": xlsx.BAND_FILL},
+    ]
+    sheet = _parts(long)["xl/worksheets/sheet1.xml"]
+    assert sheet.index("<autoFilter") < sheet.index("<conditionalFormatting") and sheet.endswith("</worksheet>")
+    # Exactly one span of rows is still one rule, and the row-number rule,
+    # which costs the same on every row, stays one rule however long.
+    exact = xlsx.workbook_of([xlsx.Sheet("T", ("A",), [["x"]] * 4, banded=True)])
+    assert [rule["range"] for rule in xlsx_reader.band_rules(exact)["T"]] == ["A2:A5"]
+    by_row = xlsx.workbook_of([xlsx.Sheet("T", ("A",), [[None]] * 9, banded=True)])
+    assert xlsx_reader.banding(by_row)["T"] == {"range": "A2:A10", "formula": "MOD(ROW(),2)=1", "fill": xlsx.BAND_FILL}
+
+
+def test_spreadsheet_library_reads_every_span_rule(monkeypatch):
+    # A spreadsheet library reads every rule back, each over its own rows.
+    monkeypatch.setattr(xlsx, "BAND_SPAN", 4)
+    rows = [[f"192.0.2.{n}", None] for n in range(9)]
+    long = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), rows, banded=True)])
+    openpyxl = _spreadsheet_library()
+    read = openpyxl.load_workbook(io.BytesIO(long))["T"].conditional_formatting
+    assert sorted(str(block.sqref) for block in read) == ["A10:B10", "A2:B5", "A6:B9"]
+
+
 def test_banded_workbook_with_no_data_rows_is_valid():
     payload = subnets_workbook({"subnets": []}, generated_at="2026-01-01 00:00")
     rules = xlsx_reader.banding(payload)

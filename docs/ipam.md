@@ -140,7 +140,10 @@ Plexus workbooks: a grey sheet, a header row that stays in view, a filter on
 every column and columns as wide as their text. On every tab every other row
 is shaded a lighter grey, so a long sheet is easier to read across. The
 shading follows the rows in view: it still alternates after you sort or
-filter a column.
+filter a column. On a sheet of more than 1,000 rows the count of rows in
+view starts again every 1,000 rows, which keeps a long sheet quick to scroll
+and filter; under a filter, two rows next to each other can share a shade
+at such a point.
 
 - **Subnets** has one row per subnet and VRF, by address: the VLANs, **Used
   by**, the description, IP version, prefix length, the total and usable
