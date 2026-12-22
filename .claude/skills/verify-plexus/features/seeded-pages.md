@@ -19,6 +19,7 @@ Source of the rows: `seeded_app.py` (`add_page_rows`). Pages:
 | Delegator | `/jobs`, `/tasks` | "Delegator sections" | a finished job (success) of Invented playbook, the task itself |
 | Lab | `/lab` | none | environment Invented lab, device `inv-lab-1` (`192.0.2.50`) |
 | Monitoring > Capacity | `/monitoring/capacity`, `?pool=<id>` | "Monitoring sections" | DHCP pool Invented users (`198.51.100.0/24`), 40 / 191, 21.0%, OK |
+| Device page, as a user without `monitoring` | `/devices/1` | none | user `limited` / `invented-limited` in access group Invented no monitoring (`dashboard`, `inventory`, `topology`; every device) |
 
 - Lab shows "Select an environment" until an environment button on the left
   is clicked; the selection is not in the URL, the button gets
@@ -73,6 +74,31 @@ MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.p
 Proof: the Capacity tab, reached by its tab click, lists the one seeded pool
 at 21.0%; its row opens the pool's history with `?pool=` in the URL.
 
+### Gate: the device page without `monitoring`
+
+```
+THEME=astral
+NEXT="(localStorage.setItem('plexus-new-ui','on'),localStorage.setItem('plexus-theme','$THEME'),true)"
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --user limited --password invented-limited --name seeded-gate --viewport 1280x900 --timeout 30 --allow-error-text \
+  --eval "$NEXT" --goto /devices/1 --assert "document.documentElement.dataset.ui==='next'" \
+  --wait-text "Health not available: this device is not in your groups or monitoring is not open to you." \
+  --wait-text "Poll history not available" --wait-text "403 Access denied for feature 'monitoring'" \
+  --wait-text "Show on map" --absent-text "Poll now" --absent-text "Compare metrics" \
+  --assert "fetch('/api/monitoring/hosts/1/health').then(r=>r.status===403)" --shot 01-device-no-monitoring
+```
+
+Proof: signed in as `limited`, the device page opens (it has no page block of
+its own) and every part that reads `monitoring` says it is not open to the
+user; Poll now and Compare metrics are not offered; the API answers 403.
+`result.json` lists the refused requests (all 403), so the run passes with
+HTTP errors: that is the gate, and why it needs `--allow-error-text`.
+
+The modify half (Poll now with read-only `monitoring`) has no seeded user:
+as the admin, add `monitoring` to the group (Settings > Access groups, or
+`PUT /api/admin/access-groups/<id>`), sign `limited` in again, and
+`POST /api/monitoring/hosts/1/poll-now` answers 403 "Read-only access for
+'monitoring'" while the health read answers 200.
+
 ## Gotchas
 
 - The rows exist only in a database `seeded_app.py start` filled. On the
@@ -81,6 +107,11 @@ at 21.0%; its row opens the pool's history with `?pool=` in the URL.
 - `"CSS >> TEXT"` reads the first element the CSS matches. The IPAM page has
   several `h3` cards, so the DHCP Servers card is found by its
   "+ Add DHCP Server" button text, not by `h3 >> DHCP Servers`.
+- `--fetch` fails a journey on any answer but 200; a refusal is asserted with
+  `--assert "fetch('<path>').then(r=>r.status===403)"` (the assert waits for
+  the promise's value).
+- Without `monitoring` the device page title is "Device #<id>": the name comes
+  from the newest poll, which the user may not read.
 - The Capacity table shows the utilization as "21.0%", one decimal.
 - The pool the Capacity tab lists and the scope of the IPAM DHCP Servers card
   are two row sets (`save_dhcp_pools`, `replace_dhcp_server_snapshot`) with

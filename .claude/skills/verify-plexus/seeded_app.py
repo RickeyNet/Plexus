@@ -21,7 +21,9 @@ from the repo root with the repo's ``.venv`` Python.
            (inv-ups-1) and a NAS device (inv-nas-1), each with a poll and its vendor reading. It adds a
            compliance profile and its assignment, and one invented login for the assignment.
            That login belongs to the dev admin (made here when missing) and is the default
-           credential. It adds the stand-in device inv-cli-1 (192.0.2.70) with one open CPU alert.
+           credential. It adds a second sign-in, limited / invented-limited, a user whose one access group
+           (Invented no monitoring: dashboard, inventory, topology) leaves `monitoring` out, for gate checks.
+           It adds the stand-in device inv-cli-1 (192.0.2.70) with one open CPU alert.
            It also adds one invented row set each for the IPAM (subnets and a DHCP server with a scope), Software
            (a version and an advisory match), Sync, Changes, Delegator and Lab pages.
            It writes through the app's own functions, with invented names and 192.0.2.0/24.
@@ -257,6 +259,10 @@ VENDOR_DEVICES = (("inv-ups-1", "192.0.2.61", "apc_ups", UPS), ("inv-nas-1", "19
 DEVICE = ("inv-cli-1", "192.0.2.70", "cisco_ios")
 LOGIN = ("invented", "invented-login")  # of the stand-in device only
 ADMIN = "admin"  # the dev admin's name (APP_ENV=dev)
+# A second sign-in, for gate checks: a user whose one access group leaves `monitoring` out.
+LIMITED = ("limited", "invented-limited")
+LIMITED_GROUP = "Invented no monitoring"
+LIMITED_FEATURES = ["dashboard", "inventory", "topology"]
 
 PAGE_ROWS = ["ipam", "software", "sync", "changes", "delegator", "lab"]
 
@@ -350,6 +356,20 @@ async def add_login() -> int:
     return credential_id
 
 
+async def add_limited_user() -> None:
+    """The user without `monitoring`: every device is theirs to read (the group's scope is all), so
+    what the app refuses them is refused by the feature alone."""
+    import routes.database as db
+    from netcontrol.password_hashing import hash_password
+
+    salt = secrets.token_hex(16)
+    user_id = await db.create_user(
+        LIMITED[0], hash_password(LIMITED[1], salt), salt, display_name="Invented limited user", role="user"
+    )
+    group_id = await db.create_access_group(LIMITED_GROUP, "Invented: no monitoring", LIMITED_FEATURES)
+    await db.set_user_groups(user_id, [group_id])
+
+
 async def add_extras() -> dict:
     """Add the extra rows to a database the load tool filled, through the app's
     functions. The caller sets APP_DB_ENGINE and APP_DATABASE_URL first.
@@ -375,6 +395,7 @@ async def add_extras() -> dict:
     ]
     profile_id = await db.create_compliance_profile(PROFILE_NAME, "Invented rules", json.dumps(rules), "medium", "seed")
     credential_id = await add_login()
+    await add_limited_user()
     out = []
     assigned: dict[int, int] = {}
     for number, host in enumerate(hosts, start=1):
@@ -427,7 +448,13 @@ async def add_extras() -> dict:
         device_id, None, "threshold", "cpu", "Invented CPU 95%", severity="warning", value=95, threshold=90,
         dedup_key="invented-cpu", hostname=name, notify=False,
     )  # fmt: skip
-    return {"hosts": out, "vendor_hosts": [d[0] for d in VENDOR_DEVICES], "pages": PAGE_ROWS, "device": name}
+    return {
+        "hosts": out,
+        "vendor_hosts": [d[0] for d in VENDOR_DEVICES],
+        "pages": PAGE_ROWS,
+        "device": name,
+        "limited_user": LIMITED[0],
+    }
 
 
 def run_extras(url: str) -> dict:

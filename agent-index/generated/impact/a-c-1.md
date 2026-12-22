@@ -19,7 +19,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/auth.py:_get_user_features` uses `get_user_effective_features`
   - `netcontrol/routes/dashboards.py:_shareable_groups` uses `get_all_access_groups`
   - `netcontrol/routes/scope_rules.py:_require_access_group` uses `get_access_group`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_db.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_features.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+33)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_db.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_features.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+34)
 
 ## `access_group_inventory_scopes`
 
@@ -28,7 +28,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/users.py`: `_attach_inventory_scopes`, `_replace_inventory_scopes`, `get_user_object_scope`
 - Callers (1):
   - `netcontrol/object_scope.py:_load_scope_parts` uses `get_user_object_scope`
-- Candidate tests: `tests/test_object_scope_db.py`, `tests/test_authz_cache.py`, `tests/test_scope_once_and_subtrees.py`
+- Candidate tests: `tests/test_object_scope_db.py`, `tests/test_authz_cache.py`, `tests/test_scope_once_and_subtrees.py`, `tests/test_seeded_app_extras.py`
 
 ## `access_group_scope_rules`
 
@@ -58,7 +58,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dashboards.py:_shareable_groups` uses `get_all_access_groups`
   - `netcontrol/routes/scope_rules.py:_require_access_group` uses `get_access_group`
   - `netcontrol/routes/scope_rules.py:put_access_group_scope_rules` uses `set_access_group_scope_rules` · `PUT /api/admin/access-groups/{group_id}/scope-rules` ← `api/settings.ts:useSaveAccessGroupScopeRules`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_dashboard_sharing.py` (+33)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_dashboard_sharing.py` (+34)
 
 ## `aggregates`
 

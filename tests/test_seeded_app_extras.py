@@ -130,6 +130,22 @@ async def test_extras_give_the_admin_a_default_login_and_a_stand_in_device_with_
 
 
 @pytest.mark.asyncio
+async def test_extras_add_a_second_user_who_signs_in_and_has_no_monitoring():
+    from netcontrol.password_hashing import hash_password, stored_hash_matches
+
+    await _two_devices()
+    assert (await seeded.add_extras())["limited_user"] == "limited"
+    user = await db.get_user_by_username("limited")
+    assert user["role"] == "user" and not user["must_change_password"]
+    assert stored_hash_matches(hash_password(seeded.LIMITED[1], user["salt"]), user["password_hash"])
+    features = await db.get_user_effective_features(user["id"])
+    # In a group, so the app does not fall back to a default set; no monitoring key, read or write.
+    assert features == sorted(seeded.LIMITED_FEATURES)
+    assert "inventory" in features and not [f for f in features if f.startswith("monitoring")]
+    assert (await db.get_user_object_scope(user["id"]))["unrestricted"]  # every device: only the feature refuses
+
+
+@pytest.mark.asyncio
 async def test_extras_keep_an_admin_the_app_already_made():
     await db.create_user("admin", "hash", "salt", display_name="Theirs", role="admin")
     before = await db.get_user_by_username("admin")

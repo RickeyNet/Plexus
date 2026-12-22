@@ -158,7 +158,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 
 ### Device page (`/devices/:hostId/:tab?`)
 
-- [ ] gate: no sidebar row or page block of its own; the metrics, polls, health and alerts it reads need `monitoring` and are refused without it, and Poll now needs modify access to `monitoring` — gate not tried: needs a second user without `monitoring`, and none was made in the seeded database
+- [x] gate: no sidebar row or page block of its own; the metrics, polls, health and alerts it reads need `monitoring` and are refused without it, and Poll now needs modify access to `monitoring`
 - [x] link: page help for each tab
 - [x] link: back button ("Back to the previous page" or "Back to devices"); a bad id shows "Invalid host id" with Back to device list
 - [x] filter: time range bar under the breadcrumb (1h, 6h, 24h, 7d, 30d, 90d, 365d, Custom), Compare with previous and the refresh button
