@@ -32,9 +32,9 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 ## `interface_addresses`
 
 - Created in: 0086_add_vrfs_vlans_interface_addresses
-- Queries (18):
+- Queries (19):
   - `routes/db/network_objects.py` (11): `_scoped_vrf_counts`, `_vlan_counts`, `find_interface_addresses` (+8)
-  - `routes/db/ipam.py` (5): `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets` (+2)
+  - `routes/db/ipam.py` (6): `_interface_addresses_in`, `get_ipam_overview`, `get_ipam_subnet_detail` (+3)
   - `routes/db/intended_config.py`: `get_interfaces_for_hosts`
   - `routes/db/inventory.py`: `find_hosts_by_ips`
 - Callers (32 in 16 files):
@@ -47,7 +47,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - (+10 files)
 - Routes (9): `GET /api/ipam/reclaimable`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
 - Requested by (8): `api/ipam.ts:useIpamReclaimable`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam.py`, `tests/test_ipam_allocate.py` (+30)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam_allocate.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam.py` (+30)
 
 ## `interface_error_events`
 

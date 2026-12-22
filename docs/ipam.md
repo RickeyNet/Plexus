@@ -362,7 +362,8 @@ subnet holds its addresses in every VRF's drill-down.
 - **Tags and Custom Fields** for the subnet. Admins see an **Edit** button.
 - **Available Address Preview**: the first 20 free addresses. An address
   seen on the network is not free, nor one that next-IP allocation handed
-  out in this VRF and nobody has confirmed yet (until its hold expires). In
+  out in this VRF and nobody has confirmed yet (until its hold expires), nor
+  one a device interface has (the **Interface addresses** list below). In
   the global table, nor is an address in the dynamic range of an enabled
   [DHCP server](#dhcp-servers), leased or not; the **Available** tile still
   counts the unleased ones.
@@ -522,7 +523,9 @@ free. The answer does not say what uses it.
 2. Optionally enter a **Host name** and a **Description**, then select
    **Take address**.
 3. Plexus shows the first free address of the subnet in the drill-down's
-   VRF and holds it for 15 minutes, so nobody else is handed it.
+   VRF and holds it for 15 minutes, so nobody else is handed it. An address
+   a device interface has in that VRF is passed over, also when no host or
+   allocation records it.
 4. Select **Allocate** to record it as a local allocation, or **Give back**
    to free it again.
 
@@ -974,7 +977,9 @@ a topology collection, such as OPNsense, do not have the setting.
 
 **Recent Runs** shows the last 5 runs; one started by a scheduled sync is
 marked **Scheduled**. **Open Drifts** lists each drift with
-the Plexus and IPAM host names. For each drift:
+the Plexus and IPAM host names. Everyone with the page can read and filter
+the list; the tick boxes and the buttons below are shown to admins only. For
+each drift:
 
 - **Push to IPAM** writes the Plexus host name for the address to the
   source. It shows only when the source has push on, and not for **Missing

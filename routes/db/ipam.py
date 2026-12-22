@@ -2205,8 +2205,10 @@ async def get_ipam_subnet_detail(
 
         # ── Available preview (first N free IPs) ────────────────────────────
         # A live address is not free, whatever the records say, nor one
-        # next-IP holds for a caller that has not committed it yet.
+        # next-IP holds for a caller that has not committed it yet, nor a
+        # device's interface address (next-IP passes over all three).
         occupied = reserved_ips | inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
+        occupied |= await _interface_addresses_in(db, net, vrf)
         available_preview: list[str] = []
         for addr in _hosts_outside(net, await _dhcp_dynamic_spans(db, net, vrf)):
             if len(available_preview) >= 20:
@@ -3417,6 +3419,23 @@ async def _pending_addresses(db, net: _Network, vrf: str | None) -> set[str]:
     return held
 
 
+async def _interface_addresses_in(db, net: _Network, vrf: str | None) -> set[str]:
+    """The addresses of ``net`` a device interface has (an SVI, a routed
+    port: ``interface_addresses``) in ``vrf`` (``_in_vrf``; ``None`` every
+    VRF), of every device, in scope or not: next-IP must not hand one out,
+    whether or not a host or allocation records it."""
+    cursor = await db.execute(
+        "SELECT address, vrf_name FROM interface_addresses WHERE address LIKE ?",
+        (_address_pattern(net),),
+    )
+    held: set[str] = set()
+    for row in rows_to_list(await cursor.fetchall()):
+        addr = _parse_address(row.get("address"), net)
+        if addr is not None and _in_vrf(row, vrf):
+            held.add(str(addr))
+    return held
+
+
 async def _dhcp_dynamic_spans(db, net: _Network, vrf: str | None) -> list[tuple[int, int]]:
     """The dynamic ranges of enabled DHCP servers, as sorted (first, last)
     address values of ``net``'s version: a server may lease any of them, so
@@ -3479,6 +3498,7 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
       - inventory hosts (filtered to subnet, matching vrf if non-empty)
       - external/local IPAM allocations under this prefix (matching vrf when set)
       - active pending allocations that have not expired
+      - device interface addresses (``_interface_addresses_in``)
       - addresses seen live on the network (``SEEN_WINDOW_DAYS``: an ARP or
         NDP row of the vrf when it is set, a DHCP lease, a Meraki client or
         a cloud resource for the global table), so next-IP never hands out
@@ -3523,6 +3543,7 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
             occupied.add(ip_s)
 
     occupied |= await _pending_addresses(db, net, only)
+    occupied |= await _interface_addresses_in(db, net, only)
 
     # A lease, a Meraki client or a cloud resource has no VRF (""), so it
     # takes an address of the global table only: the rule of

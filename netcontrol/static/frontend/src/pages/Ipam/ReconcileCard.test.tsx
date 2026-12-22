@@ -9,6 +9,9 @@ import { ReconcileCard } from './ReconcileCard';
 
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn(), alert: vi.fn() }));
 const request = vi.hoisted(() => vi.fn());
+const auth = vi.hoisted(() => ({ role: 'admin' }));
+
+vi.mock('@/api/auth', () => ({ useIsAdmin: () => auth.role === 'admin' }));
 
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => dialogs,
@@ -91,6 +94,23 @@ describe('ReconcileCard selection', () => {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
+    auth.role = 'admin';
+  });
+
+  it('lists the drifts for a user who is not an admin, with nothing to close them', async () => {
+    auth.role = 'user';
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ReconcileCard runs={[]} diffs={DRIFTS} sources={[]} runsError={null} diffsError={null} />
+        </QueryClientProvider>,
+      ),
+    );
+    expect(host.textContent).toContain('192.0.2.12');
+    expect(host.querySelector('select[aria-label="Filter by drift type"]')).not.toBeNull();
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+    expect(host.querySelectorAll('thead th')).toHaveLength(host.querySelectorAll('tbody tr:first-child td').length);
   });
 
   it('selects only the drifts the filter lists and sends what the confirmation counts', async () => {

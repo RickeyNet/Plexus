@@ -6,6 +6,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { useRowSelection } from '@/lib/rowSelection';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { useIsAdmin } from '@/api/auth';
 import {
   type IpamSource,
   type ReconcileDiff,
@@ -52,6 +53,8 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
   const sourceById = new Map(sources.map((s) => [s.id, s]));
   const recentRuns = runs.slice(0, 5);
   const resolveMany = useResolveDiffs();
+  // Closing a drift is for admins (the routes refuse anyone else): others only read the list.
+  const isAdmin = useIsAdmin();
   const [driftType, setDriftType] = useState('');
   const shown = useMemo(
     () => (driftType ? diffs.filter((d) => d.drift_type === driftType) : diffs),
@@ -246,22 +249,26 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                 </option>
               ))}
             </select>
-            <BusyButton
-              className="btn btn-secondary btn-sm"
-              busy={resolveMany.isPending && resolveMany.variables?.resolution === 'accept_ipam'}
-              disabled={picked === 0 || resolveMany.isPending}
-              onClick={() => void handleResolveSelected('accept_ipam')}
-            >
-              Accept IPAM for selected ({picked})
-            </BusyButton>
-            <BusyButton
-              className="btn btn-secondary btn-sm"
-              busy={resolveMany.isPending && resolveMany.variables?.resolution === 'ignored'}
-              disabled={picked === 0 || resolveMany.isPending}
-              onClick={() => void handleResolveSelected('ignored')}
-            >
-              Ignore selected ({picked})
-            </BusyButton>
+            {isAdmin && (
+              <>
+                <BusyButton
+                  className="btn btn-secondary btn-sm"
+                  busy={resolveMany.isPending && resolveMany.variables?.resolution === 'accept_ipam'}
+                  disabled={picked === 0 || resolveMany.isPending}
+                  onClick={() => void handleResolveSelected('accept_ipam')}
+                >
+                  Accept IPAM for selected ({picked})
+                </BusyButton>
+                <BusyButton
+                  className="btn btn-secondary btn-sm"
+                  busy={resolveMany.isPending && resolveMany.variables?.resolution === 'ignored'}
+                  disabled={picked === 0 || resolveMany.isPending}
+                  onClick={() => void handleResolveSelected('ignored')}
+                >
+                  Ignore selected ({picked})
+                </BusyButton>
+              </>
+            )}
           </div>
           {shown.length === 0 && (
             <div className="text-muted" style={{ fontSize: '0.85em' }}>
@@ -271,24 +278,26 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
           <DataTable compact>
             <thead>
               <tr>
-                <th>
-                  <input
-                    type="checkbox"
-                    aria-label="Select all listed drifts"
-                    checked={selection.header === 'all'}
-                    ref={(el) => {
-                      if (el) el.indeterminate = selection.header === 'some';
-                    }}
-                    disabled={shown.length === 0 || resolveMany.isPending}
-                    onChange={(e) => selection.toggleAll(e.target.checked)}
-                  />
-                </th>
+                {isAdmin && (
+                  <th>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all listed drifts"
+                      checked={selection.header === 'all'}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selection.header === 'some';
+                      }}
+                      disabled={shown.length === 0 || resolveMany.isPending}
+                      onChange={(e) => selection.toggleAll(e.target.checked)}
+                    />
+                  </th>
+                )}
                 <th>Address</th>
                 <th>Drift</th>
                 <th>Source</th>
                 <th>Plexus</th>
                 <th>IPAM</th>
-                <th></th>
+                {isAdmin && <th></th>}
               </tr>
             </thead>
             <tbody>
@@ -305,15 +314,17 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                   (resolveMany.isPending && selection.selected.has(diff.id));
                 return (
                   <tr key={diff.id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${driftLabel(diff.drift_type)} for ${diff.address}`}
-                        checked={selection.selected.has(diff.id)}
-                        disabled={resolveMany.isPending}
-                        onChange={(e) => selection.toggle(diff.id, e.target.checked)}
-                      />
-                    </td>
+                    {isAdmin && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${driftLabel(diff.drift_type)} for ${diff.address}`}
+                          checked={selection.selected.has(diff.id)}
+                          disabled={resolveMany.isPending}
+                          onChange={(e) => selection.toggle(diff.id, e.target.checked)}
+                        />
+                      </td>
+                    )}
                     <td>
                       <code>{diff.address}</code>
                     </td>
@@ -332,6 +343,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                         <span className="text-muted"> ({ipamStatus})</span>
                       )}
                     </td>
+                    {isAdmin && (
                     <td>
                       <div className="table-actions">
                         {pushAvailable && src && (
@@ -362,6 +374,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                         </BusyButton>
                       </div>
                     </td>
+                    )}
                   </tr>
                 );
               })}

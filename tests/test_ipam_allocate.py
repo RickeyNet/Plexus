@@ -151,6 +151,39 @@ def test_allocate_skips_addresses_seen_live(alloc_db):
     asyncio.run(_go())
 
 
+def test_allocate_skips_device_interface_addresses(alloc_db):
+    async def _go():
+        # A router's interface holds .1 in the global table and .2 in tenant-a; no host,
+        # allocation or sighting records either.
+        await _seed_host("G1", "edge-rtr", "198.51.100.9")
+        db = await db_module.get_db()
+        try:
+            cur = await db.execute("SELECT id FROM hosts WHERE hostname = 'edge-rtr'")
+            host_id = int((await cur.fetchone())[0])
+            await db.executemany(
+                """INSERT INTO interface_addresses
+                   (host_id, interface, interface_key, address, prefix_length, network, vrf_name, role,
+                    protocol, svi_vid, collected_at)
+                   VALUES (?, ?, ?, ?, 29, '192.0.2.0/29', ?, 'primary', 'ipv4', 0, '2026-01-01T00:00:00')""",
+                [
+                    (host_id, "Gi0/0/1", "gi0/0/1", "192.0.2.1", ""),
+                    (host_id, "Gi0/0/2", "gi0/0/2", "192.0.2.2", "tenant-a"),
+                ],
+            )
+            await db.commit()
+        finally:
+            await db.close()
+        # Each VRF passes over its own interface address; with no VRF named, over both.
+        preview = (await db_module.get_ipam_subnet_detail("192.0.2.0/29", vrf="tenant-a"))["available_preview"]
+        assert preview[:2] == ["192.0.2.1", "192.0.2.3"]
+        in_a = await db_module.allocate_next_ip(subnet="192.0.2.0/29", vrf_name="tenant-a")
+        in_any = await db_module.allocate_next_ip(subnet="192.0.2.0/29")
+        assert in_a["address"] == "192.0.2.1"
+        assert in_any["address"] == "192.0.2.3"
+
+    asyncio.run(_go())
+
+
 def test_allocate_in_a_vrf_skips_only_that_vrfs_sightings(alloc_db):
     async def _go():
         # An ARP row of tenant-a, and a lease (global table: it has no VRF).

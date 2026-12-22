@@ -346,7 +346,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   return (
     <div>
       <PageHeader title="IP Address Management">
-        <label title="Show and export the subnets of one inventory group, or those one source holds: the on-prem inventory, a cloud, a topology vendor (Meraki, Cato...), Plexus or an external IPAM system">
+        <label className="ipam-source-filter" title="Show and export the subnets of one inventory group, or those one source holds: the on-prem inventory, a cloud, a topology vendor (Meraki, Cato...), Plexus or an external IPAM system">
           Source{' '}
           <select
             className="form-select"
