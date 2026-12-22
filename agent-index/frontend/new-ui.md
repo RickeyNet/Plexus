@@ -116,6 +116,11 @@ unless a contrast check needs one.
    `-000002`) a route table, 3 hardware components, 2 config backups, a config drift event and a compliance
    scan result (a failing "No telnet" rule), one invented compliance profile, assignment and login, a UPS
    reading on the first and a NAS reading on the second. Other devices have none of those rows.
+   The login, Invented login, belongs to the dev admin and is the default credential. One device,
+   `inv-cli-1`, has an open CPU alert and answers SSH when the backend is started with
+   `seeded_app.py backend --port <api> [--id <id>]` in place of `templates/run.py` (same UTF-8 variables and log
+   redirect; from the checkout `start` ran in): Run Show Commands on that alert's
+   page, and a Show Commands run on that device, then end with output. Every other device fails to connect.
    It also holds one row each for IPAM (an invented source with subnets `198.51.100.0/24` and `203.0.113.0/24`
    and a DHCP server, Invented DHCP, off, with a scope and a lease on the first, all in the page's DHCP Servers
    card), Monitoring > Capacity (a DHCP pool, Invented users, on `198.51.100.0/24`: its own rows, listed on

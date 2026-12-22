@@ -20,9 +20,17 @@ from the repo root with the repo's ``.venv`` Python.
            config backups, a config drift event and a compliance scan result. It adds a UPS device
            (inv-ups-1) and a NAS device (inv-nas-1), each with a poll and its vendor reading. It adds a
            compliance profile and its assignment, and one invented login for the assignment.
+           That login belongs to the dev admin (made here when missing) and is the default
+           credential. It adds the stand-in device inv-cli-1 (192.0.2.70) with one open CPU alert.
            It also adds one invented row set each for the IPAM (subnets and a DHCP server with a scope), Software
            (a version and an advisory match), Sync, Changes, Delegator and Lab pages.
            It writes through the app's own functions, with invented names and 192.0.2.0/24.
+``backend`` starts the app on a filled database (``seeded_app.py backend --port <api> [--id <id>]``, in
+           place of ``templates/run.py``), with a small SSH device inside the same process: sessions
+           the app opens to inv-cli-1 reach it on a free 127.0.0.1 port, sign in with the invented
+           login and get an invented answer to every show command. Nothing else is redirected, and
+           it ends with the app. Run it from the checkout ``start`` ran in (the login is encrypted
+           with that checkout's key file).
 ``stop``   removes the container ``start`` made (or drops the database it made) and its
            state file. Nothing else: it checks the container's label first.
 
@@ -36,6 +44,7 @@ database, and a state file in the ``plexus-seeded-app`` folder of the system tem
 folder. ``stop`` with no id works only while exactly one state file exists.
 
     .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py start
+    .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py backend --port <api> [--id <id>]
     .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py stop [<id>]
     .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py list
 
@@ -244,6 +253,11 @@ NAS = {
 }  # fmt: skip
 VENDOR_DEVICES = (("inv-ups-1", "192.0.2.61", "apc_ups", UPS), ("inv-nas-1", "192.0.2.62", "synology_dsm", NAS))
 
+# The stand-in device: the one seeded device that answers SSH, under ``backend``.
+DEVICE = ("inv-cli-1", "192.0.2.70", "cisco_ios")
+LOGIN = ("invented", "invented-login")  # of the stand-in device only
+ADMIN = "admin"  # the dev admin's name (APP_ENV=dev)
+
 PAGE_ROWS = ["ipam", "software", "sync", "changes", "delegator", "lab"]
 
 
@@ -316,6 +330,26 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
     await db.create_lab_device(environment_id, "inv-lab-1", "192.0.2.50", "cisco_ios", "Invented-48")
 
 
+async def add_login() -> int:
+    """The invented login, owned by the dev admin and set as the default credential. A user sees
+    only their own credentials, so the admin is made here when the app has not made it yet: the
+    dev sign-in (admin / netcontrol) gives the account its password."""
+    import routes.database as db
+    from routes.crypto import encrypt
+
+    admin = await db.get_user_by_username(ADMIN)
+    if admin is None:
+        await db.create_user(
+            ADMIN, secrets.token_hex(32), secrets.token_hex(16),
+            display_name="Administrator", role="admin", must_change_password=False,
+        )  # fmt: skip
+        admin = await db.get_user_by_username(ADMIN)
+    credential_id = await db.create_credential("Invented login", LOGIN[0], encrypt(LOGIN[1]), owner_id=int(admin["id"]))
+    stored = await db.get_auth_setting("auth_config") or {}
+    await db.set_auth_setting("auth_config", {**stored, "default_credential_id": credential_id})
+    return credential_id
+
+
 async def add_extras() -> dict:
     """Add the extra rows to a database the load tool filled, through the app's
     functions. The caller sets APP_DB_ENGINE and APP_DATABASE_URL first.
@@ -340,7 +374,7 @@ async def add_extras() -> dict:
         {"name": "No telnet", "type": "must_not_contain", "pattern": "transport input telnet"},
     ]
     profile_id = await db.create_compliance_profile(PROFILE_NAME, "Invented rules", json.dumps(rules), "medium", "seed")
-    credential_id = await db.create_credential("Invented login", "invented", "")
+    credential_id = await add_login()
     out = []
     assigned: dict[int, int] = {}
     for number, host in enumerate(hosts, start=1):
@@ -386,7 +420,14 @@ async def add_extras() -> dict:
         await db.create_monitoring_poll(vendor_id, uptime_seconds=86400, response_time_ms=2.0, icmp_alive=True)
         await db.set_host_vendor_status(vendor_id, kind, reading)
     await add_page_rows(hosts[0], credential_id)
-    return {"hosts": out, "vendor_hosts": [d[0] for d in VENDOR_DEVICES], "pages": PAGE_ROWS}
+    # The stand-in device, with an alert whose show commands it answers (a CPU alert has some).
+    name, ip, kind = DEVICE
+    device_id = await db.add_host(int(hosts[0]["group_id"]), name, ip, kind, address_confirmed=True)
+    await db.create_monitoring_alert(
+        device_id, None, "threshold", "cpu", "Invented CPU 95%", severity="warning", value=95, threshold=90,
+        dedup_key="invented-cpu", hostname=name, notify=False,
+    )  # fmt: skip
+    return {"hosts": out, "vendor_hosts": [d[0] for d in VENDOR_DEVICES], "pages": PAGE_ROWS, "device": name}
 
 
 def run_extras(url: str) -> dict:
@@ -414,6 +455,139 @@ def _extras_child() -> int:
             await db.close_db_pool()
 
     print(json.dumps(asyncio.run(go())))
+    return 0
+
+
+def device_answer(line: str) -> str:
+    """What the stand-in device prints for one line it is sent."""
+    words = line.split()
+    if not words or words[0] == "terminal":
+        return ""
+    if words[0] != "show":
+        return "% Invalid input detected at '^' marker."
+    return f"Invented answer of {DEVICE[0]} to: {' '.join(words)}\nCPU utilization for five seconds: 12%/0%; one minute: 10%"
+
+
+def _device_session(client: socket.socket, key) -> None:
+    """One SSH session of the stand-in device: the invented login, a shell with an IOS prompt."""
+    import paramiko
+
+    class Gate(paramiko.ServerInterface):
+        def get_allowed_auths(self, username):
+            return "password"
+
+        def check_auth_password(self, username, password):
+            return paramiko.AUTH_SUCCESSFUL if (username, password) == LOGIN else paramiko.AUTH_FAILED
+
+        def check_channel_request(self, kind, chanid):
+            return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+        def check_channel_pty_request(self, *args):
+            return True
+
+        def check_channel_shell_request(self, channel):
+            return True
+
+    transport = paramiko.Transport(client)
+    try:
+        transport.add_server_key(key)
+        transport.start_server(server=Gate())
+        channel = transport.accept(30)
+        if channel is None:
+            return
+        prompt = f"{DEVICE[0]}#"
+        channel.sendall(f"\r\n{prompt}".encode())
+        line = ""
+        while data := channel.recv(1024):
+            for char in data.decode("utf-8", "replace"):
+                if char == "\r":
+                    continue
+                if char != "\n":
+                    line += char
+                    channel.sendall(char.encode())  # the echo a terminal session gives
+                    continue
+                if line.strip() in ("exit", "logout"):
+                    return
+                answer = device_answer(line).replace("\n", "\r\n")
+                channel.sendall(("\r\n" + (answer + "\r\n" if answer else "") + prompt).encode())
+                line = ""
+    except Exception as exc:  # noqa: BLE001 - one bad session must not end the device
+        print(f"seeded_app: stand-in device session ended: {type(exc).__name__}", file=sys.stderr)
+    finally:
+        transport.close()
+
+
+def serve_device(listener: socket.socket) -> None:
+    """Blocking: answer SSH on ``listener`` as the stand-in device until it is closed."""
+    import threading
+
+    import paramiko
+
+    key = paramiko.RSAKey.generate(2048)
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=_device_session, args=(client, key), daemon=True).start()
+
+
+def route_to_device(port: int) -> None:
+    """Send the SSH sessions this process opens to the stand-in device's address (and no other) to
+    127.0.0.1:``port``. The app reads ``netmiko.ConnectHandler`` at each sign-in."""
+    import netmiko
+
+    real = netmiko.ConnectHandler
+
+    def connect(*args, **kwargs):
+        if kwargs.get("host") == DEVICE[1]:
+            kwargs = {**kwargs, "host": "127.0.0.1", "port": port}
+        return real(*args, **kwargs)
+
+    netmiko.ConnectHandler = connect
+
+
+def pick_sweep(ident: str | None) -> tuple[str, dict]:
+    """The sweep ``ident`` names, or the only one running."""
+    states = read_states()
+    if not ident:
+        if len(states) != 1:
+            raise Refused(f"{len(states)} sweeps are running ({', '.join(states) or 'none'}); name one: <id>")
+        ident = next(iter(states))
+    if ident not in states:
+        raise Refused(f"no sweep {ident} (see: seeded_app.py list)")
+    return ident, states[ident]
+
+
+def backend(args: argparse.Namespace) -> int:
+    """Run the app on a sweep's database, with the stand-in device in this process."""
+    import runpy
+    import threading
+
+    ident, state = pick_sweep(args.id)
+    if not state.get("url"):
+        raise Refused(f"sweep {ident} was never filled; stop it and start again")
+    try:
+        import netmiko  # noqa: F401
+        import paramiko  # noqa: F401
+    except ImportError as exc:
+        raise Refused(f"{exc.name} is not installed in this Python; run with the repo's .venv") from exc
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    os.environ |= {"APP_DB_ENGINE": "postgres", "APP_DATABASE_URL": state["url"]}
+    os.environ.setdefault("APP_ENV", "dev")
+    os.environ.setdefault("APP_SECRET_KEY", secrets.token_hex(32))
+    for stream in (sys.stdout, sys.stderr):  # the app's banner is not cp1252 text
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    threading.Thread(target=serve_device, args=(listener,), daemon=True).start()
+    route_to_device(port)
+    print(f"seeded_app: {DEVICE[0]} ({DEVICE[1]}) answers SSH on 127.0.0.1:{port}", file=sys.stderr, flush=True)
+    script = ROOT / "templates" / "run.py"
+    os.chdir(ROOT)
+    sys.argv = [str(script), "--port", str(args.port)]
+    runpy.run_path(str(script), run_name="__main__")
     return 0
 
 
@@ -462,7 +636,8 @@ def start(args: argparse.Namespace) -> int:
     print(f"extras: {json.dumps(report['extras'])}")
     print(f"id: {ident}  (stop with: seeded_app.py stop {ident})")
     print(f"APP_DATABASE_URL={url}")
-    print("Launch the backend with APP_DB_ENGINE=postgres APP_ENV=dev and that URL (SKILL.md, Launch step 2).")
+    print("Launch the backend with APP_DB_ENGINE=postgres APP_ENV=dev and that URL (SKILL.md, Launch step 2),")
+    print(f"or, for a device that answers show commands: seeded_app.py backend --port <api> --id {ident}")
     return 0
 
 
@@ -492,12 +667,9 @@ def teardown(ident: str) -> str:
 
 
 def stop(args: argparse.Namespace) -> int:
-    states = read_states()
     ident = args.id
     if not ident:
-        if len(states) != 1:
-            raise Refused(f"{len(states)} sweeps are running ({', '.join(states) or 'none'}); name one: stop <id>")
-        ident = next(iter(states))
+        ident, _ = pick_sweep(None)
     print(f"{ident}: {teardown(ident)}")
     return 0
 
@@ -521,6 +693,10 @@ def main(argv: list[str] | None = None) -> int:
     three = sub.add_parser("extras", help="add the extra per-device rows to a filled database (once)")
     three.add_argument("url", help="the database's postgresql:// URL")
     three.set_defaults(func=lambda a: print(json.dumps(run_extras(a.url))) or 0)
+    four = sub.add_parser("backend", help="run the app on a sweep's database, with a device that answers SSH")
+    four.add_argument("--port", type=int, required=True, help="the port the app listens on")
+    four.add_argument("--id", help="the sweep (default: the only one running)")
+    four.set_defaults(func=backend)
     sub.add_parser("_extras").set_defaults(func=lambda _: _extras_child())
     sub.add_parser("list", help="show running sweeps").set_defaults(func=list_sweeps)
     args = parser.parse_args(argv)

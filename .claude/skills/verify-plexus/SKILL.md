@@ -14,7 +14,7 @@ your own database name, note every PID you start, never touch another's.
 
 1. Start a Postgres (run-tests-locally skill, steps 6-7); create
    `plexus_verify_<topic>` (no `_test` suffix).
-   Sweep data: `seeded_app.py start|stop|list` before the backend's
+   Sweeps: `seeded_app.py start|backend|stop` before the backend's
    first start; no Docker: `--pg-server <url>`.
 2. Backend, repo root, in the background:
    `PYTHONUTF8=1 PYTHONIOENCODING=utf-8 APP_DB_ENGINE=postgres APP_ENV=dev APP_DATABASE_URL=postgresql://plexus@127.0.0.1:<pg>/<db> APP_SECRET_KEY=<random 40+ chars> .venv/Scripts/python.exe templates/run.py --port <api> > <scratch>/backend.log 2>&1`.

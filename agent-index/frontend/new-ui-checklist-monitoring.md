@@ -141,7 +141,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] action: Handling: Note
 - [x] action: Handling: Resolve
 - [x] link: what to check
-- [ ] action: show commands: Run Show Commands — not seen running: the seeded database has no default credential and the credential field offers none, so the click shows "No credential configured"; needs a stored default credential and a reachable device
+- [x] action: show commands: Run Show Commands
 - [x] action: show commands: View Output
 - [x] dialog: Create Alert Suppression, opened by Suppress
 - [x] dialog: Route snapshots, opened by Route history

@@ -1,5 +1,5 @@
 """``.claude/skills/verify-plexus/seeded_app.py``: the extra per-device rows (its ``extras`` step), and
-``start`` and ``stop`` against an in-memory stand-in for Docker."""
+``start`` and ``stop`` against an in-memory stand-in for Docker, and the SSH device ``backend`` runs."""
 
 from __future__ import annotations
 
@@ -102,6 +102,95 @@ async def test_extras_fill_the_ipam_software_sync_changes_delegator_and_lab_page
     environments = await db.list_lab_environments(is_admin=True)
     assert len(environments) == 1
     assert len(await db.list_lab_devices(environments[0]["id"])) == 1
+
+
+@pytest.mark.asyncio
+async def test_extras_give_the_admin_a_default_login_and_a_stand_in_device_with_an_alert():
+    from netcontrol import alert_commands
+    from netcontrol.managed_targets import may_send_credential
+    from netcontrol.routes import state
+    from netcontrol.routes.shared import device_login
+
+    await _two_devices()
+    assert (await seeded.add_extras())["device"] == "inv-cli-1"
+    admin = await db.get_user_by_username("admin")
+    assert admin["role"] == "admin"
+    stored = await db.get_auth_setting("auth_config")
+    credential = await db.get_credential_raw(stored["default_credential_id"])
+    # The admin's own, so the credential field offers it; and a password the stand-in device accepts.
+    assert credential["owner_id"] == admin["id"] and not credential["is_service"]
+    assert (credential["username"], device_login(credential)["password"]) == seeded.LOGIN
+    assert state._sanitize_auth_config(stored)["default_credential_id"] == credential["id"]  # as the app reads it
+    host = next(h for h in await db.get_all_hosts() if h["hostname"] == "inv-cli-1")
+    assert (host["ip_address"], host["device_type"]) == seeded.DEVICE[1:]
+    assert may_send_credential(host, {**credential, "is_service": True})  # confirmed: a shared login may go to it
+    alerts = [a for a in await db.get_monitoring_alerts() if a["host_id"] == host["id"]]
+    assert len(alerts) == 1
+    assert alert_commands.commands_for(alerts[0], host["device_type"])  # so Run Show Commands has work
+
+
+@pytest.mark.asyncio
+async def test_extras_keep_an_admin_the_app_already_made():
+    await db.create_user("admin", "hash", "salt", display_name="Theirs", role="admin")
+    before = await db.get_user_by_username("admin")
+    await _two_devices()
+    await seeded.add_extras()
+    after = await db.get_user_by_username("admin")
+    assert (after["id"], after["display_name"], after["password_hash"]) == (before["id"], "Theirs", "hash")
+
+
+def test_the_stand_in_device_answers_only_show_commands():
+    assert "Invented answer of inv-cli-1 to: show processes cpu" in seeded.device_answer("show  processes cpu ")
+    assert seeded.device_answer("terminal length 0") == "" and seeded.device_answer("") == ""
+    for line in ("configure terminal", "reload", "write memory"):
+        assert seeded.device_answer(line).startswith("% Invalid input")
+
+
+def test_the_stand_in_device_signs_in_the_invented_login_and_answers_over_ssh(monkeypatch):
+    """A real Netmiko session, as the app opens it, through ``route_to_device``."""
+    import socket
+    import threading
+
+    import netmiko
+    from netmiko.exceptions import NetmikoAuthenticationException
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    threading.Thread(target=seeded.serve_device, args=(listener,), daemon=True).start()
+    seen = []
+    real = netmiko.ConnectHandler
+    monkeypatch.setattr(netmiko, "ConnectHandler", lambda **kw: seen.append(kw["host"]) or real(**kw))
+    seeded.route_to_device(listener.getsockname()[1])  # wraps the recorder above; monkeypatch puts the real one back
+    name, address, kind = seeded.DEVICE
+    login = {"device_type": kind, "host": address, "username": seeded.LOGIN[0], "password": seeded.LOGIN[1]}
+    try:
+        session = netmiko.ConnectHandler(**login)
+        try:
+            assert session.find_prompt() == f"{name}#"
+            assert "to: show version" in session.send_command("show version")
+            assert "Invalid input" in session.send_command("reload")
+        finally:
+            session.disconnect()
+        with pytest.raises(NetmikoAuthenticationException):
+            netmiko.ConnectHandler(**{**login, "password": "wrong"})
+        assert seen == ["127.0.0.1", "127.0.0.1"]
+        monkeypatch.setattr(netmiko, "ConnectHandler", lambda **kw: kw)
+        seeded.route_to_device(1)
+        assert netmiko.ConnectHandler(host="192.0.2.71") == {"host": "192.0.2.71"}  # another address: untouched
+    finally:
+        listener.close()
+
+
+def test_backend_refuses_an_unknown_or_unfilled_sweep_before_starting_anything(docker, capsys):
+    assert seeded.main(["backend", "--port", "1"]) == 2
+    assert "0 sweeps are running" in capsys.readouterr().err
+    seeded.STATE_DIR.mkdir()
+    seeded.state_file("dead").write_text('{"id": "dead", "kind": "container"}', encoding="utf-8")  # killed mid-fill
+    assert seeded.main(["backend", "--port", "1", "--id", "dead"]) == 2
+    assert "never filled" in capsys.readouterr().err
+    assert seeded.main(["backend", "--port", "1", "--id", "nope"]) == 2
+    assert "no sweep nope" in capsys.readouterr().err
 
 
 HINT = "\n\nRun 'docker run --help' for more information\n"  # Docker ends a failed run with this line
