@@ -709,6 +709,10 @@ def test_snmp_finding_says_how_many_communities_fail():
             "ip access-list standard V6\nline vty 0 4\n ipv6 access-class V6 in\n",
             "line vty 0 4 (access list V6 is not defined)",
         ),
+        "acl name case differs": (
+            "ip access-list standard MGMT\nline vty 0 4\n access-class mgmt in\n",
+            "line vty 0 4 (access list mgmt is not defined)",
+        ),
         "no access-class": ("line vty 0 4\n transport input ssh\n", "line vty 0 4"),
         "out only": ("ip access-list standard MGMT\nline vty 0 4\n access-class MGMT out\n", "line vty 0 4"),
         "one of two lines": (

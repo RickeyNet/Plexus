@@ -417,13 +417,13 @@ def _vty_access_class(config: list[Block]) -> list[Item]:
     for block in config:
         for family, pattern in (("", _ACL_V4), ("ipv6 ", _ACL_V6)):
             if found := pattern.match(block.header):
-                defined[family].add(found[1].lower())
+                defined[family].add(found[1])
     items: list[Item] = []
     for block in config:
         if not re.match(r"line vty\b", block.header, re.IGNORECASE):
             continue
         applied = [m for _indent, line in block.children if (m := _VTY_CLASS.match(line))]
-        missing = [m[2] for m in applied if m[2].lower() not in defined[(m[1] or "").lower()]]
+        missing = [m[2] for m in applied if m[2] not in defined[(m[1] or "").lower()]]
         if not applied:
             items.append((block.header, False))
         elif missing:
