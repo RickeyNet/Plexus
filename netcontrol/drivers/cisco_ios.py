@@ -16,6 +16,7 @@ from netcontrol.drivers.base import (
 @register_driver
 class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     device_types = ("cisco_ios",)
+    upgrade_as = "cisco_xe"
     vendor = "cisco"
     display_name = "Cisco IOS"
     show_commands = show.CISCO_IOS
