@@ -24,7 +24,7 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
   - (+3 files)
 - Routes (18): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/namespaces/{namespace_id}`, `PUT /api/ipam/prefixes/{prefix_id}/namespace`, `GET /api/ipam/route-targets/{rt_id}`, `GET /api/ipam/vrfs`, `POST /api/ipam/vrfs` (+12)
 - Requested by (16): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVrf`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf` (+10)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_api.py`, `tests/test_virtualization.py` (+13)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_api.py`, `tests/test_virtualization.py` (+14)
 
 ## `webhook_deliveries`
 
@@ -38,7 +38,7 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/webhooks.py:list_deliveries_api` uses `list_webhook_deliveries` · `GET /api/admin/webhooks/{webhook_id}/deliveries` ← `api/webhooks.ts:useWebhookDeliveries` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
   - `netcontrol/routes/webhooks.py:redeliver` uses `last_webhook_delivery_attempt`
   - `netcontrol/routes/webhooks.py:redeliver_api` uses `get_webhook_delivery` · `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` ← `api/webhooks.ts:useRedeliverWebhook` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
-- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
+- Candidate tests: `tests/test_webhooks.py`, `tests/test_load_scratch.py`, `tests/test_secret_destination_rule.py`
 
 ## `webhooks`
 
@@ -52,7 +52,7 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/webhooks.py:list_webhooks_api` uses `list_webhooks` · `GET /api/admin/webhooks` ← `api/webhooks.ts:useWebhooks` (used by `pages/Settings/WebhooksTab.tsx`)
   - `netcontrol/routes/webhooks.py:reload_webhooks` uses `list_webhooks`
   - `netcontrol/routes/webhooks.py:update_webhook_api` uses `update_webhook` · `PUT /api/admin/webhooks/{webhook_id}` ← `api/webhooks.ts:useUpdateWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
-- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
+- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`, `tests/test_load_scratch.py`
 
 ## `wireless_ap_samples`
 

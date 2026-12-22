@@ -47,7 +47,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - (+8 files)
 - Routes (9): `GET /api/ipam/address/{ip}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
 - Requested by (8): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_network_objects_api.py` (+24)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_network_objects_api.py` (+25)
 
 ## `interface_error_events`
 
@@ -173,4 +173,4 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
   - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
-- Candidate tests: `tests/test_interface_ts_rollups.py`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_load_scratch.py`

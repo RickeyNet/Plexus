@@ -160,7 +160,7 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [x] action: MAC / ARP lookup, opens the search panel (Search type Auto, MAC, IP or VLAN; results by host and port)
 - [x] action: Path Mode toggle, opens the path bar
 - [x] action: Add to inventory…, with a count badge; opens the Add to Inventory dialog
-- [x] dialog: Add to Inventory (Show Meraki devices, Group Automatic by source and site or One group, filter, Device type per row, Stop after this batch, Added, Skipped and Errors)
+- [ ] dialog: Add to Inventory (Show Meraki devices, Group Automatic by source and site or One group, filter, Device type per row, Stop after this batch, Added, Skipped and Errors) — not seen: only the Added list was shown; the Skipped and Errors lists were never seen non-empty (needs devices already in inventory plus one add that fails)
 - [x] action: View menu (Labels, VPN Tunnels, End Devices, Util Overlay, STP Overlay, Status Overlay)
 - [x] action: Layout menu (Tidy tree, Physics, Circular, four Hierarchical directions, Fit to screen, Reset Positions, Layout settings)
 - [x] action: Events menu with count badges (STP Events…, Changes…)

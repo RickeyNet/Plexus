@@ -483,6 +483,7 @@ function OverviewTab({
 
   return (
     <div
+      className="device-chart-grid"
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
@@ -552,6 +553,7 @@ function UpsOverviewTab({
 }) {
   return (
     <div
+      className="device-chart-grid"
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',

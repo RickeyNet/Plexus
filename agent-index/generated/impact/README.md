@@ -15,9 +15,9 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [d-h-1.md](d-h-1.md) | Tables from d to h (part 1 of 6) | 15.2 |
 | [d-h-2.md](d-h-2.md) | Tables from d to h (part 2 of 6) | 15.7 |
 | [d-h-3.md](d-h-3.md) | Tables from d to h (part 3 of 6) | 15.3 |
-| [d-h-4.md](d-h-4.md) | Tables from d to h (part 4 of 6) | 15.6 |
+| [d-h-4.md](d-h-4.md) | Tables from d to h (part 4 of 6) | 15.7 |
 | [d-h-5.md](d-h-5.md) | Tables from d to h (part 5 of 6) | 14.2 |
-| [d-h-6.md](d-h-6.md) | Tables from d to h (part 6 of 6) | 9.5 |
+| [d-h-6.md](d-h-6.md) | Tables from d to h (part 6 of 6) | 9.6 |
 | [i-l-1.md](i-l-1.md) | Tables from i to l (part 1 of 4) | 15.5 |
 | [i-l-2.md](i-l-2.md) | Tables from i to l (part 2 of 4) | 15.5 |
 | [i-l-3.md](i-l-3.md) | Tables from i to l (part 3 of 4) | 15.8 |
@@ -36,4 +36,4 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [s-z-5.md](s-z-5.md) | Tables from s to z (part 5 of 8) | 15.0 |
 | [s-z-6.md](s-z-6.md) | Tables from s to z (part 6 of 8) | 15.6 |
 | [s-z-7.md](s-z-7.md) | Tables from s to z (part 7 of 8) | 15.7 |
-| [s-z-8.md](s-z-8.md) | Tables from s to z (part 8 of 8) | 9.5 |
+| [s-z-8.md](s-z-8.md) | Tables from s to z (part 8 of 8) | 9.6 |

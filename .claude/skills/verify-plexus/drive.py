@@ -711,6 +711,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         result["browser"] = browser.version
         with connect(browser.page_ws, max_size=None, open_timeout=15) as ws:
             page = Page(ws, args.timeout)
+            # Device-size emulation: the headless window alone stops at about 496px wide.
+            page.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
             try:
                 ok = run_plan(page, args, base, folder, steps)
             finally:
@@ -840,7 +842,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--no-login", action="store_true", help="skip the sign-in step")
     run.add_argument("--allow-error-text", action="store_true", help="a --shot of an error screen does not fail")
     run.add_argument("--timeout", type=float, default=20.0, help="seconds each wait may take")
-    run.add_argument("--viewport", default="1440x1000")
+    run.add_argument(
+        "--viewport",
+        default="1440x1000",
+        help="WIDTHxHEIGHT; applied with device-size emulation, since the headless window alone stops at about"
+        " 496px wide (375x812 for a phone; check innerWidth before trusting a phone shot)",
+    )
     for flag in STEP_FLAGS:
         run.add_argument(f"--{flag}", dest=flag, action=Step, metavar="ARG")
     run.set_defaults(steps=[])

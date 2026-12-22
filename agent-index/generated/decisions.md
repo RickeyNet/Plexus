@@ -4,6 +4,10 @@
 
 Comments that record a deliberate choice or an invariant, so a change does not undo one by accident. Grep for the file or the symbol you are changing. Each entry: the function or class the comment belongs to (`(module)` for file level), then the comment on one line. Terms: "deliberately", "intentionally", "on purpose", "by design", "do not change", "don't change", "must not", "must never", "keep in sync", "kept in sync", "in sync with", "must stay". Tests are left out.
 
+## .claude/skills/verify-plexus/seeded_app.py
+
+- `run`: MSYS_NO_PATHCONV: Git Bash must not rewrite a /path argument for docker.
+
 ## netcontrol/app.py
 
 - `_is_dev_bootstrap_mode`: "test" intentionally excluded - avoid deterministic admin password in CI/test environments unless explicitly opted in via PLEXUS_DEV_BOOTSTRAP=1.
