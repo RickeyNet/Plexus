@@ -959,7 +959,9 @@ machine in the VNet `vnet-app-example` of the subscription
      To trace as a user, pick the user's own address as the source (a Cato
      Client user owns a `/32` in the list when the client is collected),
      then type the user name in **User name (optional)**. That box decides
-     the rules that name users or user groups; it does not place the source.
+     the rules that name users or user groups; in Path Mode it does not
+     place the source (a trace with no source device is [placed at the
+     user](#user-and-users-group-criteria)).
    - **A public address in a collected subnet, picked as the source**, is
      used as it is, unless a NAT on the way changes it.
    - **A private source behind a collected firewall or appliance with source
@@ -1048,6 +1050,33 @@ users group Engineering". A rule that names users matches from any address
 then, and a rule whose users have no address now (none connected) can
 still match. The replies are not decided by user. The result carries
 `source_user`.
+
+A trace that names a user and no source device (no `source_node`: the
+Software page's Check connectivity, the `trace_path` tool, the ChatOps
+command, a Reachability sweep from one typed source, or the API or a saved
+path with addresses only) also starts at the user,
+when the name, e-mail or id is that of exactly one remote user connected
+with the Cato Client now. The first hop is then the user's own device, so
+its [Split Tunnel](cato-topology.md) routes decide whether the flow goes to
+Cato at all. In Path Mode the source is always a pick with its device, so
+the user's name does not move it there.
+
+- A source address that is the user's VPN address is traced as typed.
+- Another source address is replaced by the user's VPN address, and a note
+  names both: "192.0.2.10 is not an address of the connected remote user
+  Lee Park: the trace starts at that user's VPN address, 198.51.100.14."
+- Several connected users with that name (one user on two devices, or two
+  users of one name): the trace starts where the address is collected, as
+  it does with no user, and a note lists them with their VPN addresses.
+  Name the user by e-mail, or pick the user's device as the source.
+- No connected user with that name: the trace starts where the address is
+  collected, and a note says "No connected remote user is named ...". A
+  user who is registered but not connected has no device on the map.
+- A Cato snapshot collected before this was added does not say who its
+  connected users are: the trace starts where the address is collected,
+  with no note, until the account is collected again. The same holds for a
+  [trace as of a past date](#a-trace-as-of-a-past-date) that reads such a
+  snapshot.
 
 Where it applies: Cato's WAN and internet firewall rules and its Network
 Rules and their exceptions, so the rule that routes a user's traffic out,

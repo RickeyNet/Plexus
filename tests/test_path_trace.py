@@ -3,6 +3,8 @@ cloud devices, in both directions (``netcontrol.integrations.pathtrace``)."""
 
 from __future__ import annotations
 
+import copy
+
 import netcontrol.app as app_module
 import pytest
 from netcontrol.integrations.aws.reachability import Reachability
@@ -1662,6 +1664,80 @@ def test_cato_user_rules_that_cannot_be_decided_for_the_user_say_why():
     assert _policies(other["request"]["hops"][1])[0][0] == "ok"
 
 
+def test_a_trace_asked_about_a_connected_cato_user_starts_at_that_users_node():
+    tracer = _cato_user_tracer()
+    # The user's node carries what identifies the user, for the engine to match.
+    lee_node = next(n for n in tracer.snapshots[3]["nodes"] if n["id"] == "cato:user:9004")
+    assert lee_node["user_keys"] == ["email:lee.park@example.com", "id:9004", "name:lee park"]
+
+    # Lee's own address, no node picked: Lee's block, with its Split Tunnel routes, is walked.
+    for user in ("Lee Park", " LEE.PARK@example.com "):
+        own = tracer.trace("10.88.0.14", "8.8.8.8", **_HTTPS, source_user=user)
+        assert own == tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user=user)
+        assert _labels(own["request"]) == ["Lee Park", "Internet"]
+        assert own["source"]["address"] == "10.88.0.14" and own["notes"] == []
+
+    # A typed source Lee's block does not hold: the trace is from Lee's VPN address, and says so.
+    typed = tracer.trace("10.60.20.5", "8.8.8.8", **_HTTPS, source_user="lee.park@example.com")
+    assert typed["source"]["address"] == "10.88.0.14" and typed["source"]["node"] == "meraki:3:cato:user:9004"
+    assert _labels(typed["request"]) == ["Lee Park", "Internet"]
+    assert typed["notes"][0] == (
+        "10.60.20.5 is not an address of the connected remote user Lee Park: the trace starts at that user's VPN "
+        "address, 10.88.0.14."
+    )
+    by_node = tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user="Lee Park")
+    assert typed["request"] == by_node["request"]
+
+    # A picked source node is never replaced by the user's.
+    picked = tracer.trace("10.60.20.5", "8.8.8.8", **_MADISON_OUT, source_user="Lee Park")
+    assert _labels(picked["request"])[0] == "Branch-Madison" and picked["source"]["address"] == "10.60.20.5"
+    assert not any("remote user" in n for n in picked["notes"])
+
+
+def test_a_trace_asked_about_a_user_who_is_not_one_connected_cato_user_goes_on_by_address():
+    # The Madison range is in the subnet list, so a trace with no node picked starts at its Socket.
+    madison = [{"org_ref": 3, "node_id": "d:5003", "cidr": "10.60.20.0/24", "kind": "vlan"}]
+
+    def tracer(raw: dict | None = None) -> Tracer:
+        return _tracer({3: build_cato_snapshot(raw or build_cato_sample_raw())}, subnets=madison)
+
+    by_address = tracer().trace("10.60.20.5", "203.0.113.9", **_HTTPS)
+    assert _labels(by_address["request"])[0] == "Branch-Madison"
+
+    # Registered but not connected, and a name no user has: no node to start at.
+    for user in ("Morgan Ellis", "nobody@example.com"):
+        none = tracer().trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user=user)
+        assert none["source"] == by_address["source"]
+        assert _labels(none["request"]) == _labels(by_address["request"])
+        assert none["notes"][0] == (
+            f"No connected remote user is named {user}: the trace starts where 10.60.20.5 is collected, not at a user."
+        )
+
+    # Two connected users of one name: neither is chosen.
+    raw = build_cato_sample_raw()
+    twin = copy.deepcopy(next(u for u in raw["users"] if u["id"] == "9004"))
+    twin.update(id="9014", internalIP="10.88.0.24", deviceName="LT-LEE2")
+    twin["info"] = {**(twin.get("info") or {}), "email": "lee.park2@example.com"}
+    raw["users"].append(twin)
+    several = tracer(raw).trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="Lee Park")
+    assert several["source"] == by_address["source"]
+    assert _labels(several["request"])[0] == "Branch-Madison"
+    assert several["notes"][0] == (
+        "Several connected remote users are named Lee Park (Lee Park (10.88.0.14), Lee Park (10.88.0.24)): "
+        "the trace starts where 10.60.20.5 is collected, not at a user."
+    )
+    # By the e-mail only one of them has, that one is the start.
+    one = tracer(raw).trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="lee.park2@example.com")
+    assert one["source"]["address"] == "10.88.0.24" and one["source"]["node"] == "meraki:3:cato:user:9014"
+
+    # A snapshot collected before users carried their keys cannot say who is connected: as before, no note.
+    snapshot = build_cato_snapshot(build_cato_sample_raw())
+    for node in snapshot["nodes"]:
+        node.pop("user_keys", None)
+    old = _tracer({3: snapshot}, subnets=madison).trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="Lee Park")
+    assert old["request"] == by_address["request"] and not any("remote user" in n for n in old["notes"])
+
+
 def test_an_application_whose_address_is_not_known_goes_to_the_internet_and_may_match_address_rules():
     branch = _mx(
         {"VLAN 10": ("10.1.10.1", "10.1.10.0/24")},
@@ -2444,8 +2520,9 @@ def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
     blank = api.get(f"{base}&source_user=%20%20").json()
     assert "source_user" not in blank and blank["verdict"] == body["verdict"]
 
-    # A member of the group, trimmed: the rule naming the group decides, from any address.
-    asked = api.get(f"{base}&source_user=%20Lee.Park%40example.com%20")
+    # A member of the group, trimmed: the rule naming the group decides, from any address of the picked device.
+    madison = f"{base}&source_node={body['source']['node']}"
+    asked = api.get(f"{madison}&source_user=%20Lee.Park%40example.com%20")
     assert asked.status_code == 200, asked.text
     lee = asked.json()
     assert lee["source_user"] == "Lee.Park@example.com" and lee["verdict"] == "blocked"
@@ -2454,9 +2531,22 @@ def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
     assert firewall["text"].endswith("It matches user lee.park@example.com on users group Engineering.")
 
     # Someone else from the same address: the rule does not apply.
-    dana = api.get(f"{base}&source_user=dana.reyes%40example.com").json()
+    dana = api.get(f"{madison}&source_user=dana.reyes%40example.com").json()
     assert dana["source_user"] == "dana.reyes@example.com"
     assert _internet_firewall(dana)["text"].startswith("Rule 2 Allow all")
+
+    # No device picked: the trace starts at the one connected remote user of that name, from the user's address.
+    moved = api.get(f"{base}&source_user=Lee.Park%40example.com").json()
+    assert moved["source"]["address"] == "10.88.0.14" and moved["source"]["label"] == "Lee Park"
+    assert moved["request"]["hops"][0]["label"] == "Lee Park"
+    assert moved["notes"][0] == (
+        "10.60.20.5 is not an address of the connected remote user Lee Park: the trace starts at that user's VPN "
+        "address, 10.88.0.14."
+    )
+    # A user who is not connected: by address, with a note.
+    absent = api.get(f"{base}&source_user=Morgan%20Ellis").json()
+    assert absent["source"] == body["source"]
+    assert absent["notes"][0].startswith("No connected remote user is named Morgan Ellis: ")
 
     # Control characters and names over 128 characters are refused before anything is traced.
     control = api.get(f"{base}&source_user=lee%07park")
@@ -2528,6 +2618,7 @@ def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
         assert row["verdict"] == "blocked", row["summary"]
         assert row["decided_by"].startswith("Internet firewall rules: Rule 1 Block engineering")
     assert lee["counts"]["blocked"] == len(lee["rows"])
+    typed += f"&source_node={api.get(typed).json()['source']['node']}"
     one = api.get(f"{typed}&source_user=Lee.Park%40example.com").json()
     assert one["source_user"] == "Lee.Park@example.com" and one["source"]["address"] == "10.60.20.5"
     assert [r["verdict"] for r in one["rows"]] == ["blocked"]

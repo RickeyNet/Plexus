@@ -2717,6 +2717,9 @@ class _Builder:
             # The name the device reports, which the path trace looks up in
             # the client tables of the network behind its public address.
             device_name=_text(user.get("deviceName")),
+            # Who the user is, for a path trace asked about a user by name:
+            # it starts at this node (``pathtrace.engine`` ``_user_start``).
+            user_keys=sorted(_user_keys(user)),
         )
         _add(
             node["sections"],

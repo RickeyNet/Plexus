@@ -1092,6 +1092,54 @@ class Tracer:
             place["node"] = owners[0]
         return place
 
+    def _user_start(self, user: str, shown: str, src: Network) -> tuple[Network, Any, str]:
+        """Where a trace asked about ``user`` (an ``apps.user_key``; ``shown``
+        as typed) with no source node starts: ``(source, node, note)``.
+
+        The connected remote users are the snapshot nodes of kind ``user``
+        that carry ``user_keys`` (the Cato normaliser's ``_user_keys``: id,
+        e-mail and name, each tagged). Exactly one of them named ``user``
+        is the node, so its own block (its Split Tunnel routes) is walked;
+        ``src`` stays the source when anything collected says it is on that
+        node, else the source is the user's VPN address and the note names
+        both. Several, or none, give ``(src, None, note)``: the trace goes
+        on by address. A source whose user nodes were collected without
+        ``user_keys`` (an older snapshot) cannot say who is connected, so
+        no user found there adds no note."""
+        found: dict[Any, dict] = {}
+        listed = unkeyed = False
+        for org_ref, snapshot in self.snapshots.items():
+            listed = listed or snapshot.get("provider") == "cato"
+            for node in snapshot.get("nodes") or []:
+                if not isinstance(node, dict) or node.get("kind") != "user":
+                    continue
+                keys = node.get("user_keys")
+                if not isinstance(keys, list):
+                    unkeyed = unkeyed or snapshot.get("provider") == "cato"
+                    continue
+                listed = True
+                gid = self.graph_of.get((org_ref, str(node.get("id") or "")))
+                if gid is not None and user in {trace_apps.user_key(str(k).partition(":")[2]) for k in keys}:
+                    found.setdefault(gid, node)
+        by_address = f"the trace starts where {show(src)} is collected, not at a user."
+        if len(found) > 1:
+            each = [self.label(g) + (f" ({n['ip']})" if n.get("ip") else "") for g, n in found.items()]
+            names = ", ".join(sorted(each))
+            return src, None, f"Several connected remote users are named {shown} ({names}): {by_address}"
+        if not found:
+            if unkeyed or not listed:
+                return src, None, ""
+            return src, None, f"No connected remote user is named {shown}: {by_address}"
+        [(gid, node)] = found.items()
+        if self._collected_on(gid, src):
+            return src, gid, ""
+        address = net(node.get("ip"))
+        who = f"{show(src)} is not an address of the connected remote user {self.label(gid)}"
+        if address is None or address.version != src.version:
+            note = f"{who}, whose VPN address is not one the trace can use: {by_address}"
+            return src, None, note
+        return address, gid, f"{who}: the trace starts at that user's VPN address, {show(address)}."
+
     def _collected_on(self, gid: Any, network: Network) -> bool:
         """Whether anything collected says ``network`` is on the node
         ``gid``: a subnet row of it, the range or a subnet of the VPC or VNet
@@ -1453,6 +1501,9 @@ class Tracer:
         ports = (port, port) if port is not None and protocol in ("tcp", "udp") else None
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
         user = trace_apps.user_key(source_user)
+        user_note = ""
+        if user and source_node is None and source_home is None:
+            src, source_node, user_note = self._user_start(user, str(source_user).strip(), src)
         flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 
         # A name that was looked up may be a server's own, not an internet
@@ -1482,7 +1533,7 @@ class Tracer:
             "request": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "reply": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "ports": None,
-            "notes": [n for n in (named_source, named_destination, looked_up) if n],
+            "notes": [n for n in (named_source, user_note, named_destination, looked_up) if n],
         }
         if server:
             assert app is not None
