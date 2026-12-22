@@ -250,6 +250,19 @@ def test_losses_are_judged():
     }
 
 
+def test_a_dynamic_vlan_is_read_and_judged():
+    dynamic = VLANS + "20*   VLAN0020                         active    Cpu, Et1*\n"
+    before = _state({"show vlan brief": dynamic})
+    assert before["vlans"]["items"]["20"] == "VLAN0020 active"
+
+    def vlans(after: dict) -> dict:
+        return next(row for row in ds.compare_states(before, after) if row["area"] == "vlans")
+
+    assert _lost(vlans(_state())) == ["20"]
+    # The same VLAN configured by hand afterwards is not a loss.
+    assert _lost(vlans(_state({"show vlan brief": dynamic.replace("20*  ", "20   ")}))) == []
+
+
 def test_a_supervisor_switchover_and_new_counters_are_not_changes():
     modules = MODULES.replace("Active ", "Swap   ").replace("Standby", "Active ").replace("Swap   ", "Standby")
     rows = _rows(

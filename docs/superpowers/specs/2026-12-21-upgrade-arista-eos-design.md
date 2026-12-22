@@ -428,7 +428,7 @@ must pass the `ARISTA_EOS` allow list.
 | `environment` | `show system environment all` | command **[code]**, output **[unconfirmed]** | a supply or fan, `ok` when healthy |
 | `cdp_lldp` | `show lldp neighbors` | command **[code]**, columns **[unconfirmed]** | `lldp <port>` -> device and port. EOS has no CDP here |
 | `fhrp` | `show vrrp brief` | command **[code]**, output **[unconfirmed]** | `vrrp <interface> <group>` -> state and address |
-| `vlans` | `show vlan brief` | command **[code]**, columns **[unconfirmed]** | `<name> <status>` |
+| `vlans` | `show vlan brief` | command **[code]**, columns **[unconfirmed]** | `<name> <status>`; a dynamic VLAN, printed `10*` **[vendor]**, is item `10` |
 | `poe` | `show poe` (new allow-list entry) | **[vendor]** | `on <class>` for a powered port |
 | `err_disabled` | `show interfaces status errdisabled` | **[vendor]** | port -> reason |
 

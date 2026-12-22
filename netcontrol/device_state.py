@@ -749,13 +749,14 @@ def _fhrp(text: str) -> dict[str, str]:
 
 
 _VLAN_ROW = re.compile(
-    r"^(?P<id>\d+)\s+(?P<name>\S.*?)\s+(?P<status>active|act/lshut|act/unsup|suspended|sus/lshut|sus/unsup)(?:\s|$)"
+    r"^(?P<id>\d+)\*?\s+(?P<name>\S.*?)\s+(?P<status>active|act/lshut|act/unsup|suspended|sus/lshut|sus/unsup)(?:\s|$)"
 )
 
 
 def _vlans(text: str) -> dict[str, str]:
     """The VLANs of ``show vlan brief``: name and status. The ports column
-    is left out (the trunks and interfaces areas cover ports)."""
+    is left out (the trunks and interfaces areas cover ports). EOS marks a
+    dynamic VLAN ``10*``; it is kept as ``10``."""
     return {m["id"]: f"{m['name']} {m['status']}" for line in text.splitlines() if (m := _VLAN_ROW.match(line))}
 
 
