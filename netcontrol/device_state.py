@@ -11,7 +11,8 @@ output into ``{area: {"status", "error", "count", "items"}}`` for ``AREAS``:
   usable, ``error`` says why); ``absent`` (the platform has no such table).
 * ``items``: what is compared, a text per name: a route's protocol and next
   hops, a neighbor's state, an interface's state. ``None`` where only the
-  count is kept: MAC and ARP, and a route table of more than ``MAX_ROUTES``.
+  count is kept: MAC and ARP, and a route table or any other table area of more
+  than ``MAX_ROUTES`` items (a switch with hundreds of VLANs on many trunks).
 
 Ages, timers, metrics and prefix counts are left out: they differ between
 any two reads of a network nothing happened to.
@@ -499,7 +500,10 @@ def _tables(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tup
         if not command_rejected(text):
             answered += 1
             items.update(parse(text))
-    return _area("ok", items=items) if answered else _area("absent")
+    if not answered:
+        return _area("absent")
+    # A table too large to store item by item is compared by its size only.
+    return _area("ok", count=len(items)) if len(items) > MAX_ROUTES else _area("ok", items=items)
 
 
 _STP_ROOT = re.compile(

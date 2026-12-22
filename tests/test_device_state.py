@@ -564,6 +564,16 @@ def test_an_empty_answer_is_no_items_and_a_refused_command_is_absent():
     assert late["port_channels"]["status"] == "failed"
 
 
+def test_a_spanning_tree_table_over_the_cap_is_kept_as_a_count_and_compared_by_size(monkeypatch):
+    monkeypatch.setattr(ds, "MAX_ROUTES", 5)
+    ports = "".join(f"Gi1/0/{n}  Desg FWD 4  128.{n}  P2p\n" for n in range(1, 4))
+    text = "".join(f"VLAN{vlan:04d}\n{ports}" for vlan in range(10, 14))  # 12 items
+    big = _state(answers={"show spanning-tree": (text, ""), "show spanning-tree root": ("", "")})["stp"]
+    assert (big["status"], big["count"], big["items"]) == ("ok", 12, None)
+    small = _state(answers={"show spanning-tree": (ports and "VLAN0010\n" + ports, ""), "show spanning-tree root": ("", "")})
+    assert small["stp"]["count"] == 3 and len(small["stp"]["items"]) == 3
+
+
 def _after(**answers: str) -> dict[str, dict]:
     return _state(answers={command.replace("_", " "): (text, "") for command, text in answers.items()})
 
