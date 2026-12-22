@@ -866,7 +866,10 @@ What counts, and what is left out so that the list has few false alarms:
   are on one network when they see the same MAC for at least one address,
   directly or through other devices. Devices that agree on no address are
   compared only when they differ on a single address of the subnet, have no
-  interface address in common and are not at different inventory sites.
+  interface address in common and are not at different inventory sites, and
+  that address is not an interface address of either. So a point-to-point
+  range reused on two links is not listed when only one end of each link is
+  in the inventory.
 - **HSRP, VRRP and GLBP** virtual MACs are left out, as are the multicast
   MACs of clusters. So a device that takes a virtual router's address is not
   listed.

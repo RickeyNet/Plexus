@@ -28,7 +28,10 @@ rows. The rules, each there to keep a false alarm out (users read them in
    is one network). Devices that agree on nothing are taken to be on one
    network only when nothing speaks against it: exactly two such groups
    differ, on exactly one address of the subnet, no interface address is on
-   both sides, and their inventory sites are not different (``_may_share``).
+   both sides, that address is no interface address of either side, and
+   their inventory sites are not different (``_may_share``). An interface
+   address speaks against it: a point-to-point range reused on two links has
+   the far end of one link on the address of the near end of the other.
 """
 
 from __future__ import annotations
@@ -264,11 +267,13 @@ def _agreed_networks(devices: _Devices, subnet: _Subnet, table: _Table) -> dict[
     return {host_id: root(host_id) for host_id in list(parent)}
 
 
-def _may_share(devices: _Devices, subnet: _Subnet, one: set[int], other: set[int]) -> bool:
-    """Whether two groups of devices that agree on no address can still be
-    on one network: no address of their own on both sides, and not known to
-    stand at different sites."""
-    if devices.own_addresses(one, subnet) & devices.own_addresses(other, subnet):
+def _may_share(devices: _Devices, subnet: _Subnet, one: set[int], other: set[int], address: _Address) -> bool:
+    """Whether two groups of devices that agree on no address and differ on
+    ``address`` can still be on one network: no address of their own on both
+    sides, ``address`` not their own on either, and not known to stand at
+    different sites."""
+    ours, theirs = devices.own_addresses(one, subnet), devices.own_addresses(other, subnet)
+    if ours & theirs or address in ours or address in theirs:
         return False
     here, there = ({devices.sites[h] for h in group} - {None} for group in (one, other))
     return not here or not there or bool(here & there)
@@ -299,7 +304,7 @@ def _conflicts_in(devices: _Devices, subnet: _Subnet, table: _Table) -> list[tup
         ((address, networks_there),) = between.items()
         if len(networks_there) == 2:
             one, other = ({h for h, network in network_of.items() if network == n} for n in networks_there)
-            if _may_share(devices, subnet, one, other):
+            if _may_share(devices, subnet, one, other, address):
                 found = [item for item in found if item[0] != address]
                 found.append((address, list(disputed[address].values())))
     return found

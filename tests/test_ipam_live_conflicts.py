@@ -200,6 +200,24 @@ def test_devices_that_agree_on_nothing_and_differ_on_much_are_on_separate_networ
     assert _found(vip + here + there, pairs) == {("", "192.0.2.50"): {_mac(50): [A], _mac(0x99): [B]}}
 
 
+def test_a_point_to_point_range_reused_on_two_links_is_no_conflict():
+    """One end of each link is in the inventory, no site recorded, and only
+    router-01 lists its own address in its ARP table."""
+    links = [_iface(A, "192.0.2.1/30"), _iface(B, "192.0.2.2/30")]
+    near = [_arp(A, "192.0.2.1", 0x01), _arp(A, "192.0.2.2", 0x0A)]
+    far = [_arp(B, "192.0.2.1", 0x0B)]
+    assert not _found(near + far, links)
+    # Both list their own address: they differ on two addresses.
+    assert not _found([*near, *far, _arp(B, "192.0.2.2", 0x02)], links)
+    # The same on a LAN, and with the entry held by a neighbour of the owner.
+    lan = [*LAN, _iface(C, "192.0.2.4/24")]
+    assert not _found([_arp(A, "192.0.2.2", 0x02), _arp(B, "192.0.2.2", 0x0B)])
+    held = [_arp(A, "192.0.2.20", 0x20), _arp(C, "192.0.2.20", 0x20), _arp(C, "192.0.2.2", 0x02)]
+    assert not _found([*held, _arp(B, "192.0.2.2", 0x0B)], lan)
+    # Routers that agree on an address are on one network: a conflict.
+    assert list(_found([*AGREED, _arp(A, "192.0.2.2", 0x02), _arp(B, "192.0.2.2", 0x0B)])) == [("", "192.0.2.2")]
+
+
 def test_macs_repeated_at_every_site_prove_no_shared_network():
     branches = [_iface(A, "192.0.2.1/24"), _iface(B, "192.0.2.1/24")]
     repeated = [_arp(h, "192.0.2.9", "02:42:c0:00:02:09") for h in (A, B)]  # a container's
