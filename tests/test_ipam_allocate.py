@@ -312,6 +312,15 @@ def test_an_allocation_added_in_a_vrf_is_kept_in_that_vrf(monkeypatch, request):
     # As long a VRF name as the drill-down's vrf takes, no longer.
     assert admin.post(url, json={"address": "192.0.2.31", "vrf_name": "v" * 201}).status_code == 422
 
+    # As long a host name as the CSV import's dns_name takes, no longer; so
+    # does the next free address.
+    assert admin.post(url, json={"address": "192.0.2.31", "hostname": "h" * 256}).status_code == 422
+    held = admin.post("/api/ipam/allocate", json={"subnet": SUBNET, "hostname": "h" * 256})
+    assert held.status_code == 422, held.text
+    longest = admin.post(url, json={"address": "192.0.2.31", "hostname": "h" * 255})
+    assert longest.status_code == 201, longest.text
+    assert longest.json()["allocation"]["dns_name"] == "h" * 255
+
 
 def test_a_committed_next_address_keeps_its_vrf(monkeypatch, request):
     monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})

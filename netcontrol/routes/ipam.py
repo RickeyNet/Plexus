@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import netcontrol.routes.state as state
 from netcontrol import xlsx
+from netcontrol.bulk_import import DNS_NAME_MAX
 from netcontrol.data_validation import enforce as enforce_validation_rules
 from netcontrol.endpoint_watch import fresh_for
 from netcontrol.ipam_conflict_alerts import clear_conflict_alerts, read_live_conflicts
@@ -174,7 +175,8 @@ class IpamPrefixCreate(BaseModel):
 
 class IpamAllocationCreate(BaseModel):
     address: str
-    hostname: str = ""
+    # As long as the CSV import's ``dns_name`` may be.
+    hostname: str = Field(default="", max_length=DNS_NAME_MAX)
     description: str = ""
     tenant_id: int | None = None
     # The VRF the address is allocated in ("" the global table), as long as
@@ -209,7 +211,7 @@ class IpamAllocationUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tenant_id: int | None = None
-    hostname: str = ""
+    hostname: str = Field(default="", max_length=DNS_NAME_MAX)
     description: str = ""
 
     @model_validator(mode="after")
@@ -232,7 +234,7 @@ class IpamReconciliationBulkResolve(BaseModel):
 class IpamAllocateRequest(BaseModel):
     subnet: str
     vrf_name: str = ""
-    hostname: str = ""
+    hostname: str = Field(default="", max_length=DNS_NAME_MAX)
     description: str = ""
     source_id: int | None = None
     push: bool = False

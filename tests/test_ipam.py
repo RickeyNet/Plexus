@@ -2036,6 +2036,12 @@ def test_patch_allocation_changes_host_name_and_description(monkeypatch, request
         assert client.patch(url, json=bad).status_code == 422, bad
     assert client.patch(url, json={"hostname": "x", "tenant_id": 999}).status_code == 400
     assert stored() == ("", "", None)
+    # As long a host name as the CSV import's dns_name takes, no longer.
+    assert client.patch(url, json={"hostname": "h" * 256}).status_code == 422
+    assert stored() == ("", "", None)
+    assert client.patch(url, json={"hostname": "h" * 255}).status_code == 200
+    assert stored() == ("h" * 255, "", None)
+    assert client.patch(url, json={"hostname": ""}).status_code == 200
     assert client.patch("/api/ipam/allocations/99999", json={"hostname": "x"}).status_code == 404
 
 

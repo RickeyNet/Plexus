@@ -461,7 +461,10 @@ The API does the same with `PATCH /api/ipam/allocations/{allocation_id}`, admins
 only. Send `hostname`, `description`, `tenant_id` or several of
 them: a field left out stays as it is, `""` clears a host name or
 description, and `"tenant_id": null` clears the tenant. A new host name is
-added to the [address history](#address-history).
+added to the [address history](#address-history). A `hostname` is 255
+characters at most, as in a CSV import, here and when the API adds an
+allocation or takes the next free address; a longer one gets `422` and
+saves nothing.
 
 An allocation of an external IPAM source takes only `tenant_id`: a request
 with `hostname` or `description` gets `400` and saves nothing, since the
