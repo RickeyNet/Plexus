@@ -353,7 +353,7 @@ On each device the tool will:
 2. Read `show install summary` (IOS-XE install mode). Activate is refused, before any command is sent, when:
    - an earlier install is still open: a version is "Activated & Uncommitted" (U) or a package is "Deactivated & Uncommitted" (D). The message names the version, the auto-abort timer state and, when the timer runs, the time before rollback. With the **Commit a pending install before activating** option on, and when the uncommitted version is the one the switch is running, the tool runs `install commit` first (no reload), re-reads the state and goes on only when nothing is left uncommitted.
    - the target version is not listed at all, so `install add` never ran for it. Run Transfer again.
-   If the reply cannot be read or is not recognised, the tool logs a warning and goes on as before.
+   If the reply cannot be read or is not recognised, the tool logs a warning and goes on as before. Then, before the activate commands and with nothing changed yet, the tool takes a **state snapshot** of the switch and saves its configuration with it (see [State checks around the upgrade](#state-checks-around-the-upgrade)). If the snapshot cannot be read at all, the device fails here, before any reload, because there would be nothing to compare with.
 3. Run `install activate` (with the ISSU verb when the ISSU option is set) and the switch reloads:
    - Normal reload, fixed switch or stack: about 5 - 15 minutes. The tool waits up to 20.
    - Normal reload, 9400 / 9600 chassis: about 15 - 40 minutes. The tool waits up to 40, with one supervisor or two.
@@ -365,7 +365,8 @@ On each device the tool will:
    - every module runs the target version;
    - on a stack, every member that was Ready is Ready again.
    Each check logs what is still outstanding. If the wait runs out, the tool does **not** commit. The device is marked failed with the list of what is missing and the state of the auto-abort timer, so you know how long you have to decide (see Roll Back / Backout, Scenario 2).
-6. Run `install commit` to make the new version permanent. For ISSU it first waits for the former active to return as STANDBY HOT, because committing earlier would abort the ISSU. After commit it re-reads the version to confirm nothing rolled back. Then it reads `show install summary` once more: the target must be committed (C) and nothing may be left uncommitted.
+6. Compare the switch's state with the snapshot taken before Activate. While the comparison finds a difference it is read again every 60 seconds, for up to 5 minutes by default (the `state_settle_wait` option, at most 30 minutes, and never more than half of what the auto-abort timer has left), because routing, CDP, LACP, spanning tree and PoE take a few minutes to come back after a reload.
+7. Commit, or hold. When the comparison passes and **Hold before commit** is off, run `install commit` to make the new version permanent. For ISSU it first waits for the former active to return as STANDBY HOT, because committing earlier would abort the ISSU. When the comparison still finds a difference, or **Hold before commit** is on, the device waits for **Commit** instead (see [Hold before commit and Commit](#hold-before-commit-and-commit)). After commit it re-reads the version to confirm nothing rolled back. Then it reads `show install summary` once more: the target must be committed (C) and nothing may be left uncommitted.
 
 > **Do not power cycle a switch that is slow to come back.** The first boot on a new release can upgrade ROMMON, CPLD and line card firmware before the switch answers on the network. Removing power in the middle of that can corrupt a supervisor or a line card. A chassis with several line cards takes longer than a fixed switch. If the wait feels too long, look at the console: it shows what the switch is doing. The tool repeats this warning in the device log when it sends the activate.
 
@@ -383,6 +384,57 @@ If the switch already runs the target version, Activate does not reload it. When
 Expect no response from the switch for 5 - 15 minutes during step 4, and up to 40 minutes for a 9400 / 9600 chassis. This is normal. Do not cancel the step while a device is mid-reload, and do not power cycle the switch.
 
 If the commit fails or the post-commit version is wrong, the device is marked **failed** and the log will say whether the switch is going to roll back. Act on that before the auto-rollback timer expires (see Roll Back / Backout, Scenario 2).
+
+#### Hold before commit and Commit
+
+The comparison in step 6 decides what happens to the install:
+
+| Result | What the tool does |
+|---|---|
+| Passed, **Hold before commit** off | Runs `install commit` and the checks after it. The device is verified. |
+| Passed, **Hold before commit** on | Stops before `install commit`. The device shows **Waiting for Commit**. |
+| Failed, or the state after the reload could not be read | Stops before `install commit`, whatever the option says. The device shows **Waiting for Commit** with the reasons. |
+
+**Hold before commit** works on IOS-XE in install mode. On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step, such as IOS-XR, the option is ignored with a log line, and only a failed comparison holds the device.
+
+While a device waits:
+
+- Its row shows **Waiting for Commit** and the switch's auto-abort timer as a countdown, for example "Rolls back at 14:32 (in 1 h 52 min), read at 12:40". The text turns to the warning colour under 30 minutes. Once the time has passed it says the switch has probably rolled back.
+- The rollback time is read from `show install summary` when the device is held and stored, so the wait survives a restart of Plexus. If the switch shows no time, the row shows the timer state read at the hold. Plexus does not guess a timer length.
+- Only **Commit** and **Check status** run on the device. Activate, Verify and the other phases refuse it with "This device is waiting for Commit; use Commit", so nothing reinstalls or commits it past its comparison.
+- **Cancel** on a waiting device marks it cancelled and logs "Not committed: the switch rolls back when its auto-abort timer runs out". Plexus sends no `install abort`.
+
+**Commit** on one waiting device, or **Commit all waiting** in the campaign toolbar, opens a confirmation that names the devices. A device whose comparison did not pass lists its reasons, the dialog asks for an override reason of 10 to 500 characters, and the button reads **Commit anyway**. Only the campaign's creator or an admin can commit, with the campaign's credential as Activate uses it. Two clicks cannot commit the same device twice.
+
+On the switch, Commit does this for each device, before it sends anything:
+
+1. Reads `show install summary`. If the install is no longer open, the device fails with "Nothing to commit: the switch already rolled back or was committed outside Plexus", unless the target is already committed, in which case the device is marked verified as committed outside Plexus. The auto-abort timer rolls the switch back by itself when it runs out, so this is what a late Commit reports.
+2. Refuses when the running version is not the target, when another release is open, or when the chassis is not healthy now. No override lifts these.
+3. Takes a fresh state snapshot and compares it with the one before Activate. A difference, or a state that cannot be read, needs the override reason.
+
+Then it runs `install commit` and the version and install checks, as Activate does. An override is recorded in the audit log with the reason and the reasons it overrode, kept on the device with the user who gave it, and logged in the device log as "Committed over a failed state comparison by <user>: <reason>".
+
+A campaign saved with the old option **Verify upgrade after reboot** off is verified and held before commit, and the first Activate says so. The option is gone from the form: saving the campaign stores **Hold before commit** in its place.
+
+#### State checks around the upgrade
+
+Plexus reads the switch's state twice in each Activate: before the activate commands, and after the reload and the chassis checks. Each reading is kept as a state capture (**Change Management > State Captures**), and each one is saved with the configuration backup taken at the same time (**Config Backups**; a device added by address only, outside the inventory, has none). Cisco IOS and IOS-XE devices are compared on these areas, in addition to the routes, routing neighbors, interfaces, MAC addresses and ARP entries that every device has:
+
+| Area | A loss |
+|---|---|
+| Spanning tree | The root bridge or root port of a VLAN changed, or a port that was forwarding is now blocking or has left the VLAN |
+| Trunks | A trunk is gone or no longer trunking, a VLAN left its forwarding list, or the native VLAN changed |
+| Port-channels | A channel that was up is not, or a bundled member is suspended or gone |
+| Modules | A module that was healthy is not, or is gone |
+| Stack and redundancy | A stack member that was Ready is not, or is gone; the redundancy mode fell from SSO, or the standby is no longer STANDBY HOT |
+| Power supplies and fans | A supply or fan that was good is not, or is gone |
+| CDP and LLDP neighbors | A neighbor is gone from a port that had one, or a port now reaches another device |
+| HSRP and VRRP | A group is gone or in Init, Listen or Speak, or its virtual IP changed |
+| VLANs | An active VLAN is suspended or gone |
+| PoE | A port that was on is off, faulty or err-disabled |
+| Err-disabled ports | A port is err-disabled after the change and was not before |
+
+Timers, costs, watts, uptime and which supervisor or switch is Active are left out of the comparison, so they do not count as a difference. For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
 
 ### Step 4. Verify each switch
 
@@ -598,7 +650,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Skip MD5 verification | off | Skips checksum verification after the image copy |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
-| Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A campaign saved with the old option "Verify upgrade after reboot" off is held |
+| Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
 | ISSU | off | In-service upgrade for dual-sup / StackWise Virtual only. Requires SSO with the standby in STANDBY HOT. Refused on unsupported platforms |
 | Commit a pending install before activating | off | IOS-XE install mode. If the switch runs a version that was activated but never committed, run `install commit` before the activate (no reload). Only the running version is committed. Without this option the activate is refused and you close the install by hand |
 | Parallel Workers | 4 (max 8) | Devices upgraded concurrently |
