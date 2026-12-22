@@ -4,7 +4,7 @@ import asyncio
 
 from netcontrol.integrations.cato import snmp as cato
 
-# Invented OIDs under a documentation enterprise number.
+# Invented OIDs under an invented enterprise number.
 BASE = "1.3.6.1.4.1.99999.1"
 SCALARS = {"version": f"{BASE}.1", "serial": f"{BASE}.2", "ha_role": f"{BASE}.3", "cloud_tunnel_state": f"{BASE}.4"}
 ENTRY = f"{BASE}.10.1"
