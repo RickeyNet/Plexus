@@ -641,6 +641,8 @@ async def update_upgrade_device(device_id, **kwargs):
             "verify_status",
             "cpld_status",
             "error_message",
+            "state_verdict",
+            "state_reasons",
             "started_at",
             "completed_at",
             # APC Smart-UPS devices (netcontrol.integrations.apc.upgrade)

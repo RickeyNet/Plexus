@@ -35,6 +35,7 @@ from starlette.datastructures import UploadFile
 
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER, UNKNOWN_USER, former_user_name
+from netcontrol.device_state import AREAS, UPGRADE_STATE_RULE, StateRule, compare_states, judge
 from netcontrol.drivers import DriverCapabilityError, get_driver
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
@@ -79,6 +80,7 @@ from netcontrol.routes.shared import (
     uploaded_file,
     verify_ws_session,
 )
+from netcontrol.routes.state_captures import capture_for_upgrade
 from netcontrol.telemetry import configure_logging
 
 try:
@@ -4362,6 +4364,118 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
 # ── ACTIVATE ─────────────────────────────────────────────────────────────────
 
 
+# The state snapshots around an Activate (see
+# docs/superpowers/specs/2026-12-21-upgrade-state-verification-design.md).
+STATE_SETTLE_WAIT = 300
+STATE_SETTLE_MAX = 1800
+STATE_SETTLE_INTERVAL = 60
+
+
+async def _take_state_snapshot(campaign_id, dev, conn, device_type, ip, phase, backup_id=None):
+    """Store the device's state ``phase`` (``before`` or ``after``) on the
+    session ``conn``, with the configuration saved beside it.
+
+    Returns ``(capture, backup_id)``: the capture ``status``, ``error`` and
+    ``state``, and the config backup both snapshots link to (``None`` for a
+    device that is not in the inventory, or whose config could not be read:
+    that is a warning, the state is still compared). An unchanged config adds
+    no backup row (``store_device_config``). Pass ``backup_id`` to reuse the
+    backup when the state is read again."""
+    host_id = dev.get("host_id")
+    if host_id and backup_id is None:
+        try:
+            config, config_full = await asyncio.to_thread(_read_device_configs, conn, device_type)
+            stored = await store_device_config(
+                int(host_id), config, config_full, capture_method="upgrade", device_type=device_type
+            )
+            backup_id = stored.backup_id
+        except Exception as exc:
+            await _emit(campaign_id, dev["id"], "warn", f"Config backup with the {phase} state failed: {exc}", host=ip)
+    host_row = {"id": host_id, "hostname": dev.get("hostname") or "", "ip_address": ip}
+    capture = await capture_for_upgrade(int(dev["id"]), phase, conn, device_type, host_row, config_backup_id=backup_id)
+    return capture, backup_id
+
+
+def _judge_upgrade_state(before, after, options) -> tuple[list[dict], list[str]]:
+    """The differences between two snapshots and why they break the upgrade's
+    rule (``UPGRADE_STATE_RULE``, or the campaign's ``state_rule``)."""
+    rule = UPGRADE_STATE_RULE
+    if options.get("state_rule"):
+        try:
+            rule = StateRule.model_validate(options["state_rule"])
+        except ValueError:
+            pass  # a rule the form could not have saved: keep the default
+    rows = compare_states(before, after)
+    return rows, judge(rows, rule)
+
+
+def _unread_areas(state: dict | None) -> list[str]:
+    return [AREAS.get(area, area) for area, read in (state or {}).items() if read.get("status") != "ok"]
+
+
+def _timer_seconds(state: dict | None) -> int | None:
+    """Seconds left on the auto-abort timer (``rollback_in`` as HH:MM:SS)."""
+    parts = str((state or {}).get("rollback_in") or "").split(":")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+
+
+async def _state_after_reload(campaign_id, dev, conn, device_type, ip, before_state, options):
+    """Read the state after the reload and judge it against ``before_state``.
+
+    Routing, CDP, LACP, spanning tree and PoE take minutes to come back, so
+    a failing comparison is read again every ``state_settle_interval``
+    seconds for up to ``state_settle_wait`` (at most half of what the
+    auto-abort timer has left: the operator keeps time to commit). Returns
+    ``(capture, rows, reasons)`` of the last read; the newest stored ``after``
+    capture is the one judged."""
+    wait = min(max(int(options.get("state_settle_wait", STATE_SETTLE_WAIT)), 0), STATE_SETTLE_MAX)
+    interval = max(int(options.get("state_settle_interval", STATE_SETTLE_INTERVAL)), 0)
+    install, _ = await _read_install_state(conn, device_type)
+    left = _timer_seconds(install)
+    if left is not None:
+        wait = min(wait, left // 2)
+    give_up = time.monotonic() + wait
+    backup_id = None
+    while True:
+        capture, backup_id = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "after", backup_id)
+        rows, reasons = _judge_upgrade_state(before_state, capture["state"], options)
+        if capture["status"] == "failed" and not reasons:
+            reasons = [f"The state after the reload could not be read: {capture['error']}"]
+        if not reasons or time.monotonic() + interval > give_up:
+            return capture, rows, reasons
+        await _emit(
+            campaign_id,
+            dev["id"],
+            "info",
+            f"State not back yet ({len(reasons)} difference(s)); reading it again in {interval} s...",
+            host=ip,
+        )
+        await asyncio.sleep(interval)
+
+
+async def _emit_state_differences(campaign_id, dev_id, ip, rows) -> None:
+    """One campaign event per area that differs: losses as warnings."""
+    for row in rows:
+        if row["result"] == "unread":
+            await _emit(
+                campaign_id, dev_id, "warn", f"{row['label']}: not read after the reload ({row['error']})", host=ip
+            )
+        elif row["total"]:
+            shown = "; ".join(
+                f"{c['item']}: {c['before'] or 'absent'} -> {c['after'] or 'absent'}" for c in row["items"][:3]
+            )
+            more = f" and {row['total'] - 3} more" if row["total"] > 3 else ""
+            await _emit(
+                campaign_id,
+                dev_id,
+                "warn" if row["lost"] else "info",
+                f"{row['label']}: {row['total']} changed, {row['lost']} lost ({shown}{more})",
+                host=ip,
+            )
+
+
 async def _device_activate(campaign_id, dev, credentials, image_map, options):
     """Activate: install activate commit (image already pre-staged during transfer), wait for reboot, verify."""
     ip = dev["ip_address"]
@@ -4509,6 +4623,34 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
         if install_err:
             await _fail_upgrade_device(campaign_id, dev_id, ip, install_err)
             return
+
+        # The state before the change, with the config saved beside it. Without
+        # it there is nothing to compare, so the switch is not touched. (With
+        # ``verify_upgrade`` off nothing waits for the reload to compare it.)
+        before_state = None
+        if options.get("verify_upgrade", True):
+            await _emit(campaign_id, dev_id, "info", "Reading the switch state before Activate...", host=ip)
+            before, _ = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "before")
+            if before["status"] == "failed":
+                await _fail_upgrade_device(
+                    campaign_id,
+                    dev_id,
+                    ip,
+                    f"The state before Activate could not be read: {before['error']}. "
+                    "Activate was NOT sent; nothing was changed on the switch.",
+                )
+                return
+            before_state = before["state"]
+            unread = _unread_areas(before_state)
+            if unread:
+                await _emit(
+                    campaign_id,
+                    dev_id,
+                    "warn",
+                    f"Not read before Activate, so not compared afterwards: {', '.join(unread)}",
+                    host=ip,
+                )
+            await _emit(campaign_id, dev_id, "success", "State before Activate stored", host=ip)
 
         # Reboot windows.  ISSU takes far longer to reach the SSH-drop
         # point (the standby has to fully reload before the switchover
@@ -4783,6 +4925,40 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                                 current_version=running_version,
                             )
                             return
+
+                        # The state after the reload against the one before:
+                        # a loss stops the commit, and the switch rolls back
+                        # when its auto-abort timer runs out.
+                        after, state_rows, state_reasons = await _state_after_reload(
+                            campaign_id, dev, new_conn, device_type, ip, before_state, options
+                        )
+                        await _emit_state_differences(campaign_id, dev_id, ip, state_rows)
+                        if state_reasons:
+                            timer_state, _ = await _read_install_state(new_conn, device_type)
+                            timer = (
+                                _abort_timer_text(timer_state)
+                                if timer_state is not None
+                                else "auto-abort timer state unknown"
+                            )
+                            await _fail_upgrade_device(
+                                campaign_id,
+                                dev_id,
+                                ip,
+                                f"The state after the reload differs from the state before Activate: "
+                                f"{'; '.join(state_reasons)}. install commit was NOT sent ({timer}). Check the "
+                                f"switch, then either run 'install commit' on the switch to keep {running_version}, "
+                                "or run 'install abort' (or let an active auto-abort timer expire) to roll back "
+                                "to the previous release.",
+                                status_keys=("activate_status", "verify_status"),
+                                current_version=running_version,
+                                state_verdict="unread" if after["status"] == "failed" else "failed",
+                                state_reasons=json.dumps(state_reasons),
+                            )
+                            return
+                        await db.update_upgrade_device(dev_id, state_verdict="passed", state_reasons="[]")
+                        await _emit(
+                            campaign_id, dev_id, "success", "State matches the snapshot before Activate", host=ip
+                        )
 
                         # Commit the install to make the new version permanent.
                         # Driver returns an empty string for platforms that

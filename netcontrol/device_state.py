@@ -83,6 +83,39 @@ class StateRule(BaseModel):
     routes_lost_pct: int | None = Field(default=10, ge=0, le=100)
     mac_drop_pct: int | None = Field(default=50, ge=0, le=100)
     arp_drop_pct: int | None = Field(default=50, ge=0, le=100)
+    # The switching areas: ``None`` (the default) leaves one unjudged, so a
+    # stored deployment rule judges exactly what it did before they existed.
+    stp_changes: int | None = Field(default=None, ge=0, le=10_000)
+    trunk_losses: int | None = Field(default=None, ge=0, le=10_000)
+    port_channel_losses: int | None = Field(default=None, ge=0, le=10_000)
+    modules_lost: int | None = Field(default=None, ge=0, le=10_000)
+    stack_losses: int | None = Field(default=None, ge=0, le=10_000)
+    environment_losses: int | None = Field(default=None, ge=0, le=10_000)
+    cdp_lldp_lost: int | None = Field(default=None, ge=0, le=10_000)
+    fhrp_losses: int | None = Field(default=None, ge=0, le=10_000)
+    vlans_lost: int | None = Field(default=None, ge=0, le=10_000)
+    poe_lost: int | None = Field(default=None, ge=0, le=10_000)
+    err_disabled_new: int | None = Field(default=None, ge=0, le=10_000)
+
+
+# What an upgrade accepts: every loss in the switching areas is something the
+# new release broke. A reload clears every MAC and ARP entry and quiet hosts
+# stay out of the tables for minutes, so those two are shown, not judged.
+UPGRADE_STATE_RULE = StateRule(
+    mac_drop_pct=None,
+    arp_drop_pct=None,
+    stp_changes=0,
+    trunk_losses=0,
+    port_channel_losses=0,
+    modules_lost=0,
+    stack_losses=0,
+    environment_losses=0,
+    cdp_lldp_lost=0,
+    fhrp_losses=0,
+    vlans_lost=0,
+    poe_lost=0,
+    err_disabled_new=0,
+)
 
 
 def stored_rule(text: str | None) -> StateRule:
@@ -955,6 +988,17 @@ def judge(rows: list[dict[str, Any]], rule: StateRule) -> list[str]:
         "interfaces": rule.interfaces_down,
         "mac": rule.mac_drop_pct,
         "arp": rule.arp_drop_pct,
+        "stp": rule.stp_changes,
+        "trunks": rule.trunk_losses,
+        "port_channels": rule.port_channel_losses,
+        "modules": rule.modules_lost,
+        "stack": rule.stack_losses,
+        "environment": rule.environment_losses,
+        "cdp_lldp": rule.cdp_lldp_lost,
+        "fhrp": rule.fhrp_losses,
+        "vlans": rule.vlans_lost,
+        "poe": rule.poe_lost,
+        "err_disabled": rule.err_disabled_new,
     }
     reasons: list[str] = []
     for row in rows:
@@ -969,6 +1013,9 @@ def judge(rows: list[dict[str, Any]], rule: StateRule) -> list[str]:
             reasons.append(f"Interfaces down ({row['lost']}, limit {limit}){_named(row)}")
         elif area == "routes" and row["default_route_lost"]:
             reasons.append("The default route is lost")
+        elif area in _AREA_WORSE or area == "err_disabled":
+            if row["lost"] > limit:
+                reasons.append(f"{row['label']}: {row['lost']} lost (limit {limit}){_named(row)}")
         elif area in ("routes", "mac", "arp"):
             small = area != "routes" and row["before"] < MIN_JUDGED_COUNT
             if not small and row["lost"] * 100 > limit * row["before"]:
