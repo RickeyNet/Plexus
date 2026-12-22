@@ -9,8 +9,8 @@ come from [upgrade state verification](2026-12-21-upgrade-state-verification-des
 ## How sure each step is
 
 The vendor's manual pages answer a direct read with a browser challenge, so they
-could only be read as search-result excerpts (2026-12-21). Nothing here was run on a
-switch. Each step carries one of these marks:
+could only be read as search-result excerpts (2026-12-21 and 2026-12-22). Nothing here
+was run on a switch. Each step carries one of these marks:
 
 | Mark | Meaning |
 |---|---|
@@ -27,6 +27,7 @@ Pages the excerpts came from:
 - [Multi-Chassis Link Aggregation](https://www.arista.com/en/um-eos/eos-multi-chassis-link-aggregation)
 - [EOS Upgrade Guidebook](https://arista.my.site.com/AristaCommunity/s/article/EOS-Upgrade-Guidebook)
 - [EOS Hardening Guide](https://arista.my.site.com/AristaCommunity/s/article/arista-eos-hardening-guide)
+- [Community question on a checksum that changed after a reload](https://arista.my.site.com/AristaCommunity/s/question/0D5Uw00000CVB3fKAH/what-is-md5-value-of-eos4313mswi)
 
 ## What the driver has today
 
@@ -84,7 +85,8 @@ by the already-on-target shortcut, the post-reload check and Verify.
 - The vendor asks for room for two copies of the new image, because the boot process
   makes another copy, plus 240 MB for diagnostic information **[vendor]**. Required
   free space is `2 x image + 240 MB` when the file is not on flash, and
-  `image + 240 MB` when it is.
+  `image + 240 MB` when it is. A file that will be copied again counts as not on
+  flash, and its own size is added to the free space, because the copy replaces it.
 - `_flash_space_needed` takes the figure from the driver instead of its 1.1 / 2.2
   factors.
 - Free space that cannot be read **refuses** the transfer for `arista_eos`. (Cisco
@@ -108,7 +110,8 @@ by the already-on-target shortcut, the post-reload check and Verify.
 2. **Check.** `verify /sha512 flash:<image>` **[vendor]**, read as the one
    128-character hexadecimal value in the answer (layout **[unconfirmed]**). No such
    value, or a different one, fails the device. The file stays on flash and the next
-   transfer overwrites it.
+   transfer overwrites it. Right after a copy only the server's own checksum passes.
+   A file that was already on flash follows "When the switch changes the image".
 3. **What it is compared with.** The SHA-512 of the server's copy, computed at upload
    and stored in a new `upgrade_images.sha512_hash` column (base `SCHEMA` and a
    migration). An image uploaded before the column has none, so it is computed from
@@ -117,6 +120,46 @@ by the already-on-target shortcut, the post-reload check and Verify.
    refuses the upload. The vendor notes that since EOS 4.28.0F a download can be
    optimized for a platform and then has another checksum **[vendor]**, so the field
    must hold the value published for that exact file.
+
+### When the switch changes the image
+
+Since EOS 4.28.0F the switch can optimize an image for its model. The guidebook says a
+`reload` command or the boot itself may do it **[vendor]**, and a community answer
+describes the file on flash, and so its checksum, changing after a reload. An image that
+has been booted, or that a `reload` command was run for, can therefore differ from the
+server's copy and be sound. The checksum alone cannot tell that from a damaged file.
+
+A `.swi` found on flash is accepted without a copy when its SHA-512 is one of these.
+The device log says which:
+
+1. **The server copy's.**
+2. **One the vendor publishes for an optimized form of that image.** The vendor lists
+   them in a `<image>.json` file beside the download **[vendor]**. The upload takes that
+   file as an optional second file, refuses one named for another image, and stores the
+   SHA-512 values by optimization name in a new `upgrade_images.optimized_sha512`
+   column. The file's layout is **[unconfirmed]**, so this source is not offered until
+   a real file has been read.
+3. **The one Plexus recorded while this switch ran that image.** Activate stores the
+   previous image's SHA-512 in a new `upgrade_devices.previous_boot_sha512` column,
+   together with `previous_boot_image` and under the same rules (before boot-config is
+   changed, never overwritten). It is stored only when the running release equals the
+   release in that file's name; otherwise, or when it cannot be read, it stays empty,
+   the log says so, and Activate goes on. It is looked up by inventory host (by address
+   for an address-only device) and file name, in any campaign, so a rollback campaign
+   finds it.
+
+Any other value is a mismatch:
+
+| Where | What happens |
+|---|---|
+| Transfer, and boot-config names another image | The file is copied again from the server and checked |
+| Transfer, and boot-config names this file or cannot be read | Refused, nothing is copied: a broken copy would leave the switch nothing to boot. The message says to point boot-config at the running image first (see "Rollback") |
+| Activate | Refused before boot-config is changed: "run Transfer" |
+| Check status | See "Verify" |
+
+So a device whose reload was refused or did not happen may need Transfer again before
+the next Activate. Putting the previous image back only points boot-config at it and
+never compares a checksum.
 
 `skip_md5` keeps its stored name and now means "skip the image check" on every
 platform. The form label becomes "Skip image checksum".
@@ -209,6 +252,20 @@ and `show boot stages log`, whose last message is "Hitless boot stages complete"
 The read-only **Verify** and **Check status** phases run steps 1 to 4. Check status
 also reports: image on flash with its checksum, and what boot-config names.
 
+No step here compares the image checksum, because the reload may have changed it. What
+Check status does with a checksum depends on the running release:
+
+- **The switch runs the target.** The checksum is information only. One that is not
+  accepted is logged as "The image on flash differs from the server copy. The switch can
+  optimize an image when it reloads, so this alone is not a fault". It fails nothing,
+  clears no checkmark and never asks for Transfer. Steps 1 to 4 give the result.
+- **The switch runs another release.** An accepted checksum (see "When the switch
+  changes the image") marks Transfer done. Any other marks it failed: "The image on
+  flash does not match the server copy: it is incomplete, damaged, or was optimized by
+  the switch. Run Transfer". When boot-config names the file, the message says to point
+  boot-config at the running image first. A checksum that cannot be read keeps the
+  previous checkmark and shows the error.
+
 ## Commit or confirm
 
 EOS has no commit. Once boot-config names the image and the switch reloads, that
@@ -241,7 +298,12 @@ procedure was not read **[unconfirmed]**.
   `copy running-config startup-config`, then `reload`. On dual supervisors:
   `install source flash:EOS-4.32.4M.swi`, then `reload all`.
 - An operator can also run a second campaign that targets the old image. The same
-  gates and snapshots apply. Smart System Upgrade does not downgrade **[vendor]**, so
+  gates and snapshots apply. The old image has been booted, so its checksum may no
+  longer be the server's. The one recorded at Activate accepts it, and nothing is
+  copied. With no record (the switch was not upgraded by Plexus, or the record is from
+  before the column) and no published value that matches, Transfer copies the server's
+  file over it; the running image is not touched. Smart System
+  Upgrade does not downgrade **[vendor]**, so
   a campaign with ISSU on refuses a lower target release.
 - A switch that does not come back is recovered from the console through Aboot, the
   boot loader **[unconfirmed]**. Plexus says to use the console and sends nothing.
@@ -391,7 +453,8 @@ after boot-config was changed also says whether the previous image was put back 
 | The target is not a `.swi`, or a `.swi` targets a non-EOS device | "This image is not for this platform" |
 | The release cannot be read from the file name or from `show version` | "The release could not be read" |
 | Free space is short or unreadable | the shortfall in MB |
-| The image is missing from flash, or its SHA-512 differs or cannot be read | which of the two |
+| The image is missing from flash, or its SHA-512 is not an accepted one or cannot be read | which of these |
+| Transfer would copy over a file that boot-config names, or boot-config cannot be read | "boot-config names this image; point it at the running image first", or that it could not be read |
 | boot-config cannot be read, or does not name the target after it was set | the line read |
 | The save fails | the switch's error, and whether the previous image was put back |
 | The snapshot before Activate cannot be read | as the state verification design says |
@@ -424,7 +487,16 @@ the full suite and coverage gate are CI's.
   the modular chassis one also with "Allow a degraded chassis" on; two MLAG peers
   never reload together.
 - **Transfer**: SHA-512 match, mismatch and unreadable; `/mnt/flash` passed to the
-  transfer; an image row with no stored hash.
+  transfer; an image row with no stored hash. A file already on flash: accepted by the
+  server's, a published or the recorded checksum; copied again otherwise; refused when
+  boot-config names it or cannot be read; a mismatch right after a copy fails even when
+  the value is a published one.
+- **Changed checksum**: Check status on a switch that runs the target passes with a
+  different checksum and leaves the checkmarks; on another release it fails Transfer,
+  and an unreadable one keeps the checkmark. A rollback campaign accepts the recorded
+  checksum without a copy, and copies again with no record. The recorded checksum
+  survives a restart and a second Activate, and is empty when the running release is
+  not the file's or the read fails.
 - **MLAG wait** (fake clock): with a 900 s reload delay, `mlag-issu` ports that clear
   after 900 s pass and the second peer may start; ports still `mlag-issu` at the
   deadline fail the device; a read that passes `judge` while one remains is read
@@ -434,7 +506,9 @@ the full suite and coverage gate are CI's.
   logs the boot-config warning for that device only.
 - **Migration**: an existing database gains the new columns (`tools/upgrade_check.py` in CI).
 - **Lab pass before release**, on a virtual EOS pair: confirm every **[unconfirmed]**
-  mark, then update this file. Hardware-only items (dual supervisor, PoE, SSU) stay
+  mark, then update this file. Read `verify /sha512` before and after a reload, on
+  hardware too, since a virtual switch may not optimize.
+  Hardware-only items (dual supervisor, PoE, SSU) stay
   refused or off until seen on hardware.
 - **Commands**: `pytest` on the files above with a database of its own,
   `ruff check`, `mypy netcontrol templates`, `python tools/verify.py --strict`.
