@@ -112,8 +112,10 @@ substring or prefix: `10.6(3)` and `10.6(3s)` are different releases.
   (already stored at upload). The reply is the bare hex digest. `sha256sum`
   and `sha512sum` also exist. The help text tells the operator to compare the
   uploaded image with the checksum Cisco publishes.
-- On a dual-supervisor chassis, whether `install all` copies the image to the
-  standby is **Unconfirmed**; the standby space check covers it either way.
+- On a dual-supervisor chassis, `install all` on the active supervisor copies
+  the image to the standby (`Syncing image bootflash:/<image> to standby.` in
+  the 10.6(x) guide's sample of a disruptive upgrade), so Plexus copies it to
+  the active only. The standby still needs room: the space check covers it.
 
 ## Prestage
 
