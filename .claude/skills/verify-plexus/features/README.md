@@ -25,6 +25,7 @@ against an instance you launched with `../SKILL.md`; each one signs in by itself
 | Chart drag zoom and Reset zoom on the shared line chart | [chart-zoom.md](chart-zoom.md) | `/devices/:hostId` (Overview charts) | [device-page.sql](device-page.sql) (battery samples of one demo host) | 2026-12-19 |
 | System health: Plexus's own sweeps, background jobs, receivers, queues | [system-health.md](system-health.md) | `/settings/system` | one poll (any seed) | 2026-12-14 |
 | Alerting and collection screens: incidents, event volume and saved searches, baseline rules, rule Test, interface estimates, custom pollers, polling choices, routing and escalation, discovery crawl, telemetry receiver | [alerting-collection.md](alerting-collection.md) | `/monitoring/...`, `/monitoring/incidents/:id`, `/devices/:hostId/interfaces`, `/settings/{notifications,discovery,event-receivers,monitoring}` | [alerting-collection.sql](alerting-collection.sql) (before the drill-down seed), the drill-down seed, [alerting-collection-seed.py](alerting-collection-seed.py) | 2026-12-14 |
+| Seeded pages: the invented rows of a sweep database on IPAM, Software, Sync, Changes, Delegator, Lab and Monitoring > Capacity | [seeded-pages.md](seeded-pages.md) | `/ipam`, `/software`, `/sync/:tab?`, `/change-management/:tab?`, `/jobs`, `/tasks`, `/lab`, `/monitoring/capacity?pool=` | `seeded_app.py start` (its `extras` step) | 2026-12-22 |
 
 ## Conventions in the journeys
 
