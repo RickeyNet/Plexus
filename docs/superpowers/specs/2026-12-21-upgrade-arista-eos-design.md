@@ -156,15 +156,37 @@ with `send_command` and `boot system` needs configuration mode:
 the driver says) and `upgrade_reload_commands()`. An error line (`%`) from either
 stops before the reload.
 
+**Any stop after the first boot-image command and before the switch reloads puts the
+previous image back:** a `%` line, a failed Check, a failed save, a failed SSU
+precheck, a refused reload command, a cancel or a lost connection. Otherwise a later,
+unrelated reload would boot the new release. Plexus reconnects if it has to, sends the
+boot-image commands with the recorded previous image, and reads `show boot-config`. It
+does not save first: that may be what failed, and boot-config is taken to be written
+by the command itself **[unconfirmed]**. The device still fails with the original
+error, followed by one of:
+
+- "Boot image put back to `<previous>`", only when `show boot-config` names it.
+- "boot-config may still name `<image>`: a reload would boot the new release", when
+  putting it back failed or could not be read back, or no previous image is recorded
+  (boot-config already named the target before Plexus changed it). The message gives
+  the pointing command for the recorded image (see "Rollback"), or says to choose one.
+
 The previous image is stored in a new `upgrade_devices.previous_boot_image` column
 **before** boot-config is changed, and is never overwritten with the target image. So
 a restart or a second Activate keeps the true rollback point.
 
+A restart of Plexus can cut an Activate off before anything is put back. At start-up
+Plexus sends nothing to the switch. For each device whose Activate was cut off with a
+previous image recorded, it writes a warning to the device log: boot-config may name
+the new image, with the previous image and the command to point back. Check status
+shows what boot-config names, and Activate can be run again.
+
 Then, as today: wait for the switch to go offline, wait for SSH, check the version.
 The reload time budget uses the standalone window. How long a modular chassis takes
 is **[unconfirmed]**, so the campaign's `verify_wait` option stays the override.
-A switch that never goes offline and still runs the old release is failed with "did
-not reload", and boot-config is left pointing at the new image, which the message says.
+A switch that accepted the reload command but never goes offline and still runs the old
+release is failed with "did not reload", and boot-config is left pointing at the new
+image, which the message says.
 
 ## Verify
 
@@ -303,8 +325,8 @@ offered through the campaign's ISSU option: the driver returns True from
 `upgrade_supports_issu()` and sends `reload fast-boot` in place of `reload now`.
 
 - Precheck: `show reload fast-boot` after boot-config names the new image; anything it
-  lists as blocking refuses the reload **[vendor]**. The previous boot image is then
-  put back, so a later reload does not boot the new release unasked. The exact "no
+  lists as blocking refuses the reload **[vendor]**, and the previous boot image is put
+  back (see "Activate and reload"). The exact "no
   blockers" answer is **[unconfirmed]**: until a lab answer fixes it, SSU stays off.
 - `reload fast-boot` asks "Proceed with reload? [confirm]" **[vendor]**, which the
   route answers.
@@ -354,7 +376,9 @@ Rules:
 
 ## Refusals
 
-Each happens before any reload, and says that nothing was reloaded.
+Each happens before any reload, and says that nothing was reloaded. One that happens
+after boot-config was changed also says whether the previous image was put back (see
+"Activate and reload").
 
 | Refused when | Message |
 |---|---|
@@ -364,7 +388,7 @@ Each happens before any reload, and says that nothing was reloaded.
 | Free space is short or unreadable | the shortfall in MB |
 | The image is missing from flash, or its SHA-512 differs or cannot be read | which of the two |
 | boot-config cannot be read, or does not name the target after it was set | the line read |
-| The save fails | the switch's error |
+| The save fails | the switch's error, and whether the previous image was put back |
 | The snapshot before Activate cannot be read | as the state verification design says |
 | Modular chassis whose standby cannot be shown healthy, without "Allow a degraded chassis" | what was read |
 | An MLAG check fails, the reload delay cannot be read, the peer is mid-upgrade, or a modular chassis is in an MLAG pair | the check |
@@ -386,7 +410,10 @@ the full suite and coverage gate are CI's.
   neighbor), and that EOS output never reaches a Cisco parser.
 - **Show-command tests**: every `ARISTA_EOS.state` command passes `allows`.
 - **`tests/test_upgrades_activate_commit.py`** (fake connection): order of boot set,
-  check, save, reload; no reload when any earlier step fails; previous image recorded
+  check, save, reload; no reload when any earlier step fails; after a failed boot set,
+  check, save, precheck or reload command, a cancel or a lost connection, the previous
+  image is put back and read back, and the message says boot-config may still name the
+  new image when that fails or none is recorded; previous image recorded
   and kept across a second Activate; Hold ignored with the warning; a failed
   comparison fails the device and names the previous image; each row of "Refusals";
   two MLAG peers never reload together.
@@ -397,7 +424,8 @@ the full suite and coverage gate are CI's.
   deadline fail the device; a read that passes `judge` while one remains is read
   again; an unreadable delay refuses Activate.
 - **Restart**: interrupted after boot-config changed and before the reload, then
-  Activate again keeps the previous image and finishes.
+  Activate again keeps the previous image and finishes; start-up sends nothing and
+  logs the boot-config warning for that device only.
 - **Migration**: an existing database gains the new columns (`tools/upgrade_check.py` in CI).
 - **Lab pass before release**, on a virtual EOS pair: confirm every **[unconfirmed]**
   mark, then update this file. Hardware-only items (dual supervisor, PoE, SSU) stay
