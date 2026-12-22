@@ -745,7 +745,54 @@ everything again.
 The **Duplicate IP Conflicts** panel lists each address that hosts in two or
 more inventory groups use in the same VRF, with its VRF and the number of
 inventory entries. The same address in two different VRFs is not a
-conflict.
+conflict. The panel compares records only; for addresses two devices use on
+the network, see [Two devices on one address](#two-devices-on-one-address).
+
+### Two devices on one address
+
+`GET /api/ipam/live-conflicts` lists the addresses two devices answer on
+now. It compares the ARP tables of the inventory devices (and the IPv6
+neighbour tables OPNsense collections read): an address is a conflict when
+two devices on the same subnet and VRF hold it with different MAC addresses.
+The IPAM page does not show this list yet.
+
+It needs the ARP tables (**MAC Tracking** or topology discovery collections)
+and a stored configuration of each device, which gives its interface
+addresses. Each of `conflicts` has the `address`, `vrf_name` and `subnet`,
+and one entry in `holders` per MAC: its `mac_address` and `seen_by`, the
+devices that see it, each with `hostname`, `interface` and `last_seen`.
+`total` counts the conflicts and `window_minutes` is how old an ARP entry
+may be.
+
+What counts, and what is left out so that the list has few false alarms:
+
+- **Both entries are recent.** An entry counts for two collection intervals
+  (at least 2 hours), or for a day when no collection is scheduled, and only
+  while the newest reading of its device still has it. So a **replaced
+  network card** is not listed once the old entry is gone. Until a device
+  drops the old MAC from its own ARP table, which can take hours, the
+  address can be listed.
+- **Both devices are on the subnet.** Each has an interface address in the
+  same subnet and VRF. The VRF is that of the interface the address was seen
+  on. Devices with different masks on one network are not compared.
+- **The same private range at separate sites is not a conflict.** Devices
+  are on one network when they see the same MAC for at least one address,
+  directly or through other devices. Devices that agree on no address are
+  compared only when they differ on a single address of the subnet, have no
+  interface address in common and are not at different inventory sites.
+- **HSRP, VRRP and GLBP** virtual MACs are left out, as are the multicast
+  MACs of clusters. So a device that takes a virtual router's address is not
+  listed.
+- **Proxy ARP** is left out: a router's MAC on an address the router does not
+  have, and a MAC that answers for more than 3 addresses of one subnet.
+
+Two routers must see the address. A conflict only one device sees is not
+listed, since its ARP table keeps one MAC per address.
+
+Without the `mac-tracking` feature `mac_address` is empty and `mac_visible`
+is `false`; the devices, interfaces and times are still listed. Users limited
+to some inventory groups get the conflicts their groups' devices see both
+sides of.
 
 ## External IPAM sources
 
@@ -1081,6 +1128,7 @@ After each scheduled pass Plexus judges every subnet:
 |---|---|
 | See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
 | See the MAC address and switch port (or Meraki device) of a seen address | The `ipam` and `mac-tracking` features |
+| List addresses two devices answer on | The `ipam` feature; their MAC addresses need `mac-tracking` too |
 | See the next free blocks of a range or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
 | Define and edit subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
@@ -1116,6 +1164,7 @@ GET    /api/ipam/overview[?group_id=&include_cloud=&include_external=&include_to
 GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=&used_by=&used_by_only=]
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
+GET    /api/ipam/live-conflicts
 POST   /api/ipam/prefixes
 PATCH  /api/ipam/prefixes/{id}              {description?, site?, vlan?, tenant_id?}
 POST   /api/ipam/subnets/{subnet}/reservations

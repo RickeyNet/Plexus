@@ -16,6 +16,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/history/host/{hostname}` → `get_history_for_hostname_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/history/{address}/at` → `get_ip_owner_at_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/history/{address}` → `get_ip_history_api` · deps: `require_auth`, `require_feature_method('ipam')`
+- `GET /api/ipam/live-conflicts` → `ipam_live_conflicts_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/overview` → `ipam_overview_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/providers` → `ipam_providers_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/reconciliation/diffs` → `list_reconciliation_diffs_api` · deps: `require_auth`, `require_feature_method('ipam')`

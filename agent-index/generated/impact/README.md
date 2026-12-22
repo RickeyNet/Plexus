@@ -6,7 +6,7 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 
 | File | Area | KB |
 |------|------|----|
-| [a-c-1.md](a-c-1.md) | Tables from a to c (part 1 of 6) | 15.1 |
+| [a-c-1.md](a-c-1.md) | Tables from a to c (part 1 of 6) | 15.2 |
 | [a-c-2.md](a-c-2.md) | Tables from a to c (part 2 of 6) | 15.7 |
 | [a-c-3.md](a-c-3.md) | Tables from a to c (part 3 of 6) | 15.3 |
 | [a-c-4.md](a-c-4.md) | Tables from a to c (part 4 of 6) | 14.3 |

@@ -76,6 +76,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `interface_rules.py`: Critical interfaces and per-interface alert rules: pure logic.
 - `ipam_export.py`: The IPAM subnet export: every subnet of the IPAM overview as a workbook.
 - `ipam_forecast.py`: Subnet utilization forecast: when a subnet's percent reaches a target.
+- `ipam_live_conflicts.py`: Two devices answering on one IP address, found in the ARP tables.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates: the limits and rules, with no I/O.
 - `ipam_reach.py`: The reach of a range a site holds: routed across the network, local to the site, or translated (VPN NAT) into the VPN under another range.
 - `ipam_scope.py`: The Sync Scope of an external IPAM source: which part of the provider a sync pulls, and which addresses a scoped source covers.
@@ -143,4 +144,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `syslog_stream.py`: Syslog over TCP (RFC 6587) and TLS (RFC 5425).
 - `syslog_tls.py`: The server certificate of the syslog TLS receiver (RFC 5425) and the CA that signs device client certificates (mutual TLS).
 - `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
-- `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.

@@ -22,7 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 import netcontrol.routes.state as state
 from netcontrol import xlsx
 from netcontrol.data_validation import enforce as enforce_validation_rules
+from netcontrol.endpoint_watch import fresh_for
 from netcontrol.ipam_export import subnets_workbook
+from netcontrol.ipam_live_conflicts import find_live_conflicts
 from netcontrol.ipam_scope import parse_sync_scope
 from netcontrol.ipam_snapshots import clear_fill_alerts, subnet_forecast, wake_ipam_snapshots
 from netcontrol.object_scope import (
@@ -592,6 +594,42 @@ async def ipam_address_context_api(
         ),
         "seen": sightings[0] if sightings else None,
         "seen_window_days": overview.get("summary", {}).get("seen_window_days"),
+    }
+
+
+@router.get("/api/ipam/live-conflicts")
+@scoped("list")
+async def ipam_live_conflicts_api(request: Request) -> dict:
+    """The addresses two devices answer on now, by VRF and address: those the
+    ARP tables of inventory devices hold with different MAC addresses.
+
+    ``netcontrol/ipam_live_conflicts.py`` has the rules that keep out
+    virtual router MACs, proxy ARP, replaced network cards and ranges reused
+    at separate sites. Each conflict has its ``address``, ``vrf_name``,
+    ``subnet`` and ``holders``, one per MAC: the ``mac_address`` ("" without
+    MAC Tracking, ``mac_visible``) and ``seen_by``, the devices that hold it
+    with the ``interface`` and ``last_seen`` time. ``window_minutes``: how
+    old an entry may be. A scoped caller gets what their devices saw.
+    """
+    window = fresh_for()
+    cutoff = (datetime.now(UTC) - window).strftime("%Y-%m-%d %H:%M:%S")
+    # Judged off the event loop: a large network has 100,000 entries.
+    conflicts = await asyncio.to_thread(
+        find_live_conflicts,
+        await db.list_arp_entries_since(cutoff),
+        await db.list_interface_networks(),
+        host_ids=await readable_host_ids(request),
+    )
+    mac_visible = await sees_mac_tracking(request)
+    if not mac_visible:
+        for conflict in conflicts:
+            for holder in conflict["holders"]:
+                holder["mac_address"] = ""
+    return {
+        "conflicts": conflicts,
+        "total": len(conflicts),
+        "mac_visible": mac_visible,
+        "window_minutes": int(window.total_seconds() // 60),
     }
 
 
