@@ -5618,6 +5618,45 @@ code {
     }
 }
 
+/* Two Dashboard panels side by side (Dashboard.tsx PanelPair). The legacy
+   interface keeps one column: the pair adds no box there, so its panels sit
+   in the page stack as before. In the new interface the pair is a two-column
+   row; a lone panel (its partner drew nothing) takes the whole row, and an
+   empty pair takes no room. Phones get one column. */
+.dashboard-pair {
+    display: contents;
+}
+
+[data-ui="next"] .dashboard-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+}
+
+[data-ui="next"] .dashboard-pair:empty {
+    display: none;
+}
+
+[data-ui="next"] .dashboard-pair > * {
+    min-width: 0;
+}
+
+[data-ui="next"] .dashboard-pair > :only-child {
+    grid-column: 1 / -1;
+}
+
+/* Cards in a pair stretch to the taller one; a card behind an anchor div
+   (Backups) fills that div. */
+[data-ui="next"] .dashboard-pair > :not(.card) > .card:only-child {
+    height: 100%;
+}
+
+@media (max-width: 900px) {
+    [data-ui="next"] .dashboard-pair {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 .dashboard-overview-card {
     padding: var(--space-4) 1.25rem;
 }
