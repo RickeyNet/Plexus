@@ -20,6 +20,17 @@ The database comes from ``PLEXUS_LOAD_PG_URL`` and never from
 that was stopped continues when it is started again: devices already there are
 kept and the missing ones added. Nothing is ever deleted.
 
+Not run: the app's flow roll-up and retention loops (and, without
+``--simulate``, the metric and history roll-ups). Rows are only added, never
+rolled up or expired, so over a long run ``database_mb`` is larger than a real
+server's, which trims old rows. Use it for the rate of growth, not for the
+size after a retention period. ``--simulate`` runs the metric and history
+roll-ups, the SLA pass and the baselines, but still no flow roll-up or retention.
+
+The app writes its session key file (``APP_SESSION_KEY_FILE``, default in the
+repository root; git ignores it) when this runs from a checkout. Point that
+variable somewhere else, or delete the file afterwards.
+
     PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch \\
         python tools/load_scratch.py --switches 40 --routers 5 --firewalls 5 \\
         --access-points 20 --ping-only 10 --api-devices 10 --cloud-resources 10 \\
@@ -71,6 +82,7 @@ FLOWS_PER_DATAGRAM = 30  # the most a NetFlow v5 datagram holds
 # The counters start here, so they keep rising over a restart of the tool.
 COUNTERS_SINCE = 1_767_225_600  # 2026-01-01T00:00:00Z
 STATE_SECONDS = 900  # how long an invented outage or port flap lasts
+LOAD_USER = "load test"  # created_by of the sources this tool makes
 LOCK_KEY = 0x504C4F4144  # one run per database at a time
 
 
@@ -122,6 +134,7 @@ class Plan:
     duration: float = 60.0
     poll_interval: float = 300.0
     collect_interval: float = 3600.0
+    simulate: float = 0.0
 
     def check(self) -> None:
         for name, value in vars(self).items():
@@ -208,14 +221,28 @@ def _parse_name(hostname: str) -> tuple[str, int]:
 
 
 async def existing_hosts() -> dict[str, dict]:
-    """The hosts by name. Refuses a database holding any other host: a copy
-    of a real Plexus would raise real notifications, whatever its name."""
+    """The hosts by name. Refuses a database holding any other host, or a
+    notification channel, webhook, or vendor or cloud source this tool did not
+    make: a copy of a real Plexus would raise real notifications from the
+    invented alerts, whatever its name or whether its hosts were removed."""
     import routes.database as db
 
     hosts = {str(h["hostname"]): h for h in await db.get_all_hosts()}
     foreign = [name for name in hosts if not re.fullmatch(rf"{HOST_PREFIX}[a-z0-9]+-\d{{6}}", name)]
     if foreign:
         raise LoadError(f"this database holds {len(foreign)} host(s) this tool did not make; use an empty one")
+    channels = await db.get_auth_setting("notification_channels")
+    sinks = await db.get_auth_setting("siem_sinks")
+    others = {
+        "notification channel(s)": len((channels or {}).get("channels") or []) if isinstance(channels, dict) else 0,
+        "log forwarding sink(s)": len((sinks or {}).get("sinks") or []) if isinstance(sinks, dict) else 0,
+        "webhook(s)": await _value("SELECT COUNT(*) FROM webhooks"),
+        "vendor source(s)": await _value("SELECT COUNT(*) FROM meraki_orgs WHERE created_by <> ?", LOAD_USER),
+        "cloud account(s)": await _value("SELECT COUNT(*) FROM cloud_accounts WHERE created_by <> ?", LOAD_USER),
+    }
+    held = [f"{int(n)} {what}" for what, n in others.items() if n]
+    if held:
+        raise LoadError(f"this database holds {', '.join(held)} this tool did not make; use an empty one")
     return hosts
 
 
@@ -374,12 +401,12 @@ async def collect_api(plan: Plan) -> None:
         # No API key and no automatic collection: a Plexus on this database
         # never calls the vendor for it.
         org = await db.get_meraki_org_by_name(name) or await db.create_meraki_org(
-            name, org_id=raw["organization"]["id"], auto_collect=False, created_by="load test"
+            name, org_id=raw["organization"]["id"], auto_collect=False, created_by=LOAD_USER
         )
         if org is None:
             raise LoadError(f"could not add {name}")
         snapshot = await asyncio.to_thread(build_snapshot, raw)
-        await _store_snapshot(org, snapshot, user="load test", started=started)
+        await _store_snapshot(org, snapshot, user=LOAD_USER, started=started)
 
         group = (await db.get_or_create_group_path(["Load test", name], f"Imported from {name}"))[-1]
         await db.set_group_monitoring_mode(group["id"], monitoring_mode.MODE_SOURCE)
@@ -458,7 +485,7 @@ async def collect_cloud(plan: Plan) -> None:
         # The sample sign-in type: a Plexus on this database never tries to
         # discover the account live.
         account = accounts.get(name) or await db.create_cloud_account(
-            "aws", name, account_identifier="sample", auth_type=SAMPLE_AWS_AUTH_TYPE, created_by="load test"
+            "aws", name, account_identifier="sample", auth_type=SAMPLE_AWS_AUTH_TYPE, created_by=LOAD_USER
         )
         if account is None:
             raise LoadError(f"could not add {name}")
@@ -712,10 +739,196 @@ async def _every(interval: float, duration: float, work: Callable[[], Awaitable[
         await work()
 
 
+class SimClock:
+    """The time of a simulated run: ``value`` is seconds since the epoch, and
+    ``set`` moves what the app and the database read as now."""
+
+    def __init__(self, value: float, conn: Any = None) -> None:
+        self.value = value
+        self.conn = conn
+
+    async def set(self, value: float) -> None:
+        self.value = value
+        if self.conn is not None:
+            await self.conn.execute("UPDATE simclock.state SET t = $1", datetime.fromtimestamp(value, UTC))
+
+
+@contextlib.asynccontextmanager
+async def simulated_clock(start: float) -> AsyncIterator[SimClock]:
+    """Make the app and the database read ``SimClock.value`` as now.
+
+    Python: ``time.time`` and the ``datetime`` class every loaded module holds
+    answer with the simulated time. The database: ``now()`` is shadowed by
+    ``simclock.now()``, found before pg_catalog through the database's ``search_path``,
+    so ``NOW()`` in a query (and in a column default made while this runs)
+    reads the simulated time. On the way out the real clock and the original
+    ``search_path`` come back; ``simclock.now()`` then gives the real time too.
+    """
+    import asyncpg
+    import routes.database as db
+
+    real_time, real_datetime = time.time, datetime
+    clock = SimClock(start)
+
+    class _Meta(type):
+        def __instancecheck__(cls, obj: object) -> bool:
+            return isinstance(obj, real_datetime)
+
+    class _Datetime(real_datetime, metaclass=_Meta):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime.fromtimestamp(clock.value, tz)
+
+        @classmethod
+        def utcnow(cls):
+            return real_datetime.fromtimestamp(clock.value, UTC).replace(tzinfo=None)
+
+        @classmethod
+        def today(cls):
+            return real_datetime.fromtimestamp(clock.value)
+
+    conn = await asyncpg.connect(db.APP_DATABASE_URL, timeout=15)
+    patched: list[tuple[Any, str]] = []
+    try:
+        await conn.execute("CREATE SCHEMA IF NOT EXISTS simclock")
+        await conn.execute("CREATE TABLE IF NOT EXISTS simclock.state (t timestamptz)")
+        await conn.execute("DELETE FROM simclock.state")
+        await conn.execute("INSERT INTO simclock.state VALUES ($1)", real_datetime.fromtimestamp(start, UTC))
+        await conn.execute(
+            "CREATE OR REPLACE FUNCTION simclock.now() RETURNS timestamptz LANGUAGE sql STABLE AS "
+            "'SELECT COALESCE((SELECT t FROM simclock.state LIMIT 1), pg_catalog.now())'"
+        )
+        alter = await conn.fetchval(
+            "SELECT format('ALTER DATABASE %I SET search_path = public, simclock, pg_catalog', current_database())"
+        )
+        await conn.execute(alter)
+        await db.close_db_pool()  # the new pool opens with the search_path
+        clock.conn = conn
+        for module in list(sys.modules.values()):
+            holder = getattr(module, "__dict__", None)
+            if not isinstance(holder, dict):
+                continue
+            for name, value in list(holder.items()):
+                if value is real_datetime:
+                    patched.append((module, name))
+                    holder[name] = _Datetime
+        import datetime as datetime_module
+
+        patched.append((datetime_module, "datetime"))
+        datetime_module.datetime = _Datetime  # type: ignore[misc]
+        time.time = lambda: clock.value  # type: ignore[assignment]
+        yield clock
+    finally:
+        time.time = real_time  # type: ignore[assignment]
+        for module, name in patched:
+            setattr(module, name, real_datetime)
+        clock.conn = None
+        with contextlib.suppress(Exception):
+            await db.close_db_pool()
+        await conn.execute("DELETE FROM simclock.state")
+        await conn.execute(
+            await conn.fetchval("SELECT format('ALTER DATABASE %I RESET search_path', current_database())")
+        )
+        await conn.close()
+        await db.close_db_pool()
+
+
+async def table_sizes() -> dict[str, tuple[int, int]]:
+    """``VACUUM (ANALYZE)``, then the size in bytes of every table and of its
+    indexes (TOAST included; partitions added to their parent)."""
+    import asyncpg
+    import routes.database as db
+
+    conn = await asyncpg.connect(db.APP_DATABASE_URL, timeout=15)
+    try:
+        await conn.execute("VACUUM (ANALYZE)")
+        rows = await conn.fetch(
+            "SELECT COALESCE(p.relname, c.relname) AS name, SUM(pg_table_size(c.oid))::bigint AS table_bytes, "
+            "SUM(pg_indexes_size(c.oid))::bigint AS index_bytes FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "LEFT JOIN pg_inherits i ON i.inhrelid = c.oid LEFT JOIN pg_class p ON p.oid = i.inhparent "
+            "WHERE n.nspname = 'public' AND c.relkind = 'r' GROUP BY 1"
+        )
+    finally:
+        await conn.close()
+    return {r["name"]: (int(r["table_bytes"]), int(r["index_bytes"])) for r in rows}
+
+
+async def _simulated(
+    plan: Plan,
+    clock: SimClock,
+    sweep: Callable[[], Awaitable[Any]],
+    collect: Callable[[], Awaitable[Any]],
+    sizes: list[dict[str, tuple[int, int]]],
+) -> None:
+    """Step the clock ``poll_interval`` seconds at a time for ``simulate``
+    seconds without waiting. Each step runs the poll sweep and the roll-up
+    pass (hourly, daily, interface, tier); every ``collect_interval`` the
+    collections and the SLA pass; every 6 hours the baselines. Retention does
+    not run, so nothing is deleted while growth is measured. The table sizes
+    are read at the start and at the end of every simulated day (and at the
+    end), so the growth per day can be read off."""
+    from netcontrol import interface_history
+    from netcontrol.routes import baseline_alerting, metrics_engine, monitoring
+
+    start = clock.value
+    steps = max(1, math.ceil(plan.simulate / plan.poll_interval))
+    next_collect, next_baseline, next_size = plan.collect_interval, 6 * 3600.0, 86400.0
+    sizes.append(await table_sizes())
+    sized_at = 0
+    for number in range(steps):
+        await clock.set(start + number * plan.poll_interval)
+        elapsed = clock.value - start
+        await sweep()
+        await metrics_engine.run_hourly_rollup()
+        await metrics_engine.run_daily_rollup()
+        await metrics_engine.run_interface_rollup()
+        await interface_history.run_tier_rollup()
+        if elapsed >= next_collect:
+            await collect()
+            await monitoring.run_sla_cycle()
+            next_collect += plan.collect_interval
+        if elapsed >= next_baseline:
+            await baseline_alerting.run_baseline_computation_cycle()
+            next_baseline += 6 * 3600.0
+        if elapsed + plan.poll_interval >= next_size:
+            sizes.append(await table_sizes())
+            sized_at = number + 1
+            next_size += 86400.0
+    if sized_at < steps:
+        sizes.append(await table_sizes())
+
+
+def _growth(sizes: list[dict[str, tuple[int, int]]], plan: Plan) -> dict[str, Any]:
+    """Per table: KiB (table with TOAST, indexes) at each reading, and the
+    growth in KiB per simulated day between the first and the last reading."""
+    if len(sizes) < 2:
+        return {}
+    days = plan.simulate / 86400
+    names = sorted(set().union(*sizes))
+    readings = {n: [[round(s.get(n, (0, 0))[k] / 1024, 1) for k in (0, 1)] for s in sizes] for n in names}
+    per_day = {n: (sum(readings[n][-1]) - sum(readings[n][0])) / days for n in names}
+    return {
+        "kib_readings": readings,
+        "kib_growth_per_day": {n: round(v, 1) for n, v in sorted(per_day.items(), key=lambda kv: -kv[1]) if v},
+    }
+
+
 async def run_load(plan: Plan) -> dict[str, Any]:
     """Fill the database ``routes.database`` is set to and put ``plan``'s
     load on it. The caller has checked which database that is."""
     plan.check()
+    if not plan.simulate:
+        return await _run_load(plan, None)
+    import routes.database as db
+
+    await db.init_db()
+    # The simulated run ends now, so it starts ``simulate`` seconds ago.
+    async with simulated_clock(time.time() - plan.simulate) as clock:
+        return await _run_load(plan, clock)
+
+
+async def _run_load(plan: Plan, clock: SimClock | None) -> dict[str, Any]:
     import netcontrol.routes.state as state
     import routes.database as db
     from netcontrol import listener_sources
@@ -741,8 +954,10 @@ async def run_load(plan: Plan) -> dict[str, Any]:
             | {key: result[key] for key in ("hosts_polled", "errors", "alerts_created")}
         )
 
+    sizes: list[dict[str, tuple[int, int]]] = []
+
     async def read_device(host: dict, cred: dict, snmp_cfg: dict) -> dict:
-        return poll_reading(host, time.time())
+        return poll_reading(host, clock.value if clock else time.time())
 
     started = time.monotonic()
     await add_polled_hosts(plan, hosts)
@@ -759,8 +974,11 @@ async def run_load(plan: Plan) -> dict[str, Any]:
     polls_before = int(await _value("SELECT COUNT(*) FROM monitoring_polls"))
     try:
         async with asyncio.TaskGroup() as group:
-            group.create_task(_every(plan.poll_interval, plan.duration, sweep, first=True))
-            group.create_task(_every(plan.collect_interval, plan.duration, collect, first=False))
+            if clock is not None:
+                group.create_task(_simulated(plan, clock, sweep, collect, sizes))
+            else:
+                group.create_task(_every(plan.poll_interval, plan.duration, sweep, first=True))
+                group.create_task(_every(plan.collect_interval, plan.duration, collect, first=False))
             syslog = group.create_task(feed_syslog(plan, senders)) if plan.syslog_rate else None
             flows = group.create_task(feed_flows(plan, exporters)) if plan.flow_rate else None
     finally:
@@ -781,6 +999,7 @@ async def run_load(plan: Plan) -> dict[str, Any]:
         "polls_stored": int(await _value("SELECT COUNT(*) FROM monitoring_polls")) - polls_before,
         "syslog": syslog.result() if syslog else nothing,
         "flows": flows.result() if flows else nothing,
+        "growth": _growth(sizes, plan),
         "database_mb": round(int(await _value("SELECT pg_database_size(current_database())")) / 1_048_576, 1),
     }
 
@@ -802,7 +1021,16 @@ async def _main(url: str, plan: Plan) -> dict[str, Any]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
+    parser = argparse.ArgumentParser(
+        description=(__doc__ or "").split("\n", 1)[0],
+        epilog=(
+            "The flow roll-up and retention loops never run (and without --simulate no roll-ups run either), so "
+            "database_mb over a long run is larger than a real server's: use it for the rate of growth, not for "
+            "the size after a retention period. Run from a checkout, the app also writes its session key file "
+            "(APP_SESSION_KEY_FILE, default in the repository root, ignored by git): point that variable "
+            "elsewhere, or delete the file afterwards."
+        ),
+    )
     counts = {
         "switches": "48-port switches",
         "routers": "routers",
@@ -820,6 +1048,12 @@ def _parser() -> argparse.ArgumentParser:
         "duration": (60.0, "seconds to keep the load on (default 60; 0: fill and poll once)"),
         "poll-interval": (300.0, "seconds between polls of every device (default 300)"),
         "collect-interval": (3600.0, "seconds between vendor API and cloud collections (default 3600)"),
+        "simulate": (
+            0.0,
+            "simulated seconds to cover without waiting (86400: a day of 300 s polls in 288 sweeps), instead of "
+            "--duration for the polls; the clock of the app and database is moved, roll-ups, SLA and baselines run, "
+            "and the report holds table sizes per simulated day",
+        ),
     }
     for name, (default, text) in rates.items():
         parser.add_argument(f"--{name}", type=float, default=default, metavar="N", help=text)

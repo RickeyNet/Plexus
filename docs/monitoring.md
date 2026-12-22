@@ -3659,8 +3659,13 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   results are always stored in the order it was polled. Raise the number
   when sweeps take longer than the interval. The thread pool for SSH reads
   is sized from it when Plexus starts, so a raise applies to SSH reads
-  after a restart. Each extra device polled at once can hold one database
-  connection: keep `APP_DB_POOL_MAX` above it.
+  after a restart. Keep `APP_DB_POOL_MAX` (30 by default, at most 80)
+  above it. Storing takes at most 8 connections, but each device being
+  read also looks up its hardware state, wireless controller and last
+  configuration backup, one connection each for a moment. With real SNMP
+  reads of 400 devices, up to 12 connections were held for reads at 16
+  devices at once and up to 26 at 64, when the pool of 30 was full at times.
+  With a pool of 10 at 64 the sweep took about a sixth longer.
 - **Device poll timeout (s)** (`per_host_timeout_seconds`, default 90, 5 to
   3600): the longest one device's poll (ping, SNMP and the SSH part) may
   take. Past it the poll is stopped, stored as a failed poll ("poll exceeded

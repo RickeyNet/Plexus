@@ -169,7 +169,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_sla_metrics`
   - `netcontrol/routes/monitoring.py:run_sla_cycle` uses `rollup_sla_metrics`
-- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_sla_summary.py`
+- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_load_scratch.py`, `tests/test_sla_summary.py`
 
 ## `sla_target_status`
 

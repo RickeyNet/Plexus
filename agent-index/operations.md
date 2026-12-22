@@ -143,9 +143,17 @@ PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch python tool
 ```
 
 - Rates are per second over all devices. `--duration 0` fills and polls once; also `--poll-interval` (300 s) and
-  `--collect-interval` (3600 s). The JSON report has the counts, sweep times, rows stored and lost, database size.
-- Refused: a database name without the word `scratch`, one holding other hosts, a second run at the same time, fewer
-  devices than it holds. Run again after a stop to continue, or with larger counts to grow. It deletes nothing.
+  `--collect-interval` (3600 s). `--simulate N` runs N simulated seconds with no waiting: the app's and the database's clock
+  move one poll interval per step, with the roll-ups every step, the SLA pass and collections hourly, baselines every
+  6 hours, no retention, and the table sizes after each simulated day (`growth` in the report). The JSON report has the counts, sweep times, rows stored and lost, database size.
+- Refused: a database name without the word `scratch`, one holding other hosts, notification channels, log sinks,
+  webhooks, or vendor or cloud sources it did not make, a second run at the same time, fewer devices than it holds.
+  Run again after a stop to continue, or with larger counts to grow. It deletes nothing.
+- The flow roll-up and retention loops never run, and without `--simulate` neither do the metric and history
+  roll-ups (the usage text says so too): `database_mb` over a long run is larger than a real server's. Use it for
+  the rate of growth, not for the size after a retention period.
+- From a checkout the app writes its session key file in the repository root (git ignores it); set
+  `APP_SESSION_KEY_FILE` elsewhere or delete it.
 - To open the database in Plexus meanwhile, first turn polling off in Settings > Monitoring: the app would ping the
   invented addresses (198.18.0.0/15) and store them as down.
 

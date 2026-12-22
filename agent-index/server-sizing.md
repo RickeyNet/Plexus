@@ -93,18 +93,20 @@ other loops, and the 500-device run without the status poll 0.15 per 100. Pollin
 | 10,000 | 30 | 15 | 40 |
 
 The last column fills each process to 0.75 core, so that users still get pages. Extra processes are
-[remote pollers](../docs/remote-pollers.md): they poll their hosts in place of the server. No run used one, so
-their memory, and the central server's load when it only stores their results, are **not measured**. One measured
-hint: the load tool stored one poll of all 9,000 polled devices in 113 seconds when nothing had to be read over SNMP
-(4,500 in 64 seconds), so storing alone fits in 5 minutes.
+[remote pollers](../docs/remote-pollers.md): they poll their hosts in place of the server. No run on the real compose
+stack used one, so the memory and CPU of real pollers are **not measured**. Two modelled runs (the app's own sweep and
+storing code, with waits and a CPU busy loop in place of SNMP; no containers) did cover the central server: it stored
+the results of 1,000 devices from 2 pollers in 31 s, 5,000 from 10 in 49 s and 10,000 from 20 in 90 s, using 0.82 of
+its core ([Poll settings](server-sizing-polling.md#database-pool-measured)). Storing alone therefore fits in 5
+minutes; the server's memory while storing was not recorded.
 
 ### What to plan
 
 - Up to about 300 devices: 2 cores, 8 GiB of memory, the compose limits as they are (worked out).
 - 300 to 500 devices: the same server with the status poll off or at a longer interval (a down device is then seen
   later), or with fewer devices polled over SNMP.
-- More: a bigger server does not help. Split the polling over remote pollers, at most 500 devices each
-  ([Poll settings](#poll-settings-by-number-of-devices)), and measure before relying on it.
+- More: a bigger server does not help. Split the polling over remote pollers, at most 500 devices each with
+  `poll_concurrency` 32 ([Poll settings](#poll-settings-by-number-of-devices)); fewer where most devices are switches.
 - Postgres: the 2 GiB limit was enough at every size. On a server with months of history plan for all of its
   512 MiB shared buffers plus about 310 MiB of process memory (the most measured), about 0.8 GiB (worked out).
 
@@ -112,7 +114,7 @@ hint: the load tool stored one poll of all 9,000 polled devices in 113 seconds w
 
 1. One compose project per size, with its own network and volumes, and an image built from an export of the commit.
    The memory limits were raised to 24 GiB (app) and 16 GiB (Postgres); no container was killed or restarted.
-2. The load tool (load_scratch.py, commit 5edcca9a) filled the empty database with the devices and one first poll. Its invented
+2. The load tool (`tools/load_scratch.py`) filled the empty database with the devices and one first poll. Its invented
    readings skip the network, and SNMP turned out to be nearly all of the cost, so the app then polled for real: a
    simulator container answered ping and SNMP v2c for every address, with the load tool's interfaces and counters
    and CDP neighbors in a tree. SNMP was on for the groups whose devices speak it.
@@ -142,10 +144,15 @@ Which `poll_concurrency` (devices polled at once, 16 by default) and `APP_DB_POO
 default) end a round inside the 300-second interval. Measured 2026-12-18, code of commit 6ccb3347, the mix of devices
 above. The answer time is how long the whole poll of one device waits for the device, not one SNMP request. In short:
 
-- **From 1,000 devices up, use remote pollers, at most 500 devices each, at every answer time.** The CPU work of
+- **From 1,000 devices up, use remote pollers, at most 500 devices each, at every answer time, with concurrency 32.**
+  A [real poller](server-sizing-polling.md#real-remote-poller-measured) held 500 only so, with little room at 2 and
+  10 seconds. The CPU work of
   SNMP fills the one core of a process, and no concurrency or pool size changes that.
-- **Concurrency**: 16 is enough for 500 devices per poller at 0.5 and 2 seconds; set 32 at 10 seconds.
-- **Database pool**: the default of 30 is enough everywhere. Raising it made no round faster.
+- **Concurrency**: 32 for 500 devices per poller. With 16 the real poller's round did not end in time at 2 and
+  10 seconds, nor in its first round at 0.5 seconds.
+- **Database pool**: 40, above the concurrency of 32. Raising it made no round faster with simulated reads, but real
+  SNMP reads on the server hold connections too, so keep it above the concurrency
+  ([measured](server-sizing-polling.md#real-snmp-reads-and-the-pool)).
 
 ### Settings to use
 
@@ -154,15 +161,15 @@ can stay on: the server runs it only for devices it polls itself.
 
 | Devices (polled) | Answer time | Enough for the waiting alone, one server | Remote pollers needed | `poll_concurrency` with them | `APP_DB_POOL_MAX` |
 |---|---|---|---|---|---|
-| 1,000 (900) | 0.5 s | 16 (30 s) | yes, 2 | 16 | 30 |
-| 1,000 (900) | 2 s | 16 (115 s) | yes, 2 | 16 | 30 |
-| 1,000 (900) | 10 s | 48 (191 s) | yes, 2 | 32 | 30 |
-| 5,000 (4,500) | 0.5 s | 16 (146 s) | yes, 10 | 16 | 30 |
-| 5,000 (4,500) | 2 s | 48 (191 s) | yes, 10 | 16 | 30 |
-| 5,000 (4,500) | 10 s | 192 (243 s) | yes, 10 | 32 | 30 |
-| 10,000 (9,000) | 0.5 s | 32 (155 s) | yes, 20 | 16 | 30 |
-| 10,000 (9,000) | 2 s | 96 (213 s) | yes, 20 | 16 | 30 |
-| 10,000 (9,000) | 10 s | none: 365 s at 256, the highest value | yes, 20 | 32 | 30 |
+| 1,000 (900) | 0.5 s | 16 (30 s) | yes, 2 | 32 | 40 |
+| 1,000 (900) | 2 s | 16 (115 s) | yes, 2 | 32 | 40 |
+| 1,000 (900) | 10 s | 48 (191 s) | yes, 2 | 32 | 40 |
+| 5,000 (4,500) | 0.5 s | 16 (146 s) | yes, 10 | 32 | 40 |
+| 5,000 (4,500) | 2 s | 48 (191 s) | yes, 10 | 32 | 40 |
+| 5,000 (4,500) | 10 s | 192 (243 s) | yes, 10 | 32 | 40 |
+| 10,000 (9,000) | 0.5 s | 32 (155 s) | yes, 20 | 32 | 40 |
+| 10,000 (9,000) | 2 s | 96 (213 s) | yes, 20 | 32 | 40 |
+| 10,000 (9,000) | 10 s | none: 365 s at 256, the highest value | yes, 20 | 32 | 40 |
 
 **The third column is not a setting to copy**: it leaves out the CPU work of SNMP. It shows where waiting alone
 already rules out one server (10,000 devices at 10 seconds), and would matter if that CPU work became much smaller.
@@ -225,23 +232,36 @@ What moves the total:
 
 ## Method (disk)
 
-The load tool (load_scratch.py, commit 5edcca9a, not merged into main at this date) supplied the invented devices, the
+The load tool (`tools/load_scratch.py`) supplied the invented devices, the
 poll readings, the Meraki and AWS collections, and the syslog and NetFlow v5 datagrams. All are stored by the app's
-own code. It polls in real time, so a driver script ran the same steps on a simulated clock:
+own code. It polls in real time, so the disk figures come from its simulated-clock mode, `--simulate SECONDS`,
+which steps a clock without waiting. To repeat the tables (4 days and 1 hour, 5-minute polls) on an empty scratch
+database, one device type at a time, e.g. 1,000 switches:
+
+```
+PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch python tools/load_scratch.py \
+  --switches 1000 --simulate 349200 --duration 0
+```
+
+The JSON report's `growth` has the KiB of every table (table with TOAST, indexes) at the start, at the end of each
+simulated day and at the end, and `kib_growth_per_day` (last reading minus first, over the simulated days). The steps:
 
 1. An export of the commit, not the shared working tree, ran against a new, empty scratch database per device type
    and run, on a server of its own.
 2. The clock of Python and the database's `now()` were both moved 5 minutes per step. Each step ran the scheduled
    poll sweep and the rollup pass; every hour also the SLA pass and, for API and cloud, a collection; every 6 hours
    the baselines. Retention was off, so nothing was deleted while growth was measured.
-3. 1,165 sweeps cover 4 days and 1 hour. Every device was polled in every sweep, in both runs.
-4. At 01:00 on each of the 5 days: `VACUUM (ANALYZE)`, then `pg_table_size` (with TOAST) and `pg_indexes_size` of every
+3. 1,164 sweeps (`--simulate 349200`) cover 4 days and 1 hour. Every device was polled in every sweep, in both runs.
+4. At the start and after each simulated day: `VACUUM (ANALYZE)`, then `pg_table_size` (with TOAST) and `pg_indexes_size` of every
    table, partitions added to their parent. Growth is the last reading minus the first, over 4 days and the device count.
 5. Kept = growth per day × the default retention of the table. Two tables hold an hourly and a daily level with
    their own retention; their size is split by row count.
 6. Syslog and flows: one million sent by 20 devices, in four parts an hour apart, sizes divided by the rows stored.
    Syslog lost 32,455 and 14,117 messages to a full receive buffer, at 1,500 a second on a busy machine.
+   The size is divided by the rows stored, so the losses do not move it: run 1 (3.2% lost) and run 2 (1.4% lost)
+   differ by 0.2%. A lower send rate would not change the figure; only the message length does.
 
+The simulated period ends when the run does (rows are stamped back from then), so a repeat has other dates.
 Run 1 simulated 2026-12-10 to 2026-12-14, run 2 2026-12-03 to 2026-12-07, each from empty databases. Outages,
 port flaps and counters depend on the date, so they differ between the runs.
 
@@ -253,7 +273,8 @@ port flaps and counters depend on the date, so they differ between the runs.
 - API devices: no uplink latency or loss samples, and no state changes, so a real source uses more. Their 10 stored
   snapshots per organization are replaced, not added to. Cloud traffic metrics and flow logs are off by default.
 - The invented syslog messages average 136 characters (94 to 159), and each is stored twice, parsed and raw. Longer
-  messages use more.
+  messages use more, roughly in proportion to the text; the guide has no sample of real messages, so a rerun with
+  realistic lengths needs a few (with names and addresses invented) from the sites it is meant for.
 - Config backups, job logs, reports, software images and the change log depend on use, not on device type.
 
 ## Raw numbers
