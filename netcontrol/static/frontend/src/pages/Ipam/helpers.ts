@@ -1,3 +1,4 @@
+import { formatBackendDateTime } from '@/lib/datetime';
 import type {
   IpamAllocation,
   IpamCloudRange,
@@ -630,4 +631,10 @@ export function drilldownFilterFor(search: string, subnet: string): string {
   if (wanted.version !== whole.version || wanted.first < whole.first || wanted.last > whole.last) return '';
   if (wanted.first === whole.first && wanted.last === whole.last) return '';
   return search.trim();
+}
+
+/** A DHCP lease's expiry: some servers send epoch seconds, others a timestamp; '-' when none. */
+export function leaseExpiry(endsAt: string | null | undefined): string {
+  const text = (endsAt ?? '').trim();
+  return formatBackendDateTime(/^\d{9,11}$/.test(text) ? Number(text) * 1000 : text);
 }

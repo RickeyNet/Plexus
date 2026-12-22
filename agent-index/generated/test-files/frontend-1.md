@@ -263,6 +263,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `AddressHistoryModal.test.tsx`
 - `AllocationEditForm.test.tsx`: @vitest-environment jsdom
 - `DefineSubnetModal.test.tsx`
+- `DhcpServerDialog.test.tsx`: @vitest-environment jsdom
 - `DhcpSyncSchedule.test.tsx`: @vitest-environment jsdom
 - `IpamRecordsTabs.test.tsx`
 - `IpamSourceModal.test.tsx`

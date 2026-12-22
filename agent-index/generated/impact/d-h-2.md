@@ -27,7 +27,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer`
   - `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` uses `list_dhcp_scopes` · `GET /api/dhcp/exhaustion` ← `api/ipam.ts:useDhcpExhaustion`
   - `netcontrol/routes/dhcp.py:get_dhcp_server_api` uses `get_dhcp_server` · `GET /api/dhcp/servers/{server_id}`
-  - `netcontrol/routes/dhcp.py:list_dhcp_scopes_api` uses `list_dhcp_scopes` · `GET /api/dhcp/scopes`
+  - `netcontrol/routes/dhcp.py:list_dhcp_scopes_api` uses `list_dhcp_scopes` · `GET /api/dhcp/scopes` ← `api/ipam.ts:useDhcpScopes`
   - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers`
   - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer`

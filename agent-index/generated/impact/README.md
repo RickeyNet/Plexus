@@ -12,7 +12,7 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [a-c-4.md](a-c-4.md) | Tables from a to c (part 4 of 6) | 14.3 |
 | [a-c-5.md](a-c-5.md) | Tables from a to c (part 5 of 6) | 15.4 |
 | [a-c-6.md](a-c-6.md) | Tables from a to c (part 6 of 6) | 14.3 |
-| [d-h-1.md](d-h-1.md) | Tables from d to h (part 1 of 6) | 15.7 |
+| [d-h-1.md](d-h-1.md) | Tables from d to h (part 1 of 6) | 15.8 |
 | [d-h-2.md](d-h-2.md) | Tables from d to h (part 2 of 6) | 15.4 |
 | [d-h-3.md](d-h-3.md) | Tables from d to h (part 3 of 6) | 14.9 |
 | [d-h-4.md](d-h-4.md) | Tables from d to h (part 4 of 6) | 15.7 |

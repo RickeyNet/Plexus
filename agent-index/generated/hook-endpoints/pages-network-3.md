@@ -17,6 +17,8 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useReconcileDiffs`: `GET /api/ipam/reconciliation/diffs` → `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`
 - `useDhcpProviders`: `GET /api/dhcp/providers` → `netcontrol/routes/dhcp.py:list_dhcp_providers_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useDhcpServers`: `GET /api/dhcp/servers` → `netcontrol/routes/dhcp.py:list_dhcp_servers_api` · used by `pages/Ipam/Ipam.tsx`
+- `useDhcpScopes`: `GET /api/dhcp/scopes` → `netcontrol/routes/dhcp.py:list_dhcp_scopes_api` · used by `pages/Ipam/DhcpServerDialog.tsx`
+- `useDhcpLeases`: `GET /api/dhcp/leases` → `netcontrol/routes/dhcp.py:list_dhcp_leases_api` · used by `pages/Ipam/DhcpServerDialog.tsx`
 - `useDhcpSyncConfig`: `GET /api/dhcp/sync-config` → `netcontrol/routes/dhcp.py:get_dhcp_sync_config_api` · used by `pages/Ipam/DhcpSyncSchedule.tsx`
 - `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`

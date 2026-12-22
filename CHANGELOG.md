@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPAM: select a server's name in the **DHCP Servers** card to see its scopes (range, used, free, percent used) and its leases (address, MAC, host name, state, expiry), with search and paging. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: DHCP leases can be searched through the API. `GET /api/dhcp/leases` takes `q` (part of an address or host name, or a MAC written with colons, dashes, dots or none) and `offset`, and answers `total`, how many leases match, next to the page of `leases`. See [IPAM](docs/ipam.md#searching-dhcp-leases).
 - IPAM: the **DHCP Servers** card shows the DHCP sync schedule, and admins can turn **Scheduled auto-sync** off or on and set the interval in minutes there, not only through the API. Others see it read-only. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: admins can change how often DHCP servers are synced, or turn the scheduled sync off, with `PUT /api/dhcp/sync-config` (`enabled`, `interval_seconds` from 5 minutes to a day; the default stays 30 minutes). The schedule is saved, survives a restart and applies at once. The DHCP sync also shows under **Settings > System > System health**. See [IPAM](docs/ipam.md#dhcp-servers).

@@ -3,7 +3,7 @@
  * sources, reconciliation, DHCP server integration. Mirrors the legacy
  * api.js IPAM/DHCP functions.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, queryString } from './client';
 import type { CustomValue, TagRef } from './customData';
@@ -428,6 +428,39 @@ export interface DhcpServer {
   lease_count?: number;
 }
 
+export interface DhcpScope {
+  id: number;
+  server_id: number;
+  subnet: string;
+  name: string;
+  range_start: string;
+  range_end: string;
+  total_addresses: number;
+  used_addresses: number;
+  free_addresses: number;
+  utilization_pct: number;
+  exhausted: boolean;
+}
+
+export interface DhcpLease {
+  id: number;
+  server_id: number;
+  address: string;
+  mac_address: string;
+  hostname: string;
+  state: string;
+  /** As the server reported it: a timestamp, epoch seconds, or ''. */
+  ends_at: string | null;
+}
+
+export interface DhcpLeasePage {
+  leases: DhcpLease[];
+  /** How many leases match, over all pages. */
+  total: number;
+}
+
+export const DHCP_LEASE_PAGE_SIZE = 50;
+
 export interface DhcpScopeAlert {
   subnet: string;
   name?: string;
@@ -643,6 +676,8 @@ const KEYS = {
   dhcpSyncConfig: ['dhcp-sync-config'] as const,
   dhcpExhaustion: ['dhcp-exhaustion'] as const,
   dhcpCorrelation: ['dhcp-correlation'] as const,
+  dhcpScopes: ['dhcp-scopes'] as const,
+  dhcpLeases: ['dhcp-leases'] as const,
   nextPrefix: ['ipam-next-prefix'] as const,
   history: ['ipam-history'] as const,
   ipHistory: (address: string, vrf: string) => ['ipam-history', 'address', address, vrf] as const,
@@ -678,6 +713,8 @@ function invalidateDhcp(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: KEYS.dhcpServers });
   qc.invalidateQueries({ queryKey: KEYS.dhcpExhaustion });
   qc.invalidateQueries({ queryKey: KEYS.dhcpCorrelation });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpScopes });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpLeases });
 }
 
 // ── Queries ────────────────────────────────────────────────────────────────
@@ -801,6 +838,32 @@ export function useDhcpServers() {
   return useQuery<{ servers: DhcpServer[] }>({
     queryKey: KEYS.dhcpServers,
     queryFn: ({ signal }) => apiRequest('/dhcp/servers', { signal }),
+  });
+}
+
+export function useDhcpScopes(serverId: number, enabled: boolean) {
+  return useQuery<{ scopes: DhcpScope[] }>({
+    queryKey: [...KEYS.dhcpScopes, serverId],
+    queryFn: ({ signal }) => apiRequest(`/dhcp/scopes?server_id=${serverId}`, { signal }),
+    enabled,
+  });
+}
+
+/** One page of a server's leases, those matching `q` (address, MAC or host name). */
+export function useDhcpLeases(serverId: number, q: string, offset: number, enabled: boolean) {
+  return useQuery<DhcpLeasePage>({
+    queryKey: [...KEYS.dhcpLeases, serverId, q, offset],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        server_id: String(serverId),
+        limit: String(DHCP_LEASE_PAGE_SIZE),
+        offset: String(offset),
+      });
+      if (q) params.set('q', q);
+      return apiRequest(`/dhcp/leases?${params}`, { signal });
+    },
+    enabled,
+    placeholderData: keepPreviousData,
   });
 }
 

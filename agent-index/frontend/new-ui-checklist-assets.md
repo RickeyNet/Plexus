@@ -60,6 +60,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] dialog: IPAM source (name, URL, credentials, Enabled, Push host updates)
 - [x] action: + Add DHCP Server
 - [x] dialog: DHCP server (name, URL, credentials, Enabled)
+- [x] dialog: DHCP server contents (select a server's name: scopes, and leases with search and paging)
 - [x] action: Import (CSV, YAML or JSON of prefixes, IP addresses, VLANs and VRFs)
 - [x] action: Export to Excel
 - [x] action: Refresh

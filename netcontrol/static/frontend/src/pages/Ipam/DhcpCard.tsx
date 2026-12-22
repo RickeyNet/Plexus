@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { DataTable } from '@/components/DataTable';
 import { StatusBadge } from '@/components/Badge';
@@ -15,6 +15,7 @@ import {
 } from '@/api/ipam';
 import { formatBackendDateTime } from '@/lib/datetime';
 
+import { DhcpServerDialog } from './DhcpServerDialog';
 import { DhcpSyncSchedule } from './DhcpSyncSchedule';
 import { isCollectionFed, providerLabel } from './helpers';
 
@@ -43,6 +44,9 @@ export function DhcpCard({
   const sync = useSyncDhcpServer();
   const remove = useDeleteDhcpServer();
   const syncing = usePendingKeys<number>();
+  const [openId, setOpenId] = useState<number | null>(null);
+  // Looked up each render, so the dialog shows the latest sync and closes if the server goes.
+  const openServer = servers.find((s) => s.id === openId);
 
   const handleSync = (id: number) =>
     syncing.run(id, async () => {
@@ -132,7 +136,9 @@ export function DhcpCard({
                 <tr key={s.id}>
                   <td>{providerLabel(s.provider)}</td>
                   <td>
-                    {s.name}
+                    <button type="button" className="btn-link" onClick={() => setOpenId(s.id)}>
+                      {s.name}
+                    </button>
                     {!s.enabled && (
                       <span
                         className="badge badge-warning"
@@ -295,6 +301,10 @@ export function DhcpCard({
           </>
         )}
       </div>
+
+      {openServer && (
+        <DhcpServerDialog key={openServer.id} server={openServer} onClose={() => setOpenId(null)} />
+      )}
     </div>
   );
 }

@@ -903,6 +903,14 @@ IPv4 VPN pool). See the
 these servers has a **Sync** button or can be added by hand; disable one to stop storing its leases, and delete it here
 once its source is deleted (deleting the source keeps it).
 
+Select a server's name to look inside it. **Scopes** shows each scope's
+subnet, name, range, used and free addresses and percent used. **Leases**
+shows address, MAC, host name, state and expiry, 50 to a page; **Previous**
+and **Next** move between pages. The search box takes part of an address,
+MAC or host name, as [the API](#searching-dhcp-leases) does. The dialog says
+when the server has never synced, when the last sync failed, and when the
+provider reported no scopes or leases.
+
 **Scope Utilization Alerts** lists scopes that are 80% used or more. A scope
 at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**
 (yellow).

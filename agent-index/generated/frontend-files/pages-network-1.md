@@ -26,6 +26,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `AllocationEditForm.tsx`: Edits the host name and description of a local IP allocation on its row of the subnet drilldown.
 - `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
 - `DhcpCard.tsx`: exports DhcpCard
+- `DhcpServerDialog.tsx`: What is inside one DHCP server: its scopes, and its leases with search and paging.
 - `DhcpServerModal.tsx`: exports DhcpServerModal
 - `DhcpSyncSchedule.tsx`: The DHCP server sync schedule.
 - `Ipam.tsx`: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
@@ -49,7 +50,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.
 - `VrfsTab.tsx`: The IPAM page's VRFs tab: the VRF records, and the selected one's devices, addresses and prefixes.
 - `addressHistory.ts`: The subnet drill-down's address history and utilization trend: labels, sentences and chart points (pure, so they are tested without renderi…
-- `helpers.ts`: exports leaseHolderLabel, addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, REACH_LABELS, REACH_TITLES (+31)
+- `helpers.ts`: exports leaseHolderLabel, addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, REACH_LABELS, REACH_TITLES (+32)
 - `snapshotSchedule.ts`: The bounds the server holds the snapshot schedule and fill alert thresholds to.
 - `sourceSave.ts`: What a failed save of the IPAM source dialog shows, worded by the server.
 
