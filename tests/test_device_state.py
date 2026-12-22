@@ -859,3 +859,44 @@ def test_ios_xr_power_modules_in_trays_are_read():
     rows = ds.compare_states(before, _xr(show_environment=failed))
     assert {row["area"]: row["lost"] for row in rows}["environment"] == 1
     assert ds.judge(rows, ds.UPGRADE_STATE_RULE) == ["Power supplies and fans: 1 lost (limit 0): PS 0/PT0-PM1"]
+
+
+def test_ios_xr_a_fan_without_a_reading_is_stopped():
+    """A failed fan may print ``-`` in place of its speed, in any column."""
+    text = "0/FT0        ASR-9006-FAN-V2     7590    7560    7590\n"
+    before = _xr(show_environment=text)
+    for dashed in ("-    7560    7590", "7590    -    7590", "7590    7560    -"):
+        after = _xr(show_environment=text.replace("7590    7560    7590", dashed))
+        assert after["environment"]["items"] == {"fan 0/FT0": "stopped"}
+        assert {row["area"]: row["lost"] for row in ds.compare_states(before, after)}["environment"] == 1
+
+
+def test_ios_xr_fixed_supplies_without_readings_are_read():
+    text = "Power Supply Status\nModule Type\n0/PM0 N540-PSU-FIXED-D OK\n0/PM1 N540-PSU-FIXED-D OFFLINE\n"
+    assert _xr(show_environment=text)["environment"]["items"] == {"PS 0/PM0": "ok", "PS 0/PM1": "offline"}
+
+
+def test_ios_xr_redundancy_without_the_word_node():
+    text = "    0/RP0/CPU0     0/RP1/CPU0 (Ready, NSR: Ready)\n"
+    assert _xr(show_redundancy_summary=text)["stack"]["items"] == {"0/RP0/CPU0 and 0/RP1/CPU0": "Ready"}
+
+
+def test_ios_xr_a_wrapped_hsrp_row_keeps_the_virtual_address():
+    """A long IPv6 row goes on over two more lines; the active router's
+    address at the end of the first is not the virtual one."""
+    head = "Interface   Grp Pri P State    Active addr     Standby addr    Group addr\nIPv6 Groups:\n"
+
+    def rows(active: str, preempt: str = "P") -> str:
+        return (
+            f"{head}Te0/0/0/0    10 100 {preempt} Standby  {active}\n"
+            + " " * 47
+            + "local\n"
+            + " " * 64
+            + "2001:db8::1\n"
+        )
+
+    before = _xr(show_hsrp_brief=rows("2001:db8:0:1::aaaa"))
+    key = "hsrp Te0/0/0/0 10 ipv6"
+    assert before["fhrp"]["items"][key] == "Standby 2001:db8::1"
+    for after in (rows("2001:db8:0:1::bbbb"), rows("2001:db8:0:1::aaaa", " ")):
+        assert _xr(show_hsrp_brief=after)["fhrp"]["items"][key] == "Standby 2001:db8::1"

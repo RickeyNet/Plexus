@@ -359,10 +359,12 @@ by prefix. "Reads today" commands are unchanged.
 | `mac`, `stp`, `trunks`, `vlans`, `poe`, `err_disabled` | none | `absent` | Not filled: routed platform |
 
 `show l2vpn bridge-domain` could later fill a layer 2 area. It is not used here.
-**Unconfirmed:** the output of every command marked "New parser". Each parser is
-written from captured lab output, then rewritten with invented names and
-`192.0.2.0/24` addresses for the test data. Until an area has a parser it is left
-out of the map and reads `absent`, never a guessed result.
+**Unconfirmed:** no parser has been checked against output captured from a router,
+and the test data is hand written with invented names and `192.0.2.0/24`
+addresses. They were compared with the samples and descriptions in Cisco's
+command references and troubleshooting guides and with the command templates of
+`ntc-templates`. An area without a parser is left out of the map and reads
+`absent`, never a guessed result.
 
 `UPGRADE_STATE_RULE` applies unchanged. If the before snapshot reads nothing, the
 device fails before the reload.

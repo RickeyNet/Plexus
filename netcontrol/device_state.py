@@ -725,17 +725,28 @@ _HSRP_STATES = ("Active", "Standby", "Init", "Listen", "Speak", "Learn", "Disabl
 _FHRP_WORDS = frozenset(state.lower() for state in _HSRP_STATES)
 
 
+# Indented far past the legend, under an address column.
+_FHRP_WRAPPED = re.compile(r"^\s{40}")
+
+
 def _fhrp(text: str) -> dict[str, str]:
     """The groups of ``show standby brief`` or ``show hsrp brief`` (HSRP) and
     ``show vrrp brief``: state and virtual IP. Priorities, the preempt flag,
     timers and the active and standby router addresses are left out. IOS-XR
-    lists IPv6 groups, which reuse the numbers, under their own heading."""
+    lists IPv6 groups, which reuse the numbers, under their own heading, and
+    wraps a long row: the addresses that did not fit follow, one per line."""
     hsrp = "Virtual IP" in text or "Standby addr" in text  # IOS, IOS-XR
     protocol = "hsrp" if hsrp else "vrrp" if "Group addr" in text or "Master addr" in text else ""
     items: dict[str, str] = {}
     family = ""
+    rows: list[list[str]] = []
     for line in text.splitlines():
         tokens = line.split()
+        if rows and len(tokens) == 1 and _FHRP_WRAPPED.match(line):
+            rows[-1] += tokens
+        else:
+            rows.append(tokens)
+    for tokens in rows:
         if tokens and tokens[0] in ("IPv4", "IPv6"):
             family = " ipv6" if tokens[0] == "IPv6" else ""
         if not protocol or len(tokens) < 5 or not tokens[1].isdigit() or tokens[0] == "Interface":
@@ -828,7 +839,7 @@ def _xr_modules(text: str) -> dict[str, str]:
 
 _XR_PAIR = re.compile(
     r"^\s*(?P<one>\d+/\w+/CPU\d+)(?:\([A-Z]\))?\s+(?P<two>\d+/\w+/CPU\d+)(?:\([A-Z]\))?\s*"
-    r"\(\s*Node (?P<state>Ready|Not Ready)\b"
+    r"\(\s*(?:Node )?(?P<state>Ready|Not Ready)\b"
 )
 
 
@@ -847,23 +858,24 @@ def _xr_redundancy(text: str) -> dict[str, str]:
 
 _XR_SUPPLY = re.compile(
     r"^\s*(?P<name>\d+/P[MST]\d+(?:-PM\d+)?(?:/[A-Z0-9]+)*?)(?:/SP)?\s+\S+"
-    r"(?:\s+(?:\d+(?:[./]\d+)*|N/A))+\s+(?P<status>[A-Za-z].*?)\s*$"
+    # A fixed supply may print no volts or amps at all, only its status.
+    r"(?:(?:\s+(?:\d+(?:[./]\d+)*|N/A))+\s+(?P<status>[A-Za-z].*?)|\s+(?P<bare>OK|OFFLINE|FAILED.*?))\s*$"
 )
-_XR_FAN = re.compile(r"^\s*(?P<name>\d+/FT\d+)(?:/SP)?\s+.*?\S(?P<speeds>(?:\s+\d+)+)\s*$")
+_XR_FAN = re.compile(r"^\s*(?P<name>\d+/FT\d+)(?:/SP)?\s+.*?\S(?P<speeds>(?:\s+(?:\d+|-))+)\s*$")
 
 
 def _xr_environment(text: str) -> dict[str, str]:
     """Power supplies and fan trays from ``show environment``: a supply's
-    status word, and whether every fan of a tray turns. Volts, amps, speeds
-    and temperatures are left out."""
+    status word, and whether every fan of a tray turns (``-`` is a fan with
+    no reading). Volts, amps, speeds and temperatures are left out."""
     items: dict[str, str] = {}
     for line in text.splitlines():
         supply = _XR_SUPPLY.match(line)
         fan = _XR_FAN.match(line)
         if supply:
-            items[f"PS {supply['name']}"] = " ".join(supply["status"].split()).lower()
+            items[f"PS {supply['name']}"] = " ".join((supply["status"] or supply["bare"]).split()).lower()
         elif fan:
-            items[f"fan {fan['name']}"] = "ok" if all(int(s) for s in fan["speeds"].split()) else "stopped"
+            items[f"fan {fan['name']}"] = "ok" if all(s != "-" and int(s) for s in fan["speeds"].split()) else "stopped"
     return items
 
 

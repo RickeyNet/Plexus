@@ -43,6 +43,13 @@ privately.
 | Monitoring | A manual certificate entry saved with Expires on 2027-01-15 shows Jan 14, 2027, 5:00 PM in the Certificates list and detail (the edit form still reads 2027-01-15): the date is stored as UTC midnight and shown in the browser's time zone (seen in a UTC-8 browser), so the day is one early west of UTC. Found in a new-interface sweep. | Certificates tab and certificate dialogs in `netcontrol/static/frontend/src/pages/Monitoring/` |
 | Compliance | The Meraki scan banner never settles: `useScanJobPoll` (`api/compliance.ts`) calls `invalidateCompliance` when the job ends, which also invalidates the poll's own key (`['compliance-meraki', 'scan-job', id]`), so the poll refetches in a loop and the banner stays on "Scanning ... (0/3 API calls)"; **Show results** and **Show all** are never reached. The host scan banner (`['compliance-scan-job']`) is not affected. | `netcontrol/static/frontend/src/api/compliance.ts` |
 
+- **IOS-XR state parsers have not seen router output** (`netcontrol/device_state.py`,
+  `_xr_*`, `_fhrp`, `_layer2_neighbors`): they follow Cisco's published samples only.
+  Two layouts are unconfirmed and would silently drop a neighbor: a
+  `show cdp neighbors` row that wraps before its Port ID, and a
+  `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
+  Needs captures from a lab router.
+
 ## CI gaps
 
 | Issue | Where |
