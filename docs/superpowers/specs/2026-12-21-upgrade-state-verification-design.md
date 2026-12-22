@@ -401,9 +401,8 @@ gate are left to CI.
   rows for areas missing from both sides.
 - `judge` with `UPGRADE_STATE_RULE` and each new limit. A stored deployment rule
   without the new keys still validates and judges the same.
-
-**`tests/test_device_state.py`**, beside its existing `STATE_READS` tests
-- Every command in `CISCO_IOS.state` and `CISCO_XE.state` passes `allows`.
+- Beside the existing `STATE_READS` tests: every command in `CISCO_IOS.state`
+  and `CISCO_XE.state` passes `allows`.
 
 **`tests/test_state_captures.py`**
 - `capture_for_upgrade` stores `upgrade_device_id`, the phase and
