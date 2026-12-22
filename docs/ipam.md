@@ -1260,8 +1260,8 @@ After each scheduled pass Plexus also reads the addresses
   none. With the schedule off, a trend has a point only where someone took
   one.
 - **Address history starts when Plexus sees the change.** An inventory host
-  added, changed or removed, or a local allocation added or removed, adds a
-  line; nothing is recorded for earlier holders.
+  added, changed or removed, or a local allocation added, removed or given
+  a new host name, adds a line; nothing is recorded for earlier holders.
 
 ## Who can do what
 
@@ -1274,6 +1274,7 @@ After each scheduled pass Plexus also reads the addresses
 | See the next free blocks of a range or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
 | Define and edit subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
+| Change a local allocation's host name and description; set or clear an allocation's tenant | Admin |
 | Take a utilization snapshot | Admin |
 | See the snapshot schedule and fill alert thresholds | The `ipam` feature |
 | Change the snapshot schedule and fill alert thresholds | Admin |
