@@ -178,7 +178,7 @@ def test_the_new_areas_are_known_and_every_command_is_allowed():
         assert all(allowed.allows(command) for command in sent), device_type
     assert "show module" in ds.first_commands("cisco_xe") and "show environment status" in ds.first_commands("cisco_xe")
     assert "show module" not in ds.first_commands("cisco_ios")
-    assert "show environment" in ds.first_commands("cisco_ios")
+    assert {"show environment all", "show environment"} <= set(ds.first_commands("cisco_ios"))
 
 
 def test_a_capture_of_the_base_areas_sends_and_keeps_only_those():

@@ -140,7 +140,7 @@ One capture is one SSH session per device with read-only commands:
 | **MAC addresses** | The number of entries. |
 | **ARP entries** | The number of entries. |
 
-On Cisco IOS and IOS-XE the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports. Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
+On Cisco IOS and IOS-XE the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports. Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. On Cisco IOS, a device whose answer about power supplies and fans cannot be read shows them as not read, never as healthy. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
 
 ### The limits
 

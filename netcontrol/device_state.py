@@ -650,15 +650,19 @@ def _stack(text: str) -> dict[str, str]:
 
 
 _PS_NAME = re.compile(r"^PS\d+$", re.IGNORECASE)
-_FAN_LINE = re.compile(r"^(?P<name>(?:Switch\s+\d+\s+)?FAN\b.*?)\s+is\s+(?P<status>.+?)\s*$", re.IGNORECASE)
+# "FAN 1 is OK", and a fixed classic switch's "POWER is OK" and "RPS is NOT PRESENT".
+_FAN_LINE = re.compile(
+    r"^(?P<name>(?:Switch\s+\d+\s+)?(?:FAN\b.*?|POWER|RPS))\s+is\s+(?P<status>.+?)\s*$", re.IGNORECASE
+)
 _FAN_TRAY = re.compile(r"^(FM\d+)\s+(\S.*?)\s*$", re.IGNORECASE)
 
 
 def _environment(text: str) -> dict[str, str]:
-    """Power supplies and fans from ``show environment`` (classic IOS),
+    """Power supplies and fans from ``show environment`` (classic IOS routers),
     ``show environment status`` (a modular chassis) and ``show environment
     all`` (a stackable): a status word each. Temperatures, watts, RPM and
-    voltages are left out."""
+    voltages are left out. A line repeated for another stack member is kept
+    as ``fan #2``, so a healthy one never hides a failed one."""
     items: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip()
@@ -666,7 +670,12 @@ def _environment(text: str) -> dict[str, str]:
         fan = _FAN_LINE.match(" ".join(line.split()))
         tray = _FAN_TRAY.match(line)
         if fan:
-            items[fan["name"].lower()] = fan["status"].lower()
+            name = fan["name"].lower()
+            key, number = name, 1
+            while key in items:
+                number += 1
+                key = f"{name} #{number}"
+            items[key] = fan["status"].lower()
         elif tray:
             items[f"fan {tray[1].upper()}"] = tray[2].lower()
         elif _PS_NAME.match(columns[0]) and len(columns) >= 5:  # PS1  model  ac  3200 W  active  good  good
@@ -774,6 +783,17 @@ def _err_disabled(text: str) -> dict[str, str]:
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
 
 
+def _environment_area(
+    device_type: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]]
+) -> dict[str, Any]:
+    """Classic IOS output differs per model: an answer with no supply or fan in
+    it was not read, so that it never passes for all healthy."""
+    area = _tables("environment", reads, outputs, _environment)
+    if device_type == "cisco_ios" and area["status"] == "ok" and not area["count"]:
+        return _area("failed", error="No power supply or fan status in the device's answer")
+    return area
+
+
 def parse_state(
     device_type: str | None, outputs: dict[str, tuple[str, str]], areas: Iterable[str] = ALL_AREAS
 ) -> dict[str, dict[str, Any]]:
@@ -792,7 +812,7 @@ def parse_state(
         "port_channels": _tables("port_channels", reads, plain, _port_channels),
         "modules": _tables("modules", reads, plain, _modules),
         "stack": _tables("stack", reads, plain, _stack),
-        "environment": _tables("environment", reads, plain, _environment),
+        "environment": _environment_area(str(device_type or ""), reads, plain),
         "cdp_lldp": _tables("cdp_lldp", reads, plain, _layer2_neighbors),
         "fhrp": _tables("fhrp", reads, plain, _fhrp),
         "vlans": _tables("vlans", reads, plain, _vlans),

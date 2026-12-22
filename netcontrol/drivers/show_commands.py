@@ -261,7 +261,8 @@ _IOS_STATE: dict[str, tuple[str, ...]] = {
     "trunks": ("show interfaces trunk",),
     "port_channels": ("show etherchannel summary",),
     "stack": ("show switch", "show redundancy"),
-    "environment": ("show environment",),
+    # A switch wants the keyword; a router may only know the bare command.
+    "environment": ("show environment all", "show environment"),
     "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
     "fhrp": ("show standby brief", "show vrrp brief"),
     "vlans": ("show vlan brief",),
