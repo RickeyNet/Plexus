@@ -1068,11 +1068,16 @@ class Tracer:
     def _locate(self, network: Network, given: Any, home: Any = None) -> dict[str, Any]:
         """Where ``network`` is: on ``given``, the node the caller named,
         else on ``home``, the network of the service whose DNS name was
-        typed, else wherever it is collected."""
+        typed, else wherever it is collected. A named node that nothing
+        collected ties to ``network`` (``_collected_on``) is kept, with
+        ``unconfirmed``: the other nodes it is collected on, for a note."""
         place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
         given = self._node_id(given)
         if given is not None and given in self.nodes:
             place["node"] = given
+            if not self._collected_on(given, network):
+                # Kept where it was picked, and said so: nothing collected agrees.
+                place["unconfirmed"] = [g for g in self._holders(network) if g != given]
             return place
         # A device that was named and is not on the map is not replaced in
         # silence by wherever the address is collected.
@@ -1086,6 +1091,30 @@ class Tracer:
         elif owners:
             place["node"] = owners[0]
         return place
+
+    def _collected_on(self, gid: Any, network: Network) -> bool:
+        """Whether anything collected says ``network`` is on the node
+        ``gid``: a subnet row of it, the range or a subnet of the VPC or VNet
+        it is, an interface address or range, a connected route, or a NAT
+        that answers on the address."""
+        if self._network_asked(gid, network) is not None:
+            return True
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr"))
+            if cidr is None or not contains(cidr, network):
+                continue
+            if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
+                return True
+        if network.prefixlen == network.max_prefixlen and gid in self.ip_owner.get(show(network), []):
+            return True
+        block = self.forwarding(gid)[0] or {}
+        ranges = [i.get("cidr") for i in block.get("interfaces") or [] if isinstance(i, dict)]
+        ranges += [r.get("prefix") for r in block.get("routes") or [] if r.get("kind") == "connected"]
+        for value in ranges:
+            cidr = net(value)
+            if cidr is not None and contains(cidr, network):
+                return True
+        return any(g == gid and contains(public, network) for public, g in self.nat_owner)
 
     def _holders(self, network: Network) -> list[Any]:
         """The devices whose collected subnets hold ``network`` (the longest
@@ -1471,6 +1500,13 @@ class Tracer:
                 result["notes"].append(
                     f"The device picked for the {side} is not on the map: {place['address']} was placed on "
                     f"{self.label(place['node'])}, where it is collected."
+                )
+            if "unconfirmed" in place:
+                where = self._place_names(place["unconfirmed"])
+                collected = f"It is collected on {where}." if where else "It is not collected anywhere."
+                result["notes"].append(
+                    f"Nothing collected says {place['address']} is on {self.label(place['node'])}: it was placed "
+                    f"there only because that was picked for the {side}. {collected}"
                 )
         for place in (start, end):
             if place["ambiguous"]:

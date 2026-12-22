@@ -328,6 +328,73 @@ def test_replies_the_routes_deliver_at_another_site_than_the_source_picked_are_n
     ) in result["summary"]
 
 
+def _picked_note(result: dict) -> list[str]:
+    return [n for n in result["notes"] if "only because that was picked" in n]
+
+
+def test_an_address_picked_on_a_device_that_does_not_collect_it_is_kept_there_with_a_note():
+    tracer = _tracer(_branch_and_hub(), subnets=_SUBNETS)
+    # The hub's VLAN address, picked on the branch: no subnet, interface, route or NAT of the branch has it.
+    result = tracer.trace("10.1.10.5", "10.0.10.20", destination_node="meraki:1:d:BR", protocol="tcp", port=443)
+    assert result["destination"]["node"] == "meraki:1:d:BR" and result["destination"]["label"] == "Branch 01 MX"
+    assert _picked_note(result) == [
+        "Nothing collected says 10.0.10.20 is on Branch 01 MX: it was placed there only because that was picked "
+        "for the destination. It is collected on Hub 01 MX."
+    ]
+    # An address no source collects, picked as the source: the trace still starts on the picked device.
+    result = tracer.trace("192.0.2.77", "10.0.10.20", source_node="meraki:1:d:BR", protocol="tcp", port=443)
+    assert result["source"]["node"] == "meraki:1:d:BR"
+    assert result["request"]["hops"][0]["label"] == "Branch 01 MX"
+    assert _picked_note(result) == [
+        "Nothing collected says 192.0.2.77 is on Branch 01 MX: it was placed there only because that was picked "
+        "for the source. It is not collected anywhere."
+    ]
+    # Both ends unconfirmed: one note each.
+    result = tracer.trace("192.0.2.77", "192.0.2.99", source_node="meraki:1:d:BR", destination_node="meraki:1:d:HUB")
+    assert [n.split(":")[0] for n in _picked_note(result)] == [
+        "Nothing collected says 192.0.2.77 is on Branch 01 MX",
+        "Nothing collected says 192.0.2.99 is on Hub 01 MX",
+    ]
+
+
+def test_an_address_picked_on_a_device_that_collects_it_has_no_note():
+    snapshots = _branch_and_hub()
+    forward = nat(1, "port_forward", original_dst=["203.0.113.80"], translated_dst=["10.1.10.80"])
+    snapshots[1]["nodes"][0]["forwarding"]["nat"].insert(0, forward)
+    static = {"org_ref": 1, "node_id": "d:BR", "cidr": "198.51.100.128/25", "kind": "static"}
+    tracer = _tracer(snapshots, subnets=[static])
+    for address in (
+        "10.1.10.5",  # a connected route and an interface range (no subnet row is given)
+        "10.1.10.0/24",  # the whole range of one
+        "198.51.100.2",  # the address of the uplink, which has no range
+        "203.0.113.80",  # a NAT of the device answers on it
+        "198.51.100.200",  # a subnet row alone
+    ):
+        result = tracer.trace(address, "10.0.10.20", source_node="meraki:1:d:BR")
+        assert result["source"]["node"] == "meraki:1:d:BR" and _picked_note(result) == [], address
+    # A range wider than anything the device has is not collected on it.
+    wide = tracer.trace("10.1.0.0/16", "10.0.10.20", source_node="meraki:1:d:BR")
+    assert len(_picked_note(wide)) == 1 and wide["source"]["node"] == "meraki:1:d:BR"
+    # A pick that is not on the map has its own note, not this one.
+    gone = _tracer(_branch_and_hub(), subnets=_SUBNETS).trace("10.1.10.5", "10.0.10.20", source_node="meraki:1:d:GONE")
+    assert _picked_note(gone) == [] and any("not on the map" in n for n in gone["notes"])
+
+
+def test_an_address_picked_in_a_cloud_network_has_a_note_only_when_its_range_does_not_have_it():
+    tracer = _vmx_tracer()
+    asked = {"source_node": "meraki:1:d:BR", "destination_node": "meraki:-1:vpc:vpc-1", "protocol": "tcp", "port": 443}
+    # In a subnet of the VPC, and in its range where no subnet has it.
+    for address in ("10.50.2.20", "10.50.9.9"):
+        result = tracer.trace("10.1.10.5", address, **asked)
+        assert result["destination"]["node"] == "meraki:-1:vpc:vpc-1" and _picked_note(result) == [], address
+    outside = tracer.trace("10.1.10.5", "192.0.2.9", **asked)
+    assert outside["destination"]["node"] == "meraki:-1:vpc:vpc-1"
+    assert _picked_note(outside) == [
+        "Nothing collected says 192.0.2.9 is on cloud-vpc: it was placed there only because that was picked "
+        "for the destination. It is not collected anywhere."
+    ]
+
+
 def test_a_vpn_firewall_rule_that_denies_blocks_at_the_branch():
     deny = rule(1, "deny", src=["10.1.30.0/24"], dst=["10.0.0.0/8"], comment="Block guest over the VPN")
     result = _tracer(_branch_and_hub([deny]), subnets=_SUBNETS).trace("10.1.30.7", "10.0.10.20")
@@ -2117,7 +2184,12 @@ def test_a_device_without_forwarding_data_follows_the_links_on_the_map():
     assert all(h["status"] == "unknown" and h["items"][0]["stage"] == "note" for h in hops)
     assert hops[1]["edge"] == "x1" and hops[2]["edge"] == "meraki:1:e1"
     assert result["verdict"] == "unknown" and result["asymmetric"]["status"] == "unknown"
-    assert result["notes"] == ["Meraki organization Old org: the snapshot predates forwarding data; collect it again."]
+    # Nothing is collected from the old device, so nothing says the source is on it.
+    assert result["notes"] == [
+        "Nothing collected says 10.0.5.5 is on Old MX: it was placed there only because that was picked for the "
+        "source. It is not collected anywhere.",
+        "Meraki organization Old org: the snapshot predates forwarding data; collect it again.",
+    ]
 
 
 def test_internet_into_a_one_to_one_nat_is_allowed_and_into_a_device_without_nat_is_blocked():

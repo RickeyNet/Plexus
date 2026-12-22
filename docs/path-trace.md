@@ -496,6 +496,16 @@ picked device is an instance in. The replies are held to the same rule
 against the source you picked. A pick that is no longer on the map is
 placed where its address is collected, and a note says so.
 
+A pick is kept even when nothing collected agrees with it. When the picked
+device has no subnet, interface address, connected route or NAT with the
+address, the trace still starts or ends there, and a note says the address
+was placed there only because it was picked, and names where it is collected
+if anywhere: "Nothing collected says 10.0.10.20 is on Branch 01 MX: it was
+placed there only because that was picked for the destination. It is
+collected on Hub 01 MX." Read the result with that in mind, or pick the
+place the note names. A VPC or VNet whose range has the address gets no
+note, with or without a subnet for it.
+
 A connected route that holds the destination delivers the flow there. A
 next hop whose address several devices have is followed to the one the map
 links to this device, or one of its site; when unrelated devices share the
