@@ -674,7 +674,8 @@ async def rehydrate_scheduled_upgrades():
 class ImageUpdate(BaseModel):
     model_pattern: str = ""
     version: str = ""
-    platform: str = "iosxe"
+    # Left out, null or empty keeps the stored platform.
+    platform: str | None = None
     notes: str = ""
 
 
@@ -1363,13 +1364,10 @@ async def update_image(image_id: int, body: ImageUpdate, request: Request):
     session = _get_session(request)
     user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
-    updated = await db.update_upgrade_image(
-        image_id,
-        model_pattern=body.model_pattern,
-        version=body.version,
-        platform=body.platform,
-        notes=body.notes,
-    )
+    fields = {"model_pattern": body.model_pattern, "version": body.version, "notes": body.notes}
+    if body.platform:
+        fields["platform"] = body.platform
+    updated = await db.update_upgrade_image(image_id, **fields)
     if not updated:
         raise HTTPException(404, "Image not found")
 
