@@ -67,6 +67,12 @@ afterEach(async () => {
 });
 
 describe('AllocationEditForm', () => {
+  it('moves keyboard focus to the host name field when it opens', async () => {
+    await render();
+    const hostname = host.querySelector<HTMLInputElement>('input[id$="-hostname"]')!;
+    expect(document.activeElement).toBe(hostname);
+  });
+
   it('starts from the current host name and description', async () => {
     await render();
     const hostname = host.querySelector<HTMLInputElement>('input[id$="-hostname"]')!;

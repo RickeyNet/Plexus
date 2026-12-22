@@ -75,6 +75,8 @@ export function AllocationEditForm({ allocationId, address, hostname, descriptio
             setFieldErrors((prev) => ({ ...prev, hostname: '' }));
           }}
           maxLength={255}
+          // The Edit button that opened this form is gone: focus moves here.
+          autoFocus
           aria-invalid={!!fieldErrors.hostname}
         />
         <FieldError>{fieldErrors.hostname}</FieldError>

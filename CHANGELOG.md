@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: pressing **Edit** on a local IP allocation now moves keyboard focus to the **Hostname / Label** field of the form that opens. Before, the button went away and focus was lost, so a keyboard or screen reader user had to find the form again.
 - Fixed: IPAM: the API now refuses a host name longer than 255 characters when it adds or changes an IP allocation (`POST /api/ipam/subnets/{subnet}/allocations`, `PATCH /api/ipam/allocations/{id}`) or takes the next free address (`POST /api/ipam/allocate`), with `422`. Before, it stored a host name of any length, while the CSV import and the page's form stopped at 255. Longer host names already stored stay as they are. See [IPAM](docs/ipam.md#change-an-allocation).
 - Fixed: with the new interface off, a page whose help banner has a long title (IPAM's **Address Space, Utilization & Conflicts**) no longer scrolls sideways on a phone. The title now wraps, as it already did in the new interface.
 - Fixed: IPAM: the utilization history of an IPv6 subnet is now recorded when its reserved ranges hold 2^63 addresses or more (half of a /64). Before, the snapshot of that subnet failed to save, and the scheduled pass that snapshots every subnet failed with it. The stored reserved count is capped like the total and free counts; the percent used is still the true share.
