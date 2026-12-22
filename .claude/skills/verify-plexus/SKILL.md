@@ -34,7 +34,8 @@ version equal to `VERSION`, dev admin sign-in, Vite proxying to that backend.
 
 `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name <journey> <steps>`
 (`--help` lists steps): its own headless browser signs in and runs the
-steps, stopping at the first failure. Copy the journey from the feature file.
+steps, stopping at the first failure. Copy the journey from the feature file;
+a new journey goes into the map (a feature file and a row).
 
 Phone width: `--viewport 375x812`; see the map's "Phone width".
 
