@@ -4646,6 +4646,15 @@ def _timer_seconds(state: dict | None) -> int | None:
     return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
 
 
+def _seconds_option(options: dict, key: str, default: int) -> int:
+    """A whole-seconds campaign option, or ``default`` when it is missing,
+    null or not a number: options saved through the API are not checked."""
+    try:
+        return int(options.get(key, default))
+    except TypeError, ValueError, OverflowError:
+        return default
+
+
 async def _state_after_reload(campaign_id, dev, conn, device_type, ip, before_state, options):
     """Read the state after the reload and judge it against ``before_state``.
 
@@ -4655,8 +4664,8 @@ async def _state_after_reload(campaign_id, dev, conn, device_type, ip, before_st
     auto-abort timer has left: the operator keeps time to commit). Returns
     ``(capture, rows, reasons)`` of the last read; the newest stored ``after``
     capture is the one judged."""
-    wait = min(max(int(options.get("state_settle_wait", STATE_SETTLE_WAIT)), 0), STATE_SETTLE_MAX)
-    interval = max(int(options.get("state_settle_interval", STATE_SETTLE_INTERVAL)), 0)
+    wait = min(max(_seconds_option(options, "state_settle_wait", STATE_SETTLE_WAIT), 0), STATE_SETTLE_MAX)
+    interval = max(_seconds_option(options, "state_settle_interval", STATE_SETTLE_INTERVAL), 0)
     install, _ = await _read_install_state(conn, device_type)
     left = _timer_seconds(install)
     if left is not None:

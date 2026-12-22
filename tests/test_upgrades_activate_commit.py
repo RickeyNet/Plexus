@@ -19,6 +19,7 @@ only thing under test is the commit/verify branch of
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta
 
@@ -1322,3 +1323,47 @@ async def test_activate_interrupted_after_the_reload_is_held_not_committed(_patc
     assert "install commit" not in conn.commands
     assert _final_status(_patched["db"], "phase") == "awaiting_commit"
     assert _final_status(_patched["db"], "state_verdict") == "unread"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [None, "soon", "", [5]])
+async def test_bad_settle_options_fall_back_to_the_defaults(monkeypatch: pytest.MonkeyPatch, bad) -> None:
+    """Options saved through the API are not checked: a null or text settle
+    wait or interval reads as the default instead of failing Activate."""
+    real_sleep = asyncio.sleep
+    slept: list[int] = []
+    judged: list[int] = []
+
+    async def no_timer(*_a, **_k):
+        return None, ""
+
+    async def snapshot(*_a, **_k):
+        return {"status": "ok", "error": None, "state": {}}, None
+
+    def judge_once_then_pass(_before, _after, _options):
+        judged.append(1)
+        return [], (["Interfaces down: Gi1/0/2"] if len(judged) == 1 else [])
+
+    async def quiet(*_a, **_k):
+        return None
+
+    async def record_sleep(seconds):
+        slept.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(upgrades, "_read_install_state", no_timer)
+    monkeypatch.setattr(upgrades, "_take_state_snapshot", snapshot)
+    monkeypatch.setattr(upgrades, "_judge_upgrade_state", judge_once_then_pass)
+    monkeypatch.setattr(upgrades, "_emit", quiet)
+    monkeypatch.setattr(upgrades.asyncio, "sleep", record_sleep)
+
+    options = {"state_settle_wait": bad, "state_settle_interval": bad}
+    _, _, reasons = await upgrades._state_after_reload(1, _SNAP_DEV, object(), "cisco_xe", "192.0.2.10", {}, options)
+
+    assert reasons == []
+    assert slept == [upgrades.STATE_SETTLE_INTERVAL]
+
+
+def test_settle_options_still_read_numbers_given_as_text() -> None:
+    assert upgrades._seconds_option({"state_settle_wait": "120"}, "state_settle_wait", 300) == 120
+    assert upgrades._seconds_option({}, "state_settle_wait", 300) == 300
