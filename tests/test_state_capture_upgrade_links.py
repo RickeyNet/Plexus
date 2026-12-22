@@ -166,6 +166,7 @@ async def test_upgrade_captures_stay_out_of_the_list_and_of_retention() -> None:
     await db.finish_state_capture_host(rows[host_id], "success", "", {}, {})
     await db.finish_state_capture(capture)
     assert capture not in [c["id"] for c in await db.list_state_captures()]
+    assert await db.get_state_capture(capture) is None  # nor can its id open it
     await pg_raw.execute("UPDATE state_captures SET created_at = '2000-01-01 00:00:00' WHERE id = $1", capture)
     await db.delete_expired_state_captures(30)
     assert await pg_raw.fetchval("SELECT COUNT(*) FROM state_captures WHERE id = $1", capture) == 1

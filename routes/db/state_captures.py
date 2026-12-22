@@ -223,8 +223,10 @@ async def get_state_capture(
     capture_id: int, *, group_ids: Iterable[int] | None = None, deployments_of: str | None = None
 ) -> dict | None:
     """One capture with its readable ``hosts``, each with its ``areas``
-    (the state without its items), or ``None``."""
-    found = await _captures("r.id = ?", (capture_id,), group_ids, deployments_of)
+    (the state without its items), or ``None``. An upgrade device's capture
+    is ``None`` here: it is reached from its campaign
+    (``get_upgrade_state_captures``)."""
+    found = await _captures("r.id = ? AND r.upgrade_device_id IS NULL", (capture_id,), group_ids, deployments_of)
     if not found:
         return None
     readable, params = _readable(group_ids)
