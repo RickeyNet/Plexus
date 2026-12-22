@@ -4994,12 +4994,19 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                 # Running the target is not enough when it was never
                 # committed. Nothing here compared its state (an activate
                 # cut off, cancelled or failed after the reload, or one run
-                # outside Plexus), so it waits for Commit.
+                # outside Plexus), so it waits for Commit. So does a switch
+                # whose install state could not be read, unless it booted
+                # in BUNDLE mode, which has nothing to commit.
                 state, note = await _read_install_state(conn, device_type)
-                if note:
-                    await _emit(campaign_id, dev_id, "warn", f"Install state check skipped: {note}", host=ip)
+                why = ""
                 if state and any(_same_release(v, expected_version) for v in state.get("uncommitted") or []):
                     why = "The switch already runs the target uncommitted; the state was not compared."
+                elif note and await _boot_mode_gate(conn, campaign_id, dev_id, ip, device_type) is None:
+                    why = (
+                        f"The switch already runs the target, but its install state could not be read ({note}), "
+                        "so it may be uncommitted."
+                    )
+                if why:
                     await _hold_for_commit(
                         campaign_id,
                         dev_id,

@@ -8,20 +8,14 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 
 - Created in: base schema, 0218_state_captures
 - Queries (8):
-  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`, `get_upgrade_before_state`, `set_state_capture_host_backup`
-- Callers (11):
-  - `netcontrol/routes/deployments.py:_verify_state` uses `get_state_capture_states`
-  - `netcontrol/routes/deployments.py:get_deployment_state` uses `get_state_capture_states` · `GET /api/deployments/{deployment_id}/state` ← `api/stateCaptures.ts:useDeploymentState`
-  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
-  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`, `get_state_capture_states`
-  - `netcontrol/routes/state_captures.py:capture_for_upgrade` uses `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`
-  - `netcontrol/routes/state_captures.py:compare_captures` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/compare/{other_id}` ← `api/stateCaptures.ts:useCompareStateCaptures`
-  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`, `finish_state_capture_host`
-  - `netcontrol/routes/state_captures.py:get_capture_host` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/hosts/{host_id}`
-  - `netcontrol/routes/state_captures.py:start_capture` uses `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture`
-  - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:get_device_state` uses `get_state_capture_states` · `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state` ← `api/upgrades.ts:useUpgradeDeviceState`
-- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`
+  - `routes/db/state_captures.py` (8): `_captures`, `create_state_capture`, `finish_state_capture` (+5)
+- Callers (11 in 3 files):
+  - `netcontrol/routes/deployments.py`: `_verify_state`, `get_deployment_state`
+  - `netcontrol/routes/state_captures.py` (7): `_require_capture`, `capture_for_deployment`, `capture_for_upgrade` (+4)
+  - `netcontrol/routes/upgrades.py`: `_device_commit`, `get_device_state`
+- Routes (5): `GET /api/deployments/{deployment_id}/state`, `POST /api/state-captures`, `GET /api/state-captures/{capture_id}/compare/{other_id}`, `GET /api/state-captures/{capture_id}/hosts/{host_id}`, `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state`
+- Requested by (4): `api/stateCaptures.ts:useCompareStateCaptures`, `api/stateCaptures.ts:useDeploymentState`, `api/stateCaptures.ts:useStartStateCapture`, `api/upgrades.ts:useUpgradeDeviceState`
+- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`
 
 ## `state_captures`
 
@@ -38,7 +32,7 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
   - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
   - `netcontrol/routes/upgrades.py:_state_after_reload` uses `delete_upgrade_state_capture`
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_activate_commit.py`
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py`
 
 ## `stp_port_states`
 
@@ -169,3 +163,14 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/sync/runner.py:execute_run` uses `finish_run`, `prune_runs`
   - `netcontrol/sync/runner.py:start_run` uses `create_run`
   - `netcontrol/sync/runner.py:sync_jobs_loop` uses `fail_stale_runs`
+
+## `synthetic_probe_daily`
+
+- Created in: base schema, 0155_probes_and_services
+- Queries (3):
+  - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
+- Callers (3):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
+  - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
+  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`

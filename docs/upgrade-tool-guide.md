@@ -370,7 +370,7 @@ On each device the tool will:
 
 > **Do not power cycle a switch that is slow to come back.** The first boot on a new release can upgrade ROMMON, CPLD and line card firmware before the switch answers on the network. Removing power in the middle of that can corrupt a supervisor or a line card. A chassis with several line cards takes longer than a fixed switch. If the wait feels too long, look at the console: it shows what the switch is doing. The tool repeats this warning in the device log when it sends the activate.
 
-If the switch already runs the target version, Activate does not reload it. When that version was never committed (IOS-XE), for example after an activate that was interrupted, cancelled or failed after the reload, the tool does not commit it: the device waits for **Commit**, and because its state was not compared the Commit needs a reason.
+If the switch already runs the target version, Activate does not reload it. When that version was never committed (IOS-XE), for example after an activate that was interrupted, cancelled or failed after the reload, the tool does not commit it: the device waits for **Commit**, and because its state was not compared the Commit needs a reason. The device also waits for **Commit** when the install state cannot be read or the reply is not recognised, unless the switch booted in BUNDLE mode, which has nothing to commit. Commit reads the install state again and does nothing until it can.
 
 **How the activate reply is read.** The tool keeps the switch's reply to `install activate`:
 

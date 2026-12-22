@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrade campaigns: **Activate** on a switch that already runs the new version no longer marks it done when its install state cannot be read, since the version may not be committed and could roll back. The device waits for **Commit**. A switch booted in BUNDLE mode, which has nothing to commit, is marked done as before.
 - Upgrade campaigns: editing a campaign's device list no longer removes a device that is waiting for **Commit** or being committed, which lost the record Commit needs.
 - Upgrade campaigns: running **Activate** again on a switch that already runs the new version without it being committed (for example after Cancel or a failed chassis check) no longer commits it. The device waits for **Commit**, which needs a reason because the state was not compared.
 - Upgrade campaigns: before Activate, Plexus records each Cisco IOS or IOS-XE switch's state (spanning tree, trunks, port-channels, modules, stack, power and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports, as well as routes and neighbors) and compares it with the state after the reload. A loss holds the switch for Commit, or fails it on a platform that commits by itself, and each side is kept with the configuration backup taken with it. Deployments on the same platforms show these areas in their state comparison without judging them. See [the upgrade guide](docs/upgrade-tool-guide.md#state-checks-around-the-upgrade).
