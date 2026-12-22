@@ -426,6 +426,19 @@ badge have it: inventory hosts, external IPAM allocations and seen
 addresses are removed at their source. The address history records when
 the allocation ended.
 
+### Change an allocation
+
+The API changes the host name and description of a local allocation
+(`PATCH /api/ipam/allocations/{allocation_id}`, admins only); the page has no
+control for it. Send `hostname`, `description`, `tenant_id` or several of
+them: a field left out stays as it is, `""` clears a host name or
+description, and `"tenant_id": null` clears the tenant. A new host name is
+added to the [address history](#address-history).
+
+An allocation of an external IPAM source takes only `tenant_id`: a request
+with `hostname` or `description` gets `400` and saves nothing, since the
+source's next sync would undo the change. Change them in that source.
+
 ### Take the next free address
 
 1. In the drill-down, under **Allocations**, select **Take next free IP**.
@@ -470,7 +483,8 @@ local time) in **Who held it at** and select **Look up**. The answer names
 the holder then, or says nobody held it.
 
 Plexus records history when an inventory host gets, changes or loses its
-address and when a local allocation is added or removed. Addresses from
+address and when a local allocation is added, removed or given a new host
+name. Addresses from
 external IPAM sources, cloud and topology collections, and seen addresses
 have no history of their own.
 
@@ -1025,6 +1039,7 @@ POST   /api/ipam/prefixes
 POST   /api/ipam/subnets/{subnet}/reservations
 DELETE /api/ipam/reservations/{reservation_id}
 POST   /api/ipam/subnets/{subnet}/allocations  {address, hostname?, description?, tenant_id?, vrf_name?}
+PATCH  /api/ipam/allocations/{allocation_id}    {hostname?, description?, tenant_id?}
 DELETE /api/ipam/allocations/{allocation_id}
 GET    /api/ipam/providers
 GET    /api/ipam/sources

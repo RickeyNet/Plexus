@@ -11,11 +11,12 @@ import asyncio
 import ipaddress
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import netcontrol.routes.state as state
 from netcontrol import xlsx
@@ -177,6 +178,24 @@ class IpamTenantSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tenant_id: int | None
+
+
+class IpamAllocationUpdate(BaseModel):
+    """What to change on an IP allocation; a field left out stays as it is.
+    ``tenant_id`` ``null`` clears the tenant, ``""`` clears a host name or
+    description."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_id: int | None = None
+    hostname: str = ""
+    description: str = ""
+
+    @model_validator(mode="after")
+    def _names_a_field(self) -> IpamAllocationUpdate:
+        if not self.model_fields_set:
+            raise ValueError("Give tenant_id, hostname or description")
+        return self
 
 
 class IpamReconciliationResolve(BaseModel):
@@ -1089,17 +1108,53 @@ async def set_ipam_prefix_tenant_api(prefix_id: int, body: IpamTenantSet, reques
 
 @router.patch("/api/ipam/allocations/{allocation_id}", dependencies=[Depends(admin_session)])
 @scoped("admin")
-async def set_ipam_allocation_tenant_api(allocation_id: int, body: IpamTenantSet, request: Request):
-    """Set or clear the tenant of an IP allocation (of any source)."""
-    await check_device_values({"tenant_id": body.tenant_id})
-    if not await db.set_allocation_tenant(allocation_id, body.tenant_id):
-        raise HTTPException(status_code=404, detail="IPAM allocation not found")
+async def update_ipam_allocation_api(allocation_id: int, body: IpamAllocationUpdate, request: Request):
+    """Set or clear the tenant of an IP allocation (of any source), and change
+    the host name and description of a local one. An external source's next
+    sync would undo those two, so they are refused and nothing is saved."""
+    sent = body.model_fields_set
+    text: dict[str, Any] = {key: getattr(body, key) for key in ("hostname", "description") if key in sent}
+    if "tenant_id" in sent:
+        await check_device_values({"tenant_id": body.tenant_id})
+    if text:
+        current = await db.get_ipam_allocation(allocation_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="IPAM allocation not found")
+        if current["provider"] != "plexus":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"This allocation comes from {current['source_name']}, whose next sync would undo the change. "
+                    "Change its host name and description there."
+                ),
+            )
+        await enforce_validation_rules(
+            "ip_address",
+            text,
+            existing={
+                "address": current["address"],
+                "hostname": current["dns_name"] or "",
+                "description": current["description"] or "",
+            },
+        )
     session = _get_session(request) or {}
+    if "tenant_id" in sent and not await db.set_allocation_tenant(allocation_id, body.tenant_id):
+        raise HTTPException(status_code=404, detail="IPAM allocation not found")
+    if text and not await db.update_ipam_allocation(
+        allocation_id,
+        dns_name=text.get("hostname"),
+        description=text.get("description"),
+        updated_by=session.get("user", ""),
+    ):
+        raise HTTPException(status_code=404, detail="IPAM allocation not found")
+    changed = [f"{key}={value}" for key, value in text.items()]
+    if "tenant_id" in sent:
+        changed.append(f"tenant_id={body.tenant_id or '-'}")
     await _audit(
         "ipam",
-        "set_allocation_tenant",
+        "update_allocation" if text else "set_allocation_tenant",
         user=session.get("user", ""),
-        detail=f"allocation_id={allocation_id},tenant_id={body.tenant_id or '-'}",
+        detail=",".join([f"allocation_id={allocation_id}", *changed]),
         correlation_id=_corr_id(request),
     )
     return {"ok": True}

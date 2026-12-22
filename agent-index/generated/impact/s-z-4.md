@@ -129,7 +129,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/virtualization.py`: `tenant_choices`
 - Routes (10): `GET /api/circuits/choices`, `GET /api/organization/tenant-groups`, `POST /api/organization/tenant-groups`, `DELETE /api/organization/tenant-groups/{group_id}`, `PUT /api/organization/tenant-groups/{group_id}`, `GET /api/organization/tenants` (+4)
 - Requested by (9): `api/circuits.ts:useCircuitChoices`, `api/organization.ts:useDeleteTenantGroup`, `api/organization.ts:useDeleteTenant`, `api/organization.ts:useSaveTenantGroup`, `api/organization.ts:useSaveTenant`, `api/organization.ts:useTenantGroups` (+3)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`, `tests/test_ipam_model_gaps.py`, `tests/test_ipam_next_prefix.py`, `tests/test_mcp_tools_ipam.py`
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`, `tests/test_ipam.py`, `tests/test_ipam_model_gaps.py`, `tests/test_ipam_next_prefix.py` (+1)
 
 ## `tenants`
 

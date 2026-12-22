@@ -62,6 +62,7 @@ __all__ = [
     "delete_ipam_prefix",
     "update_ipam_prefix",
     "update_ipam_allocation",
+    "get_ipam_allocation",
     "create_local_ipam_allocation",
     "delete_ipam_allocation",
     "list_ipam_allocations_for_source",
@@ -2866,10 +2867,13 @@ async def update_ipam_allocation(
     description: str | None = None,
     prefix_subnet: str | None = None,
     vrf_name: str | None = None,
+    updated_by: str = "",
 ) -> dict | None:
     """Change an allocation's DNS name, description, prefix and VRF; ``None``
     leaves a value as it is. Returns the row, ``None`` when it does not
-    exist. The address never changes (it is the allocation's key)."""
+    exist. The address never changes (it is the allocation's key). A new DNS
+    name goes into the address history (recorded by ``updated_by``)."""
+    before = await get_ipam_allocation(allocation_id)
     found = await _update_columns(
         "ipam_allocations",
         allocation_id,
@@ -2880,9 +2884,49 @@ async def update_ipam_allocation(
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT * FROM ipam_allocations WHERE id = ?", (int(allocation_id),))
-        return row_to_dict(await cursor.fetchone())
+        result = row_to_dict(await cursor.fetchone())
     finally:
         await db.close()
+    if result and before and dns_name is not None:
+        try:
+            await _record_allocation_rename(before, result, updated_by)
+        except Exception as exc:
+            _LOGGER.warning(
+                "Failed to record IP assignment for IPAM allocation %s (%s): %s",
+                allocation_id,
+                result.get("address"),
+                exc,
+            )
+    return result
+
+
+async def _record_allocation_rename(before: dict, after: dict, recorded_by: str) -> None:
+    """Put an allocation's new DNS name in its address history. The same name
+    sent again records it too when the open entry is this allocation's and
+    still has the old name (the app stopped between the two writes)."""
+    name = after.get("dns_name") or ""
+    address = after.get("address") or ""
+    vrf_name = _vrf_of(after)
+    source_ref = str(after.get("id") or "")
+    if name == (before.get("dns_name") or ""):
+        history = await get_ip_history(address, vrf_name)
+        if not any(
+            h["ended_at"] is None
+            and h["source_type"] == "ipam_allocation"
+            and h["source_ref"] == source_ref
+            and h["hostname"] != name
+            for h in history
+        ):
+            return
+    await record_ip_assignment(
+        address=address,
+        hostname=name,
+        vrf_name=vrf_name,
+        source_type="ipam_allocation",
+        source_ref=source_ref,
+        recorded_by=recorded_by,
+        note=after.get("description") or "",
+    )
 
 
 @tracks_changes("ip_address", "delete", id_arg="allocation_id")
@@ -3001,6 +3045,17 @@ async def list_ipam_allocation_records(
     finally:
         await db.close()
     return out
+
+
+async def get_ipam_allocation(allocation_id: int) -> dict | None:
+    """One allocation with its source's ``provider`` and ``source_name``, as
+    ``list_ipam_allocation_records`` returns it."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(_ALLOCATION_RECORD_SELECT + " WHERE a.id = ?", (int(allocation_id),))
+        return row_to_dict(await cursor.fetchone())
+    finally:
+        await db.close()
 
 
 async def list_ipam_allocations_for_source(source_id: int) -> list[dict]:

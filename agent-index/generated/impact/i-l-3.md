@@ -49,21 +49,21 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 ## `ipam_sources`
 
 - Created in: base schema, 0018_add_ipam_sync_tables
-- Queries (16):
-  - `routes/db/ipam.py` (13): `create_ipam_source`, `delete_ipam_source`, `get_ipam_overview` (+10)
+- Queries (17):
+  - `routes/db/ipam.py` (14): `create_ipam_source`, `delete_ipam_source`, `get_ipam_allocation` (+11)
   - `routes/db/ipam_model.py`: `get_aggregate_detail`, `get_namespace_detail`
   - `routes/db/network_objects.py`: `get_vrf_detail`
-- Callers (39 in 14 files):
-  - `netcontrol/routes/ipam.py` (15): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+12)
+- Callers (40 in 14 files):
+  - `netcontrol/routes/ipam.py` (16): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+13)
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`, `GraphQLContext.prefixes`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._builtin_source_id`, `PlexusAdapter._load_ip_addresses`, `PlexusAdapter._load_prefixes`
   - `netcontrol/app.py`: `_ipam_sync_pass`, `lifespan`
   - `netcontrol/bulk_import.py`: `AddressAdapter.load`, `PrefixAdapter.load`
   - `netcontrol/routes/export_templates.py`: `_addresses`, `_prefixes`
   - (+8 files)
-- Routes (15): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}` (+9)
-- Requested by (13): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+7)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_secret_destination_rule.py` (+21)
+- Routes (16): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export` (+10)
+- Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+8)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_organization.py` (+21)
 
 ## `ipam_subnet_alerts`
 

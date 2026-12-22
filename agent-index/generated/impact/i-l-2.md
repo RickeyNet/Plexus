@@ -52,8 +52,8 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 ## `ipam_allocations`
 
 - Created in: base schema, 0018_add_ipam_sync_tables
-- Queries (14):
-  - `routes/db/ipam.py` (13): `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_local_ipam_allocation` (+10)
+- Queries (15):
+  - `routes/db/ipam.py` (14): `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_local_ipam_allocation` (+11)
   - `routes/db/organization.py`: `set_allocation_tenant`
 - Callers (32 in 13 files):
   - `netcontrol/app.py`: `_ipam_sync_pass`
@@ -85,7 +85,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `prune_ip_history`
   - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_ipam_history_report_data`
   - `netcontrol/routes/reporting.py:export_ipam_history_csv` uses `generate_ipam_history_report_data` · `GET /api/reports/export/ipam_history`
-- Candidate tests: `tests/test_ipam_history.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reporting.py`, `tests/test_network_objects_db.py`
+- Candidate tests: `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reporting.py` (+1)
 
 ## `ipam_namespaces`
 

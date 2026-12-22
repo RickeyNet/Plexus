@@ -34,7 +34,7 @@ Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, object
 - `test_inventory_collection.py`: The "All other devices (SSH)" topology source.
 - `test_inventory_forwarding_cache.py`: The per-host forwarding cache behind path trace, subnets and deep search (``meraki_topology._inventory_forwarding``): every call reads only…
 - `test_inventory_import.py`: Tests for the snapshot-to-inventory candidate extraction (``netcontrol.integrations.inventory_import``) and the shared host address check (…
-- `test_ipam.py` **[large: ~1k lines]**: Tests for lightweight IPAM overview API.
+- `test_ipam.py` **[large: ~2k lines]**: Tests for lightweight IPAM overview API.
 - `test_ipam_allocate.py`: Tests for IPAM-driven provisioning (Phase H) - allocate_next_ip + lifecycle.
 - `test_ipam_export.py`: The IPAM subnet export: the rows of the workbook, and the route.
 - `test_ipam_history.py`: Tests for historical IP allocation tracking (Phase I).

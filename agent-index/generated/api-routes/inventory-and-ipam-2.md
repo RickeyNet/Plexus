@@ -26,7 +26,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/subnets/{subnet:path}` → `ipam_subnet_detail_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/sync-config` → `get_ipam_sync_config_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/utilization` → `list_subnet_utilization_api` · deps: `require_auth`, `require_feature_method('ipam')`
-- `PATCH /api/ipam/allocations/{allocation_id}` → `set_ipam_allocation_tenant_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `PATCH /api/ipam/allocations/{allocation_id}` → `update_ipam_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `PATCH /api/ipam/prefixes/{prefix_id}` → `set_ipam_prefix_tenant_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/allocate/{allocation_id}/commit` → `commit_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/allocate/{allocation_id}/release` → `release_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
