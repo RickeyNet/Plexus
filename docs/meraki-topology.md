@@ -530,6 +530,7 @@ security advisories. See [software-versions.md](software-versions.md).
 | Detail | Source |
 |---|---|
 | Sites, devices, model, serial, firmware, tags, address | Organization networks and devices |
+| Firmware status (running release, release type, latest stable, scheduled upgrade), shown in the **Firmware status** section of the device detail (setting *Read Meraki firmware status from the Dashboard*, on by default) | `GET /networks/{networkId}/firmwareUpgrades` for each network with products, and `GET /organizations/{organizationId}/firmware/upgrades` once per organization. A key refused for them gives an informational warning and the collection is not marked incomplete (see [Meraki firmware status](software-versions.md#meraki-firmware-status)) |
 | Online / alerting / offline status, LAN and public IP | Organization device statuses |
 | LAN links and ports | Network link-layer topology, per-device LLDP/CDP |
 | Non-Meraki neighbors (core switches, ISP routers) | LLDP/CDP |

@@ -42,10 +42,10 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.drivers.base import upgrade_image_platform
 from netcontrol.integrations.apc import nmc_cli
 from netcontrol.integrations.apc.firmware import (
     BLOCKED,
-    DEVICE_TYPE,
     IMAGE_PLATFORM,
     MANUAL,
     MAX_FIRMWARE_FILE_BYTES,
@@ -92,7 +92,7 @@ def _now() -> str:
 
 
 async def is_ups_device(dev: dict) -> bool:
-    return await _up()._resolve_device_type(dev) == DEVICE_TYPE
+    return upgrade_image_platform(await _up()._resolve_device_type(dev)) == IMAGE_PLATFORM
 
 
 async def campaign_mix_error(host_ids: list[int], ad_hoc_ips: list[str]) -> str | None:
@@ -106,7 +106,9 @@ async def campaign_mix_error(host_ids: list[int], ad_hoc_ips: list[str]) -> str 
     if not host_ids:
         return None
     hosts = await db.get_hosts_by_ids(list(host_ids))
-    ups = [h for h in hosts if (h.get("device_type") or "") == DEVICE_TYPE]
+    ups = [
+        h for h in hosts if upgrade_image_platform(h.get("device_type") or _up()._DEFAULT_DEVICE_TYPE) == IMAGE_PLATFORM
+    ]
     if not ups:
         return None
     others = len(hosts) - len(ups) + len([ip for ip in ad_hoc_ips if ip.strip()])
