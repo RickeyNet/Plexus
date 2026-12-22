@@ -107,7 +107,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/network_objects.py:update_vrf` uses `get_vrf` · `PUT /api/ipam/vrfs/{vrf_id}` ← `api/networkObjects.ts:useUpdateVrf` (used by `pages/Ipam/NetworkObjectModals.tsx`)
   - `netcontrol/routes/routing.py:_instance_values` uses `get_vrf`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._load_vrfs` uses `list_vrfs`
-- Candidate tests: `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_db.py`, `tests/test_batched_writes.py`, `tests/test_ipam_allocate.py` (+7)
+- Candidate tests: `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_db.py`, `tests/test_batched_writes.py`, `tests/test_ipam_allocate.py` (+8)
 
 ## `ipam_pending_allocations`
 

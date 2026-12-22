@@ -82,15 +82,17 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 ## `virtual_machines`
 
 - Created in: 0100_add_virtualization
-- Queries (11):
+- Queries (12):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
   - `routes/db/virtualization.py` (11): `create_virtual_machine`, `delete_virtual_machine`, `find_cluster_by_cloud_key` (+8)
-- Callers (20 in 3 files):
+- Callers (21 in 4 files):
   - `netcontrol/graphql_api/context.py`: `(module)`
   - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam.py`: `ipam_reclaimable_api`
   - `netcontrol/routes/virtualization.py` (18): `_catalog_counts`, `_claim`, `_cloud_cluster` (+15)
-- Routes (7): `GET /api/virtualization/clusters`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/hosts/{host_id}/clusters`, `GET /api/virtualization/virtual-machines`, `POST /api/virtualization/virtual-machines`, `DELETE /api/virtualization/virtual-machines/{vm_id}` (+1)
-- Requested by (6): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useClusters`, `api/virtualization.ts:useDeleteVirtualMachine`, `api/virtualization.ts:useHostClusters`, `api/virtualization.ts:useSaveVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
-- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`
+- Routes (8): `GET /api/ipam/reclaimable`, `GET /api/virtualization/clusters`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/hosts/{host_id}/clusters`, `GET /api/virtualization/virtual-machines`, `POST /api/virtualization/virtual-machines` (+2)
+- Requested by (7): `api/ipam.ts:useIpamReclaimable`, `api/virtualization.ts:useCluster`, `api/virtualization.ts:useClusters`, `api/virtualization.ts:useDeleteVirtualMachine`, `api/virtualization.ts:useHostClusters`, `api/virtualization.ts:useSaveVirtualMachine` (+1)
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`, `tests/test_ipam_reclaimable.py`
 
 ## `vlan_definitions`
 
@@ -151,31 +153,25 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 ## `vm_interface_addresses`
 
 - Created in: 0100_add_virtualization
-- Queries (2):
+- Queries (3):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
   - `routes/db/virtualization.py`: `_with_addresses`, `replace_vm_interface_addresses`
-- Callers (1):
+- Callers (2):
+  - `netcontrol/routes/ipam.py:ipam_reclaimable_api` uses `list_reclaimable_allocations` · `GET /api/ipam/reclaimable` ← `api/ipam.ts:useIpamReclaimable` (used by `pages/Ipam/PossiblyUnused.tsx`)
   - `netcontrol/routes/virtualization.py:_sync_interfaces` uses `replace_vm_interface_addresses`
+- Candidate tests: `tests/test_ipam_reclaimable.py`
 
 ## `vm_interfaces`
 
 - Created in: 0100_add_virtualization
-- Queries (8):
+- Queries (9):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
   - `routes/db/virtualization.py` (8): `create_vm_interface`, `delete_vm_interface`, `get_virtual_machine` (+5)
-- Callers (13 in 3 files):
+- Callers (14 in 4 files):
   - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._load_vm_interfaces`
   - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam.py`: `ipam_reclaimable_api`
   - `netcontrol/routes/virtualization.py` (10): `_require_vm`, `_sync_interfaces`, `_vm_interface` (+7)
-- Routes (7): `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces`, `DELETE /api/virtualization/virtual-machines/{vm_id}/interfaces/{interface_id}` (+1)
-- Requested by (5): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
-- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`
-
-## `vrf_route_targets`
-
-- Created in: 0110_add_ipam_and_device_model_gaps
-- Queries (3):
-  - `routes/db/ipam_model.py`: `get_route_targets_by_vrf_ids`, `list_route_target_vrfs`, `set_vrf_route_targets`
-- Callers (3):
-  - `netcontrol/graphql_api/context.py:GraphQLContext.vrf_route_targets` uses `get_route_targets_by_vrf_ids`
-  - `netcontrol/routes/ipam_model.py:get_route_target` uses `list_route_target_vrfs` · `GET /api/ipam/route-targets/{rt_id}` ← `api/dcim.ts:useDcimRecord` (used by `pages/Ipam/IpamRecordsTabs.tsx`)
-  - `netcontrol/routes/ipam_model.py:set_vrf_route_targets` uses `set_vrf_route_targets` · `PUT /api/ipam/vrfs/{vrf_id}/route-targets` ← `api/networkObjects.ts:useSetVrfRouteTargets` (used by `pages/Ipam/VrfRouteTargetsModal.tsx`)
-- Candidate tests: `tests/test_graphql_models.py`
+- Routes (8): `GET /api/ipam/reclaimable`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces` (+2)
+- Requested by (6): `api/ipam.ts:useIpamReclaimable`, `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`, `tests/test_ipam_reclaimable.py`

@@ -325,12 +325,12 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `vendor_alert_feeds`: created in 0132_add_vendor_alerts; used by db/vendor_alerts
 - `vendor_alerts`: created in 0132_add_vendor_alerts; used by db/monitoring, db/vendor_alerts
 - `vendor_oid_registry`: created in base schema; used by db/metrics
-- `virtual_machines`: created in 0100_add_virtualization; used by db/virtualization
+- `virtual_machines`: created in 0100_add_virtualization; used by db/ipam, db/virtualization
 - `vlan_definitions`: created in 0042_add_audit_report_tables; used by db/network_objects, db/topology
 - `vlan_groups`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects
 - `vlans`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam_model, db/network_objects, db/virtualization
-- `vm_interface_addresses`: created in 0100_add_virtualization; used by db/virtualization
-- `vm_interfaces`: created in 0100_add_virtualization; used by db/virtualization
+- `vm_interface_addresses`: created in 0100_add_virtualization; used by db/ipam, db/virtualization
+- `vm_interfaces`: created in 0100_add_virtualization; used by db/ipam, db/virtualization
 - `vrf_route_targets`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam, db/ipam_model, db/network_objects, db/routing, db/virtualization
 - `webhook_deliveries`: created in 0092_add_webhooks; used by db/webhooks

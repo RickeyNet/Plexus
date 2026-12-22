@@ -493,8 +493,10 @@ bulk removal.
 `GET /api/ipam/reclaimable?days=30` lists the local allocations that may be free
 to reclaim: recorded more than `days` days ago, while no source has
 [seen the address](#addresses-seen-on-the-network) in that time and no
-inventory host or device interface has it. Interface addresses come from a
-device's stored configuration and from what discovery read over SNMP.
+inventory host, device interface or recorded virtual machine has it. Interface
+addresses come from a device's stored configuration and from what discovery
+read over SNMP. A virtual machine counts by its primary IPv4 and IPv6 address
+and by the addresses of its interfaces.
 
 **This is a hint, not proof that an address is free.** A device that is
 switched off, answers only now and then, or is somewhere Plexus does not look

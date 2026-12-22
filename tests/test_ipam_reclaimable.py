@@ -207,6 +207,44 @@ def test_an_interface_address_learned_over_snmp_is_not_listed(admin, router):
     assert _listed(admin) == ["192.0.2.61", "192.0.2.61"]
 
 
+def test_an_address_of_a_recorded_virtual_machine_is_not_listed(admin, router):
+    """A primary address has no VRF, so it may be in any; an interface
+    address is in the VRF of its interface."""
+    _arp(router, "192.0.2.77", interface="Vlan30")  # blue is not silent
+    _arp(router, "2001:db8:0:10::1")  # nor is V6
+    for last in (60, 61, 62):
+        _allocate(admin, f"192.0.2.{last}")
+        _allocate(admin, f"192.0.2.{last}", vrf_name="blue")
+    _allocate(admin, "2001:db8:0:10::60", subnet=V6)
+    _allocate(admin, "2001:db8:0:10::61", subnet=V6)
+    every = ["192.0.2.60", "192.0.2.60", "192.0.2.61", "192.0.2.61", "192.0.2.62", "192.0.2.62"]
+    assert _listed(admin) == [*every, "2001:db8:0:10::60", "2001:db8:0:10::61"]
+
+    api = "/api/virtualization"
+    resp = admin.post(f"{api}/cluster-types", json={"name": "hypervisor"})
+    assert resp.status_code == 201, resp.text
+    resp = admin.post(f"{api}/clusters", json={"name": "cl-east", "cluster_type_id": resp.json()["id"]})
+    assert resp.status_code == 201, resp.text
+    vm = {"name": "web-01", "cluster_id": resp.json()["id"], "status": "offline"}
+    vm |= {"primary_ip4": "192.0.2.60", "primary_ip6": "2001:db8:0:10::60"}
+    resp = admin.post(f"{api}/virtual-machines", json=vm)
+    assert resp.status_code == 201, resp.text
+    assert _listed(admin) == ["192.0.2.61", "192.0.2.61", "192.0.2.62", "192.0.2.62", "2001:db8:0:10::61"]
+
+    red = admin.post("/api/ipam/vrfs", json={"name": "red"})
+    assert red.status_code == 201, red.text
+    interfaces = f"{api}/virtual-machines/{resp.json()['id']}/interfaces"
+    for name, vrf_id, address in (("eth0", red.json()["id"], "192.0.2.61/24"), ("eth1", None, "192.0.2.62/24")):
+        made = admin.post(interfaces, json={"name": name, "vrf_id": vrf_id, "addresses": [address]})
+        assert made.status_code == 201, made.text
+    # .61 is in red, which may be the allocation with no VRF but not the one
+    # in blue; .62 is on an interface with no VRF, so in any.
+    assert [(a["address"], a["vrf_name"]) for a in _get(admin)["allocations"]] == [
+        ("192.0.2.61", "blue"),
+        ("2001:db8:0:10::61", ""),
+    ]
+
+
 def test_silent_subnets_are_left_out_and_counted(admin, router):
     _allocate(admin, "198.51.100.5", subnet=QUIET)
     _allocate(admin, "198.51.100.6", subnet=QUIET)

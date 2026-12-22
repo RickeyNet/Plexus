@@ -3243,8 +3243,8 @@ async def list_reclaimable_allocations(
 ) -> dict:
     """``allocations``: the local allocations (the built-in source's)
     recorded more than ``days`` days ago whose address no source saw in that
-    time (``_seen_filters``) and no inventory host or device interface has,
-    by address; and ``silent_subnets``, how many subnets of such allocations
+    time (``_seen_filters``) and no inventory host, device interface or
+    recorded virtual machine has, by address; and ``silent_subnets``, how many subnets of such allocations
     were left out because nothing at all was seen in them (in their VRF):
     there Plexus may simply not be looking. ``current_only``:
     ``SEEN_CURRENT_ONLY``.
@@ -3272,6 +3272,19 @@ async def list_reclaimable_allocations(
         # The other addresses of a device, learned over SNMP: all there is of
         # one without a stored configuration. They have no VRF.
         cursor = await db.execute("SELECT ip_address FROM host_ip_aliases")
+        hosts += rows_to_list(await cursor.fetchall())
+        # A recorded virtual machine: its primary addresses (no VRF, so they
+        # may be in any) and those of its interfaces, in the interface's VRF.
+        cursor = await db.execute(
+            """SELECT primary_ip4 AS ip_address, '' AS vrf_name FROM virtual_machines WHERE primary_ip4 != ''
+               UNION ALL
+               SELECT primary_ip6, '' FROM virtual_machines WHERE primary_ip6 != ''
+               UNION ALL
+               SELECT a.address, COALESCE(v.name, '')
+               FROM vm_interface_addresses a
+               JOIN vm_interfaces i ON i.id = a.vm_interface_id
+               LEFT JOIN vrfs v ON v.id = i.vrf_id"""
+        )
         hosts += rows_to_list(await cursor.fetchall())
         interface_vrfs = {(int(r["host_id"]), interface_key(str(r["interface"]))): _vrf_of(r) for r in interfaces}
         seen_pairs = await _seen_addresses(db, days=days, interface_vrfs=interface_vrfs)
