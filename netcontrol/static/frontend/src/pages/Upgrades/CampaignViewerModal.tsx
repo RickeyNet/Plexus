@@ -36,6 +36,7 @@ import {
   formatEta,
   formatScheduledTime,
   campaignShowsCpld,
+  campaignSupportsStep,
   commitWaitText,
   isAwaitingCommit,
   OVERRIDE_REASON_MAX,
@@ -1066,7 +1067,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                 <button
                   className="btn btn-sm btn-secondary"
                   onClick={() => requestPhase('verify_prestage')}
-                  disabled={isRunning}
+                  disabled={isRunning || !campaignSupportsStep(devices, 'verify')}
                   title="Read-only: re-check each switch (target version running, or image on flash with matching MD5 and expanded) and update its checkmarks. Nothing is copied or reloaded."
                 >
                   Check status
@@ -1113,7 +1114,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => requestPhase('prestage')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'prestage')}
                   >
                     Run prestage
                   </button>
@@ -1128,7 +1129,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => requestPhase('transfer')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'transfer')}
                   >
                     Run transfer
                   </button>
@@ -1154,14 +1155,14 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-danger"
                     onClick={() => requestPhase('activate')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'activate')}
                   >
                     {steps.activateNow}
                   </button>
                   <button
                     className="btn btn-sm btn-secondary"
                     onClick={() => requestPhase('activate', true)}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'activate')}
                   >
                     Schedule…
                   </button>
@@ -1176,7 +1177,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => requestPhase('verify')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'verify')}
                   >
                     Verify upgrade
                   </button>

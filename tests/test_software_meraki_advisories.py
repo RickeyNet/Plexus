@@ -383,17 +383,8 @@ def test_moving_a_meraki_record_keeps_its_exploited_fields_and_acknowledged_aler
     assert not [e for e in fake.sent[sent_before:] if "mx-old" in e["dedup_key"]]
 
 
-def test_scheduled_pass_runs_meraki_searches_when_cisco_sync_is_off(api, monkeypatch):
-    """Meraki advisories on, Cisco PSIRT sync off, credentials stored: one
-    scheduled pass searches the Meraki families and asks no OS-type query."""
-    fake = _setup(api, monkeypatch)
-    ios_entry = {**_entry("sw-1", "ios-xe", "17.9.4"), "device_key": "inventory:1", "source": "inventory"}
-    asyncio.run(
-        db_module.replace_software_versions(
-            [_entry("mx-old", "meraki-mx", "18.107.1"), _entry("mr-1", "meraki-mr", "30.5"), ios_entry]
-        )
-    )
-    assert api.get("/api/software/settings").json()["settings"]["psirt_enabled"] is False
+def _one_scheduled_pass(monkeypatch) -> dict:
+    """Run the refresh loop until it has synced once; the stored settings."""
 
     async def _no_refresh(*, notify: bool = True) -> dict:
         return {}
@@ -414,5 +405,33 @@ def test_scheduled_pass_runs_meraki_searches_when_cisco_sync_is_off(api, monkeyp
             await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(_one_pass())
+    return asyncio.run(db_module.get_software_settings())
+
+
+def test_scheduled_pass_runs_meraki_searches_when_cisco_sync_is_off(api, monkeypatch):
+    """Meraki advisories on, Cisco PSIRT sync off, credentials stored: one
+    scheduled pass searches the Meraki families and asks no OS-type query."""
+    fake = _setup(api, monkeypatch)
+    ios_entry = {**_entry("sw-1", "ios-xe", "17.9.4"), "device_key": "inventory:1", "source": "inventory"}
+    asyncio.run(
+        db_module.replace_software_versions(
+            [_entry("mx-old", "meraki-mx", "18.107.1"), _entry("mr-1", "meraki-mr", "30.5"), ios_entry]
+        )
+    )
+    assert api.get("/api/software/settings").json()["settings"]["psirt_enabled"] is False
+
+    raw = _one_scheduled_pass(monkeypatch)
     assert sorted(fake.product_calls) == ["Meraki MR", "Meraki MX"]  # no OSType query
-    assert (asyncio.run(db_module.get_software_settings())).get("psirt_last_sync_status") == "completed"
+    assert raw.get("psirt_last_sync_status") == "completed"
+    message = raw["psirt_last_sync_message"]
+    assert message.startswith("2 Meraki family search(es), ") and "version(s) checked" not in message
+
+
+def test_scheduled_pass_with_cisco_sync_off_and_no_meraki_device_says_so(api, monkeypatch):
+    fake = _setup(api, monkeypatch)
+    asyncio.run(db_module.replace_software_versions([_entry("sw-1", "ios-xe", "17.9.4")]))
+
+    raw = _one_scheduled_pass(monkeypatch)
+    assert fake.product_calls == []
+    assert raw.get("psirt_last_sync_status") == "completed"
+    assert raw["psirt_last_sync_message"] == "No Meraki devices to check"
