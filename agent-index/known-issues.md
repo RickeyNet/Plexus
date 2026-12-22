@@ -12,7 +12,6 @@ privately.
 
 | Area | Issue | Where |
 |------|-------|-------|
-| Frontend | At 768px wide and narrower the closed sidebar's backdrop is still laid over the page (`display: block`, `opacity: 0`, pointer events on), so it takes the taps meant for the page under it. Seen with the sidebar layout on the IPAM page at 375px. | `.sidebar-backdrop` in `netcontrol/static/css/style.css`, `netcontrol/static/frontend/src/App.tsx` |
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
 | Settings | A non-admin who holds `credentials` sees the Secret variables section under Authentication, but its list call is admin only, so it shows "Failed to load secret variables: 403 Admin access required". The section should be hidden for non-admins. | `netcontrol/static/frontend/src/pages/Settings/DeviceCredentialsSections.tsx`, `netcontrol/routes/secret_variables.py` |
 | Remote pollers | A new poll result key is dropped by the central server unless it is added to `extra_result_keys()` (or `_CORE_KEYS`). Not a bug today; a trap for new metrics. | `netcontrol/remote_poller_protocol.py` |
