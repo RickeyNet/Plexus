@@ -27,11 +27,13 @@ Meraki firmware names ("wired-18-107-2"), and ignores what it cannot read.
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
+from netcontrol.integrations.software.cve_enrichment import CveFeedError, cve_ids
 from netcontrol.integrations.software.versions import (
     CONFIRMED,
     EVERY_VERSION,
@@ -418,3 +420,170 @@ async def advisory_with_meraki_versions(
 ) -> dict[str, Any]:
     """``meraki_affected`` for ``advisory``, fetching its CSAF document first."""
     return meraki_affected(advisory, await fetch_csaf(advisory, transport=transport))
+
+
+# ── NVD second source ────────────────────────────────────────────────────────
+#
+# NVD names Meraki firmware in CPEs in three shapes, none of which is assumed:
+#   * ``meraki_mx_firmware``       the family, with a version or a range in the
+#                                  CPE or its ``versionStart/End`` fields
+#                                  (NVD may spell it as a date);
+#   * ``meraki_mx_13_firmware``    one release series, version ``13.32``;
+#   * ``meraki_mx64_firmware``     one model, usually with no version (``-``).
+# A range found here fills only a family the advisory's CSAF gave no version
+# for; a vendor range is never replaced.
+
+_CPE_PRODUCT_RE = re.compile(
+    r"^meraki_(" + "|".join(FAMILY_PLATFORMS) + r")(?:_(\d+)|(\d[a-z0-9]*))?_firmware$", re.IGNORECASE
+)
+_DATE_VERSION_RE = re.compile(r"^\d{4}-?\d{2}-?\d{2}$")
+_NVD_MAX_FAILURES = 3
+_BOUNDS = (
+    ("versionStartIncluding", ">="),
+    ("versionStartExcluding", ">"),
+    ("versionEndIncluding", "<="),
+    ("versionEndExcluding", "<"),
+)
+
+
+def _cpe_version_spec(version: str) -> str:
+    """A tracker specification for one CPE version (``13.32`` is the release
+    series ``13.32.*``; a full release is itself), ``""`` when it is no
+    firmware version (a date, ``-``, ``*`` or text)."""
+    version = version.strip()
+    if not version or version in {"-", "*"} or _DATE_VERSION_RE.match(version):
+        return ""
+    if not re.fullmatch(r"\d+(?:\.\d+)*", version):
+        return ""
+    return f"{version}.*" if version.count(".") < 2 else version
+
+
+def _cpe_range_spec(match: dict[str, Any]) -> str:
+    parts = []
+    for key, symbol in _BOUNDS:
+        bound = str(match.get(key) or "").strip()
+        if not bound:
+            continue
+        if not re.fullmatch(r"\d+(?:\.\d+)*", bound):  # a date or text
+            return ""
+        parts.append(f"{symbol}{bound}")
+    spec = ",".join(parts)
+    return spec if spec and not validate_version_spec(spec) else ""
+
+
+def _cpe_matches(node: Any, depth: int = 0) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    if not isinstance(node, dict) or depth > _MAX_DEPTH:
+        return found
+    for match in _list(node.get("cpeMatch")):
+        if isinstance(match, dict):
+            found.append(match)
+    for child in _list(node.get("children")):
+        found.extend(_cpe_matches(child, depth + 1))
+    return found
+
+
+def meraki_cpe_versions(body: Any) -> dict[str, dict[str, list[str]]]:
+    """What one NVD CVE answer says about Meraki firmware, per platform:
+    ``{"meraki-mx": {"affected_versions": [...], "models": ["mx64"]}}``.
+    A versioned or ranged CPE gives specifications; a per-model CPE with no
+    version gives only the model. A CPE that is not Cisco Meraki firmware,
+    names an unknown family, or carries no readable version is ignored.
+    Never raises on a bad answer."""
+    result: dict[str, dict[str, list[str]]] = {}
+    for item in _list(_dict(body).get("vulnerabilities")):
+        cve = _dict(_dict(item).get("cve"))
+        for config in _list(cve.get("configurations")):
+            for node in _list(_dict(config).get("nodes")):
+                for match in _cpe_matches(node):
+                    if match.get("vulnerable") is False:
+                        continue
+                    _read_cpe_match(match, result)
+    return {platform: item for platform, item in sorted(result.items())}
+
+
+def _read_cpe_match(match: dict[str, Any], result: dict[str, dict[str, list[str]]]) -> None:
+    fields = str(match.get("criteria") or "").split(":")
+    # cpe:2.3:<part>:<vendor>:<product>:<version>:...
+    if len(fields) < 6 or fields[0] != "cpe" or fields[3].lower() != "cisco":
+        return
+    product = _CPE_PRODUCT_RE.match(fields[4])
+    if not product:
+        return
+    family, series, model = product.group(1).lower(), product.group(2), product.group(3)
+    platform = FAMILY_PLATFORMS[family]
+    spec = _cpe_range_spec(match) or _cpe_version_spec(fields[5])
+    if not spec and not model:
+        return  # a family or series with no readable version says nothing
+    entry = result.setdefault(platform, {"affected_versions": [], "models": []})
+    if spec:
+        _add_unique(entry["affected_versions"], [spec])
+    else:
+        _add_unique(entry["models"], [f"{family}{model}".lower()])
+
+
+class NvdVersionSource:
+    """NVD's version data for Meraki CVEs during one sync.
+
+    ``fetch`` is an NVD client's ``fetch`` (pacing, key and retries are its
+    own); at most ``budget`` CVEs are asked; an answer is kept for the run.
+    A failure never raises: the CVE is skipped and told in ``errors``, and
+    the source stops after a refusal or repeated failures."""
+
+    def __init__(self, fetch: Callable[[str], Awaitable[Any]], budget: int) -> None:
+        self._fetch = fetch
+        self._budget = max(0, int(budget))
+        self._answers: dict[str, dict[str, dict[str, list[str]]] | None] = {}
+        self._failures = 0
+        self._stopped = False
+        self.errors: list[str] = []
+
+    async def versions(self, cve: str) -> dict[str, dict[str, list[str]]]:
+        if cve in self._answers:
+            return self._answers[cve] or {}
+        if self._stopped or self._budget <= 0:
+            return {}
+        self._budget -= 1
+        try:
+            answer: dict[str, dict[str, list[str]]] | None = meraki_cpe_versions(await self._fetch(cve))
+            self._failures = 0
+        except CveFeedError as exc:
+            answer = None
+            self._failures += 1
+            self.errors.append(f"NVD {cve}: {exc}")
+            if exc.rate_limited or self._failures >= _NVD_MAX_FAILURES:
+                self._stopped = True
+        self._answers[cve] = answer
+        return answer or {}
+
+
+async def fill_ranges_from_nvd(
+    found: dict[str, Any], advisory: dict[str, Any], source: NvdVersionSource
+) -> dict[str, Any]:
+    """``found`` (``meraki_affected``) with the versions NVD gives for the
+    advisory's CVEs added to each family the CSAF left unconfirmed. A family
+    that already has a range is returned unchanged. A family with only a
+    per-model CPE stays unconfirmed, narrowed to the model when one model is
+    named (``product_match``). Nothing from NVD leaves it unconfirmed."""
+    platforms = found.get("platforms") or {}
+    open_platforms = [p for p, item in platforms.items() if item.get("match_confidence") != CONFIRMED]
+    cves = cve_ids(advisory.get("cves"))
+    if not open_platforms or not cves:
+        return found
+    gathered: dict[str, dict[str, list[str]]] = {}
+    for cve in cves:
+        for platform, item in (await source.versions(cve)).items():
+            entry = gathered.setdefault(platform, {"affected_versions": [], "models": []})
+            _add_unique(entry["affected_versions"], item["affected_versions"])
+            _add_unique(entry["models"], item["models"])
+    filled = {platform: dict(item) for platform, item in platforms.items()}
+    for platform in open_platforms:
+        nvd = gathered.get(platform)
+        if not nvd:
+            continue
+        if nvd["affected_versions"]:
+            filled[platform].update(affected_versions=nvd["affected_versions"], match_confidence=CONFIRMED)
+        elif len(nvd["models"]) == 1:
+            filled[platform]["product_match"] = nvd["models"][0]
+    confirmed = bool(filled) and all(p["match_confidence"] == CONFIRMED for p in filled.values())
+    return {**found, "platforms": filled, "match_confidence": CONFIRMED if confirmed else UNCONFIRMED}

@@ -99,7 +99,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_ghsa.py`: `_withdraw`, `sync`
 - Routes (8): `GET /api/software/advisories`, `POST /api/software/advisories`, `POST /api/software/advisories/import`, `DELETE /api/software/advisories/{advisory_id}`, `PUT /api/software/advisories/{advisory_id}`, `GET /api/software/alerts` (+2)
 - Requested by (5): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useImportSoftwareAdvisories`, `api/software.ts:useSaveSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+4)
+- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+5)
 
 ## `software_alerts`
 
@@ -148,7 +148,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_eol.py:_warn_days` uses `get_software_settings`
   - `netcontrol/routes/software_ghsa.py:sync` uses `set_software_settings`
   - `netcontrol/trace_source.py:trace_sources` uses `get_software_settings`
-- Candidate tests: `tests/test_cve_enrichment.py`, `tests/test_path_tests.py`, `tests/test_software.py`, `tests/test_software_connectivity.py`, `tests/test_app_monitors.py`, `tests/test_software_lifecycle.py` (+1)
+- Candidate tests: `tests/test_cve_enrichment.py`, `tests/test_path_tests.py`, `tests/test_software.py`, `tests/test_software_connectivity.py`, `tests/test_app_monitors.py`, `tests/test_meraki_nvd.py` (+2)
 
 ## `software_version_history`
 

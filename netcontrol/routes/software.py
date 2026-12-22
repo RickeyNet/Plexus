@@ -43,6 +43,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -54,6 +55,7 @@ from netcontrol.integrations import apps as app_monitors
 from netcontrol.integrations.apc.snmp import STATUS_KIND as UPS_STATUS_KIND
 from netcontrol.integrations.pathtrace.source_user import clean_source_user
 from netcontrol.integrations.provider_keys import provider_key
+from netcontrol.integrations.software.cve_enrichment import CveFeedError
 from netcontrol.integrations.software.lifecycle import (
     MAX_WARN_DAYS,
     WARN_DAYS_SETTING,
@@ -62,8 +64,10 @@ from netcontrol.integrations.software.lifecycle import (
 )
 from netcontrol.integrations.software.meraki_advisories import (
     FAMILY_PLATFORMS,
+    NvdVersionSource,
     advisory_with_meraki_versions,
     families_in_text,
+    fill_ranges_from_nvd,
 )
 from netcontrol.integrations.software.psirt import OS_TYPES, PsirtApiError, PsirtClient
 from netcontrol.integrations.software.versions import (
@@ -145,6 +149,7 @@ SETTING_DEFAULTS = {
     "psirt_client_id": "",
     "psirt_interval_seconds": str(DEFAULT_PSIRT_INTERVAL),
     "meraki_advisories_enabled": "false",
+    "meraki_nvd_enabled": "false",
     "meraki_max_pages": str(DEFAULT_MERAKI_MAX_PAGES),
     WARN_DAYS_SETTING: "60",
     **software_ghsa.SETTING_DEFAULTS,
@@ -233,6 +238,7 @@ class SettingsBody(BaseModel):
     psirt_interval_seconds: int | None = None
     # Also ask Cisco about the Meraki families of the tracked devices.
     meraki_advisories_enabled: bool | None = None
+    meraki_nvd_enabled: bool | None = None
     meraki_max_pages: int | None = None
     # Days before a release series' end of life that it counts as ending.
     eol_warn_days: int | None = None
@@ -363,6 +369,7 @@ def _public_settings(raw: dict[str, str]) -> dict[str, Any]:
             raw.get("psirt_interval_seconds"), DEFAULT_PSIRT_INTERVAL, MIN_PSIRT_INTERVAL, MAX_REFRESH_INTERVAL * 4
         ),
         "meraki_advisories_enabled": _true(raw.get("meraki_advisories_enabled")),
+        "meraki_nvd_enabled": _true(raw.get("meraki_nvd_enabled")),
         "meraki_max_pages": _clamp(raw.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
         "psirt_last_sync_at": raw.get("psirt_last_sync_at") or "",
         "psirt_last_sync_status": raw.get("psirt_last_sync_status") or "",
@@ -663,13 +670,18 @@ def _meraki_queries(devices: list[dict]) -> list[tuple[str, str]]:
     return [(platform, f"Meraki {letters[platform]}") for platform in tracked]
 
 
-async def _store_meraki_advisory(advisory: dict[str, Any], stored: dict[str, dict]) -> int:
+async def _store_meraki_advisory(
+    advisory: dict[str, Any], stored: dict[str, dict], nvd: NvdVersionSource | None = None
+) -> int:
     """Store one Meraki advisory answered by the product search, one record
     per family it names (``<id>:<platform>`` when it names several, each
     family having its own affected versions; the plain ID for one), by ID, so
     a second run replaces rather than adds. Returns the records written."""
     base = advisory["advisory_id"]
     found = await advisory_with_meraki_versions(advisory, transport=_CSAF_TRANSPORT)
+    if nvd is not None:
+        # Second source: only families the CSAF left without a range.
+        found = await fill_ranges_from_nvd(found, advisory, nvd)
     platforms = found["platforms"]
     wanted: dict[str, str] = {}
     # The plain ID belongs to a record of another source (an advisory that
@@ -688,6 +700,7 @@ async def _store_meraki_advisory(advisory: dict[str, Any], stored: dict[str, dic
                 "advisory_id": advisory_id,
                 "source": MERAKI_ADVISORY_SOURCE,
                 "platform": platform,
+                "product_match": item.get("product_match") or "",
                 "affected_versions": item["affected_versions"],
                 "fixed_versions": fixed,
                 "bug_ids": normalize_bug_ids(advisory.get("bug_ids") or [])[0],
@@ -711,7 +724,13 @@ async def _store_meraki_advisory(advisory: dict[str, Any], stored: dict[str, dic
 
 
 async def _sync_meraki_advisories(
-    client: PsirtClient, devices: list[dict], max_pages: int, errors: list[str], job_id: str, done: int
+    client: PsirtClient,
+    devices: list[dict],
+    max_pages: int,
+    errors: list[str],
+    job_id: str,
+    done: int,
+    nvd: NvdVersionSource | None = None,
 ) -> int:
     """Ask Cisco for the advisories of each tracked Meraki family and store
     them. A failed query only skips its family. Returns the records written."""
@@ -734,8 +753,26 @@ async def _sync_meraki_advisories(
             if not any(named) or advisory["advisory_id"] in seen:
                 continue
             seen.add(advisory["advisory_id"])
-            written += await _store_meraki_advisory(advisory, stored)
+            written += await _store_meraki_advisory(advisory, stored, nvd)
     return written
+
+
+async def _meraki_nvd_source(raw: dict[str, str], stack: AsyncExitStack, errors: list[str]) -> NvdVersionSource | None:
+    """NVD as the second source of Meraki version ranges: only when the
+    Meraki NVD setting and CVE enrichment are both on (no request is made
+    otherwise). A refused address or unreadable key skips it and says why."""
+    if not _true(raw.get("meraki_nvd_enabled")):
+        return None
+    try:
+        opened = await software_cve.open_nvd_client(raw)
+    except CveFeedError as exc:
+        errors.append(f"NVD: {exc}")
+        return None
+    if opened is None:
+        return None
+    client, budget = opened
+    await stack.enter_async_context(client)
+    return NvdVersionSource(client.fetch, budget)
 
 
 async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
@@ -803,14 +840,19 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
                     )
                     found += 1
             if meraki_queries:
-                meraki_found = await _sync_meraki_advisories(
-                    client,
-                    devices,
-                    _clamp(raw_settings.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
-                    errors,
-                    job_id,
-                    len(targets),
-                )
+                async with AsyncExitStack() as stack:
+                    nvd = await _meraki_nvd_source(raw_settings, stack, errors)
+                    meraki_found = await _sync_meraki_advisories(
+                        client,
+                        devices,
+                        _clamp(raw_settings.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
+                        errors,
+                        job_id,
+                        len(targets),
+                        nvd,
+                    )
+                    if nvd is not None:
+                        errors.extend(nvd.errors[:5])
         background_jobs.update_progress(job_id, phase="matching", done=len(targets) + len(meraki_queries))
         alerts = await evaluate_software_alerts(notify=True)
         if errors:
@@ -1283,6 +1325,8 @@ async def update_settings_api(body: SettingsBody, request: Request):
         values["psirt_interval_seconds"] = str(body.psirt_interval_seconds)
     if body.meraki_advisories_enabled is not None:
         values["meraki_advisories_enabled"] = "true" if body.meraki_advisories_enabled else "false"
+    if body.meraki_nvd_enabled is not None:
+        values["meraki_nvd_enabled"] = "true" if body.meraki_nvd_enabled else "false"
     if body.meraki_max_pages is not None:
         if not 1 <= body.meraki_max_pages <= MAX_MERAKI_MAX_PAGES:
             raise HTTPException(

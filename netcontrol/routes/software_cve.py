@@ -190,6 +190,21 @@ def _api_key(raw: dict[str, str]) -> str:
         raise CveFeedError("The stored NVD API key cannot be decrypted; enter it again") from exc
 
 
+async def open_nvd_client(raw: dict[str, str]) -> tuple[NvdClient, int] | None:
+    """An NVD client configured as enrichment's (address, API key, pace) and
+    the lookups one run may make with it; ``None`` while CVE enrichment is
+    off. Use it as an async context manager. Raises :class:`CveFeedError`
+    for a refused address or an unreadable key."""
+    if not _enabled(raw):
+        return None
+    nvd_url, _kev_url = await _feed_urls(raw)
+    api_key = _api_key(raw)
+    client = NvdClient(
+        base_url=nvd_url, api_key=api_key, requests_per_second=_REQUESTS_PER_SECOND, transport=_TRANSPORT
+    )
+    return client, max_lookups_per_run(bool(api_key))
+
+
 def _progress(job_id: str | None, **fields: Any) -> None:
     if job_id:
         background_jobs.update_progress(job_id, **fields)
