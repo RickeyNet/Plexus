@@ -75,8 +75,25 @@ slot, and a copy overwrites the slot it targets [extract].
 3. The **target** is always the slot the switch did **not** boot from, so the
    running release stays on the switch as the way back. The option `dest_path`
    does not apply.
-4. An event names what the copy replaces: "Secondary holds WC.16.08.0001; it
+4. **Never copy onto the slot `Default Boot` names.** A copy cut off there could
+   leave the switch set to boot a broken image. That slot can be the one not
+   booted from: an Activate interrupted before its reload, a boot that fell back,
+   or someone's `boot set-default flash` with no reload yet. If a copy is needed
+   and `Default Boot` names the target slot, or cannot be read, the device is
+   refused and nothing is sent. The message names both slots' versions and says
+   to set the default to the booted slot
+   (`boot set-default flash <booted>` [extract]) and run Prestage again, once the
+   operator knows nobody staged that image on purpose. Plexus does not change
+   `Default Boot` itself here. It reads `show flash` for this just before each
+   copy attempt, retries included. A slot that needs no copy (see Prestage) is
+   not refused.
+5. An event names what the copy replaces: "Secondary holds WC.16.08.0001; it
    will be overwritten".
+
+On a release whose power cycle always boots primary, whatever `Default Boot`
+says (UNCONFIRMED, see Activate and reload), a copy to primary from a switch
+booted from secondary carries the same risk, and step 4 does not cover it.
+Settle it on a lab switch before building Prestage.
 
 A command that reports free flash space, and the largest image each model
 accepts, are UNCONFIRMED. There is no space gate: a copy the switch refuses
@@ -120,7 +137,8 @@ effect here.
 
 ```
 connect -> show version, show flash -> gates (see Refusals)
-  -> pick the slot not booted from -> SFTP put -> image check
+  -> pick the slot not booted from -> Default Boot check -> SFTP put
+  -> image check
   -> stacks: wait for the members to hold the same image
 ```
 
@@ -341,6 +359,7 @@ Each stops the device with a message, before anything on the switch changes.
 | `show version`, `Boot Image` or `show flash` cannot be read | Prestage, Activate |
 | The target version is older than the running one | Prestage, Activate: downgrades are manual in this slice (see Rollback limits) |
 | Already running the target | Not a failure, nothing sent. Marked done only when the comparison is not open; otherwise compared first (see An open comparison) |
+| A copy is needed and `Default Boot` names the target slot, or cannot be read | Prestage |
 | `ip ssh filetransfer` off, or the SFTP session is refused | Prestage |
 | The account does not reach manager level | Prestage, Activate |
 | The target slot fails the image check | Prestage, Activate |
@@ -358,6 +377,7 @@ Each stops the device with a message, before anything on the switch changes.
   reasons, or as unread.
 - *Between setting `Default Boot` and the reload command*: `Default Boot` names
   the new slot with no reload. The next Activate continues with a new `before`.
+  A Prestage that would have to copy onto that slot is refused (Storage check).
   If a power cycle boots the new release first, the comparison is open against
   the stored `before`.
 - *The stale device rows*: `_repair_stale_running_campaign` today changes only
@@ -388,7 +408,9 @@ switch.
 - `tests/test_upgrades_aruba.py` (new): version from the file name, including
   refused names; `show version` and `show flash` parsers; slot choice for each
   booted slot; branch mismatch and downgrade refusals; copy skipped when the
-  slot already matches; a truncated copy fails the image check; a signature
+  slot already matches; no copy when `Default Boot` names the target slot or
+  cannot be read, including when it changes between retries, and no refusal there
+  when the slot already matches; a truncated copy fails the image check; a signature
   answer other than valid fails; the command order of Activate, with nothing
   sent after a failed gate; an unknown prompt puts `Default Boot` back; the
   double boot wait; a stack with a missing member; Hold ticked gives the `warn`
