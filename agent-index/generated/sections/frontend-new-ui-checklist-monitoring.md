@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Observe, Monitoring and the device page: line 1, 193 lines, 15.9 KB
+- New interface feature checklist: Observe, Monitoring and the device page: line 1, 193 lines, 15.8 KB
 - Observe: line 5, 189 lines, 15.6 KB
   - Monitoring (`/monitoring/:tab?/:sub?`): line 7, 123 lines, 9.6 KB
     - Devices: line 21, 17 lines, 1.5 KB
