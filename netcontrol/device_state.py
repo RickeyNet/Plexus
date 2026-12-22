@@ -876,6 +876,8 @@ def _nxos_environment(text: str) -> dict[str, str]:
 
 
 _NXOS_PORT_ROW = re.compile(r"^(?P<port>(?:Eth|Po|port-channel|mgmt)\d[\d/.]*)\s+(?P<rest>\S.*?)\s*$", re.IGNORECASE)
+# Everything up to the status word, for a row where one space sets it off from the reason.
+_NXOS_THROUGH_STATUS = re.compile(r"^.*(?<!\S)(?:down|err-?disabled|\w+err)\s+(?=\S)", re.IGNORECASE)
 
 
 def _nxos_err_disabled(text: str) -> dict[str, str]:
@@ -883,7 +885,7 @@ def _nxos_err_disabled(text: str) -> dict[str, str]:
     column. Every port row counts, whatever its status word, which may name
     the cause (``linkFlapErr``)."""
     rows = (_NXOS_PORT_ROW.match(line) for line in text.splitlines())
-    return {m["port"]: re.split(r"\s{2,}", m["rest"])[-1].lower() for m in rows if m}
+    return {m["port"]: _NXOS_THROUGH_STATUS.sub("", re.split(r"\s{2,}", m["rest"])[-1]).lower() for m in rows if m}
 
 
 _NXOS_READERS = {

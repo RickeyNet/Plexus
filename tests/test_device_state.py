@@ -908,6 +908,19 @@ def test_nxos_err_disabled_keeps_a_port_whose_status_names_the_cause():
     }
 
 
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        ("Eth1/2        --                 linkFlapErr linkFlapErrDisabled", "linkflaperrdisabled"),
+        ("Eth1/2        uplink to the lab down BPDUGuard errDisable", "bpduguard errdisable"),
+        ("Eth1/2        --                 err-disabled BPDUGuard errDisable", "bpduguard errdisable"),
+        ("Eth1/2 link down to lab down BPDUGuard errDisable", "bpduguard errdisable"),
+    ],
+)
+def test_nxos_err_disabled_reason_leaves_out_a_status_one_space_away(row, reason):
+    assert _nxos("err_disabled", row + "\n")["items"] == {"Eth1/2": reason}
+
+
 def test_nxos_per_module_power_does_not_overwrite_the_supplies():
     text = (
         "Power Supply:\nVoltage: 50 Volts\n"
