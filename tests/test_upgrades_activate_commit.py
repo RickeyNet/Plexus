@@ -810,14 +810,19 @@ async def test_commit_pending_install_still_open_fails(_patched) -> None:
 
 
 @pytest.mark.asyncio
-async def test_on_target_but_uncommitted_is_committed(_patched) -> None:
-    conn = _InstallConn(["17.15.05"], [_TARGET_UNCOMMITTED, _TARGET_COMMITTED])
+@pytest.mark.parametrize("activate_status", [None, "running", "pending", "failed"])
+async def test_on_target_but_uncommitted_is_held_not_committed(_patched, activate_status) -> None:
+    """Whatever the earlier run left (cut off, cancelled and reset to
+    pending, failed chassis check, or nothing), no state was compared."""
+    conn = _InstallConn(["17.15.05"], [_TARGET_UNCOMMITTED])
     _patched["holder"]["conn"] = conn
-    await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
-    assert "install commit" in conn.commands
+    dev = {**_DEV, "activate_status": activate_status}
+    await upgrades._device_activate(campaign_id=1, dev=dev, credentials={}, image_map={}, options={})
+    assert "install commit" not in conn.commands
     assert _activate_cmds(conn) == []
-    assert _final_status(_patched["db"], "activate_status") == "completed"
-    assert _final_status(_patched["db"], "verify_status") == "completed"
+    assert _final_status(_patched["db"], "activate_status") == "held"
+    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
+    assert _final_status(_patched["db"], "state_verdict") == "unread"
     assert any("01:12:30 before rollback" in msg for _lvl, msg in _patched["emits"])
 
 
@@ -828,21 +833,6 @@ async def test_on_target_and_committed_skips_as_before(_patched) -> None:
     await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
     assert "install commit" not in conn.commands
     assert _final_status(_patched["db"], "verify_status") == "completed"
-
-
-@pytest.mark.asyncio
-async def test_on_target_commit_failure_fails_with_switch_text(_patched) -> None:
-    conn = _InstallConn(
-        ["17.15.05"],
-        [_TARGET_UNCOMMITTED],
-        commit_output="FAILED: install_commit : commit not allowed",
-    )
-    _patched["holder"]["conn"] = conn
-    await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
-    assert _final_status(_patched["db"], "activate_status") == "failed"
-    _, err = _final_verify_state(_patched["db"])
-    assert "commit not allowed" in err
-    assert not any(w.get("verify_status") == "completed" for w in _patched["db"])
 
 
 @pytest.mark.asyncio
@@ -1312,19 +1302,6 @@ async def test_platform_that_commits_on_activate_fails_a_lost_state(monkeypatch,
     assert _final_status(_patched["db"], "verify_status") == "failed"
     assert _final_status(_patched["db"], "state_verdict") == "failed"
     assert not any(w.get("phase") == "awaiting_commit" for w in _patched["db"])
-
-
-@pytest.mark.asyncio
-async def test_activate_interrupted_after_the_reload_is_held_not_committed(_patched) -> None:
-    """Plexus restarted mid-activate: the device row still says running, the
-    switch runs the target uncommitted, and no verdict was stored."""
-    conn = _InstallConn(["17.15.05"], [_TARGET_HELD])
-    _patched["holder"]["conn"] = conn
-    await upgrades._device_activate(1, {**_SNAP_DEV, "activate_status": "running"}, {}, {}, dict(_NO_WAIT))
-
-    assert "install commit" not in conn.commands
-    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
-    assert _final_status(_patched["db"], "state_verdict") == "unread"
 
 
 @pytest.mark.asyncio

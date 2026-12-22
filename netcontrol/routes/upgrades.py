@@ -3448,32 +3448,6 @@ async def _commit_open_install(conn, campaign_id, dev_id, ip, device_type, reaso
     return None, state
 
 
-async def _commit_uncommitted_target(conn, campaign_id, dev_id, ip, device_type, expected_version) -> str | None:
-    """A device already on the target: commit it when it was never committed.
-
-    Without a commit the version rolls back when the auto-abort timer
-    fires, or stays uncommitted (and blocks the next upgrade) when the
-    timer is inactive.  Returns an error string, or None to mark the
-    device done.
-    """
-    state, note = await _read_install_state(conn, device_type)
-    if state is None:
-        if note:
-            await _emit(campaign_id, dev_id, "warn", f"Install state check skipped: {note}", host=ip)
-        return None
-    if not any(_same_release(v, expected_version) for v in state.get("uncommitted") or []):
-        return None
-    err, _ = await _commit_open_install(
-        conn,
-        campaign_id,
-        dev_id,
-        ip,
-        device_type,
-        f"Target {expected_version} is running but not committed ({_abort_timer_text(state)})",
-    )
-    return err
-
-
 async def _install_state_gate(
     conn, campaign_id, dev_id, ip, device_type, expected_version, running_version, options
 ) -> str | None:
@@ -4720,12 +4694,6 @@ async def _emit_state_differences(campaign_id, dev_id, ip, rows) -> None:
             )
 
 
-async def _target_uncommitted(conn, device_type, expected_version) -> bool:
-    """The target is activated on the switch and not committed."""
-    state, _ = await _read_install_state(conn, device_type)
-    return bool(state and any(_same_release(v, expected_version) for v in state.get("uncommitted") or []))
-
-
 async def _hold_for_commit(
     campaign_id,
     dev_id,
@@ -4905,12 +4873,15 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
             if det_model:
                 await db.update_upgrade_device(dev_id, model=det_model, current_version=running_version or "")
             if running_version and expected_version in running_version:
-                # An activate cut off after the reload (Plexus restarted
-                # mid-run) left no verdict: hold an uncommitted target for
-                # Commit instead of committing it unseen.
-                if dev.get("activate_status") == "running" and await _target_uncommitted(
-                    conn, device_type, expected_version
-                ):
+                # Running the target is not enough when it was never
+                # committed. Nothing here compared its state (an activate
+                # cut off, cancelled or failed after the reload, or one run
+                # outside Plexus), so it waits for Commit.
+                state, note = await _read_install_state(conn, device_type)
+                if note:
+                    await _emit(campaign_id, dev_id, "warn", f"Install state check skipped: {note}", host=ip)
+                if state and any(_same_release(v, expected_version) for v in state.get("uncommitted") or []):
+                    why = "The switch already runs the target uncommitted; the state was not compared."
                     await _hold_for_commit(
                         campaign_id,
                         dev_id,
@@ -4919,18 +4890,8 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                         device_type,
                         running_version,
                         verdict="unread",
-                        reasons=["The activate was interrupted after the reload; the state was not compared"],
-                        why="The activate was interrupted after the reload; the state was not compared.",
-                    )
-                    return
-                # Running the target is not enough when it was never
-                # committed: commit it now instead of calling it done.
-                commit_err = await _commit_uncommitted_target(
-                    conn, campaign_id, dev_id, ip, device_type, expected_version
-                )
-                if commit_err:
-                    await _fail_upgrade_device(
-                        campaign_id, dev_id, ip, f"Running target {running_version} but {commit_err}"
+                        reasons=[why],
+                        why=why,
                     )
                     return
                 await _emit(
@@ -5869,7 +5830,7 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
                 how = (
                     "Use Commit"
                     if dev.get("phase") in _HELD_PHASES
-                    else "Run Activate to commit it (no reload), or run 'install commit' on the switch"
+                    else "Run Activate, then use Commit (no reload), or run 'install commit' on the switch"
                 )
                 err_msg = (
                     f"Running target {running_version} but it is not committed "
