@@ -660,6 +660,10 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 
 A campaign can be edited later (devices, images, options) as long as no phase is currently running.
 
+#### Which devices can be upgraded
+
+Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry counts as IOS XE until the switch reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
+
 #### Shared credentials and confirmed addresses
 
 When a campaign runs with the site-wide service credential or the app-wide default credential, the tool signs in to an inventory device only when the host's address is one an admin set or confirmed. It decides this from the host as stored in inventory when each device's turn comes in a phase: Prestage, Transfer, Activate (also a scheduled one, and one resumed after a server restart), Verify, Check status, and the APC UPS phases. Running the campaign as an admin does not confirm anything.
