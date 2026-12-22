@@ -49,6 +49,8 @@ from netcontrol.routes.ipam_adapters import (
 from netcontrol.routes.ipam_model import resolve_prefix_namespace
 from netcontrol.routes.ipam_push import push_inventory_host_allocation
 from netcontrol.routes.ipam_reconciliation import (
+    BULK_RESOLUTIONS,
+    BULK_RESOLVE_MAX,
     VALID_RESOLUTIONS,
     resolve_diff as reconcile_resolve_diff,
     run_reconciliation,
@@ -58,8 +60,10 @@ from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_sessi
 from netcontrol.routes.topology_availability import PROVIDER_LABELS
 from netcontrol.schedule_wake import ScheduleWake
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
+from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
+LOGGER = configure_logging("plexus.ipam")
 
 # Most device interface addresses a subnet drill-down lists.
 SUBNET_INTERFACES_LIMIT = 1024
@@ -217,6 +221,11 @@ class IpamAllocationUpdate(BaseModel):
 class IpamReconciliationResolve(BaseModel):
     resolution: str
     note: str = ""
+
+
+class IpamReconciliationBulkResolve(BaseModel):
+    diff_ids: list[int] = Field(min_length=1, max_length=BULK_RESOLVE_MAX)
+    resolution: str
 
 
 class IpamAllocateRequest(BaseModel):
@@ -1354,6 +1363,52 @@ async def list_reconciliation_diffs_api(
     if view is not None:
         diffs = [d for d in diffs if view.has_address(str(d.get("address") or ""))]
     return {"diffs": diffs, "count": len(diffs)}
+
+
+@router.post(
+    "/api/ipam/reconciliation/diffs/resolve",
+    dependencies=[Depends(admin_session)],
+)
+@scoped("admin")
+async def resolve_reconciliation_diffs_api(body: IpamReconciliationBulkResolve, request: Request):
+    """Close many drifts at once, without pushing to the external source.
+
+    Each id is resolved on its own and gets its own result, so one that fails
+    leaves the others closed.
+    """
+    if body.resolution not in BULK_RESOLUTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported resolution; expected one of {sorted(BULK_RESOLUTIONS)}",
+        )
+    session = _get_session(request) or {}
+    user = session.get("user", "")
+    results: list[dict] = []
+    try:
+        for diff_id in dict.fromkeys(body.diff_ids):
+            try:
+                await reconcile_resolve_diff(diff_id, resolution=body.resolution, resolved_by=user)
+            except ValueError as exc:
+                results.append({"diff_id": diff_id, "ok": False, "error": str(exc)})
+            except Exception:
+                LOGGER.exception("IPAM bulk resolve failed for diff_id=%s", diff_id)
+                results.append({"diff_id": diff_id, "ok": False, "error": "Could not resolve this drift"})
+            else:
+                results.append({"diff_id": diff_id, "ok": True})
+    finally:
+        # Also when the request is cut short: what was closed is on record.
+        done = [r["diff_id"] for r in results if r["ok"]]
+        await _audit(
+            "ipam",
+            "reconcile_resolve_bulk",
+            user=user,
+            detail=(
+                f"resolution={body.resolution},resolved={len(done)},failed={len(results) - len(done)},"
+                f"diff_ids={' '.join(map(str, done))}"
+            ),
+            correlation_id=_corr_id(request),
+        )
+    return {"ok": True, "resolved": len(done), "failed": len(results) - len(done), "results": results}
 
 
 @router.post(

@@ -1,9 +1,10 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 
 import { DataTable } from '@/components/DataTable';
 import { StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { useRowSelection } from '@/lib/rowSelection';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import {
   type IpamSource,
@@ -11,6 +12,7 @@ import {
   useReconcileDiffs,
   useReconcileRuns,
   useResolveDiff,
+  useResolveDiffs,
 } from '@/api/ipam';
 import { formatBackendDateTime } from '@/lib/datetime';
 
@@ -19,6 +21,13 @@ import { driftBadgeClass, driftLabel } from './helpers';
 type DiffResolution = 'accept_plexus' | 'accept_ipam' | 'ignored';
 
 const DIFF_RESOLUTIONS: DiffResolution[] = ['accept_plexus', 'accept_ipam', 'ignored'];
+
+const DRIFT_TYPES = [
+  'missing_in_ipam',
+  'missing_in_plexus',
+  'hostname_mismatch',
+  'status_mismatch',
+];
 
 interface ReconcileCardProps {
   runs: ReturnType<typeof useReconcileRuns>['data'] extends infer T
@@ -42,6 +51,15 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
   const resolving = usePendingKeys<string>();
   const sourceById = new Map(sources.map((s) => [s.id, s]));
   const recentRuns = runs.slice(0, 5);
+  const resolveMany = useResolveDiffs();
+  const [driftType, setDriftType] = useState('');
+  const shown = useMemo(
+    () => (driftType ? diffs.filter((d) => d.drift_type === driftType) : diffs),
+    [diffs, driftType],
+  );
+  const shownIds = useMemo(() => shown.map((d) => d.id), [shown]);
+  const selection = useRowSelection(shownIds);
+  const picked = selection.selected.size;
 
   const handleResolve = (diffId: number, resolution: DiffResolution) =>
     resolving.run(`${diffId}:${resolution}`, async () => {
@@ -54,6 +72,51 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
         });
       }
     });
+
+  const handleResolveSelected = async (resolution: 'accept_ipam' | 'ignored') => {
+    // Taken before the dialog, so what is sent is what the dialog counts.
+    const chosen = shown.filter((d) => selection.selected.has(d.id));
+    const noun = chosen.length === 1 ? 'drift' : 'drifts';
+    const ignore = resolution === 'ignored';
+    if (
+      !(await confirm({
+        title: ignore ? 'Ignore drifts' : 'Accept IPAM',
+        message: ignore
+          ? `Ignore ${chosen.length} ${noun}? They are closed with no action.`
+          : `Accept the IPAM record for ${chosen.length} ${noun}? ` +
+            'They are closed; inventory hosts are not changed.',
+        confirmLabel: `${ignore ? 'Ignore' : 'Accept'} ${chosen.length} ${noun}`,
+        confirmVariant: 'primary',
+      }))
+    )
+      return;
+    try {
+      const outcome = await resolveMany.mutateAsync({
+        diffIds: chosen.map((d) => d.id),
+        resolution,
+      });
+      selection.deselect(outcome.results.filter((r) => r.ok).map((r) => r.diff_id));
+      if (outcome.failed > 0) {
+        const addressById = new Map(chosen.map((d) => [d.id, d.address]));
+        const failures = outcome.results.filter((r) => !r.ok);
+        const lines = failures
+          .slice(0, 5)
+          .map((r) => `${addressById.get(r.diff_id) ?? r.diff_id}: ${r.error}`);
+        if (failures.length > lines.length) lines.push(`and ${failures.length - lines.length} more`);
+        void alert({
+          message:
+            `Resolved ${outcome.resolved} of ${chosen.length} ${noun}. ` +
+            `Not resolved: ${lines.join('; ')}`,
+          variant: 'error',
+        });
+      }
+    } catch (e) {
+      void alert({
+        message: `Failed to resolve drifts: ${(e as Error).message}`,
+        variant: 'error',
+      });
+    }
+  };
 
   const handlePush = async (diff: ReconcileDiff, sourceName: string) => {
     const hostname = diff.plexus_state?.hostname || '';
@@ -158,11 +221,68 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
               fontSize: '0.9em',
             }}
           >
-            Open Drifts ({diffs.length})
+            Open Drifts ({driftType ? `${shown.length} of ${diffs.length}` : diffs.length})
           </div>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '0.5rem',
+              marginBottom: '0.5rem',
+            }}
+          >
+            <select
+              className="form-select"
+              style={{ width: 'auto' }}
+              aria-label="Filter by drift type"
+              value={driftType}
+              onChange={(e) => setDriftType(e.target.value)}
+            >
+              <option value="">All drift types</option>
+              {DRIFT_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {driftLabel(type)}
+                </option>
+              ))}
+            </select>
+            <BusyButton
+              className="btn btn-secondary btn-sm"
+              busy={resolveMany.isPending && resolveMany.variables?.resolution === 'accept_ipam'}
+              disabled={picked === 0 || resolveMany.isPending}
+              onClick={() => void handleResolveSelected('accept_ipam')}
+            >
+              Accept IPAM for selected ({picked})
+            </BusyButton>
+            <BusyButton
+              className="btn btn-secondary btn-sm"
+              busy={resolveMany.isPending && resolveMany.variables?.resolution === 'ignored'}
+              disabled={picked === 0 || resolveMany.isPending}
+              onClick={() => void handleResolveSelected('ignored')}
+            >
+              Ignore selected ({picked})
+            </BusyButton>
+          </div>
+          {shown.length === 0 && (
+            <div className="text-muted" style={{ fontSize: '0.85em' }}>
+              No open drifts of this type.
+            </div>
+          )}
           <DataTable compact>
             <thead>
               <tr>
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all listed drifts"
+                    checked={selection.header === 'all'}
+                    ref={(el) => {
+                      if (el) el.indeterminate = selection.header === 'some';
+                    }}
+                    disabled={shown.length === 0 || resolveMany.isPending}
+                    onChange={(e) => selection.toggleAll(e.target.checked)}
+                  />
+                </th>
                 <th>Address</th>
                 <th>Drift</th>
                 <th>Source</th>
@@ -172,7 +292,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
               </tr>
             </thead>
             <tbody>
-              {diffs.map((diff) => {
+              {shown.map((diff) => {
                 const src = sourceById.get(diff.source_id);
                 const plexusHost = diff.plexus_state?.hostname || '';
                 const ipamHost = diff.ipam_state?.dns_name || '';
@@ -180,9 +300,20 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                 const pushAvailable =
                   src?.push_enabled && diff.drift_type !== 'missing_in_plexus';
                 const isResolving = (r: DiffResolution) => resolving.isPending(`${diff.id}:${r}`);
-                const rowBusy = DIFF_RESOLUTIONS.some(isResolving);
+                const rowBusy =
+                  DIFF_RESOLUTIONS.some(isResolving) ||
+                  (resolveMany.isPending && selection.selected.has(diff.id));
                 return (
                   <tr key={diff.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${driftLabel(diff.drift_type)} for ${diff.address}`}
+                        checked={selection.selected.has(diff.id)}
+                        disabled={resolveMany.isPending}
+                        onChange={(e) => selection.toggle(diff.id, e.target.checked)}
+                      />
+                    </td>
                     <td>
                       <code>{diff.address}</code>
                     </td>

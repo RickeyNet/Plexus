@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 
 import netcontrol.app as app_module
+import netcontrol.routes.ipam as ipam_routes
 import netcontrol.routes.ipam_reconciliation as reconcile_mod
+import netcontrol.routes.state as state
 import pytest
 import routes.database as db_module
 from netcontrol.ipam_scope import range_index
@@ -16,6 +18,8 @@ from netcontrol.routes.ipam_reconciliation import (
     DRIFT_STATUS_MISMATCH,
     compute_drifts,
 )
+
+from mcp_helpers import CsrfClient, admin_client, user_client
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Pure-function tests for compute_drifts
@@ -522,3 +526,141 @@ def test_a_run_clears_open_copies_left_by_earlier_runs(ipam_db):
     asyncio.run(_copies())
     addresses = [d["address"] for d in _state(source_id)[2]]
     assert sorted(addresses) == ["10.0.0.1", "10.0.0.2", "10.0.0.99"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# POST /api/ipam/reconciliation/diffs/resolve
+# ─────────────────────────────────────────────────────────────────────────────
+
+BULK = "/api/ipam/reconciliation/diffs/resolve"
+
+
+@pytest.fixture
+def admin(monkeypatch, request) -> CsrfClient:
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    return admin_client(monkeypatch, request)
+
+
+def _open_drifts() -> tuple[int, list[int]]:
+    """A reconciled source with five drifts, and their ids."""
+
+    async def _seed() -> int:
+        group = await db_module.create_group("Example Core")
+        for n in range(1, 5):
+            await db_module.add_host(group, f"example-sw-{n}", f"192.0.2.{n}")
+        source = await db_module.create_ipam_source(
+            provider="netbox",
+            name="Example NetBox",
+            base_url="https://netbox.example.com/api",
+            auth_type="token",
+            auth_config={"token": "example"},
+            enabled=1,
+            push_enabled=1,
+            verify_tls=0,
+            created_by="admin",
+        )
+        await db_module.replace_ipam_source_snapshot(
+            int(source["id"]),
+            prefixes=[{"external_id": "p1", "subnet": "192.0.2.0/24", "status": "active"}],
+            allocations=[
+                {
+                    "address": "192.0.2.99",
+                    "dns_name": "example-ghost",
+                    "status": "active",
+                    "prefix_subnet": "192.0.2.0/24",
+                }
+            ],
+        )
+        return int(source["id"])
+
+    source_id = asyncio.run(_seed())
+    asyncio.run(reconcile_mod.run_reconciliation(source_id))
+    return source_id, sorted(d["id"] for d in asyncio.run(db_module.list_reconciliation_diffs()))
+
+
+def _open_ids() -> list[int]:
+    return sorted(d["id"] for d in asyncio.run(db_module.list_reconciliation_diffs()))
+
+
+def _bulk_audits() -> list[dict]:
+    events = asyncio.run(db_module.get_audit_events(limit=200))
+    return [e for e in events if e["action"] == "reconcile_resolve_bulk"]
+
+
+def test_bulk_resolve_reports_each_id_and_one_failure_does_not_hide_the_rest(admin, monkeypatch):
+    source_id, ids = _open_drifts()
+    first, closed, broken, last = ids[:4]
+    asyncio.run(reconcile_mod.resolve_diff(closed, resolution="ignored"))
+    real = reconcile_mod.resolve_diff
+
+    async def _flaky(diff_id, **kwargs):
+        if diff_id == broken:
+            raise RuntimeError("internal detail")
+        return await real(diff_id, **kwargs)
+
+    async def _fail_push(*args, **kwargs):
+        raise AssertionError("a bulk resolve never pushes")
+
+    monkeypatch.setattr(ipam_routes, "reconcile_resolve_diff", _flaky)
+    monkeypatch.setattr(reconcile_mod, "push_allocation_to_provider", _fail_push)
+
+    wanted = [first, closed, 999999, broken, last, first]
+    resp = admin.post(BULK, json={"diff_ids": wanted, "resolution": "accept_ipam"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["resolved"], body["failed"]) == (2, 3)
+    assert body["results"] == [
+        {"diff_id": first, "ok": True},
+        {"diff_id": closed, "ok": False, "error": "Diff is already resolved"},
+        {"diff_id": 999999, "ok": False, "error": "Reconciliation diff not found"},
+        {"diff_id": broken, "ok": False, "error": "Could not resolve this drift"},
+        {"diff_id": last, "ok": True},
+    ]
+    assert first not in _open_ids() and last not in _open_ids() and broken in _open_ids()
+    runs = asyncio.run(db_module.list_reconciliation_runs(source_id=source_id))
+    assert runs[0]["resolved_count"] == 3
+    [audit] = _bulk_audits()
+    assert audit["detail"] == f"resolution=accept_ipam,resolved=2,failed=3,diff_ids={first} {last}"
+
+
+def test_bulk_resolve_takes_up_to_200_ids_and_only_ignore_or_accept_ipam(admin):
+    _, ids = _open_drifts()
+    for resolution in ("accept_plexus", "manual_override", "nonsense"):
+        assert admin.post(BULK, json={"diff_ids": ids, "resolution": resolution}).status_code == 400
+    for diff_ids in ([], ids + list(range(100000, 100201 - len(ids)))):
+        assert admin.post(BULK, json={"diff_ids": diff_ids, "resolution": "ignored"}).status_code == 422
+    assert _open_ids() == ids
+    assert _bulk_audits() == []
+
+    full = ids + list(range(100000, 100200 - len(ids)))
+    resp = admin.post(BULK, json={"diff_ids": full, "resolution": "ignored"})
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["resolved"], resp.json()["failed"]) == (len(ids), 200 - len(ids))
+    assert _open_ids() == []
+
+
+def test_bulk_resolve_is_admin_only_and_the_single_route_still_works(admin):
+    _, ids = _open_drifts()
+    reader = user_client(admin, "drift-reader", features=["ipam"])
+    resp = reader.post(BULK, json={"diff_ids": ids, "resolution": "ignored"})
+    assert resp.status_code == 403
+    assert _open_ids() == ids
+
+    resp = admin.post(f"/api/ipam/reconciliation/diffs/{ids[0]}/resolve", json={"resolution": "ignored"})
+    assert resp.status_code == 200, resp.text
+    assert _open_ids() == ids[1:]
+
+
+def test_a_diff_closed_meanwhile_is_not_recorded_or_counted_again(ipam_db):
+    source_id, ids = _open_drifts()
+
+    async def _twice():
+        first = await db_module.mark_reconciliation_diff_resolved(ids[0], resolution="ignored", resolved_by="a")
+        second = await db_module.mark_reconciliation_diff_resolved(ids[0], resolution="accept_ipam", resolved_by="b")
+        return first, second
+
+    first, second = asyncio.run(_twice())
+    assert first["resolved_by"] == "a"
+    assert second is None
+    assert asyncio.run(db_module.get_reconciliation_diff(ids[0]))["resolution"] == "ignored"
+    assert asyncio.run(db_module.list_reconciliation_runs(source_id=source_id))[0]["resolved_count"] == 1

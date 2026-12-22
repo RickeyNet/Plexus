@@ -1126,6 +1126,31 @@ export function useResolveDiff() {
   });
 }
 
+export interface BulkResolveResult {
+  resolved: number;
+  failed: number;
+  results: { diff_id: number; ok: boolean; error?: string }[];
+}
+
+export function useResolveDiffs() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      diffIds,
+      resolution,
+    }: {
+      diffIds: number[];
+      resolution: 'accept_ipam' | 'ignored';
+    }) =>
+      apiRequest<BulkResolveResult>('/ipam/reconciliation/diffs/resolve', {
+        method: 'POST',
+        body: { diff_ids: diffIds, resolution },
+      }),
+    // Also after an error: a request cut short may have closed some.
+    onSettled: () => invalidateReconcile(qc),
+  });
+}
+
 export function useUpdateIpamSyncConfig() {
   const qc = useQueryClient();
   return useMutation({

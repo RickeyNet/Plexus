@@ -276,7 +276,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `PossiblyUnused.test.tsx`: @vitest-environment jsdom
 - `PrefixEditForm.test.tsx`: @vitest-environment jsdom
 - `ReachRulesTab.test.tsx`
-- `ReconcileCard.test.tsx`
+- `ReconcileCard.test.tsx`: @vitest-environment jsdom
 - `SnapshotScheduleBar.test.tsx`
 - `SubnetDrilldown.test.tsx`
 - `TakeNextIp.test.tsx`: @vitest-environment jsdom

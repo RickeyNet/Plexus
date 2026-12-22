@@ -34,6 +34,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `POST /api/ipam/allocate/{allocation_id}/release` → `release_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/allocate` → `allocate_ip_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/prefixes` → `create_ipam_prefix_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `POST /api/ipam/reconciliation/diffs/resolve` → `resolve_reconciliation_diffs_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/reconciliation/diffs/{diff_id}/resolve` → `resolve_reconciliation_diff_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/sources/{source_id}/reconcile` → `reconcile_ipam_source_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/sources/{source_id}/sync` → `sync_ipam_source_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`

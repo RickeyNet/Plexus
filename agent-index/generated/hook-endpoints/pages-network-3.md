@@ -36,6 +36,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useSyncIpamSource`: `POST /api/ipam/sources/{id}/sync` → `netcontrol/routes/ipam.py:sync_ipam_source_api` · used by `pages/Ipam/SourcesCard.tsx`
 - `useRunReconcile`: `POST /api/ipam/sources/{id}/reconcile` → `netcontrol/routes/ipam.py:reconcile_ipam_source_api` · used by `pages/Ipam/SourcesCard.tsx`
 - `useResolveDiff`: `POST /api/ipam/reconciliation/diffs/{diffId}/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diff_api` · used by `pages/Ipam/ReconcileCard.tsx`
+- `useResolveDiffs`: `POST /api/ipam/reconciliation/diffs/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diffs_api` · used by `pages/Ipam/ReconcileCard.tsx`
 - `useUpdateIpamSyncConfig`: `PUT /api/ipam/sync-config` → `netcontrol/routes/ipam.py:update_ipam_sync_config_api` · used by `pages/Ipam/SourcesCard.tsx`
 - `useUpdateDhcpSyncConfig`: `PUT /api/dhcp/sync-config` → `netcontrol/routes/dhcp.py:update_dhcp_sync_config_api` · used by `pages/Ipam/DhcpSyncSchedule.tsx`
 - `useUpdateIpamSnapshotConfig`: `PUT /api/ipam/snapshot-config` → `netcontrol/routes/ipam.py:update_ipam_snapshot_config_api` · used by `pages/Ipam/SnapshotScheduleBar.tsx`

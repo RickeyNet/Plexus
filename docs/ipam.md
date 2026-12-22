@@ -967,6 +967,15 @@ the Plexus and IPAM host names. For each drift:
 - **Accept IPAM** closes the drift. It does not change inventory hosts.
 - **Ignore** closes the drift with no action.
 
+To close many at once, tick the drifts, or the box in the header for all that
+are listed, then choose **Accept IPAM for selected** or **Ignore selected**.
+The dialog states how many will be closed. **All drift types** filters the
+list to one kind; a drift the filter hides is not acted on. The list holds
+the 200 newest open drifts, so the filter looks through those. A drift that
+cannot be closed, for example one somebody else closed first, is named in a
+message and the others are still closed. **Push to IPAM** stays one drift at
+a time.
+
 Each run, manual or scheduled, lists an open drift once: one found again stays
 the same entry and counts for the latest run. An ignored drift is not opened
 again while the address, the kind of drift, the host names and the IPAM
@@ -1279,6 +1288,7 @@ PUT    /api/ipam/sync-config               {enabled?, interval_seconds?}
 POST   /api/ipam/sources/{source_id}/reconcile
 GET    /api/ipam/reconciliation/diffs
 POST   /api/ipam/reconciliation/diffs/{diff_id}/resolve
+POST   /api/ipam/reconciliation/diffs/resolve
 POST   /api/ipam/allocate
 GET    /api/ipam/allocate/pending[?state=&include_expired=&limit=&subnet=&vrf=]
 GET    /api/ipam/history/{address}[?vrf=&limit=]
@@ -1606,3 +1616,22 @@ POST /api/ipam/reconciliation/diffs/12/resolve
 
 `resolution` is `accept_plexus`, `accept_ipam`, `manual_override` or
 `ignored`. `accept_plexus` needs push on for the source.
+
+Resolve up to 200 drifts at once:
+
+```json
+POST /api/ipam/reconciliation/diffs/resolve
+{ "diff_ids": [12, 13], "resolution": "ignored" }
+```
+
+`resolution` is `accept_ipam` or `ignored`; anything else is `400`, and no
+ids or more than 200 is `422`. Each drift is closed on its own, and the
+answer is `200` also when some fail:
+
+```json
+{ "ok": true, "resolved": 1, "failed": 1,
+  "results": [{ "diff_id": 12, "ok": true },
+              { "diff_id": 13, "ok": false, "error": "Diff is already resolved" }] }
+```
+
+The request writes one audit entry with the counts and the ids it closed.

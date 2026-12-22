@@ -63,6 +63,11 @@ VALID_RESOLUTIONS = {
     RESOLUTION_IGNORED,
 }
 
+# What may be applied to many drifts at once: neither writes to the external
+# source, which stays one drift at a time.
+BULK_RESOLUTIONS = {RESOLUTION_ACCEPT_IPAM, RESOLUTION_IGNORED}
+BULK_RESOLVE_MAX = 200
+
 INACTIVE_STATUSES = {"deprecated", "reserved", "inactive", "disabled"}
 
 
@@ -345,5 +350,5 @@ async def resolve_diff(
         message=message,
     )
     if not resolved:
-        raise ValueError("Failed to record resolution")
+        raise ValueError("Diff is already resolved")
     return resolved

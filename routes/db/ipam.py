@@ -4898,9 +4898,11 @@ async def mark_reconciliation_diff_resolved(
     resolved_by: str,
     message: str = "",
 ) -> dict | None:
+    """Close an open diff; ``None`` when it is gone or already closed, so two
+    requests for one diff record and count it once."""
     db = await _dbcore.get_db()
     try:
-        await db.execute(
+        updated = await db.execute(
             """UPDATE ipam_reconciliation_diffs
                SET resolution = ?, resolved_by = ?, resolution_message = ?,
                    resolved_at = datetime('now')
@@ -4908,6 +4910,8 @@ async def mark_reconciliation_diff_resolved(
             (resolution, resolved_by, message, diff_id),
         )
         await db.commit()
+        if not updated.rowcount:
+            return None
         cursor = await db.execute("SELECT * FROM ipam_reconciliation_diffs WHERE id = ?", (diff_id,))
         row = await cursor.fetchone()
         if not row:
