@@ -117,6 +117,20 @@ In order, each on the driver's surface so the route does not branch on the type:
    without `no-confirm`, skip cleanup with a `warn`. It deletes files, so the
    event says so. On a Virtual Chassis, `all-members` cleans the primary only and
    the other members are not cleaned in this slice.
+   The vendor page's sample output (7.4R1 packages) shows cleanup proposing two
+   install packages in `/var/sw/pkg` and a file in `/var/tmp/` for deletion.
+   The page does not say whether, on current releases, the list includes the
+   package rollback needs or an install package copied to `/var/tmp/`
+   (**unconfirmed**). So Plexus reads the dry-run list, files and directories,
+   before it cleans. If the list would delete the target package,
+   anything in `/var/sw/pkg`, or a directory holding either, `no-confirm` is not
+   sent and cleanup is skipped with a `warn` that
+   names the entry. It is also skipped with a `warn` if the list cannot be read.
+   The sample's layout: optionally `Currently rotating log files, please wait.`
+   and `This operation can take up to a minute.`, then `List of files to
+   delete:`, a `Size Date Name` header and one row per file ending in its full
+   path. The page also names `Directory to delete:`; how its rows look, and
+   whether current releases differ from the sample, are **unconfirmed**.
 6. Optional, campaign option **Copy to alternate partition first** (off by
    default), EX switches only: `request system snapshot slice alternate`, with
    `all-members` on a Virtual Chassis. This copies the running (old) release to
@@ -366,7 +380,9 @@ invented names (`lab-sw-01`) and `192.0.2.0/24` addresses.
   output, noise ignored, a loss judged, a rejected command `absent`, every state
   command passing `allows`.
 - `tests/test_upgrades_prestage.py`: Junos sends no Cisco command; the cleanup and
-  snapshot commands; a rejected snapshot fails.
+  snapshot commands; a rejected snapshot fails; no `cleanup no-confirm` is sent
+  when the dry-run list names the target package, `/var/sw/pkg` or a directory
+  holding either, or cannot be read.
 - `tests/test_upgrades_transfer.py`: `/var/tmp` without a colon; MD5 match and
   mismatch; unreadable free space fails; no `software add` is sent.
 - `tests/test_upgrades_activate_commit.py`: version checked and mismatched; Hold
