@@ -179,12 +179,15 @@ Steps on the session `_device_activate` holds:
 3. Take the **before** snapshot and config backup. As in the state design, a
    snapshot that reads nothing fails the device before any reload.
 4. `write memory`.
-5. `boot system primary|secondary` (S2). It makes that slot the default and
+5. Record `previous_slot` and `previous_release` on the device row and clear
+   `state_verdict`, all in one write, before anything that reboots is sent (see
+   A reload with no verdict).
+6. `boot system primary|secondary` (S2). It makes that slot the default and
    reboots. It first offers to save the config if it has changed, then asks
    `Continue (y/n)?`. The driver answers only these two prompts. Any other
    prompt gets `n` or no answer, and the device fails with the prompt text.
    The exact wording of the save prompt is **unconfirmed**.
-6. Wait for the switch to go offline and come back, as today.
+7. Wait for the switch to go offline and come back, as today.
 
 `upgrade_activate_commands` returns commands, not dialogues, so the driver gets
 `upgrade_activate_dialogue()` returning the command and its expected
@@ -215,6 +218,35 @@ After the switch answers again:
    retried while settling, as in the state design.
 
 **Verify** and **Check status** stay read-only.
+
+### A reload with no verdict
+
+If Plexus restarts during Activate, after `boot system` was sent, nothing has
+compared the state. The row may still say `running`, or `failed` or `cancelled`
+after a later run or a cancel. The switch has no uncommitted install to show
+it, so the already-on-target shortcut would mark it verified.
+
+So the rule reads the row, not its status: an AOS-CX device with a
+`previous_slot` and a `state_verdict` other than `passed` is **never** marked
+done just because it runs the target. This also covers a failed comparison.
+When such a switch runs the target:
+
+| Run | What happens |
+|---|---|
+| **Activate** | No `boot system`, no reboot and no new before snapshot. It runs the Verify steps above against the stored **before** snapshot (`get_upgrade_before_state`), with the same settle retries. A pass marks the device verified; a failure is handled as in Commit or confirm |
+| **Verify** | The same comparison and result |
+| **Check status**, **Transfer** | `activate_status` and `verify_status` are not marked completed; a `warn` says to run Verify |
+
+- The slot to expect is the one that is not `previous_slot`. VSF members are
+  judged from the `stack` area of the stored snapshot, since the member list
+  Activate held in memory is gone.
+- If the before snapshot is gone (retention) or cannot be read, the device
+  fails with "The reload was not compared: the state before Activate is no
+  longer stored. Check the switch".
+- A switch that does not run the target (the command never took, or it was
+  rolled back) gets an ordinary Activate, with a new before snapshot.
+- A restart between step 5 and `boot system` leaves the old release running, so
+  it is that ordinary case.
 
 ## Commit or confirm
 
@@ -298,7 +330,10 @@ one.
 A server restart during the pair's Activate leaves both rows running. The stale
 repair fails both with "Interrupted during the VSX update; check `show vsx
 status` and both releases". Running Activate again refuses a pair whose
-releases differ.
+releases differ. When both already run the target, A reload with no verdict
+applies to each row (step 5 is written on both before the command): each is
+compared with its own before snapshot, ISL and keepalive must be up, and one
+failing fails both.
 
 ## Snapshot commands
 
@@ -373,6 +408,12 @@ CI's. All test data uses invented names and `192.0.2.0/24`.
 - Verify: target release in the target slot passes; the old slot fails.
 - No commit is sent; Hold before commit logs the `warn`; a failed comparison
   fails the device and logs the previous slot.
+- Restart during Activate: for a row left `running`, `failed` or `cancelled`
+  on the target with no passing verdict, Activate sends no `boot system` and
+  Activate and Verify compare with the stored before snapshot (pass and fail);
+  Check status and Transfer do not mark it done; no stored snapshot fails it; a
+  switch on the old release is activated as usual. A second Activate after a
+  failed comparison does not just mark it done.
 - VSF: a missing member fails; `allow_degraded_chassis` lifts it.
 - VSX: one member alone, different slots and differing releases are refused; the
   command goes once, to the primary; one member failing fails both.
