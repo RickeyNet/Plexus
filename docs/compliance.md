@@ -284,7 +284,8 @@ feature the device does not use shows **N/A** (see `applies_if`).
 
 **VTY requires SSH** passes when every `line vty` block has `transport input
 ssh` (or `transport input none`). **VTY access-class applied** passes when every
-`line vty` block has `access-class <name> in` (or `ipv6 access-class <name> in`);
+`line vty` block has `access-class <name> in` (or `ipv6 access-class <name> in`)
+and that access list is defined in the config (the finding names a missing one);
 it has no fix, as the access list name differs on every network. **Control-plane
 policing applied** passes when the `control-plane` block has `service-policy
 input <name>`; it has no fix, as the policy differs on every network. **SHA-256 or higher hash** and **DH group 14

@@ -400,6 +400,39 @@ def _eigrp_authentication(config: list[Block]) -> list[Item]:
     return items
 
 
+# ── VTY lines ───────────────────────────────────────────────────────────────
+
+_VTY_CLASS = re.compile(r"(ipv6 )?access-class (\S+) in\b", re.IGNORECASE)
+_ACL_V4 = re.compile(r"(?:ip access-list (?:(?:standard|extended) )?|access-list )(\S+)", re.IGNORECASE)
+_ACL_V6 = re.compile(r"ipv6 access-list (\S+)", re.IGNORECASE)
+
+
+@_check(
+    "vty_access_class",
+    "VTY line",
+    "every VTY line restricts inbound logins with an access-class naming an access list defined in the config",
+)
+def _vty_access_class(config: list[Block]) -> list[Item]:
+    defined = {"": set[str](), "ipv6 ": set[str]()}
+    for block in config:
+        for family, pattern in (("", _ACL_V4), ("ipv6 ", _ACL_V6)):
+            if found := pattern.match(block.header):
+                defined[family].add(found[1].lower())
+    items: list[Item] = []
+    for block in config:
+        if not re.match(r"line vty\b", block.header, re.IGNORECASE):
+            continue
+        applied = [m for _indent, line in block.children if (m := _VTY_CLASS.match(line))]
+        missing = [m[2] for m in applied if m[2].lower() not in defined[(m[1] or "").lower()]]
+        if not applied:
+            items.append((block.header, False))
+        elif missing:
+            items.append((f"{block.header} (access list {', '.join(dict.fromkeys(missing))} is not defined)", False))
+        else:
+            items.append((block.header, True))
+    return items
+
+
 # ── SNMP ────────────────────────────────────────────────────────────────────
 
 # IOS-XR says ``clear`` or ``encrypted`` before the name.

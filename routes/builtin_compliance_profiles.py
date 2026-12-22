@@ -227,9 +227,9 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 # No remediation: the ACL name differs on every network.
                 "name": "VTY access-class applied",
-                "type": "section_match",
-                "section": r"^line vty\b",
-                "pattern": r"^\s+(ipv6 )?access-class \S+ in\b",
+                "type": "config_check",
+                "check": "vty_access_class",
+                "remediation": None,
             },
             {
                 "name": "Console timeout set",

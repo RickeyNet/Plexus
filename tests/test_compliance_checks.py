@@ -678,6 +678,50 @@ def test_snmp_finding_says_how_many_communities_fail():
     assert result["detail"] == "Fails (2 of 3 checked)"
 
 
+# ── VTY access-class ──────────────────────────────────────────────────────
+
+
+@_cases(
+    "vty_access_class",
+    {
+        "named acl defined": (
+            "ip access-list standard MGMT\n permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class MGMT in\n",
+            PASS,
+        ),
+        "extended acl defined": (
+            "ip access-list extended MGMT\n permit ip any any\nline vty 0 4\n access-class MGMT in vrf-also\n",
+            PASS,
+        ),
+        "numbered acl defined": (
+            "access-list 10 permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class 10 in\n",
+            PASS,
+        ),
+        "ipv6 acl defined": ("ipv6 access-list V6\n permit any any\nline vty 0 4\n ipv6 access-class V6 in\n", PASS),
+        "missing named acl": (
+            "line vty 0 4\n access-class MGMT in\n",
+            "line vty 0 4 (access list MGMT is not defined)",
+        ),
+        "missing numbered acl": (
+            "access-list 11 permit any\nline vty 0 4\n access-class 10 in\n",
+            "line vty 0 4 (access list 10 is not defined)",
+        ),
+        "v4 acl does not satisfy ipv6": (
+            "ip access-list standard V6\nline vty 0 4\n ipv6 access-class V6 in\n",
+            "line vty 0 4 (access list V6 is not defined)",
+        ),
+        "no access-class": ("line vty 0 4\n transport input ssh\n", "line vty 0 4"),
+        "out only": ("ip access-list standard MGMT\nline vty 0 4\n access-class MGMT out\n", "line vty 0 4"),
+        "one of two lines": (
+            "ip access-list standard MGMT\nline vty 0 4\n access-class MGMT in\nline vty 5 15\n login local\n",
+            "line vty 5 15",
+        ),
+        "no vty": ("hostname r1\n", NOTHING),
+    },
+)
+def test_vty_access_class(check, config, outcome):
+    assert _outcome(check, config) == outcome
+
+
 # ── The rule type ─────────────────────────────────────────────────────────
 
 
@@ -741,6 +785,9 @@ BUILTIN_CHECKS = {
     "SNMP community with ACL restriction": "snmp_community_acl",
 }
 
+# Not in migration 0189 or conditional: it applies to every device.
+VTY_RULE = ("VTY access-class applied", "vty_access_class")
+
 
 def _builtin_rules() -> dict[str, dict]:
     from routes.builtin_compliance_profiles import BUILTIN_PROFILES
@@ -750,8 +797,8 @@ def _builtin_rules() -> dict[str, dict]:
 
 def test_the_builtin_rules_use_every_check():
     found = {name: rule["check"] for name, rule in _builtin_rules().items() if rule["type"] == RULE_TYPE}
-    assert found == BUILTIN_CHECKS
-    assert set(BUILTIN_CHECKS.values()) == set(CHECKS)
+    assert found == {**BUILTIN_CHECKS, VTY_RULE[0]: VTY_RULE[1]}
+    assert {*BUILTIN_CHECKS.values(), VTY_RULE[1]} == set(CHECKS)
 
 
 def test_a_stored_copy_of_a_builtin_check_gets_its_condition():

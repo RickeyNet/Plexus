@@ -525,10 +525,15 @@ BUILTIN_PATTERN_CASES = [
     ("VTY requires SSH", "line vty 0 4\n transport input telnet ssh\n", False),
     ("VTY requires SSH", "line vty 0 4\nline aux 0\n transport input ssh\n", False),
     ("VTY requires SSH", "hostname r1\n", False),
-    ("VTY access-class applied", "line vty 0 4\n access-class MGMT in\nline vty 5 15\n access-class MGMT in\n", True),
+    (
+        "VTY access-class applied",
+        "ip access-list standard MGMT\nline vty 0 4\n access-class MGMT in\nline vty 5 15\n access-class MGMT in\n",
+        True,
+    ),
     ("VTY access-class applied", "line vty 0 4\n access-class MGMT in\nline vty 5 15\n transport input ssh\n", False),
     (
         "VTY access-class applied",
+        "ip access-list standard MGMT\nipv6 access-list V6\n"
         "line vty 0 4\n access-class MGMT in vrf-also\nline vty 5 15\n ipv6 access-class V6 in\n",
         True,
     ),
