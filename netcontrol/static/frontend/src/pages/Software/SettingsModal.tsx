@@ -14,7 +14,7 @@ import {
 } from '@/api/software';
 import { formatBackendDateTime } from '@/lib/datetime';
 
-import { cveRunSummary } from './helpers';
+import { MERAKI_PAGES_DEFAULT, MERAKI_PAGES_MAX, MERAKI_PAGES_MIN, cveRunSummary, parseMerakiPages } from './helpers';
 
 
 // A stable ref callback: runs when the element mounts, not on every render.
@@ -41,6 +41,10 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
   const [clientSecret, setClientSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [psirtHours, setPsirtHours] = useState(Math.max(1, Math.round(settings.psirt_interval_seconds / 3600)));
+  const [merakiAdvisories, setMerakiAdvisories] = useState(settings.meraki_advisories_enabled ?? false);
+  const [merakiNvd, setMerakiNvd] = useState(settings.meraki_nvd_enabled ?? false);
+  const [merakiFirmware, setMerakiFirmware] = useState(settings.meraki_firmware_status_enabled ?? true);
+  const [merakiPages, setMerakiPages] = useState(String(settings.meraki_max_pages ?? MERAKI_PAGES_DEFAULT));
   const [cveEnabled, setCveEnabled] = useState(settings.cve_enrichment_enabled ?? false);
   const [nvdKey, setNvdKey] = useState('');
   const [clearNvdKey, setClearNvdKey] = useState(false);
@@ -55,6 +59,8 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
   const formId = useId();
 
   const payload = (): SoftwareSettingsPayload => {
+    const pages = parseMerakiPages(merakiPages);
+    if (pages === null) throw new Error(`Meraki pages per search must be a whole number from ${MERAKI_PAGES_MIN} to ${MERAKI_PAGES_MAX}.`);
     const body: SoftwareSettingsPayload = {
       refresh_interval_seconds: Math.max(300, refreshHours * 3600),
       notify_enabled: notifyEnabled,
@@ -62,6 +68,10 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
       psirt_enabled: psirtEnabled,
       psirt_client_id: clientId.trim(),
       psirt_interval_seconds: Math.max(3600, psirtHours * 3600),
+      meraki_advisories_enabled: merakiAdvisories,
+      meraki_nvd_enabled: merakiNvd,
+      meraki_firmware_status_enabled: merakiFirmware,
+      meraki_max_pages: pages,
       cve_enrichment_enabled: cveEnabled,
       nvd_base_url: nvdUrl.trim(),
       kev_url: kevUrl.trim(),
@@ -290,6 +300,41 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
             {settings.psirt_last_sync_status ? ` (${settings.psirt_last_sync_status}` : ''}
             {settings.psirt_last_sync_message ? `: ${settings.psirt_last_sync_message})` : settings.psirt_last_sync_status ? ')' : ''}
           </div>
+        </div>
+
+        <h4 style={{ margin: '1rem 0 0.5rem' }}>Meraki advisories</h4>
+        <p className="text-muted" style={{ fontSize: '0.88em', marginTop: 0 }}>
+          Searches Cisco PSIRT for each Meraki product family in use (the client ID and secret above are needed). It runs on the scheduled Cisco sync even when the Cisco PSIRT sync above is off; the per-version Cisco queries then stay off. An
+          advisory that states no affected firmware is shown as Unconfirmed and matched to every device of the family;
+          it never sends a notification. Firmware status findings (behind the latest stable release, a beta, an upgrade
+          scheduled) come from the Meraki Dashboard and need no Cisco credentials; turn them off below to skip those
+          Dashboard reads. Needs outbound HTTPS to apix.cisco.com and
+          sec.cloudapps.cisco.com.
+        </p>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+          <input type="checkbox" checked={merakiAdvisories} onChange={(e) => setMerakiAdvisories(e.target.checked)} />
+          Check Meraki devices against Cisco advisories
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+          <input type="checkbox" checked={merakiFirmware} onChange={(e) => setMerakiFirmware(e.target.checked)} />
+          Read Meraki firmware status from the Dashboard
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+          <input type="checkbox" checked={merakiNvd} onChange={(e) => setMerakiNvd(e.target.checked)} />
+          Take missing firmware ranges from the NVD (services.nvd.nist.gov); needs CVE enrichment on
+        </label>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${formId}-meraki-pages`}>Pages per Meraki search</label>
+          <input
+            id={`${formId}-meraki-pages`}
+            className="form-input"
+            type="number"
+            min={MERAKI_PAGES_MIN}
+            max={MERAKI_PAGES_MAX}
+            value={merakiPages}
+            onChange={(e) => setMerakiPages(e.target.value)}
+            style={{ width: 120 }}
+          />
         </div>
 
         <h4 style={{ margin: '1rem 0 0.5rem' }}>GitHub security advisories (Home Assistant, Jellyfin)</h4>

@@ -36,6 +36,11 @@ API_URL = "https://apix.cisco.com/security/advisories/v2"
 # openVuln ``OSType`` values that can be queried by version.
 OS_TYPES = ("ios", "iosxe", "iosxr", "nxos", "asa", "ftd", "fmc", "fxos")
 
+# Product search paging (pageSize/pageIndex are assumed from other openVuln lists).
+PRODUCT_PAGE_SIZE = 100
+DEFAULT_PRODUCT_MAX_PAGES = 5
+_PRODUCT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()/+-]{0,99}")
+
 DEFAULT_TIMEOUT_SECONDS = 30.0
 # Well inside Cisco's published limits (5 per second, 30 per minute).
 DEFAULT_REQUESTS_PER_SECOND = 0.4
@@ -248,22 +253,59 @@ class PsirtClient:
             raise PsirtApiError(f"Cisco PSIRT has no version query for {os_type or 'this platform'}")
         if not version:
             return []
-        url = f"{API_URL}/OSType/{os_type}"
+        body = await self._fetch(f"{API_URL}/OSType/{os_type}", {"version": version})
+        return [] if body is None else self._advisories_of(body)
+
+    async def advisories_by_product(
+        self, product: str, *, max_pages: int = DEFAULT_PRODUCT_MAX_PAGES
+    ) -> list[dict[str, Any]]:
+        """The advisories whose product name matches ``product`` (Cisco does a
+        wildcard search), normalized, paged until a short or empty page or
+        ``max_pages``; ``[]`` when there are none."""
+        product = _SPACE_RE.sub(" ", _text(product))
+        if not product:
+            return []
+        if not _PRODUCT_RE.fullmatch(product):
+            raise PsirtApiError("Cisco PSIRT product search text has characters it does not accept")
+        advisories: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for page in range(1, max(1, min(int(max_pages), 20)) + 1):
+            params = {"product": product, "pageIndex": str(page), "pageSize": str(PRODUCT_PAGE_SIZE)}
+            body = await self._fetch(f"{API_URL}/product", params)
+            if body is None:
+                break
+            # Paging is unconfirmed: if Cisco ignores pageIndex the same page
+            # comes back, so keep each advisory ID once and stop on a page
+            # that adds nothing new.
+            fresh = [a for a in self._advisories_of(body) if a["advisory_id"] not in seen]
+            if not fresh:
+                break
+            for adv in fresh:
+                seen.add(adv["advisory_id"])
+            advisories.extend(fresh)
+            raw = body.get("advisories") if isinstance(body, dict) else body
+            if not isinstance(raw, list) or len(raw) < PRODUCT_PAGE_SIZE:
+                break
+        return advisories
+
+    async def _fetch(self, url: str, params: dict[str, str]) -> Any | None:
+        """The JSON body of one GET with login, pacing, token renewal and
+        retries; ``None`` when Cisco answers 404."""
         attempt = 0
         relogin_done = False
         async with self._lock:
             while True:
                 await self.authenticate()
                 await self._wait_for_slot()
-                resp = await self._get(url, {"version": version})
+                resp = await self._get(url, params)
                 if resp is not None and resp.status_code == 200:
                     try:
                         body = resp.json()
                     except ValueError as exc:
                         raise PsirtApiError("Cisco PSIRT answered with something other than JSON") from exc
-                    return self._advisories_of(body)
+                    return body
                 if resp is not None and resp.status_code == 404:
-                    return []
+                    return None
                 if resp is not None and resp.status_code == 401 and not relogin_done:
                     relogin_done = True
                     self._token = ""

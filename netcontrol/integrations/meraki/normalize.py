@@ -32,6 +32,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.integrations.meraki import firmware as meraki_firmware
 from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
 from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
@@ -788,6 +789,36 @@ class _Builder:
 
     # ── Detail sections ────────────────────────────────────────────────────
 
+    def _firmware_status(self, node: dict, sections: list[dict]) -> None:
+        """The firmware status of a device's product in its network (see
+        ``meraki.firmware``): a node field for the software tracker and a
+        "Firmware status" section."""
+        status = meraki_firmware.device_status(
+            (self.net_detail.get(node["site"]) or {}).get(meraki_firmware.NETWORK_KEY),
+            (self.raw.get("org") or {}).get(meraki_firmware.ORG_KEY),
+            str(node["site"] or ""),
+            str(node["kind"] or ""),
+        )
+        if not status:
+            return
+        node["firmware_status"] = status
+        upcoming = status.get("next_upgrade") or {}
+        _add(
+            sections,
+            kv_section(
+                "Firmware status",
+                [
+                    ("Running release", status.get("current")),
+                    ("Release type", status.get("release_type")),
+                    ("Latest stable", status.get("latest_stable")),
+                    ("Behind latest stable", ("Yes" if status["behind"] else "No") if "behind" in status else ""),
+                    ("Release trains behind", status.get("trains_behind") if status.get("behind") else ""),
+                    ("Upgrade scheduled", upcoming.get("time")),
+                    ("Upgrade target", upcoming.get("to")),
+                ],
+            ),
+        )
+
     def build_device_sections(self) -> None:
         devices = {d.get("serial"): d for d in self.raw.get("devices") or []}
         for node in self.nodes.values():
@@ -833,6 +864,7 @@ class _Builder:
                     ],
                 ),
             )
+            self._firmware_status(node, sections)
             _add(
                 sections,
                 table_section(
