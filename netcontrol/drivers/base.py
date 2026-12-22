@@ -716,6 +716,16 @@ class Driver:
         """
         return False
 
+    def upgrade_supports_commit_hold(self) -> bool:
+        """Return True if an activated release can wait for an operator's
+        Commit (the campaign option Hold before commit).
+
+        Default False.  IOS-XE install mode keeps the new release
+        uncommitted, with its auto-abort timer, until ``install commit``.
+        A platform that commits during the activate has nothing to hold.
+        """
+        return False
+
     def upgrade_redundancy_show_command(self) -> str:
         """Return the command that reports supervisor/SVL redundancy state.
 

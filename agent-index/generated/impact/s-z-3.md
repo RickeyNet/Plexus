@@ -7,32 +7,37 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 ## `state_capture_hosts`
 
 - Created in: base schema, 0218_state_captures
-- Queries (6):
-  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`
-- Callers (8):
+- Queries (8):
+  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`, `get_upgrade_before_state`, `set_state_capture_host_backup`
+- Callers (10):
   - `netcontrol/routes/deployments.py:_verify_state` uses `get_state_capture_states`
   - `netcontrol/routes/deployments.py:get_deployment_state` uses `get_state_capture_states` · `GET /api/deployments/{deployment_id}/state` ← `api/stateCaptures.ts:useDeploymentState` (used by `pages/Deployments/DeploymentStateSection.tsx`)
   - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
   - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`, `get_state_capture_states`
+  - `netcontrol/routes/state_captures.py:capture_for_upgrade` uses `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`
   - `netcontrol/routes/state_captures.py:compare_captures` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/compare/{other_id}` ← `api/stateCaptures.ts:useCompareStateCaptures` (used by `pages/StateCaptures/StateCaptureView.tsx`)
   - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`, `finish_state_capture_host`
   - `netcontrol/routes/state_captures.py:get_capture_host` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/hosts/{host_id}`
   - `netcontrol/routes/state_captures.py:start_capture` uses `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-- Candidate tests: `tests/test_state_captures.py`
+  - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
+- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_hold_commit.py`
 
 ## `state_captures`
 
 - Created in: base schema, 0218_state_captures
-- Queries (7):
-  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `finish_state_capture`, `get_state_capture`, `touch_state_capture`
-- Callers (6):
+- Queries (9):
+  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `delete_upgrade_state_capture`, `finish_state_capture`, `get_state_capture`, `get_upgrade_before_state`, `touch_state_capture`
+- Callers (9):
   - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
   - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
   - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
   - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`
+  - `netcontrol/routes/state_captures.py:capture_for_upgrade` uses `create_state_capture`, `finish_state_capture`
   - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
   - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-- Candidate tests: `tests/test_state_captures.py`
+  - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
+  - `netcontrol/routes/upgrades.py:_state_after_reload` uses `delete_upgrade_state_capture`
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`
 
 ## `stp_port_states`
 
