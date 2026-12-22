@@ -895,6 +895,46 @@ def test_dhcp_lease_search(monkeypatch, request, q, found):
     assert _search(admin, q=q) == (found, len(found))
 
 
+@pytest.mark.parametrize(
+    ("q", "found"),
+    [
+        # Separators say where the bytes are: "53:0c" is no part of "05:30:c0".
+        ("53:0c", ["203.0.113.2"]),
+        ("53-0C", ["203.0.113.2"]),
+        ("53:0", ["203.0.113.2"]),
+        ("0:53:0c", ["203.0.113.2"]),
+        ("5:30:c0", ["203.0.113.1"]),
+        ("05:30:", ["203.0.113.1"]),
+        ("5e05.30c0", ["203.0.113.1"]),
+        ("e05.30c0", ["203.0.113.1"]),
+        ("5e0.530c", []),
+        ("05e-0530c0", ["203.0.113.1"]),
+        ("5e0-0530c", []),
+        ("1:00:00:5e:00:53:0c", []),
+        # Digits with no separator match anywhere.
+        ("530c", ["203.0.113.1", "203.0.113.2"]),
+    ],
+)
+def test_dhcp_lease_search_keeps_mac_separators_in_place(monkeypatch, request, q, found):
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+
+    async def _seed() -> None:
+        server = await db_module.create_dhcp_server(provider="kea", name="kea-mac", base_url="http://kea.example/")
+        await db_module.replace_dhcp_server_snapshot(
+            int(server["id"]),
+            scopes=[],
+            leases=[
+                {"address": "203.0.113.1", "mac_address": "00:00:5e:05:30:c0", "hostname": "badge-reader"},
+                {"address": "203.0.113.2", "mac_address": "0000.5e00.530c", "hostname": "door-panel"},
+            ],
+        )
+
+    asyncio.run(_seed())
+    assert _search(admin, q=q) == (found, len(found))
+
+
 def test_dhcp_lease_paging_and_total(monkeypatch, request):
     from mcp_helpers import admin_client
 

@@ -1136,7 +1136,10 @@ for the DHCP servers themselves.
 `total`, the number that match over all pages. `q` keeps the leases with that
 text in the address or host name, or in the MAC address: write it as
 `00:00:5e:00:53:0a`, `00-00-5E-00-53-0A`, `0000.5e00.530a` or `00005e00530a`,
-whole or in part (four or more digits when there is no separator).
+whole or in part (four or more digits when there is no separator). A part
+written with separators matches only where they fall in a MAC written that
+way: `53:0c` finds the bytes `53` and `0c`, not `05:30:c0`. A part with no
+separator matches anywhere.
 `server_id` and `scope_subnet` narrow the list, `limit` sets the page size
 (500, at most 5000) and `offset` skips that many leases. Users limited to
 some inventory groups, tenants or sites get no leases, as for the DHCP

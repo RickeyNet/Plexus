@@ -5311,13 +5311,30 @@ _MAC_GROUPS = re.compile(r"[0-9a-f]{1,6}(?:[.-][0-9a-f]{0,6})+")
 _MAC_BARE = re.compile(r"[0-9a-f]{4,12}")
 
 
-def _mac_search_digits(text: str) -> str:
-    """The hex digits ``text`` searches MAC addresses for ("": it is no MAC)."""
+def _mac_search_patterns(text: str) -> list[str]:
+    """The ``LIKE`` patterns ``text`` searches MAC addresses for, each over
+    the 12 digits of a MAC with no separators (none: it is no MAC, or a part
+    no MAC can hold). Bare digits match anywhere. Digits written with
+    separators match only where the separators fall in a MAC written that
+    way: ``53:0c`` is the bytes ``53`` and ``0c``, not a part of ``05:30:c0``."""
     text = text.lower()
-    grouped = _MAC_GROUPS.fullmatch(text) and any(len(part) in (4, 6) for part in re.split(r"[.-]", text))
-    if not (grouped or _MAC_PAIRS.fullmatch(text) or _MAC_BARE.fullmatch(text)):
-        return ""
-    return re.sub(r"[.:-]", "", text)
+    if _MAC_BARE.fullmatch(text):
+        return [like_contains(text)]
+    parts = re.split(r"[.:-]", text)
+    if _MAC_PAIRS.fullmatch(text):
+        group = 2
+    elif _MAC_GROUPS.fullmatch(text):
+        group = next((n for n in (6, 4) if any(len(part) == n for part in parts)), 0)
+    else:
+        group = 0
+    if not group:
+        return []
+    digits = "".join(parts)
+    if len(parts[0]) > group or len(parts[-1]) > group or any(len(part) != group for part in parts[1:-1]):
+        # Groups of mixed sizes say nothing of where they fall.
+        return [like_contains(digits)]
+    # The first separator falls on a group boundary of the MAC.
+    return ["_" * start + digits + "%" for start in range(12 - len(digits) + 1) if (start + len(parts[0])) % group == 0]
 
 
 def _dhcp_lease_where(
@@ -5344,11 +5361,10 @@ def _dhcp_lease_where(
         if addr is not None:
             found.append("LOWER(address) = ?")
             params.append(str(addr).lower())
-        digits = _mac_search_digits(text)
-        if digits:
+        for pattern in _mac_search_patterns(text):
             # Stored MACs are compared without separators, however they were written.
             found.append("REPLACE(REPLACE(REPLACE(LOWER(mac_address), ':', ''), '-', ''), '.', '') LIKE ?")
-            params.append(like_contains(digits))
+            params.append(pattern)
         clauses.append("(" + " OR ".join(found) + ")")
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
