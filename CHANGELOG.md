@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: New interface: under Monitoring > Configure > Rules (Syslog rules), the Received messages table fits its card on a 1280px wide window, so **Create rule** shows without scrolling sideways. The Sample column is narrower there; the full message is still in its tooltip.
 - Fixed: Compliance: the progress banner of a Meraki scan now shows the outcome when the scan ends, with **Show results** (and **Show all** on the results it opens). Before, the banner stayed on "Scanning" and kept asking the server for the finished scan, so the outcome could not be reached from it.
 - Upgrade campaigns: editing a software image through the API without sending `platform` keeps the image's platform. Before, it was reset to `iosxe`, so APC UPS firmware was left out of UPS upgrade campaigns. An image already reset this way stays so until its `platform` is set to `apc_ups` again with `PATCH /api/upgrades/images/{image_id}`.
 - Upgrade campaigns: the campaign form and step buttons now follow what each device type can do. A device that cannot be upgraded is marked and cannot be added, Prestage and Transfer refuse it before anything is copied, and only images for the chosen devices are offered. See [the upgrade guide](docs/upgrade-tool-guide.md#which-devices-can-be-upgraded).
