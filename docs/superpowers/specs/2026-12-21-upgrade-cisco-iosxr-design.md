@@ -191,12 +191,14 @@ whether the install is committed.
 
 ## Commit or confirm
 
-`install commit` makes the running software survive reloads. IOS-XR has **no
-auto-abort timer** in the documents read: an uncommitted install stays that way
-until someone commits it or the router reloads. A held device therefore has
-`commit_deadline` NULL and the viewer says "No auto-rollback timer. Not
-committed: see Rollback for what a reload does". **Unconfirmed:** that no
-release has a timer of its own.
+`install commit` makes the running software survive reloads. The documents read
+give **no auto-abort timer for `install replace`**: an uncommitted install stays
+that way until someone commits it or the router reloads. A held device therefore
+has `commit_deadline` NULL and the viewer says "No auto-rollback timer. Not
+committed: see Rollback for what a reload does". The ASR 9000 guide does
+document `auto-abort-timer` on `install activate` (off by default, 60 minutes),
+a command this tool no longer sends. **Unconfirmed:** that no release has a
+timer on `install replace`.
 
 ### When the upgrade commits itself
 
