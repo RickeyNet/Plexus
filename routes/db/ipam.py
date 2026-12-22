@@ -689,6 +689,60 @@ async def get_seen_addresses(
     return rows
 
 
+# Far enough back to take every sighting still stored.
+_ALL_SIGHTINGS_DAYS = 36500
+
+
+async def _last_seen_times(
+    db, group_ids: Iterable[int] | None, interface_vrfs: Mapping[tuple[int, str], str]
+) -> dict[_Address, list[tuple[str, str]]]:
+    """Per address, ``(vrf, when)`` of the sightings still stored, however
+    old (``_seen_filters``; ``group_ids`` as there), ``when`` as
+    ``utc_text``; ``interface_vrfs`` as for ``_seen_addresses``."""
+    filters = _seen_filters(group_ids, None, days=_ALL_SIGHTINGS_DAYS)
+    found: dict[_Address, list[tuple[str, str]]] = {}
+
+    def add(vrf: str, text: object, when: object) -> None:
+        addr = _parse_address(text)
+        stamp = utc_text(when)
+        if addr is not None and stamp:
+            found.setdefault(addr, []).append((vrf, stamp))
+
+    cursor = await db.execute(
+        "SELECT a.vrf, a.ip_address, a.host_id, a.interface_name, MAX(a.last_seen) AS seen FROM arp_table a"
+        + filters.arp.sql  # nosec B608 - fixed fragments, placeholders only
+        + " GROUP BY a.vrf, a.ip_address, a.host_id, a.interface_name",
+        filters.arp.params,
+    )
+    for row in rows_to_list(await cursor.fetchall()):
+        learned_on = (int(row["host_id"]), interface_key(str(row.get("interface_name") or "")))
+        add(_vrf_of(row, "vrf") or interface_vrfs.get(learned_on, ""), row.get("ip_address"), row.get("seen"))
+    if filters.lease is not None:
+        cursor = await db.execute(
+            "SELECT l.address, l.discovered_at FROM dhcp_leases l" + filters.lease.sql,  # nosec B608 - fixed fragments, placeholders only
+            filters.lease.params,
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            add("", row.get("address"), row.get("discovered_at"))
+    if filters.client is not None:
+        cursor = await db.execute(
+            "SELECT c.ip_address, c.ip6_address, c.last_seen FROM meraki_clients c" + filters.client.sql,  # nosec B608 - fixed fragments, placeholders only
+            filters.client.params,
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            for column in _CLIENT_ADDRESS_COLUMNS.values():
+                add("", row.get(column), row.get("last_seen"))
+    if filters.cloud is not None:
+        cursor = await db.execute(
+            "SELECT cr.resource_type, cr.metadata_json, cr.updated_at FROM cloud_resources cr" + filters.cloud.sql,  # nosec B608 - fixed fragments, placeholders only
+            filters.cloud.params,
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            for addr in held_addresses(row.get("resource_type"), _row_metadata(row)):
+                add("", addr, row.get("updated_at"))
+    return found
+
+
 class _SeenIndex:
     """Addresses (seen live, or of inventory hosts) as sorted integers per
     (VRF, IP version), to list those of an address range quickly (the
@@ -3136,7 +3190,12 @@ def _may_be_in_vrf(vrf: str, vrfs: Iterable[str]) -> bool:
     return any(not vrf or not other or other == vrf for other in vrfs)
 
 
-async def list_reclaimable_allocations(days: int, *, scope_condition: tuple[str, tuple] = ("", ())) -> dict:
+async def list_reclaimable_allocations(
+    days: int,
+    *,
+    scope_condition: tuple[str, tuple] = ("", ()),
+    group_ids: Iterable[int] | None = None,
+) -> dict:
     """``allocations``: the local allocations (the built-in source's)
     recorded more than ``days`` days ago whose address no source saw in that
     time (``_seen_filters``) and no inventory host or device interface has,
@@ -3147,7 +3206,11 @@ async def list_reclaimable_allocations(days: int, *, scope_condition: tuple[str,
 
     ``scope_condition`` (as for ``list_ipam_allocation_records``) picks the
     allocations listed. They are judged by every device and sighting, in
-    scope or not: an address in use elsewhere must not look free."""
+    scope or not: an address in use elsewhere must not look free.
+
+    Each one's ``last_seen`` is its newest sighting still stored (all of
+    them older than ``days``; ``None``: none). It is shown to the caller, so
+    ``group_ids`` (as for ``_seen_filters``) limits it to what they may see."""
     candidates = await list_ipam_allocation_records(
         provider="plexus", allocated_before=_days_ago(days), scope_condition=scope_condition
     )
@@ -3167,6 +3230,7 @@ async def list_reclaimable_allocations(days: int, *, scope_condition: tuple[str,
         hosts += rows_to_list(await cursor.fetchall())
         interface_vrfs = {(int(r["host_id"]), interface_key(str(r["interface"]))): _vrf_of(r) for r in interfaces}
         seen_pairs = await _seen_addresses(db, days=days, interface_vrfs=interface_vrfs)
+        sightings = await _last_seen_times(db, group_ids, interface_vrfs)
     finally:
         await db.close()
     taken = [*seen_pairs]
@@ -3205,6 +3269,10 @@ async def list_reclaimable_allocations(days: int, *, scope_condition: tuple[str,
                     "description": row.get("description") or "",
                     "tenant_id": row.get("tenant_id"),
                     "allocated_at": utc_text(row.get("discovered_at")),
+                    "last_seen": max(
+                        (when for seen_vrf, when in sightings.get(addr, ()) if _may_be_in_vrf(vrf, (seen_vrf,))),
+                        default=None,
+                    ),
                 },
             )
         )

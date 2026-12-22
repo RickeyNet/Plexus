@@ -124,6 +124,7 @@ def test_an_old_unseen_allocation_is_listed_with_its_details(admin, router):
         "hostname": "old-nas",
         "description": "lab share",
         "tenant_id": None,
+        "last_seen": None,
     }
 
 
@@ -273,7 +274,8 @@ def test_a_cleanup_that_keeps_fewer_days_lowers_the_limit(admin, router):
     assert _get(admin)["max_days"] == 30
     _client_seen(org["id"], 12)
     assert cleanup(10) == 1
-    assert admin.get("/api/ipam/reclaimable").status_code == 400
+    assert admin.get("/api/ipam/reclaimable", params={"days": 30}).status_code == 400
+    assert _get(admin)["days"] == 10  # left out: what the limit allows
     assert _get(admin, days=10)["max_days"] == 10
     # A later cleanup that keeps more does not bring the removed ones back.
     _client_seen(org["id"], 40)
@@ -295,7 +297,9 @@ def test_object_scope_and_the_ipam_feature(admin, router):
     _allocate(admin, "192.0.2.52", hostname="other-tenant")
     _allocate(admin, "198.51.100.5", subnet=QUIET)
     _arp(router, "192.0.2.51", interface="Vlan10")
+    _arp(router, "192.0.2.50", days=45, interface="Vlan10")
     assert _get(admin)["silent_subnets"] == 1
+    assert _get(admin)["allocations"][0]["last_seen"] is not None
     rules = [{"model": "ipam_allocation", "attribute": "tenant", "value_id": tenant_id}]
     limited = scope_rule_client(admin, "tenant-reader", rules)
     body = _get(limited)
@@ -303,7 +307,16 @@ def test_object_scope_and_the_ipam_feature(admin, router):
     # other tenants' allocations and silent subnets are not told of.
     assert [a["address"] for a in body["allocations"]] == ["192.0.2.50"]
     assert (body["total"], body["silent_subnets"]) == (1, 0)
+    # A sighting by a device out of scope is not told of.
+    assert body["allocations"][0]["last_seen"] is None
     assert "other-tenant" not in str(body)
     assert _listed(user_client(admin, "reclaim-none", features=["ipam"], read_groups=[])) == []
     no_ipam = user_client(admin, "reclaim-macs", features=["mac-tracking"])
     assert no_ipam.get("/api/ipam/reclaimable").status_code == 403
+
+
+def test_an_older_sighting_is_the_last_seen(admin, router):
+    _allocate(admin, "192.0.2.100")
+    _arp(router, "192.0.2.100", interface="Vlan10")
+    asyncio.run(_write("UPDATE arp_table SET last_seen = ? WHERE ip_address = ?", (_ago(45), "192.0.2.100")))
+    assert _get(admin)["allocations"][0]["last_seen"][:10] == _ago(45)[:10]

@@ -13,7 +13,7 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.7 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.0 |
 | [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 2.9 |
-| [pages-network-1.md](pages-network-1.md) | Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2) | 10.0 |
+| [pages-network-1.md](pages-network-1.md) | Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2) | 10.1 |
 | [pages-network-2.md](pages-network-2.md) | Topology, routing, IPAM, floor plan and network tool pages (part 2 of 2) | 8.6 |
 | [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 14.8 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 9.3 |

@@ -628,7 +628,7 @@ async def ipam_live_conflicts_api(request: Request) -> dict:
 
 @router.get("/api/ipam/reclaimable")
 @scoped("list")
-async def ipam_reclaimable_api(request: Request, days: int = Query(default=30, ge=1)) -> dict:
+async def ipam_reclaimable_api(request: Request, days: int | None = Query(default=None, ge=1)) -> dict:
     """Local allocations that may be free to reclaim: a hint, not proof.
 
     Recorded more than ``days`` days ago, their address not seen on the
@@ -638,17 +638,23 @@ async def ipam_reclaimable_api(request: Request, days: int = Query(default=30, g
     how far back sightings are kept, is a 400. ``current_only``: the sources
     that keep only their last sync, so an address one of them held before
     that is not known. A scoped caller gets the allocations of their
-    tenants, judged by every device.
+    tenants, judged by every device. ``last_seen`` is the newest older
+    sighting the caller may see, null when there is none. ``days`` left out:
+    30, or ``max_days`` when that is less.
     """
     max_days = await db.seen_days_kept()
-    if days > max_days:
+    if days is None:
+        days = max_days
+    elif days > max_days:
         kept = f"{max_days} day{'' if max_days == 1 else 's'}"
         raise HTTPException(
             status_code=400,
             detail=f"Plexus can only tell what was seen in the last {kept}. Use {max_days} or fewer days.",
         )
     found = await db.list_reclaimable_allocations(
-        days, scope_condition=await sql_condition("ipam_allocation", request, alias="a")
+        days,
+        scope_condition=await sql_condition("ipam_allocation", request, alias="a"),
+        group_ids=(await overview_filters(request)).get("group_ids"),
     )
     return {**found, "total": len(found["allocations"]), "days": days, "max_days": max_days}
 

@@ -142,8 +142,8 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `dhcp_leases`
 
 - Created in: base schema, 0024_add_dhcp_tables
-- Queries (7):
-  - `routes/db/ipam.py` (7): `_seen_addresses`, `_seen_details`, `count_dhcp_leases` (+4)
+- Queries (8):
+  - `routes/db/ipam.py` (8): `_last_seen_times`, `_seen_addresses`, `_seen_details` (+5)
 - Callers (14 in 6 files):
   - `netcontrol/app.py`: `_dhcp_sync_pass`
   - `netcontrol/dhcp_pools.py`: `record_server_scopes`

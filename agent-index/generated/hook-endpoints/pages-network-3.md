@@ -23,6 +23,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useDhcpRangeConflicts`: `GET /api/dhcp/range-conflicts` → `netcontrol/routes/dhcp.py:dhcp_range_conflicts_api` · used by `pages/Ipam/DhcpRangeConflicts.tsx`
+- `useIpamReclaimable`: `GET /api/ipam/reclaimable` → `netcontrol/routes/ipam.py:ipam_reclaimable_api` · used by `pages/Ipam/PossiblyUnused.tsx`
 - `useIpamLiveConflicts`: `GET /api/ipam/live-conflicts` → `netcontrol/routes/ipam.py:ipam_live_conflicts_api` · used by `pages/Ipam/LiveConflicts.tsx`
 - `useNextPrefix`: `GET /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:next_prefix` · used by `pages/Ipam/NextFreePrefix.tsx`
 - `useIpamIpHistory`: `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
@@ -43,7 +44,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useCreateIpamReservation`: `POST /api/ipam/subnets/{subnet}/reservations` → `netcontrol/routes/ipam.py:create_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useDeleteIpamReservation`: `DELETE /api/ipam/reservations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useCreateIpamAllocation`: `POST /api/ipam/subnets/{subnet}/allocations` → `netcontrol/routes/ipam.py:create_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
-- `useDeleteIpamAllocation`: `DELETE /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
+- `useDeleteIpamAllocation`: `DELETE /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_allocation_api` · used by `pages/Ipam/PossiblyUnused.tsx`, `pages/Ipam/SubnetDrilldown.tsx`
 - `useUpdateIpamAllocation`: `PATCH /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:update_ipam_allocation_api` · used by `pages/Ipam/AllocationEditForm.tsx`
 - `useUpdateIpamPrefix`: `PATCH /api/ipam/prefixes/{id}` → `netcontrol/routes/ipam.py:update_ipam_prefix_api` · used by `pages/Ipam/PrefixEditForm.tsx`
 - `usePendingNextIps`: `GET /api/ipam/allocate/pending` → `netcontrol/routes/ipam.py:list_pending_allocations_api` · used by `pages/Ipam/NextIp.tsx`

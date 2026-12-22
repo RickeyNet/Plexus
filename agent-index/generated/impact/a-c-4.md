@@ -20,9 +20,9 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 ## `cloud_resources`
 
 - Created in: base schema, 0011_add_cloud_visibility_tables
-- Queries (16):
+- Queries (17):
   - `routes/db/cloud.py` (9): `get_cloud_account`, `get_cloud_connections`, `get_cloud_hybrid_links` (+6)
-  - `routes/db/ipam.py` (4): `_cloud_subnet_resources`, `_seen_addresses`, `_seen_details` (+1)
+  - `routes/db/ipam.py` (5): `_cloud_subnet_resources`, `_last_seen_times`, `_seen_addresses` (+2)
   - `routes/db/virtualization.py`: `get_cloud_resource_ref`, `get_virtual_machine`, `list_virtual_machines`
 - Callers (36 in 11 files):
   - `netcontrol/routes/cloud_visibility.py` (15): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_connections_api` (+12)

@@ -109,7 +109,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/mcp/tools/inventory.py`: `get_host`
   - (+14 files)
 - Routes (4): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/ipam/reclaimable`, `GET /api/routing/suggestions`, `GET /api/search`
-- Requested by (4): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
+- Requested by (5): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/ipam.ts:useIpamReclaimable`, `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
 - Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_global_search.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_ipam_reclaimable.py` (+8)
 
 ## `host_poller_assignments`

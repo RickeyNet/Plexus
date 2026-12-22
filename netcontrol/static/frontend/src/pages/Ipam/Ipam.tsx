@@ -52,6 +52,7 @@ import { DhcpServerModal } from './DhcpServerModal';
 import { AggregatesTab, NamespacesTab, RouteTargetsTab, VlanGroupsTab } from './IpamRecordsTabs';
 import { IpamSourceModal } from './IpamSourceModal';
 import { LiveConflicts } from './LiveConflicts';
+import { PossiblyUnused } from './PossiblyUnused';
 import { OverlapsCard } from './OverlapsCard';
 import { ReachRulesTab } from './ReachRulesTab';
 import { ReconcileCard } from './ReconcileCard';
@@ -940,6 +941,8 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
               <LiveConflicts />
             </div>
           )}
+
+          <PossiblyUnused />
 
           <div className="card">
             <h3 style={{ margin: '0 0 0.75rem' }}>Scope Notes</h3>

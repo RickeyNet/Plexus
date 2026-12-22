@@ -519,6 +519,27 @@ export interface IpamLiveConflicts {
   window_minutes: number;
 }
 
+/** A local allocation that may be free to reclaim (a hint, not proof). */
+export interface IpamReclaimableAllocation {
+  id: number;
+  address: string;
+  subnet: string;
+  vrf_name: string;
+  hostname: string;
+  allocated_at: string | null;
+  /** The newest older sighting still stored; null: none. */
+  last_seen: string | null;
+}
+
+export interface IpamReclaimable {
+  allocations: IpamReclaimableAllocation[];
+  total: number;
+  days: number;
+  max_days: number;
+  /** Subnets left out because nothing at all was seen in them. */
+  silent_subnets: number;
+}
+
 export interface DhcpUnknownLease {
   address: string;
   mac_address?: string;
@@ -723,6 +744,7 @@ const KEYS = {
   dhcpLeases: ['dhcp-leases'] as const,
   dhcpRangeConflicts: ['dhcp-range-conflicts'] as const,
   liveConflicts: ['ipam-live-conflicts'] as const,
+  reclaimable: ['ipam-reclaimable'] as const,
   nextPrefix: ['ipam-next-prefix'] as const,
   history: ['ipam-history'] as const,
   ipHistory: (address: string, vrf: string) => ['ipam-history', 'address', address, vrf] as const,
@@ -732,11 +754,12 @@ const KEYS = {
   utilizationOf: (subnet: string, vrf: string) => ['ipam-utilization', subnet, vrf] as const,
 };
 
-/** Refetches the IPAM overview, subnet detail and fixed addresses in a DHCP range. */
+/** Refetches the IPAM overview, subnet detail, fixed addresses in a DHCP range and possibly unused allocations. */
 export function invalidateOverview(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['ipam-overview'] });
   qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] });
   qc.invalidateQueries({ queryKey: KEYS.dhcpRangeConflicts });
+  qc.invalidateQueries({ queryKey: KEYS.reclaimable });
 }
 
 /** Refetches what a new subnet changes: the overview, the free blocks and aggregate usage. */
@@ -939,6 +962,15 @@ export function useDhcpRangeConflicts() {
   return useQuery<DhcpRangeConflicts>({
     queryKey: KEYS.dhcpRangeConflicts,
     queryFn: ({ signal }) => apiRequest('/dhcp/range-conflicts', { signal }),
+  });
+}
+
+/** `days` null: the server's default. */
+export function useIpamReclaimable(days: number | null) {
+  return useQuery<IpamReclaimable>({
+    queryKey: [...KEYS.reclaimable, days],
+    queryFn: ({ signal }) => apiRequest(`/ipam/reclaimable${days === null ? '' : `?days=${days}`}`, { signal }),
+    placeholderData: keepPreviousData,
   });
 }
 

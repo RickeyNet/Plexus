@@ -56,9 +56,9 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
 ## `meraki_clients`
 
 - Created in: 0065_add_meraki_clients_table
-- Queries (10):
+- Queries (11):
   - `routes/db/endpoint_tracking.py`: `get_mac_locations`
-  - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`, `get_meraki_client_location`
+  - `routes/db/ipam.py`: `_last_seen_times`, `_seen_addresses`, `_seen_details`, `get_meraki_client_location`
   - `routes/db/meraki.py`: `cleanup_stale_meraki_clients`, `delete_meraki_org`, `get_meraki_client_stats`, `list_described_meraki_clients`, `search_meraki_clients`, `upsert_meraki_clients`
 - Callers (10):
   - `netcontrol/endpoint_watch.py:locate` uses `get_mac_locations`

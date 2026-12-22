@@ -141,8 +141,8 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 ## `arp_table`
 
 - Created in: base schema
-- Queries (8):
-  - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`
+- Queries (9):
+  - `routes/db/ipam.py`: `_last_seen_times`, `_seen_addresses`, `_seen_details`
   - `routes/db/mac_tracking.py`: `get_arp_table_for_host`, `get_mac_collection_by_host`, `list_arp_entries_since`, `search_arp_addresses`, `upsert_arp_entries_batch`, `upsert_arp_entry`
 - Callers (8):
   - `netcontrol/ipam_conflict_alerts.py:read_live_conflicts` uses `list_arp_entries_since`

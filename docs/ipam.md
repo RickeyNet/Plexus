@@ -459,6 +459,14 @@ source's next sync would undo the change. Change them in that source.
 
 ### Find allocations to reclaim
 
+The **Possibly unused** card on the **Subnets** tab lists them: address, host
+name, subnet, VRF, when it was allocated and when it was last seen (**No
+record**: no sighting is stored). Choose how long an address must have gone
+unseen under **Not seen for**; the choices stop at the limit below. A note says
+how many subnets were left out because nothing was seen in them. Admins can
+**Remove** one allocation at a time, after confirming the address. There is no
+bulk removal.
+
 `GET /api/ipam/reclaimable?days=30` lists the local allocations that may be free
 to reclaim: recorded more than `days` days ago, while no source has
 [seen the address](#addresses-seen-on-the-network) in that time and no
@@ -470,7 +478,9 @@ switched off, answers only now and then, or is somewhere Plexus does not look
 is listed too. Check with the owner before you remove an allocation.
 
 Each of `allocations` has its `id`, `address`, `subnet`, `vrf_name`, `hostname`,
-`description`, `tenant_id` and `allocated_at` (UTC). `total` counts them.
+`description`, `tenant_id`, `allocated_at` and `last_seen` (UTC). `total` counts
+them. `last_seen` is the newest older sighting still stored, or `null`; for users
+limited to some inventory groups or tenants, only one by their own devices.
 Allocations from external IPAM sources are never listed.
 
 - **Silent subnets are left out.** When nothing at all was seen in the subnet
@@ -481,7 +491,8 @@ Allocations from external IPAM sources are never listed.
   the MAC tracking cleanup (`POST /api/mac-tracking/cleanup`) removes Meraki
   clients not seen for 30 days by default. After a cleanup that kept fewer
   days, the limit drops to what is left and grows back day by day. More days than that
-  gets `400` with the limit.
+  gets `400` with the limit. Left out, `days` is 30, or the limit when that is
+  less.
 - **Leases and cloud resources are known only as of the last sync**
   (`current_only` in the answer): a DHCP lease that ended, or a cloud resource
   that was deleted, before that leaves no trace, even within `days`. What a
@@ -1234,7 +1245,7 @@ GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topo
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
 GET    /api/ipam/live-conflicts
-GET    /api/ipam/reclaimable[?days=]        days 1 to 30, default 30
+GET    /api/ipam/reclaimable[?days=]        days 1 to 30, default 30 or the current limit
 POST   /api/ipam/prefixes
 PATCH  /api/ipam/prefixes/{id}              {description?, site?, vlan?, tenant_id?}
 POST   /api/ipam/subnets/{subnet}/reservations
