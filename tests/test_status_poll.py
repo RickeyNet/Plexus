@@ -103,3 +103,40 @@ async def test_read_status_tells_alive_from_ping_and_snmp(monkeypatch):
     # No SNMP: the ping decides.
     status = await status_poll.read_status(host, {"enabled": False})
     assert status == HostStatus(alive=False, oper={})
+
+
+async def test_read_status_shares_an_engine_for_v2c_but_never_for_v3(monkeypatch):
+    from netcontrol.routes import icmp, snmp
+
+    built: list[object] = []
+    closed: list[object] = []
+    used: list[object] = []
+
+    class _Engine:
+        def __init__(self):
+            built.append(self)
+
+        def close_dispatcher(self):
+            closed.append(self)
+
+    async def _walk(_ip, _timeout, _cfg, oid, *_a, engine=None, **_kw):
+        used.append(engine)
+        return {f"{oid}.1": 1}, None
+
+    async def _secrets(cfg):
+        return cfg
+
+    monkeypatch.setattr(icmp, "ICMP_AVAILABLE", False)
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", True)
+    monkeypatch.setattr(snmp, "SnmpEngine", _Engine)
+    monkeypatch.setattr(snmp, "_snmp_walk", _walk)
+    monkeypatch.setattr(snmp, "_resolve_snmp_secrets", _secrets)
+    host = {"id": 1, "ip_address": "192.0.2.94", "device_type": "cisco_ios"}
+    shared = _Engine()
+    built.clear()
+    await status_poll.read_status(host, {"enabled": True, "version": "2c"}, engine=shared)
+    await status_poll.read_status(host, {"enabled": True, "version": "1"}, engine=shared)
+    assert used == [shared, shared] and built == [] and closed == []
+    # v3: its own engine, built and closed per device.
+    await status_poll.read_status(host, {"enabled": True, "version": "3"}, engine=shared)
+    assert len(built) == 1 and used[-1] is built[0] and closed == built

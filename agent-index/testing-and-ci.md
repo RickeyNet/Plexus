@@ -179,7 +179,7 @@ schema needs no `CREATE EXTENSION`.
   `NOT_PUBLISHED` in `netcontrol/docs_catalog.py`; no link to a missing file; no unclosed code fence.
 - **Agent index** (CI: `tools/build_agent_index.py --check`): `agent-index/generated/` must be current. Locally
   `python tools/verify.py` rewrites it (or run `python tools/build_agent_index.py`) after adding or removing a
-  file, route or table, or editing a guide.
+  file, route or table, or editing a guide. On a merge conflict there, rerun it.
 - **Locks** (`tools/check_requirements_lock.py`): every `requirements.txt` entry pinned in `requirements-lock.txt`;
   `requirements-cloud-lock.txt` covers `requirements-cloud.txt` with the same shared pins. The image installs only
   the locks, so an unlocked dependency breaks it even when tests pass.
