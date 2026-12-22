@@ -122,6 +122,12 @@ unless a contrast check needs one.
    that tab and not on the IPAM page), Software (the first loaded router, model Invented-48 and version 15.2(1), with one open match of advisory INV-2026-0001), Sync
    (a connection and a job), Changes (a risk analysis and a deployment), Delegator (a playbook and a finished
    job, status success, so the app's job queue never runs it) and Lab (an environment with device `inv-lab-1`).
+   Some of these rows are not on the page's first view. On Changes the risk analysis (of `load-rtr-000001`)
+   is on the Risk Analysis tab and the deployment, Invented NTP change, on the Deployments tab
+   (`/change-management/deployments`). Lab shows "Select an environment" and no device until the
+   environment, Invented lab, is clicked in the list on the left; the selection is not in the URL. The Sync
+   connection is on the Connections tab and the Delegator playbook on the Tasks tab. The journeys in
+   `.claude/skills/verify-plexus/features/seeded-pages.md` open every one of them: run them first.
 2. Open every tab of the page in the Astral and Light themes at 1280px and 375px.
    Use `drive.py run --viewport 375x812`: it applies device-size emulation, because the
    headless window alone stops at about 496px. Confirm `innerWidth` reads 375.
