@@ -102,6 +102,21 @@ export function subnetPick(subnet: MerakiSubnet, node: NodeId, typed: string): P
   };
 }
 
+/** What tells one collected subnet from every other: its source, its owner and its range. */
+export function subnetKey(subnet: MerakiSubnet): string {
+  return `${subnet.org_ref}|${subnet.node_id}|${subnet.cidr}`;
+}
+
+/**
+ * The pick of `subnet` at its own map node in `owners` (by `subnetKey`, as
+ * two subnets may read alike in the picker), or null when its owner is not on
+ * the map. `typed` as in `subnetPick`.
+ */
+export function ownedSubnetPick(subnet: MerakiSubnet, owners: ReadonlyMap<string, NodeId>, typed: string): PathPick | null {
+  const owner = owners.get(subnetKey(subnet));
+  return owner === undefined ? null : subnetPick(subnet, owner, typed);
+}
+
 /**
  * The pick of an address no collected subnet holds, at the map device that
  * has it as its own when there is one: the server traces it by the address.
@@ -392,10 +407,16 @@ function prefix(addr: number, len: number): number {
   return len === 0 ? 0 : addr >>> (32 - len);
 }
 
+/** The subnets whose picker entry `text` spells out: several when two sources name a subnet alike. */
+export function subnetsLabelled(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
+  const wanted = text.trim();
+  return wanted ? subnets.filter((s) => subnetOptionLabel(s) === wanted) : [];
+}
+
 /**
- * Subnets `text` stands for: the picker entry it spells out, else the most
- * specific subnets containing the typed IPv4 address or network (several when
- * sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
+ * Subnets `text` stands for: those whose picker entry it spells out, else the
+ * most specific subnets containing the typed IPv4 address or network (several
+ * when sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
  * another: when one of them wins, the best subnet of every other that holds
  * the address comes back too, since a collected host in one says nothing
  * about the same address in another. A cloud host still beats the range a
@@ -405,8 +426,8 @@ function prefix(addr: number, len: number): number {
 export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
   const wanted = text.trim();
   if (!wanted) return [];
-  const exact = subnets.find((s) => subnetOptionLabel(s) === wanted);
-  if (exact) return [exact];
+  const exact = subnetsLabelled(wanted, subnets);
+  if (exact.length) return exact;
   const query = parseV4(wanted);
   if (!query) return [];
   let best = -1;

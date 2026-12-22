@@ -35,7 +35,7 @@ import { PathTrace } from './PathTracePanel';
 import { reachabilityHistoryLabel, restoreReachabilityForm, type ReachabilityHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
 import { HostSuggestions } from './HostSuggestions';
-import { hostAddress, subnetChoiceLabel, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
+import { hostAddress, subnetChoiceLabel, subnetKey, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
 import { portsText, reverseTraceQuery, verdictLabel } from './pathTrace';
 import { FilterFields } from './SweepFilterFields';
 import {
@@ -82,10 +82,6 @@ function rowKey(row: NetworkRow): string {
 /** The label and site of a placed end, for "(where)" after its address. */
 function endWhere(end: Partial<PathEnd>): string {
   return [end.label, end.site].filter(Boolean).join(' · ');
-}
-
-function subnetKey(subnet: MerakiSubnet): string {
-  return `${subnet.org_ref}|${subnet.node_id}|${subnet.cidr}`;
 }
 
 

@@ -109,7 +109,7 @@ import { MonitoringLegend } from './MonitoringLegend';
 import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
-import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, subnetChoiceLabel, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
+import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, ownedSubnetPick, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, subnetChoiceLabel, subnetKey, subnetOptionLabel, subnetsLabelled, userPick, type PathPick } from './paths';
 import { OffMapLegNote, PathTrace } from './PathTracePanel';
 import { RunOnMapCard } from './RunOnMapCard';
 import { SavedPathFormModal } from './SavedPathFormModal';
@@ -1919,7 +1919,7 @@ export function Topology() {
     const list = (subnetsQuery.data?.subnets ?? []).filter((s) => {
       const node = merakiNodes.get(merakiNodeKey(s.org_ref, s.node_id));
       if (node === undefined) return false;
-      owners.set(subnetOptionLabel(s), node.id);
+      owners.set(subnetKey(s), node.id);
       return true;
     });
     return { list, owners };
@@ -2336,12 +2336,14 @@ export function Topology() {
   const pathAppOptions = useMemo(() => appOptions(pathAppCandidate, pathAppItems ?? []), [pathAppCandidate, pathAppItems]);
 
   // `typed` is a finished entry (Enter) rather than a keystroke: then an
-  // address or network is resolved to the subnet that contains it. Returns
-  // whether a subnet was added.
-  function handlePathSubnetInput(value: string, typed = false): boolean {
+  // address or network is resolved to the subnet that contains it. An entry
+  // of the list is finished as it stands; one that several subnets spell out
+  // alike is chosen among in "is at". Returns whether a subnet was added.
+  function handlePathSubnetInput(value: string, entered = false): boolean {
     setPathNextEnd('');
-    const node = pathSubnets.owners.get(value.trim());
-    const inSubnets = node !== undefined || typed ? findSubnets(value, pathSubnets.list) : [];
+    const listed = subnetsLabelled(value, pathSubnets.list);
+    const typed = entered || listed.length > 1;
+    const inSubnets = entered ? findSubnets(value, pathSubnets.list) : listed;
     // A DNS name or URL stands for the addresses of the host that answers to it.
     const named = typed && !inSubnets.length ? findNamedHosts(value, pathSubnets.list) : [];
     const found = named.length ? named : inSubnets;
@@ -2379,13 +2381,13 @@ export function Topology() {
 
   // Add `subnet`, found for the typed `value`, at its owner on the map.
   function addPathSubnet(subnet: MerakiSubnet, value: string): boolean {
-    const owner = pathSubnets.owners.get(subnetOptionLabel(subnet));
-    if (owner === undefined) return false;
-    setPathSubnetInput('');
-    setPathSubnetChoices([]);
     // A typed address inside the subnet is kept: the trace matches rules against
     // it, and the security groups of the instance that has it.
-    addPathPick(subnetPick(subnet, owner, value));
+    const pick = ownedSubnetPick(subnet, pathSubnets.owners, value);
+    if (!pick) return false;
+    setPathSubnetInput('');
+    setPathSubnetChoices([]);
+    addPathPick(pick);
     return true;
   }
 
@@ -2398,7 +2400,7 @@ export function Topology() {
 
   // One of the "is at" choices picked for the typed address.
   function pickPathSubnetChoice(key: string) {
-    const subnet = pathSubnetChoices.find((s) => `${s.org_ref}|${s.node_id}|${s.cidr}` === key);
+    const subnet = pathSubnetChoices.find((s) => subnetKey(s) === key);
     // A linked trace whose two ends are both at several places: now the other one.
     if (subnet && addPathSubnet(subnet, pathSubnetInput) && pathNextEnd) handlePathSubnetInput(pathNextEnd, true);
   }
@@ -3084,7 +3086,7 @@ export function Topology() {
                   <datalist id="topology-path-subnets">
                     {pathSubnets.list.map((s) => {
                       const text = subnetOptionLabel(s);
-                      return <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={text} />;
+                      return <option key={subnetKey(s)} value={text} />;
                     })}
                   </datalist>
                   {pathSubnetChoices.length > 1 && (
@@ -3098,7 +3100,7 @@ export function Topology() {
                     >
                       <option value="">{pathSubnetInput.trim()} is at…</option>
                       {pathSubnetChoices.map((s) => (
-                        <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={`${s.org_ref}|${s.node_id}|${s.cidr}`}>{subnetChoiceLabel(s)}</option>
+                        <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s)}</option>
                       ))}
                     </select>
                   )}

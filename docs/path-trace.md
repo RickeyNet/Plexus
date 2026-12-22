@@ -35,7 +35,9 @@ picks is a leg of the path.
   specific collected subnet that holds it is used; when several sites have
   it, an **is at** list appears next to the box with those sites: pick the
   one you mean (the suggestion list only matches the text typed, so it
-  cannot offer them). A typed address is kept as the
+  cannot offer them). The same list appears when you choose a subnet that
+  two sources list with the same range, site name and subnet name: each
+  entry is traced at its own device. A typed address is kept as the
   end, so rules and security groups are matched against that address
   rather than the whole subnet. The private address of a virtual machine in
   an AWS VPC, an Azure VNet or a GCP network counts as a network of its own,
