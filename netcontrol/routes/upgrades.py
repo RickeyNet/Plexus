@@ -37,6 +37,14 @@ import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER, UNKNOWN_USER, former_user_name
 from netcontrol.device_state import AREAS, UPGRADE_STATE_RULE, StateRule, compare_states, judge
 from netcontrol.drivers import DriverCapabilityError, get_driver
+from netcontrol.drivers.base import (
+    DEFAULT_IMAGE_PLATFORM,
+    image_fits_device,
+    registered_device_types,
+    upgrade_image_platform,
+    upgrade_refusal,
+    upgrade_steps,
+)
 from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
@@ -666,7 +674,8 @@ async def rehydrate_scheduled_upgrades():
 class ImageUpdate(BaseModel):
     model_pattern: str = ""
     version: str = ""
-    platform: str = "iosxe"
+    # Left out, null or empty keeps the stored platform.
+    platform: str | None = None
     notes: str = ""
 
 
@@ -1243,7 +1252,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
         model_pattern = "9200"
     elif "cat9k" in filename.lower():
         model_pattern = "9300"
-    platform, notes = "iosxe", ""
+    platform, notes = DEFAULT_IMAGE_PLATFORM, ""
 
     # APC Smart-UPS firmware: an .enc file, or a vendor .zip holding one
     # (extracted here). Its UPS ID is the model pattern a UPS matches on.
@@ -1313,6 +1322,26 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     }
 
 
+@router.get("/api/upgrades/device-types")
+@scope_exempt("driver capabilities only: no host or inventory group data")
+async def list_upgrade_device_types():
+    """What each device type supports in an upgrade campaign. A type that is
+    not listed has no driver, so it supports nothing."""
+
+    def support(device_type: str) -> dict:
+        return {
+            "steps": sorted(upgrade_steps(device_type)),
+            "image_platform": upgrade_image_platform(device_type),
+            "refusal": upgrade_refusal(device_type),
+        }
+
+    return {
+        # What a host with no device type, or an address typed in, is taken as.
+        "default_device_type": _DEFAULT_DEVICE_TYPE,
+        "device_types": {t: support(t) for t in registered_device_types()},
+    }
+
+
 @router.get("/api/upgrades/images")
 @scope_exempt("shared software image catalogue: no host or inventory group data")
 async def list_images():
@@ -1335,13 +1364,10 @@ async def update_image(image_id: int, body: ImageUpdate, request: Request):
     session = _get_session(request)
     user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
-    updated = await db.update_upgrade_image(
-        image_id,
-        model_pattern=body.model_pattern,
-        version=body.version,
-        platform=body.platform,
-        notes=body.notes,
-    )
+    fields = {"model_pattern": body.model_pattern, "version": body.version, "notes": body.notes}
+    if body.platform:
+        fields["platform"] = body.platform
+    updated = await db.update_upgrade_image(image_id, **fields)
     if not updated:
         raise HTTPException(404, "Image not found")
 
@@ -1500,6 +1526,7 @@ async def get_campaign(campaign_id: int, request: Request):
     for dev in campaign["devices"]:
         dev_type = device_types.get(dev.get("host_id"), _DEFAULT_DEVICE_TYPE)
         dev["cpld_applies"] = _cpld_applies(dev_type, dev.get("model"))
+        dev["upgrade_steps"] = sorted(upgrade_steps(dev_type))
     campaign["operations"] = await db.get_upgrade_operations(campaign_id)
     await _flag_can_manage(request, [campaign])
     return campaign
@@ -2345,6 +2372,7 @@ async def _run_phase(
         )
 
     semaphore = asyncio.Semaphore(max_workers)
+    image_platforms = {i["filename"]: i.get("platform") for i in await db.get_all_upgrade_images()}
 
     async def _process_device(dev):
         if dev.get(status_key) == "cancelled":
@@ -2400,6 +2428,16 @@ async def _run_phase(
                             status_keys=(status_key,),
                         )
                         return
+                device_images = image_map
+                if phase not in ("commit", "cpld"):
+                    device_type = await _resolve_device_type(dev)
+                    refusal = upgrade_refusal(device_type)
+                    if refusal:
+                        await _fail_upgrade_device(
+                            campaign_id, dev["id"], dev["ip_address"], refusal, status_keys=(status_key,)
+                        )
+                        return
+                    device_images = _images_for_device(image_map, image_platforms, device_type)
                 if phase == "commit":
                     await _device_commit(
                         campaign_id, dev, credentials, options, override_reason=override_reason, user=requested_by
@@ -2420,17 +2458,17 @@ async def _run_phase(
                         await _device_cpld(campaign_id, dev, credentials, image_map, options)
                 elif await apc_upgrade.is_ups_device(dev):
                     # APC Smart-UPS: same phases through the NMC CLI + SCP.
-                    await apc_upgrade.run_device_phase(phase, campaign_id, dev, credentials, image_map, options)
+                    await apc_upgrade.run_device_phase(phase, campaign_id, dev, credentials, device_images, options)
                 elif phase == "prestage":
-                    await _device_prestage(campaign_id, dev, credentials, image_map, options)
+                    await _device_prestage(campaign_id, dev, credentials, device_images, options)
                 elif phase == "transfer":
-                    await _device_transfer(campaign_id, dev, credentials, image_map, options)
+                    await _device_transfer(campaign_id, dev, credentials, device_images, options)
                 elif phase == "activate":
-                    await _device_activate(campaign_id, dev, credentials, image_map, options)
+                    await _device_activate(campaign_id, dev, credentials, device_images, options)
                 elif phase == "verify":
-                    await _device_verify(campaign_id, dev, credentials, image_map, options)
+                    await _device_verify(campaign_id, dev, credentials, device_images, options)
                 elif phase == "verify_prestage":
-                    await _device_verify_prestage(campaign_id, dev, credentials, image_map, options)
+                    await _device_verify_prestage(campaign_id, dev, credentials, device_images, options)
             except asyncio.CancelledError:
                 if phase == "commit":
                     # Not known whether the commit went out: the device waits
@@ -3729,23 +3767,24 @@ async def _upgrade_device_type(conn, device_type: str, campaign_id: int, dev_id:
     ``cisco_ios`` and ``show version`` reports IOS XE, use ``cisco_xe``.
     Any other type, or a switch that does not report IOS XE, is unchanged.
     """
-    if device_type != "cisco_ios":
+    upgrade_as = get_driver(device_type).upgrade_as
+    if not upgrade_as:
         return device_type
     try:
         output = await asyncio.to_thread(conn.send_command, "show version", read_timeout=60)
     except Exception as exc:
         LOGGER.debug("show version for upgrade driver selection failed on %s: %s", ip, exc)
         return device_type
-    if classify_show_version_os(output) != "cisco_xe":
+    if classify_show_version_os(output) != upgrade_as:
         return device_type
     await _emit(
         campaign_id,
         dev_id,
         "info",
-        "Inventory lists this device as cisco_ios, but it runs IOS XE - using the IOS-XE install workflow",
+        f"Inventory lists this device as {device_type}, but it runs IOS XE - using the IOS-XE install workflow",
         host=ip,
     )
-    return "cisco_xe"
+    return upgrade_as
 
 
 def _build_device_params(ip, credentials, options, device_type="cisco_xe"):
@@ -3807,6 +3846,22 @@ def _resolve_image(model, image_map):
         if pattern.upper() in model_upper:
             return image_file
     return None
+
+
+def _images_for_device(image_map, image_platforms: dict, device_type: str) -> list:
+    """The campaign's ``(pattern, image)`` pairs whose image is for this
+    device type, longest pattern first. A file the library does not list
+    keeps its place: the phase reports it as missing."""
+    items = image_map.items() if isinstance(image_map, dict) else image_map or []
+    return sorted(
+        (
+            (pattern, name)
+            for pattern, name in items
+            if name not in image_platforms or image_fits_device(image_platforms[name], device_type)
+        ),
+        key=lambda x: len(x[0]),
+        reverse=True,
+    )
 
 
 async def _run_install_add_prestage(
@@ -6143,12 +6198,13 @@ def _cpld_applies(device_type: str, model: str | None = None) -> bool | None:
     switches to once the switch reports IOS XE (``_upgrade_device_type``).
     A ``cisco_ios`` entry with no stored model returns ``None`` (not known yet).
     """
-    if device_type == "cisco_ios" and not model:
+    upgrade_as = get_driver(device_type).upgrade_as
+    if upgrade_as and not model:
         # Unknown until prechecks store the model: the run may switch this
         # entry to IOS XE and apply the step if it is a 9400.
         return None
-    if device_type == "cisco_ios" and _cpld_model_is_9400(model):
-        device_type = "cisco_xe"
+    if upgrade_as and _cpld_model_is_9400(model):
+        device_type = upgrade_as
     if not _cpld_driver_supports(device_type):
         return False
     return _cpld_model_is_9400(model) if model else True
