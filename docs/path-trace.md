@@ -483,7 +483,9 @@ can end there instead. The trace then says so and is never *allowed*:
 - it ends in a VPC or VNet, and the pick is a site's or a device's subnet:
   *unreachable*, "Several networks use this address range: traffic to
   10.99.1.10 reaches Prod / prod-vpc (us-east-1), not Branch 01 MX
-  (Branch 01), the destination asked about"
+  (Branch 01), the destination asked about". The trace ends where the flow
+  comes into that VPC or VNet: its route tables, network ACLs and security
+  groups are not listed, since they are not on the way to the end you picked
 - it is delivered on another device, and the picked device is not on the
   path: *unknown*, "delivered at Hub 01 MX, but the destination asked about
   is on Other 01 MX (Other 01), which this path does not pass. Both use this

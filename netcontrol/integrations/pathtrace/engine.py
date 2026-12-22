@@ -3203,6 +3203,17 @@ class Tracer:
                 )
                 self._ends_in(at, walk, reached, item(ROUTE, BLOCKED, "Destination", text))
                 return None
+            # An end asked about that is no cloud network (a device, a site
+            # VLAN with this range): the flow stays in this network, so it
+            # ends at its edge, before the routes and security groups of a
+            # network that is not the end are read. An address of a device
+            # the trace follows itself is that device's to take on, and is
+            # compared where it is delivered.
+            followed = any(self.forwarding(g)[0] is not None for g in self.ip_owner.get(show(walk.flow.dst), []))
+            wrong = None if reached is None or followed else self._elsewhere(walk, reached)
+            if wrong is not None:
+                self._ends_in(at, walk, reached, wrong)
+                return None
             if reached is not None and not adapter.holds(walk.flow.dst, entered):
                 text = (
                     f"Traffic to {show(walk.flow.dst)} reaches {self._place_names([reached])}: the address is in its "

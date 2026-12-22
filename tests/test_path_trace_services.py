@@ -1018,6 +1018,13 @@ def test_a_site_vlan_picked_as_the_destination_is_not_reached_when_cato_routes_i
         "Branch 01 MX (Branch 01), the destination asked about."
     ) in result["summary"]
     assert result["ports"]["allowed"] == {} and result["reply"]["hops"] == []
-    # The VPC picked, the same way is allowed.
+    # The walk ends at the VPC's edge: none of its security groups, network ACLs or routes is listed.
+    listed = [found for hop in result["request"]["hops"] if hop["node"] == prod for found in hop["items"]]
+    assert [found["status"] for found in listed] == ["blocked"], listed
+    assert [(found["stage"], found["where"]) for found in listed] == [("route", "Destination")], listed
+    assert not [found for found in listed if "ecurity group" in found["where"] + found["text"]], listed
+    # The VPC picked, the same way is allowed, and its security group is read.
     other = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=prod, protocol="tcp", port=5432)
     assert other["verdict"] == "allowed", other["summary"]
+    read = [found for hop in other["request"]["hops"] if hop["node"] == prod for found in hop["items"]]
+    assert any("ecurity group" in found["where"] + found["text"] for found in read), read
