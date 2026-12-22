@@ -544,6 +544,12 @@ BUILTIN_PATTERN_CASES = [
     ("Control-plane policing applied", "control-plane\n service-policy output COPP-POLICY\n", False),
     ("Control-plane policing applied", "control-plane\n!\nhostname r1\n", False),
     ("Control-plane policing applied", "hostname r1\n", False),
+    (
+        "Control-plane policing applied",
+        "control-plane\n service-policy input COPP-POLICY\ncontrol-plane host\n management-interface Vlan1 allow ssh\n",
+        True,
+    ),
+    ("Control-plane policing applied", "control-plane host\n service-policy input COPP-POLICY\n", False),
     ("HTTPS server disabled (or secured)", "ip http secure-server\n", False),
     ("HTTPS server disabled (or secured)", "ip http secure-server\nip http access-class ipv4 MGMT\n", True),
     ("HTTPS server disabled (or secured)", "no ip http secure-server\n", True),

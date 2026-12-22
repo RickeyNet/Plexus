@@ -391,7 +391,8 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
                 # No remediation: the policy-map differs on every network.
                 "name": "Control-plane policing applied",
                 "type": "section_match",
-                "section": r"^control-plane\b",
+                # Bare header only: 'control-plane host' and similar sub-blocks hold no policy.
+                "section": r"^control-plane\s*$",
                 "pattern": r"^\s+service-policy input \S+",
             },
         ],
