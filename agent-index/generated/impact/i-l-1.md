@@ -173,4 +173,4 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
   - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
-- Candidate tests: `tests/test_interface_ts_rollups.py`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_load_scratch.py`

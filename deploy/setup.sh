@@ -44,14 +44,18 @@ detect_memory_mb() {
     local mb=""
     if [ -n "${PLEXUS_SETUP_MEMORY_MB:-}" ]; then
         mb="${PLEXUS_SETUP_MEMORY_MB}"
-    elif [ -r "${PLEXUS_SETUP_MEMINFO:-/proc/meminfo}" ]; then
-        # MemTotal leaves out what the kernel reserves, so an 8 GiB server
-        # reads about 7.8 GiB: round up to the next whole GiB.
-        mb=$(awk '/^MemTotal:/ {print int(($2 / 1024 + 1023) / 1024) * 1024}' "${PLEXUS_SETUP_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
-    elif command -v sysctl >/dev/null 2>&1; then
-        local bytes
-        bytes=$(sysctl -n hw.memsize 2>/dev/null || true)
-        case "${bytes}" in ''|*[!0-9]*) ;; *) mb=$(((bytes / 1048576 + 1023) / 1024 * 1024)) ;; esac
+    else
+        if [ -r "${PLEXUS_SETUP_MEMINFO:-/proc/meminfo}" ]; then
+            # MemTotal leaves out what the kernel reserves, so an 8 GiB server
+            # reads about 7.8 GiB: round up to the next whole GiB.
+            mb=$(awk '/^MemTotal:/ {print int(($2 / 1024 + 1023) / 1024) * 1024}' "${PLEXUS_SETUP_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
+        fi
+        # No awk, or nothing it could read: try sysctl before giving up.
+        if [ -z "${mb}" ] && command -v sysctl >/dev/null 2>&1; then
+            local bytes
+            bytes=$(sysctl -n hw.memsize 2>/dev/null || true)
+            case "${bytes}" in ''|*[!0-9]*) ;; *) mb=$(((bytes / 1048576 + 1023) / 1024 * 1024)) ;; esac
+        fi
     fi
     case "${mb}" in ''|*[!0-9]*|0) return 1 ;; esac
     echo "${mb}"
