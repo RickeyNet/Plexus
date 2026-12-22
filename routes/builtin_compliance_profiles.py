@@ -225,6 +225,13 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
                 "remediation": ["line vty 0 4", "transport input ssh", "line vty 5 15", "transport input ssh"],
             },
             {
+                # No remediation: the ACL name differs on every network.
+                "name": "VTY access-class applied",
+                "type": "config_check",
+                "check": "vty_access_class",
+                "remediation": None,
+            },
+            {
                 "name": "Console timeout set",
                 "type": "regex_not_match",
                 "pattern": r"^line con 0" + _IN_SECTION + _TIMEOUT_OFF,
@@ -379,6 +386,14 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
                     "Disconnect immediately if you are not authorized.",
                     "#",
                 ],
+            },
+            {
+                # No remediation: the policy-map differs on every network.
+                "name": "Control-plane policing applied",
+                "type": "section_match",
+                # Bare header only: 'control-plane host' and similar sub-blocks hold no policy.
+                "section": r"^control-plane\s*$",
+                "pattern": r"^\s+service-policy input \S+",
             },
         ],
     ),
