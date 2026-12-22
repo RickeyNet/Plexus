@@ -868,11 +868,13 @@ one; a new **Username** is saved only with its password.
 
 The table shows each server's **Provider**, **Name**, **Status**,
 **Scopes**, **Leases** and **Last Sync**. Enabled servers also sync on a
-schedule, every 30 minutes unless an administrator changes it with
-`PUT /api/dhcp/sync-config` ([API](#api)): `enabled` turns the scheduled
-sync off or on, and `interval_seconds` is 300 (5 minutes) to 86400 (a day);
-a number outside that is moved to the nearest end. The schedule is saved and
-survives a restart. A new interval applies at once, counted from the last
+schedule, every 30 minutes unless an administrator changes it. The bar above
+the table shows the schedule: **Scheduled auto-sync** turns it off or on,
+**Every** sets the interval, 5 to 1440 minutes (a day), and **Save** applies
+both. Only administrators can change them. The same setting is
+`PUT /api/dhcp/sync-config` ([API](#api)): `enabled` and `interval_seconds`,
+300 (5 minutes) to 86400 (a day); a number outside that is moved to the
+nearest end. The schedule is saved and survives a restart. A new interval applies at once, counted from the last
 scheduled sync (or from the start of the app before the first one): when that
 much time has already passed, the sync runs right away.
 

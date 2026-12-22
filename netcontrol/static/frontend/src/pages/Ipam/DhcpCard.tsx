@@ -15,6 +15,7 @@ import {
 } from '@/api/ipam';
 import { formatBackendDateTime } from '@/lib/datetime';
 
+import { DhcpSyncSchedule } from './DhcpSyncSchedule';
 import { isCollectionFed, providerLabel } from './helpers';
 
 interface DhcpCardProps {
@@ -102,6 +103,8 @@ export function DhcpCard({
           + Add DHCP Server
         </button>
       </div>
+
+      <DhcpSyncSchedule />
 
       <div style={{ marginBottom: '0.75rem' }}>
         {serversError ? (

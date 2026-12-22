@@ -1,4 +1,4 @@
-import { FormEvent, type ReactNode, useState } from 'react';
+import { type ReactNode } from 'react';
 
 import { StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -17,74 +17,8 @@ import {
 import { formatBackendDateTime } from '@/lib/datetime';
 
 import { SnapshotScheduleBar } from './SnapshotScheduleBar';
+import { SyncScheduleBar } from './SyncScheduleBar';
 import { isCollectionFed, providerLabel } from './helpers';
-
-function SyncScheduleBar({ config }: { config: IpamSyncConfig }) {
-  const { alert } = useDialogs();
-  const update = useUpdateIpamSyncConfig();
-  const savedMin = Math.max(5, Math.round(config.interval_seconds / 60));
-  const [enabled, setEnabled] = useState(config.enabled);
-  const [intervalMin, setIntervalMin] = useState(savedMin);
-  const isDirty = enabled !== config.enabled || intervalMin !== savedMin;
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    update.mutate(
-      { enabled, interval_seconds: Math.max(300, intervalMin * 60) },
-      {
-        onError: (err) => {
-          void alert({ message: (err as Error).message, variant: 'error' });
-        },
-      },
-    );
-  };
-
-  return (
-    <form
-      onSubmit={submit}
-      className="toolbar"
-      style={{
-        padding: 'var(--space-2) var(--space-3)',
-        background: 'rgba(from var(--text) r g b / 0.04)',
-        borderRadius: 'var(--radius-lg)',
-      }}
-    >
-      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        Scheduled auto-sync
-      </label>
-      <label
-        className="text-muted"
-        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.9em' }}
-      >
-        Every
-        <input
-          className="form-input form-input-sm"
-          type="number"
-          min={5}
-          max={1440}
-          value={intervalMin}
-          onChange={(e) => setIntervalMin(Number(e.target.value || 30))}
-          style={{ width: 80 }}
-          aria-label="Sync interval in minutes"
-        />
-        min
-      </label>
-      <button
-        type="submit"
-        className="btn btn-sm btn-primary"
-        style={{ marginLeft: 'auto' }}
-        disabled={!isDirty || update.isPending}
-      >
-        {update.isPending ? 'Saving…' : 'Save'}
-      </button>
-    </form>
-  );
-}
 
 interface SourcesCardProps {
   sources: IpamSource[];
@@ -108,6 +42,7 @@ export function SourcesCard({
   const reconcile = useRunReconcile();
   const remove = useDeleteIpamSource();
   const update = useUpdateIpamSource();
+  const updateSchedule = useUpdateIpamSyncConfig();
   const syncing = usePendingKeys<number>();
   const reconciling = usePendingKeys<number>();
 
@@ -186,6 +121,7 @@ export function SourcesCard({
         <SyncScheduleBar
           key={`${syncConfig.enabled}-${syncConfig.interval_seconds}`}
           config={syncConfig}
+          update={updateSchedule}
         />
       )}
       <SnapshotScheduleBar />

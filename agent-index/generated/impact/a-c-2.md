@@ -18,7 +18,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/app.py`: `_ensure_default_admin`, `_load_persisted_security_settings`, `lifespan`
   - (+26 files)
 - Routes (30): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-crawl`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility` (+24)
-- Requested by (24): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/discoveryCrawl.ts:useUpdateDiscoveryCrawl` (+18)
+- Requested by (25): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/discoveryCrawl.ts:useUpdateDiscoveryCrawl` (+19)
 - Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+38)
 
 ## `autonomous_systems`

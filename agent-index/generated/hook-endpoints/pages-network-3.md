@@ -17,6 +17,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useReconcileDiffs`: `GET /api/ipam/reconciliation/diffs` → `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`
 - `useDhcpProviders`: `GET /api/dhcp/providers` → `netcontrol/routes/dhcp.py:list_dhcp_providers_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useDhcpServers`: `GET /api/dhcp/servers` → `netcontrol/routes/dhcp.py:list_dhcp_servers_api` · used by `pages/Ipam/Ipam.tsx`
+- `useDhcpSyncConfig`: `GET /api/dhcp/sync-config` → `netcontrol/routes/dhcp.py:get_dhcp_sync_config_api` · used by `pages/Ipam/DhcpSyncSchedule.tsx`
 - `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useNextPrefix`: `GET /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:next_prefix` · used by `pages/Ipam/NextFreePrefix.tsx`
@@ -31,6 +32,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useRunReconcile`: `POST /api/ipam/sources/{id}/reconcile` → `netcontrol/routes/ipam.py:reconcile_ipam_source_api` · used by `pages/Ipam/SourcesCard.tsx`
 - `useResolveDiff`: `POST /api/ipam/reconciliation/diffs/{diffId}/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diff_api` · used by `pages/Ipam/ReconcileCard.tsx`
 - `useUpdateIpamSyncConfig`: `PUT /api/ipam/sync-config` → `netcontrol/routes/ipam.py:update_ipam_sync_config_api` · used by `pages/Ipam/SourcesCard.tsx`
+- `useUpdateDhcpSyncConfig`: `PUT /api/dhcp/sync-config` → `netcontrol/routes/dhcp.py:update_dhcp_sync_config_api` · used by `pages/Ipam/DhcpSyncSchedule.tsx`
 - `useUpdateIpamSnapshotConfig`: `PUT /api/ipam/snapshot-config` → `netcontrol/routes/ipam.py:update_ipam_snapshot_config_api` · used by `pages/Ipam/SnapshotScheduleBar.tsx`
 - `useCreateIpamPrefix`: `POST /api/ipam/prefixes` → `netcontrol/routes/ipam.py:create_ipam_prefix_api` · used by `pages/Ipam/DefineSubnetModal.tsx`
 - `useDefineNextPrefix`: `POST /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:define_next_prefix` · used by `pages/Ipam/DefineSubnetModal.tsx`, `pages/Ipam/NextFreePrefix.tsx`

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPAM: the **DHCP Servers** card shows the DHCP sync schedule, and admins can turn **Scheduled auto-sync** off or on and set the interval in minutes there, not only through the API. Others see it read-only. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: admins can change how often DHCP servers are synced, or turn the scheduled sync off, with `PUT /api/dhcp/sync-config` (`enabled`, `interval_seconds` from 5 minutes to a day; the default stays 30 minutes). The schedule is saved, survives a restart and applies at once. The DHCP sync also shows under **Settings > System > System health**. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: admins can **Edit subnet** on the subnet drilldown to change the description, site and VLAN of a subnet defined in Plexus, also through `PATCH /api/ipam/prefixes/{id}`. The CIDR and VRF stay fixed, and subnets from external sources are changed in their own system. See [IPAM](docs/ipam.md#edit-a-subnet).
 - IPAM: admins can **Edit** a local IP allocation on the subnet drilldown to correct its host name or description, instead of removing and adding it again, which broke the address's history. The address keeps its history. See [IPAM](docs/ipam.md#change-an-allocation).

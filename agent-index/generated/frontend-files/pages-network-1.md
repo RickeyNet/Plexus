@@ -27,6 +27,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
 - `DhcpCard.tsx`: exports DhcpCard
 - `DhcpServerModal.tsx`: exports DhcpServerModal
+- `DhcpSyncSchedule.tsx`: The DHCP server sync schedule.
 - `Ipam.tsx`: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
 - `IpamRecordsTabs.tsx`: The IPAM page's Namespaces, Route targets, VLAN groups and Aggregates tabs: catalogue records on the shared record section (read with IPAM…
 - `IpamSourceModal.tsx`: exports IpamSourceModal
@@ -41,6 +42,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
 - `SourcesCard.tsx`: exports SourcesCard
 - `SubnetDrilldown.tsx`: exports SubnetDrilldown
+- `SyncScheduleBar.tsx`: The scheduled auto-sync bar of a card.
 - `TakeNextIp.tsx`: Takes the next free address of the subnet: the server holds it, then the admin allocates it or gives it back.
 - `UtilizationTrend.tsx`: The subnet drill-down's Utilization trend: the percent used of each snapshot of the subnet in its VRF over time, and (admins) Take snapshot.
 - `VlansTab.tsx`: The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes.

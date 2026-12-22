@@ -373,6 +373,9 @@ export interface IpamSyncConfig {
   interval_seconds: number;
 }
 
+/** The schedule of the DHCP server sync (`dhcp_sync`). */
+export type DhcpSyncConfig = IpamSyncConfig;
+
 /** The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`). */
 export interface IpamSnapshotConfig {
   enabled: boolean;
@@ -637,6 +640,7 @@ const KEYS = {
   pending: ['ipam-pending-allocations'] as const,
   dhcpProviders: ['dhcp-providers'] as const,
   dhcpServers: ['dhcp-servers'] as const,
+  dhcpSyncConfig: ['dhcp-sync-config'] as const,
   dhcpExhaustion: ['dhcp-exhaustion'] as const,
   dhcpCorrelation: ['dhcp-correlation'] as const,
   nextPrefix: ['ipam-next-prefix'] as const,
@@ -797,6 +801,13 @@ export function useDhcpServers() {
   return useQuery<{ servers: DhcpServer[] }>({
     queryKey: KEYS.dhcpServers,
     queryFn: ({ signal }) => apiRequest('/dhcp/servers', { signal }),
+  });
+}
+
+export function useDhcpSyncConfig() {
+  return useQuery<{ config: DhcpSyncConfig }>({
+    queryKey: KEYS.dhcpSyncConfig,
+    queryFn: ({ signal }) => apiRequest('/dhcp/sync-config', { signal }),
   });
 }
 
@@ -962,6 +973,18 @@ export function useUpdateIpamSyncConfig() {
         body: payload,
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.syncConfig }),
+  });
+}
+
+export function useUpdateDhcpSyncConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DhcpSyncConfig) =>
+      apiRequest<{ config: DhcpSyncConfig }>('/dhcp/sync-config', {
+        method: 'PUT',
+        body: payload,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.dhcpSyncConfig }),
   });
 }
 

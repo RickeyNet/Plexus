@@ -283,6 +283,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     qc.invalidateQueries({ queryKey: ['ipam-reconcile-runs'] });
     qc.invalidateQueries({ queryKey: ['ipam-reconcile-diffs'] });
     qc.invalidateQueries({ queryKey: ['dhcp-servers'] });
+    qc.invalidateQueries({ queryKey: ['dhcp-sync-config'] });
     qc.invalidateQueries({ queryKey: ['dhcp-exhaustion'] });
     qc.invalidateQueries({ queryKey: ['dhcp-correlation'] });
   };
