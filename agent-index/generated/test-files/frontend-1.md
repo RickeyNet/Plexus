@@ -39,6 +39,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `MuteEntityModal.reason.test.tsx`: @vitest-environment jsdom The reason typed into the dialog like a person would: past 500 targets the Mute button must still enable (static…
 - `MuteEntityModal.test.tsx`
 - `ObjectDataPanel.test.tsx`
+- `PageHeader.test.tsx`
 - `PollIntervalField.test.tsx`
 - `RequireFeature.test.tsx`
 - `TagPicker.test.tsx`

@@ -58,6 +58,7 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
 | Part | Look |
 |---|---|
 | Page header | Title 30px semibold, a muted one-line summary beside it, actions on the right |
+| Dashboard header | One bar: title and the ? help button left; Updated, Refresh, Add source, the selector, Manage and the time range right (`PageHeader` `help`; the shell band is not drawn on `/`) |
 | Tabs | Text tabs on a bottom line, 2px primary underline on the active tab, 44px tall |
 | Tables | Card background, 1px border, 10px radius, header row in 12px muted semibold, 12px by 16px cells, row hover, numbers right-aligned in the mono font |
 | Cards | Card background, 1px border, 10px radius, no shadow |
@@ -106,8 +107,21 @@ unless a contrast check needs one.
 
 ## Sweeping a page
 
-1. Launch the app as the verify-plexus skill describes and turn the switch on.
+1. Launch the app as the verify-plexus skill describes and turn the switch on. A row that needs interfaces,
+   alerts, syslog or flow records: start the database with `seeded_app.py start` (verify-plexus, Launch step 1)
+   before the backend's first start, and `seeded_app.py stop <id>` afterwards.
+   The seeded database holds 20 switches, 3 routers, 2 firewalls, 5 access points, 5 API devices, 5 cloud
+   resources, syslog and flow records, and its `extras` step: for the first two routers (`load-rtr-000001`,
+   `-000002`) a route table, 3 hardware components, 2 config backups, a config drift event and a compliance
+   scan result (a failing "No telnet" rule), one invented compliance profile, assignment and login, a UPS
+   reading on the first and a NAS reading on the second. Other devices have none of those rows.
+   It also holds one row each for IPAM (an invented source with subnets `198.51.100.0/24` and `203.0.113.0/24`
+   and a DHCP scope on the first), Software (the first loaded router, model Invented-48 and version 15.2(1), with one open match of advisory INV-2026-0001), Sync
+   (a connection and a job), Changes (a risk analysis and a deployment), Delegator (a playbook and a queued
+   job) and Lab (an environment with device `inv-lab-1`).
 2. Open every tab of the page in the Astral and Light themes at 1280px and 375px.
+   Use `drive.py run --viewport 375x812`: it applies device-size emulation, because the
+   headless window alone stops at about 496px. Confirm `innerWidth` reads 375.
 3. Fix overflow, unreadable contrast and broken spacing in the marked stylesheet section only.
 4. Confirm each checklist row for the page still works, then tick it. Keep screenshots out of the repo.
 

@@ -8,7 +8,7 @@ Each heading with its first line, its length in lines (subsections included) and
 - Assets: line 5, 243 lines, 12.4 KB
   - Inventory (`/inventory`): line 7, 29 lines, 1.7 KB
   - Hardware (`/hardware/:tab?`): line 36, 9 lines, 0.3 KB
-  - IPAM (`/ipam/:tab?`): line 45, 39 lines, 2.2 KB
+  - IPAM (`/ipam/:tab?`): line 45, 39 lines, 2.3 KB
   - Virtualization (`/virtualization/:tab?`): line 84, 21 lines, 1.1 KB
   - Organization (`/organization/:tab?`): line 105, 16 lines, 0.7 KB
   - Routing (`/routing/:tab?`): line 121, 19 lines, 1.1 KB

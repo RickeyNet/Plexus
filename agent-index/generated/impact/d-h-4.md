@@ -167,4 +167,4 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/hardware_components.py:apply_supervisor_alert` uses `list_host_hardware`
   - `netcontrol/routes/hardware_components.py:_component_rows` uses `list_hardware_components`
   - `netcontrol/routes/hardware_components.py:_host_hardware` uses `list_host_hardware`
-- Candidate tests: `tests/test_hardware_components.py`
+- Candidate tests: `tests/test_hardware_components.py`, `tests/test_seeded_app_extras.py`

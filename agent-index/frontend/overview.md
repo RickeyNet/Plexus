@@ -143,6 +143,10 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   `TextField` (`pages/Settings/FormFields.tsx`), `SaveBar`/`AutoSaveNote`, `PageHelp variant="heading"`.
 - Accessibility: `useId()` per component, label `htmlFor`; icon buttons get `aria-label`; clickable rows/cards spread
   `clickableProps(onActivate)` (`lib/clickable.ts`, `{ role: null }` on `<tr>`); no `aria-live` on polling containers.
+- New interface: a change that adds or changes a page, tab, dialog, column or button also checks it with the "Try the new
+  interface" switch on, in the Astral and Light themes at 1280px and 375px. Fix new-interface problems only in the
+  `[data-ui="next"]` section at the end of `style.css`, never in a rule that changes the switch-off view. Rules and the
+  checklists: [new-ui.md](new-ui.md), and add or tick the rows in the matching `new-ui-checklist*.md` in the same change.
 
 ## State, effects and ESLint rules that bite
 

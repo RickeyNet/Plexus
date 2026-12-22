@@ -47,7 +47,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+43 files)
 - Routes (60): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+54)
 - Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+282)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+283)
 
 ## `ipam_allocations`
 
@@ -140,7 +140,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+10 files)
 - Routes (22): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}` (+16)
 - Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+8)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+28)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+29)
 
 ## `ipam_reach_rules`
 

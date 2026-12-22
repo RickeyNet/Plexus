@@ -25,9 +25,9 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 ## `state_captures`
 
 - Created in: base schema, 0218_state_captures
-- Queries (8):
-  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `finish_state_capture`, `get_state_capture`, `get_upgrade_before_state`, `touch_state_capture`
-- Callers (8):
+- Queries (9):
+  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `delete_upgrade_state_capture`, `finish_state_capture`, `get_state_capture`, `get_upgrade_before_state`, `touch_state_capture`
+- Callers (9):
   - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
   - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
   - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
@@ -36,7 +36,8 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
   - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
   - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_hold_commit.py`
+  - `netcontrol/routes/upgrades.py:_state_after_reload` uses `delete_upgrade_state_capture`
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`
 
 ## `stp_port_states`
 
@@ -132,7 +133,7 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/sync/runner.py` (4): `execute_run`, `run_due_jobs`, `run_job` (+1)
 - Routes (11): `GET /api/sync/connections`, `POST /api/sync/connections`, `DELETE /api/sync/connections/{connection_id}`, `GET /api/sync/connections/{connection_id}`, `PUT /api/sync/connections/{connection_id}`, `POST /api/sync/connections/{connection_id}/test` (+5)
 - Requested by (8): `api/sync.ts:useDeleteSyncConnection`, `api/sync.ts:useDeleteSyncJob`, `api/sync.ts:useRunSyncJob`, `api/sync.ts:useSaveSyncConnection`, `api/sync.ts:useSaveSyncJob`, `api/sync.ts:useSyncConnections` (+2)
-- Candidate tests: `tests/test_credential_usage.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_chatops.py`, `tests/test_discovery_scan_job.py`, `tests/test_discovery_ssh_enrichment.py` (+15)
+- Candidate tests: `tests/test_credential_usage.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_chatops.py`, `tests/test_discovery_scan_job.py`, `tests/test_discovery_ssh_enrichment.py` (+16)
 
 ## `sync_jobs`
 
@@ -144,7 +145,7 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/sync/runner.py` (4): `execute_run`, `run_due_jobs`, `run_job` (+1)
 - Routes (14): `GET /api/sync/connections`, `DELETE /api/sync/connections/{connection_id}`, `GET /api/sync/connections/{connection_id}`, `PUT /api/sync/connections/{connection_id}`, `POST /api/sync/connections/{connection_id}/test`, `GET /api/sync/jobs` (+8)
 - Requested by (11): `api/sync.ts:useDeleteSyncConnection`, `api/sync.ts:useDeleteSyncJob`, `api/sync.ts:useRunSyncJob`, `api/sync.ts:useSaveSyncConnection`, `api/sync.ts:useSaveSyncJob`, `api/sync.ts:useSyncConnections` (+5)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_chatops.py`, `tests/test_credential_usage.py`, `tests/test_dynamic_groups.py` (+22)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_chatops.py`, `tests/test_credential_usage.py`, `tests/test_dynamic_groups.py` (+23)
 
 ## `sync_run_entries`
 
