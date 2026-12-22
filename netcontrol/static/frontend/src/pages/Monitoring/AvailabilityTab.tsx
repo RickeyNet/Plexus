@@ -10,7 +10,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
-import { useAvailabilityOutages, useAvailabilitySummary } from '@/api/monitoring';
+import { availabilityExportPath, useAvailabilityOutages, useAvailabilitySummary } from '@/api/monitoring';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { statusTone, type Tone } from '@/lib/severity';
@@ -24,6 +24,7 @@ import {
   AVAILABILITY_TABLE_MAX_HEIGHT,
   componentLabel,
   countTone,
+  formatUnknownTime,
   formatUptime,
   formatUptimePct,
   parseAvailabilityDays,
@@ -89,6 +90,14 @@ export function AvailabilityTab() {
             <option key={g.id} value={g.id}>{groupLabel(g)}</option>
           ))}
         </select>
+        <a
+          className="btn"
+          href={availabilityExportPath(groupId, days)}
+          download="availability.csv"
+          title="Download the devices of this period and group as a CSV file"
+        >
+          Export CSV
+        </a>
       </div>
 
       <StatGrid compact>
@@ -111,6 +120,7 @@ export function AvailabilityTab() {
               <th>IP address</th>
               <th>State</th>
               <th style={{ textAlign: 'right' }}>Uptime</th>
+              <th style={{ textAlign: 'right' }} title="Time with no known state, left out of the uptime">Unknown</th>
               <th style={{ textAlign: 'right' }}>Outages</th>
             </tr>
           </thead>
@@ -123,6 +133,7 @@ export function AvailabilityTab() {
                 <td>{h.ip_address || '-'}</td>
                 <td><StatusBadge status={h.current_state} /></td>
                 <td style={{ textAlign: 'right' }}>{formatUptimePct(h.uptime_pct)}</td>
+                <td style={{ textAlign: 'right' }}>{formatUnknownTime(h.unknown_seconds)}</td>
                 <td style={{ textAlign: 'right' }}>{h.outage_count ?? '-'}</td>
               </tr>
             ))}

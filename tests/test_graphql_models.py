@@ -6,6 +6,7 @@ gates, object scope, batching and the cost limit."""
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 import routes.database as db
@@ -815,15 +816,20 @@ _NESTED = """{
 def test_nested_queries_run_a_fixed_number_of_database_reads(admin, world, monkeypatch):
     original = db.get_db
     calls = {"n": 0}
+    query_thread = threading.get_ident()
 
     async def counting(*args, **kwargs):
-        calls["n"] += 1
+        # The app's own loops (the monitoring poll) read the database too, on
+        # the test client's thread: only the query's reads count.
+        if threading.get_ident() == query_thread:
+            calls["n"] += 1
         return await original(*args, **kwargs)
 
     def count() -> int:
         calls["n"] = 0
         result = _run(_NESTED, ObjectScope(unrestricted=True))
         assert result["errors"] == [], result["errors"]
+        assert calls["n"] > 0
         return calls["n"]
 
     monkeypatch.setattr(db, "get_db", counting)

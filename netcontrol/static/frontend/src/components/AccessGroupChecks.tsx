@@ -1,12 +1,11 @@
-import type { AccessGroup } from '@/api/settings';
-import { missingGroupIds, toggleGroupId } from '@/lib/accessGroups';
+import { missingGroupIds, toggleGroupId, type AccessGroupName } from '@/lib/accessGroups';
 
 interface Props {
   /** The ticked access group ids. */
   value: number[];
   onChange: (value: number[]) => void;
   /** Undefined while loading or when the list could not be read. */
-  accessGroups: AccessGroup[] | undefined;
+  accessGroups: AccessGroupName[] | undefined;
   /** Also list ticked ids whose access group was deleted, so they can be unticked. */
   showMissing?: boolean;
 }

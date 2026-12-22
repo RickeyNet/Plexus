@@ -928,11 +928,12 @@ class AdminListenerSourcesRequest(BaseModel):
     trap_rate_limit: int | None = None
     syslog_rate_limit: int | None = None
     flow_rate_limit: int | None = None
+    telemetry_rate_limit: int | None = None
 
 
 @router.get("/api/admin/listener-sources")
 async def admin_get_listener_sources():
-    """Who may send to the SNMP trap, syslog and flow listeners (inventory
+    """Who may send to the SNMP trap, syslog, flow and streaming telemetry listeners (inventory
     hosts only, plus ``extra_cidrs``, or ``any`` source), the per-source
     rate limits, and each listener's drop counters."""
     return listener_sources.snapshot()
@@ -955,7 +956,7 @@ async def admin_update_listener_sources(body: AdminListenerSourcesRequest, reque
         detail=(
             f"policy={cfg['policy']} extra_cidrs={','.join(cfg['extra_cidrs']) or '-'} "
             f"rate_limits=trap:{cfg['trap_rate_limit']} syslog:{cfg['syslog_rate_limit']} "
-            f"flow:{cfg['flow_rate_limit']}"
+            f"flow:{cfg['flow_rate_limit']} telemetry:{cfg['telemetry_rate_limit']}"
         ),
         correlation_id=_corr_id(request),
     )

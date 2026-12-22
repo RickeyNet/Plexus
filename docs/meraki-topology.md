@@ -96,6 +96,14 @@ proxy resolves it).
 Meraki data appears when the group filter is **All groups** (Meraki devices
 belong to no inventory group).
 
+- The **Tidy tree** looks like the HTML export. Each site is a box with a
+  status dot (its worst device) and its name, and links are straight lines:
+  CDP and LLDP alike, a thicker blue one for a stack, dashed for WAN uplinks
+  and VPN tunnels. What it shows depends on the zoom: at 22% and less each
+  device is a status dot and only VPN tunnels are drawn (a search or path
+  highlight brings the links back); names appear above 42%, the model and
+  address under them above 80%, and, with **View > Labels** on, port names
+  above 105%.
 - The map opens in the **Tidy tree** layout, top to bottom. Each source is
   a region of its own, framed and titled, side by side from left to right: the
   inventory, then Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, AWS, Azure and GCP. Links between
@@ -316,7 +324,10 @@ ports, SVIs, routing and stack membership; all devices show LLDP/CDP
 neighbors. Use the filter box to narrow long tables. Tables wider than the
 panel scroll sideways (the scrollbar stays visible), the panel's left edge can
 be dragged to widen it (double-click the edge to reset; the width is
-remembered), and **Expand** opens the tab in a large modal.
+remembered), and **Expand** opens the tab in a large modal. Press Escape to
+return to **Expand**; the details keep the filter you entered in the modal.
+For a device that is only in Meraki, the link above the tabs opens its state,
+reason and history under **Monitoring > Availability & SLA > Integrations**.
 
 ### Search
 
@@ -532,7 +543,7 @@ security advisories. See [software-versions.md](software-versions.md).
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
 | Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
-| MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one (see [below](#wireless-access-points)) |
+| MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one; failed client connections of each wireless network (with *Clients* on too) (see [below](#wireless-access-points)) |
 | DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |
 
 Meraki has no API for an appliance's live routing table, so the *Effective
@@ -887,7 +898,7 @@ organization.
 
 With the **Wireless** option (`include_wireless`, on by default) and at
 least one MR (or CW) access point in the organization, each collection
-makes five more organization calls and one per network with an RF profile
+makes six more organization calls and one per network with an RF profile
 in use, never one per AP:
 
 - `GET /organizations/{organizationId}/wireless/clients/overview/byDevice`
@@ -909,6 +920,20 @@ in use, never one per AP:
   `DOWN_ADMIN`, `DOWN_AUTO`, `DOWN_FAILURE` or `NO_SSID` shows as off. An
   organization without early API access refuses this call, which is no
   collection warning: its radios that are down then show as before;
+- `GET /organizations/{organizationId}/wireless/devices/signalQuality/byClient`
+  (`getOrganizationWirelessDevicesSignalQualityByClient`, **beta**, `perPage`
+  1000, `timespan` 3600): per wireless client its `rssi` (dBm, averaged over
+  the last hour), joined to the client by network and MAC. The client list
+  has no signal, so this feeds the wireless client search
+  (`GET /api/monitoring/wireless/clients`); a client missing from it, or an
+  organization without early API access (refused, no collection warning),
+  has an unknown signal;
+- `GET /networks/{networkId}/wireless/failedConnections`
+  (`getNetworkWirelessFailedConnections`, `timespan` 86400), one call per
+  wireless network when the source also collects clients: per failed
+  connection the client MAC, the step (association, authentication, DHCP) and
+  its type, counted per client for the wireless client search. A network
+  whose read fails has unknown failures, never zero;
 - `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice`
   (`getOrganizationWirelessRfProfilesAssignmentsByDevice`, `perPage`
   1000): the RF profile of each AP, and then for each network where an AP
@@ -927,7 +952,7 @@ turns it off:
 A built-in (basic) profile is not in the list and turns no band off; an
 SSID limited to some APs by tag counts for all of them.
 
-The clients, the utilization and the radio statuses need the
+The clients, the failed connections, the utilization and the radio statuses need the
 `wireless:telemetry:read` scope and the RF profiles `wireless:config:read`
 (any API key with read access); the reference names none for the
 overrides. A refused call, but for the beta one, is one collection
@@ -1055,7 +1080,9 @@ Mutes: `GET` and `POST /api/availability/topology/mutes` and
 `DELETE /api/availability/topology/mutes/{id}` for one at a time.
 `POST /api/availability/topology/mutes/bulk` mutes 1 to 500 entities with one
 `reason` (`entities`, each with `provider`, `org_ref`, `entity_type` and
-`entity_id`): all of them or, on an error, none.
+`entity_id`): all of them or, on an error, none. An entity that is already muted is
+skipped, keeping its reason and author; each returned mute has `created`, false for
+a skipped one.
 `POST /api/availability/topology/mutes/bulk-delete` deletes 1 to 500 mutes by
 `ids`; an id already gone is skipped.
 
@@ -1127,9 +1154,15 @@ tunnel to it that is down on purpose. To mute them all:
 
 Each selected entity gets its own mute, as with **This tunnel only**; the
 rest of its site stays unmuted. Rows already muted are skipped, and the
-button says how many it mutes. If one of the entities cannot be muted (it is
-no longer tracked, or you may not change it), nothing is muted and the
-dialog says why.
+button says how many it mutes. With more than 500 to mute, the one reason
+and one click send them in requests of up to 500, one after the other. Each
+request is all or nothing: if one of its entities cannot be muted (it is no
+longer tracked, or you may not change it), that request mutes nothing and
+the dialog says why and how many were muted before it. While it works the
+button reads "Muting 500 of 1,200…". The ones already muted stay muted and
+leave the selection, so only the rows not yet muted stay ticked. The dialog
+says how many are done, and **Mute** again sends only the rest, so nothing
+is muted twice.
 
 **Unmute selected** removes the mutes of the selected rows that are muted,
 after a confirmation that says how many. When a site mute covers some of
@@ -1137,9 +1170,9 @@ them, the confirmation names those sites: removing a site mute unmutes
 everything at that site, not only the rows selected. It names the devices
 too when some rows are muted through their device's mute.
 
-One round takes at most 500 entities to mute, or 500 mutes to remove. With
-more selected, the button is disabled and the bar says why: narrow the list
-with the filters or the search and do the rest in another round. Only the
+**Unmute selected** takes at most 500 mutes at a time. With more selected,
+the button is disabled and the bar says why: narrow the list with the
+filters or the search and do the rest in another round. Only the
 rows listed count: a row that a filter or the search hides is not muted or
 unmuted. Moving to another sub-tab clears the selection.
 
@@ -1262,7 +1295,7 @@ it shows. The selector appears only when the export includes an integration.
 | `GET` | `/api/topology` | Topology graph; Meraki nodes carry `source: "meraki"` and a `meraki` reference |
 | `GET` | `/api/topology/search/deep?q=` | Search collected Meraki detail; returns node references and snippets |
 | `GET` | `/api/topology/export.html` | Interactive HTML map (`?group_id=`, `?download=1` to save, `?path=` the Path Mode picks and traffic as JSON, to embed the path and its traces, `?engine=0` to leave out the offline path tracer) |
-| `GET` | `/api/topology/path?source=&destination=` | Trace a flow hop by hop across every device on the map, request and replies. Optional `source_node`, `destination_node` (map node ids of the ends), `protocol` (`tcp`, `udp`, `icmp`, empty for any traffic), `port`, `destination_app` and `source_user` (the user the flow is from); see [path-trace.md](path-trace.md#api-reference) |
+| `GET` | `/api/topology/path?source=&destination=` | Trace a flow hop by hop across every device on the map, request and replies. Optional `source_node`, `destination_node` (map node ids of the ends), `protocol` (`tcp`, `udp`, `icmp`, empty for any traffic), `port`, `destination_app`, `source_user` (the user the flow is from) and `as_of` (a past date); see [path-trace.md](path-trace.md#api-reference) |
 | `GET` | `/api/topology/reachability?destination=` | Reachability sweep: the same trace from every source network the filters keep (`kinds`, `vlans`, `name`, `exclude`, `sites`, `within`, `in_vpn`, `sources`, `providers`), as JSON, a spreadsheet with fitted columns, a Summary tab of the counts by verdict and a tab per verdict (`format=xlsx`) or `format=csv` (the counts after the rows), a file download narrowed to one `verdict`; see [path-trace.md](path-trace.md#reachability-sweep) |
 | `GET` | `/api/sources/nodes?org_ref=&node_id=` | Detail sections for one Meraki node |
 | `GET` | `/api/sources` | List organizations and default collection options |

@@ -245,7 +245,7 @@ function PoolHistory({ pool, warning }: { pool: DhcpPool; warning?: number }) {
       ) : points.length === 0 ? (
         <EmptyState compact message="No reads in this window." />
       ) : (
-        <TimeSeriesChart series={series} unit="%" yMin={0} yMax={100} height={220} threshold={threshold} />
+        <TimeSeriesChart series={series} downloadName={`DHCP utilization ${pool.hostname || pool.device_name} ${pool.pool_name}`} unit="%" yMin={0} yMax={100} height={220} threshold={threshold} />
       )}
     </div>
   );

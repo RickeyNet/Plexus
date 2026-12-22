@@ -1,6 +1,7 @@
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, queryString } from './client';
+import type { HostHealthSummary } from './monitoring';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -59,6 +60,10 @@ export interface GeoSiteSummary {
   floor_count: number;
   /** Hosts whose site is this one, when the server reports it. */
   host_count?: number | null;
+  /** The worst health state of the site's hosts; null: no host (`/geo/overview` only). */
+  health_state?: string | null;
+  /** The site's hosts by health state (`/geo/overview` only). */
+  health_counts?: Record<string, number>;
 }
 
 /** A row of GET `/api/geo/sites`. */
@@ -169,6 +174,34 @@ export function useGeoOverview() {
   return useQuery({
     queryKey: ['geo', 'overview'],
     queryFn: ({ signal }) => apiRequest<GeoSiteSummary[]>('/geo/overview', { signal }),
+  });
+}
+
+/** One device of a site that is not healthy. */
+export interface GeoFlaggedHost {
+  host_id: number;
+  hostname: string | null;
+  ip_address: string | null;
+  state: HostHealthSummary['state'];
+  /** Omitted unless the caller can read Monitoring. */
+  monitoring?: Pick<HostHealthSummary, 'top_reason' | 'reason_count'>;
+}
+
+export interface GeoSiteFlagged {
+  site_id: number;
+  name: string;
+  /** The site's readable hosts by health state, as on the overview. */
+  health_counts: Record<string, number>;
+  /** Down, unreachable, critical and warning hosts, worst first. */
+  hosts: GeoFlaggedHost[];
+}
+
+export function useGeoSiteFlagged(siteId: number) {
+  return useQuery({
+    queryKey: ['geo', 'flagged', siteId],
+    queryFn: ({ signal }) => apiRequest<GeoSiteFlagged>(`/geo/sites/${siteId}/flagged-hosts`, { signal }),
+    // Recheck site access and Monitoring permission when the dialog reopens.
+    gcTime: 0,
   });
 }
 

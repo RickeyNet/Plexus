@@ -24,6 +24,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `RegionsTab.tsx`: The Regions tab: the region tree with the sites (and their floors) under each region.
 - `SitesTab.tsx`: The Sites tab: every site with its region, status, facility, time zone and tenant.
 - `TenantsTab.tsx`: The Tenant groups tab: the group tree with each group's tenants.
+- `siteSelection.ts`: A row click on the Sites tab, remembered with the ?site= value it was made under.
 - `useIsOrgAdmin.ts`: Whether the user may change regions, tenant groups and tenants (admins only, like the other catalogues).
 
 ## netcontrol/static/frontend/src/pages/Plugins/
@@ -52,6 +53,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `DeviceCredentialsSections.tsx`: Device logins tasks connect with, and the secret variables instructions reference.
 - `DeviceModelModals.tsx`: Creates or edits a role (`kind` "role") or a lifecycle status (`kind` "status", which adds the Default checkbox).
 - `DeviceModelTab.tsx`: Settings tab where admins curate the manufacturer, device type, role and lifecycle status catalogues.
+- `DiscoveryCrawlSection.tsx`: The crawl's setting: seeds, hop limit, address ranges, schedule.
 - `DiscoveryTab.tsx`: exports DiscoveryTab
 - `EscalationPoliciesSection.tsx`: Settings > Notifications: escalation policies (steps of channels and an on-call rotation, repeated while an alert stays unacknowledged) and…
 - `EventReceiversTab.tsx`: exports EventReceiversTab
@@ -90,6 +92,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `SkipTypesField.tsx`: The interface types left out of the poll, typed as ifType numbers separated by commas.
 - `StatusLine.tsx`: exports FormStatus, StatusLine
 - `SyslogTlsSection.tsx`: Settings > Syslog & Traps: the server certificate of the syslog TLS receiver (generate, upload, remove) and the client CA of mutual TLS.
+- `SystemHealthSection.tsx`: Plexus's own poller: sweeps, background loops, receivers and queues.
 - `SystemTab.tsx`: exports SystemTab
 - `TagModal.tsx`: Creates a tag (`tag` null) or renames, recolors and redescribes one.
 - `TokenExpiryField.tsx`: The expiry date of an MCP token: today up to `expiryMaxDays` ahead (UTC).
@@ -102,8 +105,9 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `WebhooksTab.tsx`: exports WebhooksTab
 - `accessGroupScope.ts`: Device access of an access group (object-level permissions): either every device, or only the granted inventory groups, each read only or r…
 - `aiAccess.ts`: exports MCP_PATH, DATA_NOTICE, CATEGORY_HELP, endpointUrl, ConnectionSnippet, connectionSnippets, TokenStatus, tokenStatus, utcDateAfter, TokenForm (+5)
+- `discoveryCrawl.ts`: The settings form's values from the saved setting: seed devices by name.
 - `escalationPolicies.ts`: Settings > Notifications > Escalation policies: the drafts the editors keep and what they send (EscalationPoliciesSection.tsx).
-- `eventReceivers.ts`: exports ReceiverKind, RECEIVER_KINDS, RECEIVER_LABEL, RECEIVER_PROTOCOL, RECEIVER_DEFAULT_PORT, isStreamKind, receiverSettings, filterlogSummary, validateReceiverPorts, TlsStored (+16)
+- `eventReceivers.ts`: exports ReceiverKind, RECEIVER_KINDS, RECEIVER_LABEL, RECEIVER_PROTOCOL, RECEIVER_DEFAULT_PORT, isStreamKind, listenerError, receiverSettings, filterlogSummary, validateReceiverPorts (+17)
 - `gitSources.ts`: Pure helpers of the Git sources tab.
 - `labImages.ts`: exports MAX_LAB_IMAGE_ENTRIES, labImageEntries, isLabImageEntry, validateLabImageEntries
 - `listenerSources.ts`: exports MAX_EXTRA_CIDRS, MAX_RATE_LIMIT, LISTENERS, LISTENER_LABEL, RateLimitKey, RATE_LIMIT_DEFAULT, ListenerSourceErrors, extraNetworks, listenerSourceSettings, validateListenerSources (+1)
@@ -111,6 +115,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `oidcSettings.ts`: exports OIDC_CALLBACK_PATH, OIDC_MAX_GROUP_MAPPINGS, OIDC_BUTTON_LABEL_MAX, oidcRedirectUri, parseGroupLines, updateMapping, removeMapping, oidcProblem, SAML_MAX_CERTS, samlProblem (+2)
 - `securityCheck.ts`: A setting as plain text: booleans as Yes / No, lists joined, nested objects as "key: value" pairs.
 - `skipTypes.ts`: The ifType numbers (1 to 1000) in a comma- or space-separated text, sorted, without repeats.
+- `systemHealth.ts`: exports LOOP_TASK_LABELS, QUEUE_KIND_LABELS, formatSeconds, pollLoopSummary, receiverDropped
 - `unsaved-context.ts`: exports UnsavedRegistry, UnsavedContext, isDirty, useUnsavedRegistry, useReportUnsaved
 - `updateSteps.ts`: exports UpdateStepState, UpdateStepView, UpdateStepsModel, UPDATE_STAGE_LABELS, updateStepsModel
 - `useSavedDraft.ts`: Editable copy of a server value for a Settings form that saves on demand.

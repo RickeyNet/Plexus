@@ -275,6 +275,22 @@ async def apply_to_result(res: dict) -> None:
         LOGGER.warning("monitoring: interface choices failed for host %s: %s", host_id, type(exc).__name__)
 
 
+async def filter_monitored(host_id: int, details: list[dict]) -> list[dict]:
+    """The monitored rows of ``details`` (``apply`` with the host's stored
+    choices, bandwidth overrides set on the rows kept), for a reading that
+    may carry only some interfaces (streaming telemetry): the skipped list
+    the device page shows is not rewritten. An error keeps every row."""
+    if not details:
+        return details
+    res: dict[str, Any] = {"if_details": list(details)}
+    try:
+        apply(res, (await _all_settings()).get(host_id, {}))
+    except Exception as exc:  # noqa: BLE001 - the samples are stored whatever happens here
+        LOGGER.warning("monitoring: interface choices failed for host %s: %s", host_id, type(exc).__name__)
+        return details
+    return res["if_details"]
+
+
 async def host_interfaces(host_id: int, polled: list[dict]) -> dict:
     """The device page's interface list: the interfaces of the last poll
     (``polled``: its ``if_details``) and those it left out, each with its

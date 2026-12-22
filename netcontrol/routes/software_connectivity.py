@@ -51,6 +51,16 @@ from urllib.parse import urlsplit
 import httpx
 
 from netcontrol.integrations.apps.advisories import API_BASE as GITHUB_API_BASE
+from netcontrol.integrations.http_common import (
+    UNREACHABLE_CONNECT_TIMEOUT,
+    UNREACHABLE_DNS,
+    UNREACHABLE_GUARD,
+    UNREACHABLE_PROXY,
+    UNREACHABLE_REFUSED,
+    UNREACHABLE_TIMEOUT,
+    UNREACHABLE_TLS,
+    unreachable_kind,
+)
 from netcontrol.integrations.pathtrace.engine import Tracer
 from netcontrol.integrations.pathtrace.model import (
     ALLOWED,
@@ -61,18 +71,7 @@ from netcontrol.integrations.pathtrace.model import (
     UNREACHABLE,
 )
 from netcontrol.integrations.pathtrace.sweep import _deciding
-from netcontrol.integrations.software.cve_enrichment import (
-    KEV_URL,
-    NVD_API_URL,
-    UNREACHABLE_CONNECT_TIMEOUT,
-    UNREACHABLE_DNS,
-    UNREACHABLE_GUARD,
-    UNREACHABLE_PROXY,
-    UNREACHABLE_REFUSED,
-    UNREACHABLE_TIMEOUT,
-    UNREACHABLE_TLS,
-    unreachable_kind,
-)
+from netcontrol.integrations.software.cve_enrichment import KEV_URL, NVD_API_URL
 from netcontrol.integrations.software.psirt import API_URL as PSIRT_API_URL, TOKEN_URL as PSIRT_TOKEN_URL
 from netcontrol.object_scope import ObjectScope
 from netcontrol.routes import meraki_topology, net_guard, software_cve, software_ghsa

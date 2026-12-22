@@ -34,6 +34,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
   useOpenAlertCountsByRule: () => query({ by_rule: {}, by_metric: { baseline_cpu_percent: 2 } }),
 }));
+vi.mock('./useCustomMetricOptions', () => ({ useCustomMetricOptions: () => [] }));
 vi.mock('@/api/baselines', () => ({
   useBaselineRules: () => query(state.rules),
   useCreateBaselineRule: mutation,

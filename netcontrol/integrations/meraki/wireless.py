@@ -1,7 +1,7 @@
 """Meraki MR access points: the organization-wide wireless reads of a
 collection and the snapshot's ``wireless`` section built from them.
 
-Five organization calls per collection and one per network with an RF
+Six organization calls per collection and one per network with an RF
 profile in use, made only when the organization has wireless devices and the
 source's ``include_wireless`` option is on (no per-AP call):
 
@@ -39,7 +39,24 @@ source's ``include_wireless`` option is on (no per-AP call):
   the SSIDs the collection reads already), like a radio set to **Off**. A
   built-in (basic) profile is not listed and turns none off.
 
-The clients, the utilization and the radio statuses need the OAuth scope
+* ``GET /organizations/{organizationId}/wireless/devices/signalQuality/byClient``
+  (``getOrganizationWirelessDevicesSignalQualityByClient``, **beta**;
+  ``perPage`` 3..1000; ``timespan`` in seconds): per wireless client
+  ``client.mac``, ``network.id`` and ``rssi`` / ``snr``, the average over
+  the last hour (``timespan`` 3600). The client list carries no signal, so
+  this is the only source of it: a client missing from it (not on air that
+  hour, or an organization without early API access, which refuses it with
+  no collection warning) has no known signal.
+
+Also one call per wireless network, when both the source's
+``include_wireless`` and ``include_clients`` options are on:
+``GET /networks/{networkId}/wireless/failedConnections``
+(``getNetworkWirelessFailedConnections``; ``timespan`` up to 7 days, read
+over the last day): one row per failed connection, ``clientMac``,
+``failureStep`` (``assoc``, ``auth``, ``dhcp``, ``dns``), ``type`` and
+``ts``; ``clients.failures_by_client``.
+
+The clients, the failed connections, the utilization and the radio statuses need the OAuth scope
 ``wireless:telemetry:read``, the RF profiles ``wireless:config:read`` (any
 API key with read access to the organization). The state of each AP comes from the organization device
 statuses the collection reads already.
@@ -66,12 +83,21 @@ CLIENTS_PATH = "wireless/clients/overview/byDevice"
 UTILIZATION_PATH = "wireless/devices/channelUtilization/byDevice"
 UTILIZATION_PARAMS: dict[str, Any] = {"timespan": 3600, "interval": 3600}
 PER_PAGE = 1000
+SIGNAL_PATH = "wireless/devices/signalQuality/byClient"
+SIGNAL_PARAMS: dict[str, Any] = {"timespan": 3600}
 # Raw keys of the organization data (``raw["org"]``).
 CLIENTS_KEY = "wireless_clients_by_device"
 UTILIZATION_KEY = "wireless_channel_utilization"
 OVERRIDES_KEY = "wireless_radio_overrides"
 RADIO_STATUSES_KEY = "wireless_radio_statuses"
 RF_ASSIGNMENTS_KEY = "wireless_rf_profile_assignments"
+SIGNAL_KEY = "wireless_signal_by_client"
+# The failed client connections of a network: raw key of
+# ``raw["networks_detail"][id]``, path under the network, the hours read.
+FAILURES_KEY = "wireless_failed_connections"
+FAILURES_PATH = "wireless/failedConnections"
+FAILURES_HOURS = 24
+FAILURES_PARAMS: dict[str, Any] = {"timespan": FAILURES_HOURS * 3600}
 # The RF profiles of a network: raw key of ``raw["networks_detail"][id]``,
 # path under the network.
 RF_PROFILES_KEY = "rf_profiles"

@@ -60,6 +60,7 @@ vi.mock('@/api/escalation', () => ({
 }));
 vi.mock('@/api/floorPlan', () => ({ useGeoSites: () => query([{ id: 7, name: 'Site Alpha' }]) }));
 vi.mock('@/api/customData', () => ({ useTags: () => query([{ id: 3, name: 'core' }]) }));
+vi.mock('@/api/restPollers', () => ({ useRestPollers: () => query({ pollers: [] }) }));
 vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
   useOpenAlertCountsByRule: () => query({ by_rule: { '4': 2 }, by_metric: {} }),

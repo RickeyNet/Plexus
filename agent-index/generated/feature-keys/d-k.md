@@ -7,8 +7,8 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 ## `dashboard` (Dashboard)
 
 - Registry: gateable, read only (no `.write`); not in nav. Permissions: `dashboard`.
-- Routes: `netcontrol/app.py` 1 route `/api/dashboard` (`require_feature`); `netcontrol/routes/dashboards.py` 12 routes `/api/annotations`, `/api/dashboard`, `/api/dashboards` (`require_feature`)
-- Frontend: `components/Sidebar.tsx`: nav `/`; `pages/Monitoring/AlertsRightNow.tsx`: `canUseFeature`
+- Routes: `netcontrol/app.py` 1 route `/api/dashboard` (`require_feature`); `netcontrol/routes/dashboards.py` 20 routes `/api/annotations`, `/api/dashboard`, `/api/dashboards` (`require_feature`)
+- Frontend: `components/navItems.tsx`: nav `/`, nav `/top-lists`; `pages/Monitoring/AlertsRightNow.tsx`: `canUseFeature`
 
 ## `dcim` (DCIM)
 
@@ -16,33 +16,33 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 - Note: Racks, cables, patch panels and power: read with dcim, change with dcim.write (docs/dcim.md).
 - Routes: `netcontrol/routes/dcim.py` 67 routes `/api/dcim` (`require_feature_method`)
 - Checks: `netcontrol/graphql_api/models.py`: `ModelQuery.cable`, `ModelQuery.cables`, `ModelQuery.power_feeds`, `ModelQuery.power_panels` +17 more; `netcontrol/graphql_api/schema.py`: `Host.rack`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/dcim`; `pages/Dcim/DeviceDcim.tsx`: `canUseFeature`; `pages/Dcim/hooks.ts`: `canWriteFeature` (`dcim.write`)
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/dcim`; `pages/Dcim/DeviceDcim.tsx`: `canUseFeature`; `pages/Dcim/hooks.ts`: `canWriteFeature` (`dcim.write`)
 
 ## `deployments` (Deployments)
 
 - Registry: gateable, writable; in nav. Permissions: `deployments`, `deployments.write`.
-- Routes: `netcontrol/routes/deployments.py` 14 routes `/api/deployments` (`require_feature_method`); `netcontrol/routes/maintenance_windows.py` 6 routes `/api/maintenance-windows` (`require_feature_method`); `netcontrol/routes/state_captures.py` 5 routes `/api/state-captures` (`require_feature_method`)
+- Routes: `netcontrol/routes/deployments.py` 15 routes `/api/deployments` (`require_feature_method`); `netcontrol/routes/maintenance_windows.py` 6 routes `/api/maintenance-windows` (`require_feature_method`); `netcontrol/routes/state_captures.py` 5 routes `/api/state-captures` (`require_feature_method`)
 - Checks: `netcontrol/routes/compliance_remediation.py`: `EDIT_COMMANDS_FEATURES` (`deployments`, `deployments.write`); `netcontrol/routes/deployments.py`: `ws_deployment`; `netcontrol/routes/lab.py`: `promote_run` (`deployments`, `deployments.write`)
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`; `pages/ChangeManagement/ChangeManagement.tsx`: tab `deployments`, tab `maintenance`, tab `state`; `pages/Configuration/IntendedRemediation.tsx`: `canUseFeature`; `pages/StateCaptures/StateCapturesTab.tsx`: `canWriteFeature` (`deployments.write`)
+- Frontend: `components/navItems.tsx`: nav `/change-management`; `pages/ChangeManagement/ChangeManagement.tsx`: tab `deployments`, tab `maintenance`, tab `state`; `pages/Configuration/IntendedRemediation.tsx`: `canUseFeature`; `pages/StateCaptures/StateCapturesTab.tsx`: `canWriteFeature` (`deployments.write`)
 
 ## `federation` (Federation)
 
 - Registry: gateable, read only (no `.write`); in nav, hidden by default. Permissions: `federation`.
 - Note: Every federation route is admin only (docs/federation.md), so there is no federation.write to grant.
 - Routes: `netcontrol/routes/federation.py` 8 routes `/api/federation` (`require_feature`)
-- Frontend: `components/Sidebar.tsx`: nav `/federation`
+- Frontend: `components/navItems.tsx`: nav `/federation`
 
 ## `floor-plan` (Floor Plans)
 
 - Registry: gateable, writable; in nav. Permissions: `floor-plan`, `floor-plan.write`.
-- Routes: `netcontrol/routes/geo_aps.py` 13 routes `/api/geo` (`require_feature_method`); `netcontrol/routes/geolocation.py` 20 routes `/api/geo` (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/floor-plan`, nav `/network-tools`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/NetworkTools/ApPlanner/ApPlanner.tsx`: `canWriteFeature` (`floor-plan.write`); `pages/NetworkTools/NetworkTools.tsx`: tab `ap-planner`; `pages/Organization/SitesTab.tsx`: `canUseFeature`
+- Routes: `netcontrol/routes/geo_aps.py` 13 routes `/api/geo` (`require_feature_method`); `netcontrol/routes/geolocation.py` 21 routes `/api/geo` (`require_feature_method`)
+- Frontend: `components/navItems.tsx`: nav `/floor-plan`, nav `/network-tools`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/NetworkTools/ApPlanner/ApPlanner.tsx`: `canWriteFeature` (`floor-plan.write`); `pages/NetworkTools/NetworkTools.tsx`: tab `ap-planner`; `pages/Organization/SitesTab.tsx`: `canUseFeature`
 
 ## `graph-templates` (Graph Templates)
 
 - Registry: gateable, writable; in nav. Permissions: `graph-templates`, `graph-templates.write`.
 - Routes: `netcontrol/routes/cdef_engine.py` 10 routes `/api/cdefs`, `/api/data-sources`, `/api/hosts` (`require_feature`, `require_feature_method`); `netcontrol/routes/graph_templates.py` 34 routes `/api/data-source-profiles`, `/api/graph-templates`, `/api/graph-trees` +3 more (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/monitoring`; `pages/Monitoring/configureTabs.ts`: tab `graphs`
+- Frontend: `components/navItems.tsx`: nav `/monitoring`; `pages/Monitoring/configureTabs.ts`: tab `graphs`
 
 ## `graphql` (GraphQL API)
 
@@ -54,15 +54,15 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `inventory`, `inventory.write`.
 - Routes: `netcontrol/routes/ansible_inventory.py` 2 routes `/api/ansible` (`require_feature_method`); `netcontrol/routes/bulk_import.py` 3 routes `/api/import` (`require_feature_method`); `netcontrol/routes/custom_fields.py` 6 routes `/api/hosts`, `/api/inventory`, `/api/tags` (`require_feature_method`); `netcontrol/routes/device_model.py` 2 routes `/api/hosts` (`require_feature_method`); `netcontrol/routes/dynamic_groups.py` 7 routes `/api/dynamic-groups` (`require_feature_method`); `netcontrol/routes/hardware_components.py` 6 routes `/api/hardware`, `/api/hosts` (`require_feature_method`); `netcontrol/routes/host_dependencies.py` 4 routes `/api/hosts`, `/api/inventory` (`require_feature_method`); `netcontrol/routes/inventory.py` 38 routes `/api/admin`, `/api/groups`, `/api/hosts` +1 more (`require_feature_method`); `netcontrol/routes/remote_pollers.py` 5 routes `/api/hosts`, `/api/inventory`, `/api/remote-pollers` (`require_feature_method`); `netcontrol/routes/source_import.py` 3 routes `/api/sources` (`require_feature`)
-- Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/graphql_api/models.py`: `Cluster.hosts`, `HardwareNotice.hosts`, `Site.hosts`, `SupportContract.hosts` +2 more; `netcontrol/graphql_api/schema.py`: `InventoryQuery.dynamic_groups`, `InventoryQuery.group`, `InventoryQuery.groups`, `InventoryQuery.host` +1 more; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/mac_tracking.py`: `_require_inventory_write` (`inventory.write`); `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`; `netcontrol/routes/sync.py`: `_check_plexus_rights` (`inventory.write`); `netcontrol/scoped_dashboard.py`: `DASHBOARD_KEY_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/hardware`, nav `/inventory`; `pages/Dashboard/Dashboard.tsx`: `canUseFeature`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Dashboard/useSetupGuide.ts`: `canUseFeature`; `pages/Dcim/DeviceDcim.tsx`: `canWriteFeature` (`inventory.write`); `pages/DeviceDetail/HardwareTab.tsx`: `canWriteFeature` (`inventory.write`); `pages/NetworkTools/MacTracking.tsx`: `canWriteFeature` (`inventory.write`)
+- Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/graphql_api/models.py`: `Cluster.hosts`, `HardwareNotice.hosts`, `Site.hosts`, `SupportContract.hosts` +2 more; `netcontrol/graphql_api/schema.py`: `InventoryQuery.dynamic_groups`, `InventoryQuery.group`, `InventoryQuery.groups`, `InventoryQuery.host` +1 more; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/endpoint_tracking.py`: `_require_write` (`inventory.write`); `netcontrol/routes/global_search.py`: `search`; `netcontrol/routes/mac_tracking.py`: `_require_inventory_write` (`inventory.write`); `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`; `netcontrol/routes/sync.py`: `_check_plexus_rights` (`inventory.write`); `netcontrol/scoped_dashboard.py`: `DASHBOARD_KEY_FEATURES`
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/hardware`, nav `/inventory`; `pages/Dashboard/Dashboard.tsx`: `canUseFeature`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Dashboard/useSetupGuide.ts`: `canUseFeature`; `pages/Dcim/DeviceDcim.tsx`: `canWriteFeature` (`inventory.write`); `pages/DeviceDetail/HardwareTab.tsx`: `canWriteFeature` (`inventory.write`); `pages/NetworkTools/MacTracking.tsx`: `canWriteFeature` (`inventory.write`)
 
 ## `ipam` (IPAM)
 
 - Registry: gateable, writable; in nav. Permissions: `ipam`, `ipam.write`.
 - Routes: `netcontrol/routes/bulk_import.py` 3 routes `/api/import` (`require_feature_method`); `netcontrol/routes/custom_fields.py` 2 routes `/api/ipam` (`require_feature_method`); `netcontrol/routes/dhcp.py` 11 routes `/api/dhcp` (`require_feature`); `netcontrol/routes/ipam.py` 37 routes `/api/ipam` (`require_feature_method`); `netcontrol/routes/ipam_model.py` 16 routes `/api/ipam` (`require_feature`); `netcontrol/routes/network_objects.py` 4 routes `/api/ipam` (`require_feature`)
 - Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/graphql_api/models.py`: `Aggregate.rir`, `IpamModelQuery.aggregates`, `IpamModelQuery.namespaces`, `IpamModelQuery.rirs` +8 more; `netcontrol/graphql_api/schema.py`: `InventoryQuery.ip_addresses`, `InventoryQuery.prefix`, `InventoryQuery.prefixes`, `InventoryQuery.vlans` +4 more; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/ipam`
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/ipam`
 
 ## `jobs` (Jobs)
 
@@ -70,4 +70,4 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 - Note: jobs.approve: approve or deny jobs whose playbook needs approval (docs/jobs.md#approvals).
 - Routes: `netcontrol/routes/alert_commands.py` 2 routes `/api/monitoring` (`require_feature_method`); `netcontrol/routes/command_runs.py` 7 routes `/api/command-runs` (`require_feature_method`); `netcontrol/routes/jobs.py` 12 routes `/api/jobs` (`require_feature`, `require_feature_method`)
 - Checks: `netcontrol/chatops/commands.py`: `(module)` (`jobs`, `jobs.write`); `netcontrol/routes/jobs.py`: `JOB_APPROVE_FEATURE` (`jobs.approve`), `_require_approver` (`jobs.approve`), `websocket_job`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`; `netcontrol/scoped_dashboard.py`: `DASHBOARD_KEY_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/assignments`, nav `/change-management`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Jobs/CommandsTab.tsx`: `canWriteFeature` (`jobs.write`); `pages/Jobs/Jobs.tsx`: tab `approvals` (`jobs.approve`), tab `assignments`, tab `commands`; `pages/Monitoring/AlertDetail.tsx`: `canUseFeature`, `canWriteFeature` (`jobs.write`); `pages/Monitoring/RunningChecksTab.tsx`: `canWriteFeature` (`jobs.write`)
+- Frontend: `components/navItems.tsx`: nav `/assignments`, nav `/change-management`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Jobs/CommandsTab.tsx`: `canWriteFeature` (`jobs.write`); `pages/Jobs/Jobs.tsx`: tab `approvals` (`jobs.approve`), tab `assignments`, tab `commands`; `pages/Monitoring/AlertDetail.tsx`: `canUseFeature`, `canWriteFeature` (`jobs.write`); `pages/Monitoring/RunningChecksTab.tsx`: `canWriteFeature` (`jobs.write`)

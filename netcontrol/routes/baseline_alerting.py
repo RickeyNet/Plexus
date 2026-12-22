@@ -33,6 +33,7 @@ from netcontrol.object_scope import (
     require_row,
     scoped,
 )
+from netcontrol.routes.metrics_engine import CUSTOM_METRIC_PREFIX
 from netcontrol.routes.monitoring import MONITORING_RULE, require_rule_change, suppression_active
 from netcontrol.routes.shared import _session_user
 from netcontrol.sample_history import history_complete
@@ -343,8 +344,11 @@ async def evaluate_baseline_alerts_for_poll(
         metric_name = rule["metric_name"]
         sensitivity = rule.get("sensitivity", 2.0)
 
-        # Get the current value from poll results
+        # Get the current value from poll results (a custom OID metric's
+        # from its custom_metrics: netcontrol/custom_oids.py)
         current_value = poll_result.get(metric_name)
+        if current_value is None and metric_name.startswith(CUSTOM_METRIC_PREFIX):
+            current_value = (poll_result.get("custom_metrics") or {}).get(metric_name)
         if current_value is None:
             continue
 

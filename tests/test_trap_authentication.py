@@ -170,7 +170,7 @@ def test_apc_traps_go_through_the_bounded_queue(monitored, monkeypatch):
     receiver.datagram_received(v1_trap(7), ("192.0.2.94", 50162))
     assert len(me._trap_event_buffer) == 1
     assert me._trap_event_buffer[0][7]["trap_oid"] == "1.3.6.1.4.1.318.0.5"
-    assert me.event_receiver_snapshot()["events_dropped"] == 1
+    assert me.event_receiver_snapshot()["trap_events_dropped"] == 1
 
 
 async def test_a_failing_apc_handler_is_logged_not_raised(monitored, monkeypatch, caplog):

@@ -55,6 +55,7 @@ __all__ = [
     "contains",
     "cover",
     "dst_cover",
+    "equal_routes",
     "hop",
     "is_public",
     "is_default",
@@ -245,7 +246,8 @@ def longest_route(routes: list[dict], network: Network, vrf: str = "") -> tuple[
     """The route a device uses for ``network`` in ``vrf`` and the narrower
     enabled routes that send part of it elsewhere. Longest prefix wins; on a
     tie connected beats static, policy-based, VPN and dynamic, then default
-    routes; then the lower metric; then the first listed."""
+    routes; then the lower metric, the lower priority (FortiOS) and the
+    first listed."""
     best: dict | None = None
     best_key: tuple | None = None
     narrower: list[dict] = []
@@ -257,16 +259,51 @@ def longest_route(routes: list[dict], network: Network, vrf: str = "") -> tuple[
             continue
         if contains(prefix, network):
             metric = route.get("metric")
+            kind = str(route.get("kind"))
+            if kind == "blackhole" and prefix.prefixlen == 0:
+                kind = "default"  # a discard default route ranks with the other default routes
             key = (
                 prefix.prefixlen,
-                -_ROUTE_PREFERENCE.get(str(route.get("kind")), 3),
+                -_ROUTE_PREFERENCE.get(kind, 3),
                 -(metric if isinstance(metric, int) else 0),
+                -(route.get("priority") or 0),
             )
             if best_key is None or key > best_key:
                 best, best_key = route, key
         elif contains(network, prefix):
             narrower.append(route)
     return best, narrower
+
+
+def equal_routes(routes: list[dict], chosen: dict, vrf: str = "") -> list[dict]:
+    """The routes a device shares the traffic of ``chosen`` over, ``chosen``
+    first: those to the same prefix of the same kind, metric, distance and
+    priority with another next hop or interface (equal-cost multipath). A route to a
+    ``peer`` (a vendor overlay picks one by its own priorities) and any kind
+    but a static, dynamic or default route stands alone."""
+    if chosen.get("peer") or chosen.get("kind") not in ("static", "dynamic", "default"):
+        return [chosen]
+
+    def cost(route: dict) -> tuple:
+        return (
+            net(route.get("prefix")),
+            route.get("kind"),
+            route.get("metric") or 0,
+            route.get("distance"),
+            route.get("priority") or 0,
+        )
+
+    def way(route: dict) -> tuple:
+        return (route.get("next_hop") or "", route.get("interface") or "")
+
+    found, seen = [chosen], {way(chosen)}
+    for route in routes:
+        if not isinstance(route, dict) or not route.get("enabled", True) or (route.get("vrf") or "") != vrf:
+            continue
+        if not route.get("peer") and way(route) not in seen and cost(route) == cost(chosen):
+            seen.add(way(route))
+            found.append(route)
+    return found
 
 
 def worst(statuses: list[str]) -> str:

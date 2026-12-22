@@ -25,6 +25,7 @@ from routes.database import (
 )
 from routes.db.change_events import tracks_changes
 from routes.db.inventory import group_ids_condition
+from routes.db.like import like_prefix, search_clause
 from routes.db.scalars import fetch_required_scalar, fetch_scalar
 
 __all__ = [
@@ -55,6 +56,8 @@ __all__ = [
     "upsert_geo_placement",
     "delete_geo_placement",
     "get_geo_overview",
+    "get_geo_site_hosts",
+    "search_geo_sites",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -84,6 +87,37 @@ async def list_geo_sites(group_ids: Iterable[int] | None = None) -> list:
                GROUP BY s.id
                ORDER BY s.name"""
         )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def search_geo_sites(search: str, *, site_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Sites whose name, description or address contains ``search`` (any
+    case), best match first (a name that starts with the text), only those in
+    ``site_ids`` (object scope; an empty set matches nothing; ``None``: every
+    site). Rows of ``id``, ``name``, ``address`` and ``region_name`` only: no
+    counts and no tenant."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list = []
+    clauses = [search_clause(("s.name", "s.description", "s.address"), text, params)]
+    cond, cond_params = group_ids_condition("s.id", site_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(like_prefix(text))
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT s.id, s.name, s.address, (SELECT r.name FROM regions r WHERE r.id = s.region_id) AS region_name"
+        " FROM geo_sites s WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (LOWER(s.name) LIKE ? ESCAPE '\\') DESC, s.name, s.id LIMIT ?"
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
@@ -812,8 +846,9 @@ async def delete_geo_placement(floor_id: int, host_id: int, plan_id: int | None 
 
 
 async def get_geo_overview(group_ids: Iterable[int] | None = None) -> list:
-    """Return all sites enriched with floor count and device status counts;
-    ``group_ids``: the counts cover the hosts of those inventory groups only."""
+    """Every site with its ``floor_count`` and ``placed_device_count``;
+    ``group_ids``: the pins counted are those of the hosts of those
+    inventory groups only."""
     placement_scope, params = "", ()
     if group_ids is not None:
         scope_sql, params = group_ids_condition("group_id", group_ids)
@@ -824,20 +859,54 @@ async def get_geo_overview(group_ids: Iterable[int] | None = None) -> list:
             """SELECT s.id, s.name, s.description, s.address, s.lat, s.lng,
                       s.created_by, s.created_at, s.updated_at,
                       COUNT(DISTINCT f.id)   AS floor_count,
-                      COUNT(DISTINCT p.id)   AS placed_device_count,
-                      SUM(CASE WHEN h.status = 'up'      THEN 1 ELSE 0 END) AS online_count,
-                      SUM(CASE WHEN h.status = 'down'    THEN 1 ELSE 0 END) AS offline_count,
-                      SUM(CASE WHEN p.id IS NOT NULL
-                                    AND (h.status NOT IN ('up','down') OR h.status IS NULL)
-                               THEN 1 ELSE 0 END) AS unknown_count
+                      COUNT(DISTINCT p.id)   AS placed_device_count
                FROM geo_sites s
                LEFT JOIN geo_floors f    ON f.site_id = s.id
                LEFT JOIN geo_placements p ON p.floor_id = f.id"""
             + placement_scope
             + """
-               LEFT JOIN hosts h          ON h.id = p.host_id
                GROUP BY s.id
                ORDER BY s.name""",
+            params,
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_geo_site_hosts(group_ids: Iterable[int] | None = None, *, site_id: int | None = None) -> list[dict]:
+    """The hosts standing in each site (their own site, their rack's or a
+    floor plan pin's, as ``get_group_scope_keys``), one row per site and
+    host: ``site_id``, ``host_id``, ``group_id``, ``hostname``,
+    ``ip_address``, ``pins`` (its pins on the site's floor plans) and
+    ``polled`` (it has a monitoring poll). ``group_ids``: the hosts of those
+    inventory groups only; ``site_id``: the hosts of that site only."""
+    conditions: list[str] = []
+    params: tuple = ()
+    if group_ids is not None:
+        scope_sql, params = group_ids_condition("h.group_id", group_ids)
+        conditions.append(scope_sql)
+    if site_id is not None:
+        conditions.append("m.site_id = ?")
+        params = (*params, int(site_id))
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT m.site_id, h.id AS host_id, h.group_id, h.hostname, h.ip_address, SUM(m.pin) AS pins,
+                      CASE WHEN EXISTS (SELECT 1 FROM monitoring_polls mp WHERE mp.host_id = h.id)
+                           THEN 1 ELSE 0 END AS polled
+               FROM (SELECT site_id, id AS host_id, 0 AS pin FROM hosts
+                     UNION ALL
+                     SELECT r.site_id, rh.id, 0 FROM hosts rh JOIN racks r ON r.id = rh.rack_id
+                     UNION ALL
+                     SELECT f.site_id, p.host_id, 1
+                     FROM geo_placements p JOIN geo_floors f ON f.id = p.floor_id) m
+               JOIN geo_sites s ON s.id = m.site_id
+               JOIN hosts h ON h.id = m.host_id"""
+            + where
+            + """
+               GROUP BY m.site_id, h.id, h.group_id, h.hostname, h.ip_address""",  # nosec B608 - constant conditions
             params,
         )
         return rows_to_list(await cursor.fetchall())

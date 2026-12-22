@@ -11,6 +11,7 @@ import {
   useAcknowledgeMatchingAlerts,
   useBulkAcknowledgeAlerts,
   useBulkResolveAlerts,
+  monitoringAlertsExportPath,
   useMonitoringAlerts,
   useResolveAlert,
   type MonitoringAlert,
@@ -75,6 +76,8 @@ import {
 import { AlertSourceEntriesPanel } from './AlertSourceEntriesPanel';
 import { incidentLink } from './incidents';
 import { DeviceLink } from '@/components/DeviceLink';
+import { TracePathLink } from '@/components/TracePathLink';
+import { deviceMapPath } from '@/lib/mapPath';
 
 export function AlertsTab() {
   const { alert, confirm } = useDialogs();
@@ -307,6 +310,14 @@ export function AlertsTab() {
           <option value="me">Owned by me</option>
           <option value="none">No owner</option>
         </select>
+        <a
+          className="btn btn-sm btn-ghost"
+          href={monitoringAlertsExportPath(filter)}
+          download="alerts.csv"
+          title="Download every alert matching the filters (all pages) as a CSV file"
+        >
+          Export CSV
+        </a>
         <button
           type="button"
           className={`btn btn-sm ${routeChurnOnly ? 'btn-primary' : 'btn-ghost'}`}
@@ -532,6 +543,11 @@ function AlertRow({
           <Link className="btn btn-sm btn-ghost" to={alertDetailLink(alert.id)}>
             Details
           </Link>
+          {alert.host_id != null && (
+            <TracePathLink to={deviceMapPath(alert.host_id)} className="btn btn-sm btn-ghost" title="Open the Topology map zoomed in on this device">
+              Map
+            </TracePathLink>
+          )}
           {alert.acknowledged && alert.still_active ? (
             <Badge tone="warning" size="sm" title="Acknowledged, but the condition is still there. It clears on its own.">
               Still active

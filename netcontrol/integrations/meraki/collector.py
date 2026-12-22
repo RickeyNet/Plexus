@@ -493,6 +493,20 @@ async def collect_organization(
                 ),
             )
         )
+        org_jobs.append(
+            (
+                org_data,
+                meraki_wireless.SIGNAL_KEY,
+                col.optional(
+                    "org",
+                    f"{org_path}/{meraki_wireless.SIGNAL_PATH}",
+                    paginated=True,
+                    per_page=meraki_wireless.PER_PAGE,
+                    params=meraki_wireless.SIGNAL_PARAMS,
+                    beta=True,
+                ),
+            )
+        )
     await col.run(org_jobs)
 
     # ── Phase 2b: uplink loss and latency history ───────────────────────────
@@ -558,6 +572,18 @@ async def collect_organization(
                             scope,
                             f"{base}/{meraki_wireless.RF_PROFILES_PATH}",
                             params=meraki_wireless.RF_PROFILES_PARAMS,
+                        ),
+                    )
+                )
+            if opts["include_clients"]:
+                net_jobs.append(
+                    (
+                        detail,
+                        meraki_wireless.FAILURES_KEY,
+                        col.optional(
+                            scope,
+                            f"{base}/{meraki_wireless.FAILURES_PATH}",
+                            params=meraki_wireless.FAILURES_PARAMS,
                         ),
                     )
                 )

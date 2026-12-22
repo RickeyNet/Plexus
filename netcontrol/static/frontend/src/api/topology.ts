@@ -239,11 +239,12 @@ export function invalidateTopologyGroupMaps(qc: QueryClient, groupId: number | s
   ]);
 }
 
-export function useTopology(groupId?: number | string | null) {
+export function useTopology(groupId?: number | string | null, enabled = true) {
   const params = groupId ? `?group_id=${groupId}` : '';
   return useQuery<TopologyData>({
     queryKey: topologyMapKey(groupId),
     queryFn: ({ signal }) => apiRequest(`/topology${params}`, { signal }),
+    enabled,
   });
 }
 
@@ -279,6 +280,49 @@ export function useDeleteTopologyPositions() {
     mutationFn: () =>
       apiRequest('/topology/positions', { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['topology-positions'] }),
+  });
+}
+
+// ── Saved map views ────────────────────────────────────────────────────────
+
+/** What a saved map view keeps: the group, layout and overlays (the node layout stays shared). */
+export interface TopologyViewState {
+  group?: string;
+  layout?: string;
+  overlay?: string[];
+}
+
+export interface TopologySavedView {
+  id: number;
+  name: string;
+  state: TopologyViewState;
+  created_at: string;
+}
+
+const TOPOLOGY_VIEWS_KEY = ['topology-views'];
+
+/** The signed-in user's own saved map views, by name. */
+export function useTopologyViews() {
+  return useQuery<TopologySavedView[]>({
+    queryKey: TOPOLOGY_VIEWS_KEY,
+    queryFn: ({ signal }) => apiRequest('/topology/views', { signal }),
+  });
+}
+
+/** Save the view under a name (one of the same name is replaced). */
+export function useSaveTopologyView() {
+  const qc = useQueryClient();
+  return useMutation<{ id: number; name: string }, Error, { name: string; state: TopologyViewState }>({
+    mutationFn: (body) => apiRequest('/topology/views', { method: 'POST', body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: TOPOLOGY_VIEWS_KEY }),
+  });
+}
+
+export function useDeleteTopologyView() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean }, Error, number>({
+    mutationFn: (id) => apiRequest(`/topology/views/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: TOPOLOGY_VIEWS_KEY }),
   });
 }
 

@@ -15,10 +15,12 @@ import asyncio
 import importlib
 from datetime import UTC, date, datetime, timedelta
 
+import netcontrol.app as app_module
 import pytest
 import routes.database as db_module
 from netcontrol import interface_history, sample_history
 from netcontrol.routes import metrics_engine, state
+from starlette.testclient import TestClient
 
 import pg_raw
 from mcp_helpers import admin_client
@@ -447,3 +449,140 @@ def test_interface_api_reads_the_tiers_with_a_p95(admin):
     )
     assert saved.status_code == 200, saved.text
     assert admin.get("/api/admin/monitoring").json()["interface_hourly_retention_days"] == 90
+
+
+# ── Interface capacity estimates (Monitoring > Capacity) ─────────────────────
+
+
+async def _daily_utilization(host_id: int, if_index: int, values: list[float], name: str = "Gi0/1") -> None:
+    """Daily tier rows of utilization for the last ``len(values)`` days, oldest first."""
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    for back, value in enumerate(reversed(values)):
+        await pg_raw.execute(
+            "INSERT INTO interface_ts_tiers (tier, host_id, if_index, bucket_start, if_name, if_speed_mbps,"
+            " sample_count, utilization_count, utilization_avg, utilization_max, utilization_p95)"
+            " VALUES ('daily', $1, $2, $3, $4, 1000, 288, 288, $5, $6, $7)",
+            host_id,
+            if_index,
+            today - timedelta(days=back + 1),
+            name,
+            value / 2,
+            value + 10,
+            value,
+        )
+
+
+async def test_utilization_trends_fit_a_line_per_interface_in_the_database():
+    host = await _host()
+    await _daily_utilization(host, 1, [40.0, 41.0, 42.0, 43.0])
+    await _daily_utilization(host, 2, [50.0], name="Gi0/2")  # one day: no line
+    start = (datetime.now(UTC) - timedelta(days=30)).strftime(FMT)
+
+    (row,) = await db_module.interface_utilization_trends(start)
+    assert (row["host_id"], row["if_index"], row["if_name"], row["days"]) == (host, 1, "Gi0/1", 4)
+    assert row["slope"] == pytest.approx(1.0)
+    assert (row["latest"], row["peak"], row["hostname"]) == (43.0, 43.0, "tier-sw.example.com")
+
+    (avg,) = await db_module.interface_utilization_trends(start, stat="avg")
+    assert avg["slope"] == pytest.approx(0.5)
+    assert await db_module.interface_utilization_trends(start, host_ids=[host + 1000]) == []
+    with pytest.raises(ValueError):
+        await db_module.interface_utilization_trends(start, stat="utilization_p95; --")
+
+
+def test_an_estimate_dates_a_rising_interface_and_drops_a_falling_one():
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    today = now.timestamp() / 86400
+    trend = {
+        "host_id": 3,
+        "hostname": "edge-sw",
+        "if_index": 7,
+        "if_name": "Gi0/7",
+        "if_speed_mbps": 1000,
+        "days": 30,
+        "latest": 59.5,
+        "latest_day": "2026-11-30",
+        "peak": 61.0,
+    }
+
+    rising = metrics_engine.interface_capacity_estimate({**trend, "slope": 0.5, "intercept": 60 - 0.5 * today}, 80, now)
+    assert rising is not None
+    assert (rising["current_value"], rising["days_until"], rising["date"], rising["reached"]) == (
+        60.0,
+        40,
+        "2027-01-10",
+        False,
+    )
+
+    over = metrics_engine.interface_capacity_estimate({**trend, "slope": -0.1, "intercept": 85 + 0.1 * today}, 80, now)
+    assert over is not None and (over["reached"], over["days_until"], over["date"]) == (True, 0, "2026-12-01")
+
+    assert metrics_engine.interface_capacity_estimate({**trend, "slope": 0.0, "intercept": 60.0}, 80, now) is None
+    assert (
+        metrics_engine.interface_capacity_estimate({**trend, "slope": -0.2, "intercept": 60 + 0.2 * today}, 80, now)
+        is None
+    )
+
+    far = metrics_engine.interface_capacity_estimate({**trend, "slope": 1e-9, "intercept": 10 - 1e-9 * today}, 80, now)
+    assert far is not None and (far["days_until"], far["date"]) == (None, None)
+
+
+def test_interface_capacity_api_lists_the_soonest_first_within_the_callers_scope(admin):
+    groups = []
+    for name in ("cap-east", "cap-west"):
+        resp = admin.post("/api/inventory", json={"name": name})
+        assert resp.status_code == 201, resp.text
+        groups.append(int(resp.json()["id"]))
+    hosts = []
+    for gid, (name, address) in zip(
+        groups, (("cap-east-sw", "192.0.2.51"), ("cap-west-sw", "192.0.2.52")), strict=True
+    ):
+        resp = admin.post(f"/api/inventory/{gid}/hosts", json={"hostname": name, "ip_address": address})
+        assert resp.status_code == 201, resp.text
+        hosts.append(int(resp.json()["id"]))
+    east, west = hosts
+
+    async def seed() -> None:
+        await _daily_utilization(east, 1, [50.0 + d for d in range(10)])  # 59% now, +1/day
+        await _daily_utilization(east, 2, [30.0 - d for d in range(10)], name="Gi0/2")  # falling
+        await _daily_utilization(west, 1, [60.0 + 1.5 * d for d in range(10)])  # 73.5% yesterday, +1.5/day
+        await _daily_utilization(west, 3, [90.0] * 5 + [91.0] * 5, name="Gi0/3")  # over already
+
+    asyncio.run(seed())
+
+    resp = admin.get("/api/metrics/interface-capacity?range=30d&threshold=80")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["fitted"], body["count"], body["truncated"], body["stat"]) == (4, 3, False, "p95")
+    order = [(i["host_id"], i["if_name"], i["reached"]) for i in body["interfaces"]]
+    assert order == [(west, "Gi0/3", True), (west, "Gi0/1", False), (east, "Gi0/1", False)]
+    west_up, east_up = body["interfaces"][1], body["interfaces"][2]
+    assert west_up["slope_per_day"] == pytest.approx(1.5) and 2 <= west_up["days_until"] <= 4
+    assert east_up["slope_per_day"] == pytest.approx(1.0) and 19 <= east_up["days_until"] <= 21
+    assert east_up["hostname"] == "cap-east-sw" and east_up["if_speed_mbps"] == 1000
+
+    one = admin.get("/api/metrics/interface-capacity?range=30d&limit=1").json()
+    assert one["count"] == 3 and one["truncated"] is True and len(one["interfaces"]) == 1
+    grouped = admin.get(f"/api/metrics/interface-capacity?range=30d&group={groups[0]}").json()
+    assert {i["host_id"] for i in grouped["interfaces"]} == {east}
+
+    assert admin.get("/api/metrics/interface-capacity?range=7d").status_code == 400
+    assert admin.get("/api/metrics/interface-capacity?stat=median").status_code == 400
+
+    access = admin.post(
+        "/api/admin/access-groups",
+        json={
+            "name": "cap east viewers",
+            "feature_keys": ["monitoring"],
+            "object_scope": "groups",
+            "inventory_scopes": [{"inventory_group_id": groups[0], "can_write": False}],
+        },
+    )
+    assert access.status_code == 201, access.text
+    user = {"username": "cap-viewer", "password": "password123", "group_ids": [access.json()["id"]]}
+    assert admin.post("/api/admin/users", json=user).status_code == 201
+    viewer = TestClient(app_module.app, raise_server_exceptions=False)
+    assert viewer.post("/api/auth/login", json={"username": "cap-viewer", "password": "password123"}).status_code == 200
+    seen = viewer.get("/api/metrics/interface-capacity?range=30d")
+    assert seen.status_code == 200, seen.text
+    assert {i["host_id"] for i in seen.json()["interfaces"]} == {east}

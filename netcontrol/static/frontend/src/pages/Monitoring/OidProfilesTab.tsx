@@ -8,8 +8,11 @@ import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { MibsPanel } from './MibsPanel';
 import { OidProfileModal } from './OidProfileModal';
-import { parseOidEntries } from './oidProfiles';
+import { OidWalkPanel } from './OidWalkPanel';
+import { RestPollersPanel } from './RestPollersPanel';
+import { assignmentText, parseOidEntries } from './oidProfiles';
 
 const VENDOR_DEFAULTS: { vendor: string; metric: string; oid: string }[] = [
   { vendor: 'Cisco IOS', metric: 'CPU 5min', oid: '1.3.6.1.4.1.9.9.109.1.1.1.1.8' },
@@ -79,10 +82,12 @@ export function OidProfilesTab() {
         {isAdmin && <button className="btn btn-primary" onClick={() => setModalId('new')}>+ New Profile</button>}
       </div>
       <p className="text-muted" style={{ margin: 0 }}>
-        Each poll also reads the OIDs of the profiles that apply to a host and stores them as the metrics
-        custom_&lt;metric_name&gt;, for charts and alert rules. A profile with a device type applies to the hosts
-        whose device type contains it; else one with a vendor applies to the hosts of that vendor (the vendor of
-        their built-in OIDs below); a profile with neither applies to every host polled over SNMP.
+        Each poll also reads the OIDs of the profiles that apply to a device (single values and table columns, row
+        by row) and stores them as the metrics custom_&lt;metric_name&gt;, for charts, baselines and alert rules;
+        text values show on the device page. A profile assigned to groups or devices applies to those; else one
+        with a device type applies to the devices whose device type contains it; else one with a vendor to the
+        devices of that vendor (the vendor of their built-in OIDs below); a profile with none of them applies to
+        every device polled over SNMP. Remote pollers read them for their devices too.
       </p>
 
       {query.error && !query.data ? (
@@ -107,6 +112,11 @@ export function OidProfilesTab() {
                     <strong>{p.name}</strong>
                     {p.vendor && <span className="badge badge-info" style={{ marginLeft: '0.5rem' }}>{p.vendor}</span>}
                     {p.device_type && <span className="text-muted" style={{ marginLeft: '0.5rem' }}>{p.device_type}</span>}
+                    {(p.group_ids?.length ?? 0) + (p.host_ids?.length ?? 0) > 0 && (
+                      <span className="text-muted" style={{ marginLeft: '0.5rem' }}>
+                        assigned to {assignmentText(p.group_ids?.length ?? 0, p.host_ids?.length ?? 0)}
+                      </span>
+                    )}
                   </div>
                   {isAdmin && (
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -123,6 +133,10 @@ export function OidProfilesTab() {
           })}
         </div>
       ))}
+
+      <MibsPanel isAdmin={isAdmin} />
+      {isAdmin && <OidWalkPanel />}
+      <RestPollersPanel isAdmin={isAdmin} />
 
       <div className="card">
         <h4 style={{ marginTop: 0 }}>Built-in Vendor OIDs</h4>

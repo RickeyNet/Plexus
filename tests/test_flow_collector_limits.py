@@ -17,7 +17,13 @@ import pytest
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.routes import flow_collector as fc
 
-from test_flow_collector import _build_nf9_template_and_data, _build_sflow_packet
+from test_flow_collector import (
+    _build_nf9_template_and_data,
+    _build_sflow_packet,
+    _ipfix_packet,
+    _ipfix_set,
+    _ipfix_spec,
+)
 
 EXPORTER = ("192.0.2.10", 2055)
 
@@ -138,6 +144,27 @@ def test_widest_template_costs_at_most_packet_bytes_in_field_steps():
     assert len(recs) == len(payload) // fc.NF9_MAX_TEMPLATE_FIELDS
     # A field step is a handful of lines; allow 8 per payload byte.
     assert lines < 8 * len(payload)
+
+
+def test_ipfix_variable_length_fields_cost_at_most_packet_bytes_in_field_steps():
+    # 128 variable-length fields, each value empty: one length byte a field,
+    # the shortest an IPFIX record of the widest template can be.
+    template = struct.pack("!HH", 502, fc.NF9_MAX_TEMPLATE_FIELDS) + _ipfix_spec(82, 65535) * fc.NF9_MAX_TEMPLATE_FIELDS
+    fc.parse_netflow_v9(_ipfix_packet(_ipfix_set(2, template)), EXPORTER)
+    assert 502 in fc._nf9_templates[EXPORTER[0]]
+    payload = b"\x00" * 65_000
+    recs, lines = _traced_lines(fc.parse_netflow_v9, _ipfix_packet(_ipfix_set(502, payload)), EXPORTER)
+    assert len(recs) == len(payload) // fc.NF9_MAX_TEMPLATE_FIELDS
+    # Each field step reads a length byte as well; allow 16 per payload byte.
+    assert lines < 16 * len(payload)
+
+
+def test_ipfix_template_with_too_many_fields_ends_its_set():
+    template = struct.pack("!HH", 503, fc.NF9_MAX_TEMPLATE_FIELDS + 1) + _ipfix_spec(1, 1) * (
+        fc.NF9_MAX_TEMPLATE_FIELDS + 1
+    )
+    fc.parse_netflow_v9(_ipfix_packet(_ipfix_set(2, template)), EXPORTER)
+    assert 503 not in fc._nf9_templates.get(EXPORTER[0], {})
 
 
 def test_records_per_packet_are_capped():

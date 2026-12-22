@@ -24,6 +24,7 @@ from typing import Any
 from netcontrol.floor_geometry import EARTH_RADIUS_M, pct_to_latlng
 from netcontrol.integrations.meraki.wireless import (
     CLIENTS_KEY,
+    FAILURES_KEY,
     OVERRIDES_KEY,
     RADIO_STATUSES_KEY,
     RF_ASSIGNMENTS_KEY,
@@ -616,6 +617,25 @@ def build_sample_raw(branches: int = 10, *, now: datetime | None = None) -> dict
             }
             for n, serial in enumerate(aps, start=1)
         ]
+        # The first network's first guest failed to get on twice; every other
+        # client of a network with access points had no failure.
+        if aps:
+            detail[FAILURES_KEY] = (
+                [
+                    {
+                        "ssidNumber": 1,
+                        "vlan": 30,
+                        "clientMac": f"a4:83:e7:{idx:02x}:01:01",
+                        "serial": aps[0],
+                        "failureStep": step,
+                        "type": kind,
+                        "ts": client_seen,
+                    }
+                    for step, kind in (("auth", "802.1X auth fail"), ("dhcp", "no DHCP response"))
+                ]
+                if idx == 0
+                else []
+            )
         networks_detail[net_id] = detail
 
         wan2_status = "active" if is_hub else ("failed" if idx == 3 else "ready")

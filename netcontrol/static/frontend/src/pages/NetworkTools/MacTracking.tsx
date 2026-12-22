@@ -1,5 +1,6 @@
 import { Fragment, FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router';
 
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -33,18 +34,30 @@ import { useShowMore } from '@/lib/useShowMore';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { canWriteFeature } from '@/lib/tabGating';
+import { MAC_PARAM, MAC_VIEW_PARAM } from '@/lib/endpointPaths';
+
+import { FreePorts } from './FreePorts';
+import { MacWatchList } from './MacWatchList';
+import { NewAddressRules } from './NewAddressRules';
 
 
-type Tab = 'search' | 'moves' | 'hosts';
+type Tab = 'search' | 'moves' | 'watch' | 'new' | 'ports' | 'hosts';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'search', label: 'Search' },
   { key: 'moves', label: 'Moves' },
+  { key: 'watch', label: 'Watch List' },
+  { key: 'new', label: 'New Addresses' },
+  { key: 'ports', label: 'Free Ports' },
   { key: 'hosts', label: 'By Host' },
 ];
 
 export function MacTracking() {
-  const [tab, setTab] = useState<Tab>('search');
+  // An alert about an address opens its search (`?mac=`) or a tab (`?view=`).
+  const [params] = useSearchParams();
+  const linkedMac = params.get(MAC_PARAM) ?? '';
+  const linkedTab = TABS.find((t) => t.key === params.get(MAC_VIEW_PARAM))?.key ?? 'search';
+  const [tab, setTab] = useState<Tab>(linkedTab);
   const [fleetJobId, setFleetJobId] = useState<string | null>(null);
   const startFleet = useStartFleetMacCollection();
   const fleetJob = useMacCollectionJob(fleetJobId);
@@ -89,7 +102,7 @@ export function MacTracking() {
         guide="Network-Tools"
         pageKey="mac-tracking"
         title="MAC & ARP Table Tracking"
-        text="Search and browse MAC address and ARP tables collected from network devices, including the clients of Meraki devices (refreshed by each Meraki collection on the Topology page). Track where hosts are connected and trace MAC-to-IP mappings across the network. The Moves tab records every time a MAC relocates (switch, port, VLAN or IP binding change) so you can review and acknowledge them like config drift."
+        text="Search and browse MAC address and ARP tables collected from network devices, including the clients of Meraki devices (refreshed by each Meraki collection on the Topology page). Track where hosts are connected and trace MAC-to-IP mappings across the network. The Moves tab records every time a MAC relocates (switch, port, VLAN or IP binding change) so you can review and acknowledge them like config drift. Watch List alerts when a chosen address appears or moves, New Addresses alerts on an address never seen before, and Free Ports lists the unused ports of each switch."
       />
 
       {/* Status cards, the view tabs and the tab body share one vertical rhythm. */}
@@ -161,20 +174,23 @@ export function MacTracking() {
 
         <TabBar tabs={TABS} active={tab} onChange={setTab} size="sm" aria-label="MAC tracking views" />
 
-        {tab === 'search' && <SearchTab canCollect={canCollect} />}
+        {tab === 'search' && <SearchTab key={linkedMac} canCollect={canCollect} initialQuery={linkedMac} />}
         {tab === 'moves' && <MovesTab />}
+        {tab === 'watch' && <MacWatchList canWrite={canCollect} />}
+        {tab === 'new' && <NewAddressRules canWrite={canCollect} />}
+        {tab === 'ports' && <FreePorts />}
         {tab === 'hosts' && <HostsTab canCollect={canCollect} />}
       </div>
     </>
   );
 }
 
-function SearchTab({ canCollect }: { canCollect: boolean }) {
+function SearchTab({ canCollect, initialQuery }: { canCollect: boolean; initialQuery: string }) {
   // Two pieces of state: the live input value, and the value that's been
   // submitted for search. Only the submitted value drives the network
   // request, so partial typing doesn't spam the backend.
-  const [draft, setDraft] = useState('');
-  const [submitted, setSubmitted] = useState('');
+  const [draft, setDraft] = useState(initialQuery);
+  const [submitted, setSubmitted] = useState(initialQuery);
   const [historyMac, setHistoryMac] = useState<string | null>(null);
 
   const search = useMacSearch(submitted);

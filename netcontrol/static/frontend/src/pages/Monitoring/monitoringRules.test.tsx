@@ -8,7 +8,8 @@
 // One table (SURFACES) drives the checks. The last test fails when a
 // component under pages/Monitoring/ that names a device (DeviceLink,
 // devicePath or a hostname) is in no surface of the table: add its surface
-// (or the surface that renders it) to SURFACES.
+// (or the surface that renders it) to SURFACES. For scroll and dialog
+// interactions, see the Inventory and Meraki browser journeys.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -16,8 +17,11 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DeviceHealth } from '@/api/dashboard';
+import type { InventoryGroupFull } from '@/api/inventory';
+import type { MerakiNodeDetails } from '@/api/meraki';
 import type { HostHealth, MonitoringPoll, TopologyAvailabilityEntity } from '@/api/monitoring';
 import type { RunningCheck } from '@/api/runningChecks';
+import type { TopologyNode } from '@/api/topology';
 import type { DashboardLinkAccess } from '@/pages/Dashboard/dashboardLinks';
 import { CriticalIssuesBanner } from '@/pages/Dashboard/CriticalIssuesBanner';
 import { GroupHealthPanel } from '@/pages/Dashboard/GroupHealthPanel';
@@ -25,6 +29,8 @@ import { StatRings } from '@/pages/Dashboard/StatRings';
 import { DeviceHealthHeader } from '@/pages/DeviceDetail/DeviceHealthHeader';
 import { HostDependencies } from '@/pages/DeviceDetail/HostDependencies';
 import { TimelineTab } from '@/pages/DeviceDetail/TimelineTab';
+import { Inventory } from '@/pages/Inventory/Inventory';
+import { NodeDetails } from '@/pages/Topology/NodeDetails';
 
 import { AlertDetail } from './AlertDetail';
 import { AlertFeedPanel } from './AlertFeedPanel';
@@ -37,6 +43,7 @@ import { EventsTab } from './EventsTab';
 import { IncidentDetail } from './IncidentDetail';
 import { PathTestsTab } from './PathTestsTab';
 import { ProbesTab } from './ProbesTab';
+import { RouteSnapshotsModal } from './RouteSnapshotsModal';
 import { RuleAlertCount } from './RuleAlertCount';
 import { RuleTestResults } from './RuleTestResults';
 import { RunningCheckResultsModal } from './RunningCheckResultsModal';
@@ -46,6 +53,7 @@ import { ServiceListTab } from './ServiceListTab';
 import { SlaTab } from './SlaTab';
 import { TopologyEntitiesView } from './TopologyEntitiesView';
 import { TopologyEntityDetail } from './TopologyEntityDetail';
+import { WirelessClientsTab } from './WirelessClientsTab';
 import { WirelessTab } from './WirelessTab';
 import { EMPTY_FEED_FILTER, type AlertFeedRow } from './alertFeed';
 import { tunnelEntity } from './topologyEntitiesTesting';
@@ -95,6 +103,17 @@ const { query, idle } = vi.hoisted(() => ({
   idle: () => ({ mutate: () => {}, mutateAsync: async () => ({}), isPending: false, reset: () => {} }),
 }));
 
+// Give the real virtualizer a viewport for the static render. The browser
+// journey tests mounting rows after scrolling an actual viewport.
+vi.mock('@tanstack/react-virtual', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@tanstack/react-virtual')>();
+  return {
+    ...real,
+    useVirtualizer: (options: Parameters<typeof real.useVirtualizer>[0]) =>
+      real.useVirtualizer({ ...options, initialRect: { width: 800, height: 480 } }),
+  };
+});
+
 vi.mock('@/components/Modal', () => ({
   Modal: ({ isOpen, title, children, footer }: { isOpen?: boolean; title?: string; children: ReactNode; footer?: ReactNode }) =>
     isOpen === false ? null : (
@@ -112,9 +131,12 @@ vi.mock('@/lib/echart', () => ({ TimeSeriesChart: () => null, BarChart: () => nu
 vi.mock('@/lib/useDebouncedValue', () => ({ useDebouncedValue: (v: unknown) => v }));
 vi.mock('@/pages/Deployments/DeploymentCorrelationModal', () => ({ DeploymentCorrelationModal: () => null }));
 vi.mock('@/pages/DeviceDetail/AlertCorrelationModal', () => ({ AlertCorrelationModal: () => null }));
+const auth = vi.hoisted(() => ({ inventoryOnly: false }));
 vi.mock('@/api/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/auth')>()),
-  useAuthStatus: () => ({ data: { authenticated: true, role: 'admin', feature_access: [] } }),
+  useAuthStatus: () => query(auth.inventoryOnly
+    ? { authenticated: true, role: 'user', feature_access: ['inventory'] }
+    : { authenticated: true, role: 'admin', feature_access: [] }),
 }));
 vi.mock('@/api/compliance', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/compliance')>()),
@@ -123,6 +145,13 @@ vi.mock('@/api/compliance', async (importOriginal) => ({
 vi.mock('@/api/inventory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/inventory')>()),
   useHostOptions: () => query([]),
+  useInventoryGroupsFull: () => query([INVENTORY_GROUP]),
+  useSnmpProfiles: () => query([]),
+  useGroupSnmpAssignments: () => query({}),
+}));
+vi.mock('@/api/meraki', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/meraki')>()),
+  useMerakiNodeDetails: () => query(MERAKI_DETAILS),
 }));
 
 // ── invented data ────────────────────────────────────────────────────────────
@@ -428,6 +457,23 @@ const HOST_HEALTH: HostHealth = {
   maintenance: [],
 };
 
+const INVENTORY_GROUP: InventoryGroupFull = {
+  id: 4, name: 'site-a', path: 'site-a', depth: 0, parent_id: null,
+  hosts: [{ id: 44, hostname: 'access-sw-44.example.com', ip_address: '192.0.2.44', device_type: 'cisco_ios' }],
+};
+
+const MERAKI_NODE = {
+  id: 'meraki:1:example-mx', label: 'branch-mx.example.com', in_inventory: false,
+  meraki: { provider: 'meraki', org_ref: 1, node_id: 'example-mx', site_id: 'branch', site_name: 'Branch', kind: 'appliance', status: 'online' },
+} satisfies TopologyNode;
+
+const MERAKI_DETAILS: MerakiNodeDetails = {
+  provider: 'meraki', node_id: MERAKI_NODE.meraki.node_id, label: MERAKI_NODE.label,
+  kind: 'appliance', model: 'MX', status: 'online', generated_at: '2026-12-01T00:00:00Z', site_name: 'Branch',
+  sections: [{ title: 'Device', kind: 'kv', rows: [['LAN IP', '192.0.2.45']] }],
+  site_sections: [], site_addressing: [],
+};
+
 const DASHBOARD_DEVICES: DeviceHealth[] = [
   { host_id: 21, hostname: 'core-sw-21.example.com', poll_status: 'ok', cpu_percent: 97, group_id: 4, group_name: 'site-a' } as DeviceHealth,
   { host_id: 22, hostname: 'edge-rtr-22.example.com', poll_status: 'error', group_id: 4, group_name: 'site-a' } as DeviceHealth,
@@ -442,6 +488,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     query({ monitored_hosts: 12, interfaces_up: 40, interfaces_down: 3, vpn_tunnels_up: 2, vpn_tunnels_down: 1, open_alerts: 5 }),
   useMonitoringAlerts: () => query({ alerts: [ALERT], total: 1 }),
   useMonitoringAlert: () => query(ALERT_DETAIL),
+  useMonitoringRouteSnapshots: () => query([]),
   useMonitoringIncident: () =>
     query({
       incident: {
@@ -591,6 +638,20 @@ vi.mock('@/api/wireless', async (importOriginal) => ({
     }),
   useAccessPointHistory: () => ({ isPending: true, error: null, data: undefined }),
   useForgetAccessPoint: idle,
+  useWirelessClients: () =>
+    query({
+      query: '',
+      total: 1,
+      clients: [
+        {
+          mac_address: '00:11:22:33:44:aa', ip_address: '192.0.2.10', ip6_address: '', name: 'laptop-01', manufacturer: '',
+          vlan: 20, ssid: 'Corp', status: 'Online', source: 'meraki', org_ref: 1, org_name: '', network_name: 'HQ',
+          first_seen: '', last_seen: '', ap_serial: '', ap_name: 'ap-lobby', ap_id: 2, ap_state: 'up', signal_dbm: -61,
+          failures: null,
+          wired: { host_id: 4, hostname: 'access-sw-4.example.com', port_name: 'Gi1/0/7', vlan: 20, last_seen: null },
+        },
+      ],
+    }),
 }));
 vi.mock('@/api/certificates', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/certificates')>()),
@@ -806,6 +867,12 @@ const SURFACES: Surface[] = [
     clickable: 2,
   },
   {
+    name: '/monitoring/devices/clients',
+    files: ['Monitoring/WirelessClientsTab.tsx'],
+    render: () => at('/monitoring/devices/clients', <WirelessClientsTab />),
+    devices: [{ id: 4, name: 'access-sw-4.example.com' }],
+  },
+  {
     name: '/monitoring/devices/certificates (list and ?cert=)',
     files: ['Monitoring/CertificatesTab.tsx', 'Monitoring/CertificateTable.tsx', 'Monitoring/CertificateDetailModal.tsx'],
     render: () => at('/monitoring/devices/certificates', <CertificatesTab />),
@@ -831,6 +898,12 @@ const SURFACES: Surface[] = [
           <Route path="/monitoring/alerts/:alertId" element={<AlertDetail />} />
         </Routes>,
       ),
+    devices: [{ id: 7, name: 'edge-rtr-02.example.com' }],
+  },
+  {
+    name: '/monitoring/alerts/<id> (Route Snapshots)',
+    files: ['Monitoring/RouteSnapshotsModal.tsx'],
+    render: () => at('/monitoring/alerts/42', <RouteSnapshotsModal hostId={7} hostname="edge-rtr-02.example.com" onClose={() => {}} />),
     devices: [{ id: 7, name: 'edge-rtr-02.example.com' }],
   },
   {
@@ -1042,6 +1115,14 @@ const SURFACES: Surface[] = [
     reasons: ['1 BGP neighbor up, expected at least 2'],
   },
   {
+    name: '/inventory (virtualized host rows)',
+    files: ['Inventory/Inventory.tsx'],
+    render: () => at('/inventory', <Inventory />),
+    devices: [{ id: 44, name: 'access-sw-44.example.com' }],
+    // The group expander and the host row, independently of the name link.
+    clickable: 2,
+  },
+  {
     name: '/devices/<id> (health header, dependencies, Timeline)',
     files: ['DeviceDetail/DeviceHealthHeader.tsx', 'DeviceDetail/HostDependencies.tsx', 'DeviceDetail/TimelineTab.tsx'],
     render: () =>
@@ -1074,7 +1155,6 @@ const NOT_RENDERED: Record<string, string> = {
   'Monitoring/OidWalkPanel.tsx': 'its host list is the picker of the device to walk; names no device otherwise',
   'Monitoring/RestPollerModal.tsx': 'its host list is the assignment picker of a REST poller; names no device otherwise',
   'Monitoring/RestPollersPanel.tsx': 'its host list is the picker of the device to test a REST poller on; names no device otherwise',
-  'Monitoring/RouteSnapshotsModal.tsx': 'names its device only in the dialog title (a string), opened from the alert page whose device link is beside it; filed under MC-22',
 };
 
 // ── the checks ───────────────────────────────────────────────────────────────
@@ -1115,6 +1195,7 @@ function renderSurface(s: Surface): string {
 
 beforeEach(() => {
   clicks.made = [];
+  auth.inventoryOnly = false;
 });
 
 describe.each(SURFACES)('$name', (surface) => {
@@ -1164,6 +1245,28 @@ describe.each(SURFACES)('$name', (surface) => {
       expect(c.activate).toHaveBeenCalledTimes(1);
     }
   });
+});
+
+it('keeps the Inventory host row usable without showing a device link to an inventory-only user', () => {
+  auth.inventoryOnly = true;
+  const html = at('/inventory', <Inventory />);
+  expect(html).toMatch(/<tr[^>]*class="row-clickable"[^>]*>[\s\S]*access-sw-44\.example\.com/);
+  expect(links(html).some((l) => isDevicePage(l.href, 44))).toBe(false);
+});
+
+it('rule 4: links the Meraki-only topology pane to its entity, not to an inventory device', () => {
+  const html = at('/topology', <NodeDetails
+    node={MERAKI_NODE} edges={[]} allNodes={[MERAKI_NODE]} stpStateByPort={new Map()}
+    onClose={vi.fn()} onAddToInventory={vi.fn()} onCategoryUpdated={vi.fn()}
+  />);
+  // Make sure the actual collected-details pane rendered alongside the link.
+  expect(text(html)).toContain('LAN IP 192.0.2.45');
+  expect(html).toMatch(/<button[^>]*>Expand<\/button>/);
+  expect(links(html)).toContainEqual({
+    href: '/monitoring/availability/integrations?entity=meraki%3A1%3Adevice%3Aexample-mx',
+    text: 'Open branch-mx.example.com: state, why and history',
+  });
+  expect(links(html).some((l) => l.href.startsWith('/devices/'))).toBe(false);
 });
 
 // Every component file of pages/Monitoring/ (tests left out), as text.

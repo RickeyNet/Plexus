@@ -7,25 +7,25 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
 ## `geo_sites`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (40):
+- Queries (42):
+  - `routes/db/geolocation.py` (10): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+7)
   - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
-  - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
   - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
   - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
   - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
   - (+6 files)
-- Callers (101 in 22 files):
+- Callers (104 in 23 files):
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
   - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
   - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
+  - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `_require_site`, `create_geo_site_api` (+4)
   - `netcontrol/routes/organization.py` (7): `create_region`, `delete_region`, `list_regions` (+4)
-  - `netcontrol/routes/device_model.py` (6): `attach_device_data`, `delete_component_template`, `get_component_template` (+3)
-  - (+16 files)
-- Routes (48): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+42)
-- Requested by (31): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+25)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_escalation_policies.py` (+33)
+  - (+17 files)
+- Routes (50): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+44)
+- Requested by (33): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+27)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py` (+34)
 
 ## `git_sources`
 
@@ -54,7 +54,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_export.py`: `get_graph_config`, `get_graph_embed`, `get_graph_svg_stub`
   - `netcontrol/routes/graph_templates.py` (11): `_editable_template_item`, `create_graph_template_item_api`, `delete_graph_template_api` (+8)
 - Routes (13): `GET /api/graph-image/{host_graph_id}.svg`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}`, `POST /api/graph-templates/{template_id}/items`, `DELETE /api/graph-templates/{template_id}/items/{item_id}` (+7)
-- Requested by (7): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+1)
+- Requested by (8): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+2)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_poll_write_volume.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`
 
 ## `graph_templates`
@@ -69,7 +69,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py`: `_sync_group_hosts`, `after_host_write`
   - `netcontrol/routes/topology.py`: `_discovery_follow_up`, `discover_topology_all`, `discover_topology_for_group`
 - Routes (19): `GET /api/graph-image/{host_graph_id}.svg`, `GET /api/graph-templates`, `POST /api/graph-templates`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}` (+13)
-- Requested by (10): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+4)
+- Requested by (11): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+5)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_batched_writes.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`, `tests/test_feature_write_permissions.py` (+5)
 
 ## `graph_tree_nodes`
@@ -96,7 +96,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_templates.py:create_graph_tree_api` uses `create_graph_tree` · `POST /api/graph-trees` ← `api/graphTemplates.ts:useCreateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
   - `netcontrol/routes/graph_templates.py:delete_graph_tree_api` uses `delete_graph_tree` · `DELETE /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useDeleteGraphTree` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
   - `netcontrol/routes/graph_templates.py:get_graph_tree_api` uses `get_graph_tree` · `GET /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useGraphTree` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:list_graph_trees_api` uses `list_graph_trees` · `GET /api/graph-trees` ← `api/graphTemplates.ts:useGraphTrees` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
+  - `netcontrol/routes/graph_templates.py:list_graph_trees_api` uses `list_graph_trees` · `GET /api/graph-trees` ← `api/graphTemplates.ts:useGraphTrees` (used by `pages/Monitoring/GraphsTab.tsx`)
   - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree`, `update_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_db_error_responses.py`
 
@@ -167,4 +167,4 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/hardware_components.py:apply_supervisor_alert` uses `list_host_hardware`
   - `netcontrol/routes/hardware_components.py:_component_rows` uses `list_hardware_components`
   - `netcontrol/routes/hardware_components.py:_host_hardware` uses `list_host_hardware`
-- Candidate tests: `tests/test_hardware_components.py`
+- Candidate tests: `tests/test_hardware_components.py`, `tests/test_seeded_app_extras.py`

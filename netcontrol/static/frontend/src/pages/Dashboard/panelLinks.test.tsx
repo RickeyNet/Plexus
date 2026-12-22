@@ -35,9 +35,13 @@ vi.mock('@/api/dashboard', async (importOriginal) => ({
   useAnnotations: () => ({ data: data.annotations, isPending: false, error: null }),
   useTopInterfaces: () => ({ data: data.interfaces, isPending: false, error: null }),
   useMetricsQuery: () => ({ data: { data: data.samples }, isPending: false, error: null }),
+  useExtraMetricsQueries: (metrics: string[]) => metrics.map(() => ({ data: { data: [] } })),
   useDashboardPendingAps: () => ({ data: undefined }),
 }));
-vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '24h', setRange: vi.fn() }) }));
+vi.mock('@/lib/timeRange-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/timeRange-context')>()),
+  useTimeRange: () => ({ range: '24h', setRange: vi.fn() }),
+}));
 // Charts draw on a canvas; the tests read the links around them.
 vi.mock('@/lib/echart', () => ({
   TimeSeriesChart: () => null,

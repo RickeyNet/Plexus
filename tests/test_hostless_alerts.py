@@ -1,17 +1,22 @@
-"""Alerts whose subject is not an inventory host (MC-07, migration 0191).
+"""Alerts whose subject is not an inventory host (MC-07, migration 0191;
+services and integration entities, MP-03).
 
 * migration  - 0191 upgrades the previous ``monitoring_alerts`` shape: host_id
                nullable, subject columns, the host-or-subject check
 * store      - create needs a host or a known subject; a hostless alert is
                listed, counted, searched and resolved; host-only readers
                (topology overlay, host health) leave it out
-* notices    - a resolve of an alert with a subject sends one recovery notice,
-               formatted as such by every channel; host alerts send none
-* vendor     - a feed entry no host matched raises, resolves and notifies
+* notices    - a resolve by an alert's source sends one recovery notice, host
+               alerts included (named by the host, routed to the rule's
+               channels), formatted as such by every channel; a mute, a rule
+               removed and an entity gone send none
+* vendor     - a feed entry no host matched raises, resolves and notifies; a
+               mute closes it without a notice
 * scope      - each subject kind: unrestricted callers read, list and
                acknowledge a hostless alert; a scoped caller gets 404, an
                empty list and nothing acknowledged; an alert of a subject on a
-               host follows that host
+               host follows that host; a service alert is read by whoever
+               reads the service (every member on a readable host)
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import importlib
 
 import netcontrol.routes.notification_channels as nc
 import netcontrol.routes.state as state
+import netcontrol.routes.topology_availability as tracking
 import netcontrol.routes.vendor_alerts as feeds
 import pytest
 import routes.database as db
@@ -35,6 +41,7 @@ SUBJECTS = {
     "probe": ("synthetic_probe", "probe_down", "probe:{ref}:down", "Portal"),
     "path_test": ("path_test", "path_unreachable", "pathtest:{ref}:unreachable", "to dc"),
     "vendor_alert": ("vendor_alert", "cato Disconnected", "vendor_alert:cato:9:site:{ref}", "Branch-Example"),
+    "entity": ("sla_breach", "sla_latency", "sla:topo:1:meraki:9:uplink:{ref}", "Uplink wan1 (Meraki)"),
 }
 
 
@@ -117,7 +124,7 @@ async def test_an_alert_needs_a_host_or_a_known_subject():
     with pytest.raises(ValueError, match="host or a subject"):
         await db.create_monitoring_alert(None, None, "threshold", "cpu", "m")
     with pytest.raises(ValueError, match="subject kind"):
-        await db.create_monitoring_alert(None, None, "x", "m", "m", subject_kind="unknown", subject_ref="1")
+        await db.create_monitoring_alert(None, None, "x", "m", "m", subject_kind="nonsense", subject_ref="1")
 
 
 @pytest.mark.parametrize("kind", sorted(SUBJECTS))
@@ -153,13 +160,33 @@ async def test_each_subject_kind_raises_lists_and_resolves(kind, _hooks):
     assert len(_hooks["resolved"]) == 1
 
 
-async def test_host_alerts_send_a_recovery_notice(_hooks):
+async def test_host_alerts_send_a_recovery_notice_where_they_went(_hooks):
     await db.init_db()
     host = await db.add_host(await db.create_group("plain"), "edge-2", "192.0.2.22")
     await db.create_monitoring_alert(host, None, "threshold", "cpu", "cpu high", dedup_key="cpu-key")
     assert await db.resolve_monitoring_alerts("cpu-key") == 1
     (notice,) = _hooks["resolved"]
     assert (notice["event"], notice["host_id"], notice["hostname"]) == ("resolved", host, "edge-2")
+    assert notice["subject_kind"] == "" and notice["channel_ids"] == ""
+
+    # A rule's alert recovers to the rule's channels.
+    rule_id = await db.create_alert_rule(name="cpu rule", metric="cpu", operator=">", value=90.0, channel_ids="ops")
+    await db.create_monitoring_alert(host, None, "threshold", "cpu", "cpu high", rule_id=rule_id, dedup_key="rule-key")
+    await db.resolve_monitoring_alerts("rule-key")
+    assert _hooks["resolved"][-1]["channel_ids"] == "ops"
+
+    # A stale event alert recovers too; a rule deleted (stale resolve with
+    # notify off) or removed sends none.
+    await db.create_monitoring_alert(host, None, "syslog", "syslog_x", "x", dedup_key="ev-1")
+    assert await db.resolve_stale_monitoring_alerts("syslog", "syslog_x", 0) == 1
+    assert len(_hooks["resolved"]) == 3
+    await db.create_monitoring_alert(host, None, "syslog", "syslog_x", "x", dedup_key="ev-2")
+    assert await db.resolve_stale_monitoring_alerts("syslog", "syslog_x", 0, "rule deleted", notify=False) == 1
+    await db.create_monitoring_alert(host, None, "threshold", "cpu", "x", rule_id=rule_id, dedup_key="rule-key")
+    assert await db.resolve_rule_alerts(rule_id) == 1
+    await db.create_monitoring_alert(host, None, "threshold", "cpu", "x", dedup_key="muted-key")
+    assert await db.resolve_monitoring_alerts("muted-key", "muted", notify=False) == 1
+    assert len(_hooks["resolved"]) == 3
 
 
 async def test_host_only_readers_leave_hostless_alerts_out():
@@ -233,6 +260,21 @@ async def test_a_feed_entry_no_host_matched_raises_resolves_and_notifies(monkeyp
     assert notice["subject_ref"] == f"cato:{down['key']}" and notice["event"] == "resolved"
 
 
+async def test_a_muted_feed_entry_closes_without_a_recovery_notice(monkeypatch, _hooks):
+    monkeypatch.setattr(feeds, "_CONFIG", {})
+    monkeypatch.setattr(feeds, "_LAST_CYCLE", {})
+    org = await _source()
+    (down,) = _alerts(org["id"], sample.site_disconnected())
+    await feeds.ingest("cato", [down])
+    assert len(await db.get_monitoring_alerts(acknowledged=False)) == 1
+    mute = await db.create_topology_mute(
+        "cato", org["id"], "site", site="Branch-Denver", reason="site closed", created_by="admin"
+    )
+    assert await tracking.mute_entities(mute) >= 1
+    assert await db.get_monitoring_alerts(acknowledged=False) == []
+    assert _hooks["resolved"] == []
+
+
 # ── Who may read a hostless alert ────────────────────────────────────────────
 
 
@@ -264,7 +306,7 @@ def test_each_subject_kind_is_read_by_who_reads_its_subject(admin):
 
     # Unrestricted: every alert, each one readable.
     listed = admin.get("/api/monitoring/alerts?with_total=true").json()
-    assert set(hostless.values()) | {on_host} <= _ids(listed) and listed["total"] == 4
+    assert set(hostless.values()) | {on_host} <= _ids(listed) and listed["total"] == len(SUBJECTS) + 1
     for alert_id in hostless.values():
         detail = admin.get(f"/api/monitoring/alerts/{alert_id}")
         assert detail.status_code == 200 and detail.json()["host"] is None
@@ -290,3 +332,60 @@ def test_each_subject_kind_is_read_by_who_reads_its_subject(admin):
     # The unrestricted caller acknowledges a hostless alert.
     assert admin.post(f"/api/monitoring/alerts/{hostless['path_test']}/acknowledge").status_code == 200
     assert hostless["path_test"] not in _ids(admin.get("/api/monitoring/alerts?acknowledged=false").json())
+
+
+def test_a_service_alert_is_read_by_who_reads_the_service(admin):
+    """A service's alert has no host: a scoped caller reads it when every
+    member of the service is on a host they read, acknowledges it when they
+    change them all, and gets 404 for a service with a member outside."""
+    hosts = {}
+    for group, name, address in (("north", "edge-n", "192.0.2.41"), ("south", "edge-s", "198.51.100.42")):
+        made = admin.post("/api/inventory", json={"name": group})
+        assert made.status_code == 201, made.text
+        group_id = int(made.json()["id"])
+        added = admin.post(f"/api/inventory/{group_id}/hosts", json={"hostname": name, "ip_address": address})
+        assert added.status_code in (200, 201), added.text
+        hosts[group] = (group_id, int(added.json()["id"]))
+    services = {}
+    for name, members in (
+        ("north-only", [hosts["north"][1]]),
+        ("both", [hosts["north"][1], hosts["south"][1]]),
+    ):
+        made = admin.post(
+            "/api/monitoring/services",
+            json={"name": name, "members": [{"member_type": "host", "host_id": h} for h in members]},
+        )
+        assert made.status_code == 201, made.text
+        services[name] = int(made.json()["id"])
+
+    async def _service_alert(service_id: int, name: str) -> int:
+        return await db.create_monitoring_alert(
+            host_id=None,
+            poll_id=None,
+            alert_type="service_status",
+            metric="service_down",
+            message=f"Service '{name}' is down",
+            severity="critical",
+            dedup_key=f"service:{service_id}:status",
+            subject_kind="service",
+            subject_ref=str(service_id),
+            subject_name=name,
+        )
+
+    alerts = {name: _run(_service_alert(sid, name)) for name, sid in services.items()}
+    reader = user_client(admin, "north-reader", features=["monitoring"], read_groups=[hosts["north"][0]])
+    assert _ids(reader.get("/api/monitoring/alerts").json()) == {alerts["north-only"]}
+    assert reader.get("/api/monitoring/alerts?with_total=true").json()["total"] == 1
+    assert reader.get(f"/api/monitoring/alerts/{alerts['north-only']}").status_code == 200
+    assert reader.get(f"/api/monitoring/alerts/{alerts['both']}").status_code == 404
+    assert reader.get(f"/api/monitoring/alerts/{alerts['both']}/correlation").status_code == 404
+
+    writer = user_client(
+        admin, "north-writer", features=["monitoring", "monitoring.write"], write_groups=[hosts["north"][0]]
+    )
+    assert writer.post(f"/api/monitoring/alerts/{alerts['both']}/acknowledge").status_code == 404
+    assert writer.post(f"/api/monitoring/alerts/{alerts['north-only']}/acknowledge").status_code == 200
+    still_open = _ids(admin.get("/api/monitoring/alerts?acknowledged=false").json())
+    assert still_open == {alerts["both"]}
+    # Unrestricted callers read both.
+    assert admin.get(f"/api/monitoring/alerts/{alerts['both']}").status_code == 200

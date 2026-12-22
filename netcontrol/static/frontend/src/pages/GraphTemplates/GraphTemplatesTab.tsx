@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 
-import { useGraphTemplates, type GraphTemplate } from '@/api/graphTemplates';
+import type { GraphTemplate, useGraphTemplates } from '@/api/graphTemplates';
 import { Callout } from '@/components/Callout';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -16,9 +16,8 @@ const CATEGORIES = [
   { value: 'custom', label: 'Custom' },
 ];
 
-export function GraphTemplatesTab() {
+export function GraphTemplatesTab({ query }: { query: ReturnType<typeof useGraphTemplates> }) {
   const fid = useId();
-  const query = useGraphTemplates();
   const [category, setCategory] = useState('');
   const [search, setSearch] = useState('');
   const [detailId, setDetailId] = useState<number | null>(null);

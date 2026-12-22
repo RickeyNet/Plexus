@@ -25,6 +25,8 @@ from netcontrol.routes import baseline_alerting, billing, graph_export, metrics_
 import pg_raw
 
 migration = importlib.import_module("routes.migrations.0144_sample_tables_bigint_timestamptz")
+migration_0200 = importlib.import_module("routes.migrations.0200_interface_history_tiers")
+migration_0211 = importlib.import_module("routes.migrations.0211_flow_depth")
 
 TABLES = ("metric_samples", "interface_ts", "flow_records")
 FMT = "%Y-%m-%d %H:%M:%S"
@@ -343,6 +345,17 @@ async def test_legacy_database_swaps_then_moves_every_row_and_matches_a_fresh_on
     assert totals == {t: {"moved": 3, "dropped": 3} for t in TABLES}
     for table in TABLES:
         assert not await pg_raw.table_exists(f"{table}{migration.OLD_SUFFIX}")
+    # Migration 0200 then partitions interface_ts by day, as a fresh
+    # database has it, and its rows move again; migration 0211 gives
+    # flow_records its application column.
+    db = await db_module.get_db()
+    try:
+        await migration_0200.up(db)
+        await migration_0211.up(db)
+    finally:
+        await db.close()
+    assert (await _run_move())["interface_ts"] == {"moved": 4, "dropped": 0}
+    for table in TABLES:
         assert await _shape(table) == fresh[table], table
 
     keep = {i: at for i, at in expected["metric_samples"].items() if at is not None}
@@ -555,10 +568,12 @@ async def test_retention_deletes_use_native_time_and_the_time_index():
     assert len(await _fetch("SELECT id FROM interface_ts")) == 2
 
     # The chunked retention delete can use the sampled_at index (seq scans
-    # off: on a few rows the planner would read the table anyway).
+    # off: on a few rows the planner would read the table anyway). On the
+    # partitioned interface_ts it runs per partition, each with its own
+    # copy of the index.
     for table, unit, index in (
         ("metric_samples", "hours", "idx_metric_samples_sampled_at"),
-        ("interface_ts", "days", "idx_interface_ts_sampled_at"),
+        ("interface_ts_default", "days", "interface_ts_default_sampled_at_idx"),
     ):
         where = f"sampled_at < {db_module._now_minus_expr(unit)}"
         sql = db_module._convert_qmark_to_dollar_params(db_module.chunked_delete_sql(table, where))

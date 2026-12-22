@@ -63,7 +63,7 @@ export function BandwidthTrendPanel() {
         />
       ) : (
         <>
-          <TimeSeriesChart series={series} area yAxisName="bps" height={PANEL_BODY_HEIGHT} />
+          <TimeSeriesChart series={series} downloadName="Top interface bandwidth" area yAxisName="bps" height={PANEL_BODY_HEIGHT} />
           {/* The chart's series, each device a link to its page and each port to its interface detail (rule 1). */}
           <ul className="dashboard-series-links" aria-label="Interfaces charted">
             {(data ?? []).map((iface, i) => (

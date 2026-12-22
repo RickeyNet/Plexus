@@ -35,7 +35,7 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/risk_analysis.py`: `_run_risk_analysis_for_host`
 - Routes (10): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `DELETE /api/compliance/assignments/{assignment_id}`, `PUT /api/compliance/assignments/{assignment_id}` (+4)
 - Requested by (9): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfiles`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useDeleteAssignment` (+3)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`, `tests/test_compliance_export.py` (+7)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`, `tests/test_seeded_app_extras.py` (+8)
 
 ## `compliance_profiles`
 
@@ -57,7 +57,7 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - `routes/seed.py`: `seed`
 - Routes (27): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `PUT /api/compliance/assignments/{assignment_id}`, `GET /api/compliance/export` (+21)
 - Requested by (26): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfile`, `api/compliance.ts:useComplianceProfiles` (+20)
-- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+15)
+- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+16)
 
 ## `compliance_scan_results`
 
@@ -72,7 +72,7 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_compliance_csv`
 - Routes (5): `GET /api/compliance/results`, `DELETE /api/compliance/results/{result_id}`, `POST /api/compliance/scan`, `GET /api/compliance/summary`, `GET /api/reports/export/compliance`
 - Requested by (4): `api/compliance.ts:useComplianceScanResults`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useRunScan`, `api/deviceDetail.ts:useComplianceResults`
-- Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_compliance_remediation.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py` (+8)
+- Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_compliance_remediation.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py` (+9)
 
 ## `computed_fields`
 
@@ -102,20 +102,20 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
 ## `config_backups`
 
 - Created in: base schema
-- Queries (18):
-  - `routes/db/topology.py` (17): `_scoped_config_backup_summary`, `create_config_backup`, `delete_config_backup` (+14)
+- Queries (20):
+  - `routes/db/topology.py` (19): `_scoped_config_backup_summary`, `create_config_backup`, `delete_config_backup` (+16)
   - `routes/db/network_objects.py`: `list_binding_hosts`
-- Callers (34 in 16 files):
+- Callers (35 in 17 files):
   - `netcontrol/routes/config_backups.py` (9): `_require_backup`, `_run_config_backups_once`, `backup_host_outcome` (+6)
   - `netcontrol/mcp/tools/configs.py` (4): `_backup_of`, `diff_device_configs`, `get_device_config` (+1)
   - `netcontrol/routes/intended_config.py`: `_compare`, `_host_remediation`, `get_host_detail`
   - `netcontrol/routes/opnsense_rules.py`: `_backup_of`, `get_host_rules`, `get_host_rules_diff`
   - `netcontrol/routes/compliance_remediation.py`: `list_remediation_hosts`, `remediate_compliance_finding`
   - `netcontrol/routes/device_config.py`: `get_device_config`, `store_device_config`
-  - (+10 files)
+  - (+11 files)
 - Routes (11): `POST /api/compliance/remediate`, `GET /api/compliance/remediation/hosts`, `GET /api/config-backups`, `GET /api/config-backups/download`, `GET /api/config-backups/search`, `GET /api/config-backups/summary` (+5)
 - Requested by (13): `api/complianceRemediation.ts:useRemediateFinding`, `api/complianceRemediation.ts:useRemediationHosts`, `api/configuration.ts:configBackupBulkDownloadUrl`, `api/configuration.ts:useConfigBackupDiff`, `api/configuration.ts:useConfigBackupSearch`, `api/configuration.ts:useConfigBackupSummary` (+7)
-- Candidate tests: `tests/test_config_backups_api.py`, `tests/test_config_backup_search.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_backup_encryption.py`, `tests/test_offloop_cpu_work.py`, `tests/test_config_backup_secrets.py` (+29)
+- Candidate tests: `tests/test_config_backups_api.py`, `tests/test_config_backup_search.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_backup_encryption.py`, `tests/test_offloop_cpu_work.py`, `tests/test_config_backup_secrets.py` (+32)
 
 ## `config_baselines`
 

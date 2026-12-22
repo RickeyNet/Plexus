@@ -217,6 +217,33 @@ def test_a_manual_build_resets_the_clock(api, monkeypatch):  # noqa: F811
     assert due_at - datetime.fromisoformat(stored["last_build_at"]) == timedelta(hours=1)
 
 
+async def test_a_finished_build_lets_the_next_one_start_at_once(monkeypatch):
+    """A client that reads the job as finished may collect again right away,
+    also while the first build still writes its audit entry; that build's end
+    then leaves the newer one marked as running."""
+
+    async def _fake_collect(_client, _org_id, _options, _progress, **_kwargs):
+        return build_sample_raw(branches=2)
+
+    org = await _source("Acme")
+    seen: list[tuple[str, bool]] = []
+    later: list[str] = []
+
+    async def _audit(*_args, **_kwargs):
+        job = background_jobs.get_job(job_id)
+        assert job
+        seen.append((job["status"], org["id"] in topology._running_builds))
+        later.append(topology._start_build_job(org))
+
+    monkeypatch.setattr(topology, "collect_organization", _fake_collect)
+    monkeypatch.setattr(topology, "_audit", _audit)
+    job_id = topology._start_build_job(org)
+    await topology._run_build(job_id, org, "admin")
+
+    assert len(seen) == 1 and seen[0][0] in ("completed", "partial") and seen[0][1] is False
+    assert topology._running_builds == {org["id"]: later[0]}
+
+
 def test_schedule_config_is_clamped_and_persisted(api):  # noqa: F811
     current = api.get("/api/sources/schedule")
     assert current.status_code == 200, current.text

@@ -208,6 +208,18 @@ describe('PathTestDetailModal', () => {
     expect(html).not.toContain('Last hop that answered');
   });
 
+  it('opens the trace of its way and its hops on the map, for a user who has the map', () => {
+    state.runs = { path_test_id: 1, hours: 24, runs: [] };
+    const shown = () =>
+      inRouter(<PathTestDetailModal test={pathTest({ trace_source: '192.0.2.50', hops: [hop(1, '192.0.2.1')] })} onClose={() => {}} />);
+    state.auth = { role: 'admin', feature_access: [] };
+    const html = shown();
+    expect(html).toContain('href="/topology?trace_src=192.0.2.50&amp;trace_dst=198.51.100.10&amp;trace_traffic=icmp"');
+    expect(html).toContain('href="/topology?path_test=1"');
+    state.auth = { role: 'user', feature_access: ['monitoring'] };
+    expect(shown()).not.toContain('/topology');
+  });
+
   it('says when no run is in the period', () => {
     state.runs = { path_test_id: 1, hours: 24, runs: [] };
     const html = inRouter(<PathTestDetailModal test={pathTest({})} onClose={() => {}} />);

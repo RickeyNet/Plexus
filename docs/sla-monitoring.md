@@ -147,6 +147,13 @@ outages over the window of a missed uptime target (**Availability & SLA > Device
 open), the recent status changes and the daily uptime, latency, jitter and loss charts (the former
 **Trends** view). The period is kept in the address (`?days=`).
 
+**Export CSV** in the toolbar downloads `sla.csv` with the devices the list shows for the
+period chosen, narrowed by the device search when one is typed: name, address, the period in days,
+uptime, time with no known state and down time in seconds, average latency, jitter, average packet
+loss and the worst target status (`Met`, `At risk`, `Missed`, `No data`, or `No targets`)
+(`GET /api/sla/summary/export`). Only devices you may read; with none matching it holds only the
+column names. Text a spreadsheet could read as a formula is prefixed with an apostrophe.
+
 An integration entity's targets show the same way in its entity view under
 **Availability & SLA > Integrations** (see [Availability](monitoring.md#availability)).
 

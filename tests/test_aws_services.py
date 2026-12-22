@@ -8,7 +8,8 @@ AWS access:
 
   * collect   - the reshapers, and that no secret of a realistic response is kept
   * collector - every section optional: denied, not available in the region,
-                an SDK without the call, failing; the shared ENI lookup
+                an SDK without the call, failing; the shared ENI lookup, and
+                the one unfiltered ENI read that places addresses per VPC
   * normalize - the per-service tables, the "Service endpoints" table, the
                 subnet index, the report collapsed across regions
   * messages  - the discovery's sync message names the IAM actions to add
@@ -30,9 +31,11 @@ import routes.database as db_module
 from netcontrol.integrations.aws import collect, normalize as aws_normalize
 from netcontrol.integrations.aws.failures import OperationNotInSdk, failure_category
 from netcontrol.integrations.aws.normalize import build_snapshot
+from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample
 from netcontrol.integrations.meraki.subnets import subnet_index, subnets_containing
 from netcontrol.integrations.meraki.unified import build_search_index, search_index
+from netcontrol.integrations.pathtrace import services
 
 ACCOUNT = {"id": 1, "name": "Prod", "last_sync_at": "2026-10-01T12:00:00+00:00", "last_sync_status": "success"}
 SECRET = "TOP-SECRET"
@@ -456,9 +459,8 @@ def test_redshift_resources_keep_no_admin_user_or_secret():
     meta = cluster["metadata"]
     assert meta["engine_version"] == "1.0 (revision 12345)"
     assert [(e["role"], e.get("port"), e["ip_addresses"]) for e in meta["endpoints"]] == [
-        ("Cluster", 5439, []),
+        ("Cluster", 5439, ["10.0.1.50"]),
         ("VPC endpoint vpce-r1", None, ["10.0.2.50"]),
-        ("Shared node", None, ["10.0.1.50"]),
     ]
     assert meta["public_ips"] == ["203.0.113.50"]
     workgroup = collect.redshift_workgroup_resource(
@@ -607,11 +609,18 @@ _SERVICE_ANSWERS: dict[str, dict] = {
 
 
 class _Ec2:
-    """EC2 for the map detail: the base detail answers, VPC endpoints and ENIs as given."""
+    """EC2 for the map detail: the base detail answers, VPC endpoints and
+    ENIs as given (``enis``: what an unfiltered DescribeNetworkInterfaces
+    lists). ``deny_enis``: every DescribeNetworkInterfaces is refused;
+    ``deny_unfiltered``: only the unfiltered one is."""
 
-    def __init__(self, calls: list, *, deny_enis: bool = False):
+    def __init__(
+        self, calls: list, *, deny_enis: bool = False, deny_unfiltered: bool = False, enis: list | None = None
+    ):
         self._calls = calls
         self._deny_enis = deny_enis
+        self._deny_unfiltered = deny_unfiltered
+        self._enis = enis or []
 
     def can_paginate(self, _operation):
         return False
@@ -634,11 +643,20 @@ class _Ec2:
     def describe_vpc_endpoints(self):
         return {"VpcEndpoints": [{"VpcEndpointId": "vpce-1", "VpcId": "vpc-1", "NetworkInterfaceIds": ["eni-v1"]}]}
 
-    def describe_network_interfaces(self, Filters):
+    def describe_network_interfaces(self, Filters=None):
+        if Filters is None:
+            self._calls.append(("describe_network_interfaces", "", []))
+            if self._deny_enis or self._deny_unfiltered:
+                raise _ClientError("UnauthorizedOperation")
+            return {"NetworkInterfaces": self._enis}
         self._calls.append(("describe_network_interfaces", Filters[0]["Name"], list(Filters[0]["Values"])))
         if self._deny_enis:
             raise _ClientError("UnauthorizedOperation")
-        return {"NetworkInterfaces": []}
+        return {
+            "NetworkInterfaces": collect.network_interfaces_matching(
+                self._enis, Filters[0]["Name"], Filters[0]["Values"]
+            )
+        }
 
 
 class _Session:
@@ -701,11 +719,138 @@ def test_map_detail_reads_every_service_and_reports_its_steps():
     kafka = [(op, kw.get("ClusterArn")) for op, kw in session.calls["kafka"]]
     assert ("get_bootstrap_brokers", "arn:k:2") not in kafka
     assert [arn for op, arn in kafka if op == "list_nodes"] == ["arn:k:1"]
-    # One ENI lookup per kind of name: load balancers by description, VPC endpoints by ID.
-    assert [(c[1], c[2]) for c in ec2_calls] == [
+    # One unfiltered ENI read serves the load balancers and the VPC endpoints too.
+    assert [(c[1], c[2]) for c in ec2_calls] == [("", [])]
+
+
+def _eni_item(eni_id: str, vpc: str, address: str, description: str = "", **more) -> dict:
+    return {
+        "NetworkInterfaceId": eni_id,
+        "VpcId": vpc,
+        "SubnetId": "subnet-1",
+        "Description": description,
+        "PrivateIpAddress": address,
+        "PrivateIpAddresses": [{"PrivateIpAddress": address}],
+        **more,
+    }
+
+
+_ENIS = [
+    _eni_item("eni-v1", "vpc-1", "10.0.1.90", "VPC Endpoint Interface vpce-1", InterfaceType="vpc_endpoint"),
+    _eni_item("eni-lb1", "vpc-1", "10.0.1.80", "ELB app/web/0a1b2c3d4e5f6071"),
+    _eni_item(
+        "eni-dw1",
+        "vpc-1",
+        "10.0.1.140",
+        "RedshiftNetworkInterface",
+        InterfaceType="interface",
+        RequesterManaged=True,
+        RequesterId="amazon-redshift",
+        Ipv6Addresses=[{"Ipv6Address": "2001:db8::140"}],
+        # Never kept: an interface's record holds addresses and what it is only.
+        TagSet=[{"Key": "owner", "Value": SECRET}],
+    ),
+    _eni_item("eni-x1", "vpc-2", "10.0.1.140", "Primary network interface", InterfaceType="interface"),
+    # No VPC, no address: nothing to place.
+    {"NetworkInterfaceId": "eni-none", "PrivateIpAddress": "10.0.9.9"},
+    _eni_item("eni-empty", "vpc-2", ""),
+]
+
+
+def test_vpc_network_interfaces_are_one_compact_record_per_vpc():
+    records = collect.vpc_network_interfaces_resources(_ENIS, "us-east-1")
+    assert [(r["resource_uid"], r["resource_type"], r["region"]) for r in records] == [
+        ("aws:vpc_network_interfaces:vpc-1", aws_normalize.NETWORK_INTERFACES_TYPE, "us-east-1"),
+        ("aws:vpc_network_interfaces:vpc-2", aws_normalize.NETWORK_INTERFACES_TYPE, "us-east-1"),
+    ]
+    first = records[0]["metadata"]
+    assert first["vpc_id"] == "vpc-1"
+    assert first["network_interfaces"][0] == {
+        "id": "eni-dw1",
+        "ips": ["10.0.1.140", "2001:db8::140"],
+        "subnet_id": "subnet-1",
+        "description": "RedshiftNetworkInterface",
+        "type": "interface",
+        "requester": "amazon-redshift",
+    }
+    # Only what AWS gave: no empty keys, no requester of an interface no service manages.
+    assert records[1]["metadata"]["network_interfaces"] == [
+        {
+            "id": "eni-x1",
+            "ips": ["10.0.1.140"],
+            "subnet_id": "subnet-1",
+            "description": "Primary network interface",
+            "type": "interface",
+        }
+    ]
+    assert SECRET not in json.dumps(records)
+    long = collect.vpc_network_interfaces_resources([_eni_item("eni-l", "vpc-1", "10.0.1.5", "x" * 300)], "r")
+    assert len(long[0]["metadata"]["network_interfaces"][0]["description"]) == 120
+    # The per-service lookups served from the one read, as EC2 filters would answer.
+    assert [
+        e["NetworkInterfaceId"]
+        for e in collect.network_interfaces_matching(_ENIS, "description", ["ELB app/web/0a1b2c3d4e5f6071"])
+    ] == ["eni-lb1"]
+    assert [
+        e["NetworkInterfaceId"]
+        for e in collect.network_interfaces_matching(_ENIS, "network-interface-id", ["eni-v1", ""])
+    ] == ["eni-v1"]
+    with pytest.raises(ValueError):
+        collect.network_interfaces_matching(_ENIS, "vpc-id", ["vpc-1"])
+
+
+def test_map_detail_reads_every_network_interface_once():
+    calls: list = []
+    resources = _detail(_Session(), _Ec2(calls, enis=_ENIS))
+    assert _warnings(resources) == {}
+    assert calls == [("describe_network_interfaces", "", [])]
+    records = {r["metadata"]["vpc_id"]: r for r in resources if r["resource_type"] == "vpc_network_interfaces"}
+    assert set(records) == {"vpc-1", "vpc-2"}
+    # The load balancer and the VPC endpoint got their interfaces from that read.
+    endpoint = next(r for r in resources if r["resource_type"] == "vpc_endpoint")
+    assert [i["private_ips"] for i in endpoint["metadata"]["interfaces"]] == [["10.0.1.90"]]
+    web = next(r for r in resources if r["resource_type"] == "load_balancer" and r["name"] == "web")
+    assert [i["id"] for i in web["metadata"]["interfaces"]] == ["eni-lb1"]
+
+
+def test_map_detail_without_the_unfiltered_read_asks_by_filter():
+    calls: list = []
+    resources = _detail(_Session(), _Ec2(calls, deny_unfiltered=True, enis=_ENIS))
+    warning = _warnings(resources)
+    assert set(warning) == {"network_interfaces"}
+    assert warning["network_interfaces"]["category"] == "permission"
+    assert warning["network_interfaces"]["actions"] == ["ec2:DescribeNetworkInterfaces"]
+    assert not any(r["resource_type"] == "vpc_network_interfaces" for r in resources)
+    # The services still ask for theirs, as before the read existed.
+    assert [(c[1], c[2]) for c in calls] == [
+        ("", []),
         ("description", ["ELB app/web/0a1b2c3d4e5f6071", "ELB legacy"]),
         ("network-interface-id", ["eni-v1"]),
     ]
+    endpoint = next(r for r in resources if r["resource_type"] == "vpc_endpoint")
+    assert [i["private_ips"] for i in endpoint["metadata"]["interfaces"]] == [["10.0.1.90"]]
+
+
+def test_network_interfaces_are_neither_drawn_nor_indexed_twice():
+    """The sample's record lists app-server-1's interface (its instance holds
+    the address) and a Redshift one only it places: the map, the subnet
+    index and the trace of an instance are what they were without it."""
+    resources, connections = _records()
+    without = [r for r in resources if r["resource_type"] != aws_normalize.NETWORK_INTERFACES_TYPE]
+    assert len(without) == len(resources) - 1
+    full, bare = (build_snapshot([ACCOUNT], rows, connections) for rows in (resources, without))
+    assert {n["id"] for n in full["nodes"]} == {n["id"] for n in bare["nodes"]}
+    assert subnet_index(full) == subnet_index(bare)
+    assert sum(row["cidr"] == "10.200.10.21/32" for row in subnet_index(full)) <= 1
+    assert not any(row["cidr"] == "10.200.10.140/32" for row in subnet_index(full))
+    engine = AwsReachability(resources, connections)
+    assert engine.interfaces_at("10.200.10.140") == [
+        ("vpc-0c0re00001", "eni-0c0re0dw01 (RedshiftNetworkInterface, requested by amazon-redshift)")
+    ]
+    assert engine.interfaces_at("10.200.10.21") == [("vpc-0c0re00001", "eni-0a99001a (Primary network interface)")]
+    # The instance keeps its own place: the interface record adds no owner.
+    assert engine.locate("10.200.10.21")["instance"]["name"] == "app-server-1"
+    assert engine.locate("10.200.10.140")["instance"] is None
 
 
 def test_map_detail_with_every_service_denied_keeps_the_rest():
@@ -771,6 +916,145 @@ def test_a_service_not_available_in_the_region_is_one_quiet_warning():
     # MSK stops at its first call.
     assert [op for op, _kw in session.calls["kafka"]] == ["list_clusters_v2"]
     assert _types(resources)["redshift_cluster"] == 1
+
+
+def _cluster_endpoint(**extra) -> dict:
+    """An invented item of redshift:DescribeEndpointAccess."""
+    return {
+        "EndpointName": "reports",
+        "ClusterIdentifier": "dw",
+        "ResourceOwner": "111122223333",
+        "SubnetGroupName": "reports-subnets",
+        "EndpointStatus": "active",
+        "Port": 5439,
+        "Address": "reports-endpoint-0example.c0example.us-east-1.redshift.amazonaws.com",
+        "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-2", "Status": "active"}],
+        "VpcEndpoint": {
+            "VpcEndpointId": "vpce-r1",
+            "VpcId": "vpc-2",
+            "NetworkInterfaces": [
+                {"NetworkInterfaceId": "eni-r1", "SubnetId": "subnet-2a", "PrivateIpAddress": "10.0.2.50"},
+                {"NetworkInterfaceId": "eni-r2", "SubnetId": "subnet-2b", "PrivateIpAddress": "10.0.2.150"},
+            ],
+        },
+        **extra,
+    }
+
+
+def _workgroup_endpoint(**extra) -> dict:
+    """An invented item of redshift-serverless:ListEndpointAccess."""
+    return {
+        "endpointName": "sls-reports",
+        "endpointArn": "arn:aws:redshift-serverless:us-east-1:111122223333:managedvpcendpoint/1",
+        "endpointStatus": "ACTIVE",
+        "workgroupName": "wg",
+        "address": "sls-reports-endpoint-0example.111122223333.us-east-1.redshift-serverless.amazonaws.com",
+        "port": 5440,
+        "subnetIds": ["subnet-3a"],
+        "vpcSecurityGroups": [{"vpcSecurityGroupId": "sg-3", "status": "active"}],
+        "vpcEndpoint": {
+            "vpcEndpointId": "vpce-s1",
+            "vpcId": "vpc-3",
+            "networkInterfaces": [
+                {"networkInterfaceId": "eni-s1", "subnetId": "subnet-3a", "privateIpAddress": "10.0.3.50"}
+            ],
+        },
+        **extra,
+    }
+
+
+def _with_redshift_endpoints(cluster_answer, workgroup_answer) -> dict:
+    return {
+        **_SERVICE_ANSWERS,
+        "redshift": {**_SERVICE_ANSWERS["redshift"], "describe_endpoint_access": cluster_answer},
+        "redshift-serverless": {**_SERVICE_ANSWERS["redshift-serverless"], "list_endpoint_access": workgroup_answer},
+    }
+
+
+def test_redshift_managed_endpoints_are_collected_with_their_own_vpc():
+    gone = {"EndpointName": "old", "EndpointStatus": "deleting"}
+    answers = _with_redshift_endpoints(
+        {"EndpointAccessList": [_cluster_endpoint(), gone]}, {"endpoints": [_workgroup_endpoint()]}
+    )
+    resources = _detail(_Session(answers))
+    assert _warnings(resources) == {}
+    found = {r["name"]: r for r in resources if r["resource_type"] == "redshift_vpc_endpoint"}
+    assert set(found) == {"reports", "sls-reports"}
+    cluster, workgroup = found["reports"], found["sls-reports"]
+    assert cluster["resource_uid"] == "aws:redshift_vpc_endpoint:vpce-r1"
+    assert cluster["status"] == workgroup["status"] == "active"
+    assert cluster["metadata"]["endpoints"] == [
+        {
+            "role": "Endpoint",
+            "dns_name": "reports-endpoint-0example.c0example.us-east-1.redshift.amazonaws.com",
+            "port": 5439,
+            "ip_addresses": ["10.0.2.50", "10.0.2.150"],
+        }
+    ]
+    assert workgroup["metadata"]["endpoints"] == [
+        {
+            "role": "Endpoint",
+            "dns_name": "sls-reports-endpoint-0example.111122223333.us-east-1.redshift-serverless.amazonaws.com",
+            "port": 5440,
+            "ip_addresses": ["10.0.3.50"],
+        }
+    ]
+    keys = ("vpc_id", "subnet_ids", "security_group_ids", "network_interface_ids", "vpc_endpoint_id", "target_name")
+    assert [cluster["metadata"][k] for k in keys] == [
+        "vpc-2",
+        ["subnet-2a", "subnet-2b"],
+        ["sg-2"],
+        ["eni-r1", "eni-r2"],
+        "vpce-r1",
+        "dw",
+    ]
+    assert [workgroup["metadata"][k] for k in keys] == ["vpc-3", ["subnet-3a"], ["sg-3"], ["eni-s1"], "vpce-s1", "wg"]
+
+
+def test_no_redshift_managed_endpoint_is_no_record_and_no_warning():
+    session = _Session(_with_redshift_endpoints({"EndpointAccessList": []}, {"endpoints": []}))
+    resources = _detail(session)
+    assert "redshift_vpc_endpoint" not in _types(resources) and _warnings(resources) == {}
+    # They were asked for.
+    assert "describe_endpoint_access" in [op for op, _kw in session.calls["redshift"]]
+    assert "list_endpoint_access" in [op for op, _kw in session.calls["redshift-serverless"]]
+
+
+def test_redshift_managed_endpoints_denied_are_warnings_and_the_clusters_stay():
+    resources = _detail(
+        _Session(_with_redshift_endpoints(_ClientError("AccessDenied"), _ClientError("AccessDeniedException")))
+    )
+    assert {k: (w["category"], w["actions"]) for k, w in _warnings(resources).items()} == {
+        "redshift_endpoints": ("permission", ["redshift:DescribeEndpointAccess"]),
+        "redshift_serverless_endpoints": ("permission", ["redshift-serverless:ListEndpointAccess"]),
+    }
+    types = _types(resources)
+    assert types["redshift_cluster"] == types["redshift_serverless_workgroup"] == 1
+    assert "redshift_vpc_endpoint" not in types
+    note = collectors_module.skipped_sections_note(resources)
+    assert "redshift:DescribeEndpointAccess" in note and "redshift-serverless:ListEndpointAccess" in note
+
+
+def test_a_redshift_managed_endpoint_read_twice_is_named_by_its_redshift_record():
+    """EC2 can list the same endpoint: its address leads to the Redshift
+    record, whose port and cluster Path Mode tells."""
+    rows = [
+        collect.vpc_endpoint_resource(
+            {"VpcEndpointId": "vpce-r1", "VpcId": "vpc-2", "State": "available", "NetworkInterfaceIds": ["eni-r1"]},
+            "us-east-1",
+            {"eni-r1": {"id": "eni-r1", "private_ips": ["10.0.2.50"]}},
+        ),
+        collect.redshift_endpoint_resource(_cluster_endpoint(), "us-east-1"),
+    ]
+    order = aws_normalize.SERVICE_TYPES
+    rows.sort(key=lambda r: order.index(r["resource_type"]))
+    paths = services.ServiceIndex(
+        [services.managed({**r, "rid": r["resource_uid"], "meta": r["metadata"]}) for r in rows]
+    )
+    service = paths.at("vpc-2", "10.0.2.50")
+    assert service.label == "Redshift-managed VPC endpoint reports"
+    assert [entry.ports for entry in service.listeners] == ["5439"]
+    assert services.reaches(service) == " It connects to dw (Redshift cluster)."
 
 
 def test_live_discovery_succeeds_with_every_optional_section_denied(monkeypatch):
@@ -852,6 +1136,51 @@ def test_live_discovery_succeeds_with_every_optional_section_denied(monkeypatch)
 
 
 # ── The map ──────────────────────────────────────────────────────────────────
+
+
+def _redshift(name: str, vpc: str, roles: tuple[str, ...]) -> dict:
+    """An invented cluster whose nodes hold 10.200.20.50 upwards, in ``roles``' order."""
+    return collect.redshift_cluster_resource(
+        {
+            "ClusterIdentifier": name,
+            "ClusterStatus": "available",
+            "VpcId": vpc,
+            "Endpoint": {"Address": f"{name}.c0example.us-east-1.redshift.amazonaws.com", "Port": 5439},
+            "ClusterNodes": [
+                {"NodeRole": role, "PrivateIPAddress": f"10.200.20.{50 + at}"} for at, role in enumerate(roles)
+            ],
+        },
+        "us-east-1",
+    )
+
+
+def test_redshift_dns_name_leads_to_its_own_cluster_and_vpc():
+    clusters = {
+        "vpc-0c0re00001": _redshift("alpha-dw", "vpc-0c0re00001", ("LEADER", "COMPUTE-0", "COMPUTE-1")),
+        "vpc-0a9950003": _redshift("beta-dw", "vpc-0a9950003", ("SHARED",)),
+    }
+    for cluster in clusters.values():
+        listed = [a for e in cluster["metadata"]["endpoints"] for a in e["ip_addresses"]]
+        assert len(listed) == len(set(listed))
+    resources, connections = _records()
+    resources = [r for r in resources if r["resource_type"] != "redshift_cluster"]
+    built = build_snapshot([ACCOUNT], [*resources, *[{**c, "account_id": 1} for c in clusters.values()]], connections)
+    index = subnet_index(built)
+    paths = services.ServiceIndex(
+        [services.managed({**c, "rid": c["resource_uid"], "meta": c["metadata"]}) for c in clusters.values()]
+    )
+    for vpc, cluster in clusters.items():
+        dns_name = f"{cluster['name']}.c0example.us-east-1.redshift.amazonaws.com"
+        hosts = [s for s in index if f"{dns_name}:5439" in s.get("dns_names", ()) or dns_name in s.get("dns_names", ())]
+        assert [(s["cidr"], s["node_id"], s["name"]) for s in hosts] == [
+            ("10.200.20.50/32", f"vpc:{vpc}", f"Redshift cluster {cluster['name']}")
+        ]
+        hits = search_index(build_search_index(built), [dns_name], 10)
+        assert [h["node_id"] for h in hits] == [f"vpc:{vpc}"]
+        assert [(s.name, s.network, address) for s, address in paths.named(dns_name)] == [
+            (cluster["name"], vpc, "10.200.20.50")
+        ]
+        assert paths.at(vpc, "10.200.20.50").name == cluster["name"]
 
 
 def _records() -> tuple[list[dict], list[dict]]:
@@ -954,6 +1283,8 @@ def test_subnet_index_has_every_service_address(snapshot):
         ("b-2.coreevents.c0re01.c2.kafka.us-east-1.amazonaws.com", "vpc-0c0re00001"),
         ("core-dw.c0re0example.us-east-1.redshift.amazonaws.com", "vpc-0c0re00001"),
         ("apps-analytics.111122223333.us-west-2.redshift-serverless.amazonaws.com", "vpc-0a9950003"),
+        # A managed endpoint of core-dw in another VPC leads there, not to the cluster's.
+        ("edge-dw-endpoint-0ed9e0example.c0re0example.us-east-1.redshift.amazonaws.com", "vpc-0ed9e00002"),
         ("apps-nlb-0a9950n1b0000001", "vpc-0a9950003"),
         ("fs-0c0re0ef5001", "vpc-0c0re00001"),
     ],

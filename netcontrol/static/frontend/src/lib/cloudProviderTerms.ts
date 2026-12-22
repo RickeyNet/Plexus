@@ -213,8 +213,11 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   msk_cluster: 'MSK cluster',
   redshift_cluster: 'Redshift cluster',
   redshift_serverless_workgroup: 'Redshift Serverless workgroup',
+  redshift_vpc_endpoint: 'Redshift-managed VPC endpoint',
   psc_endpoint: 'Private Service Connect endpoint',
   service_attachment: 'Service attachment',
+  dns_zone: 'DNS zone',
+  dns_record: 'DNS record',
   collection_warning: 'Collection warning',
 };
 

@@ -275,6 +275,11 @@ class _Builder:
         found = [r for r in self.resources.values() if r.get("resource_type") == resource_type]
         return sorted(found, key=lambda r: (_text(r.get("name")).lower(), r["rid"]))
 
+    def resource_count(self) -> int:
+        """The resources the map is built from: it draws no public IP, their
+        owners carry the addresses."""
+        return sum(r.get("resource_type") != "public_ip" for r in self.resources.values())
+
     def _vnet_uid(self, resource: dict) -> str:
         """The VNet a resource belongs to (``""`` when it belongs to none)."""
         meta = resource["meta"]
@@ -1221,7 +1226,7 @@ def build_snapshot(
         },
         "collection": {
             "sources": ["Azure API (Cloud Visibility discovery)"],
-            "stats": {"accounts": len(accounts), "resources": len(builder.resources)},
+            "stats": {"accounts": len(accounts), "resources": builder.resource_count()},
             "errors": builder.errors,
             "options": {},
         },

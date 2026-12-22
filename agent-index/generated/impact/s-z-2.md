@@ -4,6 +4,52 @@
 
 Tables from s to z (part 2 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `sla_target_status_history`
+
+- Created in: 0074_sla_rollups_and_target_status
+- Queries (2):
+  - `routes/db/monitoring.py`: `delete_old_sla_metrics`, `get_sla_compliance_history`
+- Callers (2):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_sla_metrics`
+  - `netcontrol/routes/monitoring.py:sla_compliance_history` uses `get_sla_compliance_history` · `GET /api/sla/compliance/history` ← `api/monitoring.ts:useSlaComplianceHistory` (used by `pages/Monitoring/SlaTab.tsx`)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_retention_latest_rows.py`, `tests/test_topology_availability.py`
+
+## `sla_targets`
+
+- Created in: base schema
+- Queries (10):
+  - `routes/db/host_health.py`: `list_sla_misses_for_hosts`
+  - `routes/db/monitoring.py` (7): `create_sla_target`, `delete_sla_target`, `get_sla_compliance` (+4)
+  - `routes/db/topology_availability.py`: `get_topology_sla_compliance`, `get_topology_sla_compliance_history`
+- Callers (12 in 3 files):
+  - `netcontrol/host_health.py`: `_reads`
+  - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`
+  - `netcontrol/routes/monitoring.py` (10): `_add_topology_entity_facts`, `_require_sla_target`, `evaluate_sla_targets` (+7)
+- Routes (6): `GET /api/sla/compliance`, `GET /api/sla/compliance/history`, `GET /api/sla/targets`, `POST /api/sla/targets`, `DELETE /api/sla/targets/{target_id}`, `PUT /api/sla/targets/{target_id}`
+- Requested by (6): `api/monitoring.ts:useCreateSlaTarget`, `api/monitoring.ts:useDeleteSlaTarget`, `api/monitoring.ts:useSlaComplianceHistory`, `api/monitoring.ts:useSlaCompliance`, `api/monitoring.ts:useSlaTargets`, `api/monitoring.ts:useUpdateSlaTarget`
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_report_sla.py`, `tests/test_alert_lifecycle.py` (+4)
+
+## `snmp_data_sources`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `_snmp_ds_upsert`, `delete_snmp_data_source`, `delete_snmp_data_sources_for_host`, `get_snmp_data_source`, `list_snmp_data_sources`, `update_snmp_data_source`
+- Callers (4):
+  - `netcontrol/routes/cdef_engine.py:delete_data_source` uses `delete_snmp_data_source`, `get_snmp_data_source` · `DELETE /api/data-sources/{ds_id}`
+  - `netcontrol/routes/cdef_engine.py:list_data_sources` uses `list_snmp_data_sources` · `GET /api/hosts/{host_id}/data-sources`
+  - `netcontrol/routes/cdef_engine.py:update_data_source` uses `get_snmp_data_source`, `update_snmp_data_source` · `PUT /api/data-sources/{ds_id}`
+  - `netcontrol/routes/topology.py:_build_mac_ownership_map` uses `list_snmp_data_sources`
+- Candidate tests: `tests/test_data_source_update_body.py`, `tests/test_batched_writes.py`, `tests/test_topology.py`
+
+## `snmp_local_engine`
+
+- Created in: 0139_add_snmp_engine_state
+- Queries (1):
+  - `routes/db/snmp_engine.py`: `start_snmp_local_engine`
+- Callers (1):
+  - `netcontrol/snmpv3_engine.py:start` uses `start_snmp_local_engine`
+- Candidate tests: `tests/test_snmpv3_engine_state.py`
+
 ## `snmp_mib_objects`
 
 - Created in: base schema, 0212_custom_pollers
@@ -52,7 +98,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_ghsa.py`: `_withdraw`, `sync`
 - Routes (8): `GET /api/software/advisories`, `POST /api/software/advisories`, `POST /api/software/advisories/import`, `DELETE /api/software/advisories/{advisory_id}`, `PUT /api/software/advisories/{advisory_id}`, `GET /api/software/alerts` (+2)
 - Requested by (5): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useImportSoftwareAdvisories`, `api/software.ts:useSaveSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_conditional_responses.py` (+2)
+- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_conditional_responses.py` (+3)
 
 ## `software_alerts`
 
@@ -66,7 +112,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_eol.py`: `sync_lifecycle_advisories`
 - Routes (4): `DELETE /api/software/advisories/{advisory_id}`, `GET /api/software/alerts`, `POST /api/software/alerts/{alert_id}/acknowledge`, `GET /api/software/history`
 - Requested by (3): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_app_monitors.py` (+3)
+- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_seeded_app_extras.py` (+4)
 
 ## `software_eol_entries`
 
@@ -89,7 +135,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 - Created in: 0067_add_software_tables
 - Queries (2):
   - `routes/db/software.py`: `get_software_settings`, `set_software_settings`
-- Callers (10):
+- Callers (11):
   - `netcontrol/routes/opnsense_collection.py:note_software_lifecycle` uses `get_software_settings`
   - `netcontrol/routes/software.py:_psirt_credentials` uses `get_software_settings`
   - `netcontrol/routes/software.py:_settings` uses `get_software_settings`
@@ -100,7 +146,8 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_cve.py:run_cve_enrichment` uses `get_software_settings`, `set_software_settings`
   - `netcontrol/routes/software_eol.py:_warn_days` uses `get_software_settings`
   - `netcontrol/routes/software_ghsa.py:sync` uses `set_software_settings`
-- Candidate tests: `tests/test_cve_enrichment.py`, `tests/test_software.py`, `tests/test_software_connectivity.py`, `tests/test_app_monitors.py`, `tests/test_software_lifecycle.py`
+  - `netcontrol/trace_source.py:trace_sources` uses `get_software_settings`
+- Candidate tests: `tests/test_cve_enrichment.py`, `tests/test_path_tests.py`, `tests/test_software.py`, `tests/test_software_connectivity.py`, `tests/test_app_monitors.py`, `tests/test_software_lifecycle.py`
 
 ## `software_version_history`
 
@@ -130,7 +177,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software.py:run_psirt_sync` uses `list_software_versions`
   - `netcontrol/routes/software.py:software_history_api` uses `list_software_versions` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory` (used by `pages/Software/DeviceHistoryModal.tsx`)
   - `netcontrol/routes/software_eol.py:sync_lifecycle_advisories` uses `list_software_versions`
-- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_cve_enrichment.py`, `tests/test_dashboard_checks.py` (+3)
+- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_seeded_app_extras.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_cve_enrichment.py` (+4)
 
 ## `source_status_reads`
 
@@ -141,34 +188,4 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_source_status_read` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
   - `netcontrol/routes/source_status.py:_record` uses `record_source_status_read`
-- Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+21)
-
-## `state_capture_hosts`
-
-- Created in: base schema, 0218_state_captures
-- Queries (6):
-  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`
-- Callers (8):
-  - `netcontrol/routes/deployments.py:_verify_state` uses `get_state_capture_states`
-  - `netcontrol/routes/deployments.py:get_deployment_state` uses `get_state_capture_states` · `GET /api/deployments/{deployment_id}/state` ← `api/stateCaptures.ts:useDeploymentState` (used by `pages/Deployments/DeploymentStateSection.tsx`)
-  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
-  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`, `get_state_capture_states`
-  - `netcontrol/routes/state_captures.py:compare_captures` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/compare/{other_id}` ← `api/stateCaptures.ts:useCompareStateCaptures` (used by `pages/StateCaptures/StateCaptureView.tsx`)
-  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`, `finish_state_capture_host`
-  - `netcontrol/routes/state_captures.py:get_capture_host` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/hosts/{host_id}`
-  - `netcontrol/routes/state_captures.py:start_capture` uses `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-- Candidate tests: `tests/test_state_captures.py`
-
-## `state_captures`
-
-- Created in: base schema, 0218_state_captures
-- Queries (7):
-  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `finish_state_capture`, `get_state_capture`, `touch_state_capture`
-- Callers (6):
-  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
-  - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
-  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
-  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`
-  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
-  - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-- Candidate tests: `tests/test_state_captures.py`
+- Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+22)

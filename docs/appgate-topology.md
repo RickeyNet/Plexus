@@ -44,7 +44,7 @@ The map shows the most recent collection until you run another.
   collective, `https://host[:port]` (usually port 8443). Plexus adds
   `/admin`; a trailing `/admin` you type is dropped. Only `https` is
   accepted, no path or query, and redirects are never followed, so the
-  password cannot be sent elsewhere. Turn off **Verify TLS** for a
+  password cannot be sent elsewhere. Turn off **Verify the Controller certificate** for a
   Controller with a self-signed certificate. The address passes the
   [outbound address check](webhooks.md#outbound-address-check) when saved
   and when a collection connects: a cloud metadata address and a name that

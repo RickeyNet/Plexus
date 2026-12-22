@@ -222,8 +222,10 @@ addresses set in Settings), the Cisco PSIRT sign-in (`id.cisco.com`) and API
 Enter the Plexus server's address on its network, as the map knows it (for
 example `192.0.2.10`), and **Run Check**. The address is saved with the run
 (software setting `connectivity_source_address`) and filled in next time;
-empty skips the path traces. Each feed gets one badge per stage, coloured by
-its result (**OK**, **Warning**, **Failed**, **Skipped**); a stage that warns
+empty skips the path traces. **Trace path** on a probe or path test this
+server runs starts at it too
+([The URL of a trace](path-trace.md#the-url-of-a-trace)). Each feed gets one
+badge per stage, coloured by its result (**OK**, **Warning**, **Failed**, **Skipped**); a stage that warns
 or fails shows its message and **What to do** under the badges.
 
 **User name (optional)** is the identity the network knows the server's

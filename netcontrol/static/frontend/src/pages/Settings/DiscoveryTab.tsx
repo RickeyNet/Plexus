@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 
+import { useMacTrackingSchedule, useUpdateMacTrackingSchedule } from '@/api/endpointTracking';
 import { groupLabel } from '@/api/inventory';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -24,6 +25,7 @@ import { QueryError } from '@/components/QueryError';
 import { chosenOrFirst } from '@/lib/selection';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { DiscoveryCrawlFinds, DiscoveryCrawlSettings } from './DiscoveryCrawlSection';
 import { CheckboxField, FormRow, NumberField, SettingList, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
@@ -411,11 +413,66 @@ function StpRootPoliciesSection() {
   );
 }
 
+function MacTrackingSection() {
+  const query = useMacTrackingSchedule();
+  const update = useUpdateMacTrackingSchedule();
+  const { draft, setDraft, dirty, discard, markSaved } = useSavedDraft(query.data);
+  const [status, setStatus] = useState<FormStatus | null>(null);
+
+  if (!draft) return query.isError ? <QueryError what="the MAC tracking schedule" query={query} /> : <LoadingState />;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        setStatus(null);
+        update.mutate(draft, {
+          onSuccess: (saved) => {
+            markSaved(saved);
+            setStatus({ kind: 'success', message: 'MAC tracking schedule saved' });
+          },
+          onError: (err) => setStatus({ kind: 'error', message: `Failed to save: ${err.message}` }),
+        });
+      }}
+    >
+      <SettingList>
+        <CheckboxField
+          label="Collect MAC and ARP tables on a schedule"
+          checked={draft.enabled}
+          onChange={(v) => setDraft({ ...draft, enabled: v })}
+        />
+        <NumberField
+          label="Interval (seconds)"
+          value={draft.interval_seconds}
+          min={300}
+          max={86400}
+          onChange={(v) => setDraft({ ...draft, interval_seconds: v })}
+        />
+      </SettingList>
+      <SaveBar name="MAC Tracking" dirty={dirty} busy={update.isPending} label="Save Schedule" status={status} onDiscard={discard} />
+    </form>
+  );
+}
+
 export function DiscoveryTab() {
   return (
     <div className="stack">
       <SectionCard title="Topology discovery">
         <TopologyDiscoverySection />
+      </SectionCard>
+      <SectionCard
+        title="MAC tracking"
+        description="Reads the MAC and ARP tables and the ports of every SNMP-enabled switch. While this is off, topology discovery reads the tables on its own schedule."
+      >
+        <MacTrackingSection />
+      </SectionCard>
+      <SectionCard
+        title="Discovery crawl"
+        description="Walks CDP and LLDP neighbors out from seed devices, a hop at a time, and lists the devices the inventory does not have for review."
+      >
+        <DiscoveryCrawlSettings />
+      </SectionCard>
+      <SectionCard title="Crawl finds" description="Devices the crawl found outside the inventory. Nothing is added until you add it.">
+        <DiscoveryCrawlFinds />
       </SectionCard>
       <SectionCard title="STP polling">
         <StpDiscoverySection />

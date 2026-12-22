@@ -4,6 +4,10 @@
 
 Comments that record a deliberate choice or an invariant, so a change does not undo one by accident. Grep for the file or the symbol you are changing. Each entry: the function or class the comment belongs to (`(module)` for file level), then the comment on one line. Terms: "deliberately", "intentionally", "on purpose", "by design", "do not change", "don't change", "must not", "must never", "keep in sync", "kept in sync", "in sync with", "must stay". Tests are left out.
 
+## .claude/skills/verify-plexus/seeded_app.py
+
+- `run`: MSYS_NO_PATHCONV: Git Bash must not rewrite a /path argument for docker.
+
 ## netcontrol/app.py
 
 - `_is_dev_bootstrap_mode`: "test" intentionally excluded - avoid deterministic admin password in CI/test environments unless explicitly opted in via PLEXUS_DEV_BOOTSTRAP=1.
@@ -478,6 +482,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `IpsecPeersSection`: The IPsec peers the Cisco tunnel read tracks on the host (seen up, or in its configuration backup) with their state at the last poll, and "Stop tracking" for a peer removed on purpose. Nothing for a host the read does not apply to, or with no peer.
 
+## netcontrol/static/frontend/src/pages/DeviceDetail/interfaceTable.ts
+
+- `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.
@@ -493,6 +501,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/exportMap.ts
 
 - `(module)`: The page is white with dark ink whatever the app theme, so a printed or shared map reads the same everywhere: fixed colors on purpose, not tokens.
+
+## netcontrol/static/frontend/src/pages/Reports/ScheduleFormModal.tsx
+
+- `ScheduleFormModal.submit`: Keep parameters the form has no field for (an edit must not drop them).
 
 ## netcontrol/static/frontend/src/pages/Reports/helpers.ts
 
@@ -516,7 +528,11 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 
+- `(module)`: How long an open trace must stay put before its URL is written.
+- `Topology.applyDetail`: With their place as it is now: an update must not move a dragged node.
 - `Topology.renderGraph`: A fit queued for the instance just replaced must not fire on this one.
+- `Topology.renderGraph`: The lit devices are gone, so the banner and the address must not claim them.
+- `Topology.clearSearchHighlight`: A neighbors link's highlight is in the address too; a reload must not light it again.
 - `Topology`: Top edge in the page, not in the viewport: scrolling must not resize the map.
 
 ## netcontrol/static/frontend/src/pages/Topology/helpers.ts

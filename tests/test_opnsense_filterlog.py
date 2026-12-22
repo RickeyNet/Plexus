@@ -281,7 +281,7 @@ async def test_writer_stores_other_messages_but_never_filterlog_lines(fresh, mon
     me._queue_trap_syslog_event("192.0.2.1", "syslog", "16", "info", "", "sshd[1]: login ok", "sshd[1]: login ok")
     try:
         for _ in range(200):
-            if not me._trap_event_buffer and fresh.stats()["lines"] and fresh.stats()["unknown_source"]:
+            if not me._syslog_event_buffer and fresh.stats()["lines"] and fresh.stats()["unknown_source"]:
                 break
             await asyncio.sleep(0.02)
         events = await db.get_trap_syslog_events(event_type="syslog", limit=50)

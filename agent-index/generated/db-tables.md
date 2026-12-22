@@ -145,8 +145,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `interface_error_stats`: created in base schema, 0008_add_interface_error_tracking; used by db/metrics
 - `interface_inventory`: created in 0042_add_audit_report_tables; used by db/intended_config, db/network_objects, db/topology
 - `interface_settings`: created in base schema, 0210_interface_choices; used by db/metrics
-- `interface_stats`: created in base schema; used by db/flows, db/routing, db/topology
-- `interface_ts`: created in base schema, 0200_interface_history_tiers; used by db/billing, db/interface_history, db/metrics, db/reporting
+- `interface_stats`: created in base schema; used by db/flows, db/inventory, db/routing, db/topology
+- `interface_ts`: created in base schema, 0200_interface_history_tiers; used by db/billing, db/interface_history, db/metrics, db/monitoring, db/reporting
 - `interface_ts_rollup_coverage`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_rollups`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_tier_coverage`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
@@ -197,10 +197,11 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
 - `monitoring_alert_notes`: created in base schema, 0205_alert_lifecycle; used by db/monitoring
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
-- `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
+- `monitoring_alert_reopens`: created in base schema, 0228_alert_reopens; used by db/monitoring
+- `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/reporting, db/syslog_rules, db/topology_overlay
 - `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
-- `monitoring_polls`: created in base schema; used by db/host_health, db/metrics, db/monitoring, db/reporting, db/services
+- `monitoring_polls`: created in base schema; used by db/geolocation, db/host_health, db/metrics, db/monitoring, db/reporting, db/services
 - `notification_outbox`: created in base schema, 0197_notification_outbox; used by db/notification_outbox
 - `object_changes`: created in 0095_add_object_changes; used by db/object_changes
 - `oncall_rotations`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
@@ -227,7 +228,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `qos_snapshots`: created in base schema, 0161_qos_snapshots; used by db/qos
 - `rack_reservations`: created in 0102_add_dcim; used by db/dcim
 - `rack_roles`: created in 0102_add_dcim; used by db/dcim
-- `racks`: created in 0102_add_dcim; used by db/dcim, db/object_scope
+- `racks`: created in 0102_add_dcim; used by db/dcim, db/geolocation, db/object_scope
 - `rear_ports`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `regions`: created in 0098_add_regions_and_tenancy; used by db/geolocation, db/ipam_model, db/organization
 - `relationship_links`: created in 0109_add_custom_data_everywhere; used by db/custom_fields
@@ -307,6 +308,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `topology_links`: created in base schema; used by db/critical_interfaces, db/endpoint_tracking, db/reporting, db/routing, db/topology
 - `topology_mutes`: created in 0084_add_topology_mutes; used by db/topology_availability
 - `topology_node_positions`: created in base schema; used by db/topology
+- `topology_saved_views`: created in base schema, 0226_topology_saved_views; used by db/topology
 - `topology_sla_target_status`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_sla_target_status_history`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_traffic_counters`: created in 0125_add_topology_traffic_counters; used by db/meraki, db/topology_traffic

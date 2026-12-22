@@ -937,11 +937,9 @@ async def test_monitoring_retention_cleanup_purges_topology_availability(monkeyp
         monkeypatch.setattr(db_module, name, _noop)
     monkeypatch.setattr(monitoring_routes, "metrics_retention_cleanup", _noop)
     monkeypatch.setattr(db_module, "purge_topology_availability", _purge)
-    monkeypatch.setattr(monitoring_routes, "_last_retention_cleanup", 0.0)
-    monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_interval_seconds", 0)
     monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_days", 21)
     monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "sla_retention_days", 400)
-    await monitoring_routes._run_retention_cleanup_throttled()
+    await monitoring_routes.run_retention_cleanup()
     # The transitions are the entities' SLA record: kept as long as a host's.
     assert calls == [(21, 400)]
 
@@ -1063,8 +1061,14 @@ def test_api_outages_mark_muted_entities_and_can_leave_them_out(api):
     assert {o["muted"] for o in marked if (o["entity_type"], o["entity_id"]) == key} == {True}
     unmuted = [o for o in marked if not o["muted"]]
     assert unmuted and len(unmuted) < len(marked)
-    assert client.get(f"{url}&include_muted=false").json()["outages"] == unmuted
-    assert client.get(f"{url}&include_muted=false&limit=1").json()["outages"] == unmuted[:1]
+
+    # An ongoing outage's duration grows with the clock, so two requests a
+    # second apart differ in it; compare everything else.
+    def _steady(rows):
+        return [{k: v for k, v in o.items() if k != "duration_seconds"} for o in rows]
+
+    assert _steady(client.get(f"{url}&include_muted=false").json()["outages"]) == _steady(unmuted)
+    assert _steady(client.get(f"{url}&include_muted=false&limit=1").json()["outages"]) == _steady(unmuted[:1])
 
 
 # ── Metrics and SLA targets of topology entities ─────────────────────────────
@@ -1102,8 +1106,17 @@ async def test_reported_metrics_are_stored_and_outlive_the_raw_retention(notific
     assert history["summary"]["avg_latency_ms"] == 4.2 and history["summary"]["latency_samples"] == 2
 
 
-async def test_topology_sla_targets_are_evaluated_and_alert_once(notifications):
+async def test_topology_sla_targets_are_evaluated_and_alert_once(notifications, monkeypatch):
     from datetime import UTC, datetime
+
+    import routes.db.monitoring as db_monitoring
+
+    async def _created(event: dict) -> None:
+        notifications.append(event)
+
+    # An entity with no inventory host gets an alert row about the entity:
+    # its notice comes through the alert-created hook.
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _created)
 
     snapshot = SNAPSHOTS["opnsense"]()
     await tracking.record_snapshot_states("opnsense", 32, snapshot, now=T0)
@@ -1140,6 +1153,11 @@ async def test_topology_sla_targets_are_evaluated_and_alert_once(notifications):
             f"sla:topo:{uptime}:opnsense:32:uplink:{_GW.format(name='WAN2_GW')}",
         }
         assert all(e["severity"] == "critical" and e["host_id"] is None for e in alerts)
+        assert {e["subject_kind"] for e in alerts} == {"entity"}
+        rows_open = await db_module.get_monitoring_alerts(acknowledged=False, metric="sla_latency")
+        assert [(r["subject_kind"], r["subject_ref"]) for r in rows_open if ":opnsense:32:" in r["dedup_key"]] == [
+            ("entity", f"opnsense:32:uplink:{_GW.format(name='WAN_GW6')}")
+        ]
         assert "Gateway latency" in next(e["message"] for e in alerts if str(latency) in e["dedup_key"])
 
         # Unchanged status: no second alert; the history has one row per entity.

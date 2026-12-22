@@ -65,7 +65,7 @@ _RAW_MAX = 1000
 # Longest text filter value a render accepts.
 _FILTER_MAX = 200
 # A rendered file never runs scripts or loads anything, whatever its media
-# type: the browser treats it as a sandboxed, opaque-origin document.
+# type, because the browser treats it as a sandboxed, opaque-origin document.
 _RENDER_CSP = "default-src 'none'; sandbox"
 
 

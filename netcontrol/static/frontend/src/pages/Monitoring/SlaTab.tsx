@@ -9,6 +9,7 @@ import { QueryError } from '@/components/QueryError';
 import {
   useSlaCompliance,
   useSlaComplianceHistory,
+  slaExportPath,
   useSlaHostDetail,
   useSlaSummary,
   type SlaComplianceCounts,
@@ -25,6 +26,8 @@ import {
   AVAILABILITY_HOST_PARAM,
   availabilityHostPath,
   formatMinutes,
+  formatUnknownTime,
+  formatUptimePct,
   parseAvailabilityDays,
   parseAvailabilityHost,
   slaStatusBadge,
@@ -71,6 +74,14 @@ export function SlaTab() {
           <option value={365}>Last 365 days</option>
           {![7, 30, 90, 365].includes(days) && <option value={days}>Last {days} days</option>}
         </select>
+        <a
+          className="btn"
+          href={slaExportPath(days, hostQuery)}
+          download="sla.csv"
+          title="Download the devices of this period, narrowed by the search, as a CSV file"
+        >
+          Export CSV
+        </a>
       </div>
 
       {summary.error && !summary.data ? (
@@ -177,7 +188,7 @@ function Gauge({ value, label, scale, format }: { value: number | null | undefin
   );
 }
 
-function SlaGauges({ summary }: { summary?: { avg_uptime_pct?: number | null; avg_latency_ms?: number | null; avg_jitter_ms?: number | null; avg_packet_loss_pct?: number | null; mttr_minutes?: number | null; mttd_minutes?: number | null } }) {
+function SlaGauges({ summary }: { summary?: { avg_uptime_pct?: number | null; avg_latency_ms?: number | null; avg_jitter_ms?: number | null; avg_packet_loss_pct?: number | null; mttr_minutes?: number | null; mtta_minutes?: number | null; mttd_minutes?: number | null } }) {
   return (
     <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap', alignItems: 'center' }}>
       <Gauge value={summary?.avg_uptime_pct} label="Avg Uptime" scale={100} format={(v) => `${v.toFixed(2)}%`} />
@@ -187,6 +198,8 @@ function SlaGauges({ summary }: { summary?: { avg_uptime_pct?: number | null; av
       <div className="card card-sm" style={{ minWidth: 110 }}>
         <div className="text-muted" style={{ fontSize: '0.8em' }}>MTTR</div>
         <div style={{ fontWeight: 600, fontSize: '1.1em' }}>{formatMinutes(summary?.mttr_minutes)}</div>
+        <div className="text-muted" style={{ fontSize: '0.8em', marginTop: '0.4rem' }}>MTTA</div>
+        <div style={{ fontWeight: 600, fontSize: '1.1em' }}>{formatMinutes(summary?.mtta_minutes)}</div>
         <div className="text-muted" style={{ fontSize: '0.8em', marginTop: '0.4rem' }}>MTTD</div>
         <div style={{ fontWeight: 600, fontSize: '1.1em' }}>{formatMinutes(summary?.mttd_minutes)}</div>
       </div>
@@ -221,6 +234,7 @@ function SlaHostsList({
         <tr>
           <th>Device</th>
           <th>Uptime</th>
+          <th title="Time with no known state, left out of the uptime">Unknown</th>
           <th>Latency</th>
           <th>Jitter</th>
           <th>Pkt Loss</th>
@@ -229,7 +243,8 @@ function SlaHostsList({
       </thead>
       <tbody>
       {filtered.map((h) => {
-        const uptimeColor = (h.uptime_pct ?? 0) >= 99.9 ? 'success' : (h.uptime_pct ?? 0) >= 99 ? 'warning' : 'danger';
+        const uptimeColor =
+          h.uptime_pct == null ? 'text-muted' : h.uptime_pct >= 99.9 ? 'success' : h.uptime_pct >= 99 ? 'warning' : 'danger';
         const badge = slaStatusBadge(h.sla_status);
         const miss = slaMisses(compliance.filter((r) => r.host_id === h.host_id))[0];
         return (
@@ -244,7 +259,8 @@ function SlaHostsList({
               </strong>
               <span className="text-muted" style={{ fontSize: '0.8em', marginLeft: '0.4rem' }}>{h.ip_address}</span>
             </td>
-            <td style={{ color: `var(--${uptimeColor})`, fontWeight: 600 }}>{h.uptime_pct != null ? `${h.uptime_pct.toFixed(2)}%` : '-'}</td>
+            <td style={{ color: `var(--${uptimeColor})`, fontWeight: 600 }}>{formatUptimePct(h.uptime_pct)}</td>
+            <td>{formatUnknownTime(h.unknown_seconds)}</td>
             <td>{h.avg_latency_ms != null ? `${h.avg_latency_ms.toFixed(1)}ms` : '-'}</td>
             <td>{h.jitter_ms != null ? `${h.jitter_ms.toFixed(1)}ms` : '-'}</td>
             <td>{h.avg_packet_loss_pct != null ? `${h.avg_packet_loss_pct.toFixed(2)}%` : '-'}</td>
@@ -264,7 +280,7 @@ function SlaHostsList({
   );
 }
 
-// Alert counts of the period. MTTR and MTTD are in the cards above (SlaGauges);
+// Alert counts of the period. MTTR, MTTA and MTTD are in the cards above (SlaGauges);
 // this card only says what they mean.
 function SlaIncidents({ summary }: { summary?: { total_alerts?: number; resolved_alerts?: number } }) {
   const total = summary?.total_alerts ?? 0;
@@ -278,7 +294,8 @@ function SlaIncidents({ summary }: { summary?: { total_alerts?: number; resolved
         <div><span className="text-muted">Open:</span> <strong style={{ color: open > 0 ? 'var(--danger)' : 'var(--success)' }}>{open}</strong></div>
       </div>
       <div className="text-muted" style={{ fontSize: '0.85em' }}>
-        <p><strong>MTTR</strong> (Mean Time To Repair): time from alert to acknowledgement.</p>
+        <p><strong>MTTR</strong> (Mean Time To Repair): time from alert to the condition clearing (or, for an alert nothing clears, to its acknowledgement).</p>
+        <p><strong>MTTA</strong> (Mean Time To Acknowledge): time from alert to an operator acknowledging it.</p>
         <p><strong>MTTD</strong> (Mean Time To Detect): time from first failure to alert creation.</p>
       </div>
     </div>
@@ -340,6 +357,7 @@ function SlaChart({
       ) : (
         <TimeSeriesChart
           series={series}
+          downloadName={`SLA daily ${label}`}
           area
           unit={unit}
           yAxisName={unit.trim()}
@@ -370,6 +388,7 @@ function SlaHostDetailModal({ hostId, days, onClose }: { hostId: number; days: n
             <div><span className="text-muted">Period:</span> {detail.data.period_days} days</div>
             <div><span className="text-muted">Alerts:</span> {detail.data.total_alerts} ({detail.data.resolved_alerts} resolved)</div>
             <div><span className="text-muted">MTTR:</span> {formatMinutes(detail.data.mttr_minutes)}</div>
+            <div><span className="text-muted">MTTA:</span> {formatMinutes(detail.data.mtta_minutes)}</div>
           </div>
           <SlaHostTargets hostId={hostId} />
           {detail.data.daily && detail.data.daily.length > 0 ? (

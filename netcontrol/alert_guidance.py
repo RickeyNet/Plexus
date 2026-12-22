@@ -256,6 +256,49 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         None,
     ),
+    "saved_path": _entry(
+        "A saved path changed",
+        "The trace of a saved path gives another verdict or takes other hops than expected.",
+        (
+            "A route, rule or NAT change on a device of the path.",
+            "A device or link on the path is down, or its data could not be read.",
+            "A planned change that the saved path was not told about.",
+        ),
+        (
+            "Open the saved path on the Topology map and compare its newest run with the expected one.",
+            "Check the first device where the two runs differ: its routes, rules and recent configuration changes.",
+            "If the new path is right, accept it as expected.",
+        ),
+        None,
+    ),
+    "watched_address": _entry(
+        "A watched address appeared or moved",
+        "A MAC address on the watch list was seen after being away, or on another switch port than before.",
+        (
+            "The device was plugged in, switched on or carried to another place.",
+            "Another device uses the same address.",
+            "A cable between a wall socket and the switch was moved.",
+        ),
+        (
+            "Open the address under Network Tools > MAC Tracking to see its ports and history.",
+            "Check whether the device was expected at the place the alert names.",
+        ),
+        None,
+    ),
+    "new_address": _entry(
+        "An address was seen for the first time",
+        "A MAC address that a new-address rule had never seen in its scope is on the network.",
+        (
+            "A new or replaced device.",
+            "A phone or laptop with a private Wi-Fi address, which changes.",
+            "A device nobody approved.",
+        ),
+        (
+            "Open the address under Network Tools > MAC Tracking to see its port, VLAN and IP address.",
+            "Find the device on that port. If nobody knows it, shut the port down.",
+        ),
+        None,
+    ),
     "service_status": _entry(
         "A service is down or degraded",
         "A business service Plexus watches is down or degraded because some of its members (devices, "

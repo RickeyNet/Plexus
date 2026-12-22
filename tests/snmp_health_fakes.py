@@ -55,8 +55,9 @@ async def poll(monkeypatch, host: dict, agent: Agent) -> dict:
     import netcontrol.routes.monitoring as monitoring
     from netcontrol.routes.snmp import SNMP_TIMEOUT_ERROR
 
-    async def _walk(_ip, _timeout, _cfg, oid, *_args, return_errors=False, engine=None, **_kwargs):
-        rows, complete = await agent.walk_table(oid)
+    async def _walk(_ip, _timeout, _cfg, oid, *_args, max_rows=500, return_errors=False, engine=None, **_kwargs):
+        # A walk stops at max_rows rows, 500 when not given (_snmp_walk's).
+        rows, complete = await agent.walk_table(oid, max_rows)
         if return_errors:
             return rows, (None if complete else SNMP_TIMEOUT_ERROR)
         return rows

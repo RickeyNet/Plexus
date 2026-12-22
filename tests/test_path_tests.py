@@ -613,6 +613,41 @@ def test_api_runs_and_changes_only(admin, monkeypatch):
     assert admin.get(BASE).json()["path_tests"][0]["last_changed_at"] is not None
 
 
+def test_api_one_run(admin, monkeypatch):
+    use_engine(monkeypatch, reached(GW, MID, DEST))
+    test_id = admin.post(BASE, json={"name": "one-run", "target": DEST}).json()["id"]
+    other_id = admin.post(BASE, json={"name": "other", "target": OTHER}).json()["id"]
+    admin.post(f"{BASE}/{test_id}/run")
+    listed = admin.get(f"{BASE}/{test_id}/runs").json()["runs"][0]
+    assert admin.get(f"{BASE}/{test_id}/runs/{listed['id']}").json() == listed
+    # An unknown run, and a run read through another test.
+    for path in (f"{test_id}/runs/999999", f"{other_id}/runs/{listed['id']}"):
+        assert admin.get(f"{BASE}/{path}").status_code == 404
+    assert admin.get(f"{BASE}/9999/runs/{listed['id']}").status_code == 404
+
+
+async def test_trace_sources_are_the_servers_and_the_pollers_addresses():
+    from netcontrol.trace_source import trace_sources
+
+    assert (await trace_sources([None]))(None) == ""  # not set: never guessed
+    await db.set_software_settings({"connectivity_source_address": "192.0.2.50"})
+    poller_id = await db.create_remote_poller("branch", "", "hash", "pfx", created_by="admin")
+    other_id = await db.create_remote_poller("new", "", "hash2", "pfx", created_by="admin")
+    await db.record_remote_poller_check_in(poller_id, address="198.51.100.7")
+    source_of = await trace_sources([None, poller_id, other_id])
+    assert [source_of(None), source_of(poller_id), source_of(other_id)] == ["192.0.2.50", "198.51.100.7", ""]
+
+
+def test_api_names_the_trace_source(admin):
+    admin.post(BASE, json={"name": "src", "target": DEST})
+    assert admin.get(BASE).json()["path_tests"][0]["trace_source"] == ""
+    saved = admin.put("/api/software/settings", json={"connectivity_source_address": "192.0.2.50"})
+    assert saved.status_code == 200, saved.text
+    assert admin.get(BASE).json()["path_tests"][0]["trace_source"] == "192.0.2.50"
+    admin.post("/api/monitoring/probes", json={"name": "ping", "probe_type": "icmp", "target": DEST})
+    assert admin.get("/api/monitoring/probes").json()["probes"][0]["trace_source"] == "192.0.2.50"
+
+
 def test_api_supported_flag(admin, monkeypatch):
     monkeypatch.setattr(pt, "engine_support", lambda: (False, "Path tests need Linux."))
     body = admin.get(BASE).json()
@@ -647,6 +682,10 @@ def test_api_object_scope(admin):
     assert scoped.get(f"{BASE}/{ids['on-a']}/runs").status_code == 200
     assert scoped.get(f"{BASE}/{ids['on-b']}/runs").status_code == 404
     assert scoped.get(f"{BASE}/{ids['none']}/runs").status_code == 404
+    unknown = admin.get(f"{BASE}/9999/runs/1")
+    for name in ("on-b", "none"):
+        hidden = scoped.get(f"{BASE}/{ids[name]}/runs/1")
+        assert (hidden.status_code, hidden.json()) == (404, unknown.json())
 
 
 def test_api_object_scope_hides_hop_hosts_outside_scope(admin, monkeypatch):
@@ -660,6 +699,7 @@ def test_api_object_scope_hides_hop_hosts_outside_scope(admin, monkeypatch):
         listed = [(h["address"], h["host_id"], h["hostname"]) for h in client.get(BASE).json()["path_tests"][0]["hops"]]
         run = client.get(f"{BASE}/{test_id}/runs").json()["runs"][0]
         assert [(h["address"], h["host_id"], h["hostname"]) for h in run["hops"]] == listed
+        assert client.get(f"{BASE}/{test_id}/runs/{run['id']}").json() == run
         return listed
 
     assert names(admin) == [("192.0.2.10", host_a, "hop-a"), ("198.51.100.20", host_b, "hop-b"), (DEST, None, None)]

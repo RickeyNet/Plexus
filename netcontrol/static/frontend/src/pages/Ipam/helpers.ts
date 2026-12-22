@@ -16,7 +16,7 @@ import { cloudProviderTerms, cloudResourceWords } from '@/lib/cloudProviderTerms
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { formatRelativeTime } from '@/lib/datetime';
 import { formatCount, joinNames } from '@/lib/formatCount';
-import { networksOverlap, parseIpNetwork } from '@/lib/ipNetwork';
+import { networkRange, parseIpNetwork, parseIpSearch, rangesOverlap } from '@/lib/ipNetwork';
 
 /** The holders a topology collection reports for an address, by the lease's source. */
 const LEASE_HOLDER_WORDS: Record<string, string> = {
@@ -552,25 +552,82 @@ function subnetSearchText(item: IpamSubnet): string {
 
 /**
  * The subnets a search box query picks out. An address ("192.0.2.10") finds
- * the subnets that contain it; a range ("192.0.2.0/23") the subnets inside
- * or around it; anything else is matched as words, each of which must appear
- * in the subnet, VRF, VLANs, groups, sources, holders ("aws", "on-prem"),
- * previewed names or tags.
+ * the subnets that contain it; a range ("192.0.2.0/23", "192.0.2.10-50", or
+ * the leading octets "192.0.2") the subnets inside or around it
+ * (`parseIpSearch`). Leading octets also match as text, as anything else
+ * does: as words, each of which must appear in the subnet, VRF, VLANs,
+ * groups, sources, holders ("aws", "on-prem"), previewed names or tags.
  * Hostnames beyond a subnet's preview are not searched.
  */
 export function searchSubnets(subnets: IpamSubnet[], query: string): IpamSubnet[] {
   const text = query.trim();
   if (!text) return subnets;
-  const wanted = parseIpNetwork(text);
-  if (wanted) {
-    return subnets.filter((item) => {
-      const net = parseIpNetwork(item.subnet);
-      return net !== null && networksOverlap(net, wanted);
-    });
-  }
+  const wanted = parseIpSearch(text);
+  // A whole address or network is only ever a range; leading octets were
+  // matched as text before they named a range, and still are.
+  const textToo = !parseIpNetwork(text) && !text.includes('-');
   const words = text.toLowerCase().split(/\s+/);
   return subnets.filter((item) => {
+    if (wanted) {
+      const net = parseIpNetwork(item.subnet);
+      if (net !== null && rangesOverlap(networkRange(net), wanted)) return true;
+      if (!textToo) return false;
+    }
     const haystack = subnetSearchText(item);
     return words.every((w) => haystack.includes(w));
   });
+}
+
+/**
+ * The address rows of a subnet drilldown a filter box entry keeps. An
+ * address, network, first-last run or leading octets (`parseIpSearch`) keep
+ * the rows inside it; other text is split into words, each of which must
+ * appear in the row's address, names, group, description, tenant, source,
+ * status or its "Seen ..." line (which names a lease's user).
+ */
+export function filterAllocations<T extends IpamAllocation>(rows: T[], query: string, now: number = Date.now()): T[] {
+  const text = query.trim();
+  if (!text) return rows;
+  const wanted = parseIpSearch(text);
+  if (wanted) {
+    return rows.filter((item) => {
+      const address = parseIpNetwork(item.ip_address);
+      return address !== null && rangesOverlap(networkRange(address), wanted);
+    });
+  }
+  const words = text.toLowerCase().split(/\s+/);
+  return rows.filter((item) => {
+    const haystack = [
+      item.ip_address,
+      item.hostname,
+      item.dns_name,
+      item.source_name,
+      item.group_name,
+      item.description,
+      item.tenant_name,
+      item.source_type,
+      item.status,
+      addressSighting(item, now),
+    ]
+      .filter((p) => p != null && p !== '')
+      .join('\n')
+      .toLowerCase();
+    return words.every((w) => haystack.includes(w));
+  });
+}
+
+/**
+ * The drilldown filter a subnet list search starts with: the search itself
+ * when it names addresses that are a part of `subnet` ("192.0.2.64/27" or
+ * "192.0.2.70" in 192.0.2.0/24), '' when it names the whole subnet, more
+ * than it, or no addresses.
+ */
+export function drilldownFilterFor(search: string, subnet: string): string {
+  const wanted = parseIpSearch(search);
+  const net = parseIpNetwork(subnet);
+  if (!wanted || !net) return '';
+  const whole = networkRange(net);
+  if (wanted.version !== whole.version || wanted.first < whole.first || wanted.last > whole.last) return '';
+  if (wanted.first === whole.first && wanted.last === whole.last) return '';
+  return search.trim();
 }

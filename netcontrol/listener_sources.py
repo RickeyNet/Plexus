@@ -15,10 +15,15 @@ source address can be forged. Each listener asks its :class:`SourceGuard`
   behaviour before the allowlist).
 - **Per-source rate limit.** A token bucket per source address, with its
   own packets-per-second limit per listener (``trap_rate_limit``,
-  ``syslog_rate_limit``, ``flow_rate_limit``; 0 turns it off) and a burst of
+  ``syslog_rate_limit``, ``flow_rate_limit``, and ``telemetry_rate_limit``
+  for each message of a streaming telemetry connection
+  (``netcontrol/telemetry_receiver.py``, whose peer is checked when its
+  stream opens); 0 turns it off) and a burst of
   ``BURST_SECONDS`` worth of packets. The buckets live in a
-  :class:`~netcontrol.bounded_map.BoundedDict`, so a flood of forged sources
-  cannot grow them past ``MAX_TRACKED_SOURCES``.
+  :class:`~netcontrol.bounded_map.BoundedDict` that holds one bucket per
+  inventory address plus ``MAX_TRACKED_SOURCES`` more
+  (:func:`tracked_sources_cap`): a large fleet keeps every host's bucket,
+  and a flood of forged sources cannot grow it past that.
 
 The inventory address set (``INVENTORY_ADDRESSES``, address -> host id) is
 loaded from the database by :func:`refresh_inventory`: when a listener
@@ -52,8 +57,8 @@ from netcontrol.bounded_map import BoundedDict
 
 LOGGER = logging.getLogger("plexus.listener_sources")
 
-LISTENERS: tuple[str, ...] = ("trap", "syslog", "flow")
-LISTENER_LABELS = {"trap": "SNMP trap", "syslog": "syslog", "flow": "flow"}
+LISTENERS: tuple[str, ...] = ("trap", "syslog", "flow", "telemetry")
+LISTENER_LABELS = {"trap": "SNMP trap", "syslog": "syslog", "flow": "flow", "telemetry": "streaming telemetry"}
 POLICY_INVENTORY = "inventory"
 POLICY_ANY = "any"
 POLICIES: tuple[str, ...] = (POLICY_INVENTORY, POLICY_ANY)
@@ -67,6 +72,9 @@ DEFAULTS: dict[str, Any] = {
     "trap_rate_limit": 100,
     "syslog_rate_limit": 1000,
     "flow_rate_limit": 5000,
+    # Streaming telemetry: messages per second per source (a gRPC stream,
+    # netcontrol/telemetry_receiver.py).
+    "telemetry_rate_limit": 1000,
 }
 RATE_LIMIT_KEYS: tuple[str, ...] = tuple(f"{name}_rate_limit" for name in LISTENERS)
 MAX_EXTRA_CIDRS = 256
@@ -74,7 +82,8 @@ MAX_RATE_LIMIT = 1_000_000
 
 # A source may send this many seconds' worth of its limit at once.
 BURST_SECONDS = 2.0
-# Rate-limit buckets kept; a bucket idle this long is dropped first.
+# Rate-limit buckets kept beyond one per inventory address (extra_cidrs
+# sources, policy any); a bucket idle this long is dropped first.
 MAX_TRACKED_SOURCES = 4096
 BUCKET_IDLE_SECONDS = 60.0
 INVENTORY_REFRESH_SECONDS = 60.0
@@ -201,6 +210,13 @@ async def refresh_inventory() -> int:
     return len(INVENTORY_ADDRESSES)
 
 
+def tracked_sources_cap() -> int:
+    """How many rate-limit buckets one listener keeps: one per inventory
+    address plus ``MAX_TRACKED_SOURCES``, so the table grows with the
+    inventory and stays bounded."""
+    return MAX_TRACKED_SOURCES + len(INVENTORY_ADDRESSES)
+
+
 def _maybe_refresh(now: float) -> None:
     """Start a background refresh when the set is older than
     ``INVENTORY_REFRESH_SECONDS`` and none is running (no event loop: no-op)."""
@@ -310,6 +326,8 @@ class SourceGuard:
         capacity = max(1.0, limit * BURST_SECONDS)
         bucket = self._buckets.get(source)
         if bucket is None:
+            # Read at each new source: follows the inventory as it refreshes.
+            self._buckets.max_entries = tracked_sources_cap()
             self._buckets[source] = [capacity - 1.0, now]
             return True
         tokens = min(capacity, bucket[0] + (now - bucket[1]) * limit)
@@ -348,6 +366,7 @@ class SourceGuard:
             "dropped_community": self.dropped.get("community", 0),
             "dropped_v3": self.dropped.get("v3", 0),
             "tracked_sources": len(self._buckets),
+            "max_tracked_sources": tracked_sources_cap(),
         }
 
     def reset(self) -> None:

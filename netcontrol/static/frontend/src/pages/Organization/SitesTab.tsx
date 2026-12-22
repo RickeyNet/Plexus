@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { type OrgSite, useDeleteSite, useOrgSites } from '@/api/organization';
@@ -17,6 +18,8 @@ import { DETAIL_STACK_STYLE } from '@/lib/wideDetail';
 import { SiteModal } from '@/pages/FloorPlan/modals';
 import { SplitLayout } from '@/pages/Ipam/NetworkObjectParts';
 
+import { linkedSiteId, type PickedSite, selectedSiteId } from './siteSelection';
+
 const RIGHT = { textAlign: 'right' } as const;
 
 /**
@@ -32,7 +35,13 @@ export function SitesTab() {
   const confirmDelete = useConfirmDelete();
   const deleting = usePendingKeys<number>();
   const [editing, setEditing] = useState<OrgSite | 'new' | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // Header search opens a site as /organization/sites?site=<id>. The address
+  // wins whenever it changes; a row click only overrides it until it changes.
+  const [searchParams] = useSearchParams();
+  const linkedSite = linkedSiteId(searchParams.get('site'));
+  const [picked, setPicked] = useState<PickedSite | null>(null);
+  const selectedId = selectedSiteId(linkedSite, picked);
+  const setSelectedId = (id: number | null) => setPicked({ linked: linkedSite, id });
   const rows = q.data ?? [];
   const selected = rows.find((s) => s.id === selectedId) ?? null;
 

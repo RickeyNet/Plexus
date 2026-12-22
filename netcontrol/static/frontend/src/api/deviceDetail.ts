@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
-import type { AvailabilityTransition, HostHealth } from './monitoring';
+import type { AvailabilityTransition, HealthReason, HostHealth } from './monitoring';
+import { usePreviousPeriod } from '@/lib/compare';
+import { rangeQuery } from '@/lib/timeRangeMap';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -11,6 +13,8 @@ export interface MetricPoint {
   timestamp?: string;
   val_avg?: number;
   value?: number;
+  /** The sample's labels (JSON text): one series per label set, "{}" for the host's own value. */
+  labels_json?: string;
 }
 
 export interface MetricQueryResult {
@@ -275,20 +279,21 @@ export function useMetricQuery(
   hostId: number | null,
   range: string,
   enabled = true,
+  compare = false,
 ) {
-  return useQuery<MetricQueryResult>({
-    queryKey: ['metrics', metric, hostId, range],
-    queryFn: ({ signal }) => {
-      const p = new URLSearchParams({
-        metric,
-        host: String(hostId ?? '*'),
-        range,
-        step: 'auto',
-      });
-      return apiRequest(`/metrics/query?${p}`, { signal });
-    },
-    enabled: hostId != null && enabled,
+  const queryKey = ['metrics', metric, hostId, range];
+  const readWindow = (window: Record<string, string>, signal: AbortSignal) => {
+    const p = new URLSearchParams({ metric, host: String(hostId ?? '*'), ...window, step: 'auto' });
+    return apiRequest<MetricQueryResult>(`/metrics/query?${p}`, { signal });
+  };
+  const on = hostId != null && enabled;
+  const current = useQuery<MetricQueryResult>({
+    queryKey,
+    queryFn: ({ signal }) => readWindow(rangeQuery(range), signal),
+    enabled: on,
   });
+  const previous = usePreviousPeriod(queryKey, range, on && compare, readWindow);
+  return { ...current, previous: compare ? previous : undefined };
 }
 
 export function useVendorStatus(hostId: number | null, enabled = true) {
@@ -309,16 +314,59 @@ export function useHostHealth(hostId: number | null) {
   });
 }
 
+/** One change inside the window, as the server sends it. */
+export interface HealthHistoryChange {
+  at: string;
+  old_state: string;
+  new_state: string;
+  reason: HealthReason | null;
+}
+
+export interface HealthHistory {
+  host_id: number;
+  start: string;
+  end: string;
+  /** The host is polled now. */
+  polled: boolean;
+  /** How far the line may be drawn: the end while polled, else its newest poll (null: never). */
+  tracked_until: string | null;
+  /** The state the window opens with (the newest change before it); null: none stored. */
+  state_at_start: string | null;
+  reason_at_start: HealthReason | null;
+  changes: HealthHistoryChange[];
+}
+
+/**
+ * The host's stored health changes over the last `hours` and the state the
+ * window opens with (`netcontrol/health_history.py`); 404 for a host the
+ * caller cannot read.
+ */
+export function useHostHealthHistory(hostId: number | null, hours: number, enabled = true) {
+  return useQuery<HealthHistory>({
+    queryKey: ['device-health-history', hostId, hours],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/health-history?hours=${hours}`, { signal }),
+    enabled: hostId != null && enabled,
+    retry: false,
+  });
+}
+
 export function useInterfaceTimeSeries(
   hostId: number | null,
   range: string,
   enabled = true,
+  compare = false,
 ) {
-  return useQuery<InterfaceTimeSeriesResult>({
-    queryKey: ['interface-timeseries', hostId, range],
-    queryFn: ({ signal }) => apiRequest(`/metrics/interfaces/${hostId}?range=${range}`, { signal }),
-    enabled: hostId != null && enabled,
+  const queryKey = ['interface-timeseries', hostId, range];
+  const readWindow = (window: Record<string, string>, signal: AbortSignal) =>
+    apiRequest<InterfaceTimeSeriesResult>(`/metrics/interfaces/${hostId}?${new URLSearchParams(window)}`, { signal });
+  const on = hostId != null && enabled;
+  const current = useQuery<InterfaceTimeSeriesResult>({
+    queryKey,
+    queryFn: ({ signal }) => readWindow(rangeQuery(range), signal),
+    enabled: on,
   });
+  const previous = usePreviousPeriod(queryKey, range, on && compare, readWindow);
+  return { ...current, previous: compare ? previous : undefined };
 }
 
 export function useMonitoringAlerts(hostId: number | null, limit = 50, enabled = true) {

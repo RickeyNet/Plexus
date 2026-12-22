@@ -19,6 +19,7 @@ import asyncio
 import json
 import socket
 import time
+from collections.abc import Callable
 from typing import Any, TypedDict
 
 import routes.database as db
@@ -26,7 +27,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 import netcontrol.routes.state as state
+from netcontrol import endpoint_watch
+from netcontrol.endpoint_tracking import UPLINK_MAC_THRESHOLD, has_link
 from netcontrol.integrations.meraki.clients import search_entry as _meraki_search_entry
+from netcontrol.interface_rules import normalize_interface_name
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, address_confirmed, unattended_credential
 from netcontrol.object_scope import (
     can_access,
@@ -111,14 +115,6 @@ ARP_TYPE_MAP = {
     "4": "static",
 }
 
-# A port reporting more distinct MACs than this in one collection is treated as
-# an uplink/trunk rather than an access port. MACs seen there are recorded but
-# excluded from move detection — every switch upstream of a host's real access
-# port also sees that MAC on its uplink, so counting those as "moves" floods
-# the move log with noise. 20 comfortably clears a busy access port (phones +
-# PCs + a few VMs) while catching aggregation/uplink ports.
-_UPLINK_MAC_THRESHOLD = 20
-
 
 def _format_mac(raw_value) -> str:
     """Convert SNMP binary MAC address to colon-separated hex string."""
@@ -190,11 +186,12 @@ async def store_mac_sightings(host_id: int, sightings: list[dict]) -> int:
             "port_name": s["port_name"],
             "port_index": s["port_index"],
             "entry_type": s["entry_type"],
-            "is_uplink": port_mac_counts.get(s["port_name"], 0) > _UPLINK_MAC_THRESHOLD,
+            "is_uplink": port_mac_counts.get(s["port_name"], 0) > UPLINK_MAC_THRESHOLD,
         }
         for s in sightings
     ]
     counts = await db.record_mac_sightings_batch(host_id, batch)
+    await db.record_port_use(host_id, {normalize_interface_name(port): True for port in port_mac_counts if port})
     return int(counts["macs"])
 
 
@@ -1060,6 +1057,7 @@ async def _collect_interface_inventory(
         return 0
 
     # ── Write port rows ──
+    port_use: dict[str, bool] = {}
     all_if_indexes = set(name_by_idx) | set(admin_by_idx) | set(oper_by_idx)
     for if_idx in all_if_indexes:
         try:
@@ -1082,10 +1080,13 @@ async def _collect_interface_inventory(
                 trunk_vlans=_trunk_vlans_for_idx(if_idx),
             )
             ports_written += 1
+            port_use[normalize_interface_name(name)] = has_link(OPER_STATE_MAP.get(oper_by_idx.get(if_idx, "")))
         except Exception as exc:
             LOGGER.warning(
                 "interface_inventory: host %s port upsert failed for ifIndex %s (%s): %s", host_id, if_idx, name, exc
             )
+
+    await db.record_port_use(host_id, port_use)
 
     # ── Write VLAN definitions ──
     # vtpVlanName is indexed by <management-domain>.<vlan-id>; the trailing
@@ -1272,7 +1273,7 @@ async def trigger_mac_collection(
     those of the inventory groups it can change).
     """
     global _full_collection_running
-    from netcontrol.routes.state import _hosts_with_snmp_config, _resolve_host_snmp_config
+    from netcontrol.routes.state import _resolve_host_snmp_config
 
     scope = await request_scope(request)
     if host_id is not None:
@@ -1282,13 +1283,8 @@ async def trigger_mac_collection(
         snmp_cfg = _resolve_host_snmp_config(host)
         if not snmp_cfg.get("enabled"):
             raise HTTPException(400, "SNMP is not enabled for this host (its own profile or its group's)")
-        result = await collect_mac_arp_tables(
-            host_id,
-            host["ip_address"],
-            snmp_cfg,
-            device_type=host.get("device_type", ""),
-            host=host,
-        )
+        result = await _collect_host(host, snmp_cfg)
+        await endpoint_watch.after_collection()
         result.setdefault("hosts_collected", 0 if result.get("skipped") else 1)
         return result
 
@@ -1298,15 +1294,7 @@ async def trigger_mac_collection(
         raise HTTPException(409, "A full MAC/ARP collection is already running")
     _full_collection_running = True
     try:
-        # Flatten every SNMP-enabled host into one work list so the concurrency
-        # cap stays saturated across the whole fleet instead of resetting per
-        # group (one slow group no longer stalls the rest).
-        targets: list[tuple[dict, dict]] = []
-        for group in await db.get_all_groups():
-            if not scope.can_write_group(group["id"]):
-                continue
-            hosts = await db.get_hosts_for_group(group["id"])
-            targets.extend(_hosts_with_snmp_config(hosts, group["id"]))
+        targets = await _fleet_targets(scope)
     except Exception:
         _full_collection_running = False
         raise
@@ -1328,39 +1316,77 @@ async def trigger_mac_collection(
     return {"job_id": job["job_id"], "status": "running", "hosts_total": len(targets)}
 
 
-async def _run_fleet_collection_job(job_id: str, targets: list[tuple[dict, dict]]) -> None:
-    """Background task: collect MAC/ARP tables from every target host."""
+async def _fleet_targets(scope: Any = None) -> list[tuple[dict, dict]]:
+    """Every SNMP-enabled host with its SNMP settings (``scope``: of the
+    inventory groups that caller can change), as one flat list, so the
+    concurrency cap stays saturated across the whole fleet instead of
+    resetting per group."""
+    targets: list[tuple[dict, dict]] = []
+    for group in await db.get_all_groups():
+        if scope is None or scope.can_write_group(group["id"]):
+            hosts = await db.get_hosts_for_group(group["id"])
+            targets.extend(state._hosts_with_snmp_config(hosts, group["id"]))
+    return targets
+
+
+async def _collect_host(host: dict, cfg: dict) -> dict:
+    """One host's MAC and ARP tables and, when it gave any, its ports (the
+    free-port report), all through one SNMP engine. A host that gave none is
+    no switch or did not answer: its ports are left to topology discovery."""
+    async with device_snmp_engine() as engine:
+        result = await collect_mac_arp_tables(
+            host["id"], host["ip_address"], cfg, device_type=host.get("device_type", ""), host=host, engine=engine
+        )
+        if not result.get("skipped") and (result.get("macs_found") or result.get("arps_found")):
+            try:
+                await collect_interface_inventory(host["id"], host["ip_address"], cfg, engine=engine)
+            except Exception as exc:  # noqa: BLE001 - the tables are stored
+                LOGGER.warning("mac_tracking: ports of host %s not read: %s", host["id"], type(exc).__name__)
+    return result
+
+
+def full_collection_running() -> bool:
+    return _full_collection_running
+
+
+async def collect_fleet() -> dict:
+    """The scheduled collection: every SNMP-enabled host, then the watch
+    list. For a caller that saw ``full_collection_running()`` false."""
     global _full_collection_running
-    total: dict = {
-        "macs_found": 0,
-        "arps_found": 0,
-        "hosts_collected": 0,
-        "errors": [],
-        "host_errors": [],
-    }
-    tasks: list[asyncio.Task] = []
+    if _full_collection_running:
+        return _fleet_total()
+    _full_collection_running = True
     try:
-        sem = state.device_op_semaphore()
+        total = await _collect_targets(await _fleet_targets())
+        await endpoint_watch.after_collection()
+        return total
+    finally:
+        _full_collection_running = False
 
-        async def _collect_one(h: dict, cfg: dict) -> tuple[dict, dict | Exception]:
-            async with sem:
-                try:
-                    res = await collect_mac_arp_tables(
-                        h["id"],
-                        h["ip_address"],
-                        cfg,
-                        device_type=h.get("device_type", ""),
-                        host=h,
-                    )
-                except Exception as exc:
-                    return h, exc
-                return h, res
 
-        tasks = [asyncio.create_task(_collect_one(h, cfg)) for h, cfg in targets]
-        done = 0
-        for coro in asyncio.as_completed(tasks):
+def _fleet_total() -> dict:
+    return {"macs_found": 0, "arps_found": 0, "hosts_collected": 0, "errors": [], "host_errors": []}
+
+
+async def _collect_targets(
+    targets: list[tuple[dict, dict]], progress: Callable[[int, dict], None] | None = None
+) -> dict:
+    """Collect every target under the shared device-op cap; the totals.
+    ``progress(hosts done, totals)`` after each host."""
+    total = _fleet_total()
+    sem = state.device_op_semaphore()
+
+    async def _collect_one(h: dict, cfg: dict) -> tuple[dict, dict | Exception]:
+        async with sem:
+            try:
+                return h, await _collect_host(h, cfg)
+            except Exception as exc:
+                return h, exc
+
+    tasks = [asyncio.create_task(_collect_one(h, cfg)) for h, cfg in targets]
+    try:
+        for done, coro in enumerate(asyncio.as_completed(tasks), start=1):
             h, res = await coro
-            done += 1
             hostname = h.get("hostname") or f"host-{h['id']}"
             if isinstance(res, Exception):
                 total["errors"].append(f"{hostname}: {res}")
@@ -1376,30 +1402,37 @@ async def _run_fleet_collection_job(job_id: str, targets: list[tuple[dict, dict]
                 # depends on.
                 host_errs = res.get("errors") or []
                 if host_errs:
-                    total["host_errors"].append(
-                        {
-                            "host_id": h["id"],
-                            "hostname": hostname,
-                            "errors": host_errs,
-                        }
-                    )
-                    for e in host_errs:
-                        total["errors"].append(f"{hostname}: {e}")
-            background_jobs.update_progress(
-                job_id,
-                hosts_done=done,
-                macs_found=total["macs_found"],
-                arps_found=total["arps_found"],
-            )
+                    total["host_errors"].append({"host_id": h["id"], "hostname": hostname, "errors": host_errs})
+                    total["errors"].extend(f"{hostname}: {e}" for e in host_errs)
+            if progress:
+                progress(done, total)
+    finally:
+        # Reap still-pending collectors so their results/exceptions are
+        # consumed instead of warning "Task exception was never retrieved".
+        pending = [t for t in tasks if not t.done()]
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    return total
+
+
+async def _run_fleet_collection_job(job_id: str, targets: list[tuple[dict, dict]]) -> None:
+    """Background task: collect MAC/ARP tables from every target host."""
+    global _full_collection_running
+
+    def progress(done: int, total: dict) -> None:
+        background_jobs.update_progress(
+            job_id, hosts_done=done, macs_found=total["macs_found"], arps_found=total["arps_found"]
+        )
+
+    try:
+        total = await _collect_targets(targets, progress)
+        await endpoint_watch.after_collection()
         background_jobs.finish_job(job_id, "completed", result=total)
     except Exception as exc:
         LOGGER.exception("mac_tracking: fleet collection job %s failed", job_id)
-        # Reap still-pending collectors so their results/exceptions are
-        # consumed instead of warning "Task exception was never retrieved".
-        for t in tasks:
-            t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        background_jobs.finish_job(job_id, "failed", result=total, error=str(exc))
+        background_jobs.finish_job(job_id, "failed", result=_fleet_total(), error=str(exc))
     finally:
         _full_collection_running = False
 

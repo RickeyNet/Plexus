@@ -35,6 +35,22 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `POST /api/admin/discovery-crawl/run-now` → `run_crawl_now` · deps: `require_admin`
 - `PUT /api/admin/discovery-crawl` → `update_crawl` · deps: `require_admin`
 
+## netcontrol/routes/endpoint_tracking.py
+
+- `DELETE /api/mac-tracking/new-address-rules/{rule_id}` → `delete_new_rule_api` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_write`
+- `DELETE /api/mac-tracking/watches/{watch_id}` → `delete_watch_api` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_write`
+- `GET /api/admin/mac-tracking` → `get_mac_tracking_schedule_api` (admin_router) · deps: `require_admin`
+- `GET /api/mac-tracking/free-ports/export` → `export_free_ports_api` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/free-ports/{host_id}` → `get_switch_ports_api` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/free-ports` → `list_free_ports_api` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/new-address-rules` → `list_new_rules_api` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/watches` → `list_watches_api` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `POST /api/mac-tracking/new-address-rules` → `create_new_rule_api` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_write`
+- `POST /api/mac-tracking/watches` → `create_watch_api` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_write`
+- `PUT /api/admin/mac-tracking` → `update_mac_tracking_schedule_api` (admin_router) · deps: `require_admin`
+- `PUT /api/mac-tracking/new-address-rules/{rule_id}` → `update_new_rule_api` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_write`
+- `PUT /api/mac-tracking/watches/{watch_id}` → `update_watch_api` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_write`
+
 ## netcontrol/routes/escalation_policies.py
 
 - `DELETE /api/escalation-policies/{policy_id}` → `delete_escalation_policy` (admin_router) · deps: `require_admin`
@@ -68,6 +84,10 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `PUT /api/geo/ap-sources/{source_id}` → `update_ap_source_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/floors/{floor_id}/aps/{ap_id}` → `update_floor_ap_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 
+## netcontrol/routes/global_search.py
+
+- `GET /api/search` → `search` · deps: `require_auth`
+
 ## netcontrol/routes/rest_pollers.py
 
 - `DELETE /api/rest-pollers/{poller_id}` → `delete_rest_poller_api` (admin_router) · deps: `require_admin`
@@ -86,6 +106,18 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `POST /api/monitoring/running-checks` → `create_check` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/running-checks/{check_id}` → `update_check` · deps: `require_auth`, `require_feature_method('monitoring')`
 
+## netcontrol/routes/saved_paths.py
+
+- `DELETE /api/topology/saved-paths/{path_id}` → `delete_saved_path_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/saved-paths/{path_id}/compare` → `compare_saved_path_runs_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/saved-paths/{path_id}/runs/{run_id}` → `get_saved_path_run_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/saved-paths/{path_id}/runs` → `list_saved_path_runs_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/saved-paths` → `list_saved_paths_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/saved-paths/{path_id}/accept` → `accept_saved_path_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/saved-paths/{path_id}/run` → `run_saved_path_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/saved-paths` → `create_saved_path_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `PUT /api/topology/saved-paths/{path_id}` → `update_saved_path_api` · deps: `require_auth`, `require_feature_method('topology')`
+
 ## netcontrol/routes/state_captures.py
 
 - `GET /api/state-captures/{capture_id}/compare/{other_id}` → `compare_captures` · deps: `require_auth`, `require_feature_method('deployments')`
@@ -93,3 +125,9 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `GET /api/state-captures/{capture_id}` → `get_capture` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/state-captures` → `list_captures` · deps: `require_auth`, `require_feature_method('deployments')`
 - `POST /api/state-captures` → `start_capture` · deps: `require_auth`, `require_feature_method('deployments')`
+
+## netcontrol/routes/topology_views.py
+
+- `DELETE /api/topology/views/{view_id}` → `delete_topology_view` · deps: `require_auth`, `require_feature('topology')`
+- `GET /api/topology/views` → `list_topology_views` · deps: `require_auth`, `require_feature('topology')`
+- `POST /api/topology/views` → `save_topology_view` · deps: `require_auth`, `require_feature('topology')`

@@ -64,13 +64,14 @@ from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
-from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
+from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
 from netcontrol.object_scope import readable_host_ids, request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
+    global_search,
     notification_channels,
     object_changes,
     running_checks,
@@ -219,6 +220,12 @@ from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snaps
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
 from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
+from netcontrol.routes.endpoint_tracking import (
+    LOOP_NAME as mac_tracking_loop_name,
+    admin_router as endpoint_tracking_admin_router,
+    mac_tracking_loop,
+    router as endpoint_tracking_router,
+)
 from netcontrol.routes.escalation_policies import (
     admin_router as escalation_policies_admin_router,
     router as escalation_policies_router,
@@ -408,6 +415,7 @@ from netcontrol.routes.risk_analysis import (
 )
 from netcontrol.routes.route_monitoring import router as route_monitoring_router
 from netcontrol.routes.routing import router as routing_router
+from netcontrol.routes.saved_paths import router as saved_paths_router, saved_path_loop
 from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
 from netcontrol.routes.secrets_providers import router as secrets_providers_router
@@ -460,6 +468,7 @@ from netcontrol.routes.topology import (
     router as topology_router,
 )
 from netcontrol.routes.topology_availability import dashboard_topology_summary
+from netcontrol.routes.topology_views import router as topology_views_router
 from netcontrol.routes.upgrades import (
     init_upgrades,
     rehydrate_scheduled_upgrades,
@@ -479,7 +488,12 @@ from netcontrol.routes.virtualization import (
 from netcontrol.routes.wireless import router as wireless_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.schedule_wake import run_on_schedule
-from netcontrol.scoped_dashboard import critical_open_alert_count, dashboard_for_caller, scoped_dashboard_data
+from netcontrol.scoped_dashboard import (
+    critical_open_alert_count,
+    dashboard_for_caller,
+    scoped_dashboard_data,
+    split_unpolled,
+)
 from netcontrol.sso import safe_next
 from netcontrol.sync.runner import sync_jobs_loop
 
@@ -1407,6 +1421,7 @@ async def _load_persisted_security_settings():
     group_snmp_assignments = await db.get_auth_setting("group_snmp_assignments")
     topology_discovery = await db.get_auth_setting("topology_discovery")
     topology_stp_discovery = await db.get_auth_setting("topology_stp_discovery")
+    mac_tracking = await db.get_auth_setting("mac_tracking")
     state.LOGIN_RULES = _sanitize_login_rules(login_rules)
     state.AUTH_CONFIG = _sanitize_auth_config(state._stored_auth_config(auth_config))
     state.DISCOVERY_SYNC_CONFIG = _sanitize_discovery_sync_config(discovery_sync)
@@ -1416,6 +1431,7 @@ async def _load_persisted_security_settings():
     state.GROUP_SNMP_ASSIGNMENTS = _sanitize_group_snmp_assignments(group_snmp_assignments)
     state.TOPOLOGY_DISCOVERY_CONFIG = _sanitize_topology_discovery_config(topology_discovery)
     state.STP_DISCOVERY_CONFIG = _sanitize_stp_discovery_config(topology_stp_discovery)
+    state.MAC_TRACKING_CONFIG = state._sanitize_mac_tracking_config(mac_tracking)
     config_drift_check = await db.get_auth_setting("config_drift_check")
     state.CONFIG_DRIFT_CHECK_CONFIG = _sanitize_config_drift_check_config(config_drift_check)
     compliance_check = await db.get_auth_setting("compliance_check")
@@ -2109,12 +2125,14 @@ async def lifespan(app: FastAPI):
             _stp_discovery_loop,
             _config_drift_check_loop,
             _mac_move_retention_loop,
+            mac_tracking_loop,
             _config_backup_loop,
             _compliance_check_loop,
             _monitoring_poll_loop,
             status_poll.status_poll_loop,
             _monitoring_retention_loop,
             path_test_loop,
+            saved_path_loop,
             probe_scheduler_loop,
             running_checks.running_check_loop,
             certificate_scan_loop,
@@ -2175,6 +2193,7 @@ async def lifespan(app: FastAPI):
                 (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
                 (ipam_snapshot_loop, ipam_snapshot_loop_name),
                 (discovery_crawl_loop, discovery_crawl_loop_name),
+                (mac_tracking_loop, mac_tracking_loop_name),
                 (status_poll.status_poll_loop, status_poll.LOOP_NAME),
             )
         },
@@ -2894,12 +2913,15 @@ async def _build_dashboard() -> JsonPayload:
         db.get_all_jobs(limit=5),
         db.get_all_groups(),
         db.get_monitoring_summary(),
-        # The whole polled fleet: the dashboard's health figures cover every host.
-        db.get_latest_monitoring_polls(limit=None),
+        # The whole fleet: the dashboard's health figures cover every polled
+        # host; a host never polled is split off below (``unpolled_devices``).
+        db.get_latest_monitoring_polls(limit=None, all_hosts=True),
         db.get_monitoring_alerts(acknowledged=False, limit=50),
         critical_open_alert_count(),
         dashboard_topology_summary(),
     )
+    latest_polls, unpolled = split_unpolled(latest_polls)
+    unpolled_devices = await unpolled_dashboard_rows(unpolled)
     # Down since when, and behind which down host (the Availability panel).
     await annotate_host_reachability(latest_polls, {})
     # Each host's state, top reason and open alert count.
@@ -2916,6 +2938,7 @@ async def _build_dashboard() -> JsonPayload:
             "groups": groups,
             "monitoring": monitoring,
             "device_health": latest_polls,
+            "unpolled_devices": unpolled_devices,
             "open_alerts": alerts,
             # Every critical open alert; ``open_alerts`` lists the newest 50.
             "critical_open_alerts": critical_alerts,
@@ -2935,6 +2958,7 @@ async def dashboard(request: Request) -> dict:
         await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
         await host_health.annotate_rows(data["device_health"], await readable_host_ids(scope))
         data["device_health"] = await apply_monitoring_modes(data["device_health"], group_ids=scope.read_groups)
+        data["unpolled_devices"] = await unpolled_dashboard_rows(data.pop("_unpolled"), group_ids=scope.read_groups)
         data["monitoring"]["interface_down_alert_scope"] = await annotate_interface_down_scope(data["device_health"])
     else:
         cached = await _dashboard_cache.get_or_build(_DASHBOARD_KEY, _build_dashboard)
@@ -3125,6 +3149,8 @@ app.include_router(virtualization_admin_router, dependencies=[Depends(require_ad
 # its REST routes (checked per type in the router), scoped callers see only
 # the hosts, groups and backups of their inventory groups.
 app.include_router(object_changes.router, dependencies=[Depends(require_auth)])
+# Header search: each result kind checks its own feature and the caller's object scope.
+app.include_router(global_search.router, dependencies=[Depends(require_auth)])
 app.include_router(
     network_objects_host_router,
     dependencies=[Depends(require_auth), Depends(require_feature("reports"))],
@@ -3142,6 +3168,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("inventory"))],
 )
 # Topology + admin
+# A user's own saved map views: read access to topology is enough to keep them.
+app.include_router(
+    topology_views_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("topology"))],
+)
 app.include_router(
     topology_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
@@ -3154,6 +3185,12 @@ app.include_router(
 # management is additionally admin-gated inside the router)
 app.include_router(
     meraki_topology_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
+)
+# Saved paths (docs/path-trace.md#saved-paths): reads follow topology access,
+# saving, running and accepting one needs topology.write.
+app.include_router(
+    saved_paths_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
 )
 # Path, reachability and summarize history: personal, so reading the map is enough to keep one
@@ -3472,6 +3509,16 @@ app.include_router(
 app.include_router(
     mac_tracking_router,
     dependencies=[Depends(require_auth), Depends(require_feature("mac-tracking"))],
+)
+# The watch list, new-address rules and free ports (docs/network-tools.md): a change also needs
+# inventory.write; the collection schedule is an administrator's.
+app.include_router(
+    endpoint_tracking_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("mac-tracking"))],
+)
+app.include_router(
+    endpoint_tracking_admin_router,
+    dependencies=[Depends(require_admin)],
 )
 # NetFlow / sFlow / IPFIX
 app.include_router(

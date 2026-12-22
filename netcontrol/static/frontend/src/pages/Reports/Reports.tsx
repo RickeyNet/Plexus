@@ -6,14 +6,16 @@ import { usePathTab } from '@/lib/usePathTab';
 import { BillingTab } from './BillingTab';
 import { GenerateReportTab } from './GenerateReportTab';
 import { HistoryTab } from './HistoryTab';
+import { SchedulesTab } from './SchedulesTab';
 
 // Availability, capacity planning, the syslog event log and OID profiles live
 // under Monitoring (monitoring-gated endpoints); Reports only exports them.
-type Tab = 'generate' | 'history' | 'billing';
+type Tab = 'generate' | 'history' | 'schedules' | 'billing';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'generate', label: 'Generate' },
   { key: 'history', label: 'History' },
+  { key: 'schedules', label: 'Schedules' },
   { key: 'billing', label: 'Bandwidth Billing' },
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
@@ -26,6 +28,10 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   history: {
     title: 'Past Reports',
     text: 'Reports you (or scheduled jobs) have generated before. Re-download, share, or delete. Useful for showing auditors the historical record.',
+  },
+  schedules: {
+    title: 'Scheduled Reports',
+    text: 'Run a report on its own every hour, day, week or month. Each run is kept on the History tab. Disable a schedule to stop it without deleting it.',
   },
   billing: {
     title: 'Bandwidth Billing (95th Percentile)',
@@ -54,6 +60,7 @@ export function Reports() {
       <div className="card">
         {tab === 'generate' && <GenerateReportTab />}
         {tab === 'history' && <HistoryTab />}
+        {tab === 'schedules' && <SchedulesTab />}
         {tab === 'billing' && <BillingTab />}
       </div>
     </div>

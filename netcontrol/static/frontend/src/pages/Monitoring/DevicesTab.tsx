@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { useAuthStatus } from '@/api/auth';
 import { Badge } from '@/components/Badge';
 import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
@@ -9,6 +10,7 @@ import { QueryError } from '@/components/QueryError';
 import { Pager } from '@/components/Pager';
 import {
   MONITORING_PAGE_SIZE,
+  monitoringPollsExportPath,
   useMonitoringPolls,
   useMonitoringSummary,
   type MonitoringPoll,
@@ -26,6 +28,7 @@ import {
 } from '@/lib/monitoringMode';
 import { describePollInterval } from '@/lib/pollInterval';
 import { polledByText } from '@/lib/remotePollers';
+import { canWriteFeature } from '@/lib/tabGating';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffsetParam } from '@/lib/useFilterOffset';
 import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam';
@@ -93,6 +96,9 @@ export function DevicesTab() {
     if (offset) setParams({ [DEVICES_OFFSET_PARAM]: null });
   }
 
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
+
   function pollNow() {
     void startPollNow();
   }
@@ -144,9 +150,19 @@ export function DevicesTab() {
             {DOWN_FILTER_LABELS[down]} ×
           </Badge>
         )}
-        <button className="btn btn-primary" onClick={pollNow} disabled={progress.active}>
-          {progress.active ? 'Polling…' : 'Poll Now'}
-        </button>
+        <a
+          className="btn"
+          href={monitoringPollsExportPath({ q: search, all_hosts: true, monitored_by: monitoredBy || null, down, problems: problems || null })}
+          download="devices.csv"
+          title="Download every device matching the search and filters (all pages) as a CSV file"
+        >
+          Export CSV
+        </a>
+        {canWrite && (
+          <button className="btn btn-primary" onClick={pollNow} disabled={progress.active}>
+            {progress.active ? 'Polling…' : 'Poll Now'}
+          </button>
+        )}
       </div>
 
       {showProgress && (

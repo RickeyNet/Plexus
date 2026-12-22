@@ -253,24 +253,28 @@ async def deliver_alert(
     subject_kind: str = "",
     subject_ref: str = "",
     subject_name: str = "",
+    escalate: bool = False,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
     channels. Returns how: ``monitoring`` or ``notification``.
 
     With ``subject_kind`` (``db.ALERT_SUBJECT_KINDS``: a probe, a path test,
-    a vendor feed entry), ``subject_ref`` and ``subject_name`` (default
-    ``name``) the alert is always a monitoring alert: on the host when there
-    is one, else with no host. It is listed under Alerts, resolved through
-    ``resolve_monitoring_alerts`` by its dedup key, and its resolution sends
-    a recovery notice.
+    a vendor feed entry, a service, an integration entity), ``subject_ref``
+    and ``subject_name`` (default ``name``) the alert is always a monitoring
+    alert: on the host when there is one, else with no host. It is listed
+    under Alerts, resolved through ``resolve_monitoring_alerts`` by its
+    dedup key, and its resolution sends a recovery notice.
 
     ``cooldown_minutes`` and ``hold_acknowledged`` are passed to
     ``create_monitoring_alert`` (a source that resolves its alerts when the
-    condition clears: synthetic probes)."""
+    condition clears: synthetic probes). ``escalate``: when the key's alert
+    is already open at a lower severity (a warning that is now critical),
+    it is raised to ``severity`` with its ``escalated`` notice
+    (``db.escalate_alert``) instead of only counting on it."""
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
-        await db.create_monitoring_alert(
+        alert_id = await db.create_monitoring_alert(
             host_id=int(host["id"]) if host else None,
             poll_id=None,
             alert_type=alert_type,
@@ -287,6 +291,10 @@ async def deliver_alert(
             subject_ref=str(subject_ref or "") if subject_kind else "",
             subject_name=str(subject_name or name or "") if subject_kind else "",
         )
+        if escalate and severity == "critical":
+            existing = await db.get_monitoring_alert(alert_id)
+            if existing and existing.get("severity") == "warning" and not existing.get("acknowledged"):
+                await db.escalate_alert(alert_id, "critical", message=message, value=value)
         return "monitoring"
     event = {
         "alert_id": dedup_key,
@@ -383,17 +391,19 @@ async def _raise_expiry(t: dict) -> str:
     )
 
 
-async def _resolve_expiry(t: dict) -> int:
+async def _resolve_expiry(t: dict, *, notify: bool = False) -> int:
     """After a certificate changed tier: acknowledge its open expiry alerts
     of every other tier as ``auto-resolved``, so one certificate has at most
     one open expiry alert (a worse tier replaces the older alert; a renewal
-    clears the alerts of the worse tiers). Never raises."""
+    clears the alerts of the worse tiers). ``notify``: a renewal, whose
+    resolve sends the recovery notice; a worse tier sends none (its own
+    alert is the news). Never raises."""
     resolved = 0
     for tier in CERTIFICATE_TIER_SEVERITY:
         if tier == t["new_tier"]:
             continue
         try:
-            resolved += await db.resolve_monitoring_alerts(expiry_dedup_key(t, tier), "auto-resolved")
+            resolved += await db.resolve_monitoring_alerts(expiry_dedup_key(t, tier), "auto-resolved", notify=notify)
         except Exception as exc:  # noqa: BLE001 - best effort
             LOGGER.warning("topology availability: clearing %s failed: %s", dedup_key(t), type(exc).__name__)
     return resolved
@@ -616,7 +626,7 @@ async def record_snapshot_states(
                 "topology availability: expiry alert for %s failed: %s", dedup_key(change), type(exc).__name__
             )
     for change in renewed:
-        await _resolve_expiry(change)
+        await _resolve_expiry(change, notify=True)
     for t in result["recoveries"]:
         LOGGER.info("topology availability: %s recovered (%s -> up)", dedup_key(t), t["old_state"])
     if result["transitions"]:
@@ -661,7 +671,7 @@ async def mute_entities(mute: dict) -> int:
         if index.match(row):
             device_muted = device_muted or row.get("entity_type") == "device"
             for key in alert_keys(row):
-                acknowledged += await db.resolve_monitoring_alerts(key, MUTED_BY)
+                acknowledged += await db.resolve_monitoring_alerts(key, MUTED_BY, notify=False)
     if device_muted:
         # The security event (IDS) alerts of the source's device.
         from netcontrol.routes.security_events import mute_source_alerts
@@ -676,7 +686,7 @@ async def mute_entities(mute: dict) -> int:
                 if not meraki_alerts._muted(alert, index):
                     continue
                 key = str(alert["alert_key"])
-                acknowledged += await db.resolve_monitoring_alerts(meraki_alerts.dedup_key(key), MUTED_BY)
+                acknowledged += await db.resolve_monitoring_alerts(meraki_alerts.dedup_key(key), MUTED_BY, notify=False)
                 await db.set_meraki_alert_raised(key, str(alert.get("severity") or ""), MUTED_BY, alert.get("host_id"))
     # Imported here: vendor_alerts imports this module.
     from netcontrol.routes import vendor_alerts
@@ -698,7 +708,7 @@ async def finish_removal(rows: list[dict]) -> int:
         keys = alert_keys(row)[0 if row.get("alert_state") else 1 :]
         try:
             for key in keys:
-                await db.resolve_monitoring_alerts(key, "auto-resolved")
+                await db.resolve_monitoring_alerts(key, "auto-resolved", notify=False)
         except Exception as exc:  # noqa: BLE001 - best effort
             LOGGER.warning("topology availability: clearing %s failed: %s", dedup_key(row), type(exc).__name__)
     if rows:

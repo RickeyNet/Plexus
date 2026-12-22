@@ -123,17 +123,13 @@ describe('selectionActions', () => {
 
 describe('bulkLimitNote', () => {
   const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
-  const rows = (n: number) => Array.from({ length: n }, (_, i) => tunnel(i));
 
-  it('is null up to 500 of each', () => {
-    expect(bulkLimitNote({ toMute: rows(500), muteIds: ids(500) })).toBeNull();
+  it('is null up to 500 mutes to remove', () => {
+    expect(bulkLimitNote({ muteIds: ids(500) })).toBeNull();
   });
 
-  it('says how many are over the limit and how to narrow them', () => {
-    expect(bulkLimitNote({ toMute: rows(501), muteIds: [] })).toBe(
-      'Only 500 can be muted at once; 501 selected are not muted. Narrow the list with the filters or the search.',
-    );
-    expect(bulkLimitNote({ toMute: [], muteIds: ids(502) })).toBe(
+  it('says how many mutes are over the unmute limit and how to narrow them', () => {
+    expect(bulkLimitNote({ muteIds: ids(502) })).toBe(
       'Only 500 mutes can be removed at once; the selection is covered by 502. Narrow the list with the filters or the search.',
     );
   });

@@ -37,6 +37,7 @@ __all__ = [
     "create_path_test",
     "delete_path_test",
     "get_path_test",
+    "get_path_test_run",
     "list_path_test_runs",
     "list_path_tests",
     "path_test_name_taken",
@@ -360,6 +361,21 @@ async def list_path_test_runs(
             (int(test_id), since, int(limit)),
         )
         return [_run_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def get_path_test_run(test_id: int, run_id: int) -> dict | None:
+    """One run of a test, or ``None`` (a run of another test included)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT id, started_at, status, hop_count, rtt_ms, changed, path_hash, hops, error
+               FROM path_test_runs WHERE id = ? AND path_test_id = ?""",
+            (int(run_id), int(test_id)),
+        )
+        row = await cursor.fetchone()
+        return _run_row(dict(row)) if row else None
     finally:
         await db.close()
 

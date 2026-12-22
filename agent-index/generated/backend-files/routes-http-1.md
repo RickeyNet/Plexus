@@ -50,6 +50,7 @@
 - `dhcp_pools.py`: dhcp_pools.py -- DHCP pool utilization: the API (docs/monitoring.md#dhcp-pool-utilization).
 - `discovery_crawl.py`: Admin routes of the CDP / LLDP discovery crawl (``netcontrol.discovery_crawl``, docs/discovery-crawl.md): its setting and last summary, a c…
 - `dynamic_groups.py`: Dynamic groups API: saved host filters (``/api/dynamic-groups``).
+- `endpoint_tracking.py`: endpoint_tracking.py -- MAC tracking on its own schedule, the watch list, the new-address rules and the free-port report (docs/network-tool…
 - `entity_root_cause.py`: Down root cause of the entities that integrations collect.
 - `escalation_policies.py`: escalation_policies.py -- The API of escalation policies and on-call rotations (``netcontrol.escalation_policies``; docs/alert-notification…
 - `event_viewer.py`: Event viewer extras of Monitoring > Events (received syslog messages and SNMP traps, ``trap_syslog_events``).
@@ -59,6 +60,7 @@
 - `geo_aps.py`: geo_aps.py - AP planner API: Wi-Fi access points on floor plans and the Meraki floor plan import.
 - `geolocation.py`: geolocation.py - Site, floor, floor plan, and device placement API routes.
 - `git_sources.py`: Git data sources: CRUD, "Sync now", the periodic sync loop and the guard that keeps records a source owns read-only.
+- `global_search.py`: The header search: one box that finds things by name.
 - `graph_export.py`: graph_export.py -- Graph image export (PNG/SVG direct URLs)
 - `graph_templates.py`: graph_templates.py -- Cacti-parity graph template system
 - `graphql.py`: HTTP routes of the read-only GraphQL API.
@@ -91,7 +93,7 @@
 - `meraki_compliance.py`: meraki_compliance.py -- Compliance scans of Meraki organizations.
 - `meraki_topology.py` **[large: ~3k lines]**: meraki_topology.py -- Meraki support for the Topology feature.
 - `metrics_engine.py` **[large: ~3k lines]**: metrics_engine.py -- Prometheus-style metrics infrastructure: - Data downsampling (raw → hourly → daily rollups) - Multi-vendor OID registr…
-- `monitoring.py` **[large: ~5k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
+- `monitoring.py` **[large: ~6k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
 - `net_guard.py`: net_guard.py -- Outbound-request (SSRF) validation for admin-configurable URLs.
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
 - `notification_channels.py` **[large: ~1k lines]**: notification_channels.py -- Outbound alert notification channels.
@@ -109,18 +111,21 @@
 - `organization.py`: Location hierarchy and tenancy API: regions, the location tree, tenant groups and tenants.
 - `os_cve_feeds.py`: Admin view of the vendor security feeds behind the server-side Linux package CVE check (``netcontrol.integrations.os_cves``, docs/os-cve-fe…
 - `outbound_http.py`: outbound_http.py -- The one HTTP sender for admin-configured outbound targets.
+- `past_paths.py`: A path trace as of a past date (``docs/path-trace.md``, "A trace as of a past date").
+- `path_details.py`: What Plexus has measured around a traced path, added to the trace's result.
 - `path_tests.py`: path_tests.py -- Path tests: the API and the scheduler of the traceroutes ``netcontrol.path_tests`` runs from the Plexus server (docs/path-…
 - `playbooks.py`: playbooks.py -- Playbook CRUD routes and file management.
 - `plugins.py`: Plugin manifest API and the mounting of plugin routers.
 - `qos.py`: qos.py -- QoS policy monitoring API: the newest class statistics of a host, one class's history, and the classes dropping the most across t…
 - `remote_pollers.py`: Remote polling agents: the admin API, the group / host assignment API and the poller API (docs/remote-pollers.md).
-- `reporting.py` **[large: ~1k lines]**: reporting.py -- Report generation and CSV export for availability, compliance, and interface utilization data.
+- `reporting.py` **[large: ~2k lines]**: reporting.py -- Report generation and CSV export for availability, compliance, and interface utilization data.
 - `rest_pollers.py`: rest_pollers.py -- REST pollers API (``netcontrol/rest_pollers.py``).
 - `risk_analysis.py`: risk_analysis.py -- Pre-change risk analysis engine and API routes.
 - `route_capture.py`: route_capture.py -- Read a device's route table over SSH and store it for the path trace.
 - `route_monitoring.py`: route_monitoring.py -- Route table monitoring API (``netcontrol.route_monitor``, docs/monitoring.md "Route table monitoring"): a host's cur…
 - `routing.py`: Routing objects: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devices), their compari…
 - `running_checks.py`: Checks of running state: the API, the scheduler, the run on an alert and the alerts of a failure (``/api/monitoring/running-checks``; docs/…
+- `saved_paths.py`: saved_paths.py -- Saved paths: path traces kept under a name, run on a schedule, with an alert when the verdict or the hops change, runs as…
 - `scope_rules.py`: Object scope rules of access groups (admin only).
 - `secret_variables.py`: secret_variables.py - CRUD routes for encrypted secret variables.
 - `secrets_providers.py`: External secrets providers API: HashiCorp Vault, AWS Secrets Manager and Azure Key Vault (docs/secrets-providers.md).
@@ -136,8 +141,3 @@
 - `software_eol.py`: software_eol.py -- Software end of life per release series.
 - `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).
 - `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
-- `source_status.py`: Status-only reads of the topology sources.
-- `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
-- `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").
-- `sync.py`: Sync framework API: connections, jobs, runs (with per-object entries), dry runs and runs now.
-- `synthetic_probes.py`: Synthetic probes: the API, the scheduler and the alerts (docs/service-monitoring.md).

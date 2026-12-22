@@ -1,7 +1,8 @@
 /**
  * Wireless controllers and access points (docs/monitoring.md#wireless-access-points):
  * the APs of Cisco and Aruba controllers read over SNMP and of Meraki
- * organizations, with their state, clients and channel use. Backend
+ * organizations, with their state, clients and channel use, and the client
+ * search over the Meraki wireless clients. Backend
  * endpoints under /api/monitoring/wireless (reads: monitoring; forgetting an
  * AP: monitoring.write). The types mirror those endpoints' JSON.
  */
@@ -111,11 +112,64 @@ export interface AccessPointHistory {
   outages: { started_at: string; ended_at: string | null }[];
 }
 
+/** A client's failed steps at joining, over `window_hours` before `read_at`. */
+export interface ClientFailures {
+  association: number;
+  authentication: number;
+  dhcp: number;
+  last: { step: 'association' | 'authentication' | 'dhcp'; type: string; at: string } | null;
+  window_hours: number;
+  read_at: string;
+}
+
+/** The switch access port MAC tracking found a client's MAC on. */
+export interface ClientWiredPort {
+  host_id: number;
+  hostname: string;
+  port_name: string;
+  vlan: number;
+  last_seen: string | null;
+}
+
+export interface WirelessClient {
+  mac_address: string;
+  ip_address: string;
+  ip6_address: string;
+  name: string;
+  manufacturer: string;
+  vlan: number;
+  ssid: string;
+  status: string;
+  source: 'meraki';
+  org_ref: number | null;
+  org_name: string;
+  network_name: string;
+  first_seen: string;
+  last_seen: string;
+  ap_serial: string;
+  ap_name: string;
+  /** The AP's row, to open its detail (null: not in the AP list). */
+  ap_id: number | null;
+  ap_state: AccessPointState | null;
+  /** Null: not reported (unknown). */
+  signal_dbm: number | null;
+  /** Null: not read (unknown, not zero). */
+  failures: ClientFailures | null;
+  wired: ClientWiredPort | null;
+}
+
+export interface WirelessClientSearch {
+  clients: WirelessClient[];
+  total: number;
+  query: string;
+}
+
 export const wirelessKeys = {
   all: ['wireless'] as const,
   overview: ['wireless', 'overview'] as const,
   host: (hostId: number) => ['wireless', 'host', hostId] as const,
   history: (apId: number, hours: number) => ['wireless', 'history', apId, hours] as const,
+  clients: (query: string, limit: number) => ['wireless', 'clients', query, limit] as const,
 };
 
 const REFETCH_MS = 60_000;
@@ -134,6 +188,17 @@ export function useHostAccessPoints(hostId: number) {
   return useQuery<HostAccessPoints>({
     queryKey: wirelessKeys.host(hostId),
     queryFn: ({ signal }) => apiRequest(`/monitoring/wireless/hosts/${hostId}/access-points`, { signal }),
+  });
+}
+
+/** Wireless clients matching `query` (blank: the newest), at most `limit`. */
+export function useWirelessClients(query: string, limit: number) {
+  return useQuery<WirelessClientSearch>({
+    queryKey: wirelessKeys.clients(query, limit),
+    queryFn: ({ signal }) =>
+      apiRequest(`/monitoring/wireless/clients?${new URLSearchParams({ query, limit: String(limit) })}`, { signal }),
+    placeholderData: keepPreviousData,
+    refetchInterval: REFETCH_MS,
   });
 }
 

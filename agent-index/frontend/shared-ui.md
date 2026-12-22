@@ -10,7 +10,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 ### Layout and page chrome
 | Component | What / key props |
 |---|---|
-| `PageHeader` | The one page-title row (`.page-header` + `h2.page-title`). `title`, `children` = actions on the right |
+| `PageHeader` | The one page-title row (`.page-header` + `h2.page-title`). `title`, optional `summary` (muted line, new interface only), `children` = actions on the right |
 | `PageHelp` | Dismissible help banner per page/tab. `pageKey`, `title`, `text`, `guide?` (`Page-Name#heading`), `variant: 'banner'\|'heading'` (heading for Settings tabs) |
 | `GuideLink` | Link to a Help guide. `guide`, `children` (default "Read the guide"); `tests/test_help_docs.py` validates `guide` |
 | `TabBar` | Page/section tab row. `tabs: {key,label,badge?,disabled?,title?}[]`, `active`, `onChange`, `size: 'md'\|'sm'` (sub-tabs), `trailing` (search/actions slot). State comes from `usePathTab` |
@@ -19,7 +19,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `Disclosure` | Collapsible block (body stays mounted). `title`, `badge?`, `summary?`, `defaultOpen` |
 | `WidenToggle` | Widen a side panel to full width. `wide`, `onToggle`; pair with `useWideDetail` / `splitGridStyle` (`lib/wideDetail.ts`) |
 | `UntestedBanner` | Non-dismissible "experimental" warning. `feature` |
-| `Sidebar`, `UserMenu`, `UpdateBanner`, `IdleTimeoutWatcher`, `TimeRangeBar` (+ `ClampedRangeHint {requested, shown}`), `StarfieldCanvas`, `PageLoader`, `ErrorBoundary` (`resetKey`) | App shell; mounted once by `App.tsx`. Only `ClampedRangeHint` is meant for pages |
+| `Sidebar`, `TopBar` (new interface), `UserMenu`, `UpdateBanner`, `IdleTimeoutWatcher`, `TimeRangeBar` (+ `ClampedRangeHint {requested, shown}`), `StarfieldCanvas`, `PageLoader`, `ErrorBoundary` (`resetKey`) | App shell; mounted once by `App.tsx`. Only `ClampedRangeHint` is meant for pages |
 
 ### Data display and tables
 | Component | What / key props |
@@ -44,6 +44,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `ChangelogPanel`, `ChangelogTimeline`, `ChangeEntry`, `ChangeDiff` | Object change history. `ChangelogPanel` per object (`objectId` or `objectLabel`); `ChangelogTimeline {filter, pageSize, showObject}` |
 | `ObjectDataPanel` | Tags, custom fields, computed fields and relationships of one object with edit. `objectType`, `objectId` |
 | `InterfaceAddressesTable` | A device's interface IPs. `hostId`, `dense` |
+| `FlaggedHostItem` | One `<li>` of a flagged-devices list: state badge, device link (`canOpen`), reason line and its link (Dashboard Site Health, Site map) |
 | `DeviceLink` | The one link to a device page: text is the device's name (`name`, else `address`), `tab`, `children` for a button's text; no `hostId` renders plain text. Never hand-build `/devices/${id}` (`device-link` rule) |
 | `CatalogueParts`: `CardHeader {title, sub, actions}`, `CatalogueBody {query, what, rows, empty}`, `RowActions {label, onEdit, onDelete, deleting}`, `Dash`, `DescriptionInput`, `SaveFailure {what, message}` | Building blocks of record catalogue pages (device model, VRFs, VLANs, intended config) |
 
@@ -122,7 +123,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `useCustomDataDraft` / `saveCustomDataDraft` | Draft of tags + custom fields for an object form |
 | `useCredentialChoice`, `useDependsOnDraft`, `usePolledByDraft`, `useNameField` | Form drafts behind the matching fields above |
 | `useObjectScope`, `useCanWriteGroup` (`objectScope.ts`) | Inventory-group write permission of the signed-in account |
-| `useTimeRange` (`timeRange-context.ts`) | Global metric range preset (`1h`…`30d`); helpers `toHours`, `toDays`, `clampPreset` in `timeRangeMap.ts` |
+| `useTimeRange` (`timeRange-context.ts`) | Global metric range: preset (`1h`…`365d`) or custom dates, kept in `?range=`; helpers `rangeQuery`, `clampPreset`, `toHours`, `toDays` in `timeRangeMap.ts` |
 | `useWideDetail` (`wideDetail.ts`) | `[wide, toggle]` persisted; `splitGridStyle(wide)`, `DETAIL_STACK_STYLE`, `bringIntoView` |
 | `useMediaQuery`, `useMountedRef`, `useScrollToHash`, `useSecondsSince`, `useThemeName` | Small utilities (media query, mounted flag, scroll to `#hash` when ready, live seconds counter, theme switch) |
 
@@ -137,6 +138,8 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `tabGating.ts` | `visibleTabs(tabs, auth)`, `canUseFeature(f, auth)`, `canWriteFeature(f, auth)`, `resolveTab` |
 | `tabPath.ts` | `resolvePathTab`, `pathForTab`, `tabFromPath` (pure) |
 | `serviceMonitoringPaths.ts` | Detail URLs of Monitoring > Services: `servicePath`, `probePath`, `pathTestPath` (`?service=`, `?probe=`, `?path_test=`), `parseDetailId` |
+| `endpointPaths.ts` | MAC Tracking URLs: an address's search (`endpointPath`: `?mac=`), a tab (`?view=`) |
+| `tracePath.ts` | Topology map URLs: a trace (`tracePath`, `pathTestTrace`, `probeTrace`: `?trace_src=&trace_dst=&trace_traffic=`), a path test run (`runMapPath`: `?path_test=&path_run=`), a saved path (`savedPathPath`: `?saved_path=`); the link is `components/TracePathLink` |
 | `devicePath.ts` | `devicePath(hostId, tab?)` (a device page path where a string is needed: `CountLink`, `navigate`), `DEVICE_TABS`, `DEVICE_ROUTE`, `deviceLabel` |
 | `healthReason.ts` | `reasonLine(reason, {sources, now})` (the one line of a host health reason: what was measured, against what, since when, what raised it), `reasonLink(reason, hostId)`, `healthState`, `healthWindows`, `alertOriginKind`, `alertDetailLink`: every reason line goes through it (`agent-index/frontend/monitoring-ux.md`) |
 | `clickable.ts` | `clickableProps(onActivate, opts?)`: keyboard-accessible clickable row/card |

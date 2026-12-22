@@ -37,8 +37,8 @@ host needs and the route table capture does not give:
   nat enable``, to the address of the egress interface or to its IP pool,
   between the policy's interfaces. With central NAT the central SNAT map is
   read instead;
-- the static routes (blackhole and SD-WAN ones too), which routing
-  protocols run, and what the configuration uses that is not read
+- the static routes (blackhole and SD-WAN ones too) with their distance and
+  priority, which routing protocols run, and what the configuration uses that is not read
   (``notes``): other VDOMs, SD-WAN rules, policy routes, IPsec tunnels,
   IPv6, proxy, multicast, local-in and DoS policies.
 
@@ -560,11 +560,12 @@ def _service_entries(services: list[_Service]) -> list[_Service]:
 
 @dataclass
 class _Member:
-    """An SD-WAN member: its interface, zone and gateway."""
+    """An SD-WAN member: its interface, zone, gateway and the priority of its routes."""
 
     interface: str
     zone: str
     gateway: str
+    priority: int
 
 
 def _interfaces(scope: _Scope, config: RunningConfig) -> dict[str, ConfigInterface]:
@@ -610,7 +611,9 @@ def _interfaces(scope: _Scope, config: RunningConfig) -> dict[str, ConfigInterfa
     return found
 
 
-def _sdwan(scope: _Scope, interfaces: dict[str, ConfigInterface], config: RunningConfig) -> list[_Member]:
+def _sdwan(
+    scope: _Scope, interfaces: dict[str, ConfigInterface], config: RunningConfig, default_priority: int
+) -> list[_Member]:
     """The SD-WAN members (``config system sdwan``, ``virtual-wan-link``
     before FortiOS 6.4), each interface taking its SD-WAN zone, which the
     policies name."""
@@ -622,7 +625,9 @@ def _sdwan(scope: _Scope, interfaces: dict[str, ConfigInterface], config: Runnin
         for member in node.table("members").values():
             name = member.get("interface")
             gateway = member.get("gateway")
-            members.append(_Member(name, member.get("zone") or _SDWAN_ZONE, gateway if gateway != _UNSET else ""))
+            gateway = gateway if gateway != _UNSET else ""
+            priority = _priority(member, default_priority)
+            members.append(_Member(name, member.get("zone") or _SDWAN_ZONE, gateway, priority))
             if name in interfaces and not interfaces[name].zone:
                 interfaces[name].zone = member.get("zone") or _SDWAN_ZONE
         if node.table("service"):
@@ -1004,13 +1009,32 @@ def _policies(scope: _Scope, objects: _Objects, config: RunningConfig) -> list[_
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 
+_VERSION = re.compile(r"^#config-version=[^\s:]*?-(\d+)\.(\d+)\.(\d+)-", re.MULTILINE)
+
+
+def _default_priority(text: str) -> int:
+    """The priority of a route that sets none (``show`` leaves the default
+    out): 0 before FortiOS 7.0.3, 1 since and when the version is not known."""
+    found = _VERSION.search(text)
+    return 0 if found and tuple(int(part) for part in found.groups()) < (7, 0, 3) else 1
+
+
+def _priority(node: _Node, default: int) -> int:
+    value = node.get("priority")
+    return int(value) if value.isdigit() else default
+
+
 def _static_routes(
     scope: _Scope,
     objects: _Objects,
     interfaces: dict[str, ConfigInterface],
     members: list[_Member],
     config: RunningConfig,
+    default_priority: int,
 ) -> None:
+    """The static routes. Of those to one prefix with the same distance the
+    FortiGate uses the lowest priority, and shares the traffic over the ones
+    that tie. A route over SD-WAN takes the priority of each member."""
     for node in scope.table("router static").values():
         if node.get("status").lower() == "disable":
             continue
@@ -1035,8 +1059,9 @@ def _static_routes(
         distance = int(node.get("distance")) if node.get("distance").isdigit() else 10
         vrf = _vrf(node.get("vrf")) or (interfaces[device].vrf if device in interfaces else "")
         comment = node.get("comment")
+        priority = _priority(node, default_priority)
         if node.on("blackhole"):
-            config.static_routes.append(StaticRoute(prefix, "", "Null", vrf, distance, comment))
+            config.static_routes.append(StaticRoute(prefix, "", "Null", vrf, distance, comment, priority))
             continue
         zones = node.values("sdwan-zone") or ([_SDWAN_ZONE] if node.on("sdwan") or node.on("virtual-wan-link") else [])
         if zones:
@@ -1046,12 +1071,12 @@ def _static_routes(
             for member in over:
                 vrf_of = interfaces[member.interface].vrf if member.interface in interfaces else vrf
                 config.static_routes.append(
-                    StaticRoute(prefix, member.gateway, member.interface, vrf_of, distance, comment)
+                    StaticRoute(prefix, member.gateway, member.interface, vrf_of, distance, comment, member.priority)
                 )
             continue
         if not device and not gateway:
             continue
-        config.static_routes.append(StaticRoute(prefix, gateway, device, vrf, distance, comment))
+        config.static_routes.append(StaticRoute(prefix, gateway, device, vrf, distance, comment, priority))
 
 
 def _routing(scope: _Scope, config: RunningConfig) -> None:
@@ -1072,7 +1097,8 @@ def parse_config(text: str) -> RunningConfig:
     if scope.others:
         _note(config, f"Other VDOMs ({', '.join(scope.others)})")
     interfaces = _interfaces(scope, config)
-    members = _sdwan(scope, interfaces, config)
+    default_priority = _default_priority(text)
+    members = _sdwan(scope, interfaces, config, default_priority)
     config.interfaces = list(interfaces.values())
     objects = _Objects(scope)
     policies = _policies(scope, objects, config)
@@ -1081,7 +1107,7 @@ def parse_config(text: str) -> RunningConfig:
         _central_nat(scope, objects, config.nat, config)
     else:
         _policy_nat(policies, config.nat)
-    _static_routes(scope, objects, interfaces, members, config)
+    _static_routes(scope, objects, interfaces, members, config, default_priority)
     _routing(scope, config)
     for path, name in _NOTED_TABLES:
         if scope.table(path):
@@ -1098,14 +1124,16 @@ _PARENTHESES = re.compile(r"\s*\([^)]*\)")
 # ``via VPN-HQ tunnel 203.0.113.9``: an IPsec tunnel interface and its remote gateway.
 _TUNNEL = re.compile(r"via (\S+) tunnel \S+?(?=,|$)")
 _NULL = re.compile(r"is (?:a summary|blackhole)[^,]*, Null\b|is blackhole\b")
-# ``, [1/0]``: the weight and priority FortiOS prints after a route.
-_WEIGHT = re.compile(r",\s*\[\d+/\d+\]\s*$")
+# ``[10/0] is directly connected, ppp1``: a route out of an interface without a gateway.
+_NO_GATEWAY = re.compile(r"(\[\d+/\d+\]) is directly connected,\s*")
 
 
 def parse_routes(lines: list[str]) -> list[dict]:
     """A FortiGate ``get router info routing-table all`` capture: the Cisco
-    shape once its VRF headers, recursive next hops, tunnel next hops,
-    blackhole routes and weights are put the way ``parse_cisco`` reads them.
+    shape once its VRF headers, recursive next hops, tunnel next hops, routes
+    without a gateway and blackhole routes are put the way ``parse_cisco``
+    reads them. Each route keeps the priority the table prints: FortiOS lists
+    a standby route beside the one in use when their distance is the same.
     VRF 0 is the global table; another VRF is named by its number."""
     normal: list[str] = []
     for line in lines:
@@ -1117,5 +1145,5 @@ def parse_routes(lines: list[str]) -> list[dict]:
         text = _PARENTHESES.sub("", text)
         text = _TUNNEL.sub(r"via \1", text)
         text = _NULL.sub("via Null", text)
-        normal.append(_WEIGHT.sub("", text))
-    return parse_cisco(normal, eos=False)
+        normal.append(_NO_GATEWAY.sub(r"\1 via ", text))
+    return parse_cisco(normal, eos=False, fortios=True)

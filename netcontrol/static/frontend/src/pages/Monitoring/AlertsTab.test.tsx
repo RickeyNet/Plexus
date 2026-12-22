@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type MonitoringAlert, monitoringAlertsPath } from '@/api/monitoring';
+import { type MonitoringAlert, monitoringAlertsExportPath, monitoringAlertsPath } from '@/api/monitoring';
 
 import { AlertsTab } from './AlertsTab';
 import {
@@ -221,6 +221,26 @@ describe('AlertsTab escalation badge', () => {
   });
 });
 
+describe('AlertsTab map link', () => {
+  it('links an alert with a device to the map zoomed in on it', () => {
+    state.alerts = [ALERT];
+    expect(render()).toContain('href="/topology?host=7"');
+  });
+
+  it('shows no map link for an alert with no device', () => {
+    state.alerts = [{ ...ALERT, host_id: null, hostname: null, subject_kind: 'probe', subject_ref: '5', subject_name: 'web check' }];
+    expect(render()).not.toContain('/topology?host=');
+  });
+
+  it('hides the map link from a user who may not open the map', () => {
+    auth.current = READ_ONLY;
+    state.alerts = [ALERT];
+    const html = render();
+    expect(html).toContain('edge-rtr-02.example.com');
+    expect(html).not.toContain('/topology?host=');
+  });
+});
+
 describe('AlertsTab', () => {
   it('asks the server for the open alerts, newest page first', () => {
     const html = render();
@@ -246,6 +266,18 @@ describe('AlertsTab', () => {
     expect(html).toContain('<option value="critical" selected="">Critical</option>');
     expect(html).toContain('<option value="ack" selected="">Acknowledged</option>');
     expect(html).toContain('aria-pressed="true"');
+  });
+
+  it('offers the list as a CSV file with the same filters, not the page', () => {
+    const html = render('/monitoring/alerts?q=edge&source=meraki&severity=critical&ack=ack&offset=200');
+    expect(html).toContain(
+      'href="/api/monitoring/alerts/export?state=acknowledged&amp;severity=critical&amp;q=edge&amp;source=meraki"',
+    );
+    expect(html).toContain('download="alerts.csv"');
+    expect(html).not.toContain('offset=200"');
+    expect(monitoringAlertsExportPath({ host_id: 3, rule_id: 9, unowned: true })).toBe(
+      '/api/monitoring/alerts/export?host_id=3&rule_id=9&unowned=true',
+    );
   });
 
   it('ignores values it does not know', () => {
@@ -289,6 +321,8 @@ describe('AlertsTab', () => {
       'device',
       'probe',
       'path_test',
+      'saved_path',
+      'endpoint',
       'meraki',
       'cato',
       'aws',
@@ -388,6 +422,11 @@ describe('AlertsTab', () => {
     expect(alertSubjectLink({ host_id: 7, subject_kind: 'probe', subject_ref: '5' })).toBeNull();
     expect(alertCheckLink({ subject_kind: 'probe', subject_ref: '5' })).toBe('/monitoring/services/probes?probe=5');
     expect(alertCheckLink({ subject_kind: 'path_test', subject_ref: '3' })).toBe('/monitoring/services/path-tests?path_test=3');
+    expect(alertCheckLink({ subject_kind: 'saved_path', subject_ref: '7' })).toBe('/topology?saved_path=7');
+    expect(alertCheckLink({ subject_kind: 'endpoint', subject_ref: '00:00:5e:00:53:01' })).toBe(
+      '/network-tools/mac?mac=00%3A00%3A5e%3A00%3A53%3A01',
+    );
+    expect(alertCheckLink({ subject_kind: 'endpoint', subject_ref: 'rule:4' })).toBe('/network-tools/mac?view=new');
     expect(alertCheckLink({ subject_kind: 'vendor_alert', subject_ref: 'meraki:1' })).toBeNull();
     expect(alertCheckLink({ subject_kind: '', subject_ref: '' })).toBeNull();
   });

@@ -286,16 +286,18 @@ async def evaluate_fill_alerts(rows: list[dict], *, complete: bool = True) -> di
         host_id = gateway["id"] if gateway else None
         escalating = before == LEVEL_WARNING and level == LEVEL_CRITICAL
         try:
+            message = alert_message(row, pct, level, reason, days, cfg)
             if escalating and gateway:
                 if open_ids is None:
                     held = await db.list_open_monitoring_alerts_by_metric([METRIC], include_held=True)
                     open_ids = {str(r["dedup_key"]): int(r["id"]) for r in held}
                 alert_id = open_ids.get(dedup)
                 if alert_id is not None:
-                    # The stored alert's severity rises; with no host the
-                    # delivery below only tells the channels.
-                    await db.escalate_alert(alert_id, LEVEL_CRITICAL)
-                    host_id = None
+                    # The stored alert's severity rises and its escalated
+                    # notice goes to the channels (``db.escalate_alert``).
+                    await db.escalate_alert(alert_id, LEVEL_CRITICAL, message=message, value=pct)
+                    counts["escalated"] += 1
+                    continue
             threshold = (
                 cfg["critical_pct"] if level == LEVEL_CRITICAL or reason == REASON_FORECAST else cfg["warning_pct"]
             )
@@ -304,7 +306,7 @@ async def evaluate_fill_alerts(rows: list[dict], *, complete: bool = True) -> di
                 name=str((gateway or {}).get("hostname") or key[0]),
                 alert_type=ALERT_TYPE,
                 metric=METRIC,
-                message=alert_message(row, pct, level, reason, days, cfg),
+                message=message,
                 severity=level,
                 dedup_key=dedup,
                 value=pct,

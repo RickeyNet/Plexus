@@ -14,6 +14,7 @@ import { WidenToggle } from '@/components/WidenToggle';
 import { valueText } from '@/lib/customData';
 import { hostModelText } from '@/lib/deviceModel';
 import { devicePath } from '@/lib/devicePath';
+import { deviceMapPath } from '@/lib/mapPath';
 import { healthState, reasonLine, reasonLink } from '@/lib/healthReason';
 import { canUseFeature } from '@/lib/tabGating';
 import { DETAIL_STACK_STYLE } from '@/lib/wideDetail';
@@ -103,7 +104,7 @@ export function HostPanel({ host, groupName, canWrite, wide, onToggleWide, onEdi
           </DeviceLink>
         )}
         {canMap && (
-          <Link className="btn btn-sm btn-secondary" to={`/topology?host=${host.id}`} title="Open the Topology map zoomed in on this device">
+          <Link className="btn btn-sm btn-secondary" to={deviceMapPath(host.id)} title="Open the Topology map zoomed in on this device">
             Show on map
           </Link>
         )}

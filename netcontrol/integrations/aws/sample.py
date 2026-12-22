@@ -14,7 +14,8 @@ Windows File Server, Lustre), and one of each service whose endpoints have
 DNS names (an Aurora cluster with its instance and proxy, an Application,
 a Network and a Classic Load Balancer, interface and gateway VPC endpoints,
 an EFS file system, an ElastiCache replication group, an OpenSearch domain,
-an MSK cluster, a Redshift cluster and a Redshift Serverless workgroup).
+an MSK cluster, a Redshift cluster with a managed VPC endpoint in another VPC,
+and a Redshift Serverless workgroup).
 Public addresses are from the documentation ranges.
 """
 
@@ -572,6 +573,28 @@ def _services(core: str, edge: str, apps: str) -> list[dict]:
             {"NodeRole": "COMPUTE-0", "PrivateIPAddress": "10.200.20.51"},
         ],
     }
+    warehouse_endpoint = {
+        "EndpointName": "edge-dw",
+        "ClusterIdentifier": "core-dw",
+        "ResourceOwner": acct,
+        "SubnetGroupName": "edge-dw-subnets",
+        "EndpointStatus": "active",
+        "Port": 5439,
+        "Address": "edge-dw-endpoint-0ed9e0example.c0re0example.us-east-1.redshift.amazonaws.com",
+        "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-0ed9e0f1", "Status": "active"}],
+        "VpcEndpoint": {
+            "VpcEndpointId": "vpce-0ed9e0d01",
+            "VpcId": edge,
+            "NetworkInterfaces": [
+                {
+                    "NetworkInterfaceId": "eni-0ed9e0d01",
+                    "SubnetId": "subnet-0ed9e0i",
+                    "PrivateIpAddress": "10.210.1.50",
+                    "AvailabilityZone": "us-east-1a",
+                }
+            ],
+        },
+    }
     workgroup = {
         "workgroupName": "apps-analytics",
         "workgroupId": "0a9950a0-0000-0000-0000-000000000001",
@@ -608,6 +631,7 @@ def _services(core: str, edge: str, apps: str) -> list[dict]:
         collect.opensearch_domain_resource(domain, _R1),
         collect.msk_cluster_resource(msk, _R1, msk_bootstrap, msk_nodes),
         collect.redshift_cluster_resource(warehouse, _R1),
+        collect.redshift_endpoint_resource(warehouse_endpoint, _R1),
         collect.redshift_workgroup_resource(workgroup, _R2),
     ]
     return [resource for resource in found if resource]
@@ -929,6 +953,29 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         ),
         *_fsx(core, apps),
         *_services(core, edge, apps),
+        # Every network interface of prod-core-vpc, as one unfiltered
+        # DescribeNetworkInterfaces lists them: app-server-1's own (its
+        # instance already holds the address) and one of a service whose
+        # permissions the account lacks, which only this record places.
+        *collect.vpc_network_interfaces_resources(
+            [
+                {
+                    **_eni("eni-0a99001a", "subnet-0c0re0a", "10.200.10.21"),
+                    "VpcId": core,
+                    "Description": "Primary network interface",
+                    "InterfaceType": "interface",
+                },
+                {
+                    **_eni("eni-0c0re0dw01", "subnet-0c0re0a", "10.200.10.140"),
+                    "VpcId": core,
+                    "Description": "RedshiftNetworkInterface",
+                    "InterfaceType": "interface",
+                    "RequesterManaged": True,
+                    "RequesterId": "amazon-redshift",
+                },
+            ],
+            _R1,
+        ),
     ]
     connections = [
         _conn(

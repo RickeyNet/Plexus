@@ -120,6 +120,7 @@ def _poll_result(host_id: int, **overrides) -> dict:
         "vpn_tunnels_down": 0,
         "vpn_details": [],
         "route_count": 0,
+        "routes_read": True,
         "uptime_seconds": 1000,
     }
     base.update(overrides)

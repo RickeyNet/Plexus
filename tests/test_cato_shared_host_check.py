@@ -18,6 +18,7 @@ import netcontrol.routes.cato_egress_check as base_runner
 import netcontrol.routes.cato_shared_host_check as runner
 import pytest
 import routes.database as db_module
+import routes.db.monitoring as db_monitoring
 from netcontrol.integrations.azure import sample as az
 from netcontrol.integrations.azure.reachability import Reachability
 from netcontrol.integrations.cato import shared_host_check
@@ -455,8 +456,18 @@ def notifications(monkeypatch):
     async def _capture(event: dict) -> None:
         events.append(event)
 
-    monkeypatch.setattr(base_runner.notification_channels, "on_alert_created", _capture)
+    async def _resolved(event: dict) -> None:
+        events.append({**event, "event": "resolved"})
+
+    # Every finding's alert is a monitoring alert row: its notices go
+    # through the alert hooks (raised, and the recovery).
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _capture)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _resolved)
     return events
+
+
+def _raised(events: list[dict]) -> list[dict]:
+    return [e for e in events if e.get("event") != "resolved"]
 
 
 def _inputs(monkeypatch, engine: Reachability, snapshot: dict | None = None) -> None:
@@ -479,6 +490,7 @@ async def test_a_run_alerts_once_and_resolves_when_the_route_is_added(monkeypatc
     assert {f["kind"] for f in stored} == {"no_route", "gre_over_udp_required"}
     assert await db_module.list_cato_egress_findings() == []
 
+    assert (event["host_id"], event["subject_kind"]) == (None, "entity")
     again = await runner.run_shared_host_check("test")
     assert again["alerted"] == 0 and again["new"] == 0 and len(notifications) == 1
 
@@ -502,7 +514,7 @@ async def test_a_single_inventory_host_gets_a_monitoring_alert_that_auto_resolve
     await runner.run_shared_host_check("test")
     alerts = await db_module.get_monitoring_alerts(host_id=9511)
     assert [(a["alert_type"], a["severity"]) for a in alerts] == [("cato_shared_host", "warning")]
-    assert notifications == []
+    assert [e["host_id"] for e in notifications] == [9511]
 
     _inputs(monkeypatch, _azure(hosts=("10.240.1.11",)))
     cleared = await runner.run_shared_host_check("test")

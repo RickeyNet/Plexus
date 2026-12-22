@@ -75,7 +75,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_templates.py:create_host_graph_api` uses `create_host_graph` · `POST /api/host-graphs`
   - `netcontrol/routes/graph_templates.py:delete_host_graph_api` uses `delete_host_graph`, `get_host_graph` · `DELETE /api/host-graphs/{host_graph_id}`
   - `netcontrol/routes/graph_templates.py:get_host_graph_api` uses `get_host_graph` · `GET /api/host-graphs/{host_graph_id}`
-  - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/DeviceDetail/GraphTemplatesSection.tsx`, `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
   - `netcontrol/routes/graph_templates.py:update_host_graph_api` uses `get_host_graph`, `update_host_graph` · `PUT /api/host-graphs/{host_graph_id}`
 - Candidate tests: `tests/test_graph_export.py`, `tests/test_api_hardening.py`, `tests/test_batched_writes.py`, `tests/test_csp_headers.py`, `tests/test_sql_scope_paging.py`, `tests/test_graphs_ignored_insert.py`
 
@@ -84,21 +84,22 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0222_host_health_transitions
 - Queries (5):
   - `routes/db/host_health.py`: `delete_old_host_health_transitions`, `get_host_health_history`, `get_host_health_rollup_rows`, `list_host_health_states`, `record_host_health_transitions`
-- Callers (4):
+- Callers (5):
   - `netcontrol/health_history.py:history` uses `get_host_health_history`
   - `netcontrol/health_history.py:record` uses `list_host_health_states`, `record_host_health_transitions`
   - `netcontrol/health_history.py:rollup` uses `get_host_health_rollup_rows`
+  - `netcontrol/health_history.py:trend` uses `get_host_health_rollup_rows`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_host_health_transitions`
 - Candidate tests: `tests/test_health_history.py`, `tests/test_host_health.py`
 
 ## `host_ip_aliases`
 
 - Created in: base schema, 0053_add_host_ip_aliases
-- Queries (7):
+- Queries (8):
   - `routes/db/discovery_crawl.py`: `get_inventory_addresses`
   - `routes/db/flows.py`: `get_exporter_host_map`
-  - `routes/db/inventory.py` (5): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+2)
-- Callers (18 in 18 files):
+  - `routes/db/inventory.py` (6): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+3)
+- Callers (19 in 19 files):
   - `netcontrol/discovery_crawl.py`: `crawl`
   - `netcontrol/integrations/apc/traps.py`: `find_ups_host`
   - `netcontrol/integrations/meraki/enrich.py`: `load_inventory_index`
@@ -108,6 +109,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/neighbor_alerts.py`: `subjects`
   - `netcontrol/routes/cato_egress_check.py`: `_host_of`
   - `netcontrol/routes/discovery_crawl.py`: `add_finds`
+  - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/inventory.py`: `_sync_group_hosts`
   - `netcontrol/routes/inventory_collection.py`: `_store_identity`
   - `netcontrol/routes/meraki_topology.py`: `_inventory_forwarding`
@@ -117,9 +119,9 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/path_tests.py`: `_name_hops`
   - `netcontrol/routes/routing.py`: `suggestions`
   - `netcontrol/routes/topology.py`: `_build_topology`
-- Routes (2): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`
-- Requested by (3): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`
-- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+6)
+- Routes (3): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`, `GET /api/search`
+- Requested by (4): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
+- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_global_search.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py` (+7)
 
 ## `host_poller_assignments`
 
@@ -175,4 +177,4 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+164)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+175)

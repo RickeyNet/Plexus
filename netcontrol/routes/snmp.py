@@ -17,6 +17,7 @@ import re
 import socket
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.device_categories import device_type_category
@@ -1178,6 +1179,172 @@ def _parse_cdp_address(raw_value) -> str:
 # ── Neighbor Discovery ───────────────────────────────────────────────────────
 
 
+# CDP (CISCO-CDP-MIB cdpCacheTable) and LLDP (LLDP-MIB remote table) columns.
+CDP_DEVICE_ID_OID = "1.3.6.1.4.1.9.9.23.1.2.1.1.6"
+CDP_ADDRESS_OID = "1.3.6.1.4.1.9.9.23.1.2.1.1.4"
+CDP_PORT_OID = "1.3.6.1.4.1.9.9.23.1.2.1.1.7"
+CDP_PLATFORM_OID = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
+LLDP_SYS_NAME_OID = "1.0.8802.1.1.2.1.4.1.1.9"
+LLDP_PORT_ID_OID = "1.0.8802.1.1.2.1.4.1.1.7"
+LLDP_PORT_DESC_OID = "1.0.8802.1.1.2.1.4.1.1.8"
+LLDP_SYS_DESC_OID = "1.0.8802.1.1.2.1.4.1.1.10"
+LLDP_MAN_ADDR_OID = "1.0.8802.1.1.2.1.4.2.1.4"
+CDP_LLDP_OIDS = (
+    CDP_DEVICE_ID_OID,
+    CDP_ADDRESS_OID,
+    CDP_PORT_OID,
+    CDP_PLATFORM_OID,
+    LLDP_SYS_NAME_OID,
+    LLDP_PORT_ID_OID,
+    LLDP_PORT_DESC_OID,
+    LLDP_SYS_DESC_OID,
+    LLDP_MAN_ADDR_OID,
+)
+IF_NAME_OID = "1.3.6.1.2.1.31.1.1.1.1"
+
+
+def parse_cdp_lldp_neighbors(
+    host_id: int | None, ip_address: str, if_index_map: dict[str, str], walks: dict[str, dict]
+) -> list[dict]:
+    """The CDP and LLDP neighbors of one device from its walks (``walks``:
+    each ``*_OID`` base above to the walk of it; a missing one is empty) and
+    its ifIndex to interface name map. A neighbor LLDP and CDP both report
+    on one local interface is listed once, as CDP's. Shared by topology
+    discovery (``_walk_neighbors``) and the discovery crawl."""
+    neighbors: list[dict] = []
+    cdp_device_ids = walks.get(CDP_DEVICE_ID_OID) or {}
+    cdp_addresses = walks.get(CDP_ADDRESS_OID) or {}
+    cdp_ports = walks.get(CDP_PORT_OID) or {}
+    cdp_platforms = walks.get(CDP_PLATFORM_OID) or {}
+    lldp_names = walks.get(LLDP_SYS_NAME_OID) or {}
+    lldp_port_ids = walks.get(LLDP_PORT_ID_OID) or {}
+    lldp_port_descs = walks.get(LLDP_PORT_DESC_OID) or {}
+    lldp_sys_descs = walks.get(LLDP_SYS_DESC_OID) or {}
+    lldp_man_addrs = walks.get(LLDP_MAN_ADDR_OID) or {}
+
+    # ── CDP Neighbor Parsing ──
+    for oid, device_name_val in cdp_device_ids.items():
+        suffix = oid[len(CDP_DEVICE_ID_OID) :]
+        if not suffix:
+            continue
+        parts = suffix.lstrip(".").split(".")
+        if_index = parts[0] if parts else ""
+        local_iface = if_index_map.get(if_index, f"ifIndex-{if_index}")
+
+        remote_name = _snmp_str(device_name_val)
+        if "(" in remote_name:
+            remote_name = remote_name.split("(")[0].strip()
+
+        addr_oid = CDP_ADDRESS_OID + suffix
+        port_oid = CDP_PORT_OID + suffix
+        plat_oid = CDP_PLATFORM_OID + suffix
+
+        remote_ip = ""
+        if addr_oid in cdp_addresses:
+            remote_ip = _parse_cdp_address(cdp_addresses[addr_oid])
+
+        remote_port = _snmp_str(cdp_ports.get(port_oid, ""))
+        platform = _snmp_str(cdp_platforms.get(plat_oid, ""))
+
+        neighbors.append(
+            {
+                "source_host_id": host_id,
+                "source_ip": ip_address,
+                "local_interface": local_iface,
+                "remote_device_name": remote_name,
+                "remote_ip": remote_ip,
+                "remote_interface": remote_port,
+                "protocol": "cdp",
+                "remote_platform": platform,
+            }
+        )
+
+    # ── LLDP Neighbor Parsing ──
+    lldp_addr_map: dict[str, str] = {}
+    for oid, val in lldp_man_addrs.items():
+        suffix = oid[len(LLDP_MAN_ADDR_OID) :]
+        parts = suffix.lstrip(".").split(".")
+        if len(parts) >= 3:
+            key = f"{parts[0]}.{parts[1]}.{parts[2]}"
+            try:
+                raw = bytes(val)
+                if len(raw) == 4:
+                    lldp_addr_map[key] = socket.inet_ntoa(raw)
+            except Exception as exc:
+                LOGGER.debug(
+                    "topology: failed to parse LLDP management address from %s (oid %s): %s", ip_address, oid, exc
+                )
+
+    for oid, sys_name_val in lldp_names.items():
+        suffix = oid[len(LLDP_SYS_NAME_OID) :]
+        if not suffix:
+            continue
+        parts = suffix.lstrip(".").split(".")
+        local_port_num = parts[1] if len(parts) >= 2 else ""
+        lldp_key = ".".join(parts[:3]) if len(parts) >= 3 else suffix.lstrip(".")
+
+        local_iface = if_index_map.get(local_port_num, f"port-{local_port_num}")
+        remote_name = _snmp_str(sys_name_val)
+
+        port_id_oid = LLDP_PORT_ID_OID + suffix
+        port_desc_oid = LLDP_PORT_DESC_OID + suffix
+        sys_desc_oid = LLDP_SYS_DESC_OID + suffix
+
+        remote_port_raw = _snmp_str(lldp_port_ids.get(port_id_oid, ""))
+        remote_port_desc = _snmp_str(lldp_port_descs.get(port_desc_oid, ""))
+        remote_port = remote_port_desc or remote_port_raw
+
+        sys_desc = _snmp_str(lldp_sys_descs.get(sys_desc_oid, ""))
+        remote_ip = lldp_addr_map.get(lldp_key, "")
+
+        already_found = any(
+            n["remote_device_name"].lower() == remote_name.lower() and n["local_interface"] == local_iface
+            for n in neighbors
+        )
+        if already_found:
+            continue
+
+        neighbors.append(
+            {
+                "source_host_id": host_id,
+                "source_ip": ip_address,
+                "local_interface": local_iface,
+                "remote_device_name": remote_name or f"lldp-{remote_port_raw}",
+                "remote_ip": remote_ip,
+                "remote_interface": remote_port,
+                "protocol": "lldp",
+                "remote_platform": sys_desc[:200] if sys_desc else "",
+            }
+        )
+    return neighbors
+
+
+async def walk_cdp_lldp_neighbors(
+    ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0, *, engine: Any = None
+) -> list[dict] | None:
+    """Only the CDP and LLDP neighbors of the device at ``ip_address`` (no
+    counters, no routing peers): ifName and the CDP / LLDP columns, walked
+    together through one engine. ``None`` when the device answered none of
+    the walks (no SNMP, a wrong community); the neighbor dicts are
+    ``parse_cdp_lldp_neighbors``' with ``source_host_id`` None."""
+    snmp_config = await _resolve_snmp_secrets(snmp_config)
+    async with device_snmp_engine(engine) as engine:
+        oids = (IF_NAME_OID, *CDP_LLDP_OIDS)
+        results = await asyncio.gather(
+            *(_snmp_walk(ip_address, timeout_seconds, snmp_config, oid, engine=engine) for oid in oids),
+            return_exceptions=True,
+        )
+    walks = {oid: res for oid, res in zip(oids, results) if isinstance(res, dict)}
+    if not any(walks.values()):
+        return None
+    if_index_map: dict[str, str] = {}
+    for oid, val in (walks.get(IF_NAME_OID) or {}).items():
+        parts = oid.rsplit(".", 1)
+        if len(parts) == 2:
+            if_index_map[parts[1]] = str(val)
+    return parse_cdp_lldp_neighbors(None, ip_address, if_index_map, walks)
+
+
 async def _discover_neighbors(
     host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0, *, engine: Any = None
 ) -> tuple[list[dict], list[dict]]:
@@ -1213,19 +1380,6 @@ async def _walk_neighbors(
     if_out_octets_oid = "1.3.6.1.2.1.2.2.1.16"  # ifOutOctets (32-bit fallback)
     if_high_speed_oid = "1.3.6.1.2.1.31.1.1.1.15"  # ifHighSpeed (Mbps)
     if_speed_oid = "1.3.6.1.2.1.2.2.1.5"  # ifSpeed (bps)
-
-    # CDP OIDs
-    cdp_device_id_base = "1.3.6.1.4.1.9.9.23.1.2.1.1.6"
-    cdp_address_base = "1.3.6.1.4.1.9.9.23.1.2.1.1.4"
-    cdp_port_base = "1.3.6.1.4.1.9.9.23.1.2.1.1.7"
-    cdp_platform_base = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
-
-    # LLDP OIDs
-    lldp_sys_name_base = "1.0.8802.1.1.2.1.4.1.1.9"
-    lldp_port_id_base = "1.0.8802.1.1.2.1.4.1.1.7"
-    lldp_port_desc_base = "1.0.8802.1.1.2.1.4.1.1.8"
-    lldp_sys_desc_base = "1.0.8802.1.1.2.1.4.1.1.10"
-    lldp_man_addr_base = "1.0.8802.1.1.2.1.4.2.1.4"
 
     # OSPF OIDs
     ospf_nbr_rtr_id_base = "1.3.6.1.2.1.14.10.1.3"
@@ -1269,20 +1423,23 @@ async def _walk_neighbors(
         _walk(if_out_octets_oid),
         _walk(if_high_speed_oid),
         _walk(if_speed_oid),
-        _walk(cdp_device_id_base),
-        _walk(cdp_address_base),
-        _walk(cdp_port_base),
-        _walk(cdp_platform_base),
-        _walk(lldp_sys_name_base),
-        _walk(lldp_port_id_base),
-        _walk(lldp_port_desc_base),
-        _walk(lldp_sys_desc_base),
-        _walk(lldp_man_addr_base),
+        _walk(CDP_DEVICE_ID_OID),
+        _walk(CDP_ADDRESS_OID),
+        _walk(CDP_PORT_OID),
+        _walk(CDP_PLATFORM_OID),
+        _walk(LLDP_SYS_NAME_OID),
+        _walk(LLDP_PORT_ID_OID),
+        _walk(LLDP_PORT_DESC_OID),
+        _walk(LLDP_SYS_DESC_OID),
+        _walk(LLDP_MAN_ADDR_OID),
         _walk(ospf_nbr_rtr_id_base),
         _walk(ospf_nbr_state_base),
         _walk(bgp_peer_state_base),
         _walk(bgp_peer_remote_as_base),
     )
+
+    # When the interface counters were read (the rate interval runs read to read).
+    counters_read_at = datetime.now(UTC).isoformat()
 
     LOGGER.info(
         "topology: SNMP walks complete for %s - CDP:%d LLDP:%d OSPF:%d BGP:%d ifStats:%d",
@@ -1303,9 +1460,11 @@ async def _walk_neighbors(
             if_index_map[parts[1]] = str(val)
 
     # ── Interface counter stats ──
-    # Prefer 64-bit counters, fall back to 32-bit
-    in_octets_raw = hc_in or lo_in
-    out_octets_raw = hc_out or lo_out
+    # Prefer 64-bit counters, fall back to 32-bit, both directions from the
+    # same width (a rate never mixes them).
+    counter_bits = 64 if hc_in and hc_out else 32
+    in_octets_raw = hc_in if counter_bits == 64 else lo_in
+    out_octets_raw = hc_out if counter_bits == 64 else lo_out
     # Prefer ifHighSpeed (Mbps), fall back to ifSpeed (bps -> Mbps)
     if not high_speed_raw:
         effective_speed = speed_raw
@@ -1323,8 +1482,9 @@ async def _walk_neighbors(
     out_by_idx = by_last_index(out_octets_raw)
     speed_by_idx = by_last_index(effective_speed)
     for idx in all_if_indexes:
-        in_val = 0
-        out_val = 0
+        # None: the walk did not return the counter (never stored as 0).
+        in_val: int | None = None
+        out_val: int | None = None
         speed_mbps = 0
         if idx in in_by_idx:
             try:
@@ -1351,103 +1511,30 @@ async def _walk_neighbors(
                 "if_speed_mbps": speed_mbps,
                 "in_octets": in_val,
                 "out_octets": out_val,
+                "counter_bits": counter_bits,
+                "read_at": counters_read_at,
             }
         )
 
-    # ── CDP Neighbor Parsing ──
-    for oid, device_name_val in cdp_device_ids.items():
-        suffix = oid[len(cdp_device_id_base) :]
-        if not suffix:
-            continue
-        parts = suffix.lstrip(".").split(".")
-        if_index = parts[0] if parts else ""
-        local_iface = if_index_map.get(if_index, f"ifIndex-{if_index}")
-
-        remote_name = _snmp_str(device_name_val)
-        if "(" in remote_name:
-            remote_name = remote_name.split("(")[0].strip()
-
-        addr_oid = cdp_address_base + suffix
-        port_oid = cdp_port_base + suffix
-        plat_oid = cdp_platform_base + suffix
-
-        remote_ip = ""
-        if addr_oid in cdp_addresses:
-            remote_ip = _parse_cdp_address(cdp_addresses[addr_oid])
-
-        remote_port = _snmp_str(cdp_ports.get(port_oid, ""))
-        platform = _snmp_str(cdp_platforms.get(plat_oid, ""))
-
-        neighbors.append(
+    # ── CDP / LLDP Neighbor Parsing ──
+    neighbors.extend(
+        parse_cdp_lldp_neighbors(
+            host_id,
+            ip_address,
+            if_index_map,
             {
-                "source_host_id": host_id,
-                "source_ip": ip_address,
-                "local_interface": local_iface,
-                "remote_device_name": remote_name,
-                "remote_ip": remote_ip,
-                "remote_interface": remote_port,
-                "protocol": "cdp",
-                "remote_platform": platform,
-            }
+                CDP_DEVICE_ID_OID: cdp_device_ids,
+                CDP_ADDRESS_OID: cdp_addresses,
+                CDP_PORT_OID: cdp_ports,
+                CDP_PLATFORM_OID: cdp_platforms,
+                LLDP_SYS_NAME_OID: lldp_names,
+                LLDP_PORT_ID_OID: lldp_port_ids,
+                LLDP_PORT_DESC_OID: lldp_port_descs,
+                LLDP_SYS_DESC_OID: lldp_sys_descs,
+                LLDP_MAN_ADDR_OID: lldp_man_addrs,
+            },
         )
-
-    # ── LLDP Neighbor Parsing ──
-    lldp_addr_map: dict[str, str] = {}
-    for oid, val in lldp_man_addrs.items():
-        suffix = oid[len(lldp_man_addr_base) :]
-        parts = suffix.lstrip(".").split(".")
-        if len(parts) >= 3:
-            key = f"{parts[0]}.{parts[1]}.{parts[2]}"
-            try:
-                raw = bytes(val)
-                if len(raw) == 4:
-                    lldp_addr_map[key] = socket.inet_ntoa(raw)
-            except Exception as exc:
-                LOGGER.debug(
-                    "topology: failed to parse LLDP management address from %s (oid %s): %s", ip_address, oid, exc
-                )
-
-    for oid, sys_name_val in lldp_names.items():
-        suffix = oid[len(lldp_sys_name_base) :]
-        if not suffix:
-            continue
-        parts = suffix.lstrip(".").split(".")
-        local_port_num = parts[1] if len(parts) >= 2 else ""
-        lldp_key = ".".join(parts[:3]) if len(parts) >= 3 else suffix.lstrip(".")
-
-        local_iface = if_index_map.get(local_port_num, f"port-{local_port_num}")
-        remote_name = _snmp_str(sys_name_val)
-
-        port_id_oid = lldp_port_id_base + suffix
-        port_desc_oid = lldp_port_desc_base + suffix
-        sys_desc_oid = lldp_sys_desc_base + suffix
-
-        remote_port_raw = _snmp_str(lldp_port_ids.get(port_id_oid, ""))
-        remote_port_desc = _snmp_str(lldp_port_descs.get(port_desc_oid, ""))
-        remote_port = remote_port_desc or remote_port_raw
-
-        sys_desc = _snmp_str(lldp_sys_descs.get(sys_desc_oid, ""))
-        remote_ip = lldp_addr_map.get(lldp_key, "")
-
-        already_found = any(
-            n["remote_device_name"].lower() == remote_name.lower() and n["local_interface"] == local_iface
-            for n in neighbors
-        )
-        if already_found:
-            continue
-
-        neighbors.append(
-            {
-                "source_host_id": host_id,
-                "source_ip": ip_address,
-                "local_interface": local_iface,
-                "remote_device_name": remote_name or f"lldp-{remote_port_raw}",
-                "remote_ip": remote_ip,
-                "remote_interface": remote_port,
-                "protocol": "lldp",
-                "remote_platform": sys_desc[:200] if sys_desc else "",
-            }
-        )
+    )
 
     # ── OSPF Neighbor Parsing ──
     for oid, rtr_id_val in ospf_rtr_ids.items():

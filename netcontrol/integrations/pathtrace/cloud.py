@@ -60,12 +60,15 @@ from netcontrol.integrations.pathtrace.model import (
     BLOCKED,
     INFO,
     NAT,
+    NOTE,
     OK,
     PARTIAL,
     ROUTE,
     SECURITY_GROUP,
     UNKNOWN,
+    contains,
     item,
+    net,
     show,
     worst,
 )
@@ -148,12 +151,18 @@ class CloudAdapter:
         # The public addresses of the instances, but those of a device the
         # trace follows itself (its own block says what it does with them).
         self.public = public_addresses(owners() if callable(owners) else {}, set(self.carriers))
+        # VPC or VNet id -> its ranges. A GCP network has none of its own: its subnets are all it holds.
+        ranges = getattr(engine, "network_ranges", None)
+        self.ranges = {
+            rid: [c for c in map(net, cidrs) if c is not None]
+            for rid, cidrs in (ranges() if callable(ranges) else {}).items()
+        }
         # The managed services, and the public frontends delivered to one of their private addresses.
         self.services = managed.index(engine)
         for public, private, service in self.services.paired():
             self.public.setdefault(public, (private, service.network, managed.owner(service, public)))
 
-    def _node_of(self, network: str) -> str:
+    def node_of(self, network: str) -> str:
         return f"vnet:{network}" if self.azure else f"vpc:{network}"
 
     def public_networks(self) -> dict[str, tuple[str, str]]:
@@ -162,17 +171,17 @@ class CloudAdapter:
         public addresses of the instances, of the managed services and of
         the Azure Firewalls."""
         found = {
-            public: (self._node_of(network), str(owner.get("label") or owner.get("name") or owner.get("rid")))
+            public: (self.node_of(network), str(owner.get("label") or owner.get("name") or owner.get("rid")))
             for public, (_private, network, owner) in self.public.items()
         }
         for public, service in self.services.frontends.items():
             if service.network and public not in found:
-                found[public] = (self._node_of(service.network), service.label)
+                found[public] = (self.node_of(service.network), service.label)
         for public, firewall in self.services.dnat.items():
             network = str((firewall.get("meta") or {}).get("vnet_id") or "")
             if network and public not in found:
                 name = firewall.get("name") or firewall.get("rid")
-                found[public] = (self._node_of(network), f"Azure Firewall {name}")
+                found[public] = (self.node_of(network), f"Azure Firewall {name}")
         return found
 
     # ── Places ─────────────────────────────────────────────────────────────
@@ -189,6 +198,23 @@ class CloudAdapter:
             return self.locate(network, network_id)["subnet"] is not None
         except ValueError:
             return False
+
+    def covers(self, network: Any, network_id: str) -> bool:
+        """Whether the VPC or VNet has the address or network: in its range,
+        where its own routes keep it even when no subnet has it, or in a
+        collected subnet."""
+        address = net(network if isinstance(network, str) else show(network))
+        if address is not None and any(contains(c, address) for c in self.ranges.get(network_id, [])):
+            return True
+        return self.holds(network, network_id)
+
+    def interfaces_at(self, address: Any) -> list[tuple[str, str]]:
+        """``(VPC id, what the interface is)`` of each VPC with a collected
+        network interface at the private ``address``, whatever service made
+        it: where a server named only by DNS can be. ``[]`` for a cloud that
+        collects no network interfaces of their own (Azure and GCP)."""
+        found = getattr(self.engine, "interfaces_at", None)
+        return list(found(address if isinstance(address, str) else show(address))) if callable(found) else []
 
     def _public_place(self, network: Any) -> dict | None:
         """The place of the private address a public address of an instance
@@ -239,7 +265,8 @@ class CloudAdapter:
         delivery to the address of a collected instance names it in
         ``instance`` (its snapshot node id), and a delivery to the public
         address of one names the private address it went on to in
-        ``translated_dst``. ``entry_network`` is the VPC or VNet
+        ``translated_dst``. ``not_checked`` names what else could refuse the
+        flow and is not collected. ``entry_network`` is the VPC or VNet
         ``entry_address`` is in: a range several of them use is otherwise in
         none. A flow from outside with several candidate sources
         (``flow.src_options``) is checked for each."""
@@ -288,9 +315,9 @@ class CloudAdapter:
         if reply and first and src["subnet"] is None and _host(flow.src):
             # The replies of a public frontend the request ended at.
             service = self.services.frontends.get(show(flow.src))
-            if service is not None and service.network and self._node_of(service.network) in self._nodes:
+            if service is not None and service.network and self.node_of(service.network) in self._nodes:
                 text = f"Replies leave {service.label} from its public frontend {show(flow.src)}, to the internet."
-                segment(self._node_of(service.network)).append(item(ROUTE, INFO, service.label, text))
+                segment(self.node_of(service.network)).append(item(ROUTE, INFO, service.label, text))
                 return {"segments": segments, "kind": "exit", "next": {"internet": True}, "address": ""}
 
         origin = None
@@ -319,7 +346,7 @@ class CloudAdapter:
                 if firewall is not None:
                     return self._dnat(flow, firewall, src, segment, segments)
                 service = self.services.frontends.get(show(flow.dst))
-                if service is not None and service.network and self._node_of(service.network) in self._nodes:
+                if service is not None and service.network and self.node_of(service.network) in self._nodes:
                     return self._frontend(flow, service, segment, segments)
             if dst["subnet"] is None:
                 text = (
@@ -354,11 +381,22 @@ class CloudAdapter:
         """The filters a delivered flow meets at ``dst`` and, at a managed
         service, the listener or rule that takes it."""
         arrived = segment(self.network_node(dst))
+        # An Azure virtual machine reached by its public address.
+        machine = dst.get("instance") if self.azure and not reply and dst["address"] != show(flow.dst) else None
+        if machine is not None and machine.get("resource_type") != "vm":
+            machine = None
+        if machine is not None:
+            arrived.append(_source_seen(flow, unknown if src.get("public_unknown") else ""))
         checked: list[dict] = []
         if src["subnet"] is not dst["subnet"]:
             checked.extend(self._acl(dst, src, False, flow, direction))
         checked.extend(self._groups(dst, src, False, flow, reply))
         arrived.extend(_for_unknown_source(checked, unknown) if src.get("public_unknown") else checked)
+        if machine is not None:
+            name = f"Access list on {self.engine.owner_name(machine)} itself"
+            text = "Not collected, so not checked: the machine can still refuse traffic that Azure lets in."
+            arrived.append(item(NOTE, INFO, name, text))
+            result["not_checked"] = [name]
         if dst.get("service") is not None and not reply:
             public = dst["address"] != show(flow.dst)
             arrived.append(managed.listener_item(dst["service"], flow.protocol, flow.dst_ports, public=public))
@@ -370,7 +408,7 @@ class CloudAdapter:
     def _frontend(self, flow: Any, service: managed.Managed, segment: Any, segments: list) -> dict[str, Any]:
         """A flow from outside to a public frontend of a service that no
         private address of it stands for: it ends at the service, in its network."""
-        home = segment(self._node_of(service.network))
+        home = segment(self.node_of(service.network))
         text = f"{show(flow.dst)} is the public frontend of {service.label}: {self.term} answers on it."
         home.append(item(ROUTE, OK, f"{self.term} {service.kind or 'service'}", text))
         taken = managed.listener_item(service, flow.protocol, flow.dst_ports, public=True)
@@ -385,7 +423,7 @@ class CloudAdapter:
         own private address, which the filters at the destination see."""
         meta = firewall.get("meta") or {}
         vnet = str(meta.get("vnet_id") or "")
-        home = segment(self._node_of(vnet) if self._node_of(vnet) in self._nodes else next(iter(self._nodes), ""))
+        home = segment(self.node_of(vnet) if self.node_of(vnet) in self._nodes else next(iter(self._nodes), ""))
         source = "" if src.get("public_unknown") else show(flow.src)
         rule, status, text = managed.dnat_match(meta, show(flow.dst), source, flow.protocol, flow.dst_ports)
         if rule is None:
@@ -546,11 +584,26 @@ def _host(network: Any) -> bool:
     return network.prefixlen == network.max_prefixlen
 
 
+def _source_seen(flow: Any, unknown: str) -> dict:
+    """The source address Azure checks a flow from the internet against: the
+    one it left its own network with, one of several candidates, or not
+    known (``unknown`` says why)."""
+    options = [show(option) for option in getattr(flow, "src_options", ()) or ()]
+    if unknown:
+        text = f"{unknown.rstrip('.')}, so the public address Azure sees is not known."
+    elif len(options) > 1:
+        text = f"Azure sees the traffic come from one of {', '.join(options)}: the network security groups are checked for each."
+    else:
+        text = f"Azure sees the traffic come from {show(flow.src)}: the network security groups are checked against it."
+    return item(NAT, INFO, "Source address Azure sees", text)
+
+
 def _for_unknown_source(found: list[dict], unknown: str) -> list[dict]:
     """The network ACL and security group items of a flow whose source is a
     public address nobody reported (``unknown`` says why). Only a rule for
     every address decides it; one that passes part of the public address
-    space leaves it unknown, and the item lists the rules that would decide."""
+    space leaves it unknown; the item names the closest one and lists the
+    others in ``rules``."""
     lead = unknown.rstrip(".")
     shown: list[dict] = []
     for entry in found:
@@ -595,11 +648,11 @@ def _merged_item(entry: dict, each: list[dict], sources: list[str]) -> dict:
     statuses = [e["status"] for e in each]
     allowed = [s for s, status in zip(sources, statuses, strict=True) if status == OK]
     refused = [(s, e) for s, e in zip(sources, each, strict=True) if e["status"] != OK]
-    found = {k: v for k, v in entry.items() if k != "ports"}
+    found = {k: v for k, v in entry.items() if k not in ("ports", "rules")}
     listed = ", ".join(sources)
     if not refused:
         found["text"] = f"Every address the flow may leave with ({listed}) is allowed. {entry['text']}"
-        return found
+        return _with_rules(found, [entry])
     first, why = refused[0]
     if allowed:
         found["status"] = PARTIAL
@@ -607,13 +660,21 @@ def _merged_item(entry: dict, each: list[dict], sources: list[str]) -> dict:
             f"Allowed from {', '.join(allowed)} only, not from {', '.join(s for s, _e in refused)}, "
             f"so it depends on which address the flow leaves with. For {first}: {why['text']}"
         )
-        return found
+        return _with_rules(found, [why])
     found["status"] = worst(statuses)
     if all(status == BLOCKED for status in statuses):
         found["text"] = f"None of the addresses the flow may leave with ({listed}) is allowed. {why['text']}"
-    else:
-        found["text"] = " ".join(f"For {s}: {e['text']}" for s, e in zip(sources, each, strict=True))
-    return found
+        return _with_rules(found, [why])
+    found["text"] = " ".join(f"For {s}: {e['text']}" for s, e in zip(sources, each, strict=True))
+    return _with_rules(found, each)
+
+
+def _with_rules(found: dict, quoted: list[dict]) -> dict:
+    """``found`` with the other matching rules of the items its text quotes."""
+    rules: list[dict] = []
+    for entry in quoted:
+        rules += [rule for rule in entry.get("rules") or [] if rule not in rules]
+    return {**found, "rules": rules} if rules else found
 
 
 def _item(step: dict) -> dict:
@@ -625,4 +686,6 @@ def _item(step: dict) -> dict:
     )
     if step.get("ports") is not None:
         found["ports"] = step["ports"]
+    if step.get("rules"):
+        found["rules"] = step["rules"]
     return found

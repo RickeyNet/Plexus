@@ -3,20 +3,16 @@ import { useState } from 'react';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
-import {
-  useDeleteGraphTree,
-  useGraphTrees,
-  type GraphTree,
-} from '@/api/graphTemplates';
+import { useDeleteGraphTree } from '@/api/graphTemplates';
+import type { GraphTree, useGraphTrees } from '@/api/graphTemplates';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 
 import { GraphTreeFormModal } from './GraphTreeFormModal';
 import { GraphTreeDetailModal } from './GraphTreeDetailModal';
 
-export function GraphTreesTab() {
+export function GraphTreesTab({ query }: { query: ReturnType<typeof useGraphTrees> }) {
   const { confirm, alert } = useDialogs();
-  const query = useGraphTrees();
   const deleteMut = useDeleteGraphTree();
   const [formMode, setFormMode] = useState<{ mode: 'create' } | { mode: 'edit'; treeId: number } | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);

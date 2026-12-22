@@ -96,6 +96,10 @@ async def _generate(ids: dict[str, int], count: int = 400, seed: int = 5) -> lis
                 "packets": rng.randint(1, 5000),
                 "input_if": rng.randint(1, 6),
                 "output_if": rng.randint(1, 6),
+                "tos": rng.choice([0, 46 << 2, 26 << 2]),
+                "src_as": rng.choice([0, 64500, 64501]),
+                "dst_as": rng.choice([0, 64510, 64511]),
+                "application_id": rng.choice(["", "", "13:453", "13:3"]),
                 "received_at": NOW - age,
             }
         )
@@ -109,8 +113,8 @@ async def _insert(rows: list[dict]) -> None:
         await db.executemany(
             """INSERT INTO flow_records
                (exporter_ip, host_id, flow_type, src_ip, dst_ip, src_port, dst_port, protocol,
-                bytes, packets, input_if, output_if, received_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                bytes, packets, input_if, output_if, tos, src_as, dst_as, application_id, received_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [
                 (
                     r["exporter_ip"],
@@ -125,6 +129,10 @@ async def _insert(rows: list[dict]) -> None:
                     r["packets"],
                     r["input_if"],
                     r["output_if"],
+                    r.get("tos", 0),
+                    r.get("src_as", 0),
+                    r.get("dst_as", 0),
+                    r.get("application_id", ""),
                     _stamp(r["received_at"]),
                 )
                 for r in rows
@@ -161,6 +169,28 @@ def _ranked(rows: list[dict], key, fields: tuple[str, ...], limit: int) -> list[
     ]
 
 
+def _app_key(r: dict) -> str:
+    """The application key of a generated record (no user definitions)."""
+    if r.get("application_id"):
+        return f"a:{r['application_id']}"
+    return f"p:{r['dst_port']}/{r['protocol']}"
+
+
+def _app_rows(rows: list[dict], limit: int) -> list[dict]:
+    """The top applications as ``db.split_app_key`` gives them."""
+    ranked = _ranked(rows, _app_key, ("app_key",), limit)
+    for item in ranked:
+        kind, _, rest = item["app_key"].partition(":")
+        port, _, proto = rest.partition("/")
+        item.update(
+            application_id=rest if kind == "a" else "",
+            definition_id=None,
+            port=int(port) if kind == "p" else 0,
+            protocol=int(proto) if kind == "p" else 0,
+        )
+    return ranked
+
+
 def _bucket(at: datetime, minutes: int) -> str:
     return at.strftime("%Y-%m-%dT%H:") + f"{at.minute // minutes * minutes:02d}:00"
 
@@ -187,8 +217,11 @@ def _reference(rows: list[dict], limit: int = LIMIT, bucket_minutes: int = 5) ->
     return {
         "top_src": _ranked(rows, lambda r: r["src_ip"], ("ip",), limit),
         "top_dst": _ranked(rows, lambda r: r["dst_ip"], ("ip",), limit),
-        "top_applications": _ranked(rows, lambda r: (r["dst_port"], r["protocol"]), ("port", "protocol"), limit),
+        "top_applications": _app_rows(rows, limit),
         "top_conversations": _ranked(rows, lambda r: (r["src_ip"], r["dst_ip"]), ("src_ip", "dst_ip"), limit),
+        "top_dscp": _ranked(rows, lambda r: r.get("tos", 0) // 4, ("dscp",), limit),
+        "top_src_as": _ranked(rows, lambda r: r.get("src_as", 0), ("asn",), limit),
+        "top_dst_as": _ranked(rows, lambda r: r.get("dst_as", 0), ("asn",), limit),
         "top_interfaces": interfaces,
         "timeline": [
             {"bucket": b, "total_bytes": v[0], "total_packets": v[1], "flow_count": v[2]}
@@ -272,6 +305,68 @@ async def test_scope_and_host_filters_apply_to_every_view():
     # A scope of no groups sees nothing.
     empty = await db_module.get_flow_overview(hours=6, limit=LIMIT, group_ids=[])
     assert all(rows == [] for rows in empty.values())
+
+
+async def test_overview_cut_to_one_interface_of_a_host():
+    """MP-07: ``if_index`` keeps the flows that entered or left on that
+    interface of the host, in every view."""
+    await db_module.init_db()
+    ids = await _hosts()
+    rows = await _generate(ids)
+    host = ids["edge-a"]
+    found = _plain(await db_module.get_flow_overview(host_id=host, hours=6, limit=LIMIT, if_index=3))
+    expected = _reference(
+        [r for r in _within(rows, 6) if r["host_id"] == host and 3 in (r["input_if"], r["output_if"])]
+    )
+    assert found == expected
+    assert found["top_src"]
+    # A window past the raw records is still read from them (the hourly
+    # summaries keep no interface per talker).
+    long = await db_module.get_flow_overview(host_id=host, hours=72, limit=LIMIT, if_index=3, raw_hours=48)
+    assert sum(p["flow_count"] for p in long["timeline"]) == len(
+        [r for r in rows if r["host_id"] == host and 3 in (r["input_if"], r["output_if"])]
+    )
+
+
+async def test_overview_endpoint_finds_the_interface_by_name(monkeypatch):
+    """MP-07: ``if_name`` is matched as the interface rules match a name
+    (case, spaces and abbreviations), the window is cut to the raw records
+    and the reply names the interface; an unknown name is a 404 and an
+    interface without its host a 400."""
+    await db_module.init_db()
+    ids = await _hosts()
+    rows = await _generate(ids, count=150)
+    host = ids["edge-b"]
+    await db_module.replace_flow_interface_names(
+        host, "opnsense", [{"if_index": 4, "device": "igb1", "name": "GigabitEthernet0/4"}]
+    )
+    monkeypatch.setattr(flow_collector, "_flow_scope", AsyncMock(return_value={}))
+    monkeypatch.setattr(flow_collector, "lookup_flow_asns", AsyncMock(return_value={}))
+    monkeypatch.setitem(flow_collector.FLOW_COLLECTOR_CONFIG, "retention_hours", 48)
+
+    reply = await flow_collector.api_flow_overview(
+        host_id=host, hours=720, limit=LIMIT, bucket_minutes=60, parts="timeline", if_name="gi0/4", if_index=None
+    )
+    assert reply["interface"] == {"if_index": 4, "if_name": "GigabitEthernet0/4"}
+    assert (reply["hours"], reply["source"]) == (48, "raw")
+    assert sum(p["flow_count"] for p in reply["timeline"]) == len(
+        [r for r in rows if r["host_id"] == host and 4 in (r["input_if"], r["output_if"])]
+    )
+    by_index = await flow_collector.api_flow_overview(
+        host_id=host, hours=6, limit=LIMIT, bucket_minutes=5, parts="timeline", if_name="", if_index=4
+    )
+    assert by_index["interface"] == {"if_index": 4, "if_name": "GigabitEthernet0/4"}
+    whole = await flow_collector.api_flow_overview(
+        host_id=host, hours=6, limit=LIMIT, bucket_minutes=5, parts="timeline", if_name="", if_index=None
+    )
+    assert whole["interface"] is None
+
+    for host_id, name, status in ((host, "Gi0/9", 404), (None, "Gi0/4", 400)):
+        with pytest.raises(HTTPException) as caught:
+            await flow_collector.api_flow_overview(
+                host_id=host_id, hours=6, limit=LIMIT, bucket_minutes=5, parts="", if_name=name, if_index=None
+            )
+        assert caught.value.status_code == status
 
 
 async def test_window_bounds_short_and_long():
@@ -385,7 +480,7 @@ async def test_overview_endpoint_enriches_and_keeps_the_scope(monkeypatch):
     assert all(r["protocol_name"] == "" for r in reply["top_src"] + reply["top_dst"])
     assert {r["service_name"] for r in reply["top_applications"]} <= {
         flow_collector.PORT_SERVICES.get(p, f"port-{p}") for p in (22, 53, 80, 123, 443, 8443)
-    }
+    } | {"application 13:453", "application 13:3"}
     assert all("if_name" in r for r in reply["top_interfaces"])
     assert sum(p["flow_count"] for p in reply["timeline"]) == len(
         [r for r in _within(rows, 6) if r["host_id"] == ids["edge-b"]]
@@ -396,7 +491,7 @@ async def test_overview_endpoint_enriches_and_keeps_the_scope(monkeypatch):
 async def test_aggregation_cycle_writes_no_summaries_and_drains_old_ones(monkeypatch):
     await db_module.init_db()
     await _generate(await _hosts(), count=50)
-    old = _stamp(NOW - timedelta(days=40))
+    old = _stamp(NOW - timedelta(days=flow_collector.FLOW_COLLECTOR_CONFIG["summary_retention_days"] + 10))
     recent = _stamp(NOW - timedelta(days=1))
     for created in (old, recent):
         await _execute(

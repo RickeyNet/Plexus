@@ -9,6 +9,7 @@ import {
   type GraphTemplateItem,
 } from '@/api/graphTemplates';
 import { parseBoundedInt } from '@/lib/numberInput';
+import { useCustomMetricOptions } from '@/pages/Monitoring/useCustomMetricOptions';
 
 import { CONSOLIDATIONS, LINE_TYPES, METRIC_SUGGESTIONS, withCurrentOption } from './helpers';
 
@@ -29,6 +30,7 @@ interface Props {
  */
 export function GraphTemplateItemModal({ templateId, item, nextSortOrder, onClose }: Props) {
   const formId = useId();
+  const customMetrics = useCustomMetricOptions();
   const createMut = useCreateGraphTemplateItem();
   const updateMut = useUpdateGraphTemplateItem();
 
@@ -102,6 +104,7 @@ export function GraphTemplateItemModal({ templateId, item, nextSortOrder, onClos
             />
             <datalist id={`${formId}-metrics`}>
               {METRIC_SUGGESTIONS.map((m) => <option key={m} value={m} />)}
+              {customMetrics.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </datalist>
             <FieldError>{metricError}</FieldError>
           </div>

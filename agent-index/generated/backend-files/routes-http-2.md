@@ -6,6 +6,11 @@
 
 ## netcontrol/routes/ (continued)
 
+- `source_status.py`: Status-only reads of the topology sources.
+- `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
+- `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").
+- `sync.py`: Sync framework API: connections, jobs, runs (with per-object entries), dry runs and runs now.
+- `synthetic_probes.py`: Synthetic probes: the API, the scheduler and the alerts (docs/service-monitoring.md).
 - `syslog_rules.py`: Syslog alert rules API: ``/api/monitoring/syslog-rules``, and the SNMP trap rules: ``/api/monitoring/trap-rules`` (the built-in ones with t…
 - `templates.py`: templates.py -- Template CRUD routes.
 - `tls_certificates.py`: Certificate inventory: the API, the scheduler and the alerts (docs/certificate-monitoring.md).
@@ -15,6 +20,7 @@
 - `topology_monitoring.py`: Monitoring state for the topology status overlay.
 - `topology_sla.py`: SLA targets of topology (API-collected) entities.
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
+- `topology_views.py`: Saved map views of the topology page.
 - `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
 - `validation_rules.py`: Data validation rules admin API: ``/api/validation-rules``.
 - `vendor_alerts.py`: Vendor alert feeds: near-real-time alerts read from a vendor's API feed.

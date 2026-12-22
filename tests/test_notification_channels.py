@@ -472,6 +472,8 @@ async def test_the_highest_severity_notice_is_sent_first(monkeypatch):
     _start(rt)
     assert await _wait(lambda: len(sent) == 4)
     assert sent == [3, 1, 4, 2]
+    # The last send deletes its stored notice after deliver() returns.
+    await asyncio.gather(*rt.sending)
     assert await _outbox("w") == 0
 
 

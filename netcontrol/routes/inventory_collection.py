@@ -48,6 +48,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
+from netcontrol import endpoint_watch
 from netcontrol.drivers import (
     Driver,
     DriverCapabilityError,
@@ -56,8 +57,10 @@ from netcontrol.drivers import (
     get_driver,
     supports_cli,
 )
+from netcontrol.endpoint_tracking import has_link
 from netcontrol.integrations.pathtrace.platforms import interface_addresses
 from netcontrol.integrations.pathtrace.route_tables import interface_key
+from netcontrol.interface_rules import normalize_interface_name
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, may_send_credential
 from netcontrol.object_scope import ObjectScope, request_scope, require_group, require_host_ids, scoped
 from netcontrol.routes import background_jobs
@@ -407,6 +410,8 @@ async def _store_host(host: dict, outcome: dict[str, Any], rename_lock: asyncio.
         stored["vlans"] = True
     if outcome.get("interfaces") is not None:
         await db.replace_interface_inventory_by_name(host_id, outcome["interfaces"])
+        use = {normalize_interface_name(str(i["name"])): has_link(i.get("oper_state")) for i in outcome["interfaces"]}
+        await db.record_port_use(host_id, use)
         stored["interfaces"] = True
     if outcome.get("neighbors") is not None:
         await _store_neighbors(host, outcome["neighbors"])
@@ -515,6 +520,8 @@ async def _run_collection(job_id: str, hosts: list[dict], credential: dict, user
                 LOGGER.warning("inventory collection: target host id resolution failed: %s", redact_value(str(exc)))
         if counts["collected"]:
             invalidate_topology_cache()
+        if counts["macs"]:
+            await endpoint_watch.after_collection()
         errors.sort(key=lambda e: (str(e["hostname"]), str(e["ip_address"])))
         result = {
             "hosts": total,

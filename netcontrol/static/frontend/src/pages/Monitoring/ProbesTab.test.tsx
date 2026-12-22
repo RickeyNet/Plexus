@@ -293,6 +293,13 @@ describe('ProbeResultsModal', () => {
     expect(html).toContain('Last 30 days');
   });
 
+  it('opens the trace of the way its check takes', () => {
+    const html = inRouter(<ProbeResultsModal probe={probe({ trace_source: '192.0.2.50' })} onClose={() => {}} />);
+    expect(html).toContain('href="/topology?trace_src=192.0.2.50&amp;trace_dst=portal.example.com&amp;trace_traffic=tcp%2F443"');
+    const resolver = probe({ probe_type: 'dns', target: 'www.example.com' });
+    expect(inRouter(<ProbeResultsModal probe={resolver} onClose={() => {}} />)).not.toContain('/topology');
+  });
+
   it('shows what an application reported', () => {
     state.results = { probe_id: 9, hours: 24, results: [], summary: { checks: 0, up_checks: 0, uptime_pct: null, latency_avg_ms: null, latency_max_ms: null, packet_loss_avg_pct: null } };
     const html = inRouter(<ProbeResultsModal probe={haProbe()} onClose={() => {}} />);

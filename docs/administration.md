@@ -191,6 +191,16 @@ to present it.
 **Theme** and **Space Depth Intensity** (**Off**, **Low**, **Medium**,
 **High**). Changes apply at once and are saved in this browser only.
 
+**Try the new interface** (a checkbox at the bottom of the tab) switches the
+app to the new layout in this browser: a top bar with the sections
+**Dashboard**, **Assets**, **Observe**, **Change** and **Settings**, and a row
+of that section's pages under it, in place of the sidebar. The pages, tabs,
+buttons and permissions are the same; only the layout changes. The sidebar
+stays the default. To go back, clear **Try the new interface** on
+**Settings > Appearance**; the sidebar returns at once. The
+choice is kept in this browser only, so other browsers and other users keep
+the layout they chose.
+
 ### Authentication
 
 - **Login Rules.** **Max attempts** (default 5) failed logins from one
@@ -609,6 +619,9 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
 - **Topology Discovery:** **Enable scheduled topology discovery** and
   **Interval (seconds)**, then **Save Schedule**. **Run Now** runs one
   discovery.
+- **MAC Tracking:** **Collect MAC and ARP tables on a schedule** and
+  **Interval (seconds)** (default 1800), then **Save Schedule**. See
+  [Collect on a schedule](network-tools.md#collect-on-a-schedule).
 - **Discovery Crawl:** the seed groups and devices, **Hop limit**,
   **Address ranges**, **Device limit** and **Crawl on a schedule**, then
   **Save Crawl**; **Crawl Now** crawls once. **Crawl finds** lists the
@@ -621,7 +634,7 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
   Bridge ID** (for example `32768.aabb.ccdd.eeff`) and **Expected
   Hostname**, then **Save Policy**.
 
-Both schedules are off by default with a 3600-second interval. The server
+The topology and STP schedules are off by default with a 3600-second interval. The server
 keeps both intervals between 300 and 86400 seconds, even though the form
 accepts 60.
 

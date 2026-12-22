@@ -63,6 +63,7 @@ MODULES = (
     "netcontrol/integrations/pathtrace/engine.py",
     "netcontrol/integrations/pathtrace/model.py",
     "netcontrol/integrations/pathtrace/offline.py",
+    "netcontrol/integrations/pathtrace/policy_routes.py",
     "netcontrol/integrations/pathtrace/ports.py",
     "netcontrol/integrations/pathtrace/services.py",
     "netcontrol/integrations/traffic.py",
@@ -117,11 +118,14 @@ def export_trace(trace: dict[str, Any], node_ids: set[str], edge_ids: dict[str, 
     for end in ("source", "destination"):
         if isinstance(out.get(end), dict):
             out[end]["node"] = node(out[end].get("node"))
-    for direction in ("request", "reply"):
-        for each in (out.get(direction) or {}).get("hops") or []:
-            each["node"] = node(each.get("node"))
-            gid = each.get("edge")
-            each["edge"] = edge_ids.get(str(gid)) if gid is not None else None
+    for name in ("request", "reply"):
+        direction = out.get(name) or {}
+        # The path shown and the other equal-cost ones.
+        for path in (direction, *(direction.get("paths") or [])):
+            for each in path.get("hops") or []:
+                each["node"] = node(each.get("node"))
+                gid = each.get("edge")
+                each["edge"] = edge_ids.get(str(gid)) if gid is not None else None
     return out
 
 

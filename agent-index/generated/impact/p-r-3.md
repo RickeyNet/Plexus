@@ -4,6 +4,27 @@
 
 Tables from p to r (part 3 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `rest_pollers`
+
+- Created in: base schema, 0214_rest_pollers
+- Queries (5):
+  - `routes/db/metrics.py`: `create_rest_poller`, `delete_rest_poller`, `get_rest_poller`, `list_rest_pollers`, `update_rest_poller`
+- Callers (7):
+  - `netcontrol/rest_pollers.py:_load_pollers` uses `list_rest_pollers`
+  - `netcontrol/routes/rest_pollers.py:create_rest_poller_api` uses `create_rest_poller` · `POST /api/rest-pollers` ← `api/restPollers.ts:useCreateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
+  - `netcontrol/routes/rest_pollers.py:delete_rest_poller_api` uses `delete_rest_poller` · `DELETE /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useDeleteRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
+  - `netcontrol/routes/rest_pollers.py:get_rest_poller_api` uses `get_rest_poller` · `GET /api/rest-pollers/{poller_id}`
+  - `netcontrol/routes/rest_pollers.py:list_rest_pollers_api` uses `list_rest_pollers` · `GET /api/rest-pollers` ← `api/restPollers.ts:useRestPollers` (used by `pages/Monitoring/RestPollersPanel.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`)
+  - `netcontrol/routes/rest_pollers.py:test_rest_poller_api` uses `get_rest_poller` · `POST /api/rest-pollers/{poller_id}/test` ← `api/restPollers.ts:useTestRestPoller` (used by `pages/Monitoring/RestPollersPanel.tsx`)
+  - `netcontrol/routes/rest_pollers.py:update_rest_poller_api` uses `get_rest_poller`, `update_rest_poller` · `PUT /api/rest-pollers/{poller_id}` ← `api/restPollers.ts:useUpdateRestPoller` (used by `pages/Monitoring/RestPollerModal.tsx`)
+- Candidate tests: `tests/test_rest_pollers.py`
+
+## `rirs`
+
+- Created in: 0110_add_ipam_and_device_model_gaps
+- Queries: none found (its SQL may be composed at run time)
+- Callers: none
+
 ## `risk_analyses`
 
 - Created in: base schema
@@ -18,7 +39,7 @@ Tables from p to r (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/risk_analysis.py:require_risk_analysis` uses `get_risk_analysis`
   - `netcontrol/routes/risk_analysis.py:run_offline_risk_analysis` uses `create_risk_analysis` · `POST /api/risk-analysis/analyze-offline` ← `api/riskAnalysis.ts:useRunOfflineRiskAnalysis`
   - `netcontrol/routes/risk_analysis.py:run_risk_analysis` uses `create_risk_analysis` · `POST /api/risk-analysis/analyze` ← `api/riskAnalysis.ts:useRunRiskAnalysis`
-- Candidate tests: `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_feature_write_permissions.py`, `tests/test_pagination_limits.py`
+- Candidate tests: `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_feature_write_permissions.py`, `tests/test_pagination_limits.py` (+1)
 
 ## `route_changes`
 
@@ -35,17 +56,18 @@ Tables from p to r (part 3 of 3). Per table, what a change to it moves, first or
 ## `route_snapshots`
 
 - Created in: base schema
-- Queries (5):
-  - `routes/db/monitoring.py`: `create_route_snapshot`, `delete_old_route_snapshots`, `get_latest_route_snapshot`, `get_latest_route_snapshots_for_hosts`, `get_route_snapshots`
-- Callers (7):
+- Queries (7):
+  - `routes/db/monitoring.py`: `create_route_snapshot`, `delete_old_route_snapshots`, `get_latest_route_snapshot`, `get_latest_route_snapshots_for_hosts`, `get_route_snapshot_ids_as_of`, `get_route_snapshots`, `get_route_snapshots_by_ids`
+- Callers (8):
   - `netcontrol/integrations/meraki/enrich.py:collected_sections` uses `get_latest_route_snapshot`
   - `netcontrol/route_monitor.py:recheck_watches` uses `get_latest_route_snapshot`
   - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_latest_route_snapshots_for_hosts`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_route_snapshots`
   - `netcontrol/routes/monitoring.py:monitoring_route_snapshots` uses `get_route_snapshots` · `GET /api/monitoring/routes/{host_id}` ← `api/monitoring.ts:useMonitoringRouteSnapshots` (used by `pages/Monitoring/RouteSnapshotsModal.tsx`)
+  - `netcontrol/routes/past_paths.py:_hosts` uses `get_route_snapshot_ids_as_of`, `get_route_snapshots_by_ids`
   - `netcontrol/routes/route_capture.py:store_route_snapshot` uses `create_route_snapshot`, `get_latest_route_snapshot`
   - `netcontrol/routes/route_monitoring.py:get_host_routes` uses `get_latest_route_snapshot` · `GET /api/monitoring/hosts/{host_id}/routes` ← `api/routeMonitor.ts:useHostRoutes` (used by `pages/DeviceDetail/RoutesTab.tsx`)
-- Candidate tests: `tests/test_opnsense_live_trace.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_forwarding_cache.py`, `tests/test_retention_latest_rows.py`, `tests/test_monitoring.py`, `tests/test_path_trace.py` (+1)
+- Candidate tests: `tests/test_opnsense_live_trace.py`, `tests/test_saved_paths.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_forwarding_cache.py`, `tests/test_retention_latest_rows.py`, `tests/test_monitoring.py` (+3)
 
 ## `route_targets`
 

@@ -107,6 +107,9 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .trace .t-dir { margin-top: 6px; }
 .trace .t-hop, .trace .t-item { display: flex; gap: 6px; margin-top: 3px; }
 .trace .t-item { margin-left: 20px; margin-top: 1px; }
+.trace .t-item details { border: 0; }
+.trace .t-item summary { padding: 0; font-weight: 400; }
+.trace .t-item ul { margin: 0; padding-left: 18px; }
 .trace .t-mark { min-width: 1em; text-align: center; flex: none; }
 .trace .t-btn { margin-left: 8px; padding: 1px 8px; font-size: 12px; white-space: normal; text-align: left; }
 .c-ok { color: var(--online); } .c-bad { color: var(--offline); } .c-warn { color: var(--alerting); } .c-muted { color: var(--muted); }
@@ -1050,7 +1053,26 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (direction.summary && direction.summary !== overall) head.appendChild(el('span', 'c-muted', ' · ' + direction.summary));
     if (ports && ports !== overallPorts) head.appendChild(el('span', 'c-muted', ' · Ports: ' + ports + '.'));
     box.appendChild(head);
-    (direction.hops || []).forEach(function (hop, index) {
+    traceHops(box, direction.hops);
+    // The other equal-cost paths, each under what it takes where they part.
+    (direction.paths || []).forEach(function (path) {
+      var more = el('details'), line = el('summary', null, 'Equal-cost path, ' + path.label + ': '), pv = verdictLabel(path.verdict);
+      line.appendChild(el('span', pv[1], pv[0])); more.appendChild(line);
+      more.appendChild(el('div', 'c-muted', path.summary || ''));
+      traceHops(more, path.hops);
+      box.appendChild(more);
+    });
+    return box;
+  }
+  // Same words as itemRuleText of the Topology page.
+  var RULE_APPLIES = { all: 'all of this traffic', part: 'part of this traffic', other_traffic: 'other traffic only' };
+  function itemRuleText(rule) {
+    return rule.rule + ' · ' + rule.action + ' · ' + RULE_APPLIES[rule.applies] + (rule.note ? '. ' + rule.note : '');
+  }
+  // The longest ports line an item shows without being opened, as on the Topology page.
+  var SHORT_PORTS = 60;
+  function traceHops(box, hops) {
+    (hops || []).forEach(function (hop, index) {
       var mark = statusMark(hop.status), line = el('div', 't-hop');
       line.appendChild(el('span', 't-mark ' + mark[1], mark[0]));
       line.appendChild(el('strong', null, hopTitle(hop, index)));
@@ -1061,11 +1083,22 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         text.appendChild(el('span', 'c-muted', stageLabel(item.stage) + ' · '));
         text.appendChild(el('strong', null, (item.where || '') + ':'));
         text.appendChild(document.createTextNode(' ' + (item.text || '')));
-        if (item.ports) text.appendChild(el('span', 'c-muted', ' Ports: ' + portsText(item.ports) + '.'));
+        var ports = portsText(item.ports), longPorts = !!ports && ports.length > SHORT_PORTS, rules = item.rules || [];
+        if (ports && !longPorts) text.appendChild(el('span', 'c-muted', ' Ports: ' + ports + '.'));
+        if (rules.length || longPorts) {
+          var others = el('details');
+          others.appendChild(el('summary', 'c-muted', rules.length ? 'Other matching rules (' + rules.length + ')' : 'All ports'));
+          if (rules.length) {
+            var list = el('ul');
+            rules.forEach(function (rule) { list.appendChild(el('li', null, itemRuleText(rule))); });
+            others.appendChild(list);
+          }
+          if (longPorts) others.appendChild(el('div', 'c-muted', 'Ports: ' + ports + '.'));
+          text.appendChild(others);
+        }
         row.appendChild(text); box.appendChild(row);
       });
     });
-    return box;
   }
   // A leg's trace as the Topology page shows it, or a note on why it has none.
   function traceBody(section) {
@@ -1182,7 +1215,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         var lit = traced ? markTrace(pathReversed[key] && traced.backward ? traced.backward : traced.forward) : false;
         // An internet application is not on the map: only its trace is shown.
         if (!from.n || !to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: false, internet: true, notes: [], traced: traced, lit: lit, ends: ends }); continue; }
-        if (from.n === to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: true, notes: [], traced: traced, lit: lit }); continue; }
+        if (from.n === to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: true, notes: [], traced: traced, lit: lit, ends: ends }); continue; }
         var reach = reachFrom[from.n.id] || (reachFrom[from.n.id] = shortestFrom(from.n));
         var hops = [], tunnels = 0, at = reach[to.n.id];
         while (at) {
@@ -1345,15 +1378,23 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     return { addr: ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0, len: len };
   }
   function v4Prefix(addr, len) { return len === 0 ? 0 : addr >>> (32 - len); }
-  // The most specific subnets containing the typed address or network.
+  // The most specific subnets containing the typed address or network; when
+  // one is a cloud network's (a VPC or VNet), the best of every other cloud
+  // network that holds it too (findSubnets of the Topology page).
+  function isCloudSubnet(s) { return s.kind === 'subnet' || s.kind === 'host'; }
   function findSubnets(text) {
-    var q = parseV4(text), best = -1, found = [];
+    var q = parseV4(text), best = -1, found = [], clouds = {}, held = {};
     if (!q) return found;
     subnets.forEach(function (s) {
       var net = parseV4(s.cidr);
       if (!net || net.len > q.len || v4Prefix(net.addr, net.len) !== v4Prefix(q.addr, net.len)) return;
+      if (isCloudSubnet(s) && (!clouds[s.node_id] || net.len > clouds[s.node_id].len)) clouds[s.node_id] = { len: net.len, s: s };
       if (net.len > best) { best = net.len; found = [s]; } else if (net.len === best) found.push(s);
     });
+    if (found.some(isCloudSubnet)) {
+      found.forEach(function (s) { held[s.node_id] = true; });
+      Object.keys(clouds).forEach(function (id) { if (!held[id]) found.push(clouds[id].s); });
+    }
     return found;
   }
   // The host of a pasted URL, UNC path, NFS mount or host:port, else the text
@@ -1397,6 +1438,23 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     });
     return first.concat(rest).slice(0, 12);
   }
+  // Where a subnet is, a cloud network with its account (subnetPlace of the Topology page).
+  function subnetPlace(s) {
+    var site = s.site_name || '';
+    return s.account && site && site.indexOf(s.account + ' / ') !== 0 ? s.account + ' / ' + site : site || 'VPN peer';
+  }
+  // The places a typed address is at, each picked with a click (the subnet
+  // list only matches the text typed, so it cannot offer them).
+  function showPlaces(found, typed) {
+    var box = $('p-hosts');
+    box.textContent = ''; $('p-subnet').removeAttribute('list');
+    found.forEach(function (s) {
+      var row = el('div', '', subnetPlace(s));
+      row.appendChild(el('small', '', s.cidr + ' · ' + s.name));
+      row.addEventListener('mousedown', function (ev) { ev.preventDefault(); addSubnetPick(s, typed); });
+      box.appendChild(row);
+    });
+  }
   // The offered hosts under the subnet box, each picked with a click; they
   // take the place of the subnet list while there are some.
   function showHostSuggestions() {
@@ -1427,7 +1485,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     pathMessage = named.length ? named[0].name + ' has ' + named.length + ' addresses (' +
         named.slice(0, 6).map(function (s) { return s.cidr.replace(/\/32$/, ''); }).join(', ') + (named.length > 6 ? ', ...' : '') +
         ') - pick the one to trace below the box.' :
-      found.length ? text + ' exists at ' + found.length + ' sites - pick the one you mean from the list.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+      found.length ? text + ' exists at ' + found.length + ' places - pick the one you mean below the box.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+    if (found.length && !named.length) showPlaces(found, text);
     showPath();
   });
   // The internet application or domain typed text can be traced to, as on

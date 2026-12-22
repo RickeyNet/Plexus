@@ -58,3 +58,4 @@ Tables from i to l (part 4 of 4). Per table, what a change to it moves, first or
   - `netcontrol/poller_health.py:evaluate_poll_loop` uses `get_loop_heartbeats`
   - `netcontrol/poller_health.py:record_pass` uses `record_loop_pass`
   - `netcontrol/poller_health.py:snapshot` uses `get_loop_heartbeats`
+- Candidate tests: `tests/test_poller_health.py`

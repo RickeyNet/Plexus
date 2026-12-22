@@ -670,6 +670,8 @@ def appliance_block(
                     "default",
                     next_hop=str(uplink["gateway"]),
                     interface=str(uplink["interface"]),
+                    # "active": in use, several with load balancing; "ready": standby.
+                    metric=0 if status == "active" else 1,
                     source=f"Default route via {uplink['interface']} ({status})",
                 )
             )

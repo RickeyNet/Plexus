@@ -93,12 +93,103 @@ jobs:
           rm "$GITLEAKS_TARBALL"
           ./gitleaks git --no-banner --redact .
 
+  # The full suite, split over four runners (tests/ci_shards.py: whole test
+  # files, dealt out by test count). Each shard keeps its coverage data for
+  # build-test, which combines them and runs the coverage gates. Backend
+  # changes only; build-test fails when a shard does.
+  test-shard:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    # As in build-test (same image and credentials): the suite DROPs and
+    # re-creates plexus_test and plexus_test_template.
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
+        env:
+          # CI-only ephemeral credentials - not used in any deployed environment
+          POSTGRES_DB: plexus
+          POSTGRES_USER: plexus
+          POSTGRES_PASSWORD: plexus
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U plexus -d plexus"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PLEXUS_TEST_PG_URL: postgresql://plexus:plexus@localhost:5432/plexus_test
+      PLEXUS_TEST_SHARD: ${{ matrix.shard }}/4
+      COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install system dependencies (python-ldap build headers)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev libssl-dev
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+          python -c "import grpc"
+
+      # pytest-xdist workers each clone the template database at the same
+      # time; on Postgres defaults that runs out of shared lock memory
+      # ("out of shared memory"). Service containers take no command line,
+      # so set it with ALTER SYSTEM and restart the container.
+      - name: Size Postgres for parallel test workers
+        run: |
+          pg=${{ job.services.postgres.id }}
+          docker exec "$pg" psql -U plexus -d plexus -c "ALTER SYSTEM SET max_locks_per_transaction = 1024"
+          docker exec "$pg" psql -U plexus -d plexus -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart "$pg"
+          for _ in $(seq 1 30); do
+            docker exec "$pg" pg_isready -U plexus -d plexus && break
+            sleep 1
+          done
+          docker exec "$pg" psql -U plexus -d plexus -tAc "SHOW max_locks_per_transaction"
+
+      # No report here: build-test reports on the four shards together.
+      - name: Tests (shard ${{ matrix.shard }} of 4)
+        run: pytest -n auto --cov=netcontrol --cov=routes --cov-report=
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: .coverage.shard-${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   # On a change with no backend files (Markdown or frontend only) this job
   # runs only the wiki and agent index checks, the repo rule check when an
   # agent doc changed, and the tests for the index, docs/ and frontend
   # sources; everything else is skipped.
   build-test:
-    needs: changes
+    needs: [changes, test-shard]
+    # Runs when the shards failed too, so the static checks still report and
+    # this job fails instead of being skipped (a skipped required check
+    # counts as passed).
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ubuntu-latest
     # actions: read lets the update check ask for the newest passed run.
     permissions:
@@ -159,10 +250,14 @@ jobs:
       - name: Install system dependencies (python-ldap build headers)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev libssl-dev
 
+      # requirements.txt brings grpcio (binary wheels, no system package):
+      # tests/test_telemetry_receiver.py runs a live gRPC dial-out stream on
+      # loopback, and its per-file coverage minimum needs it installed.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
+          python -c "import grpc"
 
       # The Docker image installs only requirements-lock.txt (or, with the
       # cloud SDKs, requirements-cloud-lock.txt), so a package added to
@@ -284,26 +379,29 @@ jobs:
         if: needs.changes.outputs.backend == 'true'
         run: bandit -q -c bandit.yaml -r netcontrol routes templates -ll -ii
 
-      # pytest-xdist workers each clone the template database at the same
-      # time; on Postgres defaults that runs out of shared lock memory
-      # ("out of shared memory"). Service containers take no command line,
-      # so set it with ALTER SYSTEM and restart the container.
-      - name: Size Postgres for parallel test workers
+      # The suite itself runs in the test-shard jobs.
+      - name: Test shards passed
+        if: needs.changes.outputs.backend == 'true' && needs.test-shard.result != 'success'
+        run: |
+          echo "::error::test-shard ended as ${{ needs.test-shard.result }}: read the failed shard's log"
+          exit 1
+
+      - name: Download the shards' coverage data
+        if: needs.changes.outputs.backend == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-shard-*
+          path: coverage-shards
+          merge-multiple: true
+
+      - name: Coverage of the whole suite
         if: needs.changes.outputs.backend == 'true'
         run: |
-          pg=${{ job.services.postgres.id }}
-          docker exec "$pg" psql -U plexus -d plexus -c "ALTER SYSTEM SET max_locks_per_transaction = 1024"
-          docker exec "$pg" psql -U plexus -d plexus -c "ALTER SYSTEM SET max_connections = 300"
-          docker restart "$pg"
-          for _ in $(seq 1 30); do
-            docker exec "$pg" pg_isready -U plexus -d plexus && break
-            sleep 1
-          done
-          docker exec "$pg" psql -U plexus -d plexus -tAc "SHOW max_locks_per_transaction"
-
-      - name: Tests with coverage gate
-        if: needs.changes.outputs.backend == 'true'
-        run: pytest -n auto --cov=netcontrol --cov=routes --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=30
+          ls -la coverage-shards
+          test "$(find coverage-shards -name '.coverage.shard-*' | wc -l)" -eq 4
+          coverage combine coverage-shards
+          coverage json -o coverage.json
+          coverage report --show-missing --fail-under=30
 
       - name: Critical module regression gate
         if: needs.changes.outputs.backend == 'true'
@@ -329,7 +427,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: "npm"

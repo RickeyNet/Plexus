@@ -23,6 +23,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -43,6 +44,7 @@ _LATEST_POLL_OUTER_JOIN = latest_row_lateral("monitoring_polls", "host_id = h.id
 _LATEST_ROUTE_SNAPSHOT_JOIN = latest_row_lateral("route_snapshots", "host_id = h.id", "r")
 
 __all__ = [
+    "search_monitoring_alerts",
     "set_alert_created_hook",
     "set_alert_raised_hook",
     "set_alert_resolved_hook",
@@ -52,8 +54,12 @@ __all__ = [
     "parse_entity_key",
     "create_monitoring_poll",
     "get_latest_monitoring_polls",
+    "get_top_hosts_by_poll_metric",
+    "get_top_flapping_interfaces",
+    "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
     "get_monitoring_poll_history",
+    "get_host_alert_marks",
     "delete_old_monitoring_polls",
     "get_monitoring_summary",
     "create_monitoring_alert",
@@ -90,6 +96,8 @@ __all__ = [
     "get_route_snapshots",
     "get_latest_route_snapshot",
     "get_latest_route_snapshots_for_hosts",
+    "get_route_snapshot_ids_as_of",
+    "get_route_snapshots_by_ids",
     "get_latest_route_snapshot_ids_for_hosts",
     "delete_old_route_snapshots",
     "create_alert_rule",
@@ -182,7 +190,19 @@ _alert_resolved_hook = None  # type: ignore[var-annotated]
 # read by whoever reads the service (``_alert_scope_condition``); every
 # other alert with no host by unrestricted callers only.
 # ``flow``: a flow alert rule with no exporter host (``subject_ref`` the rule id).
-ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert", "system", "service", "entity", "flow")
+# ``saved_path``: a saved path whose trace changed (``subject_ref`` its id).
+# ``endpoint``: a MAC address (``subject_ref``) that appeared, moved or is new.
+ALERT_SUBJECT_KINDS: tuple[str, ...] = (
+    "probe",
+    "path_test",
+    "vendor_alert",
+    "system",
+    "service",
+    "entity",
+    "flow",
+    "saved_path",
+    "endpoint",
+)
 
 
 # The incident grouping (``netcontrol.incidents.group_new_alert``), registered
@@ -415,6 +435,11 @@ def _limit_offset(limit: int | None, offset: int, params: list) -> str:
     return sql
 
 
+def _poll_membership_join(all_hosts: bool, down: str | None) -> str:
+    # Counts and health need no poll columns unless a filter uses them.
+    return "" if all_hosts and down not in POLL_DOWN_SQL else _LATEST_POLL_JOIN
+
+
 async def get_latest_monitoring_polls(
     group_id: int | None = None,
     limit: int | None = 200,
@@ -426,6 +451,8 @@ async def get_latest_monitoring_polls(
     all_hosts: bool = False,
     monitored_by: str | None = None,
     down: str | None = None,
+    health_only: bool = False,
+    host_ids: Iterable[int] | None = None,
 ) -> list[dict]:
     """Return the most recent poll per host, with host info joined, by
     hostname. ``group_ids`` keeps the hosts of those inventory groups
@@ -438,13 +465,27 @@ async def get_latest_monitoring_polls(
     ``off``); ``down`` (``if_down``, ``vpn_down``) keeps the hosts whose
     latest poll has a down interface or VPN tunnel. Each row carries the monitoring mode columns
     (``host_monitoring_mode``, ``group_monitoring_mode``, the source link)
-    and ``monitored_by``."""
+    and ``monitored_by``. For Problems only, ``health_only`` selects just
+    the host and group ids in list order; ``host_ids`` restricts the full
+    read to the requested page without bypassing any filter."""
     detail_cols = ", p.if_details, p.vpn_details, p.route_snapshot" if include_details else ""
     poll_join = _LATEST_POLL_OUTER_JOIN if all_hosts else _LATEST_POLL_JOIN
     db = await _dbcore.get_db(read_only=True)
     try:
         where, params = _latest_polls_where(group_id, group_ids, search, monitored_by, down)
+        host_sql, host_params = group_ids_condition("h.id", host_ids)
+        if host_sql:
+            where += f" AND {host_sql}"
+            params.extend(host_params)
         page_sql = _limit_offset(limit, offset, params)
+        if health_only:
+            poll_join = _poll_membership_join(all_hosts, down)
+            cursor = await db.execute(
+                f"SELECT h.id AS host_id, h.group_id FROM hosts h {poll_join}"  # nosec B608 - fixed filters and binds
+                f" WHERE {where} ORDER BY h.hostname, h.id{page_sql}",
+                tuple(params),
+            )
+            return rows_to_list(await cursor.fetchall())
         cursor = await db.execute(
             f"""SELECT p.id, h.id AS host_id, p.cpu_percent, p.memory_percent,
                        p.memory_used_mb, p.memory_total_mb, p.uptime_seconds,
@@ -488,9 +529,7 @@ async def count_latest_monitoring_polls(
     where, params = _latest_polls_where(group_id, group_ids, search, monitored_by, down)
     db = await _dbcore.get_db(read_only=True)
     try:
-        # Every host: no poll join needed to count them, unless the
-        # ``down`` filter reads the poll.
-        poll_join = "" if all_hosts and down not in POLL_DOWN_SQL else _LATEST_POLL_JOIN
+        poll_join = _poll_membership_join(all_hosts, down)
         cursor = await db.execute(
             f"""SELECT COUNT(*) FROM hosts h
                 {poll_join}
@@ -498,6 +537,217 @@ async def count_latest_monitoring_polls(
             tuple(params),
         )
         return int(await fetch_scalar(cursor, 0))
+    finally:
+        await db.close()
+
+
+async def get_host_alert_marks(host_id: int, start: datetime, end: datetime, limit: int = 500) -> list[dict]:
+    """The alerts of one host raised or cleared from ``start`` to ``end``
+    (both kept; no zone: UTC), newest raised first: id, metric, severity,
+    message, ``created_at`` and ``cleared_at``. The host is filtered in SQL
+    before the limit, so a busy fleet never hides this host's alerts.
+
+    An alert that cleared and came back inside the cooldown is one row that
+    was reopened (``monitoring_alert_reopens`` keeps each clear and return),
+    so it comes back as one entry per spell: each raise paired with the clear
+    that ended it, the last one with the row's own ``cleared_at``."""
+    made_from, made_args = _time_compare("created_at", ">=", start)
+    made_to, made_to_args = _time_compare("created_at", "<=", end)
+    cleared_from, cleared_args = _time_compare("cleared_at", ">=", start)
+    cleared_to, cleared_to_args = _time_compare("cleared_at", "<=", end)
+    in_window = f"(({made_from} AND {made_to}) OR (cleared_at IS NOT NULL AND {cleared_from} AND {cleared_to}))"
+    window_args = (*made_args, *made_to_args, *cleared_args, *cleared_to_args)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT id, metric, severity, message, created_at, cleared_at FROM (
+                 SELECT a.id, a.metric, a.severity, a.message, r.cleared_at,
+                        COALESCE(LAG(r.reopened_at) OVER (PARTITION BY r.alert_id ORDER BY r.id),
+                                 a.created_at) AS created_at
+                 FROM monitoring_alerts a
+                 JOIN monitoring_alert_reopens r ON r.alert_id = a.id
+                 WHERE a.host_id = ?
+                 UNION ALL
+                 SELECT a.id, a.metric, a.severity, a.message, a.cleared_at,
+                        (SELECT r.reopened_at FROM monitoring_alert_reopens r
+                         WHERE r.alert_id = a.id ORDER BY r.id DESC LIMIT 1) AS created_at
+                 FROM monitoring_alerts a
+                 WHERE a.host_id = ?
+                   AND EXISTS (SELECT 1 FROM monitoring_alert_reopens r WHERE r.alert_id = a.id)
+                 UNION ALL
+                 SELECT a.id, a.metric, a.severity, a.message, a.cleared_at, a.created_at
+                 FROM monitoring_alerts a
+                 WHERE a.host_id = ?
+                   AND NOT EXISTS (SELECT 1 FROM monitoring_alert_reopens r WHERE r.alert_id = a.id)
+                   AND {in_window.replace("created_at", "a.created_at").replace("cleared_at", "a.cleared_at")}
+               ) spells
+               WHERE {in_window}
+               ORDER BY created_at DESC
+               LIMIT ?""",  # nosec B608 - fragments come from _time_compare on trusted column names
+            (host_id, host_id, host_id, *window_args, *window_args, limit),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+TOP_POLL_METRICS = {"loss": "packet_loss_pct", "response_time": "response_time_ms"}
+
+
+async def get_top_hosts_by_poll_metric(
+    metric: str,
+    start: str,
+    limit: int = 10,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The hosts with the highest average ``loss`` (percent of packets lost)
+    or ``response_time`` (milliseconds) over the polls stored from ``start``
+    (a stored UTC time) until now. Only polls that measured the value count
+    (a poll with no value is skipped, not read as 0); a host with none is
+    left out, and so is a ``loss`` average of 0. Ties by host id.
+    ``group_ids`` keeps the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``ip_address``, ``value`` (average),
+    ``peak_value`` and ``sample_count`` (the polls that measured it)."""
+    column = TOP_POLL_METRICS[metric]
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    having = " HAVING AVG(p.packet_loss_pct) > 0" if metric == "loss" else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT p.host_id,
+                      MAX(h.hostname) AS hostname,
+                      MAX(h.ip_address) AS ip_address,
+                      AVG(p.{column}) AS value,
+                      MAX(p.{column}) AS peak_value,
+                      COUNT(p.{column}) AS sample_count
+               FROM monitoring_polls p
+               JOIN hosts h ON h.id = p.host_id
+               WHERE p.polled_at >= ?
+                 AND p.{column} IS NOT NULL{scope_where}
+               GROUP BY p.host_id{having}
+               ORDER BY value DESC, p.host_id
+               LIMIT ?""",  # nosec B608 - column from a fixed map, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_top_flapping_interfaces(
+    start: str,
+    limit: int = 10,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces that changed between up and down most often from
+    ``start`` (a stored UTC time) until now, from the recorded interface
+    transitions. The first sighting of an interface (from ``unknown``) is not
+    a change; an interface with no change is left out. Most changes first,
+    then the latest change, then host and interface index. ``group_ids`` keeps
+    the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index`` (int, or None when the
+    stored id is not a number), ``if_name`` (named by a sample in the window,
+    else the newest known name, '' when none ever named it), ``flap_count`` and ``last_change_at``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT a.host_id,
+                      MAX(h.hostname) AS hostname,
+                      a.entity_id AS entity_id,
+                      COUNT(*) AS flap_count,
+                      MAX(a.transition_at) AS last_change_at
+               FROM availability_transitions a
+               JOIN hosts h ON h.id = a.host_id
+               WHERE a.entity_type = 'interface'
+                 AND a.old_state <> 'unknown'
+                 AND a.transition_at >= ?{scope_where}
+               GROUP BY a.host_id, a.entity_id
+               ORDER BY flap_count DESC, last_change_at DESC, a.host_id, a.entity_id
+               LIMIT ?""",  # nosec B608 - scope fragment from group_ids_condition, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        names: dict[tuple[int, int], str] = {}
+        host_ids = sorted({int(r["host_id"]) for r in rows})
+        if host_ids:
+            marks = ",".join("?" for _ in host_ids)
+            cursor = await db.execute(
+                f"""SELECT host_id, if_index, MAX(if_name) AS if_name
+                   FROM interface_ts
+                   WHERE sampled_at >= ? AND if_name <> '' AND host_id IN ({marks})
+                   GROUP BY host_id, if_index""",  # nosec B608 - one placeholder per host id
+                (start, *host_ids),
+            )
+            for r in rows_to_list(await cursor.fetchall()):
+                names[(int(r["host_id"]), int(r["if_index"]))] = r["if_name"]
+        # An interface with no named sample in the window keeps its newest known name.
+        for r in rows:
+            entity_id = str(r["entity_id"] or "")
+            key = (int(r["host_id"]), int(entity_id)) if entity_id.isdigit() else None
+            if key is None or key in names:
+                continue
+            cursor = await db.execute(
+                """SELECT if_name FROM interface_ts
+                   WHERE host_id = ? AND if_index = ? AND if_name <> ''
+                   ORDER BY sampled_at DESC LIMIT 1""",
+                key,
+            )
+            found = await cursor.fetchone()
+            if found:
+                names[key] = rows_to_list([found])[0]["if_name"]
+    finally:
+        await db.close()
+    result = []
+    for r in rows:
+        entity_id = str(r.pop("entity_id") or "")
+        if_index = int(entity_id) if entity_id.isdigit() else None
+        r["if_index"] = if_index
+        r["if_name"] = names.get((int(r["host_id"]), if_index), "") if if_index is not None else ""
+        result.append(r)
+    return result
+
+
+async def get_top_hosts_by_alert_count(
+    start: str,
+    limit: int = 10,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The hosts with the most alerts raised from ``start`` (a stored UTC
+    time) until now: every alert created in the window counts once, whatever
+    its state, and an alert of no host (a probe, a path test) is not counted.
+    Most alerts first, then most open, then host id. ``group_ids`` keeps the
+    hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``ip_address``, ``alert_count``,
+    ``open_count`` (not yet acknowledged or resolved) and ``critical_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT m.host_id,
+                      MAX(h.hostname) AS hostname,
+                      MAX(h.ip_address) AS ip_address,
+                      COUNT(*) AS alert_count,
+                      SUM(CASE WHEN m.state = 'open' THEN 1 ELSE 0 END) AS open_count,
+                      SUM(CASE WHEN m.severity = 'critical' THEN 1 ELSE 0 END) AS critical_count
+               FROM monitoring_alerts m
+               JOIN hosts h ON h.id = m.host_id
+               WHERE m.created_at >= ?{scope_where}
+               GROUP BY m.host_id
+               ORDER BY alert_count DESC, open_count DESC, m.host_id
+               LIMIT ?""",  # nosec B608 - scope fragment from group_ids_condition, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -704,7 +954,13 @@ async def _continue_closed_alert(
         )
         return alert_id
     if cooldown_minutes > 0 and auto_resolved and row.get("cleared_at") is not None and row.get("recent"):
-        # Cleared moments ago: the same alert again, not a new one.
+        # Cleared moments ago: the same alert again, not a new one. Its
+        # clear and this return are kept so the chart still shows the gap.
+        await db.execute(
+            """INSERT INTO monitoring_alert_reopens (alert_id, cleared_at, reopened_at)
+               VALUES (?, ?, datetime('now'))""",
+            (alert_id, row["cleared_at"]),
+        )
         await db.execute(
             """UPDATE monitoring_alerts
                SET acknowledged = 0, acknowledged_by = '', acknowledged_at = NULL, cleared_at = NULL,
@@ -957,10 +1213,15 @@ def _alert_second_text(moment: datetime, *, after: bool = False) -> str:
     return _sla_ts(utc + timedelta(seconds=1) if after else utc)
 
 
-# The Source filter keys of the alerts about a probe or a path test
+# The Source filter keys of the alerts about a probe, a path test, a saved path or an endpoint
 # (``subject_kind``); ``device`` keeps the alerts raised on a device itself,
 # any other key the alerts whose metric starts with it (an integration).
-ALERT_SOURCE_SUBJECTS: dict[str, str] = {"probe": "probe", "path_test": "path_test"}
+ALERT_SOURCE_SUBJECTS: dict[str, str] = {
+    "probe": "probe",
+    "path_test": "path_test",
+    "saved_path": "saved_path",
+    "endpoint": "endpoint",
+}
 # The Source filter keys of the alerts a Cato check raised (their alert type).
 ALERT_SOURCE_TYPES: dict[str, str] = {"cato-egress": "cato_egress", "cato-shared-hosts": "cato_shared_host"}
 _INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "topology")
@@ -1066,6 +1327,7 @@ def _alerts_where(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    max_id: int | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -1104,6 +1366,9 @@ def _alerts_where(
     ``wireless_health.ap_alert_keys``); an empty list matches nothing."""
     clauses: list[str] = []
     params: list = []
+    if max_id is not None:
+        clauses.append("a.id <= ?")
+        params.append(int(max_id))
     if subject_kind:
         if subject_kind == "entity":
             clauses.append(_entity_alerts_condition(subject_ref, params))
@@ -1204,8 +1469,10 @@ async def get_monitoring_alerts(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    max_id: int | None = None,
 ) -> list[dict]:
-    """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
+    """Alerts, newest first; ``max_id`` leaves out alerts raised after that
+    id (a stable window while alerts arrive); ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
     metric, ``source`` those an integration raised and ``dedup_key`` those
     of one key and the keys under it, ``rule_id`` those one alert rule
@@ -1241,6 +1508,7 @@ async def get_monitoring_alerts(
             subject_kind=subject_kind,
             subject_ref=subject_ref,
             dedup_keys=dedup_keys,
+            max_id=max_id,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -1342,6 +1610,38 @@ async def count_open_alerts_by_rule(*, group_ids: Iterable[int] | None = None) -
             metric = row["metric"] or ""
             by_metric[metric] = by_metric.get(metric, 0) + count
     return {"by_rule": by_rule, "by_metric": by_metric}
+
+
+async def search_monitoring_alerts(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Alerts whose message, metric, type, subject or host name contains ``search`` (any
+    case), unresolved ones first and then the newest. ``host_ids`` keeps only
+    the alerts of those inventory hosts (object scope; an empty set matches
+    nothing and so does an alert with no host; ``None``: every alert, hostless
+    ones too). Rows of ``id``, ``host_id``, ``alert_type``, ``metric``,
+    ``message``, ``severity``, ``state``, ``created_at``, ``hostname`` and
+    ``ip_address``."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list[Any] = []
+    clauses = [_search_clause(("a.message", "a.metric", "a.alert_type", "a.subject_name", "h.hostname"), text, params)]
+    cond, cond_params = group_ids_condition("a.host_id", host_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT a.id, a.host_id, a.alert_type, a.metric, a.message, a.severity, a.state, a.created_at,"
+        " h.hostname, h.ip_address FROM monitoring_alerts a LEFT JOIN hosts h ON h.id = a.host_id WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (a.state = 'resolved'), a.created_at DESC, a.id DESC LIMIT ?"
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
 
 
 async def get_monitoring_alert(alert_id: int) -> dict | None:
@@ -1904,6 +2204,42 @@ async def get_latest_route_snapshot(host_id: int) -> dict | None:
         await db.close()
 
 
+async def get_route_snapshot_ids_as_of(host_ids: list[int], as_of: str) -> dict[int, int]:
+    """``host_id -> id of the route snapshot in force at as_of`` (``YYYY-MM-DD
+    HH:MM:SS`` UTC): the newest one captured by then, since one is stored
+    only when it changed. A host with none that old is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT host_id, MAX(id) AS id FROM route_snapshots
+                WHERE host_id IN ({",".join("?" * len(wanted))}) AND captured_at <= ?
+                GROUP BY host_id""",  # nosec B608 - placeholders only
+            (*wanted, as_of),
+        )
+        return {int(row["host_id"]): int(row["id"]) for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_route_snapshots_by_ids(snapshot_ids: list[int]) -> dict[int, dict]:
+    """``host_id -> route snapshot`` of these snapshots, one per host."""
+    if not snapshot_ids:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        marks = ",".join("?" * len(snapshot_ids))
+        cursor = await db.execute(
+            f"SELECT * FROM route_snapshots WHERE id IN ({marks})",  # nosec B608 - placeholders only
+            tuple(snapshot_ids),
+        )
+        return {int(row["host_id"]): row for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
 async def get_latest_route_snapshots_for_hosts(host_ids: list[int]) -> dict[int, dict]:
     """``host_id -> newest route snapshot`` for many hosts in one query.
     A host with no capture is left out."""
@@ -1947,9 +2283,11 @@ async def get_latest_route_snapshot_ids_for_hosts(host_ids: list[int]) -> dict[i
 
 
 async def delete_old_route_snapshots(retention_days: int) -> int:
-    """Delete the route snapshots older than ``retention_days``, except each
-    host's newest: an unchanged table is never written again, so that row
-    is what the path trace reads until the table changes."""
+    """Delete the route snapshots older than ``retention_days``, except the
+    newest of those of each host: an unchanged table is never written again,
+    so that row is the table the host had when the kept period starts. The
+    path trace reads it until the table changes and, as of a past date,
+    after that too."""
     # "A newer row of the same host exists" rather than NOT IN (MAX(id)
     # GROUP BY host_id): each chunk probes idx_route_snapshots_host_id
     # instead of aggregating the whole table again.
@@ -1957,8 +2295,9 @@ async def delete_old_route_snapshots(retention_days: int) -> int:
         "route_snapshots",
         "captured_at < datetime('now', '-' || ? || ' days')"
         " AND EXISTS (SELECT 1 FROM route_snapshots n"
-        " WHERE n.host_id = route_snapshots.host_id AND n.id > route_snapshots.id)",
-        (retention_days,),
+        " WHERE n.host_id = route_snapshots.host_id AND n.id > route_snapshots.id"
+        " AND n.captured_at < datetime('now', '-' || ? || ' days'))",
+        (retention_days, retention_days),
     )
 
 

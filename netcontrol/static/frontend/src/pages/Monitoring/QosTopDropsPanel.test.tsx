@@ -49,6 +49,12 @@ vi.mock('@/api/qos', async (importOriginal) => ({
   useQosTopDrops: () => ({ data: { classes: [CLASS] }, isPending: false, isError: false }),
 }));
 
+// A user who may open Traffic Analysis (an admin): Top talkers shows.
+vi.mock('@/api/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/auth')>()),
+  useAuthStatus: () => ({ data: { role: 'admin', feature_access: [], feature_visibility_hidden: [] } }),
+}));
+
 const html = renderToStaticMarkup(
   <MemoryRouter>
     <QosTopDropsPanel />
@@ -67,5 +73,11 @@ describe('QosTopDropsPanel', () => {
   it('opens the interface detail with the class history on the device page', () => {
     expect(html).toContain('href="/devices/3/interfaces?if=GigabitEthernet0%2F0%2F1"');
     expect(html).toContain('class="row-clickable"');
+  });
+
+  it('links who is using the interface (its top talkers on the device Flow tab)', () => {
+    expect(html).toContain(
+      '<a aria-label="Top talkers on GigabitEthernet0/0/1" href="/devices/3/flow?if=GigabitEthernet0%2F0%2F1" data-discover="true">Top talkers</a>',
+    );
   });
 });

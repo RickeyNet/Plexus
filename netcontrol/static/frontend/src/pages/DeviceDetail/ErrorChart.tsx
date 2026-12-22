@@ -1,5 +1,6 @@
 import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
 import { useInterfaceErrorDetail, type InterfaceErrorDetailSeriesPoint } from '@/api/deviceDetail';
+import { useDeviceName } from './useDeviceName';
 
 const ERROR_LABELS: Record<string, string> = {
   if_in_errors_rate: 'In Errors/s',
@@ -37,7 +38,10 @@ function seriesOf(labels: Record<string, string>, seriesMap: Record<string, Inte
   return series;
 }
 
-export function ErrorChart({ hostId, ifIndex }: { hostId: number; ifIndex: number }) {
+/** `ifName` names the saved files; the interface number stands in until it is known. */
+export function ErrorChart({ hostId, ifIndex, ifName }: { hostId: number; ifIndex: number; ifName?: string }) {
+  const deviceName = useDeviceName(hostId);
+  const subject = `${deviceName} ${ifName || `interface ${ifIndex}`}`;
   const { data, isLoading, isError } = useInterfaceErrorDetail(hostId, ifIndex, true);
 
   if (isLoading) {
@@ -65,8 +69,8 @@ export function ErrorChart({ hostId, ifIndex }: { hostId: number; ifIndex: numbe
 
   return (
     <>
-      {errors.length > 0 && <TimeSeriesChart height={180} yAxisName="errors/s" yMin={0} series={errors} />}
-      {packets.length > 0 && <TimeSeriesChart height={180} yAxisName="packets/s" yMin={0} series={packets} />}
+      {errors.length > 0 && <TimeSeriesChart height={180} yAxisName="errors/s" yMin={0} series={errors} downloadName={`Errors ${subject}`} />}
+      {packets.length > 0 && <TimeSeriesChart height={180} yAxisName="packets/s" yMin={0} series={packets} downloadName={`Packets ${subject}`} />}
     </>
   );
 }

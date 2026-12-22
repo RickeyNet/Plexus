@@ -4,6 +4,17 @@
 
 Tables from i to l (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `ipam_reconciliation_runs`
+
+- Created in: base schema, 0023_add_ipam_reconciliation
+- Queries (4):
+  - `routes/db/ipam.py`: `create_reconciliation_run`, `finalize_reconciliation_run`, `list_reconciliation_runs`, `mark_reconciliation_diff_resolved`
+- Callers (3):
+  - `netcontrol/routes/ipam.py:list_reconciliation_runs_api` uses `list_reconciliation_runs` · `GET /api/ipam/reconciliation/runs` ← `api/ipam.ts:useReconcileRuns` (used by `pages/Ipam/Ipam.tsx`)
+  - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `mark_reconciliation_diff_resolved`
+  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `create_reconciliation_run`, `finalize_reconciliation_run`
+- Candidate tests: `tests/test_ipam_reconciliation.py`
+
 ## `ipam_reservations`
 
 - Created in: base schema, 0018_add_ipam_sync_tables
@@ -105,7 +116,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/seed.py`: `database_is_fresh`
 - Routes (9): `POST /api/admin/chatops/presets`, `DELETE /api/inventory/{group_id}`, `GET /api/jobs`, `GET /api/jobs/approvals`, `POST /api/jobs/launch`, `GET /api/jobs/queue` (+3)
 - Requested by (7): `api/chatops.ts:useCreateChatJobPreset`, `api/inventory.ts:useDeleteInventoryGroup`, `api/jobs.ts:useJobApprovals`, `api/jobs.ts:useJobQueue`, `api/jobs.ts:useJobs`, `api/jobs.ts:useLaunchJob` (+1)
-- Candidate tests: `tests/test_jobs.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_jobs_websocket.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_approvals.py`, `tests/test_job_inputs.py` (+42)
+- Candidate tests: `tests/test_jobs.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_jobs_websocket.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_approvals.py`, `tests/test_job_inputs.py` (+43)
 
 ## `lab_devices`
 
@@ -120,7 +131,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab_topology.py` (9): `_members_visible`, `add_link_endpoint`, `add_member_endpoint` (+6)
 - Routes (21): `DELETE /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}`, `PATCH /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}/runs`, `POST /api/lab/devices/{device_id}/simulate`, `POST /api/lab/devices/{device_id}/simulate-live` (+15)
 - Requested by (17): `api/lab.ts:useAddTopologyLink`, `api/lab.ts:useAddTopologyMember`, `api/lab.ts:useCloneHost`, `api/lab.ts:useCreateDevice`, `api/lab.ts:useDeleteDevice`, `api/lab.ts:useDeleteEnvironment` (+11)
-- Candidate tests: `tests/test_lab.py`, `tests/test_lab_runtime.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_topology.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_drift.py` (+7)
+- Candidate tests: `tests/test_lab.py`, `tests/test_lab_runtime.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_topology.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_drift.py` (+8)
 
 ## `lab_drift_runs`
 
@@ -146,7 +157,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab_topology.py`: `_resolve_topology_or_403`, `create_topology_endpoint`, `list_topologies_endpoint`
 - Routes (19): `DELETE /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}`, `PATCH /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}/runs`, `POST /api/lab/devices/{device_id}/simulate`, `GET /api/lab/drift/runs/{run_id}` (+13)
 - Requested by (14): `api/lab.ts:useCloneHost`, `api/lab.ts:useCreateDevice`, `api/lab.ts:useCreateEnvironment`, `api/lab.ts:useCreateTopology`, `api/lab.ts:useDeleteDevice`, `api/lab.ts:useDeleteEnvironment` (+8)
-- Candidate tests: `tests/test_lab.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_runtime.py`, `tests/test_deployment_lab_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_lab_drift.py` (+7)
+- Candidate tests: `tests/test_lab.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_runtime.py`, `tests/test_deployment_lab_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_lab_drift.py` (+8)
 
 ## `lab_runs`
 
@@ -164,4 +175,4 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab.py:promote_run` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/promote`
   - `netcontrol/routes/lab.py:simulate` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate` ← `api/lab.ts:useSimulate` (used by `pages/Lab.tsx`)
   - `netcontrol/routes/lab_runtime.py:simulate_live_endpoint` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate-live` ← `api/lab.ts:useSimulateLive` (used by `pages/Lab.tsx`)
-- Candidate tests: `tests/test_lab.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_runtime.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_drift.py` (+6)
+- Candidate tests: `tests/test_lab.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_runtime.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_drift.py` (+7)

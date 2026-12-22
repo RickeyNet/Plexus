@@ -35,7 +35,7 @@ import { PathTrace } from './PathTracePanel';
 import { reachabilityHistoryLabel, restoreReachabilityForm, type ReachabilityHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
 import { HostSuggestions } from './HostSuggestions';
-import { hostAddress, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
+import { hostAddress, subnetChoiceLabel, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
 import { portsText, reverseTraceQuery, verdictLabel } from './pathTrace';
 import { FilterFields } from './SweepFilterFields';
 import {
@@ -432,7 +432,7 @@ function EndField({
           <select className="form-select form-select-sm" value={picked} onChange={(e) => onPick(e.target.value)}>
             <option value="">Pick the subnet you mean</option>
             {owners.map((s) => (
-              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetOptionLabel(s)}</option>
+              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s)}</option>
             ))}
           </select>
         </label>

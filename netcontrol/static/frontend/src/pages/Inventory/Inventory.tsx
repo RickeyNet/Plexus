@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChangelogPanel } from '@/components/ChangelogPanel';
 import { CustomDataFilter } from '@/components/CustomDataFilter';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { ImportDialog } from '@/components/ImportDialog';
 import { LoadingState } from '@/components/LoadingState';
@@ -20,10 +21,12 @@ import { type CustomDataFilterValue, EMPTY_CUSTOM_DATA_FILTER, isEmptyFilter } f
 import { hostModelText } from '@/lib/deviceModel';
 import { type FilterDraft, inventoryFilterToDraft } from '@/lib/dynamicGroupFilter';
 import { READ_ONLY_GROUP_REASON, TOP_LEVEL_GROUP_REASON, useObjectScope } from '@/lib/objectScope';
+import { canUseFeature } from '@/lib/tabGating';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLinkedParam } from '@/lib/useLinkedParam';
 import { bringIntoView, splitGridStyle, useWideDetail } from '@/lib/wideDetail';
 
+import { useAuthStatus } from '@/api/auth';
 import {
   addressAwaitingConfirmation,
   awaitingHostIds,
@@ -105,6 +108,7 @@ const NO_HOSTS: InventoryHost[] = [];
 export function Inventory() {
   const { confirm, alert } = useDialogs();
   const objectScope = useObjectScope();
+  const canMonitor = canUseFeature('monitoring', useAuthStatus().data);
   const groupsQ = useInventoryGroupsFull(true);
   const profilesQ = useSnmpProfiles();
   const groups = useMemo(() => groupsQ.data ?? [], [groupsQ.data]);
@@ -436,7 +440,7 @@ export function Inventory() {
         guide="Core-Concepts"
         pageKey="inventory"
         title="Manage Your Devices"
-        text="Add, edit, and organize network devices into groups. Devices added here are used across monitoring, backups, compliance, and automation features."
+        text="Add, edit, and organize network devices into groups. Select a row for inventory details, or select the device name to open its monitoring overview if you have access."
       />
 
       <div className="card card-sm toolbar">
@@ -554,6 +558,7 @@ export function Inventory() {
             key={group.id}
             group={group}
             canWrite={objectScope.canWriteGroup(group.id)}
+            canMonitor={canMonitor}
             subGroupCount={subGroupCounts.get(group.id) ?? 0}
             query={filterQuery}
             compact={compact}
@@ -655,6 +660,8 @@ interface GroupCardProps {
   /** The account may change this group (object-level permissions); when
    * false every write control is disabled with the reason. */
   canWrite: boolean;
+  /** The account may open the monitoring device page from the host name. */
+  canMonitor?: boolean;
   /** Sub-groups shown under this group (hidden with it when collapsed). */
   subGroupCount: number;
   query: string;
@@ -699,6 +706,7 @@ const GROUP_INDENT_REM = 1.5;
 export const GroupCard = memo(function GroupCard({
   group,
   canWrite,
+  canMonitor = false,
   subGroupCount,
   query,
   compact,
@@ -802,6 +810,7 @@ export const GroupCard = memo(function GroupCard({
       >
         <div
           {...clickableProps(() => onToggleCollapse(group))}
+          className="inventory-group-header"
           aria-expanded={!collapsed}
           style={{
             display: 'flex',
@@ -1022,7 +1031,7 @@ export const GroupCard = memo(function GroupCard({
             </div>
           ) : (
             <div ref={scrollRef} style={{ overflow: 'auto', maxHeight: 480 }}>
-              <table className="data-table">
+              <table className="data-table table-nowrap-links">
                 <thead
                   style={{
                     position: 'sticky',
@@ -1091,7 +1100,11 @@ export const GroupCard = memo(function GroupCard({
                                 />
                               </td>
                               <td>
-                                {host.hostname}
+                                {canMonitor ? (
+                                  <span onClick={(e) => e.stopPropagation()}>
+                                    <DeviceLink hostId={host.id} name={host.hostname} address={host.ip_address} />
+                                  </span>
+                                ) : host.hostname}
                                 {(host.role || host.lifecycle_status || ownSnmpProfile) && (
                                   <div style={{ marginTop: 'var(--space-1)' }}>
                                     <span className="tag-chips">

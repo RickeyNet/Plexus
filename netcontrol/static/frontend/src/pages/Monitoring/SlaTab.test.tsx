@@ -1,4 +1,4 @@
-// The SLA tab, rendered without a DOM at a URL: MTTR and MTTD are shown
+// The SLA tab, rendered without a DOM at a URL: MTTR, MTTA and MTTD are shown
 // once, in the cards, and the alert counts card only explains them; no tab
 // row under the sub-tabs; a missed target says by how much against which
 // target; a device row opens its SLA detail by URL (`?host=`), whose missed
@@ -8,17 +8,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { SlaComplianceRow, SlaSummary } from '@/api/monitoring';
+import { slaExportPath, type SlaComplianceRow, type SlaSummary } from '@/api/monitoring';
 
 import { SlaTab } from './SlaTab';
 
-// Invented figures; 12.5 and 3 minutes appear nowhere else on the page.
+// Invented figures; 12.5, 7.5 and 3 minutes appear nowhere else on the page.
 const SUMMARY: SlaSummary = {
   avg_uptime_pct: 99.95,
   avg_latency_ms: 20,
   avg_jitter_ms: 2,
   avg_packet_loss_pct: 0,
   mttr_minutes: 12.5,
+  mtta_minutes: 7.5,
   mttd_minutes: 3,
   total_alerts: 4,
   resolved_alerts: 1,
@@ -85,16 +86,19 @@ function count(html: string, text: string): number {
 const MISS_LINE = 'Uptime 99.120% is 0.780% below the target 99.900% of Core uptime over 30 days';
 
 describe('SlaTab', () => {
-  it('shows MTTR and MTTD once', () => {
+  it('shows MTTR, MTTA and MTTD once', () => {
     const html = render();
     expect(count(html, '12.5m')).toBe(1);
+    expect(count(html, '7.5m')).toBe(1);
     expect(count(html, '3.0m')).toBe(1);
   });
 
-  it('keeps the alert counts and what MTTR and MTTD mean', () => {
+  it('keeps the alert counts and what MTTR, MTTA and MTTD mean', () => {
     const html = render();
     expect(html).toContain('Total Alerts:');
     expect(html).toContain('Mean Time To Repair');
+    expect(html).toContain('to the condition clearing');
+    expect(html).toContain('Mean Time To Acknowledge');
     expect(html).toContain('Mean Time To Detect');
     expect(html).not.toContain('Avg MTTR');
   });
@@ -119,6 +123,16 @@ describe('SlaTab', () => {
     // The row and the detail both say it.
     expect(count(html, MISS_LINE)).toBe(2);
     expect(html).toContain('href="/monitoring/availability?host=1&amp;days=30" data-discover="true">Outages over the 30 days</a>');
+  });
+
+  it('offers the list as a CSV file for the period shown', () => {
+    const html = render('/monitoring/availability/sla?days=90');
+    expect(html).toContain('href="/api/sla/summary/export?days=90"');
+    expect(html).toContain('download="sla.csv"');
+    expect(render()).toContain('href="/api/sla/summary/export?days=30"');
+    // The device search is passed, trimmed; an empty one is left out.
+    expect(slaExportPath(7, '  core ')).toBe('/api/sla/summary/export?days=7&q=core');
+    expect(slaExportPath(7, '   ', 4)).toBe('/api/sla/summary/export?group_id=4&days=7');
   });
 
   it('keeps a period a link set that is not one of the choices', () => {

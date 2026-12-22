@@ -7,6 +7,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 ## .claude/skills/verify-plexus/
 
 - `drive.py`: Drive a running Plexus in a headless Edge or Chrome, as a user would, and keep the evidence.
+- `seeded_app.py`: Make a scratch Plexus database that holds an invented company, for page sweeps.
 
 ## .claude/skills/verify-plexus/features/
 
@@ -57,6 +58,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 - `check_requirements_lock.py`: Check that requirements-lock.txt covers every entry of requirements.txt.
 - `check_rules.py`: Check repository rules that review used to catch by hand.
 - `coverage_gate.py`: Fail CI when critical module coverage drops below defined thresholds.
+- `load_scratch.py`: Fill a scratch Plexus database with an invented company of any size and keep load on it.
 - `migrate_sqlite_to_postgres.py` **[leftover]**: Migrate Plexus data from SQLite to PostgreSQL.
 - `outline.py`: Print an outline of source files with line ranges, to read only the part you need.
 - `stage.py`: Stage a pile of unstaged work as one commit batch at a time, safely (stdlib only).

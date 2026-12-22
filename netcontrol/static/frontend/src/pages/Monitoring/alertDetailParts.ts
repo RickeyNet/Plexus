@@ -6,7 +6,9 @@ import type { MetricSample } from '@/api/dashboard';
 import type { AlertEscalationStep, AlertNotification, MonitoringAlert } from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
+import { alertCompareLink } from '@/lib/metricCompare';
 import { sampleValue } from '@/pages/Dashboard/helpers';
+import { flowTalkersPath, parseFlowWindow } from '@/pages/DeviceDetail/flowView';
 
 import { baselineMetricOfAlert } from './baselineRules';
 
@@ -38,6 +40,20 @@ export function alertSampleMetric(alert: Pick<MonitoringAlert, 'host_id' | 'metr
   return SAMPLE_METRICS[alert.metric] ?? baselineMetricOfAlert(alert.metric) ?? alert.metric;
 }
 
+/**
+ * The Compare metrics page opened from a host alert, on the sample the alert is
+ * measured by (``alertSampleMetric``), or on the interface's in, out and
+ * utilization for an alert on one interface (``ifIndex``, the detail's
+ * ``interface_index``); null with no host.
+ */
+export function alertCompareTo(
+  alert: Pick<MonitoringAlert, 'host_id' | 'metric'>,
+  ifIndex?: number | null,
+): string | null {
+  if (alert.host_id == null) return null;
+  return alertCompareLink(alert.host_id, alertSampleMetric(alert) ?? alert.metric, ifIndex);
+}
+
 /** The ranges ``GET /api/metrics/query`` takes, shortest first, with their length in hours. */
 const RANGES: readonly [string, number][] = [
   ['1h', 1],
@@ -56,6 +72,24 @@ export function alertChartRange(createdAt: string | null | undefined, now: numbe
   if (!raised) return '24h';
   const hours = (now - raised.getTime()) / 3600_000 + 1;
   return (RANGES.find(([, h]) => h >= hours) ?? RANGES[RANGES.length - 1])[0];
+}
+
+/** The per-interface traffic metrics whose alert opens the interface's top talkers. */
+const FLOW_ALERT_METRICS: ReadonlySet<string> = new Set(['if_utilization_pct', 'if_in_rate_bps', 'if_out_rate_bps']);
+
+/**
+ * The device Flow tab cut to the interface a traffic alert (utilization or
+ * bit rate) is about, over the window of its chart (`alertChartRange`):
+ * who is using the interface. Null for any other alert, or with no
+ * interface (`interface` of the alert detail).
+ */
+export function alertFlowLink(
+  alert: Pick<MonitoringAlert, 'host_id' | 'metric' | 'created_at'>,
+  ifName: string | null | undefined,
+  now: number = Date.now(),
+): string | null {
+  if (alert.host_id == null || !ifName || !FLOW_ALERT_METRICS.has(alert.metric)) return null;
+  return flowTalkersPath(alert.host_id, ifName, parseFlowWindow(alertChartRange(alert.created_at, now)) ?? undefined);
 }
 
 /**

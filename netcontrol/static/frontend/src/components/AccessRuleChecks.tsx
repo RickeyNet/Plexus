@@ -1,9 +1,8 @@
 import { useId, type CSSProperties } from 'react';
 
-import type { AccessGroup } from '@/api/settings';
 import type { JobPermissionRule } from '@/api/jobs';
 import { AccessGroupChecks } from '@/components/AccessGroupChecks';
-import { isAdminsOnly } from '@/lib/accessGroups';
+import { isAdminsOnly, type AccessGroupName } from '@/lib/accessGroups';
 
 interface Props {
   /** The heading of the group of checkboxes, e.g. "Who may run". */
@@ -13,7 +12,7 @@ interface Props {
   value: JobPermissionRule;
   onChange: (value: JobPermissionRule) => void;
   /** Undefined while loading or when the list could not be read. */
-  accessGroups: AccessGroup[] | undefined;
+  accessGroups: AccessGroupName[] | undefined;
   accessGroupsFailed: boolean;
   /** Also list ticked ids whose access group was deleted, so they can be unticked. */
   showMissing?: boolean;
@@ -23,9 +22,10 @@ interface Props {
 }
 
 /** One `{roles, groups}` rule: the user role and the access groups allowed.
- *  Shared by the playbook run/commit permissions and a secret variable's
- *  "Usable by" (netcontrol/job_inputs.py `normalize_rule`). Nothing ticked
- *  is the open rule; admins are always allowed. */
+ *  Shared by the playbook run/commit permissions, a secret variable's
+ *  "Usable by" (netcontrol/job_inputs.py `normalize_rule`), where nothing
+ *  ticked is the open rule, and a dashboard's sharing, where it is nobody.
+ *  Admins are always allowed. */
 export function AccessRuleChecks({
   title,
   help,

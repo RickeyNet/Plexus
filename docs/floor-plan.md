@@ -23,7 +23,8 @@ positions of a Meraki network, see [AP planner](ap-planner.md).
 - Have the drawings of each floor ready: JPEG, PNG, GIF, WebP or SVG, 20 MB
   each at most.
 
-The page has two panels. The left panel lists sites, and under the selected
+The page has two tabs: **Floor plans** and **Site map** (see
+[Site map](#site-map)). **Floor plans** has two panels. The left panel lists sites, and under the selected
 site, its floors. The right panel shows the selected floor: its toolbar, a
 strip with one tab per plan, and the open plan with its pins.
 
@@ -42,6 +43,40 @@ strip with one tab per plan, and the open plan with its pins.
 3. Select **Create Site**.
 
 A name that already exists is refused with "Site name '...' already exists."
+
+## Site map
+
+**Observe > Floor Plans > Site map** draws every site you may see on a world
+map, at its **Latitude** and **Longitude**, in the color of its health. The
+health is that of the worst device in the site, as under **Monitoring >
+Devices**:
+
+| Marker color | Site state |
+|---|---|
+| Red | Down or Critical |
+| Yellow | Warning |
+| Green | OK |
+| Gray | Unreachable, Unknown, or No devices |
+
+Hover over a marker to read the site's name, state and device counts. The
+lists below the map give the same for each site, worst first. A site without
+both a latitude and a longitude is not drawn; it is listed under **Not on the
+map**. Set both when you add the site; to change them on a site that exists,
+use the API (`PUT /api/geo/sites/{site_id}`).
+
+Select a marker, or a site's name in the lists below the map (from the
+keyboard: Tab to it, then Enter), to see its flagged devices: those that are
+**Down**, **Unreachable**, **Critical** or **Warning**, worst first, among the
+devices you may see. With access to **Monitoring**, each row links to its
+device page and says why it is flagged. Otherwise you see the device names,
+health states and counts, without reasons or links. Devices that are OK or
+Unknown are not listed; the counts above the list are the same as the marker's.
+A site with nothing flagged says so. The page address keeps the open site
+(`?site=<id>`), so **Back** from a device returns to the list.
+
+The map zooms to fit the located sites. Its outline is a rough sketch of the
+continents, meant for orientation only, and loads nothing from outside your
+server.
 
 ## Add a floor
 
@@ -138,9 +173,13 @@ Under each site name, the left panel shows:
 | `N floors` | Floors in the site. |
 | `N pinned` | Pins on all plans of all floors of the site. A host pinned on two plans counts twice, here and in the dots. |
 | `N hosts` | Inventory hosts whose **Site** is this site, placed or not. |
-| Green dot and number | Pins whose host is `up`. |
-| Red dot and number | Pins whose host is `down`. |
-| Gray dot and number | Pins whose host has another status or none. |
+| Green dot and number | Pins whose host answers, also one with a warning or critical problem open. |
+| Red dot and number | Pins whose host is down, or unreachable behind a down device. |
+| Gray dot and number | Pins whose host nothing monitors (never polled, monitoring off, or no state from its source) and that has no problem open. |
+
+The dots use the same host health as **Monitoring > Devices**, over the hosts
+you may see. The pin colors on a plan use the host status (table above), so
+the two can differ for a while.
 
 A number in brackets after a floor name is the number of pins on all plans of
 that floor.
@@ -202,6 +241,7 @@ POST   /api/geo/sites
 GET    /api/geo/sites/{site_id}
 PUT    /api/geo/sites/{site_id}
 DELETE /api/geo/sites/{site_id}
+GET    /api/geo/sites/{site_id}/flagged-hosts
 POST   /api/geo/sites/{site_id}/floors
 GET    /api/geo/floors/{floor_id}
 PUT    /api/geo/floors/{floor_id}
@@ -217,6 +257,22 @@ GET    /api/geo/floors/{floor_id}/placements?plan_id={plan_id}
 PUT    /api/geo/floors/{floor_id}/placements/{host_id}
 DELETE /api/geo/floors/{floor_id}/placements/{host_id}?plan_id={plan_id}
 ```
+
+`GET /api/geo/overview` returns every site you may see with its health. It
+covers the hosts you may see that stand in the site: hosts whose **Site** is
+the site, hosts in one of its racks and hosts pinned on one of its floor
+plans, each once. `health_counts` counts them by state (`down`,
+`unreachable`, `critical`, `warning`, `ok`, `unknown`) and `health_state` is
+the worst of those in that order (`null` for a site with no host). `unknown`
+is a host that nothing monitors and that has no problem open. `online_count`,
+`offline_count` and `unknown_count` count pins.
+
+`GET /api/geo/sites/{site_id}/flagged-hosts` returns `{site_id, name,
+health_counts, hosts}`: the same counts for one site, and its hosts that are
+`down`, `unreachable`, `critical` or `warning`, worst first. Each host carries
+`host_id`, `hostname`, `ip_address` and `state`. With the `monitoring` feature,
+each also carries `monitoring: {top_reason, reason_count}`, as in the health
+summary of `GET /api/monitoring/polls`. A site you may not see gives `404`.
 
 Create a site:
 

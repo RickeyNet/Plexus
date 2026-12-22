@@ -116,6 +116,13 @@ OPENSEARCH_TYPE = "opensearch_domain"
 MSK_TYPE = "msk_cluster"
 REDSHIFT_TYPE = "redshift_cluster"
 REDSHIFT_WORKGROUP_TYPE = "redshift_serverless_workgroup"
+REDSHIFT_ENDPOINT_TYPE = "redshift_vpc_endpoint"
+
+# The private addresses of every network interface of one VPC
+# (``collect.vpc_network_interfaces_resources``): read by the path trace
+# only (``reachability.Reachability.interfaces_at``), never drawn or indexed,
+# so an address an instance or service holds is not listed twice.
+NETWORK_INTERFACES_TYPE = "vpc_network_interfaces"
 
 
 _RDS_DETAILS = (("Class", "instance_class"), ("Multi-AZ", "multi_az"), ("Public", "publicly_accessible"))
@@ -125,6 +132,9 @@ SERVICES: tuple[Service, ...] = (
     Service(RDS_CLUSTER_TYPE, "RDS cluster", "RDS and Aurora databases", (("Mode", "engine_mode"), *_RDS_DETAILS)),
     Service(RDS_PROXY_TYPE, "RDS proxy", "RDS and Aurora databases", (("Requires TLS", "require_tls"),)),
     Service(LOAD_BALANCER_TYPE, "Load balancer", "Load balancers", (("Scheme", "scheme"), ("Ports", "listener_ports"))),
+    # Before the VPC endpoints: EC2 can list the same endpoint with the same
+    # address, and the first record of an address names it in Path Mode.
+    Service(REDSHIFT_ENDPOINT_TYPE, "Redshift-managed VPC endpoint", "Redshift", (("Connects to", "target_name"),)),
     Service(
         VPC_ENDPOINT_TYPE,
         "VPC endpoint",

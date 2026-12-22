@@ -45,6 +45,11 @@ _HOST_TABLES = (
 )
 
 
+# The overview table of an AWS VPC, an Azure VNet and a GCP network, whose
+# "Account" row names the account it was discovered in.
+_CLOUD_OVERVIEWS = ("VPC overview", "VNet overview", "VPC network overview")
+
+
 def _cidr(raw: Any) -> str:
     """Canonical network for ``raw``, or ``""`` when it is not one."""
     try:
@@ -186,7 +191,9 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     advertised; a pool, a cloud subnet or host, a firewall's connected
     subnet or route, a peer's subnet and a remote user are ``None``. A host
     listed with a DNS name (an FSx or service endpoint) also has
-    ``dns_names``, lower case. A VLAN has ``vpn_nat_subnet``: the range it
+    ``dns_names``, lower case. A cloud subnet or host has ``account``, the
+    name of the account its network was discovered in (``""`` when the
+    snapshot does not say). A VLAN has ``vpn_nat_subnet``: the range it
     is advertised into the VPN as under Meraki VPN subnet translation
     (``""`` when none).
     """
@@ -200,6 +207,7 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     site_names = {s["id"]: s.get("name") or s["id"] for s in snapshot.get("sites") or []}
     configured_by_site = _configured_ranges(nodes)
     entries: dict[tuple[str, str], dict[str, Any]] = {}
+    accounts: dict[str, str] = {}  # cloud network (site id) -> its account
 
     def add(cidr: str, node_id: str, site_id: str, kind: str, name: str, in_vpn: bool | None) -> None:
         if not cidr or not node_id or cidr in ("0.0.0.0/0", "::/0"):
@@ -261,6 +269,8 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         for row in _rows(sections, "Subnets"):
             zone = f" ({_cell(row, 2)})" if _cell(row, 2) else ""
             add(_cidr(_cell(row, 0)), gateway, site["id"], "subnet", f"{_cell(row, 1)}{zone}", None)
+        for title in _CLOUD_OVERVIEWS:
+            accounts.update({site["id"]: _cell(row, 1) for row in _rows(sections, title) if _cell(row, 0) == "Account"})
         # The virtual machines of a cloud network, each private address as a
         # network of its own: the most specific entry wins, so a typed address
         # starts or ends at the network that holds the machine even when the
@@ -405,6 +415,9 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         network = ipaddress.ip_network(entry["cidr"])
         return (network.version, int(network.network_address), network.prefixlen, entry["site_name"], entry["node_id"])
 
+    for entry in entries.values():
+        if entry["kind"] in ("subnet", "host"):
+            entry["account"] = accounts.get(entry["site_id"], "")
     return sorted(entries.values(), key=order)
 
 

@@ -19,12 +19,12 @@ _SOURCE_DIRS = ("netcontrol", "routes", "templates")
 _TYPE_RE = re.compile(
     r"""(?:\b[A-Z_]*ALERT_TYPE[A-Z_]*\s*(?::[^=\n]*)?=\s*|\balert_type\s*=\s*|["']alert_type["']\s*:\s*)["']([a-z0-9_]+)["']"""
 )
-# Values that match the pattern but are not alert types of a stored alert.
-_NOT_ALERT_TYPES = {
-    # The notification channel test message (notification_channels.py): sent, never stored.
-    "test",
-    # A channel's rate-limit digest (notification_channels.build_digest): sent, never stored.
-    "digest",
+# These notices use the channel payload shape but are never stored as
+# alerts. Exempt one occurrence each, only in the module that sends it:
+# a stored alert with the same name still needs guidance.
+_CHANNEL_NOTICES = {
+    ROOT / "netcontrol/routes/notification_channels.py": ("test", "digest"),
+    ROOT / "netcontrol/routes/reporting.py": ("report",),  # _report_notice
 }
 
 
@@ -34,8 +34,11 @@ def _source_alert_types() -> set[str]:
         for path in (ROOT / folder).rglob("*.py"):
             if "sample" in path.name or "__pycache__" in path.parts:
                 continue
-            found.update(_TYPE_RE.findall(path.read_text(encoding="utf-8")))
-    return found - _NOT_ALERT_TYPES
+            types = _TYPE_RE.findall(path.read_text(encoding="utf-8"))
+            for notice in _CHANNEL_NOTICES.get(path, ()):
+                types.remove(notice)
+            found.update(types)
+    return found
 
 
 def test_the_scan_finds_alert_types():

@@ -42,15 +42,28 @@ def test_manufacturer_name(vendor, device_type, expected):
 
 
 def test_every_driver_package_has_a_manufacturer():
-    from pathlib import Path
+    import importlib
+    import pkgutil
 
     import netcontrol.drivers as drivers
 
-    # Shared output parsers live beside the drivers but are not driver packages.
-    not_drivers = ("__init__", "base", "show_version", "show_inventory")
-    names = [p.stem for p in Path(drivers.__file__).parent.glob("*.py") if p.stem not in not_drivers]
-    assert names
-    for name in names:
+    def defines_a_driver(name: str) -> bool:
+        # Shared helpers (output parsers, command lists, the base class) live
+        # beside the drivers; a driver module defines a Driver for some device types.
+        module = importlib.import_module(f"{drivers.__name__}.{name}")
+        return any(
+            isinstance(value, type)
+            and issubclass(value, drivers.Driver)
+            and value.__module__ == module.__name__
+            and value.device_types
+            for value in vars(module).values()
+        )
+
+    names = {info.name for info in pkgutil.iter_modules(drivers.__path__) if defines_a_driver(info.name)}
+    # Every registered driver's module is among them, so none is taken for a helper.
+    registered = {type(drivers.get_driver(t)).__module__ for t in drivers.registered_device_types()}
+    assert registered and registered <= {f"{drivers.__name__}.{name}" for name in names}
+    for name in sorted(names):
         assert manufacturer_name("", name) != UNKNOWN_MANUFACTURER, name
 
 

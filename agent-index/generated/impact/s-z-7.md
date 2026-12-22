@@ -4,6 +4,50 @@
 
 Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `users`
+
+- Created in: base schema
+- Queries (20):
+  - `routes/db/users.py` (18): `bump_user_session_epoch`, `create_user`, `delete_user` (+15)
+  - `routes/db/chatops.py`: `list_chatops_user_mappings`
+  - `routes/db/mcp_tokens.py`: `list_mcp_tokens`
+- Callers (64 in 22 files):
+  - `netcontrol/routes/auth.py` (16): `_assign_default_groups`, `_authenticate_dev_bootstrap`, `_bound_account_name` (+13)
+  - `netcontrol/routes/admin.py` (9): `_end_sessions_of_unused_sign_ins`, `_mcp_token_warnings`, `_unused_sign_in_warnings` (+6)
+  - `netcontrol/app.py` (4): `_cached_user_row`, `_ensure_default_admin`, `_migrate_auth_json_users` (+1)
+  - `netcontrol/routes/shared.py` (4): `admin_session`, `caller_features`, `require_credential_access` (+1)
+  - `netcontrol/managed_targets.py`: `_actor_confirms_addresses`, `address_writer_id`, `caller_confirms_addresses`
+  - `netcontrol/routes/mcp_tokens.py`: `change_token_expiry`, `create_token`, `list_tokens`
+  - (+16 files)
+- Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
+- Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+93)
+
+## `validation_rules`
+
+- Created in: 0096_add_validation_rules
+- Queries (6):
+  - `routes/db/validation_rules.py`: `_name_taken`, `create_validation_rule`, `delete_validation_rule`, `get_validation_rule`, `list_validation_rules`, `update_validation_rule`
+- Callers (6):
+  - `netcontrol/data_validation.py:enabled_rules` uses `list_validation_rules`
+  - `netcontrol/routes/validation_rules.py:_rule_or_404` uses `get_validation_rule`
+  - `netcontrol/routes/validation_rules.py:create_rule` uses `create_validation_rule` · `POST /api/validation-rules` ← `api/validationRules.ts:useCreateValidationRule` (used by `pages/Settings/ValidationRuleModal.tsx`)
+  - `netcontrol/routes/validation_rules.py:delete_rule` uses `delete_validation_rule` · `DELETE /api/validation-rules/{rule_id}` ← `api/validationRules.ts:useDeleteValidationRule` (used by `pages/Settings/ValidationRulesTab.tsx`)
+  - `netcontrol/routes/validation_rules.py:list_rules` uses `list_validation_rules` · `GET /api/validation-rules` ← `api/validationRules.ts:useValidationRules` (used by `pages/Settings/ValidationRulesTab.tsx`)
+  - `netcontrol/routes/validation_rules.py:update_rule` uses `update_validation_rule` · `PUT /api/validation-rules/{rule_id}` ← `api/validationRules.ts:useUpdateValidationRule` (used by `pages/Settings/ValidationRuleModal.tsx`, `pages/Settings/ValidationRulesTab.tsx`)
+- Candidate tests: `tests/test_validation_rules.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_everywhere.py`
+
+## `vendor_alert_feeds`
+
+- Created in: 0132_add_vendor_alerts
+- Queries (5):
+  - `routes/db/vendor_alerts.py`: `claim_vendor_alert_feed`, `list_vendor_alert_feeds`, `record_vendor_alert_feed_poll`, `release_vendor_alert_feed`, `save_vendor_alert_feed_cursor`
+- Callers (3):
+  - `netcontrol/routes/vendor_alerts.py:_read` uses `record_vendor_alert_feed_poll`, `save_vendor_alert_feed_cursor`
+  - `netcontrol/routes/vendor_alerts.py:poll_source` uses `claim_vendor_alert_feed`, `release_vendor_alert_feed`
+  - `netcontrol/routes/vendor_alerts.py:settings_payload` uses `list_vendor_alert_feeds`
+- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`
+
 ## `vendor_alerts`
 
 - Created in: 0132_add_vendor_alerts
@@ -138,39 +182,3 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py:get_route_target` uses `list_route_target_vrfs` · `GET /api/ipam/route-targets/{rt_id}` ← `api/dcim.ts:useDcimRecord` (used by `pages/Ipam/IpamRecordsTabs.tsx`)
   - `netcontrol/routes/ipam_model.py:set_vrf_route_targets` uses `set_vrf_route_targets` · `PUT /api/ipam/vrfs/{vrf_id}/route-targets` ← `api/networkObjects.ts:useSetVrfRouteTargets` (used by `pages/Ipam/VrfRouteTargetsModal.tsx`)
 - Candidate tests: `tests/test_graphql_models.py`
-
-## `vrfs`
-
-- Created in: 0086_add_vrfs_vlans_interface_addresses
-- Queries (18):
-  - `routes/db/network_objects.py` (8): `_insert_vrfs`, `create_vrf`, `delete_vrf` (+5)
-  - `routes/db/ipam_model.py`: `get_namespace_detail`, `list_route_target_vrfs`, `vrf_namespace_id`
-  - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
-  - `routes/db/routing.py`: `get_routing_instance`, `list_routing_instances`
-  - `routes/db/intended_config.py`: `get_vrfs_for_hosts`
-  - `routes/db/ipam.py`: `list_ipam_known_subnets`
-- Callers (41 in 9 files):
-  - `netcontrol/routes/routing.py` (11): `_instance_for_write`, `_instance_values`, `_require_instance_write` (+8)
-  - `netcontrol/routes/ipam_model.py` (8): `get_namespace`, `get_route_target`, `get_vrf_route_targets` (+5)
-  - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+2)
-  - `netcontrol/routes/network_objects.py` (5): `create_vrf`, `delete_vrf`, `host_interface_addresses` (+2)
-  - `netcontrol/graphql_api/context.py` (4): `(module)`, `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces` (+1)
-  - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
-  - (+3 files)
-- Routes (18): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/namespaces/{namespace_id}`, `PUT /api/ipam/prefixes/{prefix_id}/namespace`, `GET /api/ipam/route-targets/{rt_id}`, `GET /api/ipam/vrfs`, `POST /api/ipam/vrfs` (+12)
-- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVrf`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf` (+10)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_api.py`, `tests/test_virtualization.py` (+13)
-
-## `webhook_deliveries`
-
-- Created in: 0092_add_webhooks
-- Queries (6):
-  - `routes/db/webhooks.py`: `add_webhook_delivery`, `delete_webhook`, `get_webhook_delivery`, `last_webhook_delivery_attempt`, `list_webhook_deliveries`, `prune_webhook_deliveries`
-- Callers (6):
-  - `netcontrol/routes/webhooks.py:_prune_loop` uses `prune_webhook_deliveries`
-  - `netcontrol/routes/webhooks.py:delete_webhook_api` uses `delete_webhook` · `DELETE /api/admin/webhooks/{webhook_id}` ← `api/webhooks.ts:useDeleteWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
-  - `netcontrol/routes/webhooks.py:deliver_once` uses `add_webhook_delivery`
-  - `netcontrol/routes/webhooks.py:list_deliveries_api` uses `list_webhook_deliveries` · `GET /api/admin/webhooks/{webhook_id}/deliveries` ← `api/webhooks.ts:useWebhookDeliveries` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
-  - `netcontrol/routes/webhooks.py:redeliver` uses `last_webhook_delivery_attempt`
-  - `netcontrol/routes/webhooks.py:redeliver_api` uses `get_webhook_delivery` · `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` ← `api/webhooks.ts:useRedeliverWebhook` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
-- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`

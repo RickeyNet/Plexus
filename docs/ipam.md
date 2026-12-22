@@ -109,12 +109,19 @@ The search box above the subnet list narrows it as you type:
 
 - An address, such as `192.0.2.10` or `2001:db8::10`, finds every subnet
   that contains it.
-- A range, such as `192.0.2.0/23`, finds the subnets inside it and the ones
-  around it.
+- A range finds the subnets inside it and the ones around it. Write it as
+  a CIDR (`192.0.2.0/23`), as a first and last address (`192.0.2.10-192.0.2.50`,
+  or `192.0.2.10-50` within one /24), or as the leading octets of an IPv4
+  address (`192.0.2` for that /24, `198.51.` for that /16). So a part of a
+  large range, such as one /24 of a /16 VPN pool, finds the pool.
 - Other text is split into words, and each word must appear in the subnet,
   its VRF, VLANs (`vlan 10`), inventory groups, holders (`aws`, `meraki`,
-  `on-prem`), previewed host, cloud resource and site names, or tags. A
-  partial address such as `198.51.` matches as text.
+  `on-prem`), previewed host, cloud resource and site names, or tags.
+  Leading octets also match as text.
+
+When the search names a part of the subnet you then select, the drilldown
+opens with its address filter set to that part: see
+[Inspect a subnet](#inspect-a-subnet).
 
 Host names are searched only within each subnet's preview, so a host beyond
 the preview is not found. The device page links its subnet here, already
@@ -363,7 +370,12 @@ subnet holds its addresses in every VRF's drill-down.
   user dana.reyes)", "(Cato known host)", "(Cato static host)" or
   "(Cato static IP allocation alex@example.com)":
   the row's name is the user's device, the line names the user. Each row has a **History**
-  button: see [Address history](#address-history).
+  button: see [Address history](#address-history). The filter box above
+  the list narrows it: an address, a CIDR, a first-last range
+  (`192.0.2.10-50`) or leading octets (`192.0.2`) keep the addresses inside
+  it, and other words match the address, names, group, description, source
+  and the "Seen" line, so a user's name finds the address they hold. The
+  heading counts the rows shown ("Allocations (12 of 340)").
 - **Interface addresses**: device interface addresses in the subnet that no
   allocation lists.
 - **Utilization trend**: the subnet's use over time, from its utilization
@@ -899,7 +911,8 @@ After each scheduled pass Plexus judges every subnet:
 - **Critical** at or above the critical threshold.
 - A subnet has one alert per VRF (type and metric `ipam_subnet_full`). A
   warning that reaches critical is the same alert, raised to critical, and
-  the notification channels hear of it again. It never drops back to
+  the notification channels hear of it again with an
+  [escalation notice](alert-notification-channels.md#routing). It never drops back to
   warning; it resolves when the in-use percent is 5 points below the
   warning threshold (75% by default) and no forecast warning holds.
 - The alert is raised on the subnet's gateway: the inventory device with an

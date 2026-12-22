@@ -110,12 +110,12 @@ Tables from a to c (part 3 of 6). Per table, what a change to it moves, first or
 ## `cloud_accounts`
 
 - Created in: base schema, 0011_add_cloud_visibility_tables
-- Queries (19):
-  - `routes/db/cloud.py` (14): `create_cloud_account`, `delete_cloud_account`, `get_cloud_account` (+11)
+- Queries (20):
+  - `routes/db/cloud.py` (15): `create_cloud_account`, `delete_cloud_account`, `get_cloud_account` (+12)
   - `routes/db/ipam.py`: `_cloud_subnet_resources`, `_seen_details`
   - `routes/db/topology_availability.py`: `_add_read_times`
   - `routes/db/virtualization.py`: `get_virtual_machine`, `list_virtual_machines`
-- Callers (37 in 10 files):
+- Callers (38 in 11 files):
   - `netcontrol/app.py`: `lifespan`
   - `netcontrol/graphql_api/context.py`: `(module)`
   - `netcontrol/routes/cloud_alert_feeds.py`: `cloud_sources`, `load_account`
@@ -123,12 +123,13 @@ Tables from a to c (part 3 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/cloud_metric_pullers.py`: `pull_traffic_metrics_all_accounts`
   - `netcontrol/routes/cloud_visibility.py` (18): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_connections_api` (+15)
   - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/meraki_topology.py` (4): `_build_cloud_sample`, `_cloud_rows`, `_discovered_accounts` (+1)
   - `netcontrol/routes/source_status.py`: `_cloud_sources`, `_read_cloud`
   - `netcontrol/routes/virtualization.py` (6): `_require_vm`, `_sync_account`, `get_cluster` (+3)
-- Routes (20): `GET /api/cloud/accounts`, `POST /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest` (+14)
-- Requested by (15): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudFlowSyncCursors`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useCloudTrafficSyncCursors`, `api/cloud.ts:useCreateCloudAccount` (+9)
-- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_virtualization.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py` (+16)
+- Routes (21): `GET /api/cloud/accounts`, `POST /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest` (+15)
+- Requested by (16): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudFlowSyncCursors`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useCloudTrafficSyncCursors`, `api/cloud.ts:useCreateCloudAccount` (+10)
+- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_virtualization.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py` (+17)
 
 ## `cloud_connections`
 

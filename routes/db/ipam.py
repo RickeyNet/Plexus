@@ -43,6 +43,7 @@ __all__ = [
     "get_ipam_overview",
     "get_ipam_subnet_detail",
     "get_seen_addresses",
+    "get_meraki_client_location",
     "list_ipam_known_subnets",
     "list_ipam_sources",
     "create_ipam_source",
@@ -435,6 +436,32 @@ def _client_location(row: Mapping[str, Any]) -> dict:
         "port_name": str(found["port_name"] or "").strip() or (f"SSID {ssid}" if ssid else ""),
         "vlan": int(found["vlan"] or 0),
         "last_seen": found["last_seen"] or None,
+    }
+
+
+async def get_meraki_client_location(org_ref: int, network_id: str, address: str) -> dict | None:
+    """The newest live client of one Meraki network on the IPv4 or IPv6
+    ``address``: ``mac_address`` and ``location`` (``_client_location``);
+    ``None`` when the network lists none."""
+    addr = ipaddress.ip_address(address)
+    column = _CLIENT_ADDRESS_COLUMNS[addr.version]
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            _CLIENT_DETAILS  # nosec B608 - fixed fragments, placeholders only
+            + f" WHERE {_CLIENT_LIVE} AND c.org_ref = ? AND c.network_id = ? AND c.{column} = ?"
+            + _CLIENT_NEWEST_FIRST
+            + " LIMIT 1",
+            (_client_cutoff(), org_ref, network_id, str(addr)),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    if not rows:
+        return None
+    return {
+        "mac_address": str(rows[0].get("mac_address") or "").strip().lower(),
+        "location": _client_location(rows[0]),
     }
 
 

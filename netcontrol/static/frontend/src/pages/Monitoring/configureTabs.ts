@@ -62,10 +62,3 @@ export function showsRuleKind(filter: RuleKind | null, kind: RuleKind): boolean 
 export function ruleKindPath(kind: RuleKind): string {
   return `${CONFIGURE_BASE}?${RULE_KIND_PARAM}=${kind}`;
 }
-
-/** The section ids of Configure > Graphs, one per old sub-tab (the hash its old path redirects to). */
-export const GRAPH_SECTIONS: readonly { id: string; title: string }[] = [
-  { id: 'graph-templates', title: 'Graph templates' },
-  { id: 'host-templates', title: 'Host templates' },
-  { id: 'graph-trees', title: 'Graph trees' },
-];

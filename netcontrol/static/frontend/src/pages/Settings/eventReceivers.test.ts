@@ -37,6 +37,8 @@ function config(over: Partial<EventReceiverConfig> = {}): EventReceiverConfig {
     syslog_tls_match_client_cert: false,
     syslog_udp_actions: true,
     trap_alerts: true,
+    telemetry_enabled: false,
+    telemetry_port: 57500,
     syslog_running: true,
     trap_running: true,
     syslog_received: 1234,
@@ -70,6 +72,8 @@ describe('receiverSettings', () => {
       syslog_tls_match_client_cert: false,
       syslog_udp_actions: true,
       trap_alerts: true,
+      telemetry_enabled: false,
+      telemetry_port: 57500,
     });
   });
 
@@ -106,6 +110,15 @@ describe('validateReceiverPorts', () => {
       'Use a different port from the TCP syslog receiver.',
     );
     expect(validateReceiverPorts(config({ syslog_tcp_enabled: true, syslog_tls_port: 1514 }))).toEqual({});
+  });
+
+  it('keeps streaming telemetry off the TCP port of an enabled syslog stream listener', () => {
+    const on = { telemetry_enabled: true, telemetry_port: 6514 };
+    expect(validateReceiverPorts(config(on))).toEqual({});
+    expect(validateReceiverPorts(config({ ...on, syslog_tls_enabled: true })).telemetry_port).toBe(
+      'Use a different port from the TCP and TLS syslog receivers.',
+    );
+    expect(validateReceiverPorts(config({ telemetry_port: 0 })).telemetry_port).toBeTruthy();
   });
 });
 
@@ -159,7 +172,7 @@ describe('saveSummary', () => {
     expect(text).toContain('Syslog over UDP listening on UDP 1514');
     expect(text).toContain('SNMP traps failed to start on UDP 10162');
     expect(saveSummary(config({ syslog_enabled: false, trap_enabled: false }))).toBe(
-      'Receiver settings saved: Syslog over UDP off, Syslog over TCP off, Syslog over TLS off, SNMP traps off.',
+      'Receiver settings saved: Syslog over UDP off, Syslog over TCP off, Syslog over TLS off, SNMP traps off, Streaming telemetry off.',
     );
   });
 
@@ -175,6 +188,15 @@ describe('saveSummary', () => {
     );
     expect(text).toContain('Syslog over TCP listening on TCP 1514');
     expect(text).toContain('Syslog over TLS did not start: No server certificate is stored,');
+  });
+
+  it('gives the telemetry receiver port and why it did not start', () => {
+    expect(saveSummary(config({ telemetry_enabled: true, telemetry_running: true }))).toContain(
+      'Streaming telemetry listening on TCP 57500.',
+    );
+    expect(
+      saveSummary(config({ telemetry_enabled: true, telemetry_error: 'Could not listen on TCP port 57500.' })),
+    ).toContain('Streaming telemetry did not start: Could not listen on TCP port 57500.');
   });
 });
 
@@ -247,6 +269,29 @@ describe('receiverCounters', () => {
     expect(tls[tls.length - 1]).toMatchObject({ value: '3', tone: 'warning' });
     expect(receiverCounters(config(), 'syslog_tls', now).at(-1)).toMatchObject({ value: '0', tone: undefined });
     expect(receiverCounters(cfg, 'syslog_tcp', now).map((i) => i.label)).not.toContain('Certificate not for host');
+  });
+});
+
+describe('telemetry counters', () => {
+  it('shows samples stored, unreadable messages, unread paths, sources that are no host and streams', () => {
+    const items = receiverCounters(
+      config({ telemetry_received: 9, telemetry_samples_stored: 40, telemetry_errors: 1, telemetry_unknown_host: 2 }),
+      'telemetry',
+    );
+    expect(items.map((i) => i.label)).toEqual([
+      'Received',
+      'Last message',
+      'Samples stored',
+      'Unreadable',
+      'Path not read',
+      'Not an inventory host',
+      'Queue full, dropped',
+      'Open streams',
+      'Streams refused',
+    ]);
+    expect(items[3].tone).toBe('warning');
+    expect(items[5].tone).toBe('warning');
+    expect(items[6].tone).toBeUndefined();
   });
 });
 

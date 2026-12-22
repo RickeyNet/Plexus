@@ -4,6 +4,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
+import { TabBar } from '@/components/TabBar';
 import { useDialogs } from '@/components/DialogProvider-context';
 import {
   FloorPlacement,
@@ -18,12 +19,14 @@ import {
 } from '@/api/floorPlan';
 import { type HostOption, useHostOptions } from '@/api/inventory';
 import { clickableProps } from '@/lib/clickable';
+import { usePathTab } from '@/lib/usePathTab';
 
 import { FloorCanvas } from './FloorCanvas';
 import { AddFloorModal, AddSiteModal, EditFloorModal } from './modals';
 import { RenamePlanModal, ReplacePlanImageModal, UploadFloorPlansModal } from './planModals';
 import { activePlan } from './plans';
 import { PlanStrip } from './PlanStrip';
+import { SiteMap } from './SiteMap';
 import { statusColor } from './statusColor';
 import { useConfirmDeleteFloor } from './useConfirmDeleteFloor';
 import { type PlanActionResult, useConfirmDeletePlan, useConfirmMakeMainPlan } from './usePlanActions';
@@ -39,8 +42,15 @@ type ModalKind =
 
 const NO_HOSTS: HostOption[] = [];
 
+const TABS = [
+  { key: 'plans', label: 'Floor plans' },
+  { key: 'map', label: 'Site map' },
+] as const;
+const TAB_KEYS = TABS.map((t) => t.key);
+
 export function FloorPlan() {
   const { alert } = useDialogs();
+  const [tab, selectTab] = usePathTab('/floor-plan', TAB_KEYS, 'plans');
   const sites = useGeoOverview();
   // Host counts per site come with the site list (GET /geo/sites).
   const siteRows = useGeoSites();
@@ -134,11 +144,22 @@ export function FloorPlan() {
         text="Upload one or more floor plan images per floor, then drag inventory devices onto them. Each plan has its own pins; the main plan is the one the AP Planner draws. Devices show live status colors so you can locate problems geographically - handy for closet-based switch ops and physical site reviews."
       />
 
+      <TabBar tabs={TABS} active={tab} onChange={selectTab} aria-label="Floor plan views" />
+
+      {tab === 'map' && (
+        <>
+          {sitesError}
+          {sites.isPending && <LoadingState text="Loading sites…" />}
+          {sites.data && <SiteMap sites={sites.data} />}
+        </>
+      )}
+
+      {tab === 'plans' && (
       <div
         style={{
           display: 'flex',
           gap: '1rem',
-          height: 'calc(100vh - 220px)',
+          height: 'calc(100vh - 260px)',
           overflow: 'hidden',
         }}
       >
@@ -207,6 +228,7 @@ export function FloorPlan() {
           unplacedError={inventoryError}
         />
       </div>
+      )}
 
       {modal === 'add-site' && <AddSiteModal onClose={() => setModal(null)} />}
       {modal === 'add-floor' && siteId !== null && (

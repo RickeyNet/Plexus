@@ -237,7 +237,9 @@ def test_aoscx_power_and_fan_states():
     classes = _classes(_parse(env.AOSCX_POWER, env.POWER, rows))
     assert "1.2" not in classes and "1.12" not in classes  # faultAbsent, empty
     assert classes["1.1"] == sh.OK and classes["1.8"] == classes["1.11"] == sh.TRANSITIONAL
-    assert {k for k, v in classes.items() if v == sh.DOWN} == {f"1.{s}" for s in (3, 4, 5, 6, 7, 9, 10, 13, 14, 15, 16, 17)}
+    assert {k for k, v in classes.items() if v == sh.DOWN} == {
+        f"1.{s}" for s in (3, 4, 5, 6, 7, 9, 10, 13, 14, 15, 16, 17)
+    }
     rows = {f"{env.AOSCX_FAN_STATE}.1.1.{s}": s for s in range(1, 6)}
     assert _classes(_parse(env.AOSCX_FAN, env.FAN, rows)) == {
         "1.1.1": sh.TRANSITIONAL,
@@ -432,6 +434,9 @@ async def test_cisco_optics_thresholds_reading_and_port():
         f"{env.ENT_SENSOR_VALUE}.21": 5,
         f"{ALIAS}.20.0": "1.3.6.1.2.1.2.2.1.1.10",
         f"{ALIAS}.21.0": "1.3.6.1.2.1.2.2.1.1.11",
+        f"{ALIAS}.22.0": "1.3.6.1.2.1.2.2.1.1.12",
+        f"{sh.IF_NAME}.10": "Te1/1/1",
+        f"{sh.IF_NAME}.12": "Te1/1/3",
         f"{sh.IF_ADMIN_STATUS}.10": 1,
         f"{sh.IF_ADMIN_STATUS}.11": 2,
     }
@@ -443,12 +448,15 @@ async def test_cisco_optics_thresholds_reading_and_port():
     checks = sh.alert_checks(env.OPTICS, 6, status)
     assert [(c["dedup_key"], c["message"], c["severity"]) for c in checks] == [
         ("6:optic_level_alarm:20", "Te1/1/1 Receive Power Sensor (-31.2 dBm) is below its major threshold", "critical"),
-        ("6:optic_level_alarm:22", "Optic 22 is past a threshold", "warning"),
+        ("6:optic_level_alarm:22", "Optic 22 on Te1/1/3 is past a threshold", "warning"),
     ]
     shut = next(i for i in status["items"] if i["index"] == "21")
     assert shut["status"] == "above its critical threshold, interface admin down"
-    # The interface's name is not asked: the sensor's own name carries it.
-    assert not any(oid.startswith(sh.IF_NAME) for oid in agent.asked())
+    # A sensor named without its port gets the port's name; one that has it keeps its name.
+    assert [i["name"] for i in status["items"] if i["index"] in ("20", "22")] == [
+        "Te1/1/1 Receive Power Sensor",
+        "Optic 22 on Te1/1/3",
+    ]
 
 
 async def test_entity_state_optics_by_name_and_port():
@@ -589,7 +597,12 @@ def _power(**classes: str) -> dict:
         }
         for i, k in classes.items()
     ]
-    return {"source": "test", "vendor": "Test", "items": items, "down_count": sum(1 for i in items if i["class"] == sh.DOWN)}
+    return {
+        "source": "test",
+        "vendor": "Test",
+        "items": items,
+        "down_count": sum(1 for i in items if i["class"] == sh.DOWN),
+    }
 
 
 async def test_the_poll_raises_and_resolves_per_supply():
@@ -624,7 +637,9 @@ async def test_fan_and_temperature_alerts_and_their_suppression():
     alerts = await open_alerts(host_id)
     assert alerts[f"{host_id}:fan_down:5"]["severity"] == "warning"
     assert alerts[f"{host_id}:temperature_alarm:9"]["severity"] == "critical"
-    await db.create_alert_suppression(name="fan swap", ends_at="2099-01-01T00:00:00", host_id=host_id, metric="fan_down")
+    await db.create_alert_suppression(
+        name="fan swap", ends_at="2099-01-01T00:00:00", host_id=host_id, metric="fan_down"
+    )
     rows = await db.get_active_alert_suppressions()
     fan2 = sh.select(env.FAN, sh.parse_table(env.ARISTA_FAN, {f"{env.ARISTA_FAN_STATE}.6": 2}, {}))
     assert await evaluate(host_id, group_id, res(host_id, fan_health=fan2), suppressions=rows) == 0
@@ -634,7 +649,10 @@ async def test_a_user_rule_and_the_metric_sample_use_the_counts():
     from netcontrol.routes.monitoring import _metric_value_from_poll, _process_poll_result
 
     group_id, host_id = await add_host("cisco_xe")
-    result = res(host_id, power_supply_health=_power(p1=sh.DOWN, p2=sh.DOWN), fan_health=_power(p1=sh.OK))
+    result = {
+        **res(host_id, power_supply_health=_power(p1=sh.DOWN, p2=sh.DOWN), fan_health=_power(p1=sh.OK)),
+        "poll_status": "ok",
+    }
     assert _metric_value_from_poll(result, "power_supply_down") == 2.0
     assert _metric_value_from_poll(result, "fan_down") == 0.0
     assert _metric_value_from_poll(result, "temperature_alarm") is None

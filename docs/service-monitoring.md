@@ -118,6 +118,10 @@ A click on the row opens the probe's detail, which has its own URL
 the device, a link to its alerts in the Alerts list (those about this
 probe by its id, `?subject_kind=probe&subject_ref=<id>`, every state; a
 rename or a look-alike name changes nothing), and the checks of a period.
+**Trace path** (users with the `topology` feature) opens the topology map with
+the way from where the probe runs to what it checks, hop by hop
+([The URL of a trace](path-trace.md#the-url-of-a-trace)); a DNS probe that
+names no DNS server has none.
 
 ## Services
 

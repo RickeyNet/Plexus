@@ -58,8 +58,11 @@ The map shows the most recent collection until you run another.
 - **FMC address**: `https://` and the host (and port) of the FMC, nothing
   else. A bare host is taken as https; `http` and a URL with a path are
   refused, and redirects are not followed, so the credentials cannot be sent
-  elsewhere. Untick **Verify the FMC certificate** for an FMC that still has
-  its self-signed certificate. The address passes the
+  elsewhere. Untick **Verify the FMC certificate**, under the password, for an
+  FMC that still has its self-signed certificate; **Test Login** says so when
+  that is why it fails. Plexus uses HTTPS only (TCP 443 unless the address
+  names a port), never SSH, and the Plexus server itself must reach the FMC.
+  The address passes the
   [outbound address check](webhooks.md#outbound-address-check) when saved
   and when a collection connects: a cloud metadata address and a name that
   does not resolve are refused, private addresses too when

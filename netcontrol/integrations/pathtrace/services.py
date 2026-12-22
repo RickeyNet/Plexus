@@ -103,6 +103,8 @@ class Managed:
     # DNS name (lower case) -> the addresses the collector reported for it.
     names: dict[str, list[str]] = field(default_factory=dict)
     listeners: list[Listener] = field(default_factory=list)
+    # Every DNS name of its endpoints, one with no address included.
+    endpoint_names: frozenset[str] = frozenset()
 
     @property
     def label(self) -> str:
@@ -159,6 +161,20 @@ def listeners(meta: dict) -> list[Listener]:
     return list(dict.fromkeys(found))
 
 
+def single_ports(service: Managed, *, public: bool = False) -> list[str]:
+    """The ports ``service`` is known to take on its public (``public``) or
+    private frontend, each as the Traffic box of Path Mode takes it
+    (``tcp/5439``). A range, every port or a protocol without ports is none."""
+    scope = "public" if public else "private"
+    found: list[str] = []
+    for entry in service.listeners:
+        if entry.protocol not in ("tcp", "udp") or entry.scope not in ("", scope):
+            continue
+        ranges = _port_ranges(entry.ports) or []
+        found += [f"{entry.protocol}/{low}" for low, high in ranges if low == high and 0 < low <= 65535]
+    return list(dict.fromkeys(found))
+
+
 def managed(row: dict) -> Managed:
     """A service of an engine's index (``rid``, ``name``, ``resource_type``, ``meta``)."""
     raw = row.get("meta")
@@ -203,7 +219,13 @@ def managed(row: dict) -> Managed:
         pairs=pairs,
         names=names,
         listeners=listeners(meta),
+        endpoint_names=frozenset(_t(e.get("dns_name")).rstrip(".").lower() for e in endpoints) - {""},
     )
+
+
+# The labels two DNS names end alike in when one provider zone issued both:
+# ``<region>.<service>.<provider domain>`` at the least.
+_ZONE_LABELS = 3
 
 
 class ServiceIndex:
@@ -240,6 +262,29 @@ class ServiceIndex:
         """``(public address, private address, service)`` of every public
         frontend the provider delivers to a private address of the service."""
         return [(public, private, s) for s in self.services for public, private in s.pairs.items()]
+
+    def holding(self, text: Any) -> list[Managed]:
+        """The services with a collected DNS name ``text``, those with no
+        collected address for it (``named`` leaves them out) included."""
+        name = _t(text).rstrip(".").lower()
+        return [s for s in self.services if name in s.endpoint_names]
+
+    def akin(self, text: Any) -> list[Managed]:
+        """The services with a collected DNS name of the zone of ``text``:
+        one that ends in the same three labels or more, as two endpoints a
+        provider names in a region do. They say that names of this kind are
+        collected here, so that one no service has is not here."""
+        labels = _t(text).rstrip(".").lower().split(".")[::-1]
+
+        def shared(name: str) -> int:
+            count = 0
+            for ours, theirs in zip(labels, name.split(".")[::-1], strict=False):
+                if ours != theirs:
+                    break
+                count += 1
+            return count
+
+        return [s for s in self.services if any(shared(name) >= _ZONE_LABELS for name in s.endpoint_names)]
 
     def named(self, text: Any) -> list[tuple[Managed, str]]:
         """``(service, address)`` of every address a collected DNS name

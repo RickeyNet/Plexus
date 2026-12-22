@@ -9,8 +9,10 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
+import { TracePathLink } from '@/components/TracePathLink';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { pathTestTrace, runMapPath, tracePath } from '@/lib/tracePath';
 
 import { PathHopsTable } from './PathHopsTable';
 import { baselineRun, changedHopTtls, hopText, lastAnsweringHop, pathTestReasonLine } from './pathTests';
@@ -54,6 +56,7 @@ export function PathTestDetailModal({ test, onClose }: { test: PathTest; onClose
   const query = usePathTestRuns(test.id, hours, changesOnly);
   const why = pathTestReasonLine(test);
   const stopHop = lastAnsweringHop(test.hops ?? []);
+  const { trace, from } = pathTestTrace(test);
   const runs = useMemo(() => query.data?.runs ?? [], [query.data]);
 
   const index = runId == null ? -1 : runs.findIndex((r) => r.id === runId);
@@ -72,6 +75,17 @@ export function PathTestDetailModal({ test, onClose }: { test: PathTest; onClose
           <div><span className="text-muted">Target:</span> <code>{test.target}</code></div>
           <div><span className="text-muted">Protocol:</span> {test.protocol === 'udp' ? `UDP ${test.port ?? ''}` : 'ICMP'}</div>
           <div><span className="text-muted">Max hops:</span> {test.max_hops}</div>
+          <TracePathLink
+            to={tracePath(trace)}
+            className="btn btn-sm btn-secondary"
+            title={
+              from
+                ? `Trace through the routes, policies and NAT Plexus collected, from ${from}, the first hop in the inventory, to the target`
+                : 'Trace through the routes, policies and NAT Plexus collected, from where the test runs to the target'
+            }
+          >
+            Trace path
+          </TracePathLink>
         </div>
 
         <DefinitionList
@@ -97,7 +111,14 @@ export function PathTestDetailModal({ test, onClose }: { test: PathTest; onClose
             <div style={{ fontWeight: 600 }}>
               {run ? `Run of ${formatBackendDateTime(run.started_at)}` : `Newest run${test.last_run_at ? ` (${formatBackendDateTime(test.last_run_at)})` : ''}`}
             </div>
-            {run && <button className="btn btn-sm btn-secondary" onClick={() => setRunId(null)}>Show newest run</button>}
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {(run ? run.hops : test.hops ?? []).length > 0 && (
+                <TracePathLink to={runMapPath(test.id, run?.id)} className="btn btn-sm btn-secondary" title="Draw the hops of this run on the Topology map">
+                  Show on map
+                </TracePathLink>
+              )}
+              {run && <button className="btn btn-sm btn-secondary" onClick={() => setRunId(null)}>Show newest run</button>}
+            </div>
           </div>
           {run?.changed && (
             <p className="text-muted" style={{ fontSize: '0.85em', marginTop: 0 }}>

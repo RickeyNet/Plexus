@@ -22,8 +22,10 @@ for a device past or near its last date of support and for one whose
 support contracts expire or have expired. The alert-created hook hands a
 new alert to the notification channels. A condition alerts once while it
 lasts (``hardware_lifecycle_alerts``), and its alert is resolved when it
-clears. Rules: ``netcontrol.hardware_lifecycle``; storage:
-``routes.db.hardware_lifecycle``; docs: ``docs/hardware-lifecycle.md``.
+clears. An active alert suppression of the host, its group or the metric
+keeps a new condition from alerting until the suppression ends. Rules:
+``netcontrol.hardware_lifecycle``; storage: ``routes.db.hardware_lifecycle``;
+docs: ``docs/hardware-lifecycle.md``.
 """
 
 from __future__ import annotations
@@ -74,6 +76,7 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.routes.circuits import _conflict, _found, _merged, _raise_if
+from netcontrol.routes.monitoring import suppression_active
 from netcontrol.routes.reporting import _csv_download_response
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.telemetry import configure_logging
@@ -662,8 +665,9 @@ def alert_key(kind: str, host_id: int) -> str:
 
 async def run_lifecycle_check(trigger: str = "manual") -> dict[str, Any]:
     """Evaluate every device and bring the lifecycle alerts up to date: raise
-    one for each new condition, resolve the alerts of conditions that
-    cleared. With alerts off, every open lifecycle alert is resolved. Never
+    one for each new condition no active alert suppression covers (by host,
+    group or the ``hardware lifecycle: <kind>`` metric), resolve the alerts
+    of conditions that cleared. With alerts off, every open lifecycle alert is resolved. Never
     raises; a failure is reported in ``error``."""
     async with _check_lock:
         try:
@@ -674,9 +678,17 @@ async def run_lifecycle_check(trigger: str = "manual") -> dict[str, Any]:
                     for cond in alert_conditions(row, support_warn_days=settings["support_warn_days"]):
                         wanted[alert_key(cond["kind"], row["host_id"])] = (row, cond)
             known = await db.list_lifecycle_alert_states()
-            raised = 0
+            suppressions = await db.get_active_alert_suppressions() if wanted else []
+            raised = suppressed = 0
             for key, (row, cond) in wanted.items():
                 if key in known:
+                    continue
+                if suppression_active(
+                    suppressions, int(row["host_id"]), f"{_METRIC}: {cond['kind']}", row.get("group_id")
+                ):
+                    # Not recorded: the condition alerts at the first check
+                    # after the suppression ends.
+                    suppressed += 1
                     continue
                 name = row.get("hostname") or row.get("ip_address") or f"host {row['host_id']}"
                 message = f"{name} {cond['message']}"
@@ -706,12 +718,26 @@ async def run_lifecycle_check(trigger: str = "manual") -> dict[str, Any]:
             )
         except Exception as exc:  # noqa: BLE001 - the scheduler must survive
             LOGGER.warning("lifecycle check (%s) failed: %s", trigger, type(exc).__name__, exc_info=True)
-            return {"ok": False, "error": type(exc).__name__, "conditions": 0, "raised": 0, "cleared": 0}
+            return {
+                "ok": False,
+                "error": type(exc).__name__,
+                "conditions": 0,
+                "raised": 0,
+                "suppressed": 0,
+                "cleared": 0,
+            }
     if raised or cleared:
         LOGGER.info(
             "lifecycle check (%s): %d condition(s), %d raised, %d cleared", trigger, len(wanted), raised, len(cleared)
         )
-    return {"ok": True, "conditions": len(wanted), "raised": raised, "cleared": len(cleared), "resolved": resolved}
+    return {
+        "ok": True,
+        "conditions": len(wanted),
+        "raised": raised,
+        "suppressed": suppressed,
+        "cleared": len(cleared),
+        "resolved": resolved,
+    }
 
 
 @router.post(f"{PREFIX}/check")

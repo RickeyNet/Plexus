@@ -36,9 +36,12 @@ import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
+from routes.db.like import like_prefix, search_clause
+from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import record_target_statuses
 
 __all__ = [
+    "search_topology_entities",
     "MUTE_SCOPES",
     "TopologyMuteIndex",
     "apply_topology_entity_states",
@@ -206,30 +209,51 @@ def _mute_key(target: dict) -> tuple[str, int, str, str, str, str]:
     return (str(target["provider"]), int(target["org_ref"]), scope, entity_type, entity_id, site)
 
 
-async def create_topology_mutes(targets: Iterable[dict], *, reason: str, created_by: str) -> list[dict]:
+async def create_topology_mutes(
+    targets: Iterable[dict], *, reason: str, created_by: str, keep_existing: bool = False
+) -> list[dict]:
     """Mute several targets, each as ``create_topology_mute`` mutes one, in
     one transaction: all are stored or none. A target is a dict with
     ``provider``, ``org_ref``, ``scope`` and, for ``entity``,
     ``entity_type`` and ``entity_id``, or for ``site``, ``site``. A target
     given twice is stored once. Returns the mutes in the order of their
-    first target."""
+    first target. With ``keep_existing`` a mute already there is left as it
+    is (id, reason, author and time), so a repeated request changes nothing;
+    each returned mute then carries ``created``, False for one skipped."""
     keys = list(dict.fromkeys(_mute_key(t) for t in targets))
     if not keys:
         return []
     now = _now()
     stored: dict[tuple[str, int, str, str, str, str], dict] = {}
+    created: set[tuple[str, int, str, str, str, str]] = set()
+    on_conflict = (
+        "DO NOTHING"
+        if keep_existing
+        else "DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by"
+    )
     db = await _dbcore.get_db()
     try:
         try:
             async with db.atomic():
-                await db.executemany(
-                    """INSERT INTO topology_mutes
+                insert_sql = f"""INSERT INTO topology_mutes
                        (provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT (provider, org_ref, scope, entity_type, entity_id, site)
-                       DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by""",
-                    [(*key, str(reason), str(created_by), now) for key in keys],
-                )
+                       {on_conflict}"""  # nosec B608 - a fixed clause chosen above
+                if keep_existing:
+                    # The insert itself says what it stored: DO NOTHING returns
+                    # no row for a mute already there, so two requests racing
+                    # for one mute cannot both count it as created.
+                    for key in keys:
+                        cursor = await db.execute(
+                            insert_sql + " RETURNING id", (*key, str(reason), str(created_by), now)
+                        )
+                        if await cursor.fetchone() is not None:
+                            created.add(key)
+                else:
+                    await db.executemany(
+                        insert_sql, [(*key, str(reason), str(created_by), now) for key in keys]
+                    )
                 # Read back in the same transaction: one query per source.
                 for provider, org_ref in dict.fromkeys(key[:2] for key in keys):
                     cursor = await db.execute(
@@ -247,6 +271,8 @@ async def create_topology_mutes(targets: Iterable[dict], *, reason: str, created
             raise
     finally:
         await db.close()
+    if keep_existing:
+        return [{**stored[key], "created": key in created} for key in keys]
     return [stored[key] for key in keys]
 
 
@@ -473,6 +499,40 @@ async def list_topology_entity_states(
             tuple(params),
         )
         return [_state_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def search_topology_entities(search: str, *, host_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Tracked integration entities (``topology_entity_state``) whose name,
+    site, model or entity id contains ``search`` (any case), not those the
+    collection no longer reports (``missing``), best match first (a name that
+    starts with the text). ``host_ids`` keeps only the entities matched to
+    those inventory hosts (object scope; an empty set matches nothing, as does
+    an entity matched to no host; ``None``: every entity). Rows of ``id``,
+    ``provider``, ``org_ref``, ``entity_type``, ``entity_id``, ``name``,
+    ``site`` and ``state``."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list[Any] = []
+    clauses = ["s.missing = 0", search_clause(("s.name", "s.site", "s.model", "s.entity_id"), text, params)]
+    cond, cond_params = group_ids_condition("s.host_id", host_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(like_prefix(text))
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT s.id, s.provider, s.org_ref, s.entity_type, s.entity_id, s.name, s.site, s.state"
+        " FROM topology_entity_state s WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (LOWER(s.name) LIKE ? ESCAPE '\\') DESC, s.name, s.id LIMIT ?"
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -801,52 +861,9 @@ async def purge_topology_availability(retention_days: int, sla_retention_days: i
 # ── Uptime ───────────────────────────────────────────────────────────────────
 
 
-def topology_uptime(
-    initial_state: str,
-    transitions: list[tuple[str, str]],
-    *,
-    window_start: str,
-    now: str,
-) -> dict[str, Any]:
-    """Time-weighted availability of one entity over ``[window_start, now]``.
-
-    ``initial_state`` is the state at ``window_start`` (``unknown`` when it
-    was not tracked yet); ``transitions`` are ``(transition_at, new_state)``
-    in time order, inside the window. Returns the seconds spent in each
-    state, ``uptime_pct`` ((up + degraded) / (up + degraded + down), ``None``
-    when no state was known in the window) and the down ``outages`` as
-    ``(started_at, ended_at | None)`` (an outage under way at the window
-    start begins at the window start)."""
-    start, end = _parse(window_start), _parse(now)
-    if start is None or end is None:
-        raise ValueError("window_start and now must be timestamps")
-    seconds = {"up": 0.0, "degraded": 0.0, "down": 0.0, "unknown": 0.0}
-    outages: list[list[str | None]] = []
-    state, since = initial_state if initial_state in seconds else "unknown", start
-    if state == "down":
-        outages.append([_fmt(start), None])
-    for stamp, new_state in transitions:
-        moment = _parse(stamp)
-        if moment is None:
-            continue
-        moment = min(max(moment, start), end)
-        seconds[state] += max(0.0, (moment - since).total_seconds())
-        new_state = new_state if new_state in seconds else "unknown"
-        if new_state == "down" and state != "down":
-            outages.append([_fmt(moment), None])
-        elif state == "down" and new_state != "down" and outages:
-            outages[-1][1] = _fmt(moment)
-        state, since = new_state, moment
-    seconds[state] += max(0.0, (end - since).total_seconds())
-    known = seconds["up"] + seconds["degraded"] + seconds["down"]
-    return {
-        "uptime_pct": round((seconds["up"] + seconds["degraded"]) / known * 100, 3) if known else None,
-        "up_seconds": round(seconds["up"]),
-        "degraded_seconds": round(seconds["degraded"]),
-        "down_seconds": round(seconds["down"]),
-        "unknown_seconds": round(seconds["unknown"]),
-        "outages": [(o[0], o[1]) for o in outages],
-    }
+# One time-weighted uptime for every entity: the inventory host's
+# (``get_host_uptime``) and the topology entity's are the same function.
+topology_uptime = time_weighted_uptime
 
 
 async def _window_history(

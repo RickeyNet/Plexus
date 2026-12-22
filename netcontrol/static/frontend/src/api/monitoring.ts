@@ -310,6 +310,8 @@ export interface HealthReason {
 /** `GET /api/monitoring/hosts/{id}/health`. */
 export interface HostHealth {
   host_id: number;
+  /** Its inventory address (the device page's answer only). */
+  ip_address?: string;
   state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
   reachability: string;
   reasons: HealthReason[];
@@ -378,6 +380,10 @@ export interface MonitoringAlertDetail {
   guidance?: AlertGuidance;
   /** The incident it is grouped into; null for none (absent from older servers). */
   incident?: MonitoringIncident | null;
+  /** The interface a per-interface alert is about, by name; null for any other (absent from older servers). */
+  interface?: string | null;
+  /** Its SNMP index from the host's last poll; null when the interface is no longer listed (absent from older servers). */
+  interface_index?: number | null;
 }
 
 /** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */
@@ -733,6 +739,43 @@ export interface CapacityPlanningResponse {
   per_host: CapacityHostResult[];
 }
 
+/** One interface heading for the utilization threshold (`GET /metrics/interface-capacity`). */
+export interface InterfaceCapacityEstimate {
+  host_id: number;
+  hostname: string;
+  if_index: number;
+  if_name: string;
+  if_speed_mbps: number | null;
+  /** Days of history the line was fitted over. */
+  days: number;
+  /** The newest day's value of the statistic, and its day (YYYY-MM-DD). */
+  latest_value: number | null;
+  latest_day: string | null;
+  peak_value: number | null;
+  /** The fitted line today, in percent. */
+  current_value: number;
+  /** Percentage points per day. */
+  slope_per_day: number;
+  /** The line is at or over the threshold already (`days_until` 0). */
+  reached: boolean;
+  /** null past ~100 years. */
+  days_until: number | null;
+  date: string | null;
+}
+
+export interface InterfaceCapacityResponse {
+  range: string;
+  stat: string;
+  threshold: number;
+  /** Interfaces with two days or more of daily utilization in the history. */
+  fitted: number;
+  /** Interfaces heading for the threshold; `truncated` when `limit` cut the list. */
+  count: number;
+  limit: number;
+  truncated: boolean;
+  interfaces: InterfaceCapacityEstimate[];
+}
+
 export interface PollNowEvent {
   /** `error`: the poll did not run (another poll started first); see `error`. */
   /** `remote`: hosts left to remote pollers, which were asked to poll them; see `message`. */
@@ -795,6 +838,18 @@ export function monitoringPollsPath(q: MonitoringPollsQuery): string {
   return `/monitoring/polls${queryString({ ...q, with_total: true })}`;
 }
 
+/** GET path of the Devices list as a CSV file: the same search and filters, every page. */
+export function monitoringPollsExportPath(q: Pick<MonitoringPollsQuery, 'group_id' | 'q' | 'all_hosts' | 'monitored_by' | 'down' | 'problems'>): string {
+  return `/api/monitoring/polls/export${queryString({
+    group_id: q.group_id ?? null,
+    q: q.q ?? '',
+    all_hosts: q.all_hosts ?? null,
+    monitored_by: q.monitored_by ?? null,
+    down: q.down ?? null,
+    problems: q.problems || null,
+  })}`;
+}
+
 /** The latest poll per host, one server page (searched on the server). */
 export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
   const query = {
@@ -854,9 +909,20 @@ export interface MonitoringAlertsQuery {
  * What the alert list's exact subject filter names: a probe, path test or
  * service (its id), a vendor feed entry (`<provider>:<alert key>`), an
  * integration entity (its key: its state, SLA and feed alerts), an access
- * point (its id) or a certificate (its key).
+ * point (its id), a certificate (its key) or an endpoint (its MAC address).
  */
-export type AlertSubjectKind = 'probe' | 'path_test' | 'service' | 'vendor_alert' | 'system' | 'entity' | 'ap' | 'certificate';
+export type AlertSubjectKind =
+  | 'probe'
+  | 'path_test'
+  | 'service'
+  | 'vendor_alert'
+  | 'system'
+  | 'entity'
+  | 'ap'
+  | 'certificate'
+  | 'flow'
+  | 'saved_path'
+  | 'endpoint';
 
 export interface MonitoringAlertsPage {
   alerts: MonitoringAlert[];
@@ -867,6 +933,23 @@ export interface MonitoringAlertsPage {
 /** GET path of one page of alerts, newest first, with the match count. */
 export function monitoringAlertsPath(q: MonitoringAlertsQuery): string {
   return `/monitoring/alerts${queryString({ ...q, with_total: true })}`;
+}
+
+/** GET path of the alert list as a CSV file: the same filters, every page. */
+export function monitoringAlertsExportPath(q: Omit<MonitoringAlertsQuery, 'limit' | 'offset'>): string {
+  return `/api/monitoring/alerts/export${queryString({
+    ...(q.host_id != null ? { host_id: q.host_id } : {}),
+    ...(q.rule_id != null ? { rule_id: q.rule_id } : {}),
+    ...(q.subject_kind && q.subject_ref ? { subject_kind: q.subject_kind, subject_ref: q.subject_ref } : {}),
+    acknowledged: q.acknowledged ?? null,
+    state: q.state ?? '',
+    owner: q.owner ?? '',
+    unowned: q.unowned ? true : undefined,
+    severity: q.severity ?? '',
+    q: q.q ?? '',
+    metric: q.metric ?? '',
+    source: q.source ?? '',
+  })}`;
 }
 
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
@@ -1035,6 +1118,16 @@ export function useAvailabilitySummary(
   });
 }
 
+/** GET path of the Availability list as a CSV file: the same period and group. */
+export function availabilityExportPath(groupId: number | null, days: number): string {
+  return `/api/availability/summary/export${queryString({ group_id: groupId, days })}`;
+}
+
+/** GET path of the SLA list as a CSV file: the same period, group and device search. */
+export function slaExportPath(days: number, search = '', groupId: number | null = null): string {
+  return `/api/sla/summary/export${queryString({ group_id: groupId, days, q: search.trim() })}`;
+}
+
 export function useAvailabilityOutages(
   params: { groupId?: number | null; hostId?: number | null; days?: number; limit?: number } = {},
 ) {
@@ -1081,6 +1174,26 @@ export function useCapacityPlanning(params: {
     queryKey: ['capacity-planning', params.metric, params.range, params.group ?? null, params.projectionDays ?? 90, params.threshold ?? null],
     queryFn: ({ signal }) => apiRequest(`/metrics/capacity-planning?${qs}`, { signal }),
     // Keep the chart on screen while a new threshold or filter loads.
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useInterfaceCapacity(params: {
+  range: string;
+  group?: number | null;
+  threshold: number;
+  stat: string;
+  limit?: number;
+}) {
+  const qs = new URLSearchParams();
+  qs.set('range', params.range);
+  if (params.group) qs.set('group', String(params.group));
+  qs.set('threshold', String(params.threshold));
+  qs.set('stat', params.stat);
+  qs.set('limit', String(params.limit ?? 50));
+  return useQuery<InterfaceCapacityResponse>({
+    queryKey: ['interface-capacity', params.range, params.group ?? null, params.threshold, params.stat, params.limit ?? 50],
+    queryFn: ({ signal }) => apiRequest(`/metrics/interface-capacity?${qs}`, { signal }),
     placeholderData: keepPreviousData,
   });
 }
@@ -1491,6 +1604,37 @@ export function useEvaluateSla() {
   });
 }
 
+/** The answer of a poll of one device: the sweep's figures, and `message` saying why it was left out. */
+export interface HostPollNowResult {
+  host_id: number;
+  enabled: boolean;
+  hosts_polled: number;
+  alerts_created: number;
+  errors: number;
+  message: string;
+}
+
+/** Poll one device now (the device page's Poll now); needs write access to its group. */
+export function usePollHostNow(hostId: number) {
+  const qc = useQueryClient();
+  return useMutation<HostPollNowResult, Error, void>({
+    mutationFn: () => apiRequest(`/monitoring/hosts/${hostId}/poll-now`, { method: 'POST' }),
+    onSuccess: () => {
+      for (const key of [
+        'device-poll-history',
+        'device-health',
+        'device-alerts',
+        'metrics',
+        'interface-timeseries',
+        'monitoring-polls',
+        'monitoring-alerts',
+      ]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
 // ── Streaming poll-now ───────────────────────────────────────────────────
 
 export async function streamPollNow(
@@ -1682,6 +1826,11 @@ function eventRequestQuery(query: Record<string, string | number>): Record<strin
   return { ...rest, since: new Date(Date.now() - Number(lastHours) * 3_600_000).toISOString() };
 }
 
+/** GET path of the event viewer as a CSV file: the same filters, every page (a `last_hours` window counted now). */
+export function syslogEventsExportPath(params: SyslogEventsFilter): string {
+  return `/api/metrics/events/export${queryString(eventRequestQuery(eventFilterQuery(params)))}`;
+}
+
 /** One server page of received syslog messages or traps, newest first, filtered on the server. */
 export function useSyslogEvents(params: SyslogEventsParams) {
   const query = {
@@ -1766,6 +1915,9 @@ export interface OidProfile {
   device_type?: string;
   description?: string;
   oids_json?: string;
+  /** Assignment: the hosts and inventory groups it applies to ([]: none). */
+  host_ids?: number[];
+  group_ids?: number[];
 }
 
 export interface OidProfilePayload {
@@ -1774,13 +1926,16 @@ export interface OidProfilePayload {
   device_type: string;
   description: string;
   oids_json: string;
+  host_ids: number[];
+  group_ids: number[];
 }
 
-export function useOidProfiles(vendor?: string | null) {
+export function useOidProfiles(vendor?: string | null, enabled = true) {
   const qs = vendor ? `?vendor=${encodeURIComponent(vendor)}` : '';
   return useQuery<{ profiles: OidProfile[] } | OidProfile[]>({
     queryKey: ['oid-profiles', vendor ?? ''],
     queryFn: ({ signal }) => apiRequest(`/oid-profiles${qs}`, { signal }),
+    enabled,
   });
 }
 
@@ -1816,6 +1971,108 @@ export function useDeleteOidProfile() {
     mutationFn: (id: number) =>
       apiRequest(`/oid-profiles/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['oid-profiles'] }),
+  });
+}
+
+// ── Custom pollers: uploaded MIBs, the walk tool, a host's latest values ────
+
+export interface SnmpMib {
+  id: number;
+  module: string;
+  filename: string;
+  object_count: number;
+  /** Parents no uploaded MIB defines (comma separated): their objects were left out. */
+  unresolved: string;
+  uploaded_by: string;
+  uploaded_at: string;
+}
+
+export interface SnmpMibObject {
+  module: string;
+  name: string;
+  oid: string;
+  /** scalar, table, row, column, node or notification. */
+  kind: string;
+  syntax: string;
+  enums: Record<string, string>;
+}
+
+export function useSnmpMibs() {
+  return useQuery<{ mibs: SnmpMib[] }>({
+    queryKey: ['snmp-mibs'],
+    queryFn: ({ signal }) => apiRequest('/snmp-mibs', { signal }),
+  });
+}
+
+export function useSnmpMibObjects(q: string) {
+  const text = q.trim();
+  return useQuery<{ objects: SnmpMibObject[] }>({
+    queryKey: ['snmp-mib-objects', text],
+    queryFn: ({ signal }) => apiRequest(`/snmp-mibs/objects?q=${encodeURIComponent(text)}&limit=30`, { signal }),
+    enabled: text.length >= 2,
+  });
+}
+
+export function useUploadSnmpMib() {
+  const qc = useQueryClient();
+  return useMutation<SnmpMib & { unresolved: string[] }, Error, { filename: string; content: string }>({
+    mutationFn: (body) => apiRequest('/snmp-mibs', { method: 'POST', body }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['snmp-mibs'] });
+      void qc.invalidateQueries({ queryKey: ['snmp-mib-objects'] });
+    },
+  });
+}
+
+export function useDeleteSnmpMib() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/snmp-mibs/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['snmp-mibs'] });
+      void qc.invalidateQueries({ queryKey: ['snmp-mib-objects'] });
+    },
+  });
+}
+
+export interface OidWalkRow {
+  oid: string;
+  value: string;
+  /** MODULE::name.<instance> of the uploaded MIB object, '' when none. */
+  name: string;
+  /** The enum name of the value, '' when none. */
+  enum: string;
+}
+
+export interface OidWalkResult {
+  host_id: number;
+  oid: string;
+  rows: OidWalkRow[];
+  truncated: boolean;
+  error: string;
+}
+
+export function useOidWalk() {
+  return useMutation<OidWalkResult, Error, { host_id: number; oid: string; max_rows?: number }>({
+    mutationFn: (body) => apiRequest('/oid-profiles/walk', { method: 'POST', body }),
+  });
+}
+
+export interface CustomOidValue {
+  metric: string;
+  /** The table row's name, '' for a scalar. */
+  row_label: string;
+  label: string;
+  num_value: number | null;
+  text_value: string | null;
+  read_at: string;
+}
+
+export function useHostCustomValues(hostId: number | null, enabled = true) {
+  return useQuery<{ host_id: number; values: CustomOidValue[] }>({
+    queryKey: ['host-custom-values', hostId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/custom-values`, { signal }),
+    enabled: enabled && hostId != null,
   });
 }
 
@@ -2173,10 +2430,10 @@ export function useUnmuteTopologyEntity() {
   });
 }
 
-/** Mutes many entities in one request; `acknowledged` counts the open host alerts acknowledged as `muted`. */
+/** Mutes many entities in one request; an already-muted entity is skipped (`created` false, reason and author kept); `acknowledged` counts the open host alerts acknowledged as `muted`. */
 export function useBulkMuteTopologyEntities() {
   const qc = useQueryClient();
-  return useMutation<{ mutes: TopologyMute[]; acknowledged: number }, Error, TopologyMuteBulkCreate>({
+  return useMutation<{ mutes: Array<TopologyMute & { created: boolean }>; acknowledged: number }, Error, TopologyMuteBulkCreate>({
     mutationFn: (body) => apiRequest('/availability/topology/mutes/bulk', { method: 'POST', body }),
     onSuccess: () => invalidateTopologyMutes(qc),
   });

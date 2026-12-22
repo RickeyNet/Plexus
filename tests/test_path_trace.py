@@ -2243,9 +2243,9 @@ def test_api_traces_an_application_and_looks_up_its_address(api, monkeypatch):
     dana = next(n["id"] for n in api.get("/api/topology").json()["nodes"] if n["label"] == "Dana Reyes")
     looked_up: list[tuple[str, int]] = []
 
-    async def address(domain: str, version: int) -> str:
+    async def address(domain: str, version: int):
         looked_up.append((domain, version))
-        return "203.0.113.9"
+        return routes_module._Lookup(("203.0.113.9",))
 
     monkeypatch.setattr(routes_module, "_app_address", address)
     base = f"/api/topology/path?source=10.88.0.11&source_node={dana}&protocol=tcp&port=443"
@@ -2269,8 +2269,8 @@ def test_api_traces_an_application_and_looks_up_its_address(api, monkeypatch):
     assert given["destination_app"]["address"] == "203.0.113.20" and len(looked_up) == 1
 
     # Nothing found: an internet address that is not known.
-    async def nothing(_domain: str, _version: int) -> str:
-        return ""
+    async def nothing(_domain: str, _version: int):
+        return routes_module._Lookup()
 
     monkeypatch.setattr(routes_module, "_app_address", nothing)
     unknown = api.get(f"{base}&destination_app=YouTube").json()
@@ -2459,9 +2459,9 @@ def test_app_address_prefers_the_sources_ip_version_and_gives_up_quietly(monkeyp
         return answers
 
     monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", resolve)
-    assert asyncio.run(routes_module._app_address("app.example.com", 4)) == "192.0.2.7"
-    assert asyncio.run(routes_module._app_address("app.example.com", 6)) == "2001:db8::7"
-    assert asyncio.run(routes_module._app_address("down.example.com", 4)) == ""
+    assert asyncio.run(routes_module._app_address("app.example.com", 4)).address == "192.0.2.7"
+    assert asyncio.run(routes_module._app_address("app.example.com", 6)).address == "2001:db8::7"
+    assert asyncio.run(routes_module._app_address("down.example.com", 4)).addresses == ()
 
 
 def _export_data(response) -> dict:
@@ -2791,6 +2791,13 @@ def test_api_html_export_carries_the_path_tracer(api, tmp_path, monkeypatch):
         tracer, "10.2.10.5", "10.0.10.20", protocol="tcp", port=443, node_ids=node_ids, edge_ids=edge_ids
     )
     assert mine["verdict"] == "allowed"
+    # The server adds what it has measured (routes/path_details.py); a file never carries it.
+    assert "access" not in mine["source"] and "Interface utilization" not in str(mine["notes"])
+    for end in ("source", "destination"):
+        assert server[end].pop("access")["text"]
+    for hop in [*server["request"]["hops"], *server["reply"]["hops"]]:
+        hop.pop("interfaces", None)
+    server["notes"] = [n for n in server["notes"] if not n.startswith("Interface utilization")]
     assert json.loads(json.dumps(mine)) == offline.export_trace(server, node_ids, edge_ids)
 
 

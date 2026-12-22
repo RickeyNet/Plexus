@@ -24,7 +24,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`
+- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_seeded_app_extras.py`
 
 ## `dhcp_scopes`
 
@@ -94,7 +94,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/scoped_dashboard.py`: `dashboard_for_caller`, `scoped_dashboard_data`
 - Routes (8): `POST /api/admin/chatops/presets`, `GET /api/dynamic-groups`, `POST /api/dynamic-groups`, `DELETE /api/dynamic-groups/{dynamic_group_id}`, `PUT /api/dynamic-groups/{dynamic_group_id}`, `GET /api/jobs` (+2)
 - Requested by (6): `api/chatops.ts:useCreateChatJobPreset`, `api/dynamicGroups.ts:useDeleteDynamicGroup`, `api/dynamicGroups.ts:useDynamicGroups`, `api/dynamicGroups.ts:useSaveDynamicGroup`, `api/jobs.ts:useJobApprovals`, `api/jobs.ts:useJobs`
-- Candidate tests: `tests/test_dynamic_groups.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_feature_write_permissions.py`, `tests/test_intended_remediation.py`, `tests/test_job_approvals.py` (+18)
+- Candidate tests: `tests/test_dynamic_groups.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_feature_write_permissions.py`, `tests/test_intended_remediation.py`, `tests/test_job_approvals.py` (+20)
 
 ## `escalation_policies`
 

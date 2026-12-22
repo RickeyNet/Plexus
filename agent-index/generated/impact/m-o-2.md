@@ -2,23 +2,76 @@
 
 # Change impact: m-o
 
-Tables from m to o (part 2 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from m to o (part 2 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `manufacturers`
+
+- Created in: 0085_add_device_model
+- Queries (11):
+  - `routes/db/device_model.py` (8): `create_manufacturer`, `get_device_display_objects`, `get_device_type` (+5)
+  - `routes/db/hardware_lifecycle.py`: `get_hardware_notice`, `lifecycle_hosts`, `list_hardware_notices`
+- Callers (29 in 7 files):
+  - `netcontrol/bulk_import.py`: `HostAdapter.load`
+  - `netcontrol/graphql_api/context.py`: `(module)`
+  - `netcontrol/routes/device_model.py` (11): `_check_manufacturer`, `attach_device_data`, `create_component_template` (+8)
+  - `netcontrol/routes/hardware_lifecycle.py` (8): `_notice_values`, `choices`, `delete_notice` (+5)
+  - `netcontrol/routes/intended_config.py`: `build_variables`
+  - `netcontrol/routes/inventory.py`: `update_host_category`
+  - `netcontrol/sync/adapters/plexus.py` (6): `PlexusAdapter._load_device_types`, `PlexusAdapter._load_devices`, `PlexusAdapter._load_manufacturers` (+3)
+- Routes (16): `POST /api/dcim/component-templates`, `GET /api/dcim/device-types`, `DELETE /api/dcim/device-types/{device_type_id}`, `PUT /api/dcim/device-types/{device_type_id}`, `GET /api/dcim/device-types/{device_type_id}/components`, `GET /api/dcim/manufacturers` (+10)
+- Requested by (15): `api/dcim.ts:useSaveDcimRecord`, `api/deviceModel.ts:useCreateManufacturer`, `api/deviceModel.ts:useDeleteDeviceType`, `api/deviceModel.ts:useDeleteManufacturer`, `api/deviceModel.ts:useDeviceTypes`, `api/deviceModel.ts:useManufacturers` (+9)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_hardware_lifecycle.py`, `tests/test_device_categories.py`, `tests/test_device_model_api.py` (+4)
+
+## `mcp_tokens`
+
+- Created in: 0082_add_mcp_tokens
+- Queries (7):
+  - `routes/db/mcp_tokens.py`: `_get_one`, `create_mcp_token`, `list_mcp_tokens`, `revoke_mcp_token`, `set_mcp_token_expiry`, `touch_mcp_token`
+  - `routes/db/users.py`: `get_idle_rule_accounts`
+- Callers (7):
+  - `netcontrol/idle_accounts.py:covered_accounts` uses `get_idle_rule_accounts`
+  - `netcontrol/mcp/dispatch.py:call_tool` uses `touch_mcp_token`
+  - `netcontrol/routes/admin.py:_mcp_token_warnings` uses `list_mcp_tokens`
+  - `netcontrol/routes/mcp_tokens.py:change_token_expiry` uses `list_mcp_tokens`, `set_mcp_token_expiry` · `PUT /api/admin/mcp/tokens/{token_id}` ← `api/settings.ts:useUpdateMcpTokenExpiry` (used by `pages/Settings/McpTokenExpiryModal.tsx`)
+  - `netcontrol/routes/mcp_tokens.py:create_token` uses `create_mcp_token`, `list_mcp_tokens` · `POST /api/admin/mcp/tokens` ← `api/settings.ts:useCreateMcpToken` (used by `pages/Settings/McpTokenModal.tsx`)
+  - `netcontrol/routes/mcp_tokens.py:list_tokens` uses `list_mcp_tokens` · `GET /api/admin/mcp/tokens` ← `api/settings.ts:useMcpTokens` (used by `pages/Settings/AiAccessTab.tsx`)
+  - `netcontrol/routes/mcp_tokens.py:revoke_token` uses `revoke_mcp_token` · `DELETE /api/admin/mcp/tokens/{token_id}` ← `api/settings.ts:useRevokeMcpToken` (used by `pages/Settings/AiAccessTab.tsx`)
+- Candidate tests: `tests/test_mcp_tokens_db.py`, `tests/mcp_helpers.py`, `tests/test_idle_accounts.py`, `tests/test_mcp_admin_api.py`, `tests/test_mcp_auth.py`, `tests/test_unused_sign_in.py`
+
+## `meraki_alerts`
+
+- Created in: 0081_add_meraki_alerts
+- Queries (10):
+  - `routes/db/meraki_alerts.py`: `_resolve_where`, `apply_meraki_alert_events`, `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts`, `meraki_device_down_alerted`, `purge_meraki_alerts`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
+  - `routes/db/monitoring.py`: `_entity_alerts_condition`
+- Callers (6):
+  - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_meraki_alerts`
+  - `netcontrol/routes/meraki_alerts.py:ingest` uses `apply_meraki_alert_events`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
+  - `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` uses `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts` · `GET /api/monitoring/meraki-alerts` ← `api/merakiAlerts.ts:useMerakiAlerts` (used by `pages/Monitoring/MerakiAlertsPanel.tsx`)
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_meraki_alerts`
+  - `netcontrol/routes/topology_availability.py:_meraki_alert_already_raised` uses `meraki_device_down_alerted`
+  - `netcontrol/routes/topology_availability.py:mute_entities` uses `list_meraki_alerts`, `set_meraki_alert_raised`
+- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`
 
 ## `meraki_clients`
 
 - Created in: 0065_add_meraki_clients_table
-- Queries (8):
-  - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`
+- Queries (10):
+  - `routes/db/endpoint_tracking.py`: `get_mac_locations`
+  - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`, `get_meraki_client_location`
   - `routes/db/meraki.py`: `cleanup_stale_meraki_clients`, `delete_meraki_org`, `get_meraki_client_stats`, `list_described_meraki_clients`, `search_meraki_clients`, `upsert_meraki_clients`
-- Callers (7):
+- Callers (10):
+  - `netcontrol/endpoint_watch.py:locate` uses `get_mac_locations`
   - `netcontrol/mcp/tools/traffic.py:search_mac_or_ip` uses `search_meraki_clients`
   - `netcontrol/routes/mac_tracking.py:cleanup_stale_entries` uses `cleanup_stale_meraki_clients` · `POST /api/mac-tracking/cleanup`
-  - `netcontrol/routes/mac_tracking.py:mac_tracking_stats` uses `get_meraki_client_stats` · `GET /api/mac-tracking/stats` ← `api/networkTools.ts:useMacTrackingStats` (used by `pages/NetworkTools/MacTracking.tsx`)
-  - `netcontrol/routes/mac_tracking.py:search_mac` uses `search_meraki_clients` · `GET /api/mac-tracking/search` ← `api/networkTools.ts:useMacSearch` (used by `pages/NetworkTools/MacTracking.tsx`, `pages/Topology/TopologySearchPanel.tsx`)
+  - `netcontrol/routes/mac_tracking.py:mac_tracking_stats` uses `get_meraki_client_stats` · `GET /api/mac-tracking/stats` ← `api/networkTools.ts:useMacTrackingStats`
+  - `netcontrol/routes/mac_tracking.py:search_mac` uses `search_meraki_clients` · `GET /api/mac-tracking/search` ← `api/networkTools.ts:useMacSearch`
   - `netcontrol/routes/meraki_topology.py:_placements` uses `list_described_meraki_clients`
   - `netcontrol/routes/meraki_topology.py:_track_clients` uses `upsert_meraki_clients`
-  - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
-- Candidate tests: `tests/test_meraki_topology.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py` (+29)
+  - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg`
+  - `netcontrol/routes/path_details.py:_end_access` uses `get_meraki_client_location`
+  - `netcontrol/routes/wireless.py:wireless_clients` uses `search_meraki_clients` · `GET /api/monitoring/wireless/clients` ← `api/wireless.ts:useWirelessClients`
+- Candidate tests: `tests/test_meraki_topology.py`, `tests/test_ipam_seen.py`, `tests/test_endpoint_tracking.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_path_trace_paths.py`, `tests/test_ap_planner.py` (+32)
 
 ## `meraki_compliance_assignments`
 
@@ -57,38 +110,39 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
   - `routes/db/meraki_compliance.py` (6): `get_meraki_compliance_assignment`, `get_meraki_compliance_assignments_due`, `get_meraki_compliance_result` (+3)
   - `routes/db/geo_aps.py` (4): `get_geo_ap_source`, `get_geo_ap_source_by_network`, `list_geo_ap_sources` (+1)
   - `routes/db/topology_availability.py`: `_add_read_times`
-- Callers (54 in 14 files):
+- Callers (55 in 15 files):
   - `netcontrol/routes/meraki_topology.py` (19): `_build_appgate_sample`, `_build_cato_sample`, `_build_fmc_sample` (+16)
   - `netcontrol/routes/meraki_compliance.py` (14): `_get_org_or_404`, `_run_due_org`, `delete_meraki_assignment_api` (+11)
   - `netcontrol/routes/geo_aps.py` (4): `_importable_org`, `_require_source`, `list_meraki_floor_networks_api` (+1)
   - `netcontrol/routes/opnsense_health.py` (4): `_host_sources`, `add_to_poll`, `inventory_hosts` (+1)
   - `netcontrol/ap_planner.py`: `auto_sync_source`, `import_meraki_network`
   - `netcontrol/routes/opnsense_ids.py`: `_source_host`, `read_source_now`
-  - (+8 files)
-- Routes (20): `GET /api/compliance/meraki/assignments`, `DELETE /api/compliance/meraki/assignments/{assignment_id}`, `PUT /api/compliance/meraki/assignments/{assignment_id}`, `POST /api/compliance/meraki/assignments/{assignment_id}/scan-now`, `GET /api/compliance/meraki/export`, `GET /api/compliance/meraki/orgs` (+14)
-- Requested by (21): `api/apPlanner.ts:apPlannerApi.merakiNetworks`, `api/apPlanner.ts:useMerakiFloorNetworks`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useDeleteMerakiAssignment`, `api/compliance.ts:useDeleteMerakiResult`, `api/compliance.ts:useMerakiAssignments` (+15)
-- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_schedule.py`, `tests/test_ap_planner.py`, `tests/test_aws_topology.py` (+34)
+  - (+9 files)
+- Routes (21): `GET /api/compliance/meraki/assignments`, `DELETE /api/compliance/meraki/assignments/{assignment_id}`, `PUT /api/compliance/meraki/assignments/{assignment_id}`, `POST /api/compliance/meraki/assignments/{assignment_id}/scan-now`, `GET /api/compliance/meraki/export`, `GET /api/compliance/meraki/orgs` (+15)
+- Requested by (22): `api/apPlanner.ts:apPlannerApi.merakiNetworks`, `api/apPlanner.ts:useMerakiFloorNetworks`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useDeleteMerakiAssignment`, `api/compliance.ts:useDeleteMerakiResult`, `api/compliance.ts:useMerakiAssignments` (+16)
+- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_schedule.py`, `tests/test_ap_planner.py`, `tests/test_aws_topology.py` (+38)
 
 ## `meraki_topology_snapshots`
 
 - Created in: 0064_add_meraki_topology_tables
-- Queries (10):
+- Queries (11):
   - `routes/db/geo_aps.py`: `get_latest_wireless_sections`, `list_meraki_snapshot_networks`
-  - `routes/db/meraki.py` (8): `create_meraki_snapshot`, `delete_meraki_org`, `delete_meraki_snapshot` (+5)
-- Callers (22 in 10 files):
+  - `routes/db/meraki.py` (9): `create_meraki_snapshot`, `delete_meraki_org`, `delete_meraki_snapshot` (+6)
+- Callers (24 in 11 files):
   - `netcontrol/routes/cato_alerts.py`: `cato_sources`
   - `netcontrol/routes/geo_aps.py`: `_live_state`, `list_meraki_floor_networks_api`
   - `netcontrol/routes/meraki_alerts.py`: `meraki_sources`
   - `netcontrol/routes/meraki_compliance.py`: `list_meraki_compliance_orgs_api`
-  - `netcontrol/routes/meraki_topology.py` (10): `_get_snapshot_or_404`, `_latest_entries`, `_store_snapshot` (+7)
+  - `netcontrol/routes/meraki_topology.py` (11): `_get_snapshot_or_404`, `_latest_entries`, `_store_snapshot` (+8)
   - `netcontrol/routes/opnsense_health.py`: `_host_sources`, `inventory_hosts`, `source_of_host`
   - `netcontrol/routes/opnsense_ids.py`: `_source_host`
   - `netcontrol/routes/opnsense_rules.py`: `rule_stats_for_host`
+  - `netcontrol/routes/past_paths.py`: `_sources`
   - `netcontrol/routes/source_status.py`: `_org_sources`
   - `netcontrol/source_recollect.py`: `build_source_map`
 - Routes (7): `GET /api/compliance/meraki/orgs`, `GET /api/geo/meraki/networks`, `GET /api/sources`, `GET /api/sources/snapshots`, `DELETE /api/sources/snapshots/{snapshot_id}`, `DELETE /api/sources/{org_ref}` (+1)
 - Requested by (8): `api/apPlanner.ts:apPlannerApi.merakiNetworks`, `api/apPlanner.ts:useMerakiFloorNetworks`, `api/compliance.ts:useMerakiComplianceOrgs`, `api/meraki.ts:useDeleteMerakiOrg`, `api/meraki.ts:useDeleteMerakiSnapshot`, `api/meraki.ts:useMerakiOrgs` (+2)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py` (+30)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py` (+33)
 
 ## `metric_baselines`
 
@@ -101,56 +155,3 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `get_baselines_for_host` · `GET /api/baselines/{host_id}/{metric}/chart` ← `api/baselines.ts:useBaselineChart` (used by `lib/useBaselineBand.ts`)
   - `netcontrol/routes/baseline_alerting.py:get_baselines` uses `get_baselines_for_host` · `GET /api/baselines`
 - Candidate tests: `tests/test_baseline_learning.py`, `tests/test_alert_lifecycle.py`, `tests/test_baseline_chart.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
-
-## `metric_rollups`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/metrics.py`: `create_metric_rollup`, `create_metric_rollups_batch`, `delete_old_metric_rollups`, `get_metric_hours`, `query_metric_rollups`, `rollup_metric_samples`
-  - `routes/db/qos.py`: `query_qos_class_series`
-- Callers (6):
-  - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `get_metric_hours`
-  - `netcontrol/routes/metrics_engine.py:_downsample_window` uses `rollup_metric_samples`
-  - `netcontrol/routes/metrics_engine.py:capacity_planning` uses `query_metric_rollups` · `GET /api/metrics/capacity-planning` ← `api/monitoring.ts:useCapacityPlanning` (used by `pages/Monitoring/CapacityTab.tsx`)
-  - `netcontrol/routes/metrics_engine.py:metrics_query` uses `query_metric_rollups` · `GET /api/metrics/query` ← `api/dashboard.ts:useMetricsQuery` (used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)), `api/deviceDetail.ts:useMetricQuery` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`)
-  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_metric_rollups`
-  - `netcontrol/routes/qos.py:get_host_qos_history` uses `query_qos_class_series` · `GET /api/monitoring/hosts/{host_id}/qos/history` ← `api/qos.ts:useQosClassHistory` (used by `pages/DeviceDetail/QosTab.tsx`)
-- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_baseline_learning.py`, `tests/test_batch_b_authz.py`, `tests/test_hot_handler_json_path.py` (+3)
-
-## `metric_samples`
-
-- Created in: base schema
-- Queries (14):
-  - `routes/db/metrics.py` (9): `create_metric_sample`, `create_metric_samples_batch`, `delete_old_metric_samples` (+6)
-  - `routes/db/server_agents.py`: `ingest`, `record_posture_history`
-  - `routes/db/graphs.py`: `seed_built_in_graph_templates`
-  - `routes/db/qos.py`: `query_qos_class_series`
-  - `routes/db/running_checks.py`: `get_newest_metric_values`
-- Callers (19 in 12 files):
-  - `netcontrol/routes/metrics_engine.py` (5): `_downsample_window`, `emit_metric_samples_from_poll`, `metrics_query` (+2)
-  - `netcontrol/routes/deployments.py`: `_run_deployment_job`, `_run_post_deployment_verification`
-  - `netcontrol/routes/interface_errors.py`: `interface_error_detail`, `interface_error_summary`
-  - `netcontrol/routes/server_agents.py`: `_evaluate_agent`, `receive_report`
-  - `netcontrol/app.py`: `lifespan`
-  - `netcontrol/routes/baseline_alerting.py`: `compute_baselines_for_host`
-  - (+6 files)
-- Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
-- Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+24)
-
-## `modules`
-
-- Created in: 0102_add_dcim
-- Queries (10):
-  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
-  - `routes/db/dcim_cables.py`: `get_host_dcim_summary`
-  - `routes/db/hardware_lifecycle.py`: `hardware_notice_hosts`, `hardware_notice_matches`
-- Callers (40 in 5 files):
-  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
-  - `netcontrol/routes/dcim.py` (9): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+6)
-  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/routes/hardware_lifecycle.py`: `device_statuses`, `get_notice`, `host_lifecycle`
-  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
-- Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
-- Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)

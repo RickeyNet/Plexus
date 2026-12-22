@@ -6,12 +6,13 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 
 ## netcontrol/static/frontend/src/api/deviceDetail.ts
 
-- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/AlertDetail.tsx`
+- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`
 - `useVendorStatus`: `GET /api/monitoring/hosts/{hostId}/vendor-status` → `netcontrol/routes/monitoring.py:monitoring_vendor_status` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useHostHealth`: `GET /api/monitoring/hosts/{hostId}/health` → `netcontrol/routes/monitoring.py:monitoring_host_health` · used by `pages/DeviceDetail/DeviceHealthHeader.tsx`, `pages/Inventory/HostPanel.tsx`
-- `useInterfaceTimeSeries`: `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
+- `useHostHealth`: `GET /api/monitoring/hosts/{hostId}/health` → `netcontrol/routes/monitoring.py:monitoring_host_health` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/DeviceHealthHeader.tsx`, `pages/Inventory/HostPanel.tsx`
+- `useHostHealthHistory`: `GET /api/monitoring/hosts/{hostId}/health-history` → `netcontrol/routes/monitoring.py:monitoring_host_health_history` · used by `pages/DeviceDetail/HealthLineCard.tsx`
+- `useInterfaceTimeSeries`: `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/MetricCompare/MetricCompare.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/DeviceDetail/TimelineTab.tsx`
-- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Inventory/HostPanel.tsx`
+- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/useDeviceName.ts`, `pages/Inventory/HostPanel.tsx`
 - `useComplianceResults`: `GET /api/compliance/results` → `netcontrol/routes/compliance.py:list_compliance_scan_results` · used by `pages/DeviceDetail/DeviceDetail.tsx`
 - `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/DeviceDetail/TimelineTab.tsx`
 - `useHostTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/DeviceDetail/TimelineTab.tsx`
@@ -41,6 +42,10 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useUpdateHostStatus`: `PUT /api/dcim/statuses/{id}` → `netcontrol/routes/device_model.py:update_status` · used by `pages/Settings/DeviceModelModals.tsx`
 - `useDeleteHostStatus`: `DELETE /api/dcim/statuses/{id}` → `netcontrol/routes/device_model.py:delete_status` · used by `pages/Settings/DeviceModelTab.tsx`
 - `useBulkEditHosts`: `POST /api/hosts/bulk-edit` → `netcontrol/routes/device_model.py:bulk_edit_hosts` · used by `pages/Inventory/BulkEditModal.tsx`
+
+## netcontrol/static/frontend/src/api/deviceNeighbors.ts
+
+- `useDeviceNeighbors`: `GET /api/monitoring/hosts/{hostId}/neighbors` → `netcontrol/routes/monitoring.py:monitoring_host_neighbors` · used by `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/DeviceDetail/NeighborsSection.tsx`
 
 ## netcontrol/static/frontend/src/api/dynamicGroups.ts
 
@@ -99,8 +104,3 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useFetchGroupSerials`: `POST /api/groups/{groupId}/fetch-serials` → `netcontrol/routes/inventory.py:bulk_fetch_group_serials` · used by `pages/Inventory/SerialModal.tsx`
 - `inventoryCsvExportUrl`: `/api/inventory/export/csv` (link) → `netcontrol/routes/inventory.py:export_inventory_csv` · used by `pages/Inventory/Inventory.tsx`
 - `inventoryYamlExportUrl`: `/api/inventory/export/yaml` (link) → `netcontrol/routes/inventory.py:export_inventory_yaml` · used by `pages/Inventory/Inventory.tsx`
-
-## netcontrol/static/frontend/src/api/ipsecPeers.ts
-
-- `useIpsecPeers`: `GET /api/monitoring/hosts/{hostId}/ipsec-peers` → `netcontrol/routes/monitoring.py:get_ipsec_peers` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
-- `useForgetIpsecPeer`: `DELETE /api/monitoring/hosts/{hostId}/ipsec-peers/{peer}` → `netcontrol/routes/monitoring.py:forget_ipsec_peer` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`

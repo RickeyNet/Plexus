@@ -203,7 +203,7 @@ function DailyUptimeChart({ service }: { service: ServiceDetail }) {
       {values.length === 0 ? (
         <EmptyState compact message="No data" />
       ) : (
-        <TimeSeriesChart series={series} area unit="%" yAxisName="%" yMin={Math.floor(Math.min(95, ...values))} yMax={100} height={200} />
+        <TimeSeriesChart series={series} downloadName={`Daily uptime ${service.name}`} area unit="%" yAxisName="%" yMin={Math.floor(Math.min(95, ...values))} yMax={100} height={200} />
       )}
     </div>
   );

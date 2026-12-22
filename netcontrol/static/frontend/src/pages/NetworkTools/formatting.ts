@@ -1,6 +1,6 @@
 /** Shared display helpers for the Network Tools pages. */
 
-import type { FlowTalker } from '@/api/networkTools';
+import type { FlowApplication, FlowTalker } from '@/api/networkTools';
 
 export function flowAsnLabel(row: FlowTalker): string | undefined {
   if (row.asn == null) return undefined;
@@ -32,4 +32,24 @@ export function flowInterfaceLabel(row: {
   if (name && device && device !== name) return `${name} (${device})`;
   if (name || device) return name || device;
   return row.if_index === 0 ? 'None (index 0)' : `ifIndex ${row.if_index}`;
+}
+
+/** Who named an application row. */
+export const FLOW_APPLICATION_SOURCES: Record<FlowApplication['application_source'], string> = {
+  exporter: 'Exporter',
+  custom: 'Custom',
+  port: 'Port',
+};
+
+/** The port and protocol an application row stands for ('-' when the exporter named it). */
+export function flowApplicationPort(r: FlowApplication): string {
+  if (r.application_source === 'exporter') return '-';
+  if (r.application_source === 'custom') return r.description || '-';
+  return `${r.port}/${r.protocol_name || r.protocol}`;
+}
+
+/** The chart label of an application row: its name, with the port it is known by. */
+export function flowApplicationLabel(r: FlowApplication): string {
+  const name = r.service_name || `port-${r.port}`;
+  return r.application_source === 'port' ? `${name} (${r.protocol_name || r.protocol})` : name;
 }

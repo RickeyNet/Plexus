@@ -22,6 +22,8 @@ import type { Tone } from './severity';
 export const ALERT_SUBJECT_LABELS: Record<string, string> = {
   probe: 'Probe',
   path_test: 'Path test',
+  saved_path: 'Saved path',
+  endpoint: 'Address',
   vendor_alert: 'Vendor alert',
   /** Plexus itself (its poll loop behind). */
   system: 'Plexus',

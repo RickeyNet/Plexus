@@ -7,12 +7,13 @@ export const MAX_EXTRA_CIDRS = 256;
 export const MAX_RATE_LIMIT = 1_000_000;
 
 /** In the order the tab lists them. */
-export const LISTENERS: readonly ListenerName[] = ['syslog', 'trap', 'flow'];
+export const LISTENERS: readonly ListenerName[] = ['syslog', 'trap', 'flow', 'telemetry'];
 
 export const LISTENER_LABEL: Record<ListenerName, string> = {
   syslog: 'Syslog',
   trap: 'SNMP traps',
   flow: 'NetFlow / IPFIX / sFlow',
+  telemetry: 'Streaming telemetry',
 };
 
 export type RateLimitKey = `${ListenerName}_rate_limit`;
@@ -21,6 +22,7 @@ export const RATE_LIMIT_DEFAULT: Record<RateLimitKey, number> = {
   trap_rate_limit: 100,
   syslog_rate_limit: 1000,
   flow_rate_limit: 5000,
+  telemetry_rate_limit: 1000,
 };
 
 export type ListenerSourceErrors = Partial<Record<keyof ListenerSourceSettings, string>>;
@@ -38,6 +40,7 @@ export function listenerSourceSettings(draft: ListenerSourcesState): ListenerSou
     trap_rate_limit: draft.trap_rate_limit,
     syslog_rate_limit: draft.syslog_rate_limit,
     flow_rate_limit: draft.flow_rate_limit,
+    telemetry_rate_limit: draft.telemetry_rate_limit,
   };
 }
 
@@ -70,7 +73,7 @@ export function policyWarning(state: ListenerSourcesState): string | null {
     return 'Every source address is accepted. A forged datagram from any address reaches the receivers; only the rate limits apply.';
   }
   if (state.inventory_addresses === 0 && extraNetworks(state.extra_cidrs).length === 0) {
-    return 'No inventory host address is known and no extra network is set, so every syslog message, trap and flow datagram is dropped.';
+    return 'No inventory host address is known and no extra network is set, so every syslog message, trap, flow datagram and telemetry stream is dropped.';
   }
   return null;
 }

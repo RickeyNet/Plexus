@@ -2,17 +2,20 @@ import { useMemo, useState } from 'react';
 
 import { type QosClass, useHostQos, useQosClassHistory } from '@/api/qos';
 import { Callout } from '@/components/Callout';
+import { ChartNote } from '@/components/ChartNote';
 import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBpsValue } from '@/lib/chartFormat';
 import { clickableProps } from '@/lib/clickable';
+import { compareSeries } from '@/lib/compare';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import { useTimeRange, type TimeRange } from '@/lib/timeRange-context';
 
 import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctText, rateText } from './qos';
+import { useDeviceName } from './useDeviceName';
 
 /**
  * The QoS of one interface, once the device page's QoS tab: the classes of
@@ -21,7 +24,7 @@ import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctTex
  * the last read, and the history of the class picked. Renders nothing on an
  * interface without a policy when the device has classes elsewhere.
  */
-export function InterfaceQos({ hostId, range, ifIndex }: { hostId: number; range: TimeRangePreset; ifIndex: number }) {
+export function InterfaceQos({ hostId, range, ifIndex }: { hostId: number; range: TimeRange; ifIndex: number }) {
   const qos = useHostQos(hostId);
   const [picked, setPicked] = useState<string | null>(null);
   const classes = useMemo(() => (qos.data?.classes ?? []).filter((c) => c.if_index === ifIndex), [qos.data?.classes, ifIndex]);
@@ -130,10 +133,20 @@ function ClassRow({
   );
 }
 
-function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRangePreset }) {
-  const history = useQosClassHistory(hostId, cls, range);
-  const rates = historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']);
-  const pct = historySeries(history.data, ['qos_class_drop_pct']);
+function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRange }) {
+  const deviceName = useDeviceName(hostId);
+  const { compare } = useTimeRange();
+  const history = useQosClassHistory(hostId, cls, range, compare);
+  const { series: rates, note } = compareSeries(
+    historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']),
+    history,
+    (before) => historySeries(before, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']),
+  );
+  const { series: pct } = compareSeries(
+    historySeries(history.data, ['qos_class_drop_pct']),
+    history,
+    (before) => historySeries(before, ['qos_class_drop_pct']),
+  );
   const title = `${cls.interface} ${cls.direction}: ${cls.parent ? `${cls.parent} / ` : ''}${cls.policy} / ${cls.class}`;
   return (
     <section className="card stack stack-sm" aria-label={`History of ${title}`}>
@@ -143,11 +156,15 @@ function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; r
       ) : history.isPending ? (
         <LoadingState text="Loading history…" />
       ) : rates.length === 0 ? (
-        <EmptyState compact message="No samples in this range" description="A class has samples from its second read on." />
+        <>
+          <EmptyState compact message="No samples in this range" description="A class has samples from its second read on." />
+          <ChartNote text={note} />
+        </>
       ) : (
         <>
-          <TimeSeriesChart series={rates} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
-          {pct.length > 0 && <TimeSeriesChart series={pct} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
+          <TimeSeriesChart series={rates} downloadName={`QoS rate ${deviceName} ${title}`} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
+          {pct.length > 0 && <TimeSeriesChart series={pct} downloadName={`QoS drop ${deviceName} ${title}`} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
+          <ChartNote text={note} />
         </>
       )}
     </section>

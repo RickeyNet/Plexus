@@ -7,10 +7,11 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
 ## `path_test_runs`
 
 - Created in: base schema, 0154_path_tests
-- Queries (3):
-  - `routes/db/path_tests.py`: `list_path_test_runs`, `purge_path_test_runs`, `record_path_test_run`
-- Callers (3):
+- Queries (4):
+  - `routes/db/path_tests.py`: `get_path_test_run`, `list_path_test_runs`, `purge_path_test_runs`, `record_path_test_run`
+- Callers (4):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_path_test_runs`
+  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun` (used by `pages/Topology/RunOnMapCard.tsx`)
   - `netcontrol/routes/path_tests.py:list_path_test_runs` uses `list_path_test_runs` · `GET /api/monitoring/path-tests/{test_id}/runs` ← `api/serviceMonitoring.ts:usePathTestRuns` (used by `pages/Monitoring/PathTestDetailModal.tsx`)
   - `netcontrol/routes/path_tests.py:record_run` uses `record_path_test_run`
 - Candidate tests: `tests/test_path_tests.py`
@@ -21,11 +22,11 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
 - Queries (10):
   - `routes/db/path_tests.py` (9): `claim_due_path_tests`, `count_path_tests`, `create_path_test` (+6)
   - `routes/db/remote_pollers.py`: `delete_remote_poller`
-- Callers (13 in 2 files):
-  - `netcontrol/routes/path_tests.py` (10): `_check_fields`, `_get_or_404`, `_run_claimed` (+7)
+- Callers (14 in 2 files):
+  - `netcontrol/routes/path_tests.py` (11): `_check_fields`, `_get_or_404`, `_run_claimed` (+8)
   - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
-- Routes (6): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/path-tests`, `POST /api/monitoring/path-tests`, `DELETE /api/monitoring/path-tests/{test_id}`, `PUT /api/monitoring/path-tests/{test_id}`, `GET /api/monitoring/path-tests/{test_id}/runs`
-- Requested by (6): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreatePathTest`, `api/serviceMonitoring.ts:useDeletePathTest`, `api/serviceMonitoring.ts:usePathTestRuns`, `api/serviceMonitoring.ts:usePathTests`, `api/serviceMonitoring.ts:useUpdatePathTest`
+- Routes (7): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/path-tests`, `POST /api/monitoring/path-tests`, `DELETE /api/monitoring/path-tests/{test_id}`, `PUT /api/monitoring/path-tests/{test_id}`, `GET /api/monitoring/path-tests/{test_id}/runs` (+1)
+- Requested by (7): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreatePathTest`, `api/serviceMonitoring.ts:useDeletePathTest`, `api/serviceMonitoring.ts:usePathTestRun`, `api/serviceMonitoring.ts:usePathTestRuns`, `api/serviceMonitoring.ts:usePathTests` (+1)
 - Candidate tests: `tests/test_path_tests.py`, `tests/test_remote_poller_checks.py`, `tests/test_dashboard_checks.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
 
 ## `playbooks`
@@ -48,7 +49,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `routes/seed.py`: `database_is_fresh`, `seed`
 - Routes (21): `POST /api/admin/chatops/presets`, `GET /api/git-sources`, `DELETE /api/git-sources/{source_id}`, `GET /api/git-sources/{source_id}`, `PUT /api/git-sources/{source_id}`, `GET /api/git-sources/{source_id}/objects` (+15)
 - Requested by (15): `api/chatops.ts:useCreateChatJobPreset`, `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/jobs.ts:useCreatePlaybook`, `api/jobs.ts:useDeletePlaybook` (+9)
-- Candidate tests: `tests/test_job_approvals.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_inputs.py`, `tests/test_secret_reference_authoring.py`, `tests/test_git_sources.py`, `tests/test_secret_variable_usable_by.py` (+24)
+- Candidate tests: `tests/test_job_approvals.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_inputs.py`, `tests/test_secret_reference_authoring.py`, `tests/test_git_sources.py`, `tests/test_secret_variable_usable_by.py` (+26)
 
 ## `plugin_schema_migrations`
 

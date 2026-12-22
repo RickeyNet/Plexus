@@ -6,7 +6,8 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 
 ## tests/
 
-- `conftest.py`: defines pytest_configure, count_queries
+- `ci_shards.py`: Split the suite into shards for CI (``PLEXUS_TEST_SHARD``, e.g.
+- `conftest.py`: defines pytest_configure, pytest_collection_modifyitems, count_queries
 - `pg_raw.py`: Raw asyncpg access to the per-test Postgres database, bypassing the app facade.
 - `query_counter.py`: Count the SQL statements the app sends to the database.
 - `shell_harness.py`: Running the deploy scripts (bash) from the tests, on Linux and Windows.
@@ -21,19 +22,25 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_build_agent_index.py`: Check agent-index content against registered routes and source, not just freshness.
 - `test_build_wiki.py`: Tests for tools/build_wiki.py, the GitHub wiki generator.
 - `test_check_rules.py`: tools/check_rules.py: each repo rule on small samples, and the repo itself clean.
+- `test_ci_shards.py`: The CI shard split (``ci_shards.py``, ``PLEXUS_TEST_SHARD``).
 - `test_client_cache.py`: Bounded client caches (``netcontrol.client_cache``) and the cloud SDK sessions built on them (``netcontrol.cloud_sdk``).
 - `test_command_runs.py`: The command runner: the per-driver allow list, a run stored per host, two runs compared, and who may start and read one.
 - `test_conftest_db_guard.py`: Guard: the test suite must only ever run against a throwaway Postgres database.
+- `test_connect_failure.py`: What a source says when its API host does not answer: the reason, and a refused TLS certificate told apart from a device that cannot be rea…
 - `test_cpu_memory_reads.py`: CPU and memory as the poll reads them, per vendor family of ``VENDOR_OID_DEFAULTS``, against the invented SNMP agent of ``snmp_health_fakes…
+- `test_custom_time_window.py`: Custom ``start``/``end`` windows of the chart endpoints: metric series, interface series and QoS class history.
 - `test_db_error_responses.py`: Input the database refuses answers a client error, not 500.
 - `test_db_like.py`: The shared LIKE substring helpers (``routes.db.like``).
 - `test_db_savepoint_elision.py`: SQLite-style failure semantics of the Postgres compat layer, on a real database, after the per-statement savepoint was dropped where it is…
 - `test_db_scalars.py`: The shared first-row readers (``routes.db.scalars``).
+- `test_endpoint_tracking.py`: Endpoint tracking (netcontrol/endpoint_tracking.py, netcontrol/endpoint_watch.py, netcontrol/routes/endpoint_tracking.py, routes/db/endpoin…
 - `test_escalation_policies.py`: Escalation policies, repeats and on-call rotations (``netcontrol.escalation_policies``, ``netcontrol/routes/escalation_policies.py``).
+- `test_global_search.py`: The header search (``GET /api/search``): devices by name, address or model, only those the caller may read, and only for a caller holding t…
 - `test_help_docs.py`: Help: the user guides inside Plexus (``netcontrol.routes.help_docs``) and the page list it shares with the wiki (``netcontrol.docs_catalog`…
 - `test_hot_handler_json_path.py`: The largest list and graph responses go through FastAPI's direct-to-JSON path: a handler with a return annotation is serialized by pydantic…
 - `test_incidents.py`: One incident for one event (``netcontrol.incidents``, ``routes.db.incidents``).
 - `test_key_widening.py`: 64-bit keys for the tables that grow with every poll or event.
+- `test_load_scratch.py`: tools/load_scratch.py: the invented company it makes, and the databases it refuses.
 - `test_measured_values.py`: IP SLA operation statistics and sensor readings as series (netcontrol/measured_values.py): the reads, the series and rule metrics, and the…
 - `test_offloop_cpu_work.py`: CPU work moved off the event loop keeps its results.
 - `test_pagination_limits.py`: Negative-limit rejection on capped list endpoints.
@@ -43,15 +50,20 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_postgres_compat.py`: Unit tests for the Postgres compat layer that don't need a real database.
 - `test_public_url.py`: The public base URL (``netcontrol/public_url.py``): which values the check accepts and how it writes them, ``absolute_url``, the stored set…
 - `test_report_definition_delete.py`: A saved report definition is listed for every user with ``reports`` and deleted only by the user who saved it or by an admin.
+- `test_report_definition_update.py`: A saved report definition's name, parameters and schedule are changed (and the schedule disabled) only by the user who saved it or by an ad…
+- `test_report_delivery.py`: A scheduled report run is delivered through the notification channel its report names; a failed delivery is kept on the run and never fails…
 - `test_reporting_network_docs.py`: Network documentation reporting tests.
 - `test_reports_write_level.py`: ``reports`` shows reports, the audit and billing; ``reports.write`` starts audit runs, changes audit schedules and overrides and changes bi…
 - `test_run_banner.py`: templates/run.py: the startup banner on a console with and without box-drawing characters.
 - `test_running_checks.py`: Checks of running state: what is read and compared per platform, the runs on a schedule and on an alert, the alerts and the device header,…
 - `test_safe_expr.py`: The transform expression of custom OIDs (netcontrol/safe_expr.py): only arithmetic on x is accepted, and evaluating never raises.
 - `test_sample_timestamptz.py`: Native time and BIGINT keys for the sample tables (migration 0144).
+- `test_saved_paths.py`: Saved and past paths (netcontrol/trace_compare.py, netcontrol/routes/past_paths.py, netcontrol/routes/saved_paths.py, routes/db/saved_paths…
 - `test_schema_index_order.py`: The base schema runs before the migrations on every startup.
 - `test_seed.py`: The demo seed runs once per database (``routes.seed``).
+- `test_seeded_app_extras.py`: The extra per-device rows of ``.claude/skills/verify-plexus/seeded_app.py`` (its ``extras`` step).
 - `test_serving_performance.py`: How the app serves: compression level, cache headers of static files, unbuffered event streams behind nginx, and a startup that does not wa…
+- `test_setup_memory.py`: deploy/setup.sh sizes the container and Postgres memory to the host.
 - `test_spa_cache.py`: The SPA's unhashed files are revalidated on every load.
 - `test_stage_tool.py`: tools/stage.py: batch staging on throwaway git repos (never the real one).
 - `test_standby_server.py`: Two app servers on one database (an active and a standby): each monitoring loop claims its pass or its hosts in the database, so the second…

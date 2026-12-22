@@ -57,13 +57,14 @@ from netcontrol.integrations.pathtrace.device_config import (
 from netcontrol.integrations.pathtrace.ios_config import (  # the IOS reader's building blocks
     _PORT_OPERATORS,
     IPV6_ACCESS_LISTS,
-    POLICY_BASED_ROUTES,
     PORT_NAMES as IOS_PORT_NAMES,
     ROUTING_PROTOCOLS,
     _port_expression,
     add_note,
     blocks,
     network as subnet,
+    note_missing_route_maps,
+    read_route_map,
 )
 
 __all__ = ["PORT_NAMES", "SECURITY_LEVELS", "parse_config"]
@@ -709,8 +710,11 @@ class _Reader:
             found = _interface("".join(tokens[1:]), children)
             self.interfaces.append(found)
             config.interfaces.append(found.config)
-            if any(line.lower().startswith("policy-route route-map") for _indent, line in children):
-                add_note(config, POLICY_BASED_ROUTES)
+            for line in lines:
+                if [w.lower() for w in line[:2]] == ["policy-route", "route-map"] and len(line) > 2:
+                    found.config.policy_map = line[2]
+        elif words[0] == "route-map" and len(tokens) > 1:
+            read_route_map(tokens, lines, config)
         elif words[:2] == ["same-security-traffic", "permit"] and len(words) > 2:
             self.inter_interface |= words[2] == "inter-interface"
             self.intra_interface |= words[2] == "intra-interface"
@@ -1047,4 +1051,5 @@ def parse_config(text: str) -> RunningConfig:
     if levels is not None:
         config.policies.append(levels)
     _nat(reader)
+    note_missing_route_maps(config)
     return config

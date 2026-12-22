@@ -121,9 +121,13 @@ export const FALLBACK_FMC_OPTIONS: FmcBuildOptions = {
   inventory_enrich: true,
 };
 
-type FmcToggleKey = {
-  [K in keyof FmcBuildOptions]: FmcBuildOptions[K] extends boolean ? K : never;
-}[keyof FmcBuildOptions];
+// verify_tls is a checkbox of its own next to the login, not a kind of data.
+type FmcToggleKey = Exclude<
+  {
+    [K in keyof FmcBuildOptions]: FmcBuildOptions[K] extends boolean ? K : never;
+  }[keyof FmcBuildOptions],
+  "verify_tls"
+>;
 
 export const FMC_OPTION_TOGGLES: {
   key: FmcToggleKey;
@@ -175,11 +179,6 @@ export const FMC_OPTION_TOGGLES: {
     label: "Correlate with Plexus inventory",
     hint: "Attach SNMP/SSH data Plexus already holds for an FTD that is also an inventory host.",
   },
-  {
-    key: "verify_tls",
-    label: "Verify the FMC certificate",
-    hint: "Turn off only for an FMC with a self-signed certificate.",
-  },
 ];
 
 export const PANORAMA_URL_PLACEHOLDER = "https://panorama.example.com";
@@ -199,11 +198,15 @@ export const FALLBACK_PANORAMA_OPTIONS: PanoramaBuildOptions = {
   inventory_enrich: true,
 };
 
-type PanoramaToggleKey = {
-  [K in keyof PanoramaBuildOptions]: PanoramaBuildOptions[K] extends boolean
-    ? K
-    : never;
-}[keyof PanoramaBuildOptions];
+// verify_tls is a checkbox of its own next to the login, not a kind of data.
+type PanoramaToggleKey = Exclude<
+  {
+    [K in keyof PanoramaBuildOptions]: PanoramaBuildOptions[K] extends boolean
+      ? K
+      : never;
+  }[keyof PanoramaBuildOptions],
+  "verify_tls"
+>;
 
 export const PANORAMA_OPTION_TOGGLES: {
   key: PanoramaToggleKey;
@@ -245,11 +248,6 @@ export const PANORAMA_OPTION_TOGGLES: {
     key: "inventory_enrich",
     label: "Correlate with Plexus inventory",
     hint: "Attach SNMP/SSH data Plexus already holds for a firewall that is also an inventory host.",
-  },
-  {
-    key: "verify_tls",
-    label: "Verify the Panorama certificate",
-    hint: "Turn off only for a Panorama with a self-signed certificate.",
   },
 ];
 

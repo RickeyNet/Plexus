@@ -6,11 +6,11 @@ Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tes
 
 | File | Area | KB |
 |------|------|----|
-| [integrations.md](integrations.md) | Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers | 14.4 |
+| [integrations.md](integrations.md) | Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers | 14.8 |
 | [auth-and-security.md](auth-and-security.md) | Sign-in, accounts, sessions, credentials, secrets, scopes, audit, HTTP hardening | 12.7 |
-| [jobs-and-config.md](jobs-and-config.md) | Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab | 9.8 |
-| [monitoring.md](monitoring.md) | Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards | 13.4 |
-| [inventory-and-topology.md](inventory-and-topology.md) | Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, objects | 8.1 |
-| [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 7.4 |
-| [frontend-1.md](frontend-1.md) | Frontend tests (vitest), next to their sources (part 1 of 2) | 14.2 |
-| [frontend-2.md](frontend-2.md) | Frontend tests (vitest), next to their sources (part 2 of 2) | 2.8 |
+| [jobs-and-config.md](jobs-and-config.md) | Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab | 9.9 |
+| [monitoring.md](monitoring.md) | Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards | 15.1 |
+| [inventory-and-topology.md](inventory-and-topology.md) | Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, objects | 8.3 |
+| [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 9.1 |
+| [frontend-1.md](frontend-1.md) | Frontend tests (vitest), next to their sources (part 1 of 2) | 11.0 |
+| [frontend-2.md](frontend-2.md) | Frontend tests (vitest), next to their sources (part 2 of 2) | 10.0 |

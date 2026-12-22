@@ -16,7 +16,7 @@ export interface MonitoringSubTab<K extends string> {
   note?: string;
 }
 
-export type DeviceView = 'devices' | 'wireless' | 'certificates';
+export type DeviceView = 'devices' | 'wireless' | 'clients' | 'certificates';
 export type EventView = 'syslog' | 'security';
 export type AvailabilityView = 'devices' | 'integrations' | 'sla';
 
@@ -28,8 +28,9 @@ export const DEVICE_VIEWS: MonitoringSubTab<DeviceView>[] = [
     feature: 'monitoring',
     note: 'Each inventory device with its latest poll: reachability, CPU, memory, interfaces, VPN tunnels and routes.',
   },
-  // Wireless and Certificates open with a description of their own.
+  // Wireless, Wireless clients and Certificates open with a description of their own.
   { key: 'wireless', label: 'Wireless', feature: 'monitoring' },
+  { key: 'clients', label: 'Wireless clients', feature: 'monitoring' },
   { key: 'certificates', label: 'Certificates', feature: 'monitoring' },
 ];
 

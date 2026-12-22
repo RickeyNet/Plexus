@@ -169,20 +169,38 @@ async def test_poll_alert_and_route_snapshot_retention():
     assert await db_module.delete_old_monitoring_polls(30) == 3
     assert [r["polled_at"] for r in await _rows("SELECT polled_at FROM monitoring_polls")] == [NEW]
 
-    for stamp in (OLD, OLD, OLD, NEW):
+    # Only closed alerts go, aged by when they closed; open and held ones
+    # stay however old they are (deleting them would raise them again).
+    alerts = (
+        # (message, acknowledged, auto_clear, acknowledged_at, cleared_at, deleted)
+        ("open", 0, 1, None, None, False),
+        ("open no auto clear", 0, 0, None, None, False),
+        ("held", 1, 1, OLD, None, False),
+        ("acked long ago", 1, 0, OLD, None, True),
+        ("acked recently", 1, 0, NEW, None, False),
+        ("cleared long ago", 1, 1, OLD, OLD, True),
+        ("acked long ago, cleared recently", 1, 1, OLD, NEW, False),
+        ("closed before the columns", 1, 0, None, None, True),
+    )
+    for message, acked, auto_clear, acked_at, cleared_at, _ in alerts:
         await _exec(
-            "INSERT INTO monitoring_alerts (host_id, alert_type, metric, message, created_at) VALUES (?, ?, ?, ?, ?)",
-            (h1, "threshold", "cpu", "cpu high", stamp),
+            "INSERT INTO monitoring_alerts (host_id, alert_type, metric, message, acknowledged, auto_clear,"
+            " acknowledged_at, cleared_at, last_seen_at, created_at, dedup_key)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            # One open alert per dedup key (migration 0195): a key each.
+            (h1, "threshold", "cpu", message, acked, auto_clear, acked_at, cleared_at, OLD, OLDER, message),
         )
-    assert await db_module.delete_old_monitoring_alerts(30) == 3
-    assert len(await _rows("SELECT id FROM monitoring_alerts")) == 1
+    assert await db_module.delete_old_monitoring_alerts(30) == sum(1 for a in alerts if a[-1])
+    kept = {r["message"] for r in await _rows("SELECT message FROM monitoring_alerts")}
+    assert kept == {a[0] for a in alerts if not a[-1]}
 
-    # h1: three old snapshots (the newest of them is kept); h2: old + new.
+    # h1: three old snapshots; h2: old + new. The newest old one of each is
+    # kept: the table it had when the kept period starts (a path trace as of then).
     for host, stamp in ((h1, OLDER), (h1, OLDER), (h1, OLD), (h2, OLD), (h2, NEW)):
         await _exec("INSERT INTO route_snapshots (host_id, captured_at) VALUES (?, ?)", (host, stamp))
-    assert await db_module.delete_old_route_snapshots(30) == 3
-    kept = await _rows("SELECT host_id, captured_at FROM route_snapshots ORDER BY host_id")
-    assert [(r["host_id"], r["captured_at"]) for r in kept] == [(h1, OLD), (h2, NEW)]
+    assert await db_module.delete_old_route_snapshots(30) == 2
+    kept = await _rows("SELECT host_id, captured_at FROM route_snapshots ORDER BY host_id, id")
+    assert [(r["host_id"], r["captured_at"]) for r in kept] == [(h1, OLD), (h2, OLD), (h2, NEW)]
 
 
 async def test_sla_and_mac_retention():
@@ -359,10 +377,8 @@ async def test_monitoring_retention_pass_prunes_transitions_and_ip_history(monke
         return await real(retention_days)
 
     monkeypatch.setattr(db_module, "delete_old_availability_transitions", _spy)
-    monkeypatch.setattr(monitoring_routes, "_last_retention_cleanup", 0.0)
-    monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_interval_seconds", 0)
     monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "sla_retention_days", 400)
-    await monitoring_routes._run_retention_cleanup_throttled()
+    await monitoring_routes.run_retention_cleanup()
 
     assert days == [400]
     states = [r["new_state"] for r in await _rows("SELECT new_state FROM availability_transitions ORDER BY id")]
@@ -415,3 +431,40 @@ async def test_report_run_list_omits_result_json():
     detail = await db_module.get_report_run(run["id"])
     assert detail is not None
     assert json.loads(detail["result_json"]) == {"rows": [{"host": "perf-host"}]}
+
+
+async def test_one_failed_retention_delete_does_not_stop_the_others(monkeypatch):
+    ran: list[str] = []
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("table locked")
+
+    def spy(name: str):
+        async def step(*_args, **_kwargs):
+            ran.append(name)
+            return 0
+
+        return step
+
+    monkeypatch.setattr(db_module, "delete_old_monitoring_polls", broken)
+    monkeypatch.setattr(db_module, "purge_tls_certificates", spy("tls_certificates"))
+    monkeypatch.setattr(db_module, "delete_old_sla_metrics", spy("sla_metrics"))
+    failed = await monitoring_routes.run_retention_cleanup()
+    assert failed == ["monitoring_polls"]
+    # Deletes before and after the failed one still ran.
+    assert ran == ["sla_metrics", "tls_certificates"]
+
+
+async def test_the_retention_loop_pass_runs_once_per_interval(monkeypatch):
+    passes: list[int] = []
+
+    async def cleanup() -> list[str]:
+        passes.append(1)
+        return []
+
+    monkeypatch.setattr(monitoring_routes, "run_retention_cleanup", cleanup)
+    monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_interval_seconds", 3600)
+    assert await monitoring_routes._claimed_retention_pass() == []
+    # Another process (or a restart) within the interval: no second pass.
+    await monitoring_routes._claimed_retention_pass()
+    assert passes == [1]

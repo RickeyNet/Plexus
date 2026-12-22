@@ -2,24 +2,41 @@
 
 # Change impact: m-o
 
-Tables from m to o (part 1 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from m to o (part 1 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
 ## `mac_address_table`
 
 - Created in: base schema
-- Queries (14):
-  - `routes/db/mac_tracking.py` (12): `_search_mac_tracking_scoped`, `cleanup_stale_mac_entries`, `enrich_mac_ip` (+9)
+- Queries (19):
+  - `routes/db/endpoint_tracking.py`: `get_mac_locations`, `list_switch_links`, `list_switches_with_macs`
+  - `routes/db/mac_tracking.py` (14): `_search_mac_tracking_scoped`, `cleanup_stale_mac_entries`, `enrich_mac_ip` (+11)
   - `routes/db/meraki.py`: `get_meraki_client_stats`
   - `routes/db/reporting.py`: `generate_network_documentation_report_data`
-- Callers (14 in 5 files):
+- Callers (19 in 10 files):
+  - `netcontrol/endpoint_watch.py`: `locate`
   - `netcontrol/mcp/tools/traffic.py`: `search_mac_or_ip`
+  - `netcontrol/routes/endpoint_tracking.py`: `free_port_switches`
+  - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/mac_tracking.py` (8): `_collect_mac_arp_tables`, `cleanup_stale_entries`, `get_host_mac_arp` (+5)
   - `netcontrol/routes/opnsense_collection.py`: `_store_neighbours`
+  - `netcontrol/routes/path_details.py`: `_end_access`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_network_documentation_csv`, `export_network_documentation_pdf`
   - `netcontrol/routes/topology.py`: `_correlate_fdb_topology`
-- Routes (8): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+2)
-- Requested by (5): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py`, `tests/test_reporting_network_docs.py` (+9)
+  - `netcontrol/routes/wireless.py`: `wireless_clients`
+- Routes (10): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+4)
+- Requested by (7): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `api/search.ts:useGlobalSearch`, `api/wireless.ts:useWirelessClients` (+1)
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_global_search.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py` (+12)
+
+## `mac_known_addresses`
+
+- Created in: base schema, 0221_endpoint_tracking
+- Queries (5):
+  - `routes/db/endpoint_tracking.py`: `clear_pending_addresses`, `get_known_addresses`, `list_pending_addresses`, `note_known_addresses`
+  - `routes/db/meraki.py`: `delete_meraki_org`
+- Callers (2):
+  - `netcontrol/endpoint_watch.py:evaluate` uses `clear_pending_addresses`, `get_known_addresses`, `list_pending_addresses`
+  - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
+- Candidate tests: `tests/test_endpoint_tracking.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+25)
 
 ## `mac_move_event_history`
 
@@ -31,7 +48,7 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/mac_tracking.py:acknowledge_mac_move_event` uses `acknowledge_mac_move_event` · `POST /api/mac-tracking/moves/{event_id}/acknowledge` ← `api/networkTools.ts:useAcknowledgeMacMove` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_move_event_history` uses `get_mac_move_event_history` · `GET /api/mac-tracking/moves/{event_id}/history` ← `api/networkTools.ts:useMacMoveEventHistory` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
-- Candidate tests: `tests/test_batched_writes.py`, `tests/test_mac_tracking.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`
+- Candidate tests: `tests/test_batched_writes.py`, `tests/test_mac_tracking.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`, `tests/test_wireless_health.py`
 
 ## `mac_move_events`
 
@@ -46,19 +63,50 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/mac_tracking.py:list_mac_move_events` uses `get_mac_move_events` · `GET /api/mac-tracking/moves` ← `api/networkTools.ts:useMacMoveEvents` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_move_event_summary` uses `get_mac_move_event_summary` · `GET /api/mac-tracking/moves/summary` ← `api/networkTools.ts:useMacMoveSummary` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_batched_writes.py`, `tests/test_retention_latest_rows.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_batched_writes.py`, `tests/test_retention_latest_rows.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py` (+2)
+
+## `mac_new_rules`
+
+- Created in: base schema, 0221_endpoint_tracking
+- Queries (7):
+  - `routes/db/endpoint_tracking.py`: `count_mac_new_rules`, `create_mac_new_rule`, `delete_mac_new_rule`, `get_mac_new_rule`, `list_mac_new_rules`, `mac_new_rule_name_taken`, `update_mac_new_rule`
+- Callers (6):
+  - `netcontrol/endpoint_watch.py:evaluate` uses `list_mac_new_rules`
+  - `netcontrol/routes/endpoint_tracking.py:_rule_or_404` uses `get_mac_new_rule`
+  - `netcontrol/routes/endpoint_tracking.py:create_new_rule_api` uses `count_mac_new_rules`, `create_mac_new_rule` · `POST /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useSaveNewAddressRule` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:delete_new_rule_api` uses `delete_mac_new_rule` · `DELETE /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useDeleteNewAddressRule` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:list_new_rules_api` uses `list_mac_new_rules` · `GET /api/mac-tracking/new-address-rules` ← `api/endpointTracking.ts:useNewAddressRules` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:update_new_rule_api` uses `mac_new_rule_name_taken`, `update_mac_new_rule` · `PUT /api/mac-tracking/new-address-rules/{rule_id}` ← `api/endpointTracking.ts:useSaveNewAddressRule` (used by `pages/NetworkTools/NewAddressRules.tsx`)
+- Candidate tests: `tests/test_endpoint_tracking.py`
 
 ## `mac_tracking_history`
 
 - Created in: base schema
 - Queries (5):
   - `routes/db/mac_tracking.py`: `delete_old_mac_history`, `get_mac_endpoint_locations`, `get_mac_history`, `record_mac_history`, `record_mac_sightings_batch`
-- Callers (4):
+- Callers (6):
   - `netcontrol/mcp/tools/traffic.py:search_mac_or_ip` uses `get_mac_history`
   - `netcontrol/routes/mac_tracking.py:_run_mac_move_retention_once` uses `delete_old_mac_history`
   - `netcontrol/routes/mac_tracking.py:get_mac_movement_history` uses `get_mac_history` · `GET /api/mac-tracking/history/{mac_address:path}` ← `api/networkTools.ts:useMacHistory` (used by `pages/NetworkTools/MacTracking.tsx`)
   - `netcontrol/routes/mac_tracking.py:store_mac_sightings` uses `record_mac_sightings_batch`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_retention_latest_rows.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`
+  - `netcontrol/routes/path_details.py:_end_access` uses `get_mac_endpoint_locations`
+  - `netcontrol/routes/wireless.py:wireless_clients` uses `get_mac_endpoint_locations` · `GET /api/monitoring/wireless/clients` ← `api/wireless.ts:useWirelessClients` (used by `pages/Monitoring/WirelessClientsTab.tsx`)
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_retention_latest_rows.py`, `tests/test_wireless_health.py`, `tests/test_ipam_seen.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_path_trace_paths.py`
+
+## `mac_watches`
+
+- Created in: base schema, 0221_endpoint_tracking
+- Queries (6):
+  - `routes/db/endpoint_tracking.py`: `count_mac_watches`, `create_mac_watch`, `delete_mac_watch`, `get_mac_watch`, `list_mac_watches`, `update_mac_watch`
+- Callers (7):
+  - `netcontrol/endpoint_watch.py:_judge_watch` uses `update_mac_watch`
+  - `netcontrol/endpoint_watch.py:evaluate` uses `list_mac_watches`
+  - `netcontrol/routes/endpoint_tracking.py:_watch_or_404` uses `get_mac_watch`
+  - `netcontrol/routes/endpoint_tracking.py:create_watch_api` uses `count_mac_watches`, `create_mac_watch` · `POST /api/mac-tracking/watches` ← `api/endpointTracking.ts:useSaveMacWatch` (used by `pages/NetworkTools/MacWatchList.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:delete_watch_api` uses `delete_mac_watch` · `DELETE /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useDeleteMacWatch` (used by `pages/NetworkTools/MacWatchList.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:list_watches_api` uses `list_mac_watches` · `GET /api/mac-tracking/watches` ← `api/endpointTracking.ts:useMacWatches` (used by `pages/NetworkTools/MacWatchList.tsx`)
+  - `netcontrol/routes/endpoint_tracking.py:update_watch_api` uses `update_mac_watch` · `PUT /api/mac-tracking/watches/{watch_id}` ← `api/endpointTracking.ts:useSaveMacWatch` (used by `pages/NetworkTools/MacWatchList.tsx`)
+- Candidate tests: `tests/test_endpoint_tracking.py`
 
 ## `maintenance_window_scopes`
 
@@ -91,52 +139,3 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/maintenance_windows.py:update_window` uses `get_maintenance_window`, `update_maintenance_window` · `PUT /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useUpdateMaintenanceWindow`
   - `netcontrol/routes/topology_monitoring.py:monitoring_overlay` uses `list_maintenance_windows`
 - Candidate tests: `tests/test_maintenance_windows.py`, `tests/test_monitoring_api.py`, `tests/test_host_health.py`, `tests/test_topology_monitoring_overlay.py`
-
-## `manufacturers`
-
-- Created in: 0085_add_device_model
-- Queries (11):
-  - `routes/db/device_model.py` (8): `create_manufacturer`, `get_device_display_objects`, `get_device_type` (+5)
-  - `routes/db/hardware_lifecycle.py`: `get_hardware_notice`, `lifecycle_hosts`, `list_hardware_notices`
-- Callers (29 in 7 files):
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/routes/device_model.py` (11): `_check_manufacturer`, `attach_device_data`, `create_component_template` (+8)
-  - `netcontrol/routes/hardware_lifecycle.py` (8): `_notice_values`, `choices`, `delete_notice` (+5)
-  - `netcontrol/routes/intended_config.py`: `build_variables`
-  - `netcontrol/routes/inventory.py`: `update_host_category`
-  - `netcontrol/sync/adapters/plexus.py` (6): `PlexusAdapter._load_device_types`, `PlexusAdapter._load_devices`, `PlexusAdapter._load_manufacturers` (+3)
-- Routes (16): `POST /api/dcim/component-templates`, `GET /api/dcim/device-types`, `DELETE /api/dcim/device-types/{device_type_id}`, `PUT /api/dcim/device-types/{device_type_id}`, `GET /api/dcim/device-types/{device_type_id}/components`, `GET /api/dcim/manufacturers` (+10)
-- Requested by (15): `api/dcim.ts:useSaveDcimRecord`, `api/deviceModel.ts:useCreateManufacturer`, `api/deviceModel.ts:useDeleteDeviceType`, `api/deviceModel.ts:useDeleteManufacturer`, `api/deviceModel.ts:useDeviceTypes`, `api/deviceModel.ts:useManufacturers` (+9)
-- Candidate tests: `tests/test_device_model_db.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_hardware_lifecycle.py`, `tests/test_device_categories.py`, `tests/test_device_model_api.py` (+4)
-
-## `mcp_tokens`
-
-- Created in: 0082_add_mcp_tokens
-- Queries (7):
-  - `routes/db/mcp_tokens.py`: `_get_one`, `create_mcp_token`, `list_mcp_tokens`, `revoke_mcp_token`, `set_mcp_token_expiry`, `touch_mcp_token`
-  - `routes/db/users.py`: `get_idle_rule_accounts`
-- Callers (7):
-  - `netcontrol/idle_accounts.py:covered_accounts` uses `get_idle_rule_accounts`
-  - `netcontrol/mcp/dispatch.py:call_tool` uses `touch_mcp_token`
-  - `netcontrol/routes/admin.py:_mcp_token_warnings` uses `list_mcp_tokens`
-  - `netcontrol/routes/mcp_tokens.py:change_token_expiry` uses `list_mcp_tokens`, `set_mcp_token_expiry` · `PUT /api/admin/mcp/tokens/{token_id}` ← `api/settings.ts:useUpdateMcpTokenExpiry` (used by `pages/Settings/McpTokenExpiryModal.tsx`)
-  - `netcontrol/routes/mcp_tokens.py:create_token` uses `create_mcp_token`, `list_mcp_tokens` · `POST /api/admin/mcp/tokens` ← `api/settings.ts:useCreateMcpToken` (used by `pages/Settings/McpTokenModal.tsx`)
-  - `netcontrol/routes/mcp_tokens.py:list_tokens` uses `list_mcp_tokens` · `GET /api/admin/mcp/tokens` ← `api/settings.ts:useMcpTokens` (used by `pages/Settings/AiAccessTab.tsx`)
-  - `netcontrol/routes/mcp_tokens.py:revoke_token` uses `revoke_mcp_token` · `DELETE /api/admin/mcp/tokens/{token_id}` ← `api/settings.ts:useRevokeMcpToken` (used by `pages/Settings/AiAccessTab.tsx`)
-- Candidate tests: `tests/test_mcp_tokens_db.py`, `tests/mcp_helpers.py`, `tests/test_idle_accounts.py`, `tests/test_mcp_admin_api.py`, `tests/test_mcp_auth.py`, `tests/test_unused_sign_in.py`
-
-## `meraki_alerts`
-
-- Created in: 0081_add_meraki_alerts
-- Queries (10):
-  - `routes/db/meraki_alerts.py`: `_resolve_where`, `apply_meraki_alert_events`, `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts`, `meraki_device_down_alerted`, `purge_meraki_alerts`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
-  - `routes/db/monitoring.py`: `_entity_alerts_condition`
-- Callers (6):
-  - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_meraki_alerts`
-  - `netcontrol/routes/meraki_alerts.py:ingest` uses `apply_meraki_alert_events`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
-  - `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` uses `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts` · `GET /api/monitoring/meraki-alerts` ← `api/merakiAlerts.ts:useMerakiAlerts` (used by `pages/Monitoring/MerakiAlertsPanel.tsx`)
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_meraki_alerts`
-  - `netcontrol/routes/topology_availability.py:_meraki_alert_already_raised` uses `meraki_device_down_alerted`
-  - `netcontrol/routes/topology_availability.py:mute_entities` uses `list_meraki_alerts`, `set_meraki_alert_raised`
-- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`

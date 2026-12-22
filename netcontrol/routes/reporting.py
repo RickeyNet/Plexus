@@ -21,7 +21,7 @@ import logging
 import math
 import os
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from xml.sax.saxutils import escape as _xml_escape
 
 import routes.database as db
@@ -103,6 +103,9 @@ MAX_REPORT_DAYS = 3650
 _REPORT_DAY_PARAMS = {
     "availability": ("days", 30),
     "interface": ("days", 30),
+    "sla": ("days", 30),
+    "alert": ("days", 30),
+    "capacity": ("days", 90),
     "ipam_forecast": ("lookback_days", 30),
     "ipam_history": ("days", 90),
 }
@@ -159,6 +162,25 @@ async def _report_scope(request: Request, report_type: str, params: dict) -> fro
     return await readable_host_ids(request)
 
 
+def _report_channel_id(params: dict) -> str:
+    """The notification channel a scheduled report is delivered through
+    (``channel_id`` in its parameters), or ''."""
+    value = params.get("channel_id")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _check_report_channel(params: dict) -> None:
+    """422 when the parameters name a channel that is not a string or not a
+    configured notification channel."""
+    value = params.get("channel_id")
+    if value in (None, ""):
+        return
+    from netcontrol.routes import state
+
+    if not isinstance(value, str) or value.strip() not in {c.id for c in state.NOTIFICATION_CHANNELS}:
+        raise HTTPException(status_code=422, detail="channel_id must be a configured notification channel")
+
+
 async def _report_run(request: Request, run_id: int) -> dict:
     """The report run; 404 when unknown or outside the caller's read scope."""
     run = await require_row(request, "report_run", _scope_keys(await db.get_report_run(run_id)))
@@ -194,6 +216,7 @@ async def create_report(payload: ReportDefinitionCreate, request: Request):
     report_type = payload.report_type.strip().lower()
     if report_type in _REPORT_DAY_PARAMS:
         _report_days(report_type, params)
+    _check_report_channel(params)
     if (await request_scope(request)).restricted:
         await _report_scope(request, payload.report_type, params)
         await require_new_row(request, "report_definition", _scope_keys({"parameters_json": params}) or {})
@@ -207,6 +230,41 @@ async def create_report(payload: ReportDefinitionCreate, request: Request):
     )
     LOGGER.info("Report created: %s (id=%s)", payload.name, report.get("id"))
     return report
+
+
+class ReportDefinitionUpdate(BaseModel):
+    name: str
+    parameters_json: str = "{}"
+    schedule: str = ""
+
+
+@router.put("/api/reports/{report_id}")
+@scoped("report_definition")
+async def update_report(report_id: int, payload: ReportDefinitionUpdate, request: Request):
+    """Change a saved definition's name, parameters and schedule (an empty
+    schedule or ``off`` disables it). Its report type and owner stay."""
+    definition = await db.get_report_definition(report_id)
+    if definition is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if (await request_scope(request)).restricted:
+        await require_row(request, "report_definition", _scope_keys(dict(definition)), write=True)
+    await require_owner_or_admin(request, definition.get("created_by"))
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Name is required")
+    params = _parse_report_params(payload.parameters_json)
+    report_type = str(definition.get("report_type") or "").strip().lower()
+    if report_type in _REPORT_DAY_PARAMS:
+        _report_days(report_type, params)
+    _check_report_channel(params)
+    if (await request_scope(request)).restricted:
+        await _report_scope(request, report_type, params)
+        await require_new_row(request, "report_definition", _scope_keys({"parameters_json": params}) or {})
+    updated = await db.update_report_definition(report_id, name, payload.parameters_json, payload.schedule.strip())
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    LOGGER.info("Report updated: %s (id=%s)", name, report_id)
+    return updated
 
 
 @router.delete("/api/reports/{report_id}")
@@ -336,12 +394,112 @@ def _report_days(report_type: str, params: dict) -> int:
     return days
 
 
-async def _generate_report_rows(report_type: str, params: dict) -> list[dict]:
+# Most interfaces a capacity report lists (the ones nearest their threshold).
+CAPACITY_REPORT_MAX_ROWS = 500
+
+
+def _capacity_threshold(params: dict) -> float:
+    """The utilization % a capacity report estimates a time-to-reach for
+    (default 80); 422 outside 0 to 1000."""
+    raw = params.get("threshold_pct")
+    try:
+        value = 80.0 if raw in (None, "") else float(raw)
+    except TypeError, ValueError:
+        value = math.nan
+    if not 0 < value <= 1000:
+        raise HTTPException(status_code=422, detail="threshold_pct must be a number above 0 and up to 1000")
+    return value
+
+
+async def _capacity_report_rows(params: dict, visible_hosts: frozenset[int] | None) -> list[dict]:
+    """Capacity report: one row per interface with two days or more of daily
+    utilization history in the last ``days``, a straight line through its
+    daily 95th percentile and when that line reaches ``threshold_pct``, the
+    interfaces nearest it first (the estimate of ``/api/metrics/interface-capacity``).
+    A scoped caller's report holds only the hosts they may read."""
+    from netcontrol.routes.metrics_engine import interface_capacity_estimate
+
+    days = _report_days("capacity", params)
+    threshold = _capacity_threshold(params)
+    group_id = _int_or_none(params.get("group_id"))
+    host_id = _int_or_none(params.get("host_id"))
+    host_ids: set[int] | None = None if visible_hosts is None else set(visible_hosts)
+    if host_id is not None:
+        host_ids = {host_id} if host_ids is None else host_ids & {host_id}
+    if group_id is not None:
+        in_group = {int(h["id"]) for h in await db.get_hosts_for_group(group_id)}
+        host_ids = in_group if host_ids is None else host_ids & in_group
+    if host_ids is not None and not host_ids:
+        return []
+    now = datetime.now(UTC)
+    trends = await db.interface_utilization_trends(
+        (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S+00"),
+        host_ids=None if host_ids is None else sorted(host_ids),
+    )
+    rows = []
+    for t in trends:
+        est = interface_capacity_estimate(t, threshold, now)
+        slope = t.get("slope")
+        current = (
+            None if slope is None or t.get("intercept") is None else slope * now.timestamp() / 86400 + t["intercept"]
+        )
+        if est is not None:
+            status = "at threshold" if est["reached"] else "heading for threshold"
+        else:
+            status = "not heading for threshold"
+        rows.append(
+            {
+                "host_id": t["host_id"],
+                "hostname": t.get("hostname") or f"host-{t['host_id']}",
+                "if_index": t["if_index"],
+                "if_name": t.get("if_name") or f"ifIndex {t['if_index']}",
+                "if_speed_mbps": t.get("if_speed_mbps") or "",
+                "days_of_history": t["days"],
+                "latest_day": t.get("latest_day") or "",
+                "latest_utilization_pct": "" if t.get("latest") is None else round(t["latest"], 2),
+                "peak_utilization_pct": "" if t.get("peak") is None else round(t["peak"], 2),
+                "trend_utilization_pct": "" if current is None else round(current, 2),
+                "slope_pct_per_day": "" if slope is None else round(slope, 4),
+                "threshold_pct": threshold,
+                "status": status,
+                "days_until_threshold": "" if est is None or est["days_until"] is None else est["days_until"],
+                "threshold_date": "" if est is None or est["date"] is None else est["date"],
+            }
+        )
+    order = {"at threshold": 0, "heading for threshold": 1, "not heading for threshold": 2}
+    rows.sort(
+        key=lambda r: (
+            order[r["status"]],
+            r["days_until_threshold"] if r["days_until_threshold"] != "" else float("inf"),
+            r["hostname"],
+            r["if_name"],
+        )
+    )
+    return rows[:CAPACITY_REPORT_MAX_ROWS]
+
+
+async def _generate_report_rows(
+    report_type: str, params: dict, visible_hosts: frozenset[int] | None = None
+) -> list[dict]:
     group_id = params.get("group_id")
     host_id = params.get("host_id")
 
     if report_type == "availability":
         return await db.generate_availability_report_data(group_id, _report_days(report_type, params))
+    if report_type == "sla":
+        rows = await db.generate_sla_report_data(
+            _int_or_none(group_id), _int_or_none(host_id), _report_days(report_type, params)
+        )
+        # A scoped caller's report holds only the hosts they may read.
+        return rows if visible_hosts is None else [r for r in rows if int(r["host_id"]) in visible_hosts]
+    if report_type == "alert":
+        rows = await db.generate_alert_report_data(
+            _int_or_none(group_id), _int_or_none(host_id), _report_days(report_type, params)
+        )
+        # A scoped caller's report holds only the hosts they may read; alerts of no host are left out.
+        return rows if visible_hosts is None else [r for r in rows if r["host_id"] in visible_hosts]
+    if report_type == "capacity":
+        return await _capacity_report_rows(params, visible_hosts)
     if report_type == "compliance":
         return await db.generate_compliance_report_data(group_id)
     if report_type == "interface":
@@ -478,7 +636,7 @@ async def _execute_report_run(
 
     artifacts: list[dict] = []
     try:
-        rows = await _generate_report_rows(report_type, params)
+        rows = await _generate_report_rows(report_type, params, visible_hosts)
 
         await db.complete_report_run(run["id"], json.dumps(rows, default=str), len(rows), "completed")
 
@@ -518,6 +676,101 @@ async def _execute_report_run(
         raise HTTPException(status_code=500, detail="Report generation failed - see server logs")
 
 
+# The most file bytes one report email carries; larger runs are sent without
+# the files and say so (mail servers commonly refuse about 10 MB or more).
+_REPORT_MAIL_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _report_mail_files(outcome: dict) -> tuple[list[tuple[str, str, bytes]], str]:
+    """The files a run kept, as (name, media type, bytes) for an email, and
+    a note when they were left off for size."""
+    files: list[tuple[str, str, bytes]] = []
+    for kept in outcome.get("artifacts") or []:
+        full = await db.get_report_artifact(int(kept["id"])) if kept.get("id") else None
+        if not full:
+            continue
+        blob = full.get("content_blob")
+        if isinstance(blob, memoryview):
+            blob = blob.tobytes()
+        data = (
+            bytes(blob)
+            if isinstance(blob, (bytes, bytearray)) and len(blob) > 0
+            else str(full.get("content_text") or "").encode("utf-8")
+        )
+        name = os.path.basename(str(full.get("file_name") or f"artifact_{kept['id']}.txt"))
+        files.append((name, str(full.get("media_type") or "application/octet-stream"), data))
+    if sum(len(f[2]) for f in files) > _REPORT_MAIL_MAX_BYTES:
+        return [], "The files are too large to attach."
+    return files, ""
+
+
+def _report_notice(report_def: dict, report_type: str, outcome: dict, attached: bool = False, note: str = "") -> dict:
+    """The notice a scheduled report's run is delivered as: shaped like an
+    alert, so every channel type sends it (``notification_channels.deliver``)."""
+    name = str(report_def.get("name") or report_type)
+    files = ", ".join(str(a.get("file_name") or "") for a in outcome.get("artifacts") or [] if a.get("file_name"))
+    lines = [
+        f"Report: {name} ({report_type})",
+        f"Rows: {outcome.get('row_count', 0)}",
+        f"Run: #{outcome.get('run_id')}",
+    ]
+    if files:
+        lines.append(f"Files: {files}")
+    if note:
+        lines.append(note)
+    lines.append("The files are attached." if attached else "Open Reports > History in Plexus to download them.")
+    return {
+        "event": "report",
+        "alert_id": None,
+        "host_id": None,
+        "hostname": "Plexus reports",
+        "severity": "info",
+        "metric": "report",
+        "alert_type": "report",
+        "notice_title": f"[Plexus] Report ready: {name}",
+        "message": "\n".join(lines),
+        "dedup_key": f"plexus:report:{report_def.get('id')}",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+async def _deliver_report_run(report_def: dict, report_type: str, params: dict, outcome: dict) -> bool:
+    """Send a finished scheduled run through the channel its report names
+    and keep the result on the run (``delivery_status`` ``sent`` or
+    ``failed``). True when it was sent or the report names no channel; a
+    failed delivery never fails the run."""
+    channel_id = _report_channel_id(params)
+    if not channel_id:
+        return True
+    from netcontrol.routes import notification_channels, state
+
+    cfg = next((c for c in state.NOTIFICATION_CHANNELS if c.id == channel_id), None)
+    run_id = int(outcome["run_id"])
+    if cfg is None or not cfg.enabled:
+        label = cfg.name if cfg else channel_id
+        error = "The notification channel is disabled" if cfg else "The notification channel no longer exists"
+        await db.set_report_run_delivery(run_id, "failed", label, error)
+        return False
+    try:
+        files: list[tuple[str, str, bytes]] = []
+        note = ""
+        if cfg.type == "email":
+            files, note = await _report_mail_files(outcome)
+        notice = _report_notice(report_def, report_type, outcome, attached=bool(files), note=note)
+        if files:
+            await notification_channels.deliver(cfg, notice, files)
+        else:
+            await notification_channels.deliver(cfg, notice)
+    except Exception as exc:
+        # The text drops the channel's stored secrets (``_error_text``).
+        error = notification_channels._error_text(cfg, exc)
+        LOGGER.warning("report scheduler: report_id=%s delivery via %s failed: %s", report_def.get("id"), cfg.id, error)
+        await db.set_report_run_delivery(run_id, "failed", cfg.name, error)
+        return False
+    await db.set_report_run_delivery(run_id, "sent", cfg.name)
+    return True
+
+
 async def _run_scheduled_reports_once() -> dict:
     """Execute due scheduled report definitions exactly once."""
     if not REPORT_SCHEDULER_ENABLED:
@@ -530,6 +783,7 @@ async def _run_scheduled_reports_once() -> dict:
 
     ran = 0
     errors = 0
+    delivery_failed = 0
     for report_def in due_defs:
         report_id = int(report_def.get("id") or 0)
         report_type = str(report_def.get("report_type") or "availability").strip().lower()
@@ -540,7 +794,7 @@ async def _run_scheduled_reports_once() -> dict:
             continue
 
         try:
-            await _execute_report_run(
+            outcome = await _execute_report_run(
                 report_id=report_id,
                 report_type=report_type,
                 params=params,
@@ -549,6 +803,8 @@ async def _run_scheduled_reports_once() -> dict:
             )
             await db.update_report_definition_last_run(report_id)
             ran += 1
+            if not await _deliver_report_run(report_def, report_type, params, outcome):
+                delivery_failed += 1
         except HTTPException as exc:
             errors += 1
             LOGGER.warning(
@@ -576,6 +832,8 @@ async def _run_scheduled_reports_once() -> dict:
         increment_metric("reporting.scheduler.success")
     if errors > 0:
         increment_metric("reporting.scheduler.failed")
+    if delivery_failed > 0:
+        increment_metric("reporting.scheduler.delivery_failed")
 
     return {
         "enabled": True,
@@ -583,6 +841,7 @@ async def _run_scheduled_reports_once() -> dict:
         "due": len(due_defs),
         "ran": ran,
         "errors": errors,
+        "delivery_failed": delivery_failed,
     }
 
 

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { artifactTypeLabel, columnLabel, parseCircuitAmounts, partialPeriodNote, reportTypeLabel } from './helpers';
+import {
+  artifactTypeLabel,
+  columnLabel,
+  isScheduleOn,
+  parseCircuitAmounts,
+  parseDefinitionParams,
+  partialPeriodNote,
+  reportTypeLabel,
+  scheduleLabel,
+} from './helpers';
 
 describe('parseCircuitAmounts', () => {
   it('reads the billing figures, zero included', () => {
@@ -81,5 +90,25 @@ describe('artifactTypeLabel', () => {
   it('upper-cases unknown types and names a missing one', () => {
     expect(artifactTypeLabel('xlsx')).toBe('XLSX');
     expect(artifactTypeLabel(undefined)).toBe('File');
+  });
+});
+
+describe('schedule helpers', () => {
+  it('reads off words and empty text as off', () => {
+    for (const s of ['', ' ', 'off', 'Manual', 'disabled', undefined]) expect(isScheduleOn(s)).toBe(false);
+    for (const s of ['@daily', '6h', 'every 2d']) expect(isScheduleOn(s)).toBe(true);
+  });
+
+  it('words a schedule', () => {
+    expect(scheduleLabel('@weekly')).toBe('Every week');
+    expect(scheduleLabel('6h')).toBe('Every 6h');
+    expect(scheduleLabel('every 2d')).toBe('Every 2d');
+    expect(scheduleLabel('off')).toBe('Off');
+  });
+
+  it('reads saved parameters, an empty object when they are not one', () => {
+    expect(parseDefinitionParams('{"group_id": 4, "days": 7}')).toEqual({ group_id: 4, days: 7 });
+    expect(parseDefinitionParams('[1]')).toEqual({});
+    expect(parseDefinitionParams('nope')).toEqual({});
   });
 });

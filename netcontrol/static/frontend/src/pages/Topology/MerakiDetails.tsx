@@ -70,33 +70,33 @@ export function MerakiDetails({ meraki, highlight = '', view, title }: Props) {
     </>
   );
 
-  const controls = (
-    <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.5rem' }}>
-      <input
-        aria-label="Filter Meraki details"
-        className="form-input form-input-sm"
-        style={{ flex: 1 }}
-        placeholder="Filter…"
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-      />
-      {!expanded && (
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setExpanded(true)}>
-          Expand
-        </button>
-      )}
-    </div>
+  const filterInput = (
+    <input
+      aria-label="Filter Meraki details"
+      className="form-input form-input-sm"
+      style={{ flex: 1 }}
+      placeholder="Filter…"
+      value={filter}
+      onChange={(e) => setFilter(e.target.value)}
+    />
   );
+  const controlsStyle = { display: 'flex', gap: '0.4rem', marginBottom: '0.5rem' };
 
   return (
     <>
       <div className="text-muted" style={{ fontSize: '0.72rem', marginBottom: '0.4rem' }}>
         {providerSourceName(data.provider)} data · collected {formatBackendDateTime(data.generated_at)}
       </div>
-      {controls}
+      <div style={controlsStyle}>
+        {filterInput}
+        {/* Keep the opener mounted so Modal can return focus to it. */}
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setExpanded(true)}>
+          Expand
+        </button>
+      </div>
       {!expanded && <div ref={bodyRef}>{body}</div>}
       <Modal isOpen={expanded} onClose={() => setExpanded(false)} title={`${data.label} — ${title}`} size="large">
-        {controls}
+        <div style={controlsStyle}>{filterInput}</div>
         {body}
       </Modal>
     </>

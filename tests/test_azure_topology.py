@@ -624,6 +624,60 @@ class _Denied(Exception):
     error = NS(code="AuthorizationFailed")
 
 
+def test_live_collector_stores_every_public_ip_with_its_dns_name_and_holder():
+    def pip(name, address=None, label="", config="", nat=""):
+        dns = NS(domain_name_label=label, fqdn=f"{label}.eastus.cloudapp.azure.com") if label else None
+        return NS(
+            id=_rid("rg-a", "publicIPAddresses", name),
+            name=name,
+            location="eastus",
+            ip_address=address,
+            dns_settings=dns,
+            ip_configuration=NS(id=config) if config else None,
+            nat_gateway=NS(id=nat) if nat else None,
+        )
+
+    nic = _web_nic()
+    nic.virtual_machine = NS(
+        id=f"/subscriptions/{SUB}/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/web1"
+    )
+    lb_id = _rid("rg-a", "loadBalancers", "lb-web")
+    nat_id = _rid("rg-a", "natGateways", "nat")
+    client = _client()
+    client.network_interfaces = _Ops([nic])
+    client.public_ip_addresses = _Ops(
+        [
+            pip("vm-pip", "203.0.113.10", "web1", config=f"{nic.id}/ipConfigurations/c1"),
+            pip("lb-pip", "203.0.113.11", config=f"{lb_id}/frontendIPConfigurations/front"),
+            pip("spare-pip", "203.0.113.12", "spare"),
+            pip("idle-pip", nat=nat_id),
+        ]
+    )
+    resources, _ = collectors_module._collect_azure_network(client, SUB)
+    found = {r["name"]: r for r in resources if r["resource_type"] == "public_ip"}
+    assert found["vm-pip"]["resource_uid"] == f"azure:public_ip:{SUB}:rg-a:vm-pip"
+    held = {
+        name: (
+            r["metadata"]["address"],
+            r["metadata"]["fqdn"],
+            r["metadata"]["attached_to_name"],
+            r["metadata"]["attached_to_type"],
+        )
+        for name, r in found.items()
+    }
+    assert held == {
+        "vm-pip": ("203.0.113.10", "web1.eastus.cloudapp.azure.com", "web1", "Microsoft.Compute/virtualMachines"),
+        "lb-pip": ("203.0.113.11", "", "lb-web", "Microsoft.Network/loadBalancers"),
+        "spare-pip": ("203.0.113.12", "spare.eastus.cloudapp.azure.com", "", ""),
+        "idle-pip": ("", "", "nat", "Microsoft.Network/natGateways"),
+    }
+    assert found["lb-pip"]["metadata"]["attached_to_id"] == lb_id
+    # The map is built from the other resources alone.
+    rest = [r for r in resources if r["resource_type"] != "public_ip"]
+    rows = [{**r, "account_id": 1} for r in resources]
+    assert build_snapshot([ACCOUNT], rows, []) == build_snapshot([ACCOUNT], [{**r, "account_id": 1} for r in rest], [])
+
+
 class _Ops:
     """A stand-in for one operations group of the SDK client: ``list_all``
     for the subscription-wide lists, ``list(group)`` for the sections the
@@ -816,6 +870,8 @@ def _install_fake_azure_sdk(monkeypatch, client) -> None:
         ("azure.mgmt", types.ModuleType("azure.mgmt")),
         ("azure.mgmt.network", network),
         ("azure.mgmt.resource", None),
+        ("azure.mgmt.dns", None),
+        ("azure.mgmt.privatedns", None),
     ):
         monkeypatch.setitem(sys.modules, name, module)
 
@@ -834,6 +890,139 @@ def test_live_collector_reports_progress_per_section(monkeypatch):
     assert {e["steps_total"] for e in steps} == {total}
     assert [e["section"] for e in steps] == list(collectors_module._AZURE_SECTIONS)
     assert len(events) == 1 + total
+
+
+# ── DNS zones ────────────────────────────────────────────────────────────────
+
+
+def _record(record_type, name, **fields):
+    return NS(name=name, type=f"Microsoft.Network/dnszones/{record_type}", **fields)
+
+
+def _public_dns(*, deny=False):
+    zone = NS(id=_rid("rg-dns", "dnsZones", "example.com"), name="example.com")
+    records = [
+        _record("A", "www", a_records=[NS(ipv4_address="203.0.113.10"), NS(ipv4_address="203.0.113.11")]),
+        _record("AAAA", "@", aaaa_records=[NS(ipv6_address="2001:db8::10")]),
+        _record("CNAME", "app", cname_record=NS(cname="app.example.net")),
+        _record("A", "alias", a_records=None, target_resource=NS(id=_rid("rg-a", "publicIPAddresses", "pip"))),
+        _record("MX", "@"),
+    ]
+
+    def zones():
+        if deny:
+            raise _Denied()
+        return [zone]
+
+    return NS(zones=NS(list=zones), record_sets=NS(list_by_dns_zone=lambda _group, _zone: records))
+
+
+def _private_dns(*, deny=False, deny_links=False):
+    zones = [
+        NS(id=_rid("rg-dns", "privateDnsZones", name), name=name)
+        for name in ("internal.example.com", "other.example.com")
+    ]
+    link = NS(virtual_network=NS(id=_rid("rg-a", "virtualNetworks", "hub")), registration_enabled=True)
+
+    def list_zones():
+        if deny:
+            raise _Denied()
+        return zones
+
+    def list_links(_group, _zone):
+        if deny_links:
+            raise _Denied()
+        return [link]
+
+    records = [_record("A", "db", a_records=[NS(ipv4_address="10.0.1.5")])]
+    return NS(
+        private_zones=NS(list=list_zones),
+        record_sets=NS(list=lambda _group, _zone: records),
+        virtual_network_links=NS(list=list_links),
+    )
+
+
+def _dns_read(public=None, private=None):
+    resources, _ = collectors_module._collect_azure_network(
+        _client(), SUB, dns_client=public, private_dns_client=private
+    )
+    by_type: dict[str, list[dict]] = {}
+    for r in resources:
+        by_type.setdefault(r["resource_type"], []).append(r)
+    uids = [r["resource_uid"] for r in resources]
+    assert len(uids) == len(set(uids))
+    return by_type
+
+
+def _dns_warnings(by_type):
+    return {
+        w["metadata"]["section"]: w["metadata"]
+        for w in by_type.get("collection_warning", [])
+        if "dns" in w["metadata"]["section"]
+    }
+
+
+def test_live_collector_stores_public_dns_zones_and_their_address_and_alias_records():
+    by_type = _dns_read(public=_public_dns())
+    [zone] = by_type["dns_zone"]
+    assert zone["name"] == "example.com" and zone["metadata"]["private"] is False
+    records = {(r["name"], r["metadata"]["record_type"]): r["metadata"] for r in by_type["dns_record"]}
+    assert set(records) == {
+        ("www.example.com", "A"),
+        ("example.com", "AAAA"),
+        ("app.example.com", "CNAME"),
+        ("alias.example.com", "A"),
+    }
+    www = records[("www.example.com", "A")]
+    assert www["values"] == ["203.0.113.10", "203.0.113.11"]
+    assert www["zone"] == "example.com" and www["record_name"] == "www" and www["subscription_id"] == SUB
+    assert records[("example.com", "AAAA")]["values"] == ["2001:db8::10"]
+    assert records[("app.example.com", "CNAME")]["values"] == ["app.example.net"]
+    alias = records[("alias.example.com", "A")]
+    assert alias["alias"] is True and alias["values"] == [_rid("rg-a", "publicIPAddresses", "pip")]
+    assert not _dns_warnings(by_type)
+
+
+def test_live_collector_stores_private_dns_records_with_the_linked_networks():
+    by_type = _dns_read(private=_private_dns())
+    assert [z["name"] for z in by_type["dns_zone"]] == ["internal.example.com", "other.example.com"]
+    linked = [{"vnet_id": f"{SUB}:rg-a:hub", "name": "hub", "subscription_id": SUB, "registration": True}]
+    for r in by_type["dns_zone"] + by_type["dns_record"]:
+        assert r["metadata"]["private"] is True and r["metadata"]["linked_networks"] == linked
+    record = by_type["dns_record"][0]
+    assert record["name"] == "db.internal.example.com" and record["metadata"]["values"] == ["10.0.1.5"]
+    assert record["metadata"]["subscription_id"] == SUB
+
+
+def test_live_collector_records_refused_dns_zones_as_warnings_only():
+    by_type = _dns_read(public=_public_dns(deny=True), private=_private_dns(deny=True))
+    assert "dns_zone" not in by_type and "virtual_network_gateway" in by_type
+    warnings = _dns_warnings(by_type)
+    assert set(warnings) == {"public_dns_zones", "private_dns_zones"}
+    assert warnings["public_dns_zones"]["error"] == "AuthorizationFailed"
+    assert "Microsoft.Network/dnsZones/read" in warnings["public_dns_zones"]["actions"]
+    assert "Microsoft.Network/privateDnsZones/read" in warnings["private_dns_zones"]["actions"]
+    # DNS feeds no tracked entity: the removal of what is gone goes on.
+    assert all(w["measurement"] is True for w in warnings.values())
+
+
+def test_live_collector_keeps_private_records_when_the_network_links_are_refused():
+    by_type = _dns_read(private=_private_dns(deny_links=True))
+    assert len(by_type["dns_record"]) == 2
+    assert [w["metadata"]["section"] for w in by_type["collection_warning"] if "dns" in w["name"]] == [
+        "private_dns_zone_links"
+    ]
+
+
+def test_live_collector_warns_when_the_dns_packages_are_absent(monkeypatch):
+    _install_fake_azure_sdk(monkeypatch, _client())
+    resources, _ = collectors_module.collect_provider_snapshot(
+        {"provider": "azure", "auth_config_json": json.dumps({"subscription_id": SUB})}
+    )
+    warnings = {r["name"]: r["metadata"] for r in resources if r["resource_type"] == "collection_warning"}
+    for section, package in (("public_dns_zones", "azure-mgmt-dns"), ("private_dns_zones", "azure-mgmt-privatedns")):
+        assert package in warnings[section]["title"] and "actions" not in warnings[section]
+        assert warnings[section]["measurement"] is True
 
 
 # ── Snapshot ─────────────────────────────────────────────────────────────────
@@ -1065,6 +1254,66 @@ def test_reachability_blocks_a_port_the_group_does_not_open(reach):
     assert result["verdict"] == "blocked" and "nsg-db" in result["summary"]
 
 
+@pytest.mark.parametrize(
+    ("protocol", "port", "status", "text", "rules"),
+    [
+        (
+            "tcp",
+            22,
+            "ok",
+            "Allowed by rule AllowSshFromMgmt (110).",
+            [("AllowHttpsFromCorp (100)", "allow", "other_traffic"), ("DenyVnetInBound (200)", "deny", "all")],
+        ),
+        (
+            "",
+            None,
+            "partial",
+            "rule AllowHttpsFromCorp (100) allows part of it; the rest is denied.",
+            [("AllowSshFromMgmt (110)", "allow", "part"), ("DenyVnetInBound (200)", "deny", "all")],
+        ),
+        (
+            "tcp",
+            5432,
+            "blocked",
+            "Denied by rule DenyVnetInBound (200).",
+            [
+                ("AllowHttpsFromCorp (100)", "allow", "other_traffic"),
+                ("AllowSshFromMgmt (110)", "allow", "other_traffic"),
+            ],
+        ),
+    ],
+)
+def test_reachability_names_one_nsg_rule_and_lists_the_others(reach, protocol, port, status, text, rules):
+    def inbound(source: str) -> tuple[str, dict]:
+        result = _check(reach, source, "10.231.10.0/24", protocol=protocol, port=port)
+        where = "Network security group nsg-app on subnet app"
+        return result["verdict"], next(s for s in result["steps"] if s["where"].startswith(where))
+
+    verdict, step = inbound("10.230.2.0/24")
+    assert (verdict, step["status"]) == ({"ok": "allowed"}.get(status, status), status)
+    assert step["text"].startswith(text)
+    assert step["text"].endswith(" 2 other rules match all or part of this source and destination.")
+    assert [(r["rule"], r["action"], r["applies"]) for r in step["rules"]] == [
+        (f"rule {name}", action, applies) for name, action, applies in rules
+    ]
+    # AllowSshFromMgmt is for the mgmt subnet: not named or listed for another source.
+    assert "AllowSshFromMgmt" not in str(inbound("10.10.5.5")[1])
+
+
+def test_reachability_names_the_closest_nsg_rule_when_the_default_rules_are_missing():
+    resources, connections = build_sample()
+    group = next(r for r in resources if r["name"] == "nsg-app")
+    group["metadata"]["policy_rules"] = [
+        r for r in group["metadata"]["policy_rules"] if r["rule_name"] == "AllowHttpsFromCorp"
+    ]
+    steps = _check(Reachability(resources, connections), "10.10.5.5", "10.231.10.0/24", port=22)["steps"]
+    step = next(s for s in steps if s["where"].startswith("Network security group nsg-app on subnet app"))
+    assert step["status"] == "unknown"
+    assert step["text"] == (
+        "No rule decides and the default rules were not collected. The closest is rule AllowHttpsFromCorp (100) (allow)."
+    )
+
+
 def test_reachability_lists_the_ports_each_network_security_group_allows(reach):
     steps = _check(reach, "10.231.10.21", "10.231.20.31", protocol="")["steps"]
     ports = {s["where"]: s["ports"] for s in steps if s["stage"] == "security_group"}
@@ -1111,7 +1360,8 @@ def test_virtual_network_tag_counts_the_prefixes_of_the_subnets_user_routes(reac
     # the source (the hub's gateway learns routes over BGP, so it is in part).
     steps = _check(reach, "192.168.77.5", "10.230.2.5", port=443)["steps"]
     inbound = next(s for s in steps if s["where"].startswith("Network security group nsg-mgmt on subnet"))
-    assert inbound["status"] == "partial" and "DenyAllInBound" in inbound["text"]
+    assert inbound["status"] == "partial" and "DenyAllInBound" not in inbound["text"]
+    assert "rule DenyAllInBound (65500)" in [r["rule"] for r in inbound["rules"]]
     # An end in a peered VNet is in the tag through the peering, and the item says so.
     steps = _check(reach, "10.230.2.5", "10.231.20.31", port=5432)["steps"]
     inbound = next(s for s in steps if s["where"].startswith("Network security group nsg-db on subnet db"))

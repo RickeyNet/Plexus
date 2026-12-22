@@ -6,6 +6,7 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 
 ## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
 
+- `slaMiss.ts`: What a missed SLA target says (monitoring-ux rule 2): the measured value, by how much it missed which target, over which window.
 - `slaTargetScope.ts`: What an SLA target covers: inventory hosts (every host, a group, one host) or the entities an integration's collections track (gateway upli…
 - `syslogRules.ts`: Pure helpers of Monitoring -> Configure -> Rules (syslog and trap kinds), kept apart from the component so they can be unit tested (compone…
 - `topologyEntities.ts`: Helpers of Monitoring > Availability & SLA > Integrations: the row key, the entity detail's URL, why an entity is listed, the search, what…
@@ -16,7 +17,7 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 - `useEntityMute.ts`: Who may mute or unmute an integration entity, and the confirmed unmute of one: shared by the Current state table of Availability & SLA > In…
 - `useRuleRowActions.ts`: The row actions of a rule list (syslog or SNMP trap rules): enable / disable or change the severity of a built-in rule (its patch) or a cus…
 - `vendorAlertFeeds.ts`: The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in entries panel (Monitoring > Alerts, Source filter) and its sett…
-- `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device page's access point panel.
+- `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless), the client search beside it and the device page's access point panel.
 
 ## netcontrol/static/frontend/src/pages/Reports/
 
@@ -28,4 +29,6 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 - `GenerateReportTab.tsx`: exports GenerateReportTab
 - `HistoryTab.tsx`: exports HistoryTab
 - `Reports.tsx`: exports Reports
-- `helpers.ts`: exports formatDuration, formatBps, partialPeriodNote, CircuitAmountText, CircuitAmountErrors, parseCircuitAmounts, ReportType, REPORT_TYPES, columnLabel, reportTypeLabel (+2)
+- `ScheduleFormModal.tsx`: exports ScheduleFormModal
+- `SchedulesTab.tsx`: exports SchedulesTab
+- `helpers.ts`: exports formatDuration, formatBps, partialPeriodNote, CircuitAmountText, CircuitAmountErrors, parseCircuitAmounts, ReportType, REPORT_TYPES, columnLabel, reportTypeLabel (+6)

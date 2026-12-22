@@ -21,11 +21,13 @@ const PAYLOAD: ListenerSourcesState = {
   trap_rate_limit: 100,
   syslog_rate_limit: 1000,
   flow_rate_limit: 5000,
+  telemetry_rate_limit: 1000,
   inventory_addresses: 42,
   listeners: {
     trap: { ...stats, dropped_community: 3, tracked_sources: 2 },
     syslog: { ...stats, dropped_source: 1234 },
     flow: stats,
+    telemetry: { ...stats, dropped_source: 2 },
   },
 };
 
@@ -41,6 +43,7 @@ describe('listener source helpers', () => {
       trap_rate_limit: 100,
       syslog_rate_limit: 1000,
       flow_rate_limit: 5000,
+      telemetry_rate_limit: 1000,
     });
   });
 
@@ -59,8 +62,8 @@ describe('listener source helpers', () => {
   });
 
   it('refuses a rate limit that is negative, fractional or over the maximum', () => {
-    const errors = validateListenerSources(draft({ trap_rate_limit: -1, syslog_rate_limit: 1.5, flow_rate_limit: 1_000_001 }));
-    expect(Object.keys(errors).sort()).toEqual(['flow_rate_limit', 'syslog_rate_limit', 'trap_rate_limit']);
+    const errors = validateListenerSources(draft({ trap_rate_limit: -1, syslog_rate_limit: 1.5, flow_rate_limit: 1_000_001, telemetry_rate_limit: -5 }));
+    expect(Object.keys(errors).sort()).toEqual(['flow_rate_limit', 'syslog_rate_limit', 'telemetry_rate_limit', 'trap_rate_limit']);
     expect(validateListenerSources(draft({ trap_rate_limit: 0, flow_rate_limit: 1_000_000 }))).toEqual({});
   });
 
@@ -86,6 +89,7 @@ describe('ListenerSourcesTab', () => {
     expect(html).toContain('value="100"');
     expect(html).toContain('value="1000"');
     expect(html).toContain('value="5000"');
+    expect(html).toContain('Streaming telemetry (messages)');
     expect(html).toContain('Inventory host addresses known now: 42');
     expect(html).toContain('Save Listener Sources');
   });
@@ -95,6 +99,7 @@ describe('ListenerSourcesTab', () => {
     expect(html).toContain('<td>Syslog</td><td><span class="badge badge-warning badge-sm">1,234</span></td>');
     expect(html).toContain('<td>SNMP traps</td><td>0</td><td>0</td><td><span class="badge badge-warning badge-sm">3</span></td><td>0</td><td>2</td>');
     expect(html).toContain('<td>NetFlow / IPFIX / sFlow</td><td>0</td><td>0</td><td>-</td><td>-</td><td>0</td>');
+    expect(html).toContain('<td>Streaming telemetry</td><td><span class="badge badge-warning badge-sm">2</span></td>');
   });
 
   it('warns under the any policy', () => {

@@ -80,6 +80,7 @@ __all__ = [
     "get_interface_error_summary",
     "get_interface_error_trending",
     "get_top_interfaces_by_errors",
+    "get_top_interfaces_by_utilization",
     "delete_old_interface_error_events",
     "get_trap_syslog_events_in_range",
     "get_topology_changes_in_range",
@@ -100,6 +101,7 @@ __all__ = [
     "list_dashboards",
     "get_dashboard",
     "create_dashboard",
+    "import_dashboard",
     "update_dashboard",
     "delete_dashboard",
     "create_dashboard_panel",
@@ -127,6 +129,19 @@ __all__ = [
     "create_custom_oid_profile",
     "update_custom_oid_profile",
     "delete_custom_oid_profile",
+    "list_snmp_mibs",
+    "save_snmp_mib",
+    "delete_snmp_mib",
+    "get_snmp_mib_objects",
+    "search_snmp_mib_objects",
+    "replace_custom_oid_values",
+    "get_custom_oid_values",
+    "prune_custom_oid_values",
+    "list_rest_pollers",
+    "get_rest_poller",
+    "create_rest_poller",
+    "update_rest_poller",
+    "delete_rest_poller",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1895,6 +1910,48 @@ async def get_top_interfaces_by_errors(
     return out
 
 
+async def get_top_interfaces_by_utilization(
+    start: str,
+    limit: int = 5,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces network-wide with the highest average utilization
+    percent (the larger direction's share of the link speed the poll stores
+    per sample) from ``start`` (a stored UTC time) until now. Only samples
+    with a utilization; ties by host id and interface index. ``group_ids``
+    keeps the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index``, ``if_name``,
+    ``if_speed_mbps``, ``utilization_pct`` (average), ``peak_utilization_pct``
+    and ``sample_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT t.host_id,
+                      t.if_index,
+                      MAX(t.if_name) AS if_name,
+                      MAX(t.if_speed_mbps) AS if_speed_mbps,
+                      MAX(h.hostname) AS hostname,
+                      AVG(t.utilization_pct) AS utilization_pct,
+                      MAX(t.utilization_pct) AS peak_utilization_pct,
+                      COUNT(*) AS sample_count
+               FROM interface_ts t
+               JOIN hosts h ON h.id = t.host_id
+               WHERE t.sampled_at >= ?
+                 AND t.utilization_pct IS NOT NULL{scope_where}
+               GROUP BY t.host_id, t.if_index
+               ORDER BY utilization_pct DESC, t.host_id, t.if_index
+               LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
 async def delete_old_interface_error_events(retention_days: int = 90) -> int:
     return await _dbcore.chunked_delete(
         "interface_error_events",
@@ -2104,10 +2161,11 @@ def _events_where(
     search: str,
     since: datetime | None,
     until: datetime | None,
+    max_id: int | None = None,
 ) -> tuple[str, list]:
     """The ``WHERE`` of the event viewer's list, count and volume (over
     ``trap_syslog_events e LEFT JOIN hosts h``): ``since`` inclusive,
-    ``until`` exclusive."""
+    ``until`` exclusive, ``max_id`` keeps the events stored up to that id."""
     clauses: list[str] = []
     params: list = []
     if event_type:
@@ -2129,6 +2187,9 @@ def _events_where(
     if until is not None:
         clauses.append("e.received_at < ?")
         params.append(_event_time_text(until))
+    if max_id is not None:
+        clauses.append("e.id <= ?")
+        params.append(int(max_id))
     search_sql = search_clause(_EVENT_SEARCH_COLUMNS, search, params)
     if search_sql:
         clauses.append(search_sql)
@@ -2146,15 +2207,30 @@ async def get_trap_syslog_events(
     since: datetime | None = None,
     until: datetime | None = None,
     offset: int = 0,
+    max_id: int | None = None,
+    before: tuple[str, int] | None = None,
 ) -> list[dict]:
     """Trap and syslog events, newest first; ``group_ids`` keeps the events
     of hosts in those inventory groups (object scope: an event from an
     unknown source is left out), ``search`` those whose message, sender
     address, hostname, OID or facility contains it (case ignored,
     wildcards literal), ``since`` / ``until`` those received in that
-    window; ``offset`` skips that many for a page.
+    window; ``offset`` skips that many for a page; ``max_id`` leaves out
+    events stored after that id (a stable window while events arrive);
+    ``before`` is the ``(received_at, id)`` of the last event of the
+    previous page and returns only the events after it in this order (a
+    page that costs the same at any depth, unlike a large ``offset``).
     ``count_trap_syslog_events`` counts them."""
-    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until, max_id)
+    if before is not None:
+        seen_at, seen_id = str(before[0]), int(before[1])
+        # The leading ``<=`` is redundant, but it is the bound the planner
+        # turns into an index condition on received_at; the OR alone is only
+        # a filter and would walk the index from the newest event.
+        where += (" AND " if where else "WHERE ") + (
+            "e.received_at <= ? AND (e.received_at < ? OR e.id < ?)"
+        )
+        params.extend([seen_at, seen_at, seen_id])
     params.append(int(limit))
     page = " LIMIT ?"
     if offset:
@@ -2350,10 +2426,15 @@ async def delete_event_saved_search(user_id: int, search_id: int) -> bool:
 
 
 async def list_dashboards(owner: str | None = None) -> list[dict]:
+    """Every dashboard, or with ``owner`` those of that user plus every shared
+    one (a ``shared_with`` rule is set): the caller keeps the shared ones whose
+    rule allows the viewer."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        if owner:
-            cursor = await db.execute("SELECT * FROM dashboards WHERE owner = ? ORDER BY updated_at DESC", (owner,))
+        if owner is not None:
+            cursor = await db.execute(
+                "SELECT * FROM dashboards WHERE owner = ? OR shared_with <> '' ORDER BY updated_at DESC", (owner,)
+            )
         else:
             cursor = await db.execute("SELECT * FROM dashboards ORDER BY updated_at DESC")
         return rows_to_list(await cursor.fetchall())
@@ -2401,8 +2482,52 @@ async def create_dashboard(
         await db.close()
 
 
+async def import_dashboard(
+    name: str,
+    description: str,
+    owner: str,
+    layout_json: str,
+    variables_json: str,
+    panels: list[dict],
+) -> dict:
+    """Create a dashboard and all its panels in one transaction: a failure on
+    any panel leaves nothing behind. Returns the dashboard with its panels."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """INSERT INTO dashboards (name, description, owner, layout_json, variables_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (name, description, owner, layout_json, variables_json),
+        )
+        new_id = cursor.lastrowid
+        for p in panels:
+            await db.execute(
+                """INSERT INTO dashboard_panels
+                   (dashboard_id, title, chart_type, metric_query_json, grid_x, grid_y, grid_w, grid_h, options_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_id,
+                    p["title"],
+                    p["chart_type"],
+                    p["metric_query_json"],
+                    p["grid_x"],
+                    p["grid_y"],
+                    p["grid_w"],
+                    p["grid_h"],
+                    p["options_json"],
+                ),
+            )
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+    return await get_dashboard(int(new_id))
+
+
 async def update_dashboard(dashboard_id: int, **kwargs) -> dict | None:
-    allowed = {"name", "description", "layout_json", "variables_json", "is_default"}
+    allowed = {"name", "description", "layout_json", "variables_json", "is_default", "shared_with"}
     updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
     if not updates:
         return await get_dashboard(dashboard_id)
@@ -3501,14 +3626,17 @@ async def create_custom_oid_profile(
     oids_json: str = "[]",
     is_default: int = 0,
     created_by: str = "",
+    host_ids_json: str = "[]",
+    group_ids_json: str = "[]",
 ) -> dict:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             """INSERT INTO custom_oid_profiles
-               (name, vendor, device_type, description, oids_json, is_default, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (name, vendor, device_type, description, oids_json, is_default, created_by),
+               (name, vendor, device_type, description, oids_json, is_default, created_by,
+                host_ids_json, group_ids_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (name, vendor, device_type, description, oids_json, is_default, created_by, host_ids_json, group_ids_json),
         )
         await db.commit()
         return await get_custom_oid_profile(cursor.lastrowid) or {}
@@ -3524,7 +3652,16 @@ async def update_custom_oid_profile(profile_id: int, **kwargs) -> dict | None:
             return None
         fields = []
         params: list = []
-        for key in ("name", "vendor", "device_type", "description", "oids_json", "is_default"):
+        for key in (
+            "name",
+            "vendor",
+            "device_type",
+            "description",
+            "oids_json",
+            "is_default",
+            "host_ids_json",
+            "group_ids_json",
+        ):
             if key in kwargs and kwargs[key] is not None:
                 fields.append(f"{key} = ?")
                 params.append(kwargs[key])
@@ -3543,6 +3680,234 @@ async def delete_custom_oid_profile(profile_id: int) -> bool:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute("DELETE FROM custom_oid_profiles WHERE id = ?", (profile_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+    finally:
+        await db.close()
+
+
+# ── Uploaded MIBs (netcontrol/snmp_mibs.py) ──────────────────────────────────
+
+
+async def list_snmp_mibs() -> list[dict]:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id, module, filename, object_count, unresolved, uploaded_by, uploaded_at "
+            "FROM snmp_mibs ORDER BY module"
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def save_snmp_mib(
+    module: str, filename: str, objects: list[tuple[str, str, str, str, str]], unresolved: str, uploaded_by: str
+) -> dict:
+    """Store an uploaded MIB module and its resolved objects (``(name, oid,
+    kind, syntax, enum_json)``), replacing an earlier upload of the same
+    module."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("DELETE FROM snmp_mibs WHERE module = ?", (module,))
+        cursor = await db.execute(
+            """INSERT INTO snmp_mibs (module, filename, object_count, unresolved, uploaded_by)
+               VALUES (?, ?, ?, ?, ?)""",
+            (module, filename, len(objects), unresolved, uploaded_by),
+        )
+        mib_id = cursor.lastrowid
+        if objects:
+            await db.executemany(
+                """INSERT INTO snmp_mib_objects (mib_id, name, oid, kind, syntax, enum_json)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                [(mib_id, *obj) for obj in objects],
+            )
+        await db.commit()
+        return {
+            "id": mib_id,
+            "module": module,
+            "filename": filename,
+            "object_count": len(objects),
+            "unresolved": unresolved,
+        }
+    finally:
+        await db.close()
+
+
+async def delete_snmp_mib(mib_id: int) -> bool:
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("DELETE FROM snmp_mibs WHERE id = ?", (mib_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+    finally:
+        await db.close()
+
+
+async def get_snmp_mib_objects() -> list[dict]:
+    """Every object of every uploaded MIB with its module name."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT m.module, o.name, o.oid, o.kind, o.syntax, o.enum_json
+               FROM snmp_mib_objects o JOIN snmp_mibs m ON m.id = o.mib_id
+               ORDER BY m.module, o.name"""
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def search_snmp_mib_objects(text: str, limit: int = 50) -> list[dict]:
+    """Objects whose name, module or OID contains ``text`` (case ignored),
+    shortest name first; at most ``limit``."""
+    params: list = []
+    clause = search_clause(("o.name", "m.module", "o.oid"), text, params) or "1 = 1"
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT m.module, o.name, o.oid, o.kind, o.syntax, o.enum_json
+                FROM snmp_mib_objects o JOIN snmp_mibs m ON m.id = o.mib_id
+                WHERE {clause}
+                ORDER BY length(o.name), o.name
+                LIMIT ?""",  # nosec B608 - clause is built from fixed column names
+            (*params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+# ── The latest custom OID values per host (netcontrol/custom_oids.py) ─────────
+
+
+async def replace_custom_oid_values(
+    host_id: int, rows: list[tuple[str, str, str, float | None, str | None]], read_at: str | None = None
+) -> int:
+    """Replace a host's latest custom values with ``rows`` (``(metric,
+    row_label, label, number, text)``) read at ``read_at`` (now when not
+    given)."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("DELETE FROM custom_oid_values WHERE host_id = ?", (host_id,))
+        if rows:
+            await db.executemany(
+                """INSERT INTO custom_oid_values (host_id, metric, row_label, label, num_value, text_value, read_at)
+                   VALUES (?, ?, ?, ?, ?, ?, COALESCE(CAST(? AS TEXT), CAST(datetime('now') AS TEXT)))""",
+                [(host_id, *row, read_at) for row in rows],
+            )
+        await db.commit()
+        return len(rows)
+    finally:
+        await db.close()
+
+
+async def get_custom_oid_values(host_id: int) -> list[dict]:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT metric, row_label, label, num_value, text_value, read_at
+               FROM custom_oid_values WHERE host_id = ? ORDER BY metric, row_label""",
+            (host_id,),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def prune_custom_oid_values(keep_metrics: list[str]) -> int:
+    """Delete the stored latest custom values of every metric not in
+    ``keep_metrics``."""
+    db = await _dbcore.get_db()
+    try:
+        if keep_metrics:
+            marks = ", ".join("?" for _ in keep_metrics)
+            cursor = await db.execute(
+                f"DELETE FROM custom_oid_values WHERE metric NOT IN ({marks})",  # nosec B608 - placeholders only
+                tuple(keep_metrics),
+            )
+        else:
+            cursor = await db.execute("DELETE FROM custom_oid_values")
+        await db.commit()
+        return cursor.rowcount
+    finally:
+        await db.close()
+
+
+# ── REST pollers (netcontrol/rest_pollers.py) ────────────────────────────────
+
+_REST_POLLER_COLUMNS = (
+    "name",
+    "enabled",
+    "url",
+    "auth_header",
+    "secret_enc",
+    "verify_tls",
+    "timeout_seconds",
+    "entries_json",
+    "host_ids_json",
+    "group_ids_json",
+    "description",
+)
+
+
+async def list_rest_pollers() -> list[dict]:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT * FROM rest_pollers ORDER BY name, id")
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_rest_poller(poller_id: int) -> dict | None:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT * FROM rest_pollers WHERE id = ?", (poller_id,))
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+    finally:
+        await db.close()
+
+
+async def create_rest_poller(fields: dict, created_by: str = "") -> dict:
+    """Store a REST poller of ``fields`` (``_REST_POLLER_COLUMNS``, already
+    checked; ``secret_enc`` encrypted)."""
+    columns = [c for c in _REST_POLLER_COLUMNS if c in fields]
+    marks = ", ".join("?" for _ in columns)
+    names = ", ".join(columns)
+    sql = f"INSERT INTO rest_pollers ({names}, created_by) VALUES ({marks}, ?) RETURNING id"  # nosec B608 - fixed columns
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(sql, (*[fields[c] for c in columns], created_by))
+        row = await cursor.fetchone()
+        await db.commit()
+    finally:
+        await db.close()
+    return await get_rest_poller(int(row["id"])) or {}
+
+
+async def update_rest_poller(poller_id: int, fields: dict) -> dict | None:
+    """Change the given ``fields`` of a REST poller; ``None`` when there is none."""
+    sets = [f"{c} = ?" for c in _REST_POLLER_COLUMNS if c in fields]
+    params = [fields[c] for c in _REST_POLLER_COLUMNS if c in fields]
+    db = await _dbcore.get_db()
+    try:
+        sets.append("updated_at = datetime('now')")
+        sql, sql_params = _safe_dynamic_update("rest_pollers", sets, params, "id = ?", poller_id)
+        cursor = await db.execute(sql, sql_params)
+        await db.commit()
+        if cursor.rowcount == 0:
+            return None
+    finally:
+        await db.close()
+    return await get_rest_poller(poller_id)
+
+
+async def delete_rest_poller(poller_id: int) -> bool:
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("DELETE FROM rest_pollers WHERE id = ?", (poller_id,))
         await db.commit()
         return cursor.rowcount > 0
     finally:

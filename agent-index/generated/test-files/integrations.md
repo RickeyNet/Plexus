@@ -15,9 +15,9 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_apc_ups_upgrade_api.py`: Upgrades API for APC Smart-UPS: firmware uploads, campaign kinds and the Logic Reset confirmation.
 - `test_appgate_topology.py`: Tests for the Appgate SDP topology integration.
 - `test_aruba_drivers.py`: HPE Aruba switch support: the AOS-CX and AOS-Switch (HP ProCurve) drivers and the SNMP-only Instant On type.
-- `test_aws_services.py`: Tests for the AWS services whose endpoints have DNS names.
+- `test_aws_services.py` **[large: ~1k lines]**: Tests for the AWS services whose endpoints have DNS names.
 - `test_aws_topology.py` **[large: ~1k lines]**: Tests for AWS in the Topology map.
-- `test_azure_topology.py`: Tests for Azure in the Topology map.
+- `test_azure_topology.py` **[large: ~1k lines]**: Tests for Azure in the Topology map.
 - `test_cato_address_use.py`: Cato addresses in use: what one collection feeds IPAM.
 - `test_cato_alerts.py`: Near-real-time Cato alerts: the events feed normaliser (``netcontrol.integrations.cato.events_feed``), the vendor alert feed store (``route…
 - `test_cato_client_reports.py`: Tests for the Cato Client connection reports reader (``netcontrol.integrations.cato.client_reports``): the ``events`` query against a mock…
@@ -95,6 +95,8 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_path_trace_inventory.py`: Tests for the forwarding data of inventory hosts (path tracing).
 - `test_path_trace_ios_family.py`: Tests for the Arista EOS, Cisco IOS-XR, Aruba AOS-CX and AOS-Switch (ProCurve) readers of the path trace: their running configurations and…
 - `test_path_trace_junos.py`: Tests for the Juniper Junos reader of path tracing.
+- `test_path_trace_lookup.py`: What a looked-up name leads to: the addresses, the canonical name and the collected cloud resource that owns the traced address.
+- `test_path_trace_paths.py`: Path trace: equal-cost paths, policy-based routes, and what Plexus has measured around the path (access ports, interface state).
 - `test_path_trace_placement.py`: Placing a device whose own network was not collected on a LAN, from the Meraki client table (``netcontrol.integrations.pathtrace.placement`…
 - `test_path_trace_ports.py`: Port sets of a path trace: which ports of which protocol a rule set lets through (``netcontrol.integrations.pathtrace.ports``).
 - `test_path_trace_services.py`: Managed cloud services as ends of a path trace (``netcontrol.integrations.pathtrace.services`` and ``pathtrace.cloud``), built from the bun…

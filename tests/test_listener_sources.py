@@ -9,6 +9,7 @@ free high port.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import socket
 
@@ -65,6 +66,7 @@ def test_defaults_are_inventory_only_with_rate_limits():
         "trap_rate_limit": 100,
         "syslog_rate_limit": 1000,
         "flow_rate_limit": 5000,
+        "telemetry_rate_limit": 1000,
     }
 
 
@@ -152,7 +154,29 @@ def test_rate_buckets_are_bounded(monkeypatch):
     guard = ls.SourceGuard("syslog")
     for i in range(100):
         assert guard.admit(f"203.0.113.{i}")
-    assert guard.stats()["tracked_sources"] == 8
+    # One bucket per inventory address (two here) plus MAX_TRACKED_SOURCES.
+    assert guard.stats()["tracked_sources"] == 8 + len(ls.INVENTORY_ADDRESSES)
+    assert guard.stats()["max_tracked_sources"] == 8 + len(ls.INVENTORY_ADDRESSES)
+
+
+def test_rate_buckets_grow_with_the_inventory(monkeypatch):
+    """A fleet larger than MAX_TRACKED_SOURCES keeps a bucket per host: a
+    host's rate limit is never reset by eviction."""
+    monkeypatch.setattr(ls, "MAX_TRACKED_SOURCES", 8)
+    monkeypatch.setattr(ls, "_clock", _Clock())
+    fleet = {str(ipaddress.ip_address("198.51.100.100") + i): i + 1 for i in range(50)}
+    monkeypatch.setattr(ls, "INVENTORY_ADDRESSES", fleet)
+    ls.apply_config(ls.sanitize_config({"syslog_rate_limit": 1}))
+    guard = ls.SourceGuard("syslog")
+    for address in fleet:
+        assert guard.admit(address)
+    assert guard.stats()["tracked_sources"] == 50
+    # Every host's bucket is still there: a second datagram at once is over
+    # its limit of 1 a second (burst 2), a third is refused.
+    for address in fleet:
+        assert guard.admit(address)
+        assert not guard.admit(address)
+    assert guard.stats()["dropped_rate"] == 50
 
 
 def test_drops_are_logged_at_most_once_per_interval(monkeypatch, caplog):
@@ -314,7 +338,7 @@ def test_the_api_reads_saves_applies_and_audits(monkeypatch, request):
     admin = admin_client(monkeypatch, request)
     body = admin.get(API).json()
     assert body["policy"] == "inventory" and body["extra_cidrs"] == []
-    assert set(body["listeners"]) == {"trap", "syslog", "flow"}
+    assert set(body["listeners"]) == {"trap", "syslog", "flow", "telemetry"}
     assert "inventory_addresses" in body
 
     resp = admin.put(API, json={"extra_cidrs": ["203.0.113.0/24"], "flow_rate_limit": 20000})

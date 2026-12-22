@@ -12,6 +12,7 @@ const empty = { data: undefined, isLoading: false, isError: false };
 
 // The CPU samples and the learned normal band a test gives the Overview charts.
 const overview = vi.hoisted(() => ({
+  previous: undefined as unknown,
   cpu: undefined as undefined | { data: { sampled_at: string; value: number }[] },
   band: undefined as undefined | Record<string, unknown>,
   asked: [] as (string | null)[],
@@ -28,15 +29,25 @@ vi.mock('react-router', async (importOriginal) => {
   };
 });
 
-vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { feature_visibility_hidden: ['traffic-analysis'] } }) }));
+const auth = vi.hoisted(() => ({ feature_access: [] as string[] }));
+vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { ...auth, feature_visibility_hidden: ['traffic-analysis'] } }) }));
+// The alert marks need a time range and a query client, which these server renders have none of.
+vi.mock('./HostChart', async () => {
+  const { TimeSeriesChart } = await import('@/lib/echart');
+  return { HostChart: ({ hostId: _hostId, ...props }: { hostId?: number | null } & Record<string, unknown>) => <TimeSeriesChart series={[]} {...props} /> };
+});
 vi.mock('@/pages/Routing/routingHooks', () => ({ useCanReadRouting: () => false }));
-vi.mock('@/lib/timeRange-context', () => ({ useTimeRange: () => ({ range: '24h' }) }));
+vi.mock('@/lib/timeRange-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/timeRange-context')>()),
+  useTimeRange: () => ({ range: '24h' }),
+}));
 vi.mock('@/api/deviceDetail', () => ({
   useComplianceResults: () => empty,
   useHostHealth: () => ({ ...empty, data: { host_id: 5, state: 'ok', reasons: [], alerts_open: 0, alerts_acked: 0, suppressed: false, suppressed_metrics: [], maintenance: [] } }),
   useInterfaceTimeSeries: () => empty,
   useIpamAddressContext: () => empty,
-  useMetricQuery: (metric: string) => (metric === 'cpu_percent' && overview.cpu ? { ...empty, data: overview.cpu } : empty),
+  useMetricQuery: (metric: string) =>
+    metric === 'cpu_percent' && overview.cpu ? { ...empty, data: overview.cpu, previous: overview.previous } : empty,
   useMonitoringPollHistory: () => ({
     ...empty,
     data: { polls: [{ hostname: 'core-sw-01', ip_address: '192.0.2.10', device_type: 'cisco_ios' }] },
@@ -56,8 +67,12 @@ vi.mock('@/pages/Monitoring/WirelessApsPanel', () => ({ WirelessApsPanel: () => 
 vi.mock('@/pages/Software/DeviceLifecycle', () => ({ DeviceLifecycle: () => null }));
 vi.mock('@/pages/Virtualization/HostClusters', () => ({ HostClusters: () => null }));
 vi.mock('./DeviceInfoBar', () => ({ DeviceInfoBar: () => null }));
+vi.mock('./HealthLineCard', () => ({ HealthLineCard: () => null }));
 vi.mock('./HostDependencies', () => ({ HostDependencies: () => null }));
 vi.mock('./PollHistory', () => ({ PollHistory: () => null }));
+vi.mock('./PollNowButton', () => ({ PollNowButton: () => null }));
+vi.mock('./CustomValuesCard', () => ({ CustomValuesCard: () => null }));
+vi.mock('./GraphTemplatesSection', () => ({ GraphTemplatesSection: () => null }));
 
 function render(entries: string[]) {
   return renderToStaticMarkup(
@@ -136,6 +151,34 @@ describe('DeviceDetail', () => {
     expect(render(['/devices/5'])).not.toContain('Shaded:');
     overview.cpu = undefined;
     overview.band = undefined;
+  });
+
+  it('says under a chart what the period before holds while comparing', () => {
+    overview.cpu = { data: [{ sampled_at: '2026-01-05 09:00:00', value: 40 }] };
+    const window = { start: new Date('2026-01-03T12:00:00Z'), end: new Date('2026-01-04T12:00:00Z'), shiftMs: 86_400_000 };
+    const before = (data: unknown[]) => ({ error: null, data: { ...window, result: { data } } });
+    overview.previous = before([]);
+    expect(render(['/devices/5'])).toContain('No samples in the period before, ');
+    overview.previous = before([{ sampled_at: '2026-01-04 09:00:00', value: 10 }]);
+    expect(render(['/devices/5'])).toContain('Dashed: the period before, ');
+    overview.cpu = undefined;
+    overview.previous = undefined;
+  });
+
+  it('opens a trace from or to the device, for a user who has the map', () => {
+    expect(render(['/devices/5'])).not.toContain('/topology');
+    auth.feature_access = ['topology'];
+    const html = render(['/devices/5']);
+    auth.feature_access = [];
+    expect(html).toContain('href="/topology?trace_src=192.0.2.10"');
+    expect(html).toContain('href="/topology?trace_dst=192.0.2.10"');
+  });
+
+  it('Show on map zooms in on the device and its neighbors (neighbors=1)', () => {
+    auth.feature_access = ['topology'];
+    const html = render(['/devices/5']);
+    auth.feature_access = [];
+    expect(html).toContain('href="/topology?host=5&amp;neighbors=1"');
   });
 
   it('Back returns to the page it came from, else to Devices', () => {

@@ -65,11 +65,15 @@ describe('Monitoring routes', () => {
     expect(open('/monitoring/configure/syslog-rules?q=LINK#top')).toBe('replace /monitoring/configure?kind=syslog&amp;q=LINK#top');
     // The target's own Kind wins over one the old link carried.
     expect(open('/monitoring/configure/alert-feeds?kind=metric')).toBe('replace /monitoring/configure?kind=feed');
-    expect(open('/monitoring/configure/graph-trees')).toBe('replace /monitoring/configure/graphs#graph-trees');
-    expect(open('/monitoring/configure/host-templates?x=1')).toBe('replace /monitoring/configure/graphs?x=1#host-templates');
     // An old link's own hash is kept over the section's.
     expect(open('/monitoring/configure/graph-templates#mine')).toBe('replace /monitoring/configure/graphs#mine');
     for (const path of ['/monitoring/configure', '/monitoring/configure/graphs']) expect(open(path)).toBe('monitoring-page');
+  });
+
+  it.each(['graph-templates', 'host-templates', 'graph-trees'])('redirects the old %s sub-tab to its section', (section) => {
+    const from = `/monitoring/configure/${section}`;
+    expect(open(from)).toBe(`replace /monitoring/configure/graphs#${section}`);
+    expect(open(`${from}?q=example`)).toBe(`replace /monitoring/configure/graphs?q=example#${section}`);
   });
 
   it('redirects each old path, keeping its query string and hash, to a path the Monitoring page shows', () => {

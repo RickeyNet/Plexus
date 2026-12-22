@@ -10,11 +10,18 @@ its hosts, or one its tenant or a scope rule grants, and changes one through
 its tenant or a writable rule); a floor's plans follow the floor; device
 counts cover its hosts, and a placement follows its host: it is listed when
 the host is readable and placed or removed when the host is writable.
+
+``GET /api/geo/overview`` states the health of each site from that of the
+readable hosts standing in it (``netcontrol.host_health``);
+``GET /api/geo/sites/{site_id}/flagged-hosts`` lists one site's hosts that are
+down, unreachable, critical or warning, by the same evaluation. Reasons
+are returned only to callers with access to Monitoring.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +29,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.datastructures import UploadFile
 
+from netcontrol import host_health, monitored_hosts
 from netcontrol.floor_images import (
     ALLOWED_CONTENT_TYPES,
     MAX_IMAGE_BYTES as _MAX_IMAGE_BYTES,
@@ -57,7 +65,8 @@ from netcontrol.organization import (
     clean_text,
     clean_time_zone,
 )
-from netcontrol.routes.shared import FILE_UPLOAD_OPENAPI, _audit, _corr_id, _get_session, uploaded_file
+from netcontrol.routes.monitoring import annotate_host_reachability
+from netcontrol.routes.shared import FILE_UPLOAD_OPENAPI, _audit, _corr_id, _get_session, caller_features, uploaded_file
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.geolocation")
@@ -230,15 +239,83 @@ async def _require_floor(
     return floor
 
 
+# A site's state is the first of these that one of its hosts is in.
+_SITE_STATES = (*host_health.STATES, "unknown")
+
+
+# The states that put a host on a site's flagged list.
+_FLAGGED_STATES = tuple(state for state in host_health.STATES if state != "ok")
+
+
+async def _host_health(request: Request | None, members: list[dict]) -> dict[int, dict]:
+    """The health of each host of ``members``
+    (``db.get_geo_site_hosts`` rows), by host id
+    (``host_health.health_for_hosts``). A host with nothing open
+    that nothing monitors (never polled, monitoring off, no known source
+    state) is ``unknown``, not ``ok``."""
+    hosts = {int(m["host_id"]): {"host_id": int(m["host_id"]), "group_id": m["group_id"]} for m in members}
+    if not hosts:
+        return {}
+    scope_kwargs = await group_filter(request)
+    polls = [dict(hosts[h]) for h in {int(m["host_id"]) for m in members if m["polled"]}]
+    await annotate_host_reachability(polls, scope_kwargs)
+    # The monitoring modes, as the Dashboard counts them.
+    monitored = {
+        int(row["host_id"]): row
+        for row in await monitored_hosts.apply_to_dashboard(polls, **scope_kwargs)
+        if int(row["host_id"]) in hosts
+    }
+    health = await host_health.health_for_hosts(
+        [monitored.get(host_id, row) for host_id, row in hosts.items()], await readable_host_ids(request)
+    )
+    for host_id, found in health.items():
+        row = monitored.get(host_id)
+        known = row is not None and (row.get("source") or {}).get("state") != "unknown"
+        if found["state"] == "ok" and not known:
+            found["state"] = "unknown"
+    return health
+
+
+def _site_health(members: Iterable[dict], health: dict[int, dict]) -> dict:
+    """The counts of one site: its hosts by health state, the worst state
+    (``None``: no host), and its pins by whether their host answers."""
+    by_state = dict.fromkeys(_SITE_STATES, 0)
+    pins = {"online_count": 0, "offline_count": 0, "unknown_count": 0}
+    for member in members:
+        found = health.get(int(member["host_id"]))
+        if found is None:
+            continue
+        state = found["state"]
+        by_state[state] += 1
+        key = (
+            "offline_count"
+            if state in ("down", "unreachable")
+            else "unknown_count"
+            if state == "unknown"
+            else "online_count"
+        )
+        pins[key] += int(member["pins"] or 0)
+    return {
+        **pins,
+        "health_state": next((s for s in _SITE_STATES if by_state[s]), None),
+        "health_counts": by_state,
+    }
+
+
 @router.get("/api/geo/overview")
 @scoped("list")
 async def geo_overview_api(request: Request = None):  # type: ignore[assignment]
     scope_kwargs = await group_filter(request)
     overview = await db.get_geo_overview(**scope_kwargs)
-    if not scope_kwargs:
-        return overview
-    readable = {int(site["id"]) for site in await _readable_sites(request)}
-    return [site for site in overview if int(site["id"]) in readable]
+    if scope_kwargs:
+        readable = {int(site["id"]) for site in await _readable_sites(request)}
+        overview = [site for site in overview if int(site["id"]) in readable]
+    members = await db.get_geo_site_hosts(scope_kwargs.get("group_ids"))
+    health = await _host_health(request, members)
+    by_site: dict[int, list[dict]] = {}
+    for member in members:
+        by_site.setdefault(int(member["site_id"]), []).append(member)
+    return [{**site, **_site_health(by_site.get(int(site["id"]), ()), health)} for site in overview]
 
 
 # ── Sites ─────────────────────────────────────────────────────────────────────
@@ -283,6 +360,43 @@ async def get_geo_site_api(site_id: int, request: Request = None):  # type: igno
     from netcontrol.routes.geo_aps import site_ap_sources
 
     return {**site, "floors": floors, "ap_sources": await site_ap_sources(request, site_id)}
+
+
+@router.get("/api/geo/sites/{site_id}/flagged-hosts")
+@scoped("site")
+async def get_geo_site_flagged_hosts_api(site_id: int, request: Request):
+    """The readable flagged hosts of a site, worst first. Counts and states
+    match the overview; the top reason is available with Monitoring access."""
+    site = await _require_site(request, site_id)
+    features = await caller_features(request)
+    can_read_monitoring = features is None or "monitoring" in features
+    scope_kwargs = await group_filter(request)
+    members = await db.get_geo_site_hosts(scope_kwargs.get("group_ids"), site_id=site_id)
+    health = await _host_health(request, members)
+    flagged = []
+    for member in members:
+        found = health.get(int(member["host_id"]))
+        if found is None or found["state"] not in _FLAGGED_STATES:
+            continue
+        row = {
+            "host_id": int(member["host_id"]),
+            "hostname": member["hostname"],
+            "ip_address": member["ip_address"],
+            "state": found["state"],
+        }
+        if can_read_monitoring:
+            summary = host_health.summary(found)
+            row["monitoring"] = {key: summary[key] for key in ("top_reason", "reason_count")}
+        flagged.append(row)
+    flagged.sort(
+        key=lambda h: (_FLAGGED_STATES.index(h["state"]), str(h["hostname"] or h["ip_address"]).lower(), h["host_id"])
+    )
+    return {
+        "site_id": site_id,
+        "name": site["name"],
+        "health_counts": _site_health(members, health)["health_counts"],
+        "hosts": flagged,
+    }
 
 
 @router.put("/api/geo/sites/{site_id}")

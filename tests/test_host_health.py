@@ -424,6 +424,24 @@ def test_alert_detail_names_the_interface_of_a_per_interface_alert(admin):
     assert _ok(admin.get(f"/api/monitoring/alerts/{ids['cpu_alert']}"))["interface"] is None
 
 
+def test_alert_detail_gives_the_index_of_the_interface_from_its_last_poll(admin):
+    """The Compare metrics link needs the SNMP index: given when the host's
+    last poll lists the interface, None for an unlisted one or another alert."""
+    ids = admin.raw.portal.call(_world)
+    url = f"/api/monitoring/alerts/{ids['if_alert']}"
+    assert _ok(admin.get(url))["interface_index"] is None
+
+    async def _poll_lists_interfaces():
+        await db.upsert_interface_stats_batch(
+            [(ids["core"], 0, "Gi0/1", 1000, 1, 1), (ids["core"], 7, "Gi0/2", 1000, 1, 1)]
+        )
+
+    admin.raw.portal.call(_poll_lists_interfaces)
+    assert _ok(admin.get(url))["interface"] == "Gi0/2"
+    assert _ok(admin.get(url))["interface_index"] == 7
+    assert _ok(admin.get(f"/api/monitoring/alerts/{ids['cpu_alert']}"))["interface_index"] is None
+
+
 def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     ids = admin.raw.portal.call(_world)
     page = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true"}))
@@ -431,9 +449,9 @@ def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     # other-01 is a member of a down service: it is flagged too.
     assert flagged == {ids["core"], ids["dist"], ids["acc"], ids["other"]}
     assert page["total"] == 4
-    assert all(r["health"]["state"] != "ok" for r in page["polls"])
+    assert page["polls"] == [r for r in _ok(admin.get(POLLS)) if r["health"]["state"] != "ok"]
     second = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true", "limit": 2, "offset": 2}))
-    assert len(second["polls"]) == 2 and second["total"] == 4
+    assert second == {"polls": page["polls"][2:], "total": 4}
     searched = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true", "q": "core"}))
     assert [r["host_id"] for r in searched["polls"]] == [ids["core"]]
 
@@ -441,6 +459,56 @@ def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     mine = _ok(viewer.get(POLLS, params={"problems": "true", "with_total": "true"}))
     # The service's down member in group A is not theirs to read: nothing flagged.
     assert mine == {"polls": [], "total": 0}
+
+
+def test_problems_page_reads_poll_columns_only_for_visible_matches(admin, monkeypatch):
+    ids = admin.raw.portal.call(_world)
+    viewer = user_client(admin, "health-a-problems", features=["monitoring"], read_groups=[ids["a"]])
+    params = {"problems": True, "with_total": True, "limit": 1, "offset": 1, "include_details": True}
+    expected = _ok(viewer.get(POLLS))
+    assert [row["host_id"] for row in expected] == [ids["acc"], ids["core"], ids["dist"]]
+    reads = []
+    original = db.get_latest_monitoring_polls
+
+    async def measured(*args, **kwargs):
+        rows = await original(*args, **kwargs)
+        reads.append([(row["host_id"], set(row)) for row in rows])
+        return rows
+
+    monkeypatch.setattr(db, "get_latest_monitoring_polls", measured)
+    assert _ok(viewer.get(POLLS, params=params)) == {"polls": expected[1:2], "total": 3}
+    keys, page = reads
+    assert keys == [(row["host_id"], {"host_id", "group_id"}) for row in expected]
+    assert [host for host, _ in page] == [ids["core"]]
+    assert _ok(viewer.get(POLLS, params={**params, "offset": 3})) == {"polls": [], "total": 3}
+    assert _ok(viewer.get(POLLS, params={**params, "group_id": ids["b"]})) == {"polls": [], "total": 0}
+
+
+def test_problems_uses_live_reasons_even_without_polls_or_alerts(admin, monkeypatch):
+    ids = admin.raw.portal.call(_world)
+    call = admin.raw.portal.call
+    host = call(db.add_host, ids["b"], "new-01", "192.0.2.6")
+    call(db.set_host_vendor_status, host, apc_snmp.STATUS_KIND, {"output_status": 3, "battery_status": 2})
+    call(db.create_monitoring_alert, ids["clean"], None, "threshold", "cpu", "CPU reading", "info")
+    quiet = call(db.add_host, ids["b"], "quiet-01", "192.0.2.7")
+    built = []
+    empty_health = hh._empty_health
+
+    def record_health(host_id):
+        built.append(host_id)
+        return empty_health(host_id)
+
+    monkeypatch.setattr(hh, "_empty_health", record_health)
+    params = {"group_id": ids["b"], "problems": True}
+    assert [r["host_id"] for r in _ok(admin.get(POLLS, params=params))] == [ids["other"]]
+    params.update(all_hosts=True, monitored_by="poll")
+    rows = _ok(admin.get(POLLS, params=params))
+    assert [r["host_id"] for r in rows] == [host, ids["other"]]
+    assert rows[0]["health"]["top_reason"]["kind"] == "vendor" and rows[0]["id"] is None
+    assert host in built and quiet not in built
+    assert _ok(admin.get(POLLS, params={**params, "down": "if_down"})) == []
+    call(db.set_host_vendor_status, host, apc_snmp.STATUS_KIND, {"output_status": 2, "battery_status": 2})
+    assert [r["host_id"] for r in _ok(admin.get(POLLS, params=params))] == [ids["other"]]
 
 
 def test_down_filter_keeps_the_hosts_with_a_down_interface(admin):
@@ -470,27 +538,37 @@ async def _more_hosts(group_id: int, start: int, count: int) -> None:
 def _measured(admin, monkeypatch, url: str) -> list[str]:
     """The statements of one call, after a warm-up call: the session and
     the process-wide caches (the critical interface sets, the schema
-    reads after a cache reset) are read once, not counted."""
+    reads after a cache reset) are read once, not counted.
+
+    Measured twice, the shorter list kept: the app's background loops run
+    during the test and the counter also records their statements, which can
+    only add to one of the two calls."""
     from netcontrol import app as app_module
 
     app_module._dashboard_cache.clear()
     _ok(admin.get(url))
-    app_module._dashboard_cache.clear()
-    with statements_counted(monkeypatch) as seen:
-        _ok(admin.get(url))
-    return seen
+    runs: list[list[str]] = []
+    for _ in range(2):
+        app_module._dashboard_cache.clear()
+        with statements_counted(monkeypatch) as seen:
+            _ok(admin.get(url))
+        runs.append(seen)
+    return min(runs, key=len)
 
 
 def test_list_routes_read_a_fixed_number_of_statements(admin, monkeypatch):
     ids = admin.raw.portal.call(_world)
     admin.raw.portal.call(_more_hosts, ids["b"], 10, 2)
     few = _measured(admin, monkeypatch, POLLS)
+    problems_few = _measured(admin, monkeypatch, POLLS + "?problems=true&limit=1")
     dash_few = _measured(admin, monkeypatch, "/api/dashboard")
     admin.raw.portal.call(_more_hosts, ids["b"], 20, 12)
     many = _measured(admin, monkeypatch, POLLS)
+    problems_many = _measured(admin, monkeypatch, POLLS + "?problems=true&limit=1")
     dash_many = _measured(admin, monkeypatch, "/api/dashboard")
     assert len(_ok(admin.get(POLLS))) == 5 + 2 + 12
     assert len(many) == len(few)
+    assert len(problems_many) == len(problems_few) == len(few) + 1
     assert len(dash_many) == len(dash_few)
 
 
@@ -552,7 +630,24 @@ def test_health_rollup_route_counts_only_the_hosts_of_the_callers_groups_and_sit
     mine = _ok(viewer.get(url, params={"by": "site"}))["buckets"]
     # other-01 (South, critical) and clean-01 (no site, nothing stored); core-01's North is not theirs.
     assert {b["name"]: b["hosts"] for b in mine} == {"Route South": 1, "No site": 1}
+    # The drill-down lists exactly what their counts name, from their group only.
+    listed = {b["name"]: [h["hostname"] for h in b["flagged"]] for b in mine}
+    assert listed == {"Route South": ["other-01"], "No site": []}
+    assert [b["current"]["critical"] for b in mine if b["name"] == "Route South"] == [1]
+    types = _ok(viewer.get(url, params={"by": "device_type"}))["buckets"]
+    assert [(b["id"], b["hosts"]) for b in types] == [("cisco_ios", 2)]
+    assert [h["hostname"] for h in types[0]["flagged"]] == ["other-01"]
     groups = _ok(viewer.get(url))["buckets"]
     assert [b["id"] for b in groups] == [ids["b"]]
     assert admin.get(url, params={"by": "region"}).status_code == 422
     assert admin.get(url, params={"hours": 0}).status_code == 422
+
+    trend = "/api/monitoring/health-trend"
+    everyone = _ok(admin.get(trend))
+    assert (everyone["known"], everyone["healthy"], everyone["score"]) == (2, 1, 50.0)
+    theirs = _ok(viewer.get(trend))
+    # Their group only: other-01 (critical) and clean-01 (nothing stored).
+    assert (theirs["hosts"], theirs["known"], theirs["score"]) == (2, 1, 0.0)
+    assert admin.get(trend, params={"hours": 721}).status_code == 422
+    outsider = user_client(admin, "health-no-monitoring", features=["inventory"], read_groups=[ids["b"]])
+    assert outsider.get(trend).status_code == 403

@@ -1,4 +1,4 @@
-import type { CapacityHostResult, CapacityRollupRow } from '@/api/monitoring';
+import type { CapacityHostResult, CapacityRollupRow, InterfaceCapacityEstimate } from '@/api/monitoring';
 import { formatChartNumber } from '@/lib/chartFormat';
 import { devicePath } from '@/lib/devicePath';
 import type { TimeSeriesPoint } from '@/lib/echart';
@@ -130,4 +130,53 @@ export function capacityReasonLine(
 /** The device page's Overview with the chart of `metric` for `hostId` (`?metric=`). */
 export function capacityChartPath(hostId: number, metric: string): string {
   return devicePath(hostId, 'overview', { metric });
+}
+
+/** The daily utilization statistic an interface's trend is fitted over (`?if_stat=`). */
+export const INTERFACE_CAPACITY_STATS: Record<string, string> = {
+  p95: '95th percentile',
+  avg: 'Average',
+  max: 'Peak',
+};
+
+/** The interface utilization threshold preset, in percent. */
+export const INTERFACE_DEFAULT_THRESHOLD = 80;
+
+/** The statistic of a `?if_stat=` link, or null when it names none. */
+export function parseInterfaceStat(value: string | null): string | null {
+  return value && Object.hasOwn(INTERFACE_CAPACITY_STATS, value) ? value : null;
+}
+
+/** An interface's trend per 30 days, signed: 0.5 %/day -> "+15% / 30 days". */
+export function formatInterfaceTrend(slopePerDay: number): string {
+  const month = Math.round(slopePerDay * 30 * 10) / 10;
+  return `${month > 0 ? '+' : ''}${formatChartNumber(month)}% / 30 days`;
+}
+
+/**
+ * Why an interface is in the estimates (monitoring-ux rule 2): its trend
+ * today against the threshold, how fast it climbs, when it gets there and
+ * what the line was fitted over: "Utilization (95th percentile) at 60% now
+ * on the trend, rising 15% / 30 days; the linear trend of the last 90 days
+ * reaches the 80% threshold on 2027-01-10, in 40 days."
+ */
+export function interfaceCapacityReason(
+  e: Pick<InterfaceCapacityEstimate, 'current_value' | 'slope_per_day' | 'reached' | 'days_until' | 'date'>,
+  threshold: number,
+  stat: string,
+  range: string,
+): string {
+  const statLabel = (INTERFACE_CAPACITY_STATS[stat] ?? stat).toLowerCase();
+  const history = CAPACITY_RANGES[range] ?? range;
+  const now = `Utilization (${statLabel}) at ${formatChartNumber(e.current_value)}% now on the trend`;
+  const pace = formatInterfaceTrend(Math.abs(e.slope_per_day)).replace('+', '');
+  const motion = e.slope_per_day > 0 ? `, rising ${pace}` : e.slope_per_day < 0 ? `, falling ${pace}` : '';
+  if (e.reached) {
+    return `${now}${motion}: at or over the ${formatChartNumber(threshold)}% threshold already (linear trend of the last ${history}).`;
+  }
+  const when =
+    e.days_until != null && e.date
+      ? `on ${e.date}, in ${e.days_until} day${e.days_until === 1 ? '' : 's'}`
+      : 'in over 100 years';
+  return `${now}${motion}; the linear trend of the last ${history} reaches the ${formatChartNumber(threshold)}% threshold ${when}.`;
 }

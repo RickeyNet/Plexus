@@ -27,6 +27,7 @@ vi.mock('react-router', async (importOriginal) => {
 });
 vi.mock('./DevicesTab', () => ({ DevicesTab: () => 'devices-body' }));
 vi.mock('./WirelessTab', () => ({ WirelessTab: () => 'wireless-body' }));
+vi.mock('./WirelessClientsTab', () => ({ WirelessClientsTab: () => 'clients-body' }));
 vi.mock('./CertificatesTab', () => ({ CertificatesTab: () => 'certificates-body' }));
 vi.mock('./AlertsRightNow', () => ({ AlertsRightNow: () => 'right-now-body' }));
 vi.mock('./IncidentsPanel', () => ({ IncidentsPanel: () => 'incidents-body' }));
@@ -50,9 +51,9 @@ function tabs(html: string): { labels: string[]; active: string | undefined } {
 }
 
 describe('Monitoring sub-tabs', () => {
-  it('Devices: the device list at /monitoring and /monitoring/devices, Wireless and Certificates below it', async () => {
+  it('Devices: the device list at /monitoring and /monitoring/devices, Wireless, Wireless clients and Certificates below it', async () => {
     const first = await renderAt('/monitoring', <DeviceViewsTab />);
-    expect(tabs(first)).toEqual({ labels: ['Devices', 'Wireless', 'Certificates'], active: 'Devices' });
+    expect(tabs(first)).toEqual({ labels: ['Devices', 'Wireless', 'Wireless clients', 'Certificates'], active: 'Devices' });
     expect(first).toContain('devices-body');
     expect(first).toContain('aria-label="Device views"');
     expect(first).toContain('Each inventory device with its latest poll');
@@ -64,6 +65,11 @@ describe('Monitoring sub-tabs', () => {
     expect(wireless).not.toContain('devices-body');
     // Wireless opens with a description of its own: no second line above it.
     expect(wireless).not.toContain('<p class="text-muted"');
+
+    const clients = await renderAt('/monitoring/devices/clients', <DeviceViewsTab />);
+    expect(tabs(clients).active).toBe('Wireless clients');
+    expect(clients).toContain('clients-body');
+    expect(clients).not.toContain('wireless-body');
 
     const certificates = await renderAt('/monitoring/devices/certificates', <DeviceViewsTab />);
     expect(tabs(certificates).active).toBe('Certificates');

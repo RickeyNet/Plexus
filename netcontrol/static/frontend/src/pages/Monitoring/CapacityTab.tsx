@@ -27,6 +27,7 @@ import {
   thresholdEstimates,
 } from './capacity';
 import { DhcpPoolsPanel } from './DhcpPoolsPanel';
+import { InterfaceCapacityPanel } from './InterfaceCapacityPanel';
 import { QosTopDropsPanel } from './QosTopDropsPanel';
 
 const PROJECTION_DAYS = 90;
@@ -96,7 +97,7 @@ export function CapacityTab() {
             <option key={k} value={k}>{m.label}</option>
           ))}
         </select>
-        {/* Trend projection needs 30d-365d of history; the global bar tops out at 30d. */}
+        {/* Trend projection needs 30d-365d of history, chosen apart from the global bar. */}
         <label className="text-muted" htmlFor="capacity-history">History:</label>
         <select
           id="capacity-history"
@@ -153,6 +154,7 @@ export function CapacityTab() {
             </div>
             <TimeSeriesChart
               series={series}
+              downloadName={`Capacity ${meta?.label ?? metric}`}
               yAxisName={meta?.unit || undefined}
               unit={meta?.unit}
               yMax={yMax}
@@ -224,6 +226,11 @@ export function CapacityTab() {
           </div>
         </div>
       )}
+
+      {/* Interface utilization: the history and group above, its own threshold. */}
+      <div className="stack" style={{ marginTop: 'var(--space-4)' }}>
+        <InterfaceCapacityPanel range={range} groupId={groupId} />
+      </div>
 
       {/* Address capacity: not filtered by the metric, history or group above. */}
       <div className="stack" style={{ marginTop: 'var(--space-4)' }}>

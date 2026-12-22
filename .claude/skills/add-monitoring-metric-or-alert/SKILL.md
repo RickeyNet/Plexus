@@ -29,7 +29,8 @@ description: Use when adding a Plexus monitored metric (a value read during a po
    migration (the `add-db-table-or-query` skill).
 4. Alert rules: return it from `_metric_value_from_poll` (delegate to the
    module's `metric_value`/`METRICS`); `_metric_read_from_poll` returns `None`
-   when 0 means "not read". Add it to the frontend rule metric lists
+   when 0 means "not read" (rules fire on it); a new `METRICS` set goes in
+   `_is_rule_metric`. Add it to the frontend rule metric lists
    (`src/pages/Monitoring/RulesTab.tsx`, `SuppressionsTab.tsx`).
 5. Tests: `tests/test_monitoring*.py` and the health module's tests (grep
    `agent-index/generated/test-files/`).
