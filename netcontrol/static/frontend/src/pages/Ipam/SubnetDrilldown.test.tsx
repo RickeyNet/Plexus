@@ -167,6 +167,25 @@ describe('SubnetDrilldown address rows', () => {
     expect(drilldown()).not.toContain('aria-label="Edit allocation');
   });
 
+  it('offers the add and remove controls of allocations and reservations to an admin only', () => {
+    const detail: IpamSubnetDetail = {
+      ...DETAIL,
+      reservations: [{ id: 3, start_ip: '192.0.2.100', end_ip: '192.0.2.110', kind: 'custom', address_count: 11 }],
+    };
+    const admin = drilldown('', detail);
+    expect(admin).toContain('+ Add Reservation');
+    expect(admin).toContain('+ Add IP Allocation');
+    expect(admin).toContain('aria-label="Delete reservation 192.0.2.100"');
+    expect(admin).toContain('aria-label="Remove allocation 192.0.2.30"');
+    state.role = 'user';
+    const user = drilldown('', detail);
+    expect(user).toContain('192.0.2.100');
+    expect(user).not.toContain('+ Add Reservation');
+    expect(user).not.toContain('+ Add IP Allocation');
+    expect(user).not.toContain('aria-label="Delete reservation');
+    expect(user).not.toContain('aria-label="Remove allocation');
+  });
+
   it('has a Utilization trend section', () => {
     expect(drilldown()).toContain('Utilization trend');
   });

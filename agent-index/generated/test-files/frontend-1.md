@@ -283,6 +283,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `VlansTab.test.tsx`
 - `VrfsTab.test.tsx`
 - `addressHistory.test.ts`
+- `adminControls.test.tsx`
 - `helpers.test.ts`
 - `sourceSave.test.ts`
 

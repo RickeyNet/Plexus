@@ -2,6 +2,7 @@ import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { type UseQueryResult, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
+import { useIsAdmin } from '@/api/auth';
 import { groupLabel } from '@/api/inventory';
 import { Badge } from '@/components/Badge';
 import { CustomDataFilter } from '@/components/CustomDataFilter';
@@ -151,6 +152,7 @@ export function Ipam() {
 
 function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const qc = useQueryClient();
+  const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const [groupId, setGroupId] = useState<number | null>(null);
   const [includeCloud, setIncludeCloud] = useState(true);
@@ -528,21 +530,36 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ width: 280, maxWidth: '100%' }}
               />
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setModal({ kind: 'define-subnet' })}
-              >
-                + Define Subnet
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setModal({ kind: 'import' })}
-                title="Add or update prefixes, IP addresses, VLANs and VRFs from a CSV, YAML or JSON file (administrators)"
-              >
-                Import
-              </button>
+              {/* The same dialog: without the admin role it only shows the free blocks of a range. */}
+              {!isAdmin && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setModal({ kind: 'define-subnet' })}
+                  title="See the next free blocks of a range"
+                >
+                  Next Free Block
+                </button>
+              )}
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setModal({ kind: 'define-subnet' })}
+                  >
+                    + Define Subnet
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setModal({ kind: 'import' })}
+                    title="Add or update prefixes, IP addresses, VLANs and VRFs from a CSV, YAML or JSON file"
+                  >
+                    Import
+                  </button>
+                </>
+              )}
             </div>
           </div>
           {overviewError ? (

@@ -6,6 +6,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { KebabMenu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { useIsAdmin } from '@/api/auth';
 import {
   type DhcpServer,
   useDeleteDhcpServer,
@@ -42,6 +43,7 @@ export function DhcpCard({
   onEdit,
 }: DhcpCardProps) {
   const { confirm, alert } = useDialogs();
+  const isAdmin = useIsAdmin();
   const sync = useSyncDhcpServer();
   const remove = useDeleteDhcpServer();
   const syncing = usePendingKeys<number>();
@@ -104,9 +106,11 @@ export function DhcpCard({
             add the addresses in use with every collection of their Map source.
           </div>
         </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onAdd}>
-          + Add DHCP Server
-        </button>
+        {isAdmin && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onAdd}>
+            + Add DHCP Server
+          </button>
+        )}
       </div>
 
       <DhcpSyncSchedule />
@@ -116,7 +120,8 @@ export function DhcpCard({
           serversError
         ) : servers.length === 0 ? (
           <div className="text-muted" style={{ fontSize: '0.9em' }}>
-            No DHCP servers configured. Add one to begin pulling scope
+            No DHCP servers configured.{' '}
+            {isAdmin ? 'Add one' : 'An admin can add one'} to begin pulling scope
             utilization and lease data.
           </div>
         ) : (
@@ -165,7 +170,7 @@ export function DhcpCard({
                       <span className="text-muted" style={{ fontSize: '0.85em' }}>
                         Updated by its Map source
                       </span>
-                    ) : (
+                    ) : isAdmin ? (
                       <BusyButton
                         className="btn btn-secondary btn-sm"
                         onClick={() => void handleSync(s.id)}
@@ -173,16 +178,18 @@ export function DhcpCard({
                       >
                         Sync
                       </BusyButton>
+                    ) : null}
+                    {isAdmin && (
+                      <span style={{ marginLeft: '0.3rem' }}>
+                        <KebabMenu label={`Actions for ${s.name}`}>
+                          <MenuItem onSelect={() => onEdit(s)}>Edit</MenuItem>
+                          <MenuSeparator />
+                          <MenuItem danger onSelect={() => handleDelete(s.id, s.name)}>
+                            Delete
+                          </MenuItem>
+                        </KebabMenu>
+                      </span>
                     )}
-                    <span style={{ marginLeft: '0.3rem' }}>
-                      <KebabMenu label={`Actions for ${s.name}`}>
-                        <MenuItem onSelect={() => onEdit(s)}>Edit</MenuItem>
-                        <MenuSeparator />
-                        <MenuItem danger onSelect={() => handleDelete(s.id, s.name)}>
-                          Delete
-                        </MenuItem>
-                      </KebabMenu>
-                    </span>
                   </td>
                 </tr>
               ))}

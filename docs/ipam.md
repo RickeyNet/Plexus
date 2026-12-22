@@ -202,7 +202,10 @@ carved from, not a block in the way. Blocks are aligned to their length: a
 free `/26` starts at `.0`, `.64`, `.128` or `.192`. Reservations and
 allocations do not matter: they lie inside subnets, and a block is free when
 no subnet overlaps it. Everyone with IPAM access sees the free blocks; only
-admins define them.
+admins define them. A user who is not an admin has **Next Free Block** in
+place of **+ Define Subnet**: it opens the same lookup (parent range, prefix
+length, VRF and namespace) with the free blocks and nothing to define them
+with.
 
 ## Namespaces
 
@@ -1310,13 +1313,17 @@ After each scheduled pass Plexus also reads the addresses
 
 ## Who can do what
 
+The page shows the buttons and menus of an admin-only action to admins only;
+everyone else sees the lists without them, and **Next Free Block** where
+admins have **+ Define Subnet**.
+
 | Action | Needs |
 |---|---|
 | See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
 | See the MAC address and switch port (or Meraki device) of a seen address | The `ipam` and `mac-tracking` features |
 | List addresses two devices answer on | The `ipam` feature; their MAC addresses need `mac-tracking` too |
 | List allocations that may be free to reclaim | The `ipam` feature |
-| See the next free blocks of a range or an aggregate | The `ipam` feature |
+| See the next free blocks of a range (**+ Define Subnet**, or **Next Free Block** when not an admin) or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
 | Define, edit and delete subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
 | Change a local allocation's host name and description; set or clear an allocation's tenant | Admin |

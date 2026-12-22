@@ -1,6 +1,6 @@
 import { FormEvent, type ReactNode, useId, useMemo, useState } from 'react';
 
-import { useAuthStatus } from '@/api/auth';
+import { useAuthStatus, useIsAdmin } from '@/api/auth';
 import {
   type CustomField,
   type ObjectRef,
@@ -310,6 +310,7 @@ function ReservationsSection({
   onChanged,
 }: ReservationsSectionProps) {
   const fid = useId();
+  const isAdmin = useIsAdmin();
   const { confirm, alert } = useDialogs();
   const create = useCreateIpamReservation();
   const remove = useDeleteIpamReservation();
@@ -402,7 +403,7 @@ function ReservationsSection({
                 >
                   {item.kind || 'reserved'}
                 </span>
-                {item.kind === 'custom' && (
+                {isAdmin && item.kind === 'custom' && (
                   <DeleteButton
                     size="xs"
                     aria-label={`Delete reservation ${item.start_ip || ''}`.trim()}
@@ -495,7 +496,7 @@ function ReservationsSection({
             </button>
           </div>
         </form>
-      ) : (
+      ) : isAdmin ? (
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -504,7 +505,7 @@ function ReservationsSection({
         >
           + Add Reservation
         </button>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -837,7 +838,7 @@ function AllocationsSection({
                       Edit
                     </button>
                   )}
-                  {item.source_type === 'local' && item.allocation_id && (
+                  {isAdmin && item.source_type === 'local' && item.allocation_id && (
                     <DeleteButton
                       size="xs"
                       label="✕"
@@ -965,7 +966,7 @@ function AllocationsSection({
             </button>
           </div>
         </form>
-      ) : (
+      ) : isAdmin ? (
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -974,7 +975,7 @@ function AllocationsSection({
         >
           + Add IP Allocation
         </button>
-      )}
+      ) : null}
       {/* Keyed: an address held in one subnet or VRF is not offered under another. */}
       <NextIp key={`${subnet}|${vrf}`} subnet={subnet} vrf={vrf} isAdmin={isAdmin} onChanged={onChanged} />
       {historyOf && (

@@ -5,6 +5,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { KebabMenu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { useIsAdmin } from '@/api/auth';
 import {
   type IpamSource,
   type IpamSyncConfig,
@@ -38,6 +39,7 @@ export function SourcesCard({
   onEditSource,
 }: SourcesCardProps) {
   const { confirm, alert } = useDialogs();
+  const isAdmin = useIsAdmin();
   const sync = useSyncIpamSource();
   const reconcile = useRunReconcile();
   const remove = useDeleteIpamSource();
@@ -113,15 +115,18 @@ export function SourcesCard({
         }}
       >
         <h3 style={{ margin: 0 }}>External IPAM Sources</h3>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onAddSource}>
-          + Add Source
-        </button>
+        {isAdmin && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onAddSource}>
+            + Add Source
+          </button>
+        )}
       </div>
       {syncConfigError || (
         <SyncScheduleBar
           key={`${syncConfig.enabled}-${syncConfig.interval_seconds}`}
           config={syncConfig}
           update={updateSchedule}
+          canEdit={isAdmin}
         />
       )}
       <SnapshotScheduleBar />
@@ -129,7 +134,8 @@ export function SourcesCard({
         sourcesError
       ) : sources.length === 0 ? (
         <p className="text-muted" style={{ margin: 0 }}>
-          No external IPAM sources configured. Add one to start syncing
+          No external IPAM sources configured.{' '}
+          {isAdmin ? 'Add one' : 'An admin can add one'} to start syncing
           subnets and allocations.
         </p>
       ) : (
@@ -200,7 +206,7 @@ export function SourcesCard({
                 <span className="text-muted" style={{ fontSize: '0.85em', alignSelf: 'center' }}>
                   Updated by its Map source
                 </span>
-              ) : (
+              ) : isAdmin ? (
                 <BusyButton
                   className="btn btn-secondary btn-sm"
                   onClick={() => void handleSync(src.id)}
@@ -209,28 +215,30 @@ export function SourcesCard({
                 >
                   Sync Now
                 </BusyButton>
-              )}
-              <KebabMenu label={`Actions for ${src.name}`}>
-                {isCollectionFed(src.provider) ? (
-                  <MenuItem onSelect={() => handleToggle(src)} disabled={update.isPending}>
-                    {src.enabled ? 'Disable' : 'Enable'}
-                  </MenuItem>
-                ) : (
-                  <>
-                    <MenuItem
-                      onSelect={() => void handleReconcile(src.id)}
-                      disabled={reconciling.isPending(src.id)}
-                    >
-                      Reconcile
+              ) : null}
+              {isAdmin && (
+                <KebabMenu label={`Actions for ${src.name}`}>
+                  {isCollectionFed(src.provider) ? (
+                    <MenuItem onSelect={() => handleToggle(src)} disabled={update.isPending}>
+                      {src.enabled ? 'Disable' : 'Enable'}
                     </MenuItem>
-                    <MenuItem onSelect={() => onEditSource(src)}>Edit</MenuItem>
-                  </>
-                )}
-                <MenuSeparator />
-                <MenuItem danger onSelect={() => handleDelete(src.id, src.name)}>
-                  Delete
-                </MenuItem>
-              </KebabMenu>
+                  ) : (
+                    <>
+                      <MenuItem
+                        onSelect={() => void handleReconcile(src.id)}
+                        disabled={reconciling.isPending(src.id)}
+                      >
+                        Reconcile
+                      </MenuItem>
+                      <MenuItem onSelect={() => onEditSource(src)}>Edit</MenuItem>
+                    </>
+                  )}
+                  <MenuSeparator />
+                  <MenuItem danger onSelect={() => handleDelete(src.id, src.name)}>
+                    Delete
+                  </MenuItem>
+                </KebabMenu>
+              )}
             </div>
           </div>
         ))
