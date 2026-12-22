@@ -361,6 +361,7 @@ export interface IpamSource {
   enabled: boolean;
   push_enabled?: boolean;
   verify_tls?: boolean;
+  auto_reconcile?: boolean;
   last_sync_status?: string;
   last_sync_at?: string;
   last_sync_message?: string;
@@ -393,6 +394,8 @@ export interface ReconcileRun {
   id: number;
   source_id: number;
   status: string;
+  /** "schedule" for a run after a scheduled sync, else the user who started it. */
+  triggered_by?: string;
   started_at?: string;
   diff_count?: number;
   resolved_count?: number;
@@ -1044,6 +1047,7 @@ export interface IpamSourcePayload {
   enabled: boolean;
   push_enabled: boolean;
   verify_tls: boolean;
+  auto_reconcile?: boolean;
 }
 
 export function useCreateIpamSource() {

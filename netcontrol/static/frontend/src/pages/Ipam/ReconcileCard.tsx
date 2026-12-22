@@ -121,7 +121,14 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                   return (
                     <tr key={run.id}>
                       <td>{src ? src.name : `Source #${run.source_id}`}</td>
-                      <td>{formatBackendDateTime(run.started_at, 'Never')}</td>
+                      <td>
+                        {formatBackendDateTime(run.started_at, 'Never')}
+                        {run.triggered_by === 'schedule' && (
+                          <span className="badge badge-secondary" style={{ marginLeft: '0.4rem' }}>
+                            Scheduled
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <StatusBadge status={run.status} />
                       </td>

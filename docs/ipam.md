@@ -941,13 +941,14 @@ Reconciliation compares inventory host addresses with the allocations of
 one source, as of its last sync. Choose **Reconcile** in a source's menu.
 
 A source can also be reconciled on its own, after each successful scheduled
-sync. This is off by default. An administrator turns it on through the API
-with `auto_reconcile` on `POST /api/ipam/sources` or
-`PUT /api/ipam/sources/{source_id}`, for example `{"auto_reconcile": true}`.
-**Sync Now** does not start it, and it needs **Scheduled auto-sync** on. It
-only records drift: it never resolves a drift or pushes to the source. A
-failed run shows in **Recent Runs** and leaves the sync marked successful. A
-source filled by an OPNsense collection cannot turn it on.
+sync. This is off by default. An administrator turns it on with **Reconcile
+after each sync** when adding or editing the source, or with `auto_reconcile`
+on `POST /api/ipam/sources` or `PUT /api/ipam/sources/{source_id}`, for
+example `{"auto_reconcile": true}`. **Sync Now** does not start it, and it
+needs **Scheduled auto-sync** on. It only records drift: it never resolves a
+drift or pushes to the source. A failed run shows in **Recent Runs** and
+leaves the sync marked successful. The built-in source and a source filled by
+a topology collection, such as OPNsense, do not have the setting.
 
 | Drift | Meaning |
 |---|---|
@@ -956,7 +957,8 @@ source filled by an OPNsense collection cannot turn it on.
 | **Hostname mismatch** | Both have the address with different names. Case is ignored. |
 | **Status mismatch** | An inventory host uses the address; the source marks it `deprecated`, `reserved`, `inactive` or `disabled`. |
 
-**Recent Runs** shows the last 5 runs. **Open Drifts** lists each drift with
+**Recent Runs** shows the last 5 runs; one started by a scheduled sync is
+marked **Scheduled**. **Open Drifts** lists each drift with
 the Plexus and IPAM host names. For each drift:
 
 - **Push to IPAM** writes the Plexus host name for the address to the

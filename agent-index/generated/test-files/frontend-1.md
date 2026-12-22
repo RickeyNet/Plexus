@@ -267,7 +267,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DhcpServerDialog.test.tsx`: @vitest-environment jsdom
 - `DhcpSyncSchedule.test.tsx`: @vitest-environment jsdom
 - `IpamRecordsTabs.test.tsx`
-- `IpamSourceModal.test.tsx`
+- `IpamSourceModal.test.tsx`: @vitest-environment jsdom
 - `LiveConflicts.test.tsx`: @vitest-environment jsdom
 - `NetworkObjectModals.test.tsx`
 - `NextFreePrefix.test.tsx`
@@ -276,6 +276,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `PossiblyUnused.test.tsx`: @vitest-environment jsdom
 - `PrefixEditForm.test.tsx`: @vitest-environment jsdom
 - `ReachRulesTab.test.tsx`
+- `ReconcileCard.test.tsx`
 - `SnapshotScheduleBar.test.tsx`
 - `SubnetDrilldown.test.tsx`
 - `TakeNextIp.test.tsx`: @vitest-environment jsdom
