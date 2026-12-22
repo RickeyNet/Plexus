@@ -322,7 +322,10 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
 async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
     """Give each of these hosts the Cato Socket device type when it has
     another; a host that has it already is not written. Returns the hosts
-    changed, with their previous device type."""
+    changed, with their previous device type and the monitoring mode they
+    keep (``monitoring_mode``: a Socket imported before Sockets were polled
+    stays in mode ``source``, which the import cannot tell from a mode the
+    user chose, so the result tells the user to check it)."""
     if not host_ids:
         return []
     current = {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=host_ids)}
@@ -332,12 +335,14 @@ async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
         if host is None or host.get("device_type") == CATO_SOCKET_DEVICE_TYPE:
             continue
         await db.set_host_device_type(host_id, CATO_SOCKET_DEVICE_TYPE)
+        kept_mode, _ = monitoring_mode.effective_mode(host.get("host_monitoring_mode"), host.get("group_monitoring_mode"))
         changed.append(
             {
                 "host_id": host_id,
                 "hostname": str(host.get("hostname") or ""),
                 "previous_device_type": str(host.get("device_type") or ""),
                 "device_type": CATO_SOCKET_DEVICE_TYPE,
+                "monitoring_mode": kept_mode,
             }
         )
     return changed

@@ -295,6 +295,7 @@ def test_an_ha_pair_imports_as_two_polled_cato_socket_hosts_and_a_second_run_cha
             "hostname": "branch-two-manual",
             "previous_device_type": "icmp_only",
             "device_type": "cato_socket",
+            "monitoring_mode": "full",
         }
     ]
     assert body["polled"] == 1
@@ -321,3 +322,22 @@ def test_an_ha_pair_imports_as_two_polled_cato_socket_hosts_and_a_second_run_cha
     assert again.json()["source_links"]["linked"] == 0
     assert api.get(f"/api/inventory/{group['id']}").json() == before
     assert _hosts_by_ip(api, group["id"])["192.0.2.12"]["effective_monitoring_mode"] == "off"
+
+
+def test_a_socket_kept_in_source_mode_is_reported_with_that_mode(api, cato_snapshot):  # noqa: F811
+    org_ref = _sample(api, "cato")
+    cato_snapshot["snapshot"] = _cato_snapshot(_socket("d:old", "Old Socket", "192.0.2.21", "X1500-0003-CCCC"))
+    group = api.post("/api/inventory", json={"name": "Old Sockets", "description": ""}).json()
+    manual = api.post(
+        f"/api/inventory/{group['id']}/hosts",
+        json={"hostname": "old-socket", "ip_address": "192.0.2.21", "device_type": "icmp_only"},
+    )
+    assert manual.status_code == 201, manual.text
+    # A Socket imported before Sockets were polled sits in a group with mode source.
+    mode = api.post("/api/hosts/monitoring-mode", json={"host_ids": [manual.json()["id"]], "monitoring_mode": "source"})
+    assert mode.status_code == 200, mode.text
+    keys = [d["key"] for d in _importable(api, org_ref)["devices"]]
+    done = _import(api, org_ref, device_keys=keys, group_id=group["id"])
+    assert done.status_code == 200, done.text
+    assert [(u["hostname"], u["monitoring_mode"]) for u in done.json()["updated"]] == [("old-socket", "source")]
+

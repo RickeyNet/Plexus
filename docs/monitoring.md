@@ -448,7 +448,9 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   and each added host gets its own `source` mode when it goes into an
   existing group (the group's other hosts keep theirs). A Cato Socket is the
   exception: it is polled (mode `full`), and a Socket already in the inventory
-  gets the `cato_socket` device type with its own mode kept. Hosts imported
+  gets the `cato_socket` device type with its own mode kept (the result's
+  `updated` entries carry that `monitoring_mode`, and the import panel tells
+  the user to switch a Socket still in `source` to `full`). Hosts imported
   before links existed are linked best effort to a device of the stored
   collections: the device the collection matched to the host, else the only
   one with its address, else the only one with its name; this runs at every
