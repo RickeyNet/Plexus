@@ -139,7 +139,9 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     """Add the chosen devices of the source's latest collection to an
     inventory group (created when asked), optionally assign the group an
     SNMP profile and give it a daily backup policy. Devices already in the
-    inventory are skipped and reported; existing hosts are never changed."""
+    inventory are skipped and reported and keep their address, group and poll
+    mode; one with no source link is linked to its source device, and a Cato
+    Socket among them gets the Cato Socket device type."""
     session = _get_session(request)
     org, meta, found = await _candidates(org_ref)
     if meta is None:
@@ -184,7 +186,7 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         group = {"id": level["id"], "name": level["name"]}
     group_id = int(group["id"])
 
-    # ── Hosts: never touch one that exists ───────────────────────────────
+    # ── Hosts: skip existing ones (a Cato Socket is retyped below) ──────
     already = [
         {
             "key": d["key"],
