@@ -101,8 +101,20 @@ def needs_full_poll(host_id: int, current: HostStatus, down_after: int) -> bool:
     return any(previous.oper.get(idx) not in (None, status) for idx, status in current.oper.items())
 
 
-async def read_status(host: dict, snmp_cfg: dict) -> HostStatus:
-    """Ping the host and walk its interfaces' oper status, at once."""
+def shares_engine(snmp_cfg: dict) -> bool:
+    """Whether a device's SNMP reads may go through an engine shared with other
+    devices: SNMPv1 and v2c keep nothing per remote device in the engine (the
+    community travels with each request). An SNMPv3 engine keeps what it
+    learnt of the remote engine (ID, boots, time), so v3 never shares."""
+    return bool(snmp_cfg.get("enabled")) and str(snmp_cfg.get("version", "2c")) != "3"
+
+
+async def read_status(host: dict, snmp_cfg: dict, engine: Any = None) -> HostStatus:
+    """Ping the host and walk its interfaces' oper status, at once.
+
+    ``engine``: a pysnmp engine the caller shares between devices and closes
+    itself (``run_pass``); used for v1/v2c devices only. Without one, each
+    read builds and closes its own (about 0.1 s of CPU on the event loop)."""
     from netcontrol.routes.icmp import ICMP_AVAILABLE, ping_host
     from netcontrol.routes.snmp import PYSMNP_AVAILABLE, SnmpEngine, _resolve_snmp_secrets, _snmp_walk, by_last_index
 
@@ -121,7 +133,9 @@ async def read_status(host: dict, snmp_cfg: dict) -> HostStatus:
     snmp_read = PYSMNP_AVAILABLE and bool(snmp_cfg.get("enabled")) and host.get("device_type") != "icmp_only"
     snmp_answered = False
     if snmp_read:
-        engine = SnmpEngine()
+        own_engine = engine is None or not shares_engine(snmp_cfg)
+        if own_engine:
+            engine = SnmpEngine()
         try:
             resolved = await _resolve_snmp_secrets(snmp_cfg)
             rows, error = await _snmp_walk(
@@ -139,7 +153,8 @@ async def read_status(host: dict, snmp_cfg: dict) -> HostStatus:
         except Exception as exc:  # noqa: BLE001 - a status read never raises
             LOGGER.debug("status poll: SNMP read of host %s failed: %s", host.get("id"), type(exc).__name__)
         finally:
-            engine.close_dispatcher()
+            if own_engine:
+                engine.close_dispatcher()
     pinged: bool | None = None
     if ping_task is not None:
         try:
@@ -172,14 +187,31 @@ async def run_pass() -> dict:
     down_after = monitoring._host_down_after_polls()
     min_gap = interval_seconds() / 2
 
+    # One engine for every SNMPv1/v2c device of the pass: building one per
+    # device cost about 0.1 s of CPU each on the one core, which stopped a
+    # round ending in time from a few hundred devices. v3 devices keep their own.
+    shared = None
+    if any(shares_engine(cfg) for _h, _c, cfg in targets):
+        from netcontrol.routes.snmp import PYSMNP_AVAILABLE, SnmpEngine
+
+        if PYSMNP_AVAILABLE and SnmpEngine is not None:
+            shared = SnmpEngine()
+
     async def _one(host: dict, snmp_cfg: dict) -> bool:
         async with sem:
-            status = await read_status(host, snmp_cfg)
+            if shared is None:
+                status = await read_status(host, snmp_cfg)
+            else:
+                status = await read_status(host, snmp_cfg, engine=shared)
         if not needs_full_poll(int(host["id"]), status, down_after):
             return False
         return monitoring_repoll.schedule_repoll(int(host["id"]), 0.0, min_interval=min_gap)
 
-    asked = await asyncio.gather(*(_one(h, cfg) for h, _cred, cfg in targets))
+    try:
+        asked = await asyncio.gather(*(_one(h, cfg) for h, _cred, cfg in targets))
+    finally:
+        if shared is not None:
+            shared.close_dispatcher()
     seen = {int(h["id"]) for h, _c, _s in targets}
     for host_id in [h for h in _LAST if h not in seen]:
         _LAST.pop(host_id, None)
