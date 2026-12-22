@@ -98,7 +98,7 @@ __all__ = [
     "generate_ipam_history_report_data",
     "create_reconciliation_run",
     "finalize_reconciliation_run",
-    "insert_reconciliation_diff",
+    "record_reconciliation_diffs",
     "list_reconciliation_runs",
     "list_reconciliation_diffs",
     "get_reconciliation_diff",
@@ -2336,6 +2336,7 @@ def _serialize_ipam_source(row: dict) -> dict:
         "enabled": bool(row.get("enabled")),
         "push_enabled": bool(row.get("push_enabled", 0)),
         "verify_tls": bool(row.get("verify_tls", 1)),
+        "auto_reconcile": bool(row.get("auto_reconcile", 0)),
         "last_sync_at": row.get("last_sync_at"),
         "last_sync_status": row.get("last_sync_status") or "never",
         "last_sync_message": row.get("last_sync_message") or "",
@@ -2388,6 +2389,7 @@ async def create_ipam_source(
     push_enabled: bool = False,
     verify_tls: bool = True,
     created_by: str = "",
+    auto_reconcile: bool = False,
 ) -> dict | None:
     from routes.crypto import encrypt as _enc
 
@@ -2400,8 +2402,8 @@ async def create_ipam_source(
         cursor = await db.execute(
             """INSERT INTO ipam_sources
                (provider, name, base_url, auth_type, auth_config_enc,
-                sync_scope, notes, enabled, push_enabled, verify_tls, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                sync_scope, notes, enabled, push_enabled, verify_tls, created_by, auto_reconcile)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 provider,
                 name,
@@ -2414,6 +2416,7 @@ async def create_ipam_source(
                 int(bool(push_enabled)),
                 int(bool(verify_tls)),
                 created_by,
+                int(bool(auto_reconcile)),
             ),
         )
         await db.commit()
@@ -2473,6 +2476,7 @@ async def update_ipam_source(source_id: int, **kwargs) -> dict | None:
         "enabled",
         "push_enabled",
         "verify_tls",
+        "auto_reconcile",
         "last_sync_at",
         "last_sync_status",
         "last_sync_message",
@@ -2490,7 +2494,7 @@ async def update_ipam_source(source_id: int, **kwargs) -> dict | None:
     for key, value in kwargs.items():
         if key not in allowed or value is None:
             continue
-        if key in ("enabled", "push_enabled", "verify_tls"):
+        if key in ("enabled", "push_enabled", "verify_tls", "auto_reconcile"):
             value = int(bool(value))
         sets.append(f"{key} = ?")
         vals.append(value)
@@ -3303,7 +3307,7 @@ async def list_ipam_allocations_for_source(source_id: int) -> list[dict]:
                       status, description, metadata_json, discovered_at
                FROM ipam_allocations
                WHERE source_id = ?
-               ORDER BY address""",
+               ORDER BY address, id""",
             (source_id,),
         )
         return [dict(r) for r in await cursor.fetchall()]
@@ -4740,33 +4744,80 @@ async def finalize_reconciliation_run(
         await db.close()
 
 
-async def insert_reconciliation_diff(
-    *,
-    run_id: int,
-    source_id: int,
-    address: str,
-    drift_type: str,
-    plexus_state: dict | None = None,
-    ipam_state: dict | None = None,
-) -> int:
+def _drift_identity(address: str, drift_type: str, plexus_state: dict, ipam_state: dict) -> tuple:
+    """What makes two records the same drift: the values it compares. Row ids
+    and descriptions are left out (a sync replaces every allocation row)."""
+    return (
+        address,
+        drift_type,
+        str(plexus_state.get("hostname") or "").strip().lower(),
+        str(ipam_state.get("dns_name") or "").strip().lower(),
+        str(ipam_state.get("status") or "").strip().lower(),
+    )
+
+
+async def record_reconciliation_diffs(*, run_id: int, source_id: int, drifts: list[dict]) -> list[dict]:
+    """Store the drifts a run found, in one transaction, and return those
+    that are open.
+
+    A drift somebody ignored is not opened again. One that is already open
+    keeps its row (and id), moved to this run with the current values; further
+    open copies of it are removed.
+    """
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """INSERT INTO ipam_reconciliation_diffs
-               (run_id, source_id, address, drift_type,
-                plexus_state_json, ipam_state_json)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                run_id,
-                source_id,
-                address,
-                drift_type,
-                json.dumps(plexus_state or {}, separators=(",", ":")),
-                json.dumps(ipam_state or {}, separators=(",", ":")),
-            ),
+            """SELECT id, address, drift_type, resolution, plexus_state_json, ipam_state_json
+               FROM ipam_reconciliation_diffs
+               WHERE source_id = ? AND (resolution IS NULL OR resolution IN ('', 'ignored'))
+               ORDER BY id DESC""",
+            (source_id,),
         )
+        ignored: set[tuple] = set()
+        open_rows: dict[tuple[str, str], list[int]] = {}
+        for raw in await cursor.fetchall():
+            row = _serialize_reconciliation_diff(dict(raw))
+            if row["resolution"]:
+                ignored.add(_drift_identity(row["address"], row["drift_type"], row["plexus_state"], row["ipam_state"]))
+            else:
+                open_rows.setdefault((row["address"], row["drift_type"]), []).append(row["id"])
+
+        recorded: list[dict] = []
+        for drift in drifts:
+            address, drift_type = drift["address"], drift["drift_type"]
+            plexus_state = drift.get("plexus_state") or {}
+            ipam_state = drift.get("ipam_state") or {}
+            existing = open_rows.get((address, drift_type), [])
+            if _drift_identity(address, drift_type, plexus_state, ipam_state) not in ignored:
+                recorded.append(drift)
+                states = (
+                    json.dumps(plexus_state, separators=(",", ":")),
+                    json.dumps(ipam_state, separators=(",", ":")),
+                )
+                if existing:
+                    await db.execute(
+                        """UPDATE ipam_reconciliation_diffs
+                           SET run_id = ?, plexus_state_json = ?, ipam_state_json = ?
+                           WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
+                        (run_id, *states, existing[0]),
+                    )
+                    existing = existing[1:]
+                else:
+                    await db.execute(
+                        """INSERT INTO ipam_reconciliation_diffs
+                           (run_id, source_id, address, drift_type,
+                            plexus_state_json, ipam_state_json)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                        (run_id, source_id, address, drift_type, *states),
+                    )
+            for diff_id in existing:
+                await db.execute(
+                    """DELETE FROM ipam_reconciliation_diffs
+                       WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
+                    (diff_id,),
+                )
         await db.commit()
-        return int(cursor.lastrowid or 0)
+        return recorded
     finally:
         await db.close()
 

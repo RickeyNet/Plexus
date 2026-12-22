@@ -227,15 +227,8 @@ async def run_reconciliation(
         ipam_allocations = await db.list_ipam_allocations_for_source(source_id)
         drifts = compute_drifts(plexus_hosts, ipam_allocations, ranges)
 
-        for drift in drifts:
-            await db.insert_reconciliation_diff(
-                run_id=run_id,
-                source_id=source_id,
-                address=drift["address"],
-                drift_type=drift["drift_type"],
-                plexus_state=drift.get("plexus_state") or {},
-                ipam_state=drift.get("ipam_state") or {},
-            )
+        # Leaves out what somebody ignored.
+        drifts = await db.record_reconciliation_diffs(run_id=run_id, source_id=source_id, drifts=drifts)
 
         counts: dict[str, int] = {}
         for drift in drifts:

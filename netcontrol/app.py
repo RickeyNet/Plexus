@@ -297,6 +297,7 @@ from netcontrol.routes.inventory_collection import router as inventory_collectio
 from netcontrol.routes.ipam import SYNC_WAKE as ipam_sync_wake, router as ipam_router
 from netcontrol.routes.ipam_adapters import IpamAdapterError, collect_ipam_snapshot
 from netcontrol.routes.ipam_model import admin_router as ipam_model_admin_router, router as ipam_model_router
+from netcontrol.routes.ipam_reconciliation import run_reconciliation
 from netcontrol.routes.jobs import (
     _MAX_CONCURRENT_JOBS as _jobs_MAX_CONCURRENT_JOBS,
     _job_semaphore as _jobs_job_semaphore,
@@ -1612,7 +1613,8 @@ _IPAM_SYNC_LOOP_NAME = "IPAM sync"
 
 async def _ipam_sync_pass() -> None:
     """One scheduled sync of every enabled external IPAM source; a failing
-    source is recorded and the others still sync."""
+    source is recorded and the others still sync. A source with
+    ``auto_reconcile`` is reconciled after its successful sync."""
     try:
         sources = await db.list_ipam_sources(enabled_only=True)
     except asyncio.CancelledError:
@@ -1656,6 +1658,20 @@ async def _ipam_sync_pass() -> None:
                 db.set_ipam_source_sync_status(source_id, status="error", message="Scheduled sync failed"),
                 "IPAM scheduled sync",
             )
+        else:
+            if source.get("auto_reconcile"):
+                await _reconcile_after_ipam_sync(source_id)
+
+
+async def _reconcile_after_ipam_sync(source_id: int) -> None:
+    """Record the drift of a freshly synced source. A failure stays with the
+    reconciliation run: the sync itself succeeded."""
+    try:
+        await run_reconciliation(source_id, triggered_by="schedule")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGGER.warning("IPAM scheduled reconciliation: source_id=%s error: %s", source_id, type(exc).__name__)
 
 
 async def _dhcp_sync_loop() -> None:

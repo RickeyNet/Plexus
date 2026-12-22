@@ -2145,3 +2145,25 @@ def test_patch_external_allocation_takes_only_the_tenant(monkeypatch, request):
     after = asyncio.run(db_module.get_ipam_allocation(row["id"]))
     assert (after["dns_name"], after["description"]) == ("ext-a", "Synced")
     assert client.patch(url, json={"tenant_id": None}).status_code == 200
+
+
+def test_source_routes_accept_auto_reconcile(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    body = {"provider": "netbox", "name": "Auto NetBox", "base_url": "https://netbox.example.com"}
+
+    plain = client.post("/api/ipam/sources", json=body)
+    assert plain.status_code == 201 and plain.json()["source"]["auto_reconcile"] is False
+    created = client.post("/api/ipam/sources", json={**body, "name": "Auto NetBox 2", "auto_reconcile": True})
+    assert created.json()["source"]["auto_reconcile"] is True
+
+    url = f"/api/ipam/sources/{created.json()['source']['id']}"
+    # An edit that leaves the setting out keeps it.
+    assert client.put(url, json={"notes": "kept"}).json()["source"]["auto_reconcile"] is True
+    assert client.put(url, json={"auto_reconcile": False}).json()["source"]["auto_reconcile"] is False
+    assert client.put(url, json={"auto_reconcile": True}).json()["source"]["auto_reconcile"] is True
+    listed = {s["name"]: s["auto_reconcile"] for s in client.get("/api/ipam/sources").json()["sources"]}
+    assert listed["Auto NetBox 2"] is True and listed["Auto NetBox"] is False
+
+    fed = asyncio.run(db_module.create_ipam_source(provider="opnsense", name="edge-fw (OPNsense)"))
+    refused = client.put(f"/api/ipam/sources/{fed['id']}", json={"auto_reconcile": True})
+    assert refused.status_code == 400

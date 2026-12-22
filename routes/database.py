@@ -3335,6 +3335,7 @@ CREATE TABLE IF NOT EXISTS ipam_sources (
     enabled             INTEGER NOT NULL DEFAULT 1,
     verify_tls          INTEGER NOT NULL DEFAULT 1,
     push_enabled        INTEGER NOT NULL DEFAULT 0,
+    auto_reconcile      INTEGER NOT NULL DEFAULT 0,
     last_sync_at        TEXT,
     last_sync_status    TEXT    NOT NULL DEFAULT 'never',
     last_sync_message   TEXT    NOT NULL DEFAULT '',

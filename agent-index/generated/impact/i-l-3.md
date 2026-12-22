@@ -8,11 +8,11 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 
 - Created in: base schema, 0023_add_ipam_reconciliation
 - Queries (4):
-  - `routes/db/ipam.py`: `get_reconciliation_diff`, `insert_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`
+  - `routes/db/ipam.py`: `get_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`, `record_reconciliation_diffs`
 - Callers (3):
   - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`)
   - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
-  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `insert_reconciliation_diff`
+  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `record_reconciliation_diffs`
 - Candidate tests: `tests/test_ipam_reconciliation.py`
 
 ## `ipam_reconciliation_runs`
@@ -58,7 +58,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - (+9 files)
 - Routes (17): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export` (+11)
 - Requested by (16): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+10)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py`, `tests/test_ipam_reconciliation.py` (+23)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+23)
 
 ## `ipam_subnet_alerts`
 

@@ -940,6 +940,15 @@ section (phpIPAM) or a network view (Infoblox).
 Reconciliation compares inventory host addresses with the allocations of
 one source, as of its last sync. Choose **Reconcile** in a source's menu.
 
+A source can also be reconciled on its own, after each successful scheduled
+sync. This is off by default. An administrator turns it on through the API
+with `auto_reconcile` on `POST /api/ipam/sources` or
+`PUT /api/ipam/sources/{source_id}`, for example `{"auto_reconcile": true}`.
+**Sync Now** does not start it, and it needs **Scheduled auto-sync** on. It
+only records drift: it never resolves a drift or pushes to the source. A
+failed run shows in **Recent Runs** and leaves the sync marked successful. A
+source filled by an OPNsense collection cannot turn it on.
+
 | Drift | Meaning |
 |---|---|
 | **Missing in IPAM** | An inventory host has the address; the source does not. Only addresses inside a scoped source's range (see [Sync Scope](#sync-scope)). |
@@ -955,6 +964,11 @@ the Plexus and IPAM host names. For each drift:
   in Plexus**. It asks first.
 - **Accept IPAM** closes the drift. It does not change inventory hosts.
 - **Ignore** closes the drift with no action.
+
+Each run, manual or scheduled, lists an open drift once: one found again stays
+the same entry and counts for the latest run. An ignored drift is not opened
+again while the address, the kind of drift, the host names and the IPAM
+status stay the same; when one of them changes, it is listed as new.
 
 ## DHCP servers
 

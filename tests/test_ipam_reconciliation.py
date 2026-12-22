@@ -394,3 +394,131 @@ def test_resolve_diff_never_pushes_outside_the_sync_scope(ipam_db, monkeypatch):
     monkeypatch.setattr(reconcile_mod, "push_allocation_to_provider", _unreachable)
     with pytest.raises(ValueError, match="outside this source's Sync Scope"):
         asyncio.run(reconcile_mod.resolve_diff(int(target["id"]), resolution="accept_plexus", resolved_by="bob"))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Automatic reconciliation after a scheduled sync
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _scheduled_pass(monkeypatch, *, ghost_name: str = "ghost") -> None:
+    """One scheduled sync pass whose source answers like the seeded snapshot."""
+
+    async def fake_collect(source, auth_config):
+        allocations = [
+            {"address": "10.0.0.2", "dns_name": "stale-name", "status": "active"},
+            {"address": "10.0.0.99", "dns_name": ghost_name, "status": "active"},
+        ]
+        return {"prefixes": [], "allocations": allocations, "summary": {}}
+
+    async def no_push(*args, **kwargs):
+        raise AssertionError("an automatic run must not push")
+
+    monkeypatch.setattr(app_module, "collect_ipam_snapshot", fake_collect)
+    monkeypatch.setattr(reconcile_mod, "push_allocation_to_provider", no_push)
+    asyncio.run(app_module._ipam_sync_pass())
+
+
+def _state(source_id: int) -> tuple[dict, list[dict], list[dict]]:
+    async def _read():
+        return (
+            await db_module.get_ipam_source(source_id),
+            await db_module.list_reconciliation_runs(source_id=source_id),
+            await db_module.list_reconciliation_diffs(source_id=source_id, open_only=True),
+        )
+
+    return asyncio.run(_read())
+
+
+def _auto_source() -> int:
+    source_id = int(_seed_source_and_inventory()["id"])
+    asyncio.run(db_module.update_ipam_source(source_id, auto_reconcile=True))
+    return source_id
+
+
+def test_scheduled_sync_does_not_reconcile_by_default(ipam_db, monkeypatch):
+    source_id = int(_seed_source_and_inventory()["id"])
+    _scheduled_pass(monkeypatch)
+    source, runs, diffs = _state(source_id)
+    assert source["auto_reconcile"] is False
+    assert source["last_sync_status"] == "success"
+    assert runs == [] and diffs == []
+
+
+def test_scheduled_sync_reconciles_and_lists_each_open_drift_once(ipam_db, monkeypatch):
+    source_id = _auto_source()
+    _scheduled_pass(monkeypatch)
+    _, _, first = _state(source_id)
+    _scheduled_pass(monkeypatch)
+    _, runs, second = _state(source_id)
+    assert [r["triggered_by"] for r in runs] == ["schedule", "schedule"]
+    assert [r["diff_count"] for r in runs] == [3, 3]
+    assert sorted(d["id"] for d in second) == sorted(d["id"] for d in first)
+    assert {d["run_id"] for d in second} == {runs[0]["id"]}
+
+
+def test_scheduled_reconciliation_leaves_an_ignored_drift_closed(ipam_db, monkeypatch):
+    source_id = _auto_source()
+    _scheduled_pass(monkeypatch)
+    ghost = next(d for d in _state(source_id)[2] if d["address"] == "10.0.0.99")
+    asyncio.run(reconcile_mod.resolve_diff(ghost["id"], resolution="ignored"))
+
+    _scheduled_pass(monkeypatch)
+    _, runs, diffs = _state(source_id)
+    assert sorted(d["address"] for d in diffs) == ["10.0.0.1", "10.0.0.2"]
+    assert runs[0]["diff_count"] == 2
+
+    # Another name at that address is a different drift.
+    _scheduled_pass(monkeypatch, ghost_name="newcomer")
+    assert "10.0.0.99" in [d["address"] for d in _state(source_id)[2]]
+
+
+def test_failed_reconciliation_does_not_fail_the_sync(ipam_db, monkeypatch):
+    source_id = _auto_source()
+
+    async def boom(**kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(db_module, "record_reconciliation_diffs", boom)
+    _scheduled_pass(monkeypatch)
+    source, runs, _ = _state(source_id)
+    assert source["last_sync_status"] == "success"
+    assert [r["status"] for r in runs] == ["error"]
+
+
+def test_failed_sync_does_not_reconcile(ipam_db, monkeypatch):
+    source_id = _auto_source()
+
+    async def down(source, auth_config):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(app_module, "collect_ipam_snapshot", down)
+    asyncio.run(app_module._ipam_sync_pass())
+    source, runs, _ = _state(source_id)
+    assert source["last_sync_status"] == "error" and runs == []
+
+
+def test_a_run_clears_open_copies_left_by_earlier_runs(ipam_db):
+    source_id = int(_seed_source_and_inventory()["id"])
+
+    async def _copies():
+        # A run cut off by a restart, holding a drift twice.
+        run = await db_module.create_reconciliation_run(source_id)
+        drift = {"address": "10.0.0.99", "drift_type": DRIFT_MISSING_IN_PLEXUS, "ipam_state": {"dns_name": "ghost"}}
+        for _ in range(2):
+            await db_module.record_reconciliation_diffs(run_id=run["id"], source_id=source_id, drifts=[drift])
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                """INSERT INTO ipam_reconciliation_diffs (run_id, source_id, address, drift_type)
+                   VALUES (?, ?, ?, ?)""",
+                (run["id"], source_id, "10.0.0.99", DRIFT_MISSING_IN_PLEXUS),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+        await reconcile_mod.run_reconciliation(source_id)
+
+    asyncio.run(_copies())
+    addresses = [d["address"] for d in _state(source_id)[2]]
+    assert sorted(addresses) == ["10.0.0.1", "10.0.0.2", "10.0.0.99"]

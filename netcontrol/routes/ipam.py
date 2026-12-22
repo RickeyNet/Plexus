@@ -134,6 +134,7 @@ class IpamSourceCreate(BaseModel):
     enabled: bool = True
     push_enabled: bool = False
     verify_tls: bool = True
+    auto_reconcile: bool = False
 
 
 class IpamSourceUpdate(BaseModel):
@@ -147,6 +148,7 @@ class IpamSourceUpdate(BaseModel):
     enabled: bool | None = None
     push_enabled: bool | None = None
     verify_tls: bool | None = None
+    auto_reconcile: bool | None = None
 
 
 class IpamReservationCreate(BaseModel):
@@ -239,6 +241,7 @@ def _serialize_source(row: dict) -> dict:
         "enabled": bool(row.get("enabled")),
         "push_enabled": bool(row.get("push_enabled", 0)),
         "verify_tls": bool(row.get("verify_tls", 1)),
+        "auto_reconcile": bool(row.get("auto_reconcile", 0)),
         "last_sync_at": row.get("last_sync_at"),
         "last_sync_status": row.get("last_sync_status") or "never",
         "last_sync_message": row.get("last_sync_message") or "",
@@ -765,6 +768,7 @@ async def create_ipam_source_api(body: IpamSourceCreate, request: Request):
         enabled=body.enabled,
         push_enabled=body.push_enabled,
         verify_tls=body.verify_tls,
+        auto_reconcile=body.auto_reconcile,
         created_by=session.get("user", ""),
     )
     if not source:
@@ -789,11 +793,11 @@ async def update_ipam_source_api(source_id: int, body: IpamSourceUpdate, request
     if is_collection_fed(existing.get("provider")):
         # Its collection finds it by provider and address and fills it: only
         # its name, notes and enabled switch are the administrator's; it is
-        # never pushed to.
+        # never pushed to or reconciled.
         if str(updates.pop("provider", existing.get("provider")) or "").strip().lower() != existing.get("provider"):
             raise HTTPException(status_code=400, detail="Unsupported IPAM provider")
-        fixed = sorted(set(updates) - {"name", "notes", "enabled", "push_enabled"})
-        if fixed or updates.get("push_enabled"):
+        fixed = sorted(set(updates) - {"name", "notes", "enabled", "push_enabled", "auto_reconcile"})
+        if fixed or updates.get("push_enabled") or updates.get("auto_reconcile"):
             raise HTTPException(
                 status_code=400, detail=f"{COLLECTION_FED_MESSAGE}; only name, notes and enabled change"
             )
