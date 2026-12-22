@@ -486,6 +486,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
 
+## netcontrol/static/frontend/src/pages/Ipam/PrefixEditForm.tsx
+
+- `PrefixEditForm`: The values the form opened with: a reload of the record must not turn an untouched box into a change.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.

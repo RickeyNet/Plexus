@@ -278,6 +278,8 @@ export interface IpamPrefixRecord {
   id: number;
   vrf: string;
   description: string;
+  site: string;
+  vlan: string;
   source_name: string;
   provider: string;
   tenant_id: number | null;
@@ -1085,6 +1087,20 @@ export function useUpdateIpamAllocation() {
     onSuccess: () => {
       invalidateOverview(qc);
       qc.invalidateQueries({ queryKey: KEYS.history });
+    },
+  });
+}
+
+/** Changes the description, site and VLAN of a Plexus subnet; a field left out stays as it is. */
+export function useUpdateIpamPrefix() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: { description?: string; site?: string; vlan?: string } }) =>
+      apiRequest(`/ipam/prefixes/${id}`, { method: 'PATCH', body: payload }),
+    // The change is also a new line of the subnet's Changelog panel.
+    onSuccess: () => {
+      invalidatePrefixes(qc);
+      qc.invalidateQueries({ queryKey: ['object-changes'] });
     },
   });
 }

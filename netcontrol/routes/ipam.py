@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
@@ -172,12 +173,23 @@ class IpamAllocationCreate(BaseModel):
     vrf_name: str = Field(default="", max_length=VRF_QUERY_MAX)
 
 
-class IpamTenantSet(BaseModel):
-    """The tenant of a prefix or allocation; ``null`` clears it."""
+class IpamPrefixUpdate(BaseModel):
+    """What to change on a prefix; a field left out stays as it is.
+    ``tenant_id`` ``null`` clears the tenant, ``""`` clears a description,
+    site or VLAN. The CIDR and VRF are the prefix's key and never change."""
 
     model_config = ConfigDict(extra="forbid")
 
-    tenant_id: int | None
+    tenant_id: int | None = None
+    description: str = ""
+    site: str = ""
+    vlan: str = ""
+
+    @model_validator(mode="after")
+    def _names_a_field(self) -> IpamPrefixUpdate:
+        if not self.model_fields_set:
+            raise ValueError("Give tenant_id, description, site or vlan")
+        return self
 
 
 class IpamAllocationUpdate(BaseModel):
@@ -1090,17 +1102,52 @@ async def create_ipam_allocation_api(subnet: str, body: IpamAllocationCreate, re
 
 @router.patch("/api/ipam/prefixes/{prefix_id}", dependencies=[Depends(admin_session)])
 @scoped("admin")
-async def set_ipam_prefix_tenant_api(prefix_id: int, body: IpamTenantSet, request: Request):
-    """Set or clear the tenant of a prefix (of any source)."""
-    await check_device_values({"tenant_id": body.tenant_id})
-    if not await db.set_prefix_tenant(prefix_id, body.tenant_id):
+async def update_ipam_prefix_api(prefix_id: int, body: IpamPrefixUpdate, request: Request):
+    """Set or clear the tenant of a prefix (of any source), and change the
+    description, site and VLAN of a Plexus one. An external source's next
+    sync would undo those three, so they are refused and nothing is saved."""
+    sent = body.model_fields_set
+    text: dict[str, str] = {key: getattr(body, key) for key in ("description", "site", "vlan") if key in sent}
+    if "tenant_id" in sent:
+        await check_device_values({"tenant_id": body.tenant_id})
+    if text:
+        current = await db.get_ipam_prefix(prefix_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="IPAM prefix not found")
+        source = await db.get_ipam_source(current["source_id"])
+        if source is None or source["provider"] != "plexus":
+            name = source["name"] if source else "an external source"
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"This subnet comes from {name}, whose next sync would undo the change. "
+                    "Change its description, site and VLAN there."
+                ),
+            )
+        if "description" in text:
+            await enforce_validation_rules(
+                "prefix",
+                {"description": text["description"]},
+                existing={
+                    "subnet": current["subnet"],
+                    "vrf": current["vrf"],
+                    "description": current["description"] or "",
+                    "notes": json.loads(current["metadata_json"] or "{}").get("notes", ""),
+                },
+            )
+    if "tenant_id" in sent and not await db.set_prefix_tenant(prefix_id, body.tenant_id):
         raise HTTPException(status_code=404, detail="IPAM prefix not found")
+    if text and await db.update_ipam_prefix(prefix_id, **text) is None:
+        raise HTTPException(status_code=404, detail="IPAM prefix not found")
+    changed = [f"{key}={value}" for key, value in text.items()]
+    if "tenant_id" in sent:
+        changed.append(f"tenant_id={body.tenant_id or '-'}")
     session = _get_session(request) or {}
     await _audit(
         "ipam",
-        "set_prefix_tenant",
+        "update_prefix" if text else "set_prefix_tenant",
         user=session.get("user", ""),
-        detail=f"prefix_id={prefix_id},tenant_id={body.tenant_id or '-'}",
+        detail=",".join([f"prefix_id={prefix_id}", *changed]),
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "prefix": await db.get_ipam_prefix(prefix_id)}

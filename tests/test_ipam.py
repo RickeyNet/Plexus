@@ -2061,6 +2061,66 @@ def test_a_repeated_rename_completes_an_interrupted_history(monkeypatch, request
     assert [h["hostname"] for h in rows if h["ended_at"] is None] == ["camera-b"]
 
 
+def test_patch_prefix_changes_description_site_and_vlan(monkeypatch, request):
+    """A Plexus prefix takes each of the three on its own or together; a
+    field left out stays, ``""`` clears it, and the CIDR and VRF are fixed."""
+    client = _auth_client(monkeypatch, request)
+    created = client.post(
+        "/api/ipam/prefixes",
+        json={"subnet": "198.51.100.0/24", "description": "Old name", "vrf": "blue"},
+    )
+    assert created.status_code == 201
+    url = f"/api/ipam/prefixes/{created.json()['prefix']['id']}"
+
+    def _values(response):
+        assert response.status_code == 200, response.text
+        prefix = response.json()["prefix"]
+        assert (prefix["subnet"], prefix["vrf"]) == ("198.51.100.0/24", "blue")
+        return prefix["description"], prefix["site"], prefix["vlan"]
+
+    assert _values(client.patch(url, json={"site": "Example Lab"})) == ("Old name", "Example Lab", "")
+    assert _values(client.patch(url, json={"vlan": "120"})) == ("Old name", "Example Lab", "120")
+    both = {"description": "Lab servers", "site": "", "vlan": "121"}
+    assert _values(client.patch(url, json=both)) == ("Lab servers", "", "121")
+    # The tenant-only body leaves the text alone.
+    assert _values(client.patch(url, json={"tenant_id": None})) == ("Lab servers", "", "121")
+
+    detail = client.get("/api/ipam/subnets/198.51.100.0/24?vrf=blue").json()
+    [record] = detail["prefixes"]
+    assert (record["description"], record["site"], record["vlan"]) == ("Lab servers", "", "121")
+
+    for body in ({}, {"subnet": "203.0.113.0/24"}, {"vrf": "red"}, {"description": None}):
+        assert client.patch(url, json=body).status_code == 422, body
+    assert client.patch("/api/ipam/prefixes/99999", json={"site": "x"}).status_code == 404
+
+
+def test_patch_external_prefix_takes_only_the_tenant(monkeypatch, request):
+    """An external source's next sync would undo a text change: 400, and
+    nothing (the tenant sent with it neither) is saved."""
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed():
+        source = await db_module.create_ipam_source(provider="netbox", name="Example NetBox")
+        prefix = await db_module.create_ipam_prefix(source["id"], "203.0.113.0/24", "Synced")
+        return prefix["id"]
+
+    prefix_id = asyncio.run(_seed())
+    url = f"/api/ipam/prefixes/{prefix_id}"
+    tenant = client.post("/api/organization/tenants", json={"name": "Example Retail"})
+    assert tenant.status_code == 201, tenant.text
+    tenant_id = tenant.json()["id"]
+    for field in ("description", "site", "vlan"):
+        refused = client.patch(url, json={field: "Changed", "tenant_id": tenant_id})
+        assert refused.status_code == 400, refused.text
+        assert "Example NetBox" in refused.text
+    kept = asyncio.run(db_module.get_ipam_prefix(prefix_id))
+    assert (kept["description"], kept["site"], kept["vlan"], kept["tenant_id"]) == ("Synced", "", "", None)
+
+    allowed = client.patch(url, json={"tenant_id": tenant_id})
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["prefix"]["tenant_id"] == tenant_id
+
+
 def test_patch_external_allocation_takes_only_the_tenant(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
 

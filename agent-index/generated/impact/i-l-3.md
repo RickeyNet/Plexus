@@ -53,17 +53,17 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam.py` (14): `create_ipam_source`, `delete_ipam_source`, `get_ipam_allocation` (+11)
   - `routes/db/ipam_model.py`: `get_aggregate_detail`, `get_namespace_detail`
   - `routes/db/network_objects.py`: `get_vrf_detail`
-- Callers (40 in 14 files):
-  - `netcontrol/routes/ipam.py` (16): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+13)
+- Callers (41 in 14 files):
+  - `netcontrol/routes/ipam.py` (17): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+14)
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`, `GraphQLContext.prefixes`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._builtin_source_id`, `PlexusAdapter._load_ip_addresses`, `PlexusAdapter._load_prefixes`
   - `netcontrol/app.py`: `_ipam_sync_pass`, `lifespan`
   - `netcontrol/bulk_import.py`: `AddressAdapter.load`, `PrefixAdapter.load`
   - `netcontrol/routes/export_templates.py`: `_addresses`, `_prefixes`
   - (+8 files)
-- Routes (16): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export` (+10)
-- Requested by (15): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+9)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_organization.py` (+21)
+- Routes (17): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export` (+11)
+- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+10)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_organization.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py` (+21)
 
 ## `ipam_subnet_alerts`
 

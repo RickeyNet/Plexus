@@ -2110,7 +2110,7 @@ async def get_ipam_subnet_detail(
         # ── Prefix records of exactly this subnet (any source; of the VRF ──
         # when one is given), with tenant
         cursor = await db.execute(
-            """SELECT p.id, p.vrf, p.description, p.tenant_id, tn.name AS tenant_name,
+            """SELECT p.id, p.vrf, p.description, p.site, p.vlan, p.tenant_id, tn.name AS tenant_name,
                       s.provider, s.name AS source_name
                FROM ipam_prefixes p
                JOIN ipam_sources s ON s.id = p.source_id
@@ -2124,6 +2124,8 @@ async def get_ipam_subnet_detail(
                 "id": int(r["id"]),
                 "vrf": r["vrf"] or "",
                 "description": r["description"] or "",
+                "site": r["site"] or "",
+                "vlan": r["vlan"] or "",
                 "source_name": r["source_name"] or "",
                 "provider": r["provider"] or "",
                 "tenant_id": r["tenant_id"],

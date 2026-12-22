@@ -324,6 +324,17 @@ admin. An account limited to selected inventory groups sees only the rules
 for every site: topology sites belong to no inventory group, and the subnet
 list leaves their subnets out for such an account too.
 
+### Edit a subnet
+
+Admins can change the **Description**, **Site** and **VLAN** of a subnet
+defined in Plexus. In the drill-down, under **Prefix records**, select
+**Edit subnet** on its Plexus record, change the text and select **Save
+changes**. An empty box clears the value. Site and VLAN are free text: they
+do not link to a site or a VLAN record. The CIDR and VRF cannot be changed
+(delete the subnet and define it again). A subnet of an external source has
+no **Edit subnet** button, because its next sync would undo the change:
+change it in that system.
+
 ## Inspect a subnet
 
 Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
@@ -384,7 +395,8 @@ subnet holds its addresses in every VRF's drill-down.
 - **Utilization trend**: the subnet's use over time, from its utilization
   snapshots. See [Utilization trend](#utilization-trend).
 - **Prefix records**: the prefix records of the subnet in this VRF, of
-  Plexus and of each external IPAM source, with their tenant.
+  Plexus and of each external IPAM source, with their description, site,
+  VLAN and tenant. Admins can [edit](#edit-a-subnet) a Plexus one.
 - **Cloud Resources**: the cloud networks and subnets that hold exactly
   this range, such as "AWS VPC prod-core-vpc (Prod)": the provider, VPC,
   VNet or subnet, its name and its account. Any range of one counts (a
@@ -1008,7 +1020,7 @@ After each scheduled pass Plexus judges every subnet:
 | See the MAC address and switch port (or Meraki device) of a seen address | The `ipam` and `mac-tracking` features |
 | See the next free blocks of a range or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
-| Define subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
+| Define and edit subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
 | Take a utilization snapshot | Admin |
 | See the snapshot schedule and fill alert thresholds | The `ipam` feature |
 | Change the snapshot schedule and fill alert thresholds | Admin |
@@ -1042,6 +1054,7 @@ GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topo
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
 POST   /api/ipam/prefixes
+PATCH  /api/ipam/prefixes/{id}              {description?, site?, vlan?, tenant_id?}
 POST   /api/ipam/subnets/{subnet}/reservations
 DELETE /api/ipam/reservations/{reservation_id}
 POST   /api/ipam/subnets/{subnet}/allocations  {address, hostname?, description?, tenant_id?, vrf_name?}
@@ -1189,6 +1202,17 @@ interfaces of that group; the summary counts stay those of the whole address spa
 answers the same subnets as an `.xlsx` file and takes the same parameters,
 the `tag=` and `cf.<key>=` filters included; an account limited to selected
 inventory groups gets the subnets of its scope.
+
+Change a subnet: send at least one field; one left out stays as it is.
+`""` clears `description`, `site` or `vlan`, and `tenant_id` `null` clears
+the tenant. The data validation rules apply to a new description (`422`).
+For a subnet of an external source, `description`, `site` or `vlan` gives
+`400` and nothing is saved.
+
+```json
+PATCH /api/ipam/prefixes/5
+{ "description": "Lab servers", "site": "Example Lab", "vlan": "120" }
+```
 
 Define a subnet (`namespace_id` optional: the VRF's namespace, else Global):
 

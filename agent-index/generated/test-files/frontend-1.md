@@ -269,6 +269,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `NextFreePrefix.test.tsx`
 - `NextIp.test.tsx`: @vitest-environment jsdom
 - `OverlapsCard.test.tsx`
+- `PrefixEditForm.test.tsx`: @vitest-environment jsdom
 - `ReachRulesTab.test.tsx`
 - `SnapshotScheduleBar.test.tsx`
 - `SubnetDrilldown.test.tsx`

@@ -36,6 +36,7 @@ vi.mock('@/api/customData', async (importOriginal) => ({
 vi.mock('@/api/ipam', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/ipam')>()),
   useCreateIpamAllocation: () => mutation,
+  useUpdateIpamPrefix: () => mutation,
   useDeleteIpamAllocation: () => mutation,
   useCreateIpamReservation: () => mutation,
   useDeleteIpamReservation: () => mutation,
@@ -47,7 +48,10 @@ vi.mock('@/api/ipam', async (importOriginal) => ({
   useReleaseNextIp: () => mutation,
   usePendingNextIps: () => query({ data: { allocations: [] } }),
 }));
-vi.mock('@/api/organization', () => ({ useSetIpamTenant: () => mutation }));
+vi.mock('@/api/organization', () => ({
+  useSetIpamTenant: () => mutation,
+  useTenants: () => query({ data: [] }),
+}));
 // The object change list has its own tests.
 vi.mock('@/components/ChangelogPanel', () => ({ ChangelogPanel: () => null }));
 vi.mock('@/components/DialogProvider-context', () => ({
@@ -273,5 +277,28 @@ describe('UtilizationTrend', () => {
   it('reports a failed load', () => {
     state.utilization = query({ isError: true, error: new Error('boom') });
     expect(trend()).toContain('utilization snapshots');
+  });
+});
+
+describe('SubnetDrilldown prefix records', () => {
+  const record = { vrf: '', description: '', site: '', vlan: '', tenant_id: null, tenant_name: null };
+  const detail: IpamSubnetDetail = {
+    ...DETAIL,
+    prefixes: [
+      { ...record, id: 1, provider: 'plexus', source_name: 'Plexus (Built-in)' },
+      { ...record, id: 2, provider: 'netbox', source_name: 'Example NetBox', site: 'Example Lab', vlan: '120' },
+    ],
+  };
+  const html = () =>
+    renderToStaticMarkup(
+      <SubnetDrilldown subnet="192.0.2.0/24" detail={detail} isLoading={false} loadError={null} onRefresh={() => {}} />,
+    );
+
+  it('offers Edit subnet to an admin on the Plexus record only', () => {
+    state.role = 'admin';
+    expect(html().match(/Edit subnet/g)).toHaveLength(1);
+    expect(html()).toContain('Site Example Lab · VLAN 120');
+    state.role = 'viewer';
+    expect(html()).not.toContain('Edit subnet');
   });
 });

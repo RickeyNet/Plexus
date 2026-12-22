@@ -43,6 +43,7 @@ import { AllocationEditForm } from './AllocationEditForm';
 import { historyVrf, vrfLabel } from './addressHistory';
 import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
 import { NextIp } from './NextIp';
+import { PrefixEditForm } from './PrefixEditForm';
 import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
@@ -513,6 +514,8 @@ function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRec
   const isAdmin = useAuthStatus().data?.role === 'admin';
   const setTenant = useSetIpamTenant();
   const { alert } = useDialogs();
+  // The Plexus prefix whose description, site and VLAN are being edited.
+  const [editingId, setEditingId] = useState<number | null>(null);
   const change = (id: number, tenantId: number | null) =>
     setTenant.mutate(
       { kind: 'prefixes', id, tenantId },
@@ -531,12 +534,23 @@ function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRec
               {p.source_name || p.provider || 'IPAM'}
               {p.vrf ? ` · VRF ${p.vrf}` : ''}
               {p.description ? ` · ${p.description}` : ''}
+              {p.site ? ` · Site ${p.site}` : ''}
+              {p.vlan ? ` · VLAN ${p.vlan}` : ''}
             </div>
             {isAdmin ? (
               <TenantSelect id={`${fid}-${p.id}`} value={p.tenant_id} disabled={setTenant.isPending} onChange={(v) => change(p.id, v)} />
             ) : (
               <div>Tenant: {p.tenant_name || '-'}</div>
             )}
+            {/* An external source's next sync would undo an edit, so only Plexus subnets have one. */}
+            {isAdmin && p.provider === 'plexus' &&
+              (editingId === p.id ? (
+                <PrefixEditForm prefix={p} onSaved={onChanged} onDone={() => setEditingId(null)} />
+              ) : (
+                <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: '0.4rem' }} onClick={() => setEditingId(p.id)}>
+                  Edit subnet
+                </button>
+              ))}
           </div>
         ))}
       </div>
