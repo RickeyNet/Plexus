@@ -33,6 +33,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `Ipam.tsx`: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
 - `IpamRecordsTabs.tsx`: The IPAM page's Namespaces, Route targets, VLAN groups and Aggregates tabs: catalogue records on the shared record section (read with IPAM…
 - `IpamSourceModal.tsx`: exports IpamSourceModal
+- `LiveConflicts.tsx`: Addresses the ARP tables hold with two MACs; nothing without MAC Tracking.
 - `NetworkObjectModals.tsx`: Creates a VRF, or edits one's route distinguisher and description (the name cannot change).
 - `NetworkObjectParts.tsx`: Pieces the VRFs and VLANs tabs share.
 - `NextFreePrefix.tsx`: The next free subnet of an aggregate or a parent range: the free blocks a lookup found (shared with the Define Subnet modal), and the aggre…

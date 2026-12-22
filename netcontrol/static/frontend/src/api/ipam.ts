@@ -499,6 +499,26 @@ export interface DhcpRangeConflicts {
   total: number;
 }
 
+/** An address that devices hold with different MAC addresses in their ARP tables. */
+export interface IpamLiveConflict {
+  address: string;
+  /** '' is the global table. */
+  vrf_name: string;
+  subnet: string;
+  holders: Array<{
+    /** '' for a caller without MAC Tracking. */
+    mac_address: string;
+    seen_by: Array<{ host_id: number; hostname: string; interface: string; last_seen: string }>;
+  }>;
+}
+
+export interface IpamLiveConflicts {
+  conflicts: IpamLiveConflict[];
+  total: number;
+  mac_visible: boolean;
+  window_minutes: number;
+}
+
 export interface DhcpUnknownLease {
   address: string;
   mac_address?: string;
@@ -702,6 +722,7 @@ const KEYS = {
   dhcpScopes: ['dhcp-scopes'] as const,
   dhcpLeases: ['dhcp-leases'] as const,
   dhcpRangeConflicts: ['dhcp-range-conflicts'] as const,
+  liveConflicts: ['ipam-live-conflicts'] as const,
   nextPrefix: ['ipam-next-prefix'] as const,
   history: ['ipam-history'] as const,
   ipHistory: (address: string, vrf: string) => ['ipam-history', 'address', address, vrf] as const,
@@ -918,6 +939,15 @@ export function useDhcpRangeConflicts() {
   return useQuery<DhcpRangeConflicts>({
     queryKey: KEYS.dhcpRangeConflicts,
     queryFn: ({ signal }) => apiRequest('/dhcp/range-conflicts', { signal }),
+  });
+}
+
+/** `enabled` false: the caller has no MAC Tracking, so nothing is requested. */
+export function useIpamLiveConflicts(enabled: boolean) {
+  return useQuery<IpamLiveConflicts>({
+    queryKey: KEYS.liveConflicts,
+    queryFn: ({ signal }) => apiRequest('/ipam/live-conflicts', { signal }),
+    enabled,
   });
 }
 

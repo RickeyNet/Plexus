@@ -51,6 +51,7 @@ import { DhcpCard } from './DhcpCard';
 import { DhcpServerModal } from './DhcpServerModal';
 import { AggregatesTab, NamespacesTab, RouteTargetsTab, VlanGroupsTab } from './IpamRecordsTabs';
 import { IpamSourceModal } from './IpamSourceModal';
+import { LiveConflicts } from './LiveConflicts';
 import { OverlapsCard } from './OverlapsCard';
 import { ReachRulesTab } from './ReachRulesTab';
 import { ReconcileCard } from './ReconcileCard';
@@ -279,6 +280,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     // no-op'd the reconcile and DHCP panels.
     qc.invalidateQueries({ queryKey: ['ipam-overview'] });
     qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] });
+    qc.invalidateQueries({ queryKey: ['ipam-live-conflicts'] });
     qc.invalidateQueries({ queryKey: ['ipam-sources'] });
     qc.invalidateQueries({ queryKey: ['ipam-reconcile-runs'] });
     qc.invalidateQueries({ queryKey: ['ipam-reconcile-diffs'] });
@@ -935,6 +937,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   </div>
                 ))
               )}
+              <LiveConflicts />
             </div>
           )}
 

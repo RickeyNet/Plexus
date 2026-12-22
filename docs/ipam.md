@@ -745,20 +745,25 @@ everything again.
 The **Duplicate IP Conflicts** panel lists each address that hosts in two or
 more inventory groups use in the same VRF, with its VRF and the number of
 inventory entries. The same address in two different VRFs is not a
-conflict. The panel compares records only; for addresses two devices use on
-the network, see [Two devices on one address](#two-devices-on-one-address).
+conflict. This list compares records only. The same panel lists addresses two
+devices use on the network under **Seen on the network with two MACs**: see
+[Two devices on one address](#two-devices-on-one-address).
 
 ### Two devices on one address
 
-`GET /api/ipam/live-conflicts` lists the addresses two devices answer on
-now. It compares the ARP tables of the inventory devices (and the IPv6
+**Seen on the network with two MACs**, in the **Duplicate IP Conflicts** panel
+of the **Subnets** tab, lists the addresses two devices answer on now, each
+with its VRF and, for each MAC address, the devices that see it, the interface
+and when it was last seen. It needs the `mac-tracking` feature; without it the
+section is not shown. The **Source** picker does not narrow it, and the
+**Duplicate IPs** tile does not count it. `GET /api/ipam/live-conflicts` gives
+the same list. It compares the ARP tables of the inventory devices (and the IPv6
 neighbour tables OPNsense collections read): an address is a conflict when
 two devices on the same subnet and VRF hold it with different MAC addresses.
-The IPAM page does not show this list yet.
 
 It needs the ARP tables (**MAC Tracking** or topology discovery collections)
 and a stored configuration of each device, which gives its interface
-addresses. Each of `conflicts` has the `address`, `vrf_name` and `subnet`,
+addresses. In the API, each of `conflicts` has the `address`, `vrf_name` and `subnet`,
 and one entry in `holders` per MAC: its `mac_address` and `seen_by`, the
 devices that see it, each with `hostname`, `interface` and `last_seen`.
 `total` counts the conflicts and `window_minutes` is how old an ARP entry

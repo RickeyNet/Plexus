@@ -146,7 +146,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/mac_tracking.py`: `get_arp_table_for_host`, `get_mac_collection_by_host`, `list_arp_entries_since`, `search_arp_addresses`, `upsert_arp_entries_batch`, `upsert_arp_entry`
 - Callers (8):
   - `netcontrol/routes/global_search.py:search` uses `search_arp_addresses` · `GET /api/search` ← `api/search.ts:useGlobalSearch` (used by `components/HeaderSearch.tsx`)
-  - `netcontrol/routes/ipam.py:ipam_live_conflicts_api` uses `list_arp_entries_since` · `GET /api/ipam/live-conflicts`
+  - `netcontrol/routes/ipam.py:ipam_live_conflicts_api` uses `list_arp_entries_since` · `GET /api/ipam/live-conflicts` ← `api/ipam.ts:useIpamLiveConflicts` (used by `pages/Ipam/LiveConflicts.tsx`)
   - `netcontrol/routes/mac_tracking.py:_collect_mac_arp_tables` uses `upsert_arp_entries_batch`
   - `netcontrol/routes/mac_tracking.py:get_host_mac_arp` uses `get_arp_table_for_host` · `GET /api/mac-tracking/host/{host_id}` ← `api/host-details.ts:useHostMacArp` (used by `pages/Topology/HostDataTabs.tsx`)
   - `netcontrol/routes/mac_tracking.py:mac_tracking_by_host` uses `get_mac_collection_by_host` · `GET /api/mac-tracking/by-host` ← `api/networkTools.ts:useMacTrackingByHost` (used by `pages/NetworkTools/MacTracking.tsx`)

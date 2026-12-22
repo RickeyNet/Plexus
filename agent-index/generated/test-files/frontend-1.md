@@ -268,6 +268,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DhcpSyncSchedule.test.tsx`: @vitest-environment jsdom
 - `IpamRecordsTabs.test.tsx`
 - `IpamSourceModal.test.tsx`
+- `LiveConflicts.test.tsx`: @vitest-environment jsdom
 - `NetworkObjectModals.test.tsx`
 - `NextFreePrefix.test.tsx`
 - `NextIp.test.tsx`: @vitest-environment jsdom
