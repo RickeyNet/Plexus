@@ -37,6 +37,7 @@ __all__ = [
     "finish_state_capture_host",
     "get_deployment_state_captures",
     "get_upgrade_state_captures",
+    "get_upgrade_before_state",
     "get_state_capture",
     "get_state_capture_states",
     "list_state_captures",
@@ -284,6 +285,27 @@ async def get_upgrade_state_captures(upgrade_device_id: int) -> tuple[dict | Non
         "r.upgrade_device_id = ? AND r.phase = 'after' AND r.id > ?", (upgrade_device_id, before[0]["id"]), None, None
     )
     return before[0], (after[0] if after else None)
+
+
+async def get_upgrade_before_state(upgrade_device_id: int) -> dict | None:
+    """The whole state stored ``before`` an upgrade device's newest reload,
+    also for a device added by address only; ``None`` when there is none or
+    it was not read. The caller has checked the campaign."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT rh.status, rh.state_json FROM state_capture_hosts rh
+                 JOIN state_captures r ON r.id = rh.capture_id
+                WHERE r.upgrade_device_id = ? AND r.phase = 'before'
+                ORDER BY r.id DESC, rh.id DESC LIMIT 1""",
+            (upgrade_device_id,),
+        )
+        row = await cursor.fetchone()
+    finally:
+        await db.close()
+    if not row or dict(row)["status"] == "failed":
+        return None
+    return json.loads(dict(row)["state_json"] or "{}") or None
 
 
 async def delete_expired_state_captures(retention_days: int) -> int:

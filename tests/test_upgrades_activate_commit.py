@@ -20,9 +20,11 @@ only thing under test is the commit/verify branch of
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 from netcontrol.device_state import _area
+from netcontrol.drivers.cisco_xe import CiscoXEDriver
 from netcontrol.routes import device_config, upgrades
 
 
@@ -1138,8 +1140,9 @@ async def test_matching_state_commits_and_stores_a_passed_verdict(_patched) -> N
 
 @pytest.mark.asyncio
 async def test_failed_comparison_keeps_the_commit_back(_patched) -> None:
-    """A port that was up and is down: no ``install commit``, the timer text
-    is shown as the other not-committed messages do, the difference is an event."""
+    """A port that was up and is down: no ``install commit``; the device waits
+    for Commit with the failed verdict, the timer text is shown as the other
+    not-committed messages do, the difference is an event."""
     _patched["snapshots"]["after"] = dict(_STATE_LOSS)
     conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
     _patched["holder"]["conn"] = conn
@@ -1147,7 +1150,9 @@ async def test_failed_comparison_keeps_the_commit_back(_patched) -> None:
 
     assert "install commit" not in conn.commands
     verify, err = _final_verify_state(_patched["db"])
-    assert verify == "failed"
+    assert verify == "pending"
+    assert _final_status(_patched["db"], "activate_status") == "held"
+    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
     assert err and "install commit was NOT sent (auto-abort timer state unknown)" in err
     assert "Gi1/0/2" in err
     verdicts = [w for w in _patched["db"] if w.get("state_verdict")]
@@ -1220,3 +1225,100 @@ async def test_unchanged_config_adds_no_backup_row(monkeypatch: pytest.MonkeyPat
     assert checked == [7, 7]
     assert first == second == 7
     assert captured == [(42, "before", 7), (42, "after", 7)]
+
+
+# -- Hold before commit --------------------------------------------------------
+
+_TARGET_HELD = _summary("IMG   U    17.15.05.0.2\n", "active on install_activate, time before rollback - 01:52:08")
+
+
+def _held_conn(committed_after: bool = False) -> _InstallConn:
+    """Install summaries in order: before Activate, after the reload, then
+    the one the hold reads, or the one read after ``install commit``."""
+    return _InstallConn(
+        ["17.15.04", "17.15.05", "17.15.05"],
+        [_READY, _TARGET_HELD, _TARGET_COMMITTED if committed_after else _TARGET_HELD],
+    )
+
+
+@pytest.mark.asyncio
+async def test_hold_before_commit_waits_with_the_deadline_from_the_switch(_patched) -> None:
+    conn = _held_conn()
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, {**_NO_WAIT, "hold_before_commit": True})
+
+    assert "install commit" not in conn.commands
+    assert _patched["taken"] == ["before", "after"]
+    held = next(w for w in _patched["db"] if w.get("phase") == "awaiting_commit")
+    assert (held["activate_status"], held["verify_status"], held["state_verdict"]) == ("held", "pending", "passed")
+    assert held["error_message"] == ""
+    deadline = datetime.fromisoformat(held["commit_deadline"]) - datetime.fromisoformat(held["held_at"])
+    assert deadline == timedelta(hours=1, minutes=52, seconds=8)
+    assert any(m.startswith("Waiting for Commit: auto-abort timer active (01:52:08") for _, m in _patched["emits"])
+    assert _patched["shared"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "held"),
+    [({"verify_upgrade": False}, True), ({"verify_upgrade": True}, False), ({}, False)],
+)
+async def test_a_campaign_saved_without_verify_is_verified_and_held(_patched, options, held) -> None:
+    """The retired option off no longer skips the reload wait: the state is
+    compared, and the device waits for Commit instead of being left alone."""
+    conn = _held_conn(committed_after=not held)
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, {**_NO_WAIT, **options})
+
+    assert _patched["taken"] == ["before", "after"], "the state is compared after the reload"
+    assert ("install commit" in conn.commands) is not held
+    assert _final_status(_patched["db"], "activate_status") == ("held" if held else "completed")
+
+
+def test_hold_option_reader_and_stored_form() -> None:
+    assert upgrades._hold_before_commit({"verify_upgrade": False}) is True
+    assert upgrades._hold_before_commit({"verify_upgrade": False, "hold_before_commit": False}) is False
+    assert upgrades._hold_before_commit({}) is False
+    assert upgrades._normalise_options({"verify_upgrade": False, "retries": 2}) == {
+        "retries": 2,
+        "hold_before_commit": True,
+    }
+    assert upgrades._normalise_options({"hold_before_commit": True}) == {"hold_before_commit": True}
+
+
+@pytest.mark.asyncio
+async def test_platform_that_commits_on_activate_ignores_the_hold(monkeypatch, _patched) -> None:
+    monkeypatch.setattr(CiscoXEDriver, "upgrade_commit_command", lambda self: "")
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, {**_NO_WAIT, "hold_before_commit": True})
+
+    assert any(lvl == "warn" and "nothing to hold" in m for lvl, m in _patched["emits"])
+    assert _final_status(_patched["db"], "verify_status") == "completed"
+    assert not any(w.get("phase") == "awaiting_commit" for w in _patched["db"])
+
+
+@pytest.mark.asyncio
+async def test_platform_that_commits_on_activate_fails_a_lost_state(monkeypatch, _patched) -> None:
+    monkeypatch.setattr(CiscoXEDriver, "upgrade_commit_command", lambda self: "")
+    _patched["snapshots"]["after"] = dict(_STATE_LOSS)
+    conn = _FakeConn(versions=["17.15.04", "17.15.05", "17.15.05"])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, _SNAP_DEV, {}, {}, dict(_NO_WAIT))
+
+    assert _final_status(_patched["db"], "verify_status") == "failed"
+    assert _final_status(_patched["db"], "state_verdict") == "failed"
+    assert not any(w.get("phase") == "awaiting_commit" for w in _patched["db"])
+
+
+@pytest.mark.asyncio
+async def test_activate_interrupted_after_the_reload_is_held_not_committed(_patched) -> None:
+    """Plexus restarted mid-activate: the device row still says running, the
+    switch runs the target uncommitted, and no verdict was stored."""
+    conn = _InstallConn(["17.15.05"], [_TARGET_HELD])
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_activate(1, {**_SNAP_DEV, "activate_status": "running"}, {}, {}, dict(_NO_WAIT))
+
+    assert "install commit" not in conn.commands
+    assert _final_status(_patched["db"], "phase") == "awaiting_commit"
+    assert _final_status(_patched["db"], "state_verdict") == "unread"

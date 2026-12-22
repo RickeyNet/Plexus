@@ -148,7 +148,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `NewImageModal.tsx`: exports NewImageModal
 - `PhaseConfirmModal.tsx`: exports PhaseConfirmModal
 - `Upgrades.tsx`: exports UpgradesContent
-- `helpers.ts`: exports LiveStreamState, liveStreamStatus, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, UpgradeStepCopy, upgradeStepCopy, formatEta (+8)
+- `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, UpgradeStepCopy, upgradeStepCopy (+9)
 
 ## netcontrol/static/frontend/src/pages/Virtualization/
 

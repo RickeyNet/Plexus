@@ -34,6 +34,18 @@ export function liveStreamStatus(state: LiveStreamState): {
   }
 }
 
+/** Whether a campaign's devices wait for Commit after the reload: the
+ * stored option, or for a campaign saved before it existed, the retired
+ * "Verify upgrade after reboot" turned off (the server reads it the same
+ * way). */
+export function holdBeforeCommit(options: {
+  hold_before_commit?: boolean;
+  verify_upgrade?: boolean;
+}): boolean {
+  if (typeof options.hold_before_commit === 'boolean') return options.hold_before_commit;
+  return options.verify_upgrade === false;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

@@ -8,6 +8,7 @@ import {
   formatBytes,
   formatEta,
   formatScheduledTime,
+  holdBeforeCommit,
   isUpsCampaign,
   isUpsFirmwareFile,
   liveStreamStatus,
@@ -55,6 +56,16 @@ describe('formatEta', () => {
     expect(formatEta(undefined)).toBe('--:--');
     expect(formatEta(-1)).toBe('--:--');
     expect(formatEta(Infinity)).toBe('--:--');
+  });
+});
+
+describe('holdBeforeCommit', () => {
+  it('reads the option, or the retired verify option turned off', () => {
+    expect(holdBeforeCommit({ hold_before_commit: true })).toBe(true);
+    expect(holdBeforeCommit({ hold_before_commit: false, verify_upgrade: false })).toBe(false);
+    expect(holdBeforeCommit({ verify_upgrade: false })).toBe(true);
+    expect(holdBeforeCommit({ verify_upgrade: true })).toBe(false);
+    expect(holdBeforeCommit({})).toBe(false);
   });
 });
 

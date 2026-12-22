@@ -48,6 +48,7 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 - `PATCH /api/upgrades/campaigns/{campaign_id}` → `update_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `PATCH /api/upgrades/images/{image_id}` → `update_image` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/cancel` → `cancel_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`
+- `POST /api/upgrades/campaigns/{campaign_id}/commit` → `commit_devices` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` → `cancel_campaign_devices` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm` → `confirm_device_logic_reset` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/execute` → `execute_phase` · deps: `require_auth`, `require_feature_method('upgrades')`

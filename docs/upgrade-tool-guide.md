@@ -101,7 +101,7 @@ Times are per switch. Prestage and Transfer run against several devices at once 
 | Activate (normal reload), fixed switch or stack | 5 - 15 minutes | Switch is down for this period |
 | Activate (normal reload), 9400 / 9600 chassis | 15 - 40 minutes | Supervisors and every line card reload together. The first boot on a new release can also upgrade ROMMON, CPLD and line card firmware, which adds time. Chassis is down for this period. **Do not power cycle it** (see Step 3) |
 | Activate (ISSU) | 20 - 45 minutes | Dual-sup / StackWise Virtual only. The chassis keeps forwarding |
-| Post-upgrade verification and commit | Several minutes, up to 30 on a chassis | Automatic when "Verify upgrade after reboot" is on. The tool waits for the standby supervisor and every module before it commits |
+| Post-upgrade verification and commit | Several minutes, up to 30 on a chassis | Always runs. The tool waits for the standby supervisor and every module, compares the switch state with the one before Activate, then commits, or waits for **Commit** when "Hold before commit" is on or the state differs |
 | Total per switch (all phases) | Roughly 1 - 2 hours | Mostly transfer time |
 | Total for this change | | Fill in based on switch count and strategy |
 
@@ -164,7 +164,7 @@ Residual risks (not mitigated by the tool):
 - A switch that does not return after reload requires console or on-site access. The tool only sees SSH. It cannot tell a chassis that is still upgrading firmware from one that is hung, so the console is the only place to check before anyone touches power.
 - Power cycling a switch while it boots a new release can corrupt a supervisor or line card. Nothing in the tool can prevent that.
 - Hardware faults exposed by a reboot (failed power supply, bad flash) are outside the tool's control.
-- If "Verify upgrade after reboot" is turned off, the install is left uncommitted and the switch rolls back on its own timer unless someone commits manually.
+- If "Hold before commit" is on, or the switch state after the reload differs from the state before, the install is left uncommitted and the device shows "Waiting for Commit". The switch rolls back on its own timer unless someone clicks **Commit** (or commits on the switch) before it runs out. A Commit over a state difference needs a reason, which is logged.
 - If the Plexus server is down when a scheduled reload window arrives, the reload does not run. The campaign is marked "Reload missed - reschedule" and nothing reloads out-of-window.
 
 ---
@@ -288,7 +288,7 @@ All steps below are performed in the Plexus web UI under **Network → Software 
 1. Log in to Plexus and open **Network → Software → Upgrades → Campaigns**.
 2. Open the campaign for this RFC and confirm the device list contains only the switches in this change.
 3. Confirm the image map points at the image(s) named in the RFC and that each has the expected version and MD5.
-4. Confirm the options are as intended. **Verify upgrade after reboot** should be on unless there is a specific reason otherwise.
+4. Confirm the options are as intended. Turn on **Hold before commit** to look at each switch before it is committed.
 5. Announce the start of the change in the team chat channel.
 
 ### Step 1. Prestage (no outage) - skip if already done in Pre-Work
@@ -467,7 +467,7 @@ Because install mode keeps the previous software on flash, rollback is a single 
 
 ### Scenario 1. The install was never committed and the switch rolled back on its own
 
-If the tool could not commit (for example the switch came back on the wrong version, or "Verify upgrade after reboot" was off), the switch reloads a second time onto the previous version when its auto-rollback timer expires. The device log will say so. Verify with `show version`, then leave the switch on the old version and investigate after the window.
+If the tool could not commit (for example the switch came back on the wrong version, or it waited for Commit and nobody committed it), the switch reloads a second time onto the previous version when its auto-rollback timer expires. The device log will say so. Verify with `show version`, then leave the switch on the old version and investigate after the window.
 
 ### Scenario 2. The switch came back on the wrong version, or is misbehaving on the new version
 
@@ -598,7 +598,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Skip MD5 verification | off | Skips checksum verification after the image copy |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
-| Verify upgrade after reboot | **on** | After Activate, wait for the switch to return, confirm the version, and run `install commit`. Turning this off leaves the install uncommitted. The switch rolls back on its own timer unless you commit manually |
+| Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A campaign saved with the old option "Verify upgrade after reboot" off is held |
 | ISSU | off | In-service upgrade for dual-sup / StackWise Virtual only. Requires SSO with the standby in STANDBY HOT. Refused on unsupported platforms |
 | Commit a pending install before activating | off | IOS-XE install mode. If the switch runs a version that was activated but never committed, run `install commit` before the activate (no reload). Only the running version is committed. Without this option the activate is refused and you close the install by hand |
 | Parallel Workers | 4 (max 8) | Devices upgraded concurrently |
@@ -688,7 +688,7 @@ These install-state checks cover Cisco IOS-XE in install mode only. IOS-XR has a
 Use **Schedule…** on the Activate step and pick a future date and time. The reload runs unattended at that time. For this to work:
 
 - The campaign must use the site-wide **service credential**, or a credential that is available without an interactive session.
-- **Verify upgrade after reboot** should be on so the install is committed automatically.
+- **Hold before commit** is off unless someone will be there to click **Commit** before the auto-abort timer runs out.
 - The Plexus server must be running when the window arrives. Scheduled reloads survive a server restart, but if the server is down over the window the campaign is marked "Reload missed - reschedule" and nothing reloads.
 - The campaign's credential must still be usable when the window arrives. It is checked when you schedule the reload and again when the reload starts, and the reload signs in with the password stored at that time. If the campaign creator's account has been disabled or deleted since, no longer owns the credential, or is no longer an admin while the campaign runs with the service credential, the reload does not start: the operation is marked failed with the reason, no device is contacted, and an audit entry (`upgrades` / `phase_execute_refused`) is written. Fix the credential and schedule the reload again.
 

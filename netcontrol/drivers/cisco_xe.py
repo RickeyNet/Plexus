@@ -170,6 +170,9 @@ class CiscoXEDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     def upgrade_supports_issu(self) -> bool:
         return True
 
+    def upgrade_supports_commit_hold(self) -> bool:
+        return True
+
     def upgrade_redundancy_show_command(self) -> str:
         return "show redundancy"
 

@@ -280,7 +280,8 @@ export interface UpgradeCampaignOptions {
   skip_backup?: boolean;
   skip_md5?: boolean;
   skip_health_check?: boolean;
-  verify_upgrade?: boolean;
+  // Wait for an operator's Commit after the reload and every check pass.
+  hold_before_commit?: boolean;
   // In-service upgrade (install activate issu) - dual-sup chassis / SVL only.
   issu?: boolean;
   // Run install commit first when the running version was activated but

@@ -75,6 +75,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_upgrades_chassis_health.py`: Upgrade safety gates for modular and stacked IOS-XE chassis.
 - `test_upgrades_cpld.py`: The upgrade campaign's Firmware (CPLD) phase on a Catalyst 9400 chassis.
 - `test_upgrades_cpld_applies.py`: ``cpld_applies`` in the campaign answer matches what Firmware (CPLD) would skip.
+- `test_upgrades_hold_commit.py`: Commit of a device Activate held before ``install commit``.
 - `test_upgrades_images.py`: Tests for upgrade software image upload and delete endpoints.
 - `test_upgrades_operations.py`: defines test_update_upgrade_campaign_persists_scheduled_at, test_run_phase_updates_operation_with_terminal_counts, test_cancel_campaign_marks_running_operation_cancelled, test_scheduled_execute_failure_is_recorded, test_execute_validates_credential_against_campaign_creator, test_resolve_campaign_credential_explicit, test_resolve_campaign_credential_falls_back_to_service, test_resolve_campaign_credential_uses_sole_service_credential
 - `test_upgrades_prestage.py`: Tests for the multi-vendor short-circuit in `_run_install_add_prestage`.

@@ -17,6 +17,8 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
 
+import { holdBeforeCommit } from './helpers';
+
 interface Props {
   mode: 'create' | 'edit';
   campaignId?: number;
@@ -32,7 +34,7 @@ const DEFAULT_OPTIONS: Required<UpgradeCampaignOptions> = {
   skip_backup: false,
   skip_md5: false,
   skip_health_check: false,
-  verify_upgrade: true,
+  hold_before_commit: false,
   issu: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
@@ -44,7 +46,7 @@ type BooleanOptionKey =
   | 'skip_backup'
   | 'skip_md5'
   | 'skip_health_check'
-  | 'verify_upgrade'
+  | 'hold_before_commit'
   | 'issu'
   | 'commit_pending_install'
   | 'allow_degraded_chassis';
@@ -59,7 +61,14 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'Skips the Prestage health check only. The standby supervisor, module ' +
       'and boot variable checks still apply.',
   },
-  { key: 'verify_upgrade', label: 'Verify upgrade after reboot' },
+  {
+    key: 'hold_before_commit',
+    label: 'Hold before commit',
+    help:
+      'After the reload and every check pass, wait for someone to click Commit ' +
+      'instead of committing. The switch rolls back on its own if nobody commits ' +
+      'before its auto-abort timer runs out. IOS-XE install mode only.',
+  },
   { key: 'issu', label: 'ISSU (in-service; dual-sup / StackWise Virtual only)' },
   {
     key: 'commit_pending_install',
@@ -178,7 +187,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_backup: Boolean(opts.skip_backup),
           skip_md5: Boolean(opts.skip_md5),
           skip_health_check: Boolean(opts.skip_health_check),
-          verify_upgrade: opts.verify_upgrade !== false,
+          hold_before_commit: holdBeforeCommit(opts),
           issu: Boolean(opts.issu),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
