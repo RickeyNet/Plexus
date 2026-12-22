@@ -111,12 +111,17 @@ function readThemeName(): string {
   return document.documentElement.getAttribute('data-theme') ?? '';
 }
 
-/** Calls `onChange` whenever `data-theme` on <html> changes; returns the unsubscribe. */
-export function subscribeThemeChange(onChange: () => void): () => void {
+/** Calls `onChange` whenever `attribute` on <html> changes; returns the unsubscribe. */
+export function subscribeRootAttribute(attribute: string, onChange: () => void): () => void {
   if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return () => {};
   const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: [attribute] });
   return () => observer.disconnect();
+}
+
+/** Calls `onChange` whenever the theme changes; returns the unsubscribe. */
+export function subscribeThemeChange(onChange: () => void): () => void {
+  return subscribeRootAttribute('data-theme', onChange);
 }
 
 /**

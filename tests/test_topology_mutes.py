@@ -202,3 +202,42 @@ async def test_empty_index_is_falsy_and_matches_nothing():
     assert index.match_site("meraki", 7, "Branch-12") is None
     await _mute_device()
     assert await db_module.load_topology_mute_index()
+
+
+async def test_keep_existing_counts_one_creation_for_concurrent_requests():
+    import asyncio
+
+    await _seed()
+    target = _target(entity_type="device", entity_id=DEVICE["entity_id"])
+    results = await asyncio.gather(
+        *(
+            db_module.create_topology_mutes([target], reason=f"r{i}", created_by="ops", keep_existing=True)
+            for i in range(4)
+        )
+    )
+    assert sorted(r[0]["created"] for r in results) == [False, False, False, True]
+    assert len(await db_module.list_topology_mutes()) == 1
+
+
+async def test_keep_existing_leaves_a_muted_item_as_it_was():
+    await _seed()
+    first = await _mute_device("first")
+    device = _target(entity_type="device", entity_id=DEVICE["entity_id"])
+    tunnel = _target(entity_type="tunnel", entity_id=TUNNEL["entity_id"])
+    mutes = await db_module.create_topology_mutes(
+        [device, tunnel, tunnel], reason="bulk", created_by="ops", keep_existing=True
+    )
+    assert [m["created"] for m in mutes] == [False, True]
+    kept, new = mutes
+    assert (kept["id"], kept["reason"], kept["created_by"], kept["created_at"]) == (
+        first["id"],
+        "first",
+        "admin",
+        first["created_at"],
+    )
+    assert (new["reason"], new["created_by"]) == ("bulk", "ops")
+    # A repeat changes nothing and creates nothing.
+    again = await db_module.create_topology_mutes([device, tunnel], reason="x", created_by="y", keep_existing=True)
+    assert [m["created"] for m in again] == [False, False]
+    assert [(m["reason"], m["created_by"]) for m in again] == [("first", "admin"), ("bulk", "ops")]
+    assert len(await db_module.list_topology_mutes()) == 2

@@ -41,6 +41,8 @@ floor plans, software images), `plexus-postgres`, `plexus-geoip`; bind mounts `.
 `postgres`), `APP_SESSION_KEY_FILE`, `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_SOFTWARE_IMAGES_DIR`, `PLEXUS_UPDATES_DIR`,
 `PLEXUS_UPDATE_STATUS_DIR`, `APP_FLOW_ASN_DB`, `GEO_FLOOR_PLAN_DIR`, `FORWARDED_ALLOW_IPS` (= nginx's address).
 `deploy/nginx.conf` overwrites `X-Forwarded-For` with `$remote_addr`; the app trusts it only from nginx.
+Memory and CPU at 100 to 10,000 devices, and disk per device, syslog message and flow record:
+[server-sizing.md](server-sizing.md).
 
 ## `deploy/`
 
@@ -89,7 +91,7 @@ The app has no Docker socket: apply writes `request.json` into `PLEXUS_UPDATES_D
 
 Set outside `.env.example`: `APP_ENV` (`dev` from `scripts/dev-env.*`), `APP_SESSION_KEY_FILE`,
 `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_VERSION`, `PLEXUS_GIT_SHA`, `PLEXUS_UPDATES_DIR`, `PLEXUS_UPDATE_STATUS_DIR`,
-`PLEXUS_SOFTWARE_IMAGES_DIR`, `FORWARDED_ALLOW_IPS`, `APP_HOST_MONITOR_DIR`, `PLEXUS_TEST_PG_URL` (tests),
+`PLEXUS_SOFTWARE_IMAGES_DIR`, `FORWARDED_ALLOW_IPS`, `APP_HOST_MONITOR_DIR`, `PLEXUS_TEST_PG_URL` (tests), `PLEXUS_LOAD_PG_URL` (`tools/load_scratch.py`),
 `PLEXUS_BACKEND_URL` (Vite proxy target). Grep `os.getenv("NAME"` for the authoritative default of any variable.
 
 ## Key files
@@ -117,6 +119,7 @@ other (DEVSETUP.md, "One database, two key files"). Never read, print or commit 
 | `tools/build_wiki.py` | Builds the GitHub wiki from docs (`--out DIR`), `--check` in CI; page list in `netcontrol/docs_catalog.py` |
 | `tools/coverage_gate.py` | Per-module coverage minimums over `coverage.json` |
 | `tools/upgrade_check.py` | Start the working tree on a DB made by an older ref (`--from-ref`) |
+| `tools/load_scratch.py` | Fill a scratch database with an invented company and keep load on it (below) |
 | `tools/check_requirements_lock.py` | Locks cover `requirements.txt` / `requirements-cloud.txt` |
 | `tools/check_release_consistency.py` | `_FALLBACK_VERSION` == newest `## X.Y.Z` in CHANGELOG.md (== tag if given) |
 | `tools/migrate_sqlite_to_postgres.py` | Move a legacy SQLite `netcontrol.db` into Postgres (`--dry-run`, `--with-checksums`) |
@@ -126,6 +129,25 @@ Requirements: `requirements.txt` (runtime), `requirements-dev.txt` (test/lint to
 `requirements-cloud.txt` (AWS/Azure/GCP SDKs), hashed `requirements-lock.txt` / `requirements-cloud-lock.txt`
 (what the image installs), `requirements-pip.txt` (hashed pip pin). Dependabot (`.github/dependabot.yml`) covers
 pip, github-actions, npm (frontend), docker and docker-compose.
+
+### Load tool (`tools/load_scratch.py`)
+
+For sizing a server. Polls, syslog, NetFlow, vendor API collections and cloud discoveries go through the code that
+stores real ones; only the device read is invented (no packet leaves the machine). From the Plexus venv:
+
+```
+createdb plexus_scratch
+PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch python tools/load_scratch.py \
+  --switches 40 --routers 5 --firewalls 5 --access-points 20 --ping-only 10 --api-devices 10 \
+  --cloud-resources 10 --syslog-rate 50 --flow-rate 200 --duration 60
+```
+
+- Rates are per second over all devices. `--duration 0` fills and polls once; also `--poll-interval` (300 s) and
+  `--collect-interval` (3600 s). The JSON report has the counts, sweep times, rows stored and lost, database size.
+- Refused: a database name without the word `scratch`, one holding other hosts, a second run at the same time, fewer
+  devices than it holds. Run again after a stop to continue, or with larger counts to grow. It deletes nothing.
+- To open the database in Plexus meanwhile, first turn polling off in Settings > Monitoring: the app would ping the
+  invented addresses (198.18.0.0/15) and store them as down.
 
 ## Versioning and release notes
 

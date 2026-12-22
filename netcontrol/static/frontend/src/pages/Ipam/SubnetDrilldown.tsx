@@ -40,7 +40,7 @@ import { StatGrid, StatTile } from '@/components/StatTile';
 
 import { AddressHistoryModal } from './AddressHistoryModal';
 import { historyVrf, vrfLabel } from './addressHistory';
-import { addressSighting, cloudResourceLabel } from './helpers';
+import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
 import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
@@ -59,9 +59,11 @@ interface Props {
   /** Shown in place of the drilldown when the detail request failed with nothing cached. */
   loadError: ReactNode;
   onRefresh: () => void;
+  /** What the address filter starts with: a part of the subnet the list search named ('' none). */
+  addressQuery?: string;
 }
 
-export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onRefresh }: Props) {
+export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onRefresh, addressQuery = '' }: Props) {
   if (loadError) return loadError;
   if (isLoading) {
     return (
@@ -144,6 +146,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
         allocations={allocations}
         interfaces={interfaces}
         onChanged={onRefresh}
+        initialFilter={addressQuery}
       />
 
       <UtilizationTrend subnet={detail.subnet || subnet} vrf={vrf ?? ''} />
@@ -561,6 +564,8 @@ interface AllocationsSectionProps {
   /** Addresses device interfaces carry in the subnet: shown on the matching rows. */
   interfaces: InterfaceAddress[];
   onChanged: () => void;
+  /** What the address filter holds until the user types in it. */
+  initialFilter?: string;
 }
 
 function AllocationsSection({
@@ -569,8 +574,15 @@ function AllocationsSection({
   allocations,
   interfaces,
   onChanged,
+  initialFilter = '',
 }: AllocationsSectionProps) {
   const fid = useId();
+  // The typed filter, kept only while the list search that seeded it stands:
+  // another subnet or search starts from its own seed again.
+  const seed = `${subnet}|${vrf}|${initialFilter}`;
+  const [typed, setTyped] = useState<{ seed: string; value: string } | null>(null);
+  const filter = typed && typed.seed === seed ? typed.value : initialFilter;
+  const shown = useMemo(() => filterAllocations(allocations, filter), [allocations, filter]);
   // The address whose History dialog is open.
   const [historyOf, setHistoryOf] = useState<{ address: string; vrf: string } | null>(null);
   const carriers = useMemo(() => interfacesByAddress(interfaces), [interfaces]);
@@ -638,12 +650,45 @@ function AllocationsSection({
 
   return (
     <div>
-      <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>Allocations</div>
-      {allocations.length ? (
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '0.5rem',
+          flexWrap: 'wrap',
+          marginBottom: '0.45rem',
+        }}
+      >
+        <div style={{ fontWeight: 600 }}>
+          Allocations
+          {filter.trim() ? ` (${formatCount(shown.length)} of ${formatCount(allocations.length)})` : ''}
+        </div>
+        {allocations.length > 0 && (
+          <input
+            type="search"
+            className="form-input form-input-sm"
+            aria-label="Filter the addresses of this subnet"
+            placeholder="Address, range, name or user"
+            title="An address, a CIDR, a first-last range (192.0.2.10-50) or leading octets (192.0.2) keep the addresses inside it; other words match the address, names, group, description, source and the Seen line, which names a lease's user."
+            value={filter}
+            onChange={(e) => setTyped({ seed, value: e.target.value })}
+            style={{ width: 240, maxWidth: '100%' }}
+          />
+        )}
+      </div>
+      {allocations.length && !shown.length ? (
+        <p className="text-muted" style={{ margin: 0 }}>
+          No address of this subnet matches “{filter.trim()}”.{' '}
+          <button type="button" className="btn btn-secondary btn-xs" onClick={() => setTyped({ seed, value: '' })}>
+            Clear filter
+          </button>
+        </p>
+      ) : allocations.length ? (
         <div
           style={{ display: 'grid', gap: '0.5rem', maxHeight: 360, overflow: 'auto' }}
         >
-          {allocations.map((item, i) => (
+          {shown.map((item, i) => (
             <div
               key={`${item.allocation_id ?? i}-${item.ip_address}`}
               style={{

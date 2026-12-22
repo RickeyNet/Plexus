@@ -88,7 +88,7 @@ function snap(id: number, capturedAt: string, pct: number): IpamUtilizationSnaps
   };
 }
 
-function drilldown(vrf = '', detail: IpamSubnetDetail = DETAIL): string {
+function drilldown(vrf = '', detail: IpamSubnetDetail = DETAIL, addressQuery = ''): string {
   return renderToStaticMarkup(
     <SubnetDrilldown
       subnet="192.0.2.0/24"
@@ -97,6 +97,7 @@ function drilldown(vrf = '', detail: IpamSubnetDetail = DETAIL): string {
       isLoading={false}
       loadError={null}
       onRefresh={() => {}}
+      addressQuery={addressQuery}
     />,
   );
 }
@@ -110,6 +111,22 @@ describe('SubnetDrilldown address rows', () => {
     state.role = 'admin';
     state.utilization = query({ data: { snapshots: [], count: 0 } });
     state.snapshotConfig = query({});
+  });
+
+  it('lists only the addresses the list search named a part of the subnet with', () => {
+    const html = drilldown('', DETAIL, '192.0.2.16/29');
+    expect(html).toContain('aria-label="History of 192.0.2.20"');
+    expect(html).not.toContain('aria-label="History of 192.0.2.30"');
+    expect(html).not.toContain('aria-label="History of 192.0.2.4"');
+    expect(html).toContain('value="192.0.2.16/29"');
+    expect(html).toContain('Allocations (1 of 3)');
+  });
+
+  it('says so when no address matches the filter, and lists all without one', () => {
+    expect(drilldown('', DETAIL, '192.0.2.200-210')).toContain('No address of this subnet matches');
+    const all = drilldown();
+    expect(all).toContain('aria-label="Filter the addresses of this subnet"');
+    expect(all).not.toContain(' of 3)');
   });
 
   it('gives every address row a History action, seen addresses included', () => {

@@ -42,8 +42,8 @@ export function EntitySelectionBar({
       <button
         type="button"
         className="btn btn-sm btn-primary"
-        disabled={muteCount === 0 || muteCount > BULK_MUTE_MAX}
-        title={muteCount === 0 ? 'Every selected row is already muted' : 'Mute the selected rows that are not muted'}
+        disabled={muteCount === 0}
+        title={muteCount === 0 ? 'Every selected row is already muted' : 'Mute the selected rows that are not muted, after one reason'}
         onClick={onMute}
       >
         Mute selected ({formatCount(muteCount)})

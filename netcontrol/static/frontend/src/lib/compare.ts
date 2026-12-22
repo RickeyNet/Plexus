@@ -64,7 +64,7 @@ export function compareSeries<T>(
     if (data.length === 0) return [];
     const i = current.findIndex((c) => c.name === s.name);
     const color = current[i]?.color ?? SERIES_COLORS[(i < 0 ? current.length : i) % SERIES_COLORS.length];
-    return [{ ...s, name: `${s.name} (previous)`, data, color, dashed: true, area: false }];
+    return [{ ...s, name: `${s.name} (previous)`, data, color, dashed: true, area: false, shifted: true }];
   });
   if (before.length === 0) return { series: current, note: `No samples in the period before, ${when}.` };
   const alone = hasPoints(current) ? '' : ' This time range has no samples.';

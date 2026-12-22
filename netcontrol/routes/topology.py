@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 import netcontrol.routes.state as state
 from netcontrol.db_errors import client_error_for
+from netcontrol.device_neighbors import name_key as _name_key
 from netcontrol.integrations.meraki.unified import external_key, external_keys
 from netcontrol.interface_rules import normalize_interface_name as _normalize_iface
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation
@@ -1418,11 +1419,6 @@ async def admin_delete_topology_stp_root_policy(policy_id: int):
 # ══════════════════════════════════════════════════════════════════════════════
 # Topology-feature routes (router - registered with require_auth + require_feature("topology"))
 # ══════════════════════════════════════════════════════════════════════════════
-
-
-def _name_key(name: str) -> str:
-    """A device name as the map matches neighbors by it (no domain, lower case)."""
-    return str(name or "").strip().lower().split(".")[0]
 
 
 # The most changes counted for a scoped caller (filtered in Python).

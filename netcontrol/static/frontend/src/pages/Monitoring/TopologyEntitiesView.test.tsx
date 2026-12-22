@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   toggle: vi.fn(),
   toggleAll: vi.fn(),
   clear: vi.fn(),
+  deselect: vi.fn(),
   buttons: [] as { children?: unknown; onClick?: () => void; disabled?: boolean }[],
   confirm: vi.fn(),
   alert: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock('@/lib/rowSelection', async (importOriginal) => {
         toggle: state.toggle,
         toggleAll: state.toggleAll,
         clear: state.clear,
+        deselect: state.deselect,
       };
     },
   };
@@ -133,6 +135,7 @@ beforeEach(() => {
   state.toggle.mockReset();
   state.toggleAll.mockReset();
   state.clear.mockReset();
+  state.deselect.mockReset();
   state.confirm.mockReset();
   state.alert.mockReset();
   state.bulkUnmute.mockReset();
@@ -183,12 +186,12 @@ describe('TopologyEntitiesView', () => {
     expect(busyButton('Unmute selected (0)')?.disabled).toBe(true);
   });
 
-  it('refuses more than 500 at once and says so', () => {
+  it('keeps Mute selected enabled past 500: it sends batches', () => {
     const many = Array.from({ length: 501 }, (_, i) => tunnelEntity(i + 1));
     pick(...many);
     const html = render(many);
-    expect(buttonHtml(html, 'Mute selected (501)')).toContain('disabled');
-    expect(html).toContain('Only 500 can be muted at once; 501 selected are not muted.');
+    expect(buttonHtml(html, 'Mute selected (501)')).not.toContain('disabled');
+    expect(html).not.toContain('can be muted at once');
   });
 
   it('confirms with the site a site mute covers, deletes each mute once, then clears the selection', async () => {

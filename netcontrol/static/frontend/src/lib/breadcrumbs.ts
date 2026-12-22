@@ -44,6 +44,7 @@ const LABELS: Record<string, string> = {
   '/change-management/deployments': 'Changes · Deployments',
   '/change-management/state': 'Changes · State Captures',
   '/change-management/maintenance': 'Changes · Maintenance',
+  '/change-management/changelog': 'Changes · Change Log',
   '/reports': 'Reports',
   '/assignments': 'Delegator · Assignments',
   '/show-commands': 'Delegator · Show Commands',
@@ -53,6 +54,8 @@ const LABELS: Record<string, string> = {
   '/jobs': 'Delegator · Assignments',
   '/playbooks': 'Delegator · Tasks',
   '/templates': 'Delegator · Instructions',
+  '/metric-compare': 'Observe · Compare metrics',
+  '/top-lists': 'Observe · Top lists',
   '/monitoring': 'Monitoring',
   // A tab's sub-tabs (/monitoring/devices/wireless) fall back to the tab's label.
   '/monitoring/devices': 'Monitoring · Devices',

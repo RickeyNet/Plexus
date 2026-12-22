@@ -6,12 +6,15 @@ import { authStatusQueryOptions, useAuthStatus } from '@/api/auth';
 import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { HeaderSearch } from '@/components/HeaderSearch';
 import { PageLoader } from '@/components/PageLoader';
 import { PathRedirect } from '@/components/PathRedirect';
+import { RequireFeature } from '@/components/RequireFeature';
 import { StarfieldCanvas } from '@/components/StarfieldCanvas';
 import { IdleTimeoutWatcher } from '@/components/IdleTimeoutWatcher';
 import { Sidebar } from '@/components/Sidebar';
 import { TimeRangeBar } from '@/components/TimeRangeBar';
+import { TopBar } from '@/components/TopBar';
 import { hasTimeRange } from '@/lib/timeRangeMap';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { UserMenu } from '@/components/UserMenu';
@@ -19,6 +22,7 @@ import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { DEVICE_ROUTE } from '@/lib/devicePath';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { clearSessionCaches } from '@/lib/queryClient';
+import { useNewUi } from '@/lib/useNewUi';
 import { Login } from '@/pages/Login/Login';
 import { MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
 import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
@@ -51,6 +55,8 @@ const Sync = lazy(() => pageLoaders.sync().then(m => ({ default: m.Sync })));
 const Software = lazy(() => pageLoaders.software().then(m => ({ default: m.Software })));
 const Jobs = lazy(() => pageLoaders.jobs().then(m => ({ default: m.Jobs })));
 const Lab = lazy(() => pageLoaders.lab().then(m => ({ default: m.Lab })));
+const TopLists = lazy(() => pageLoaders.topLists().then(m => ({ default: m.TopLists })));
+const MetricCompare = lazy(() => pageLoaders.metricCompare().then(m => ({ default: m.MetricCompare })));
 const Monitoring = lazy(() => pageLoaders.monitoring().then(m => ({ default: m.Monitoring })));
 const NetworkTools = lazy(() => pageLoaders.networkTools().then(m => ({ default: m.NetworkTools })));
 const PluginPage = lazy(() => pageLoaders.pluginPage().then(m => ({ default: m.PluginPage })));
@@ -59,6 +65,14 @@ const Settings = lazy(() => pageLoaders.settings().then(m => ({ default: m.Setti
 const Topology = lazy(() => pageLoaders.topology().then(m => ({ default: m.Topology })));
 const Virtualization = lazy(() => pageLoaders.virtualization().then(m => ({ default: m.Virtualization })));
 const Organization = lazy(() => pageLoaders.organization().then(m => ({ default: m.Organization })));
+
+// New interface: form and dashboard pages sit in a centred column at most
+// 1280px wide (style.css, "Page area"); tables, maps and canvases stay full width.
+const NARROW_PAGE_PREFIXES = ['/dashboards', '/settings', '/help', '/credentials'];
+function pageWidth(pathname: string): 'narrow' | 'full' {
+  if (pathname === '/') return 'narrow';
+  return NARROW_PAGE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/')) ? 'narrow' : 'full';
+}
 
 function Breadcrumb() {
   const { pathname } = useLocation();
@@ -105,6 +119,7 @@ export function App() {
   const qc = useQueryClient();
   const { data: auth, isLoading } = useAuthStatus();
   const { pathname } = useLocation();
+  const newUi = useNewUi();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
@@ -168,34 +183,42 @@ export function App() {
     <div className="app-container">
       <AppBackground />
 
-      <button
-        className="hamburger-btn"
-        aria-label="Toggle navigation"
-        onClick={() => setMobileOpen((v) => !v)}
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <line x1="3" y1="6" x2="21" y2="6" />
-          <line x1="3" y1="12" x2="21" y2="12" />
-          <line x1="3" y1="18" x2="21" y2="18" />
-        </svg>
-      </button>
-      <div
-        className={`sidebar-backdrop${mobileOpen ? ' visible' : ''}`}
-        onClick={() => setMobileOpen(false)}
-      />
+      {newUi ? (
+        <TopBar username={username} onOpenUserMenu={() => setUserMenuOpen(true)} />
+      ) : (
+        <>
+          <button
+            className="hamburger-btn"
+            aria-label="Toggle navigation"
+            onClick={() => setMobileOpen((v) => !v)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+          <div
+            className={`sidebar-backdrop${mobileOpen ? ' visible' : ''}`}
+            onClick={() => setMobileOpen(false)}
+          />
 
-      <Sidebar
-        username={username}
-        mobileOpen={mobileOpen}
-        onMobileClose={() => setMobileOpen(false)}
-        onOpenUserMenu={() => setUserMenuOpen(true)}
-      />
+          <Sidebar
+            username={username}
+            mobileOpen={mobileOpen}
+            onMobileClose={() => setMobileOpen(false)}
+            onOpenUserMenu={() => setUserMenuOpen(true)}
+          />
+        </>
+      )}
 
-      <main className="main-content">
+      <main className="main-content" data-page-width={newUi ? pageWidth(pathname) : undefined}>
         {/* One band: where you are on the left, the metric range on the right. */}
+        {/* The new Dashboard puts its range in its own header bar. */}
         <div className="shell-topbar">
           <Breadcrumb />
-          <MetricTimeRangeBar />
+          {!newUi && <HeaderSearch />}
+          {!(newUi && pathname === '/') && <MetricTimeRangeBar />}
         </div>
         <UpdateBanner />
         <ErrorBoundary resetKey={pathname}>
@@ -206,6 +229,8 @@ export function App() {
           <Route path="/dashboards/:id" element={<DashboardViewer />} />
           <Route path={DEVICE_ROUTE} element={<DeviceDetail />} />
           <Route path="/lab" element={<Lab />} />
+          <Route path="/metric-compare" element={<MetricCompare />} />
+          <Route path="/top-lists" element={<RequireFeature feature="dashboard" title="Top lists"><TopLists /></RequireFeature>} />
           {/* Network Tools: MAC Tracking (default) and Traffic Analysis tabs.
               Their old standalone paths redirect to the matching tab. */}
           {/* Network Tools: /network-tools/<tab>, and /network-tools/traffic/<view>

@@ -23,11 +23,13 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.like import search_clause
 
 __all__ = [
     "create_cloud_account",
     "get_cloud_account",
     "list_cloud_accounts",
+    "search_cloud_entities",
     "update_cloud_account",
     "delete_cloud_account",
     "reencrypt_legacy_cloud_auth_configs",
@@ -679,6 +681,41 @@ async def get_cloud_policy_effective_views(
             tuple(params),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def search_cloud_entities(search: str, *, limit: int = 8) -> list[dict]:
+    """Cloud accounts (by name or account identifier) and discovered cloud
+    resources (by name, resource id or CIDR) containing ``search`` (any
+    case): rows of ``entity`` (``account`` or ``resource``), ``id``,
+    ``name``, ``provider``, ``resource_type`` (resources) and
+    ``account_name``, at most ``limit`` of each, by name. No credentials."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    cap = max(1, int(limit))
+    acc_params: list = []
+    acc_where = search_clause(("name", "account_identifier"), text, acc_params)
+    res_params: list = []
+    res_where = search_clause(("cr.name", "cr.resource_uid", "cr.cidr"), text, res_params)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT 'account' AS entity, id, name, provider, '' AS resource_type, '' AS account_name"  # nosec B608
+            " FROM cloud_accounts WHERE " + acc_where + " ORDER BY name, id LIMIT ?",
+            (*acc_params, cap),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        cursor = await db.execute(
+            "SELECT 'resource' AS entity, cr.id, COALESCE(NULLIF(cr.name, ''), cr.resource_uid) AS name,"  # nosec B608
+            " cr.provider, cr.resource_type, ca.name AS account_name"
+            " FROM cloud_resources cr JOIN cloud_accounts ca ON ca.id = cr.account_id"
+            " WHERE " + res_where + " ORDER BY name, cr.id LIMIT ?",
+            (*res_params, cap),
+        )
+        rows.extend(rows_to_list(await cursor.fetchall()))
+        return rows
     finally:
         await db.close()
 

@@ -87,6 +87,7 @@ export function TopologyEntitiesView({ entities }: { entities: readonly Topology
           targets={muting.targets}
           onClose={() => setMuting(null)}
           onMuted={muting.fromSelection ? selection.clear : undefined}
+          onBatchMuted={muting.fromSelection ? (done) => selection.deselect(done.map(topologyEntityKey)) : undefined}
         />
       )}
     </>

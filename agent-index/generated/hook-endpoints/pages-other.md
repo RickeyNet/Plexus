@@ -4,6 +4,11 @@
 
 Modules imported mostly by `pages-other` files. Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/metricCompare.ts
+
+- `useCompareData`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query`; `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/MetricCompare/MetricCompare.tsx`
+- `useCompareMarks`: `GET /api/monitoring/hosts/{hostId}/alert-marks` → `netcontrol/routes/monitoring.py:monitoring_host_alert_marks`; `GET /api/config-drift/hosts/{hostId}/change-marks` → `netcontrol/routes/config_drift.py:host_config_change_marks`; `GET /api/deployments/hosts/{hostId}/marks` → `netcontrol/routes/deployments.py:host_deployment_marks` · used by `pages/MetricCompare/MetricCompare.tsx`
+
 ## netcontrol/static/frontend/src/api/stateCaptures.ts
 
 - `useStateCaptures`: `GET /api/state-captures` → `netcontrol/routes/state_captures.py:list_captures` · used by `pages/StateCaptures/StateCapturesTab.tsx`

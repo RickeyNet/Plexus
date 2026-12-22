@@ -24,7 +24,10 @@ description: Use when a Plexus GitHub Actions CI run fails, when the user pastes
    root. A job stops at its first red step, so run every later step of that job
    too. `build-test` order: locks, compose, shellcheck, systemd, `ruff check .`,
    `mypy netcontrol templates`, update check, wiki, agent index, rule check,
-   pip-audit, SBOM, bandit, pytest with coverage, `tools/coverage_gate.py`.
+   pip-audit, SBOM, bandit, the shards' combined coverage, `tools/coverage_gate.py`.
+   The suite itself runs in four `test-shard` jobs (`PLEXUS_TEST_SHARD=<k>/4`,
+   `tests/ci_shards.py`): a failed test is in that shard's log, and `build-test`
+   then fails at "Test shards passed".
 3. pytest: use the `pytest` console script, not `python -m pytest`. Exit 1 is
    failures, 2 a collection error, 4 a usage or conftest import error, 5 nothing
    collected. `PLEXUS_TEST_PG_URL` must name a database ending in `_test`;

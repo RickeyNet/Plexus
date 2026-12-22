@@ -8,7 +8,7 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `playbooks`, `playbooks.write`.
 - Routes: `netcontrol/routes/playbooks.py` 6 routes `/api/playbooks` (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/assignments`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Jobs/Jobs.tsx`: tab `tasks`; `pages/Jobs/PlaybooksTab.tsx`: `canWriteFeature` (`playbooks.write`)
+- Frontend: `components/navItems.tsx`: nav `/assignments`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Jobs/Jobs.tsx`: tab `tasks`; `pages/Jobs/PlaybooksTab.tsx`: `canWriteFeature` (`playbooks.write`)
 
 ## `reports` (Reports)
 
@@ -16,13 +16,13 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 - Note: Reports, the audit and bandwidth billing: read with reports (which also generates and saves reports); audit runs, schedules and overrides and billing circuits…
 - Routes: `netcontrol/routes/audit.py` 17 routes `/api/audit`, `/api/hosts` (`require_feature_method`); `netcontrol/routes/billing.py` 13 routes `/api/billing` (`require_feature_method`); `netcontrol/routes/graph_export.py` 3 routes `/api/graph-image`, `/api/graphs` (`require_feature`); `netcontrol/routes/network_objects.py` 1 route `/api/hosts` (`require_feature`); `netcontrol/routes/reporting.py` 22 routes `/api/reports` (`require_feature`)
 - Checks: `netcontrol/graphql_api/schema.py`: `Host.interface_addresses`, `Host.interfaces`, `Host.vlans`
-- Frontend: `components/Sidebar.tsx`: nav `/compliance`, nav `/reports`; `pages/Audit/Audit.tsx`: `canWriteFeature` (`reports.write`); `pages/Circuits/CircuitModal.tsx`: `canUseFeature`; `pages/Compliance/Compliance.tsx`: tab `audit`; `pages/Inventory/HostPanel.tsx`: tab `audit`, tab `interfaces`, tab `vlans`; `pages/Reports/BillingTab.tsx`: `canWriteFeature` (`reports.write`)
+- Frontend: `components/navItems.tsx`: nav `/compliance`, nav `/reports`; `pages/Audit/Audit.tsx`: `canWriteFeature` (`reports.write`); `pages/Circuits/CircuitModal.tsx`: `canUseFeature`; `pages/Compliance/Compliance.tsx`: tab `audit`; `pages/Inventory/HostPanel.tsx`: tab `audit`, tab `interfaces`, tab `vlans`; `pages/Reports/BillingTab.tsx`: `canWriteFeature` (`reports.write`)
 
 ## `risk-analysis` (Risk Analysis)
 
 - Registry: gateable, writable; in nav. Permissions: `risk-analysis`, `risk-analysis.write`.
 - Routes: `netcontrol/routes/risk_analysis.py` 7 routes `/api/risk-analysis` (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`; `pages/ChangeManagement/ChangeManagement.tsx`: tab `risk`
+- Frontend: `components/navItems.tsx`: nav `/change-management`; `pages/ChangeManagement/ChangeManagement.tsx`: tab `risk`
 
 ## `routing` (Routing)
 
@@ -30,7 +30,7 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 - Note: Routing objects (intended BGP state): read with routing, change with routing.write (docs/routing.md).
 - Routes: `netcontrol/routes/routing.py` 23 routes `/api/routing` (`require_feature_method`)
 - Checks: `netcontrol/graphql_api/models.py`: `AutonomousSystem.peerings`, `AutonomousSystem.routing_instances`, `BgpPeering.remote_autonomous_system`, `BgpPeering.routing_instance` +8 more; `netcontrol/graphql_api/schema.py`: `Host.bgp_peerings`, `Host.routing_instances`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/routing`; `pages/Routing/routingHooks.ts`: `canWriteFeature` (`routing.write`), `feature_access`
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/routing`; `pages/Routing/routingHooks.ts`: `canWriteFeature` (`routing.write`), `feature_access`
 
 ## `secrets-providers` (Secrets Providers)
 
@@ -43,41 +43,41 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 - Registry: gateable, writable; in nav. Permissions: `software`, `software.write`.
 - Routes: `netcontrol/routes/software.py` 19 routes `/api/software` (`require_feature_method`); `netcontrol/routes/software_eol.py` 5 routes `/api/software` (`require_feature_method`)
 - Checks: `netcontrol/dashboard_checks.py`: `CHECK_SECTION_FEATURES`, `dashboard_checks`; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/software`; `pages/Software/Software.tsx`: `canWriteFeature` (`software.write`), tab `versions`
+- Frontend: `components/navItems.tsx`: nav `/software`; `pages/Software/Software.tsx`: `canWriteFeature` (`software.write`), tab `versions`
 
 ## `sync` (Sync)
 
 - Registry: gateable, writable; in nav. Permissions: `sync`, `sync.write`.
 - Note: Sync with NetBox, Nautobot and ServiceNow: read with sync, jobs changed and run with sync.write (docs/sync-framework.md).
 - Routes: `netcontrol/routes/sync.py` 12 routes `/api/sync` (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/sync`; `pages/Sync/hooks.ts`: `canWriteFeature` (`sync.write`)
+- Frontend: `components/navItems.tsx`: nav `/sync`; `pages/Sync/hooks.ts`: `canWriteFeature` (`sync.write`)
 
 ## `templates` (Templates)
 
 - Registry: gateable, writable; in nav. Permissions: `templates`, `templates.write`.
 - Routes: `netcontrol/routes/templates.py` 5 routes `/api/templates` (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/assignments`; `pages/Jobs/Jobs.tsx`: tab `instructions`
+- Frontend: `components/navItems.tsx`: nav `/assignments`; `pages/Jobs/Jobs.tsx`: tab `instructions`
 
 ## `topology` (Topology)
 
 - Registry: gateable, writable; in nav. Permissions: `topology`, `topology.write`.
-- Routes: `netcontrol/routes/inventory_collection.py` 1 route `/api/topology` (`require_feature_method`); `netcontrol/routes/meraki_topology.py` 27 routes `/api/sources`, `/api/topology` (`require_feature_method`); `netcontrol/routes/saved_paths.py` 9 routes `/api/topology` (`require_feature_method`); `netcontrol/routes/source_import.py` 3 routes `/api/sources` (`require_feature_method`); `netcontrol/routes/tool_history.py` 4 routes `/api/topology` (`require_feature`); `netcontrol/routes/topology.py` 19 routes `/api/topology` (`require_feature_method`)
+- Routes: `netcontrol/routes/inventory_collection.py` 1 route `/api/topology` (`require_feature_method`); `netcontrol/routes/meraki_topology.py` 27 routes `/api/sources`, `/api/topology` (`require_feature_method`); `netcontrol/routes/saved_paths.py` 9 routes `/api/topology` (`require_feature_method`); `netcontrol/routes/source_import.py` 3 routes `/api/sources` (`require_feature_method`); `netcontrol/routes/tool_history.py` 4 routes `/api/topology` (`require_feature`); `netcontrol/routes/topology.py` 19 routes `/api/topology` (`require_feature_method`); `netcontrol/routes/topology_views.py` 3 routes `/api/topology` (`require_feature`)
 - Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/geo_aps.py`: `_reads_sources`, `_require_source`, `get_meraki_floor_import_api`, `list_meraki_floor_networks_api` +1 more
-- Frontend: `components/Sidebar.tsx`: nav `/network-tools`, nav `/topology`; `components/TracePathLink.tsx`: `canUseFeature`; `lib/addSource.ts`: `canUseFeature`; `pages/Dashboard/Dashboard.tsx`: `canUseFeature`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Inventory/HostPanel.tsx`: `canUseFeature`; `pages/NetworkTools/ApPlanner/ApPlanner.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `reachability`, tab `summarize`; `pages/Topology/SavedPathsModal.tsx`: `canWriteFeature` (`topology.write`); `pages/Topology/SourcesModal.tsx`: `canWriteFeature` (`topology.write`); `pages/Topology/Topology.tsx`: `canWriteFeature` (`topology.write`)
+- Frontend: `components/TracePathLink.tsx`: `canUseFeature`; `components/navItems.tsx`: nav `/network-tools`, nav `/topology`; `lib/addSource.ts`: `canUseFeature`; `pages/Dashboard/Dashboard.tsx`: `canUseFeature`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Inventory/HostPanel.tsx`: `canUseFeature`; `pages/NetworkTools/ApPlanner/ApPlanner.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `reachability`, tab `summarize`; `pages/Topology/SavedPathsModal.tsx`: `canWriteFeature` (`topology.write`); `pages/Topology/SourcesModal.tsx`: `canWriteFeature` (`topology.write`); `pages/Topology/Topology.tsx`: `canWriteFeature` (`topology.write`)
 
 ## `traffic-analysis` (Traffic Analysis)
 
 - Registry: gateable, read only (no `.write`); in nav. Permissions: `traffic-analysis`.
 - Routes: `netcontrol/routes/flow_collector.py` 10 routes `/api/flows` (`require_feature`)
 - Checks: `netcontrol/mcp/tools/traffic.py`: `(module)`
-- Frontend: `components/Sidebar.tsx`: nav `/network-tools`; `pages/Dashboard/useSetupGuide.ts`: `canUseFeature`; `pages/Monitoring/AlertDetail.tsx`: `canUseFeature`; `pages/Monitoring/QosTopDropsPanel.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `traffic`
+- Frontend: `components/navItems.tsx`: nav `/network-tools`; `pages/Dashboard/useSetupGuide.ts`: `canUseFeature`; `pages/Monitoring/AlertDetail.tsx`: `canUseFeature`; `pages/Monitoring/QosTopDropsPanel.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `traffic`
 
 ## `upgrades` (Software Upgrades)
 
 - Registry: gateable, writable; in nav. Permissions: `upgrades`, `upgrades.write`.
 - Routes: `netcontrol/routes/upgrades.py` 18 routes `/api/upgrades` (`require_feature_method`)
 - Checks: `netcontrol/routes/upgrades.py`: `upgrade_websocket`
-- Frontend: `components/Sidebar.tsx`: nav `/software`; `pages/Software/Software.tsx`: tab `upgrades`
+- Frontend: `components/navItems.tsx`: nav `/software`; `pages/Software/Software.tsx`: tab `upgrades`
 
 ## `virtualization` (Virtualization)
 
@@ -85,4 +85,4 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 - Note: Clusters and virtual machines: read with virtualization, change with virtualization.write (docs/virtualization.md).
 - Routes: `netcontrol/routes/virtualization.py` 28 routes `/api/virtualization` (`require_feature_method`)
 - Checks: `netcontrol/graphql_api/models.py`: `Cluster.hosts`, `Cluster.virtual_machines`, `DeviceRole.virtual_machines`, `ModelQuery.cluster` +9 more; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/virtualization`; `pages/Virtualization/HostClusters.tsx`: `canUseFeature`; `pages/Virtualization/virtualizationHooks.ts`: `canWriteFeature` (`virtualization.write`)
+- Frontend: `components/navItems.tsx`: nav `/change-management`, nav `/virtualization`; `pages/Virtualization/HostClusters.tsx`: `canUseFeature`; `pages/Virtualization/virtualizationHooks.ts`: `canWriteFeature` (`virtualization.write`)

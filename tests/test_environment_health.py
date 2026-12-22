@@ -434,6 +434,9 @@ async def test_cisco_optics_thresholds_reading_and_port():
         f"{env.ENT_SENSOR_VALUE}.21": 5,
         f"{ALIAS}.20.0": "1.3.6.1.2.1.2.2.1.1.10",
         f"{ALIAS}.21.0": "1.3.6.1.2.1.2.2.1.1.11",
+        f"{ALIAS}.22.0": "1.3.6.1.2.1.2.2.1.1.12",
+        f"{sh.IF_NAME}.10": "Te1/1/1",
+        f"{sh.IF_NAME}.12": "Te1/1/3",
         f"{sh.IF_ADMIN_STATUS}.10": 1,
         f"{sh.IF_ADMIN_STATUS}.11": 2,
     }
@@ -445,12 +448,15 @@ async def test_cisco_optics_thresholds_reading_and_port():
     checks = sh.alert_checks(env.OPTICS, 6, status)
     assert [(c["dedup_key"], c["message"], c["severity"]) for c in checks] == [
         ("6:optic_level_alarm:20", "Te1/1/1 Receive Power Sensor (-31.2 dBm) is below its major threshold", "critical"),
-        ("6:optic_level_alarm:22", "Optic 22 is past a threshold", "warning"),
+        ("6:optic_level_alarm:22", "Optic 22 on Te1/1/3 is past a threshold", "warning"),
     ]
     shut = next(i for i in status["items"] if i["index"] == "21")
     assert shut["status"] == "above its critical threshold, interface admin down"
-    # The interface's name is not asked: the sensor's own name carries it.
-    assert not any(oid.startswith(sh.IF_NAME) for oid in agent.asked())
+    # A sensor named without its port gets the port's name; one that has it keeps its name.
+    assert [i["name"] for i in status["items"] if i["index"] in ("20", "22")] == [
+        "Te1/1/1 Receive Power Sensor",
+        "Optic 22 on Te1/1/3",
+    ]
 
 
 async def test_entity_state_optics_by_name_and_port():

@@ -953,6 +953,29 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         ),
         *_fsx(core, apps),
         *_services(core, edge, apps),
+        # Every network interface of prod-core-vpc, as one unfiltered
+        # DescribeNetworkInterfaces lists them: app-server-1's own (its
+        # instance already holds the address) and one of a service whose
+        # permissions the account lacks, which only this record places.
+        *collect.vpc_network_interfaces_resources(
+            [
+                {
+                    **_eni("eni-0a99001a", "subnet-0c0re0a", "10.200.10.21"),
+                    "VpcId": core,
+                    "Description": "Primary network interface",
+                    "InterfaceType": "interface",
+                },
+                {
+                    **_eni("eni-0c0re0dw01", "subnet-0c0re0a", "10.200.10.140"),
+                    "VpcId": core,
+                    "Description": "RedshiftNetworkInterface",
+                    "InterfaceType": "interface",
+                    "RequesterManaged": True,
+                    "RequesterId": "amazon-redshift",
+                },
+            ],
+            _R1,
+        ),
     ]
     connections = [
         _conn(

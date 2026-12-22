@@ -1,5 +1,6 @@
-import type { DashboardGroup, DashboardVariable, DeviceHealth, MetricSample } from '@/api/dashboard';
+import type { CustomDashboard, DashboardGroup, DashboardVariable, DeviceHealth, MetricSample } from '@/api/dashboard';
 import { parseJsonObject } from '@/lib/json';
+import { METRIC_LABELS, withCurrentOption } from '@/lib/metricCatalog';
 import { compareDate, compareNumber, compareText, type Comparator, type SortDir } from '@/lib/useTableSort';
 
 // Anchor ids the CriticalIssuesBanner rows and the count links
@@ -250,8 +251,18 @@ export function deviceRowKeys(devices: readonly DeviceHealth[]): string[] {
 /** What a panel charts, as stored in its `metric_query_json`. */
 export interface PanelMetricQuery {
   metric?: string;
+  /** Line panels: further metrics drawn with `metric` (at most 3); absent on a single-metric panel. */
+  metrics?: string[];
   host?: string;
   group?: string;
+  /** Top list panels: how many hosts to rank (1-25), and which end. */
+  limit?: number;
+  order?: 'desc' | 'asc';
+  /** Alert list panels: the severity kept ('' for every one) and the alert state kept. */
+  severity?: string;
+  state?: string;
+  /** Text panels: the note shown, plain text. */
+  text?: string;
 }
 
 /** A panel's stored query; empty when the text is missing or holds no JSON object. */
@@ -263,8 +274,167 @@ export function parsePanelQuery(json: string | null | undefined): PanelMetricQue
  * The query a panel form saves: the stored query with the form's metric and
  * host over it, so a key the form does not edit (`group`) is kept.
  */
-export function panelQueryJson(stored: string | null | undefined, metric: string, host: string): string {
-  return JSON.stringify({ ...parsePanelQuery(stored), metric: metric.trim() || 'cpu_percent', host: host.trim() || '*' });
+export function panelQueryJson(
+  stored: string | null | undefined,
+  metric: string,
+  host: string,
+  extra: { metrics?: string[]; group?: string; limit?: number; order?: 'desc' | 'asc'; severity?: string; state?: string; text?: string } = {},
+): string {
+  const query: PanelMetricQuery = { ...parsePanelQuery(stored), metric: metric.trim() || 'cpu_percent', host: host.trim() || '*' };
+  // The group is only replaced when the form shows it; a blank one means every group.
+  if (extra.group !== undefined) {
+    if (extra.group.trim()) query.group = extra.group.trim();
+    else delete query.group;
+  }
+  if (extra.metrics !== undefined) {
+    const more = panelExtraMetrics({ metric: query.metric, metrics: extra.metrics });
+    if (more.length) query.metrics = more;
+    else delete query.metrics;
+  }
+  if (extra.limit !== undefined) query.limit = extra.limit;
+  if (extra.order !== undefined) query.order = extra.order;
+  if (extra.severity !== undefined) {
+    if (extra.severity) query.severity = extra.severity;
+    else delete query.severity;
+  }
+  if (extra.state !== undefined) query.state = extra.state;
+  if (extra.text !== undefined) query.text = extra.text;
+  return JSON.stringify(query);
+}
+
+/** The most metrics besides the first that a line panel draws. */
+export const PANEL_MAX_EXTRA_METRICS = 3;
+
+/**
+ * The further metrics of a line panel: text entries only, trimmed, each once,
+ * never the panel's first metric, cut to three. A panel saved before several
+ * metrics were allowed, or with a malformed `metrics`, gives none.
+ */
+export function panelExtraMetrics(query: Pick<PanelMetricQuery, 'metric' | 'metrics'>): string[] {
+  if (!Array.isArray(query.metrics)) return [];
+  const first = (query.metric ?? '').trim() || 'cpu_percent';
+  const out: string[] = [];
+  for (const m of query.metrics) {
+    const name = typeof m === 'string' ? m.trim() : '';
+    if (name && name !== first && !out.includes(name)) out.push(name);
+  }
+  return out.slice(0, PANEL_MAX_EXTRA_METRICS);
+}
+
+/** The most characters a text panel keeps. */
+export const TEXT_PANEL_MAX_LENGTH = 2000;
+
+/** What a text panel shows: the saved text as it is (never trimmed or parsed), cut to the limit; empty when none is saved. */
+export function textPanelText(value: unknown): string {
+  return typeof value === 'string' ? value.slice(0, TEXT_PANEL_MAX_LENGTH) : '';
+}
+
+export const TOP_LIST_DEFAULT_LIMIT = 10;
+export const TOP_LIST_MAX_LIMIT = 25;
+
+/** The number of rows a top list shows: a whole number from 1 to 25, else 10. */
+export function topListLimit(limit: unknown): number {
+  const n = typeof limit === 'number' ? limit : Number(limit);
+  if (!Number.isInteger(n) || n < 1) return TOP_LIST_DEFAULT_LIMIT;
+  return Math.min(n, TOP_LIST_MAX_LIMIT);
+}
+
+/** The alert states an alert list panel can keep, as the Alerts list's State filter names them. */
+export const ALERT_LIST_STATES = [
+  { value: 'unresolved', label: 'Open and acknowledged' },
+  { value: 'open', label: 'Open only' },
+  { value: 'acknowledged', label: 'Acknowledged only' },
+  { value: 'resolved', label: 'Resolved' },
+] as const;
+export const ALERT_LIST_SEVERITIES = ['critical', 'warning', 'info'] as const;
+
+export type AlertListState = (typeof ALERT_LIST_STATES)[number]['value'];
+
+/** The state an alert list panel keeps: a known one, else every unresolved alert. */
+export function alertListState(state: unknown): AlertListState {
+  return ALERT_LIST_STATES.find((s) => s.value === state)?.value ?? 'unresolved';
+}
+
+/** The severity an alert list panel keeps: a known one, else '' (every severity). */
+export function alertListSeverity(severity: unknown): string {
+  return ALERT_LIST_SEVERITIES.find((s) => s === severity) ?? '';
+}
+
+/**
+ * What an alert list panel asks the alerts list for. Host is an inventory id
+ * (`*`, blank or anything else: every host); the server keeps only the
+ * alerts the account may see, so a panel never widens what a user can read.
+ */
+export function alertListQuery(
+  query: PanelMetricQuery,
+  host: string,
+): { host_id: number | null; severity: string; state: AlertListState; limit: number } {
+  const id = /^\d+$/.test(host.trim()) ? Number(host) : null;
+  return {
+    host_id: id != null && id > 0 ? id : null,
+    severity: alertListSeverity(query.severity),
+    state: alertListState(query.state),
+    limit: topListLimit(query.limit),
+  };
+}
+
+/**
+ * What a status panel shows: the devices in its host and group scope, each in
+ * the health status the Devices panel gives it, the count per status, and the
+ * worst `limit` devices first. A device with no health known counts as Unknown, so a
+ * saved panel shows what the last poll left unknown (no ping reply and no
+ * SNMP health), and a device never polled, as Unknown. Callers pass the polled
+ * devices and the Dashboard summary's `unpolled_devices` together. `host` and `group` are
+ * inventory ids; `*`, blank or anything else means every one.
+ */
+export function statusPanelDevices(
+  devices: readonly DeviceHealth[],
+  host: string,
+  group: string | null,
+  limit: unknown,
+): { counts: Record<HealthStatus, number>; total: number; rows: { device: DeviceHealth; status: HealthStatus }[] } {
+  const hostId = /^\d+$/.test(host.trim()) ? Number(host) : null;
+  const groupId = group != null && /^\d+$/.test(group.trim()) ? Number(group) : null;
+  const scoped = devices.filter(
+    (d) => (hostId == null || d.host_id === hostId) && (groupId == null || d.group_id === groupId),
+  );
+  const rows = scoped
+    .map((device) => ({ device, status: classifyDeviceHealth(device) }))
+    .sort(
+      (a, b) =>
+        SEVERITY_ORDER[a.status] - SEVERITY_ORDER[b.status] ||
+        (a.device.hostname ?? '').localeCompare(b.device.hostname ?? ''),
+    );
+  return { counts: countDeviceHealth(scoped), total: scoped.length, rows: rows.slice(0, topListLimit(limit)) };
+}
+
+export interface RankedHost {
+  hostId: number | null;
+  name: string;
+  value: number;
+}
+
+/**
+ * Hosts ranked by the mean of their samples in the range: highest first, or
+ * lowest first with `asc`, cut to `limit`. A host with no valued sample is
+ * left out; ties keep the host name order so a refresh does not shuffle rows.
+ */
+export function rankHosts(items: readonly MetricSample[], limit: unknown, order?: string): RankedHost[] {
+  const byHost = new Map<string, { hostId: number | null; samples: MetricSample[] }>();
+  for (const d of items) {
+    const name = d.hostname ?? `host-${d.host_id ?? '?'}`;
+    const entry = byHost.get(name) ?? { hostId: d.host_id ?? null, samples: [] };
+    entry.samples.push(d);
+    byHost.set(name, entry);
+  }
+  const ranked: RankedHost[] = [];
+  for (const [name, { hostId, samples }] of byHost) {
+    const value = meanSampleValue(samples);
+    if (value != null) ranked.push({ hostId, name, value });
+  }
+  const dir = order === 'asc' ? 1 : -1;
+  ranked.sort((a, b) => dir * (a.value - b.value) || a.name.localeCompare(b.name));
+  return ranked.slice(0, topListLimit(limit));
 }
 
 /**
@@ -363,4 +533,27 @@ export function panelHosts(items: readonly MetricSample[]): { hostId: number | n
     if (!seen.has(name)) seen.set(name, d.host_id ?? null);
   }
   return [...seen].map(([name, hostId]) => ({ hostId, name }));
+}
+
+/**
+ * The options of the panel metric picker: the readable built-in metrics, then
+ * the custom ones, then the panel's own metric when it is none of them (an
+ * older panel, or one saved through the API), so editing it keeps its metric.
+ */
+export function panelMetricOptions(
+  custom: readonly { value: string; label: string }[],
+  current: string,
+): { value: string; label: string }[] {
+  const options = METRIC_LABELS.map(([value, label]) => ({ value, label: `${label} (${value})` }));
+  for (const c of custom) if (!options.some((o) => o.value === c.value)) options.push({ value: c.value, label: c.label });
+  return withCurrentOption(options, current.trim());
+}
+
+/** Who shares a custom dashboard, for the list and its page: its owner for a
+ *  viewer, "Shared" for those who may change it, '' when it is private. */
+export function sharingNote(d: Pick<CustomDashboard, 'can_edit' | 'owner' | 'shared_with'>): string {
+  if (d.can_edit === false) return `Shared by ${d.owner || 'an admin'} (view only)`;
+  // The admin role alone adds nobody: admins see every dashboard.
+  const shared = d.shared_with?.groups.length || d.shared_with?.roles.includes('user');
+  return shared ? 'Shared with other users' : '';
 }

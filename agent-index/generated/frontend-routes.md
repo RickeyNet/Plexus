@@ -8,6 +8,8 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/dashboards` → `CustomDashboards` (`@/pages/Dashboard/CustomDashboards`)
 - `/dashboards/:id` → `DashboardViewer` (`@/pages/Dashboard/DashboardViewer`)
 - `/lab` → `Lab` (`@/pages/Lab`)
+- `/metric-compare` → `MetricCompare` (`@/pages/MetricCompare/MetricCompare`)
+- `/top-lists` → `RequireFeature` (`@/components/RequireFeature`)
 - `/network-tools/:tab?/:sub?` → `NetworkTools` (`@/pages/NetworkTools/NetworkTools`)
 - `/mac-tracking` → redirect to `/network-tools`
 - `/traffic-analysis` → redirect to `/network-tools/traffic`

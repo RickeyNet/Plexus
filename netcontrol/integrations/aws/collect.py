@@ -31,6 +31,7 @@ from netcontrol.integrations.aws.normalize import (
     FSX_TYPE,
     LOAD_BALANCER_TYPE,
     MSK_TYPE,
+    NETWORK_INTERFACES_TYPE,
     OPENSEARCH_TYPE,
     RDS_CLUSTER_TYPE,
     RDS_INSTANCE_TYPE,
@@ -553,6 +554,78 @@ def network_interfaces_by_description(enis: list[dict]) -> dict[str, list[dict]]
         if isinstance(eni, dict) and _t(eni.get("NetworkInterfaceId")):
             found.setdefault(_t(eni.get("Description")), []).append(_interface(eni))
     return found
+
+
+def network_interfaces_matching(enis: list[dict], filter_name: str, values: Any) -> list[dict]:
+    """The ``DescribeNetworkInterfaces`` items of ``enis`` that the EC2 filter
+    ``filter_name`` (``network-interface-id`` or ``description``) with
+    ``values`` would answer: what the per-service lookups ask for, served
+    from the one unfiltered read of the region."""
+    key = {"network-interface-id": "NetworkInterfaceId", "description": "Description"}.get(filter_name)
+    wanted = {_t(v) for v in values or [] if _t(v)}
+    if key is None:
+        raise ValueError(f"unsupported network interface filter {filter_name!r}")
+    return [eni for eni in enis if isinstance(eni, dict) and _t(eni.get(key)) in wanted]
+
+
+# What a description of one interface keeps: AWS allows 255 characters.
+_DESCRIPTION_MAX = 120
+
+
+def _interface_addresses(eni: dict) -> list[str]:
+    """Every private IPv4 and IPv6 address of an ENI, each once."""
+    found: list[str] = []
+    for value in (
+        eni.get("PrivateIpAddress"),
+        *[(item or {}).get("PrivateIpAddress") for item in eni.get("PrivateIpAddresses") or []],
+        *[(item or {}).get("Ipv6Address") for item in eni.get("Ipv6Addresses") or []],
+    ):
+        if _t(value) and _t(value) not in found:
+            found.append(_t(value))
+    return found
+
+
+def vpc_network_interfaces_resources(enis: list[dict], region: str) -> list[dict]:
+    """One compact record per VPC (``NETWORK_INTERFACES_TYPE``) of the private
+    addresses of every network interface ``DescribeNetworkInterfaces``
+    listed, whatever made it (an instance, a load balancer, a Redshift
+    cluster, a Lambda function...): in AWS every private address in use is
+    an interface's, so the trace can tell which VPC a server named only by
+    DNS is in without the permissions of its service
+    (``Reachability.interfaces_at``).
+
+    Each interface keeps its ``id``, addresses (``ips``) and, when AWS
+    gives them, ``subnet_id``, ``description``, ``type`` (``InterfaceType``)
+    and ``requester`` (``RequesterId`` of an interface a service manages).
+    Nothing else: an account can have thousands. Not a map entity: the
+    normaliser draws and indexes nothing from it."""
+    by_vpc: dict[str, list[dict]] = {}
+    for eni in enis:
+        if not isinstance(eni, dict):
+            continue
+        eni_id, vpc_id, ips = _t(eni.get("NetworkInterfaceId")), _t(eni.get("VpcId")), _interface_addresses(eni)
+        if not eni_id or not vpc_id or not ips:
+            continue
+        record: dict[str, Any] = {"id": eni_id, "ips": ips}
+        for key, value in (
+            ("subnet_id", _t(eni.get("SubnetId"))),
+            ("description", _t(eni.get("Description"))[:_DESCRIPTION_MAX]),
+            ("type", _t(eni.get("InterfaceType"))),
+            ("requester", _t(eni.get("RequesterId")) if eni.get("RequesterManaged") else ""),
+        ):
+            if value:
+                record[key] = value
+        by_vpc.setdefault(vpc_id, []).append(record)
+    return [
+        _resource(
+            f"aws:{NETWORK_INTERFACES_TYPE}:{vpc_id}",
+            NETWORK_INTERFACES_TYPE,
+            name=f"Network interfaces of {vpc_id}",
+            region=region,
+            metadata={"vpc_id": vpc_id, "network_interfaces": sorted(found, key=lambda i: i["id"])},
+        )
+        for vpc_id, found in sorted(by_vpc.items())
+    ]
 
 
 # ── Services with DNS endpoints (RDS, load balancers, VPC endpoints, EFS,

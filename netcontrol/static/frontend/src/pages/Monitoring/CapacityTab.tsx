@@ -154,6 +154,7 @@ export function CapacityTab() {
             </div>
             <TimeSeriesChart
               series={series}
+              downloadName={`Capacity ${meta?.label ?? metric}`}
               yAxisName={meta?.unit || undefined}
               unit={meta?.unit}
               yMax={yMax}

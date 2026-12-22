@@ -8,7 +8,8 @@ AWS access:
 
   * collect   - the reshapers, and that no secret of a realistic response is kept
   * collector - every section optional: denied, not available in the region,
-                an SDK without the call, failing; the shared ENI lookup
+                an SDK without the call, failing; the shared ENI lookup, and
+                the one unfiltered ENI read that places addresses per VPC
   * normalize - the per-service tables, the "Service endpoints" table, the
                 subnet index, the report collapsed across regions
   * messages  - the discovery's sync message names the IAM actions to add
@@ -30,6 +31,7 @@ import routes.database as db_module
 from netcontrol.integrations.aws import collect, normalize as aws_normalize
 from netcontrol.integrations.aws.failures import OperationNotInSdk, failure_category
 from netcontrol.integrations.aws.normalize import build_snapshot
+from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample
 from netcontrol.integrations.meraki.subnets import subnet_index, subnets_containing
 from netcontrol.integrations.meraki.unified import build_search_index, search_index
@@ -607,11 +609,18 @@ _SERVICE_ANSWERS: dict[str, dict] = {
 
 
 class _Ec2:
-    """EC2 for the map detail: the base detail answers, VPC endpoints and ENIs as given."""
+    """EC2 for the map detail: the base detail answers, VPC endpoints and
+    ENIs as given (``enis``: what an unfiltered DescribeNetworkInterfaces
+    lists). ``deny_enis``: every DescribeNetworkInterfaces is refused;
+    ``deny_unfiltered``: only the unfiltered one is."""
 
-    def __init__(self, calls: list, *, deny_enis: bool = False):
+    def __init__(
+        self, calls: list, *, deny_enis: bool = False, deny_unfiltered: bool = False, enis: list | None = None
+    ):
         self._calls = calls
         self._deny_enis = deny_enis
+        self._deny_unfiltered = deny_unfiltered
+        self._enis = enis or []
 
     def can_paginate(self, _operation):
         return False
@@ -634,11 +643,20 @@ class _Ec2:
     def describe_vpc_endpoints(self):
         return {"VpcEndpoints": [{"VpcEndpointId": "vpce-1", "VpcId": "vpc-1", "NetworkInterfaceIds": ["eni-v1"]}]}
 
-    def describe_network_interfaces(self, Filters):
+    def describe_network_interfaces(self, Filters=None):
+        if Filters is None:
+            self._calls.append(("describe_network_interfaces", "", []))
+            if self._deny_enis or self._deny_unfiltered:
+                raise _ClientError("UnauthorizedOperation")
+            return {"NetworkInterfaces": self._enis}
         self._calls.append(("describe_network_interfaces", Filters[0]["Name"], list(Filters[0]["Values"])))
         if self._deny_enis:
             raise _ClientError("UnauthorizedOperation")
-        return {"NetworkInterfaces": []}
+        return {
+            "NetworkInterfaces": collect.network_interfaces_matching(
+                self._enis, Filters[0]["Name"], Filters[0]["Values"]
+            )
+        }
 
 
 class _Session:
@@ -701,11 +719,138 @@ def test_map_detail_reads_every_service_and_reports_its_steps():
     kafka = [(op, kw.get("ClusterArn")) for op, kw in session.calls["kafka"]]
     assert ("get_bootstrap_brokers", "arn:k:2") not in kafka
     assert [arn for op, arn in kafka if op == "list_nodes"] == ["arn:k:1"]
-    # One ENI lookup per kind of name: load balancers by description, VPC endpoints by ID.
-    assert [(c[1], c[2]) for c in ec2_calls] == [
+    # One unfiltered ENI read serves the load balancers and the VPC endpoints too.
+    assert [(c[1], c[2]) for c in ec2_calls] == [("", [])]
+
+
+def _eni_item(eni_id: str, vpc: str, address: str, description: str = "", **more) -> dict:
+    return {
+        "NetworkInterfaceId": eni_id,
+        "VpcId": vpc,
+        "SubnetId": "subnet-1",
+        "Description": description,
+        "PrivateIpAddress": address,
+        "PrivateIpAddresses": [{"PrivateIpAddress": address}],
+        **more,
+    }
+
+
+_ENIS = [
+    _eni_item("eni-v1", "vpc-1", "10.0.1.90", "VPC Endpoint Interface vpce-1", InterfaceType="vpc_endpoint"),
+    _eni_item("eni-lb1", "vpc-1", "10.0.1.80", "ELB app/web/0a1b2c3d4e5f6071"),
+    _eni_item(
+        "eni-dw1",
+        "vpc-1",
+        "10.0.1.140",
+        "RedshiftNetworkInterface",
+        InterfaceType="interface",
+        RequesterManaged=True,
+        RequesterId="amazon-redshift",
+        Ipv6Addresses=[{"Ipv6Address": "2001:db8::140"}],
+        # Never kept: an interface's record holds addresses and what it is only.
+        TagSet=[{"Key": "owner", "Value": SECRET}],
+    ),
+    _eni_item("eni-x1", "vpc-2", "10.0.1.140", "Primary network interface", InterfaceType="interface"),
+    # No VPC, no address: nothing to place.
+    {"NetworkInterfaceId": "eni-none", "PrivateIpAddress": "10.0.9.9"},
+    _eni_item("eni-empty", "vpc-2", ""),
+]
+
+
+def test_vpc_network_interfaces_are_one_compact_record_per_vpc():
+    records = collect.vpc_network_interfaces_resources(_ENIS, "us-east-1")
+    assert [(r["resource_uid"], r["resource_type"], r["region"]) for r in records] == [
+        ("aws:vpc_network_interfaces:vpc-1", aws_normalize.NETWORK_INTERFACES_TYPE, "us-east-1"),
+        ("aws:vpc_network_interfaces:vpc-2", aws_normalize.NETWORK_INTERFACES_TYPE, "us-east-1"),
+    ]
+    first = records[0]["metadata"]
+    assert first["vpc_id"] == "vpc-1"
+    assert first["network_interfaces"][0] == {
+        "id": "eni-dw1",
+        "ips": ["10.0.1.140", "2001:db8::140"],
+        "subnet_id": "subnet-1",
+        "description": "RedshiftNetworkInterface",
+        "type": "interface",
+        "requester": "amazon-redshift",
+    }
+    # Only what AWS gave: no empty keys, no requester of an interface no service manages.
+    assert records[1]["metadata"]["network_interfaces"] == [
+        {
+            "id": "eni-x1",
+            "ips": ["10.0.1.140"],
+            "subnet_id": "subnet-1",
+            "description": "Primary network interface",
+            "type": "interface",
+        }
+    ]
+    assert SECRET not in json.dumps(records)
+    long = collect.vpc_network_interfaces_resources([_eni_item("eni-l", "vpc-1", "10.0.1.5", "x" * 300)], "r")
+    assert len(long[0]["metadata"]["network_interfaces"][0]["description"]) == 120
+    # The per-service lookups served from the one read, as EC2 filters would answer.
+    assert [
+        e["NetworkInterfaceId"]
+        for e in collect.network_interfaces_matching(_ENIS, "description", ["ELB app/web/0a1b2c3d4e5f6071"])
+    ] == ["eni-lb1"]
+    assert [
+        e["NetworkInterfaceId"]
+        for e in collect.network_interfaces_matching(_ENIS, "network-interface-id", ["eni-v1", ""])
+    ] == ["eni-v1"]
+    with pytest.raises(ValueError):
+        collect.network_interfaces_matching(_ENIS, "vpc-id", ["vpc-1"])
+
+
+def test_map_detail_reads_every_network_interface_once():
+    calls: list = []
+    resources = _detail(_Session(), _Ec2(calls, enis=_ENIS))
+    assert _warnings(resources) == {}
+    assert calls == [("describe_network_interfaces", "", [])]
+    records = {r["metadata"]["vpc_id"]: r for r in resources if r["resource_type"] == "vpc_network_interfaces"}
+    assert set(records) == {"vpc-1", "vpc-2"}
+    # The load balancer and the VPC endpoint got their interfaces from that read.
+    endpoint = next(r for r in resources if r["resource_type"] == "vpc_endpoint")
+    assert [i["private_ips"] for i in endpoint["metadata"]["interfaces"]] == [["10.0.1.90"]]
+    web = next(r for r in resources if r["resource_type"] == "load_balancer" and r["name"] == "web")
+    assert [i["id"] for i in web["metadata"]["interfaces"]] == ["eni-lb1"]
+
+
+def test_map_detail_without_the_unfiltered_read_asks_by_filter():
+    calls: list = []
+    resources = _detail(_Session(), _Ec2(calls, deny_unfiltered=True, enis=_ENIS))
+    warning = _warnings(resources)
+    assert set(warning) == {"network_interfaces"}
+    assert warning["network_interfaces"]["category"] == "permission"
+    assert warning["network_interfaces"]["actions"] == ["ec2:DescribeNetworkInterfaces"]
+    assert not any(r["resource_type"] == "vpc_network_interfaces" for r in resources)
+    # The services still ask for theirs, as before the read existed.
+    assert [(c[1], c[2]) for c in calls] == [
+        ("", []),
         ("description", ["ELB app/web/0a1b2c3d4e5f6071", "ELB legacy"]),
         ("network-interface-id", ["eni-v1"]),
     ]
+    endpoint = next(r for r in resources if r["resource_type"] == "vpc_endpoint")
+    assert [i["private_ips"] for i in endpoint["metadata"]["interfaces"]] == [["10.0.1.90"]]
+
+
+def test_network_interfaces_are_neither_drawn_nor_indexed_twice():
+    """The sample's record lists app-server-1's interface (its instance holds
+    the address) and a Redshift one only it places: the map, the subnet
+    index and the trace of an instance are what they were without it."""
+    resources, connections = _records()
+    without = [r for r in resources if r["resource_type"] != aws_normalize.NETWORK_INTERFACES_TYPE]
+    assert len(without) == len(resources) - 1
+    full, bare = (build_snapshot([ACCOUNT], rows, connections) for rows in (resources, without))
+    assert {n["id"] for n in full["nodes"]} == {n["id"] for n in bare["nodes"]}
+    assert subnet_index(full) == subnet_index(bare)
+    assert sum(row["cidr"] == "10.200.10.21/32" for row in subnet_index(full)) <= 1
+    assert not any(row["cidr"] == "10.200.10.140/32" for row in subnet_index(full))
+    engine = AwsReachability(resources, connections)
+    assert engine.interfaces_at("10.200.10.140") == [
+        ("vpc-0c0re00001", "eni-0c0re0dw01 (RedshiftNetworkInterface, requested by amazon-redshift)")
+    ]
+    assert engine.interfaces_at("10.200.10.21") == [("vpc-0c0re00001", "eni-0a99001a (Primary network interface)")]
+    # The instance keeps its own place: the interface record adds no owner.
+    assert engine.locate("10.200.10.21")["instance"]["name"] == "app-server-1"
+    assert engine.locate("10.200.10.140")["instance"] is None
 
 
 def test_map_detail_with_every_service_denied_keeps_the_rest():

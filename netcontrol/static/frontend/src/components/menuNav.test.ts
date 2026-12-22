@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { menuPosition, nextMenuIndex } from './menuNav';
+import { fitMenuLeft, menuPosition, nextMenuIndex } from './menuNav';
 
 describe('nextMenuIndex', () => {
   it('moves down and wraps to the first item', () => {
@@ -38,5 +38,28 @@ describe('menuPosition', () => {
 
   it('aligns the left edges for start', () => {
     expect(menuPosition(trigger, 'start', 1000)).toEqual({ top: 104, left: 40 });
+  });
+
+  it('slides a start menu left when it would pass the right edge', () => {
+    expect(menuPosition({ bottom: 100, left: 900, right: 980 }, 'start', 1000, 4, 240)).toEqual({ top: 104, left: 756 });
+  });
+
+  it('slides an end menu right when its trigger is near the left edge', () => {
+    // 240px menu, trigger right edge at 100: left edge would be -140.
+    expect(menuPosition({ bottom: 100, left: 20, right: 100 }, 'end', 1000, 4, 240)).toEqual({ top: 104, right: 756 });
+  });
+});
+
+describe('fitMenuLeft', () => {
+  it('leaves a menu that fits alone', () => {
+    expect(fitMenuLeft(100, 200, 1000)).toBeNull();
+  });
+
+  it('pulls a menu back from the right edge', () => {
+    expect(fitMenuLeft(900, 200, 1000)).toBe(796);
+  });
+
+  it('pulls a menu back from the left edge', () => {
+    expect(fitMenuLeft(-50, 200, 1000)).toBe(4);
   });
 });

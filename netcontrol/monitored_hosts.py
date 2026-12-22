@@ -216,6 +216,23 @@ async def apply_to_dashboard(polls: list[dict], *, group_ids: Iterable[int] | No
     return out
 
 
+_UNPOLLED_KEYS = ("host_id", "hostname", "ip_address", "device_type", "group_id", "group_name")
+
+
+async def unpolled_dashboard_rows(unpolled: list[dict], *, group_ids: Iterable[int] | None = None) -> list[dict]:
+    """The dashboard rows of the hosts that have no poll yet (``unpolled``:
+    rows of ``get_latest_monitoring_polls(all_hosts=True)`` without a poll),
+    each with only its identity, so a panel can show it as Unknown. ``off``
+    hosts are left out like ``apply_to_dashboard`` does; a ``source`` host
+    is already listed with its entity state."""
+    rows = await apply_to_dashboard(unpolled, group_ids=group_ids)
+    return [
+        {key: row.get(key) for key in _UNPOLLED_KEYS}
+        for row in rows
+        if row.get("monitored_by") != modes.BY_SOURCE and row.get("monitoring_mode") != modes.MODE_SOURCE
+    ]
+
+
 async def host_context(host_id: int) -> dict[str, Any] | None:
     """One inventory host as the alert detail page shows it, or None when
     the host row is gone: ``host_id``, ``hostname``, ``ip_address``,

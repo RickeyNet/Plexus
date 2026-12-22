@@ -3,7 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { EventVolume, SyslogEvent, SyslogEventDetail, SyslogEventsParams } from '@/api/monitoring';
+import {
+  type EventVolume,
+  type SyslogEvent,
+  type SyslogEventDetail,
+  type SyslogEventsParams,
+  syslogEventsExportPath,
+} from '@/api/monitoring';
 
 import { EventsTab } from './EventsTab';
 
@@ -116,6 +122,16 @@ describe('EventsTab', () => {
     const html = render('/monitoring/events');
     expect(html.match(/<tr class="row-clickable" tabindex="0"/g)).toHaveLength(2);
     expect(html).not.toContain('role="dialog"');
+  });
+
+  it('offers the list as a CSV file with the same filters, not the page', () => {
+    const html = render('/monitoring/events?type=trap&severity=error&q=198.51&range=custom&since=2026-12-01T08:00&offset=100');
+    expect(html).toMatch(/href="\/api\/metrics\/events\/export\?event_type=trap&amp;severity=error&amp;q=198\.51&amp;since=[^"&]*"/);
+    expect(html).not.toContain('offset=100"');
+    expect(html).toContain('download="events.csv"');
+    expect(syslogEventsExportPath({ hostId: 4, since: '2026-12-01 08:00:00' })).toBe(
+      '/api/metrics/events/export?event_type=syslog&host_id=4&since=2026-12-01+08%3A00%3A00',
+    );
   });
 
   it('opens the event named by ?event= with the full message and its decoded fields', () => {

@@ -119,7 +119,7 @@ export function ComponentsTab() {
             />
           }
         >
-          <DataTable compact aria-label="Hardware components">
+          <DataTable compact className="table-nowrap-links" aria-label="Hardware components">
             <thead>
               <tr>
                 <th>Device</th>

@@ -1,8 +1,11 @@
 import type { AccessGroup } from '@/api/settings';
 
+/** What the access group pickers read of a group. */
+export type AccessGroupName = Pick<AccessGroup, 'id' | 'name'>;
+
 /** The ids of `value` that are not an access group any more (the group was
  *  deleted). Empty while the groups are not loaded: nothing is known then. */
-export function missingGroupIds(value: number[], groups: AccessGroup[] | undefined): number[] {
+export function missingGroupIds(value: number[], groups: AccessGroupName[] | undefined): number[] {
   if (!groups) return [];
   const known = new Set(groups.map((g) => g.id));
   return value.filter((id) => !known.has(id));
@@ -10,7 +13,7 @@ export function missingGroupIds(value: number[], groups: AccessGroup[] | undefin
 
 /** One label per id, in the order given: the group's name, or a stand-in for
  *  a deleted group (or for any group while the list is not loaded). */
-export function accessGroupLabels(ids: number[], groups: AccessGroup[] | undefined): string[] {
+export function accessGroupLabels(ids: number[], groups: AccessGroupName[] | undefined): string[] {
   const names = new Map((groups ?? []).map((g) => [g.id, g.name]));
   return ids.map((id) => names.get(id) ?? (groups ? `deleted group ${id}` : `group ${id}`));
 }
@@ -31,7 +34,7 @@ export function isAdminsOnly(rule: { roles: string[]; groups: number[] }): boole
  *  named). */
 export function accessRuleSummary(
   rule: { roles: string[]; groups: number[] } | undefined,
-  groups: AccessGroup[] | undefined,
+  groups: AccessGroupName[] | undefined,
   open: string,
 ): string {
   if (!rule || (rule.roles.length === 0 && rule.groups.length === 0)) return open;

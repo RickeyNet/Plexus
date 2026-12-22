@@ -90,6 +90,7 @@ import {
   SUBNET_KIND_LABELS,
   type SubnetKind,
   searchSubnets,
+  drilldownFilterFor,
   soleReach,
   subnetCapacity,
   usedByCounts,
@@ -538,8 +539,8 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                 type="search"
                 className="form-input form-input-sm"
                 aria-label="Search subnets"
-                placeholder="IP, CIDR, VRF, VLAN, source, site, tag"
-                title="An address finds the subnets that contain it, a CIDR the subnets inside or around it; other words match subnet, VRF, VLAN, group, source (aws, meraki, on-prem), previewed host and site names, and tags."
+                placeholder="IP, CIDR, range, VRF, VLAN, source, site, tag"
+                title="An address finds the subnets that contain it; a CIDR, a first-last range (192.0.2.10-50) or leading octets (192.0.2) the subnets inside or around it, and the drilldown then lists only those addresses; other words match subnet, VRF, VLAN, group, source (aws, meraki, on-prem), previewed host and site names, and tags."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ width: 280, maxWidth: '100%' }}
@@ -811,6 +812,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                 onRefresh={() =>
                   qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] })
                 }
+                addressQuery={drilldownFilterFor(search, selectedSubnet)}
               />
             ) : (
               <p className="text-muted" style={{ margin: 0 }}>

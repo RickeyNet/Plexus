@@ -40,20 +40,21 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 ## `regions`
 
 - Created in: 0098_add_regions_and_tenancy
-- Queries (10):
-  - `routes/db/geolocation.py`: `_scoped_geo_sites`, `list_geo_sites`
+- Queries (11):
+  - `routes/db/geolocation.py`: `_scoped_geo_sites`, `list_geo_sites`, `search_geo_sites`
   - `routes/db/organization.py` (8): `create_region`, `delete_region`, `list_regions` (+5)
-- Callers (16 in 7 files):
+- Callers (17 in 8 files):
   - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
   - `netcontrol/graphql_api/context.py`: `(module)`
   - `netcontrol/routes/circuits.py`: `_check_new_terminations`, `choices`
   - `netcontrol/routes/device_model.py`: `attach_device_data`
   - `netcontrol/routes/geolocation.py`: `_readable_sites`
+  - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/organization.py` (6): `create_region`, `delete_region`, `list_regions` (+3)
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
-- Routes (6): `GET /api/circuits/choices`, `GET /api/organization/regions`, `POST /api/organization/regions`, `DELETE /api/organization/regions/{region_id}`, `PUT /api/organization/regions/{region_id}`, `GET /api/organization/sites`
-- Requested by (5): `api/circuits.ts:useCircuitChoices`, `api/organization.ts:useDeleteRegion`, `api/organization.ts:useOrgSites`, `api/organization.ts:useRegions`, `api/organization.ts:useSaveRegion`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/test_graphql_models.py`, `tests/test_object_scope_features.py`, `tests/test_sync_framework.py`
+- Routes (7): `GET /api/circuits/choices`, `GET /api/organization/regions`, `POST /api/organization/regions`, `DELETE /api/organization/regions/{region_id}`, `PUT /api/organization/regions/{region_id}`, `GET /api/organization/sites` (+1)
+- Requested by (6): `api/circuits.ts:useCircuitChoices`, `api/organization.ts:useDeleteRegion`, `api/organization.ts:useOrgSites`, `api/organization.ts:useRegions`, `api/organization.ts:useSaveRegion`, `api/search.ts:useGlobalSearch`
+- Candidate tests: `tests/test_device_model_db.py`, `tests/test_global_search.py`, `tests/test_graphql_models.py`, `tests/test_object_scope_features.py`, `tests/test_sync_framework.py`
 
 ## `relationship_links`
 

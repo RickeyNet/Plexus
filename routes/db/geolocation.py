@@ -25,6 +25,7 @@ from routes.database import (
 )
 from routes.db.change_events import tracks_changes
 from routes.db.inventory import group_ids_condition
+from routes.db.like import like_prefix, search_clause
 from routes.db.scalars import fetch_required_scalar, fetch_scalar
 
 __all__ = [
@@ -56,6 +57,7 @@ __all__ = [
     "delete_geo_placement",
     "get_geo_overview",
     "get_geo_site_hosts",
+    "search_geo_sites",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -85,6 +87,37 @@ async def list_geo_sites(group_ids: Iterable[int] | None = None) -> list:
                GROUP BY s.id
                ORDER BY s.name"""
         )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def search_geo_sites(search: str, *, site_ids: Iterable[int] | None = None, limit: int = 8) -> list[dict]:
+    """Sites whose name, description or address contains ``search`` (any
+    case), best match first (a name that starts with the text), only those in
+    ``site_ids`` (object scope; an empty set matches nothing; ``None``: every
+    site). Rows of ``id``, ``name``, ``address`` and ``region_name`` only: no
+    counts and no tenant."""
+    text = str(search or "").strip().lower()
+    if not text:
+        return []
+    params: list = []
+    clauses = [search_clause(("s.name", "s.description", "s.address"), text, params)]
+    cond, cond_params = group_ids_condition("s.id", site_ids)
+    if cond:
+        clauses.append(cond)
+        params.extend(cond_params)
+    params.append(like_prefix(text))
+    params.append(max(1, int(limit)))
+    sql = (  # nosec B608 - fixed columns and clauses, placeholders only
+        "SELECT s.id, s.name, s.address, (SELECT r.name FROM regions r WHERE r.id = s.region_id) AS region_name"
+        " FROM geo_sites s WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY (LOWER(s.name) LIKE ? ESCAPE '\\') DESC, s.name, s.id LIMIT ?"
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(sql, tuple(params))
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()

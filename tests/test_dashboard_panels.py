@@ -180,3 +180,18 @@ def test_annotations_of_one_host_name_no_host_outside_the_callers_groups(admin) 
     found = {a["title"]: (a["host_id"], a["hostname"]) for a in resp.json()["annotations"]}
     assert found == {"annotation-both": (readable, "readable-rtr.example.com")}
     assert "hidden-rtr" not in resp.text
+
+
+def test_a_text_panel_note_over_the_limit_is_refused_by_the_api(admin) -> None:
+    import json
+
+    dash = admin.post("/api/dashboards", json={"name": "Notes"}).json()
+    base = f"/api/dashboards/{dash['id']}/panels"
+    ok = json.dumps({"text": "x" * 2000})
+    long = json.dumps({"text": "x" * 2001})
+    made = admin.post(base, json={"chart_type": "text", "metric_query_json": ok})
+    assert made.status_code == 201, made.text
+    assert admin.post(base, json={"chart_type": "text", "metric_query_json": long}).status_code == 422
+    url = f"{base}/{made.json()['id']}"
+    assert admin.put(url, json={"metric_query_json": long}).status_code == 422
+    assert admin.put(url, json={"title": "Renamed"}).status_code == 200

@@ -40,7 +40,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.
 - `VrfsTab.tsx`: The IPAM page's VRFs tab: the VRF records, and the selected one's devices, addresses and prefixes.
 - `addressHistory.ts`: The subnet drill-down's address history and utilization trend: labels, sentences and chart points (pure, so they are tested without renderi…
-- `helpers.ts`: exports leaseHolderLabel, addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, REACH_LABELS, REACH_TITLES (+29)
+- `helpers.ts`: exports leaseHolderLabel, addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, REACH_LABELS, REACH_TITLES (+31)
 - `snapshotSchedule.ts`: The bounds the server holds the snapshot schedule and fill alert thresholds to.
 - `sourceSave.ts`: What a failed save of the IPAM source dialog shows, worded by the server.
 

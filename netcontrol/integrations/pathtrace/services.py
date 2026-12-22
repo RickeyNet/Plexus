@@ -223,6 +223,11 @@ def managed(row: dict) -> Managed:
     )
 
 
+# The labels two DNS names end alike in when one provider zone issued both:
+# ``<region>.<service>.<provider domain>`` at the least.
+_ZONE_LABELS = 3
+
+
 class ServiceIndex:
     """The managed services and Azure Firewalls of one cloud's engine."""
 
@@ -263,6 +268,23 @@ class ServiceIndex:
         collected address for it (``named`` leaves them out) included."""
         name = _t(text).rstrip(".").lower()
         return [s for s in self.services if name in s.endpoint_names]
+
+    def akin(self, text: Any) -> list[Managed]:
+        """The services with a collected DNS name of the zone of ``text``:
+        one that ends in the same three labels or more, as two endpoints a
+        provider names in a region do. They say that names of this kind are
+        collected here, so that one no service has is not here."""
+        labels = _t(text).rstrip(".").lower().split(".")[::-1]
+
+        def shared(name: str) -> int:
+            count = 0
+            for ours, theirs in zip(labels, name.split(".")[::-1], strict=False):
+                if ours != theirs:
+                    break
+                count += 1
+            return count
+
+        return [s for s in self.services if any(shared(name) >= _ZONE_LABELS for name in s.endpoint_names)]
 
     def named(self, text: Any) -> list[tuple[Managed, str]]:
         """``(service, address)`` of every address a collected DNS name

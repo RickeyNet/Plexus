@@ -80,6 +80,7 @@ __all__ = [
     "get_interface_error_summary",
     "get_interface_error_trending",
     "get_top_interfaces_by_errors",
+    "get_top_interfaces_by_utilization",
     "delete_old_interface_error_events",
     "get_trap_syslog_events_in_range",
     "get_topology_changes_in_range",
@@ -100,6 +101,7 @@ __all__ = [
     "list_dashboards",
     "get_dashboard",
     "create_dashboard",
+    "import_dashboard",
     "update_dashboard",
     "delete_dashboard",
     "create_dashboard_panel",
@@ -1908,6 +1910,48 @@ async def get_top_interfaces_by_errors(
     return out
 
 
+async def get_top_interfaces_by_utilization(
+    start: str,
+    limit: int = 5,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces network-wide with the highest average utilization
+    percent (the larger direction's share of the link speed the poll stores
+    per sample) from ``start`` (a stored UTC time) until now. Only samples
+    with a utilization; ties by host id and interface index. ``group_ids``
+    keeps the hosts of those inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index``, ``if_name``,
+    ``if_speed_mbps``, ``utilization_pct`` (average), ``peak_utilization_pct``
+    and ``sample_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT t.host_id,
+                      t.if_index,
+                      MAX(t.if_name) AS if_name,
+                      MAX(t.if_speed_mbps) AS if_speed_mbps,
+                      MAX(h.hostname) AS hostname,
+                      AVG(t.utilization_pct) AS utilization_pct,
+                      MAX(t.utilization_pct) AS peak_utilization_pct,
+                      COUNT(*) AS sample_count
+               FROM interface_ts t
+               JOIN hosts h ON h.id = t.host_id
+               WHERE t.sampled_at >= ?
+                 AND t.utilization_pct IS NOT NULL{scope_where}
+               GROUP BY t.host_id, t.if_index
+               ORDER BY utilization_pct DESC, t.host_id, t.if_index
+               LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+            (start, *scope_params, int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
 async def delete_old_interface_error_events(retention_days: int = 90) -> int:
     return await _dbcore.chunked_delete(
         "interface_error_events",
@@ -2117,10 +2161,11 @@ def _events_where(
     search: str,
     since: datetime | None,
     until: datetime | None,
+    max_id: int | None = None,
 ) -> tuple[str, list]:
     """The ``WHERE`` of the event viewer's list, count and volume (over
     ``trap_syslog_events e LEFT JOIN hosts h``): ``since`` inclusive,
-    ``until`` exclusive."""
+    ``until`` exclusive, ``max_id`` keeps the events stored up to that id."""
     clauses: list[str] = []
     params: list = []
     if event_type:
@@ -2142,6 +2187,9 @@ def _events_where(
     if until is not None:
         clauses.append("e.received_at < ?")
         params.append(_event_time_text(until))
+    if max_id is not None:
+        clauses.append("e.id <= ?")
+        params.append(int(max_id))
     search_sql = search_clause(_EVENT_SEARCH_COLUMNS, search, params)
     if search_sql:
         clauses.append(search_sql)
@@ -2159,15 +2207,30 @@ async def get_trap_syslog_events(
     since: datetime | None = None,
     until: datetime | None = None,
     offset: int = 0,
+    max_id: int | None = None,
+    before: tuple[str, int] | None = None,
 ) -> list[dict]:
     """Trap and syslog events, newest first; ``group_ids`` keeps the events
     of hosts in those inventory groups (object scope: an event from an
     unknown source is left out), ``search`` those whose message, sender
     address, hostname, OID or facility contains it (case ignored,
     wildcards literal), ``since`` / ``until`` those received in that
-    window; ``offset`` skips that many for a page.
+    window; ``offset`` skips that many for a page; ``max_id`` leaves out
+    events stored after that id (a stable window while events arrive);
+    ``before`` is the ``(received_at, id)`` of the last event of the
+    previous page and returns only the events after it in this order (a
+    page that costs the same at any depth, unlike a large ``offset``).
     ``count_trap_syslog_events`` counts them."""
-    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until, max_id)
+    if before is not None:
+        seen_at, seen_id = str(before[0]), int(before[1])
+        # The leading ``<=`` is redundant, but it is the bound the planner
+        # turns into an index condition on received_at; the OR alone is only
+        # a filter and would walk the index from the newest event.
+        where += (" AND " if where else "WHERE ") + (
+            "e.received_at <= ? AND (e.received_at < ? OR e.id < ?)"
+        )
+        params.extend([seen_at, seen_at, seen_id])
     params.append(int(limit))
     page = " LIMIT ?"
     if offset:
@@ -2363,10 +2426,15 @@ async def delete_event_saved_search(user_id: int, search_id: int) -> bool:
 
 
 async def list_dashboards(owner: str | None = None) -> list[dict]:
+    """Every dashboard, or with ``owner`` those of that user plus every shared
+    one (a ``shared_with`` rule is set): the caller keeps the shared ones whose
+    rule allows the viewer."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        if owner:
-            cursor = await db.execute("SELECT * FROM dashboards WHERE owner = ? ORDER BY updated_at DESC", (owner,))
+        if owner is not None:
+            cursor = await db.execute(
+                "SELECT * FROM dashboards WHERE owner = ? OR shared_with <> '' ORDER BY updated_at DESC", (owner,)
+            )
         else:
             cursor = await db.execute("SELECT * FROM dashboards ORDER BY updated_at DESC")
         return rows_to_list(await cursor.fetchall())
@@ -2414,8 +2482,52 @@ async def create_dashboard(
         await db.close()
 
 
+async def import_dashboard(
+    name: str,
+    description: str,
+    owner: str,
+    layout_json: str,
+    variables_json: str,
+    panels: list[dict],
+) -> dict:
+    """Create a dashboard and all its panels in one transaction: a failure on
+    any panel leaves nothing behind. Returns the dashboard with its panels."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """INSERT INTO dashboards (name, description, owner, layout_json, variables_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (name, description, owner, layout_json, variables_json),
+        )
+        new_id = cursor.lastrowid
+        for p in panels:
+            await db.execute(
+                """INSERT INTO dashboard_panels
+                   (dashboard_id, title, chart_type, metric_query_json, grid_x, grid_y, grid_w, grid_h, options_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    new_id,
+                    p["title"],
+                    p["chart_type"],
+                    p["metric_query_json"],
+                    p["grid_x"],
+                    p["grid_y"],
+                    p["grid_w"],
+                    p["grid_h"],
+                    p["options_json"],
+                ),
+            )
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+    return await get_dashboard(int(new_id))
+
+
 async def update_dashboard(dashboard_id: int, **kwargs) -> dict | None:
-    allowed = {"name", "description", "layout_json", "variables_json", "is_default"}
+    allowed = {"name", "description", "layout_json", "variables_json", "is_default", "shared_with"}
     updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
     if not updates:
         return await get_dashboard(dashboard_id)

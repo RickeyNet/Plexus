@@ -22,7 +22,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/interface_history.py:run_retention` uses `delete_old_interface_tier_rows`
   - `netcontrol/interface_history.py:run_tier_rollup` uses `rollup_interface_tier`
   - `netcontrol/routes/metrics_engine.py:interface_capacity` uses `interface_utilization_trends` · `GET /api/metrics/interface-capacity` ← `api/monitoring.ts:useInterfaceCapacity` (used by `pages/Monitoring/InterfaceCapacityPanel.tsx`)
-  - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`)
+  - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/MetricCompare/MetricCompare.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`), `api/metricCompare.ts:useCompareData` (used by `pages/MetricCompare/MetricCompare.tsx`)
   - `netcontrol/routes/reporting.py:_capacity_report_rows` uses `interface_utilization_trends`
 - Candidate tests: `tests/test_interface_history_tiers.py`, `tests/test_custom_time_window.py`
 
@@ -37,17 +37,17 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam.py`: `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets`
   - `routes/db/reporting.py`: `generate_availability_report_data`, `generate_compliance_report_data`, `generate_network_documentation_report_data`
   - (+15 files)
-- Callers (153 in 48 files):
-  - `netcontrol/routes/monitoring.py` (18): `_alert_rule_summary`, `_build_poll_targets`, `_poll_sleep_seconds` (+15)
+- Callers (155 in 49 files):
+  - `netcontrol/routes/monitoring.py` (19): `_alert_rule_summary`, `_build_poll_targets`, `_flagged_hosts` (+16)
   - `netcontrol/routes/inventory.py` (14): `_bulk_add`, `_group_hosts`, `_remember_group_credential` (+11)
   - `netcontrol/routes/deployments.py` (8): `_production_groups`, `_require_deployment`, `_run_deployment_job` (+5)
   - `netcontrol/routes/topology.py` (8): `_build_topology`, `_discoverable_groups`, `_run_stp_discovery_once` (+5)
   - `netcontrol/routes/compliance.py` (7): `_require_assignment`, `_run_compliance_check_once`, `bulk_create_compliance_assignments` (+4)
   - `netcontrol/routes/config_backups.py` (7): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+4)
-  - (+42 files)
-- Routes (61): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+55)
-- Requested by (54): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+48)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+269)
+  - (+43 files)
+- Routes (60): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+54)
+- Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+282)
 
 ## `ipam_allocations`
 
@@ -140,7 +140,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+10 files)
 - Routes (22): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}` (+16)
 - Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+8)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+28)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+29)
 
 ## `ipam_reach_rules`
 

@@ -96,7 +96,7 @@ Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src
 
 ## netcontrol/static/frontend/src/api/plugins.ts
 
-- `usePluginManifest`: `GET /api/plugins` → `netcontrol/routes/plugins.py:list_plugins` · used by `components/Sidebar.tsx`, `pages/Plugins/PluginPage.tsx`, `pages/Settings/PluginsTab.tsx`
+- `usePluginManifest`: `GET /api/plugins` → `netcontrol/routes/plugins.py:list_plugins` · used by `components/useVisibleNav.ts`, `pages/Plugins/PluginPage.tsx`, `pages/Settings/PluginsTab.tsx`
 - `usePluginTable`: `GET /api/plugins/{plugin}/{source}` → no registered route · used by `pages/Plugins/PluginPage.tsx`
 - `submitPluginForm`: `? /api/plugins/{plugin}/{submit}` → no registered route · used by `pages/Plugins/PluginPage.tsx`
 

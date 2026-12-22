@@ -129,6 +129,9 @@ export interface HostGraph {
   instance_key?: string;
   instance_label?: string;
   template_name?: string;
+  enabled?: boolean | number;
+  y_axis_label?: string;
+  graph_type?: string;
 }
 
 // ── Graph Templates ────────────────────────────────────────────────────────
