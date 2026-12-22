@@ -38,7 +38,7 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/webhooks.py:list_deliveries_api` uses `list_webhook_deliveries` · `GET /api/admin/webhooks/{webhook_id}/deliveries` ← `api/webhooks.ts:useWebhookDeliveries` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
   - `netcontrol/routes/webhooks.py:redeliver` uses `last_webhook_delivery_attempt`
   - `netcontrol/routes/webhooks.py:redeliver_api` uses `get_webhook_delivery` · `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` ← `api/webhooks.ts:useRedeliverWebhook` (used by `pages/Settings/WebhookDeliveriesModal.tsx`)
-- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
+- Candidate tests: `tests/test_webhooks.py`, `tests/test_load_scratch.py`, `tests/test_secret_destination_rule.py`
 
 ## `webhooks`
 
@@ -52,7 +52,7 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/webhooks.py:list_webhooks_api` uses `list_webhooks` · `GET /api/admin/webhooks` ← `api/webhooks.ts:useWebhooks` (used by `pages/Settings/WebhooksTab.tsx`)
   - `netcontrol/routes/webhooks.py:reload_webhooks` uses `list_webhooks`
   - `netcontrol/routes/webhooks.py:update_webhook_api` uses `update_webhook` · `PUT /api/admin/webhooks/{webhook_id}` ← `api/webhooks.ts:useUpdateWebhook` (used by `pages/Settings/WebhooksTab.tsx`)
-- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`
+- Candidate tests: `tests/test_webhooks.py`, `tests/test_secret_destination_rule.py`, `tests/test_load_scratch.py`
 
 ## `wireless_ap_samples`
 
