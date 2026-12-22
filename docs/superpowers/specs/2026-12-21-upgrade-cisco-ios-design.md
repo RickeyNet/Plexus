@@ -171,7 +171,7 @@ timeout says "still not reachable", not "failed to boot".
 | Found | Action |
 |---|---|
 | Running the target | Compare against the stored "before" if there is one; never reload again |
-| Running the old release, boot variable names the new image | Keep the stored previous boot and "before" snapshot, repeat the gates, reload |
+| Running the old release, boot variable names the new image | Keep the stored previous boot and "before" snapshot, repeat the gates, `write memory` again (the interruption may have come before the save), read the boot variable back as above, reload |
 | Running the old release, extraction incomplete or boot file missing | Restore `previous_boot`, save, fail with "run Activate again" |
 
 The stored previous boot is not overwritten by a later attempt while the device
