@@ -241,6 +241,9 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         mode["set_on"] = "hosts"
     if socket_ids:
         await db.set_hosts_monitoring_mode(socket_ids, monitoring_mode.MODE_FULL)
+        if not source_ids:
+            # Only Cato Sockets were added: they are the hosts that were set, to full.
+            mode = {"mode": monitoring_mode.MODE_FULL, "set_on": "hosts"}
     # The hosts added before links existed, for this source.
     try:
         backfill = await monitored_hosts.backfill_source_links(org_ref)

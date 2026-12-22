@@ -299,6 +299,8 @@ def test_an_ha_pair_imports_as_two_polled_cato_socket_hosts_and_a_second_run_cha
         }
     ]
     assert body["polled"] == 1
+    # Only a Socket was added, so the hosts that were set are reported as full.
+    assert body["monitoring_mode"] == {"mode": "full", "set_on": "hosts"}
     assert body["source_links"]["linked"] == 2
 
     hosts = _hosts_by_ip(api, group["id"])
