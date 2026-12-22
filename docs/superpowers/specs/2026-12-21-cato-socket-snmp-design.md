@@ -33,7 +33,9 @@ article states (fetched 2026-12-21):
 
 **Not fetched.** The page "SNMP MIB files and supported OIDs"
 (`https://knowledge.catonetworks.com/v1/docs/snmp-mib-files-and-supported-oids`)
-returned HTTP 404, as did the same path without `/v1`. So the list of which
+first returned HTTP 404; on 2026-12-21 a recheck (with and without `/v1`)
+redirects to a Cato sign-in page (HTTP 200), so the content needs a signed-in
+Cato account, not a retry. So the list of which
 OIDs Cato supports, the Cato private enterprise number and the private MIB's
 object names are **unconfirmed**. Every row marked *unconfirmed* below is a
 placeholder to settle by reading that page, or by walking a real Socket once;
@@ -183,5 +185,7 @@ appears; this design adds no second handling. Two rules for the new reader:
 - `docs/monitoring.md`: the `cato_socket` device type in the list of types.
 - `CHANGELOG.md`: one Unreleased entry for the feature, in user terms.
 - Rebuild the agent index (`python tools/verify.py --strict`).
-- Open item: read "SNMP MIB files and supported OIDs" (404 when fetched) and
+- Open item: read "SNMP MIB files and supported OIDs" (a signed-in Cato
+  account is needed; the public URL redirects to a sign-in page) or walk a real
+  Socket once, and
   fill the *unconfirmed* rows before the reader is coded.
