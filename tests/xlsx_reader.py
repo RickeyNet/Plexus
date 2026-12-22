@@ -30,3 +30,31 @@ def sheets(payload: bytes) -> dict[str, list[list[str]]]:
                 rows.append([cells.get(i, "") for i in range(max(cells, default=-1) + 1)])
             out[title] = rows
     return out
+
+
+def banding(payload: bytes) -> dict[str, dict[str, str] | None]:
+    """The shaded-rows rule of each tab by title: the ``range`` it covers, its
+    ``formula`` and the ``fill`` (ARGB) of the rows it shades, read from the
+    differential format it names in the style sheet. ``None`` for a tab
+    with no conditional formatting."""
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        titles = [s.get("name") or "" for s in workbook.iter(f"{_NS}sheet")]
+        styles = ElementTree.fromstring(archive.read("xl/styles.xml"))
+        formats = list(styles.iter(f"{_NS}dxf"))
+        out: dict[str, dict[str, str] | None] = {}
+        for number, title in enumerate(titles, start=1):
+            sheet = ElementTree.fromstring(archive.read(f"xl/worksheets/sheet{number}.xml"))
+            blocks = sheet.findall(f"{_NS}conditionalFormatting")
+            if not blocks:
+                out[title] = None
+                continue
+            (block,) = blocks
+            (rule,) = block.findall(f"{_NS}cfRule")
+            fill = formats[int(rule.get("dxfId") or 0)].find(f"{_NS}fill/{_NS}patternFill/{_NS}bgColor")
+            out[title] = {
+                "range": block.get("sqref") or "",
+                "formula": rule.findtext(f"{_NS}formula") or "",
+                "fill": (fill.get("rgb") or "") if fill is not None else "",
+            }
+    return out

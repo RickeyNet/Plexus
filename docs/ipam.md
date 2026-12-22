@@ -137,7 +137,10 @@ next 200.
 Select **Export to Excel** at the top of the page. The download is an Excel
 workbook (`ipam-subnets-<date>-<time>.xlsx`) in the layout of the other
 Plexus workbooks: a grey sheet, a header row that stays in view, a filter on
-every column and columns as wide as their text.
+every column and columns as wide as their text. On both tabs every other row
+is shaded a lighter grey, so a long sheet is easier to read across. The
+shading follows the rows in view: it still alternates after you sort or
+filter a column.
 
 - **Subnets** has one row per subnet and VRF, by address: the VLANs, **Used
   by**, the description, IP version, prefix length, the total and usable

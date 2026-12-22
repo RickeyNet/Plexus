@@ -6,12 +6,23 @@ Every name and address below is invented test data.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import ipaddress
+import zipfile
 
 import netcontrol.routes.ipam as ipam_routes
 import pytest
 import routes.database as db_module
-from netcontrol.ipam_export import MAX_NAMES, SUBNET_COLUMNS, subnet_columns, subnet_rows, summary_rows
+from netcontrol import xlsx
+from netcontrol.ipam_export import (
+    MAX_NAMES,
+    SUBNET_COLUMNS,
+    subnet_columns,
+    subnet_rows,
+    subnets_workbook,
+    summary_rows,
+)
 from netcontrol.routes import state
 from netcontrol.xlsx import XLSX_MEDIA_TYPE, capped
 
@@ -195,6 +206,96 @@ def test_summary_names_the_selection_and_the_counts():
 # ── The route ────────────────────────────────────────────────────────────────
 
 
+def _parts(payload: bytes) -> dict[str, str]:
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        return {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+
+
+def _overview(count: int) -> dict:
+    return {"subnets": [{"subnet": f"192.0.2.{n * 8}/29", "version": 4, "prefix_length": 29} for n in range(count)]}
+
+
+def test_workbook_shades_every_other_row_of_both_tabs():
+    payload = subnets_workbook(_overview(5), generated_at="2026-01-01 00:00")
+    rule = "MOD(SUBTOTAL(103,$A$2:$A2),2)=0"
+    last = xlsx.column_name(len(SUBNET_COLUMNS) - 1)
+    summary_rows_count = len(xlsx_reader.sheets(payload)["Summary"])
+    # The rule covers the data rows only (never the header), counts the rows
+    # in view in a column with no empty cell, and fills with the light shade.
+    assert xlsx_reader.banding(payload) == {
+        "Subnets": {"range": f"A2:{last}6", "formula": rule, "fill": xlsx.BAND_FILL},
+        "Summary": {"range": f"A2:B{summary_rows_count}", "formula": rule, "fill": xlsx.BAND_FILL},
+    }
+    assert xlsx.BAND_FILL not in (xlsx.SHEET_FILL, xlsx.HEADER_FILL)
+    parts = _parts(payload)
+    for name in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"):
+        sheet = parts[name]
+        # The header stays frozen and filtered, the widths fitted, and no cell
+        # carries the shade itself: every data cell keeps the one cell style.
+        assert '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' in sheet
+        assert "<autoFilter ref=" in sheet and 'customWidth="1"' in sheet
+        assert sheet.index("</sheetData>") < sheet.index("<autoFilter") < sheet.index("<conditionalFormatting")
+        assert {s for s in sheet.split("<row ")[2].split('s="')[1:] if not s.startswith("2")} == set()
+    assert parts["xl/styles.xml"].index("</cellStyles>") < parts["xl/styles.xml"].index("<dxfs ")
+
+
+def test_banding_counts_a_column_with_no_empty_cell():
+    # Column A has an empty cell, so the count goes by column B; with no full
+    # column the rule goes by the row number.
+    by_b = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), [["x", 0], [None, 1], ["", 2]], banded=True)])
+    assert xlsx_reader.banding(by_b)["T"] == {
+        "range": "A2:B4",
+        "formula": "MOD(SUBTOTAL(103,$B$2:$B2),2)=0",
+        "fill": xlsx.BAND_FILL,
+    }
+    by_row = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), [["x", None], [None, 1], ["y"]], banded=True)])
+    assert xlsx_reader.banding(by_row)["T"]["formula"] == "MOD(ROW(),2)=1"
+
+
+def test_banded_workbook_with_no_data_rows_is_valid():
+    payload = subnets_workbook({"subnets": []}, generated_at="2026-01-01 00:00")
+    rules = xlsx_reader.banding(payload)
+    # No data row: no range to format, so the Subnets tab has no rule.
+    assert rules["Subnets"] is None and rules["Summary"] is not None
+    assert xlsx_reader.sheets(payload)["Subnets"] == [subnet_columns()]
+    sheet = _parts(payload)["xl/worksheets/sheet1.xml"]
+    assert "<autoFilter ref=" in sheet and 'state="frozen"' in sheet
+    nothing = xlsx.workbook_of([xlsx.Sheet("None", ("Only",), [], banded=True)])
+    assert xlsx_reader.banding(nothing) == {"None": None}
+    assert xlsx_reader.sheets(nothing) == {"None": [["Only"]]}
+
+
+def test_unbanded_workbook_is_unchanged():
+    payload = xlsx.workbook_of(
+        [
+            xlsx.Sheet("Plain", ("Name", "Count"), [["alpha", 1], ["beta\nline", None], [True, 2.5]]),
+            xlsx.Sheet("Empty", ("Only",), []),
+        ]
+    )
+    assert xlsx_reader.banding(payload) == {"Plain": None, "Empty": None}
+    parts = _parts(payload)
+    assert all("dxf" not in part and "conditionalFormatting" not in part for part in parts.values())
+    # The parts of this workbook as the writer made them before it could shade
+    # rows: the workbooks that do not ask for shading come out the same.
+    digest = hashlib.sha256()
+    for name, part in parts.items():
+        digest.update(name.encode())
+        digest.update(part.encode("utf-8"))
+    assert digest.hexdigest() == "ca5c619523c046f5abd6310d943650945aa7d1f10780d39e2117e372163a05b6"
+
+
+@pytest.mark.parametrize("count", [0, 1, 7])
+def test_banded_workbook_opens_in_a_spreadsheet_library(count):
+    openpyxl = pytest.importorskip("openpyxl")
+    payload = subnets_workbook(_overview(count), generated_at="2026-01-01 00:00")
+    book = openpyxl.load_workbook(io.BytesIO(payload))
+    assert book.sheetnames == ["Subnets", "Summary"]
+    subnets = book["Subnets"]
+    assert subnets.max_row == count + 1 and subnets.freeze_panes == "A2" and subnets.auto_filter.ref
+    ranges = [str(block.sqref) for block in subnets.conditional_formatting]
+    assert ranges == ([f"A2:{xlsx.column_name(len(SUBNET_COLUMNS) - 1)}{count + 1}"] if count else [])
+
+
 @pytest.fixture(autouse=True)
 def _fresh_limits(monkeypatch):
     monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
@@ -275,6 +376,7 @@ def _export(client: CsrfClient, query: str = "") -> tuple[dict[str, dict[str, st
     assert disposition.startswith('attachment; filename="ipam-subnets-') and disposition.endswith('.xlsx"')
     book = xlsx_reader.sheets(resp.content)
     assert list(book) == ["Subnets", "Summary"]
+    assert xlsx_reader.banding(resp.content)["Summary"] is not None
     header, *rows = book["Subnets"]
     assert header[: len(SUBNET_COLUMNS)] == list(SUBNET_COLUMNS)
     by_subnet = {row[0]: dict(zip(header, [*row, *[""] * (len(header) - len(row))], strict=True)) for row in rows}

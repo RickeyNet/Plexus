@@ -13,7 +13,7 @@ says how the sites and VPCs that hold it reach it ("local at 38, routed
 at 2").
 ``summary_rows`` turns the overview's counts into Metric / Value rows. ``subnets_workbook``
 lays both out as tabs, **Subnets** then **Summary**, in the layout of every
-Plexus workbook (``netcontrol.xlsx``).
+Plexus workbook (``netcontrol.xlsx``), with every other row shaded.
 """
 
 from __future__ import annotations
@@ -224,7 +224,7 @@ def subnets_workbook(
     include_inferred: bool = False,
 ) -> bytes:
     """The export of ``overview`` as an ``.xlsx`` file: **Subnets** (one row
-    per subnet and VRF), then **Summary**."""
+    per subnet and VRF), then **Summary**, both with every other row shaded."""
     rows = subnet_rows(overview.get("subnets") or [], prefix_records, custom_fields)
     summary = summary_rows(
         overview.get("summary") or {},
@@ -238,7 +238,7 @@ def subnets_workbook(
     )
     return xlsx.workbook_of(
         [
-            xlsx.Sheet("Subnets", subnet_columns(custom_fields), rows),
-            xlsx.Sheet("Summary", SUMMARY_COLUMNS, summary),
+            xlsx.Sheet("Subnets", subnet_columns(custom_fields), rows, banded=True),
+            xlsx.Sheet("Summary", SUMMARY_COLUMNS, summary, banded=True),
         ]
     )

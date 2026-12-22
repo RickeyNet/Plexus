@@ -9,6 +9,9 @@ bounds), so the file opens readable. The sheet is grey with black text,
 the header a darker grey, the table's cells outlined. Text wraps at the column's edge and at
 its line breaks, top-aligned, so a long cell grows the row's height (which
 the spreadsheet fits on opening) instead of running off the column.
+A sheet that asks for it (``Sheet(..., banded=True)``) shades every other
+data row a lighter grey, by a conditional formatting rule that counts the
+rows in view, so the shading still alternates after a sort or a filter.
 
 Text cells are written inline (no shared strings table), numbers as
 numbers. The parts are the smallest set a spreadsheet application needs:
@@ -98,6 +101,8 @@ TEXT_COLOR = "FF000000"
 SHEET_FILL = "FFD0D0D0"
 HEADER_FILL = "FFA6A6A6"
 BORDER_COLOR = "FFB4B4B4"
+# The lighter grey of every other data row of a banded sheet.
+BAND_FILL = "FFE6E6E6"
 
 
 def _fill(color: str) -> str:
@@ -111,7 +116,7 @@ _EDGE = f'style="thin"><color rgb="{BORDER_COLOR}"/>'
 # style 2 a cell of the table (text wraps) and style 3 the sheet around the
 # table, both on the sheet fill. Header and cells are top-aligned and
 # outlined; fills 2 and 3 are the sheet and header greys.
-_STYLES = (
+_STYLES_HEAD = (
     _XML_HEAD + f'<styleSheet xmlns="{_NS}">'
     f'<fonts count="2"><font><sz val="11"/><color rgb="{TEXT_COLOR}"/><name val="Calibri"/></font>'
     f'<font><b/><sz val="11"/><color rgb="{TEXT_COLOR}"/><name val="Calibri"/></font></fonts>'
@@ -128,6 +133,14 @@ _STYLES = (
     ' applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
     '<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>'
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+)
+_STYLES = _STYLES_HEAD + "</styleSheet>"
+# Differential format 0 is the fill of a banded row. A workbook with a banded
+# sheet carries it; any other keeps the style sheet above as it always was.
+_BAND_DXF = 0
+_STYLES_BANDED = (
+    _STYLES_HEAD + '<dxfs count="1"><dxf><fill><patternFill patternType="solid">'
+    f'<fgColor rgb="{BAND_FILL}"/><bgColor rgb="{BAND_FILL}"/></patternFill></fill></dxf></dxfs>'
     "</styleSheet>"
 )
 
@@ -235,14 +248,46 @@ def _sheet_titles(names: Sequence[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class Sheet:
-    """One tab of a workbook: its title, header and rows."""
+    """One tab of a workbook: its title, header and rows. ``banded`` shades
+    every other data row (the second, the fourth...) of those in view."""
 
     title: str
     columns: Sequence[str]
     rows: Iterable[Sequence[Any]]
+    banded: bool = False
 
 
-def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> tuple[str, str]:
+def _is_empty(value: Any) -> bool:
+    return not _is_number(value) and not _text(value)
+
+
+def _band_formula(table: Sequence[Sequence[Any]], width: int) -> str:
+    """The condition under which a data row is shaded. It counts the rows in
+    view from the first data row down to this one, in a column with no empty
+    cell, so the rows a filter hides are passed over and the shading keeps
+    alternating. With no such column it goes by the row number, which
+    alternates after a sort but not under a filter."""
+    for index in range(width):
+        if all(index < len(row) and not _is_empty(row[index]) for row in table):
+            column = column_name(index)
+            return f"MOD(SUBTOTAL(103,${column}$2:${column}2),2)=0"
+    return "MOD(ROW(),2)=1"
+
+
+def _banding(table: Sequence[Sequence[Any]], width: int) -> str:
+    """The conditional formatting of a banded sheet over its data rows; none
+    for a sheet with no data row, which has no range to format."""
+    if not table:
+        return ""
+    return (
+        f'<conditionalFormatting sqref="A2:{column_name(max(width, 1) - 1)}{len(table) + 1}">'
+        f'<cfRule type="expression" dxfId="{_BAND_DXF}" priority="1">'
+        f"<formula>{escape(_band_formula(table, width))}</formula></cfRule>"
+        "</conditionalFormatting>"
+    )
+
+
+def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]], *, banded: bool = False) -> tuple[str, str]:
     """The worksheet part of ``columns`` over ``rows`` and its filtered range
     (``$A$1:$L$12``) for the workbook's defined name."""
     table = [list(row) for row in rows]
@@ -270,6 +315,7 @@ def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> tuple[s
         f"<cols>{cols}</cols>"
         f"<sheetData>{''.join(body)}</sheetData>"
         f'<autoFilter ref="{extent}"/>'
+        f"{_banding(table, len(columns)) if banded else ''}"
         "</worksheet>"
     )
     return worksheet, f"$A$1:${last_column}${last_row}"
@@ -279,7 +325,8 @@ def workbook_of(sheets: Sequence[Sheet]) -> bytes:
     """An ``.xlsx`` file with one tab per sheet, in order: each its ``columns``
     as a bold, frozen header row with a filter, then its ``rows`` (strings,
     numbers, ``None`` for an empty cell, booleans as Yes/No), each column
-    sized to its text. Only the first sheet's tab is selected when opened."""
+    sized to its text. Only the first sheet's tab is selected when opened.
+    A ``banded`` sheet has every other data row shaded."""
     if not sheets:
         raise ValueError("a workbook needs at least one sheet")
     titles = _sheet_titles([sheet.title for sheet in sheets])
@@ -287,7 +334,7 @@ def workbook_of(sheets: Sequence[Sheet]) -> bytes:
     entries: list[str] = []
     names: list[str] = []
     for index, (sheet, title) in enumerate(zip(sheets, titles, strict=True)):
-        worksheet, filtered = _worksheet(sheet.columns, sheet.rows)
+        worksheet, filtered = _worksheet(sheet.columns, sheet.rows, banded=sheet.banded)
         parts.append(worksheet)
         entries.append(f'<sheet name={quoteattr(title)} sheetId="{index + 1}" r:id="rId{index + 1}"/>')
         reference = escape("'" + title.replace("'", "''") + "'!" + filtered)
@@ -306,7 +353,7 @@ def workbook_of(sheets: Sequence[Sheet]) -> bytes:
         archive.writestr("_rels/.rels", _PACKAGE_RELS)
         archive.writestr("xl/workbook.xml", workbook_xml)
         archive.writestr("xl/_rels/workbook.xml.rels", _workbook_rels(len(parts)))
-        archive.writestr("xl/styles.xml", _STYLES)
+        archive.writestr("xl/styles.xml", _STYLES_BANDED if any(s.banded for s in sheets) else _STYLES)
         for number, part in enumerate(parts, start=1):
             archive.writestr(f"xl/worksheets/sheet{number}.xml", part)
     return buffer.getvalue()
