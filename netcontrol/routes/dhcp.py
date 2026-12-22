@@ -29,6 +29,7 @@ from netcontrol.object_scope import (
     scope_exempt,
     scoped,
 )
+from netcontrol.routes import state
 from netcontrol.routes.dhcp_adapters import (
     COLLECTION_FED_SYNC_MESSAGE,
     DhcpAdapterError,
@@ -38,6 +39,7 @@ from netcontrol.routes.dhcp_adapters import (
     normalize_dhcp_provider,
 )
 from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session
+from netcontrol.schedule_wake import ScheduleWake
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
 
 router = APIRouter()
@@ -50,6 +52,16 @@ SCOPE_EXHAUSTION_PCT = 90.0
 register_model(
     ScopeModel("dhcp_server", {}, not_found="not_found", description="DHCP servers with their scopes and leases")
 )
+
+
+# What ``_dhcp_sync_loop`` (``netcontrol/app.py``) waits on between passes; a
+# change of the sync schedule wakes it, so a new interval applies at once.
+SYNC_WAKE = ScheduleWake()
+
+
+def wake_dhcp_sync() -> None:
+    """Ask the scheduled sync loop to read its schedule again now."""
+    SYNC_WAKE.wake()
 
 
 async def _visible_server_ids(request: Request) -> set[int] | None:
@@ -89,6 +101,11 @@ class DhcpServerUpdate(BaseModel):
     notes: str | None = None
     enabled: bool | None = None
     verify_tls: bool | None = None
+
+
+class DhcpSyncConfigUpdate(BaseModel):
+    enabled: bool | None = None
+    interval_seconds: int | None = None
 
 
 def _scope_utilization_pct(scope: dict) -> float:
@@ -139,6 +156,32 @@ def _serialize_lease(row: dict) -> dict:
 @scope_exempt("the DHCP provider catalogue: no host or inventory group data")
 async def list_dhcp_providers_api():
     return {"providers": get_dhcp_provider_catalog()}
+
+
+@router.get("/api/dhcp/sync-config")
+@scope_exempt("the global DHCP sync schedule: no host or inventory group data")
+async def get_dhcp_sync_config_api():
+    return {"config": dict(state.DHCP_SYNC_CONFIG)}
+
+
+@router.put("/api/dhcp/sync-config", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def update_dhcp_sync_config_api(body: DhcpSyncConfigUpdate, request: Request):
+    # Saved as auth setting "dhcp_sync" and loaded at start
+    # (``_load_persisted_security_settings``); the loop wakes to apply it.
+    cfg = state._sanitize_dhcp_sync_config({**state.DHCP_SYNC_CONFIG, **body.model_dump(exclude_none=True)})
+    state.DHCP_SYNC_CONFIG = cfg
+    await db.set_auth_setting("dhcp_sync", cfg)
+    wake_dhcp_sync()
+    session = _get_session(request) or {}
+    await _audit(
+        "dhcp",
+        "update_sync_config",
+        user=session.get("user", ""),
+        detail=f"enabled={cfg['enabled']} interval_seconds={cfg['interval_seconds']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "config": cfg}
 
 
 @router.get("/api/dhcp/servers")

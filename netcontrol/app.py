@@ -215,7 +215,11 @@ from netcontrol.routes.device_model import (
     inventory_router as device_model_inventory_router,
     router as device_model_router,
 )
-from netcontrol.routes.dhcp import router as dhcp_router, sync_dhcp_server
+from netcontrol.routes.dhcp import (
+    SYNC_WAKE as dhcp_sync_wake,
+    router as dhcp_router,
+    sync_dhcp_server,
+)
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
 from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
@@ -1476,6 +1480,8 @@ async def _load_persisted_security_settings():
     state.SOURCE_COLLECTION_SYNC_CONFIG = state._sanitize_source_collection_sync_config(source_collection_sync)
     ipam_sync = await db.get_auth_setting("ipam_sync")
     state.IPAM_SYNC_CONFIG = state._sanitize_ipam_sync_config(ipam_sync)
+    dhcp_sync = await db.get_auth_setting("dhcp_sync")
+    state.DHCP_SYNC_CONFIG = state._sanitize_dhcp_sync_config(dhcp_sync)
     ipam_snapshot = await db.get_auth_setting("ipam_snapshot")
     state.IPAM_SNAPSHOT_CONFIG = state._sanitize_ipam_snapshot_config(ipam_snapshot)
     discovery_crawl = await db.get_auth_setting("discovery_crawl")
@@ -1653,60 +1659,72 @@ async def _ipam_sync_pass() -> None:
 
 
 async def _dhcp_sync_loop() -> None:
-    """Periodically pull scope/lease snapshots for all enabled DHCP servers."""
-    while True:
-        cfg = state.DHCP_SYNC_CONFIG
-        interval = max(state.DHCP_SYNC_MIN_INTERVAL, int(cfg.get("interval_seconds", 1800)))
-        await asyncio.sleep(interval)
-        if not cfg.get("enabled"):
+    """Pull scope/lease snapshots of all enabled DHCP servers every
+    ``interval_seconds`` of ``state.DHCP_SYNC_CONFIG``. A schedule change
+    (``wake_dhcp_sync``) applies at once, as for the IPAM sync."""
+    await run_on_schedule(
+        dhcp_sync_wake,
+        lambda: max(state.DHCP_SYNC_MIN_INTERVAL, int(state.DHCP_SYNC_CONFIG.get("interval_seconds", 1800))),
+        lambda: bool(state.DHCP_SYNC_CONFIG.get("enabled")),
+        lambda: _dhcp_sync_pass(),
+        name=_DHCP_SYNC_LOOP_NAME,
+    )
+
+
+# The DHCP sync loop's heartbeat name (System health, ``poller_health``).
+_DHCP_SYNC_LOOP_NAME = "DHCP sync"
+
+
+async def _dhcp_sync_pass() -> None:
+    """One scheduled sync of every enabled DHCP server; a failing server is
+    recorded and the others still sync."""
+    try:
+        servers = await db.list_dhcp_servers(enabled_only=True)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGGER.warning("DHCP sync loop: failed to list servers: %s", type(exc).__name__)
+        return
+    for server in servers:
+        server_id = server.get("id")
+        if not server_id or is_collection_fed(server.get("provider")):
+            # An OPNsense firewall's or Cato account's leases arrive with
+            # its topology collection.
             continue
         try:
-            servers = await db.list_dhcp_servers(enabled_only=True)
+            auth_config = await db.get_dhcp_server_auth_config(server_id)
+            snapshot = await collect_dhcp_snapshot(server, auth_config)
+            summary = snapshot.get("summary") or {}
+            await db.replace_dhcp_server_snapshot(
+                server_id,
+                scopes=snapshot.get("scopes") or [],
+                leases=snapshot.get("leases") or [],
+                sync_status="success",
+                sync_message=(
+                    f"Scheduled sync: {int(summary.get('scope_count', 0))} scopes, "
+                    f"{int(summary.get('lease_count', 0))} leases"
+                ),
+            )
+            # The scopes as DHCP pools (netcontrol/dhcp_pools.py); never raises.
+            await record_dhcp_server_pools(server_id)
+            LOGGER.info(
+                "DHCP scheduled sync: server_id=%s provider=%s success",
+                server_id,
+                server.get("provider", ""),
+            )
         except asyncio.CancelledError:
             raise
+        except DhcpAdapterError as exc:
+            LOGGER.warning("DHCP scheduled sync: server_id=%s adapter error: %s", server_id, exc)
+            await _record_sync_status(
+                db.set_dhcp_server_sync_status(server_id, status="error", message=str(exc)), "DHCP scheduled sync"
+            )
         except Exception as exc:
-            LOGGER.warning("DHCP sync loop: failed to list servers: %s", type(exc).__name__)
-            continue
-        for server in servers:
-            server_id = server.get("id")
-            if not server_id or is_collection_fed(server.get("provider")):
-                # An OPNsense firewall's or Cato account's leases arrive with
-                # its topology collection.
-                continue
-            try:
-                auth_config = await db.get_dhcp_server_auth_config(server_id)
-                snapshot = await collect_dhcp_snapshot(server, auth_config)
-                summary = snapshot.get("summary") or {}
-                await db.replace_dhcp_server_snapshot(
-                    server_id,
-                    scopes=snapshot.get("scopes") or [],
-                    leases=snapshot.get("leases") or [],
-                    sync_status="success",
-                    sync_message=(
-                        f"Scheduled sync: {int(summary.get('scope_count', 0))} scopes, "
-                        f"{int(summary.get('lease_count', 0))} leases"
-                    ),
-                )
-                # The scopes as DHCP pools (netcontrol/dhcp_pools.py); never raises.
-                await record_dhcp_server_pools(server_id)
-                LOGGER.info(
-                    "DHCP scheduled sync: server_id=%s provider=%s success",
-                    server_id,
-                    server.get("provider", ""),
-                )
-            except asyncio.CancelledError:
-                raise
-            except DhcpAdapterError as exc:
-                LOGGER.warning("DHCP scheduled sync: server_id=%s adapter error: %s", server_id, exc)
-                await _record_sync_status(
-                    db.set_dhcp_server_sync_status(server_id, status="error", message=str(exc)), "DHCP scheduled sync"
-                )
-            except Exception as exc:
-                LOGGER.warning("DHCP scheduled sync: server_id=%s error: %s", server_id, type(exc).__name__)
-                await _record_sync_status(
-                    db.set_dhcp_server_sync_status(server_id, status="error", message="Scheduled sync failed"),
-                    "DHCP scheduled sync",
-                )
+            LOGGER.warning("DHCP scheduled sync: server_id=%s error: %s", server_id, type(exc).__name__)
+            await _record_sync_status(
+                db.set_dhcp_server_sync_status(server_id, status="error", message="Scheduled sync failed"),
+                "DHCP scheduled sync",
+            )
 
 
 # How long after start the one-off read of the stored configurations into
@@ -2191,6 +2209,7 @@ async def lifespan(app: FastAPI):
                 (_alert_escalation_loop, LOOP_ESCALATION),
                 (_sla_rollup_loop, LOOP_SLA),
                 (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
+                (_dhcp_sync_loop, _DHCP_SYNC_LOOP_NAME),
                 (ipam_snapshot_loop, ipam_snapshot_loop_name),
                 (discovery_crawl_loop, discovery_crawl_loop_name),
                 (mac_tracking_loop, mac_tracking_loop_name),

@@ -21,7 +21,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Queries (5):
   - `routes/db/ipam.py`: `_dhcp_dynamic_spans`, `get_dhcp_server`, `list_dhcp_scopes`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
 - Callers (13):
-  - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
+  - `netcontrol/app.py:_dhcp_sync_pass` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`, `list_dhcp_scopes`
   - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer`
@@ -43,7 +43,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `routes/db/dhcp_pools.py`: `save_dhcp_pools`
   - `routes/db/ipam.py` (10): `_dhcp_dynamic_spans`, `_seen_details`, `create_dhcp_server` (+7)
 - Callers (13 in 6 files):
-  - `netcontrol/app.py`: `_dhcp_sync_loop`
+  - `netcontrol/app.py`: `_dhcp_sync_pass`
   - `netcontrol/dhcp_pools.py`: `apply_pools`, `record_server_scopes`
   - `netcontrol/routes/dhcp.py` (7): `_visible_server_ids`, `create_dhcp_server_api`, `delete_dhcp_server_api` (+4)
   - `netcontrol/routes/dhcp_adapters.py`: `collection_fed_server`

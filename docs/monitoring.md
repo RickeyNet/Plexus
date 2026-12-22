@@ -216,7 +216,7 @@ Plexus's own poller keeps up. It refreshes every 30 seconds.
   **Died** (with the error type; it does not run again until a restart).
   The poll loop, the alert escalation, the SLA rollup, the baseline
   computation, the poll loop check, the monitoring retention and the
-  scheduled IPAM sync and IPAM
+  scheduled IPAM sync, the DHCP sync and IPAM
   snapshots also show their last pass, how long it took, the last failure
   and its error type, and how many passes finished and failed, on the
   job's own row. Only a job that another Plexus process on the same

@@ -867,8 +867,14 @@ When you edit a server, leave **Token / Password** blank to keep the stored
 one; a new **Username** is saved only with its password.
 
 The table shows each server's **Provider**, **Name**, **Status**,
-**Scopes**, **Leases** and **Last Sync**. Enabled servers also sync every 30
-minutes.
+**Scopes**, **Leases** and **Last Sync**. Enabled servers also sync on a
+schedule, every 30 minutes unless an administrator changes it with
+`PUT /api/dhcp/sync-config` ([API](#api)): `enabled` turns the scheduled
+sync off or on, and `interval_seconds` is 300 (5 minutes) to 86400 (a day);
+a number outside that is moved to the nearest end. The schedule is saved and
+survives a restart. A new interval applies at once, counted from the last
+scheduled sync (or from the start of the app before the first one): when that
+much time has already passed, the sync runs right away.
 
 An OPNsense firewall added as a Map source appears here on its own, as a
 server of provider **OPNsense** named `<source name> (OPNsense)`: every
@@ -1080,6 +1086,8 @@ POST   /api/ipam/utilization/snapshot[?subnet=&vrf=]
 GET    /api/ipam/snapshot-config
 PUT    /api/ipam/snapshot-config           {enabled?, interval_hours?, alerts_enabled?, warning_pct?, critical_pct?, forecast_days?}
 GET    /api/dhcp/servers
+GET    /api/dhcp/sync-config
+PUT    /api/dhcp/sync-config               {enabled?, interval_seconds?}
 GET    /api/dhcp/exhaustion
 GET    /api/dhcp/correlation
 GET    /api/ipam/namespaces[?q=]

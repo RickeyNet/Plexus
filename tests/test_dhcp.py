@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
+import netcontrol.app as app_module
+import netcontrol.routes.dhcp as dhcp_routes
 import pytest
 import routes.database as db_module
+from netcontrol.routes import state
 from netcontrol.routes.dhcp import (
     SCOPE_EXHAUSTION_PCT,
     _correlate_leases_to_inventory,
@@ -385,3 +389,95 @@ def test_a_cato_server_is_collection_fed(monkeypatch, request):
     assert admin.post("/api/dhcp/servers", json={"provider": "cato", "name": "x"}).status_code == 400
     listed = [s for s in admin.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "cato"]
     assert [s["name"] for s in listed] == ["Demo (Cato)"]
+
+
+# ── The sync schedule ─────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def default_schedule(monkeypatch):
+    monkeypatch.setattr(state, "DHCP_SYNC_CONFIG", dict(state.DHCP_SYNC_DEFAULTS))
+
+
+def test_dhcp_sync_config_is_saved_and_loaded_at_start(monkeypatch, request, default_schedule):
+    from mcp_helpers import admin_client
+
+    woken: list[bool] = []
+    monkeypatch.setattr(dhcp_routes, "wake_dhcp_sync", lambda: woken.append(True))
+    admin = admin_client(monkeypatch, request)
+    assert admin.get("/api/dhcp/sync-config").json()["config"] == state.DHCP_SYNC_DEFAULTS
+
+    saved = admin.put("/api/dhcp/sync-config", json={"enabled": False, "interval_seconds": 900})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"ok": True, "config": {"enabled": False, "interval_seconds": 900}}
+    assert woken == [True]
+    assert asyncio.run(db_module.get_auth_setting("dhcp_sync")) == {"enabled": False, "interval_seconds": 900}
+    # A field left out keeps its value.
+    partial = admin.put("/api/dhcp/sync-config", json={"enabled": True})
+    assert partial.json()["config"] == {"enabled": True, "interval_seconds": 900}
+    audited = [e for e in asyncio.run(db_module.get_audit_events(limit=20)) if e["action"] == "update_sync_config"]
+    assert audited and all(e["category"] == "dhcp" and e["user"] == "admin" for e in audited)
+
+    # A restart: memory back to the defaults, then the startup load.
+    state.DHCP_SYNC_CONFIG = dict(state.DHCP_SYNC_DEFAULTS)
+    asyncio.run(app_module._load_persisted_security_settings())
+    reloaded = admin.get("/api/dhcp/sync-config")
+    assert reloaded.json()["config"] == {"enabled": True, "interval_seconds": 900}
+
+
+def test_dhcp_sync_config_bounds(monkeypatch, request, default_schedule):
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+    low = admin.put("/api/dhcp/sync-config", json={"interval_seconds": 1})
+    assert low.json()["config"]["interval_seconds"] == state.DHCP_SYNC_MIN_INTERVAL
+    high = admin.put("/api/dhcp/sync-config", json={"interval_seconds": 10**9})
+    assert high.json()["config"]["interval_seconds"] == state.DHCP_SYNC_MAX_INTERVAL
+    assert admin.put("/api/dhcp/sync-config", json={"interval_seconds": "soon"}).status_code == 422
+    # A stored value that is no number keeps the default, so the start goes on.
+    for bad in ("soon", None, [5]):
+        assert state._sanitize_dhcp_sync_config({"enabled": False, "interval_seconds": bad}) == {
+            "enabled": False,
+            "interval_seconds": state.DHCP_SYNC_DEFAULTS["interval_seconds"],
+        }
+    assert state._sanitize_dhcp_sync_config(None) == state.DHCP_SYNC_DEFAULTS
+
+
+def test_dhcp_sync_config_permissions(monkeypatch, request, default_schedule):
+    from mcp_helpers import admin_client, user_client
+
+    admin = admin_client(monkeypatch, request)
+    reader = user_client(admin, "dhcp-reader", features=["ipam"])
+    other = user_client(admin, "no-ipam", features=["topology"])
+    assert reader.get("/api/dhcp/sync-config").status_code == 200
+    assert reader.put("/api/dhcp/sync-config", json={"enabled": False}).status_code == 403
+    assert other.get("/api/dhcp/sync-config").status_code == 403
+    assert other.put("/api/dhcp/sync-config", json={"enabled": False}).status_code == 403
+    assert state.DHCP_SYNC_CONFIG == state.DHCP_SYNC_DEFAULTS
+    assert asyncio.run(db_module.get_auth_setting("dhcp_sync")) is None
+
+
+@pytest.mark.asyncio
+async def test_dhcp_sync_loop_applies_a_new_interval_at_once(monkeypatch):
+    ran = asyncio.Event()
+
+    async def _fake_pass():
+        # Back to a long wait, so the loop does not run again in the test.
+        state.DHCP_SYNC_CONFIG = {"enabled": True, "interval_seconds": 86400}
+        ran.set()
+
+    monkeypatch.setattr(app_module, "_dhcp_sync_pass", _fake_pass)
+    monkeypatch.setattr(state, "DHCP_SYNC_MIN_INTERVAL", 0)
+    monkeypatch.setattr(state, "DHCP_SYNC_CONFIG", {"enabled": True, "interval_seconds": 86400})
+    loop_task = asyncio.create_task(app_module._dhcp_sync_loop())
+    try:
+        await asyncio.sleep(0.05)
+        assert not ran.is_set()
+        # What PUT /api/dhcp/sync-config does: a new schedule, then the wake.
+        state.DHCP_SYNC_CONFIG = {"enabled": True, "interval_seconds": 0}
+        dhcp_routes.wake_dhcp_sync()
+        await asyncio.wait_for(ran.wait(), timeout=5)
+    finally:
+        loop_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop_task

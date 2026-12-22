@@ -1259,14 +1259,17 @@ EVENT_RECEIVER_CONFIG: dict = dict(EVENT_RECEIVER_DEFAULTS)
 
 
 def _sanitize_dhcp_sync_config(data: dict | None) -> dict:
+    """The DHCP sync schedule (auth setting ``dhcp_sync``): on/off and an
+    interval clamped to its bounds; a value that is no number keeps the
+    default."""
     cfg = dict(DHCP_SYNC_DEFAULTS)
     if isinstance(data, dict):
         cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
-        cfg["interval_seconds"] = int(data.get("interval_seconds", cfg["interval_seconds"]))
-        cfg["interval_seconds"] = max(
-            DHCP_SYNC_MIN_INTERVAL,
-            min(DHCP_SYNC_MAX_INTERVAL, cfg["interval_seconds"]),
-        )
+        try:
+            interval = int(data.get("interval_seconds", cfg["interval_seconds"]))
+        except TypeError, ValueError:
+            interval = int(cfg["interval_seconds"])
+        cfg["interval_seconds"] = max(DHCP_SYNC_MIN_INTERVAL, min(DHCP_SYNC_MAX_INTERVAL, interval))
     return cfg
 
 

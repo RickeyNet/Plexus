@@ -145,7 +145,7 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 - Queries (6):
   - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`, `get_dhcp_server`, `list_dhcp_leases`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
 - Callers (13):
-  - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
+  - `netcontrol/app.py:_dhcp_sync_pass` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`
   - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer`
