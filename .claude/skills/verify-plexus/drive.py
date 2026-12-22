@@ -711,6 +711,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         result["browser"] = browser.version
         with connect(browser.page_ws, max_size=None, open_timeout=15) as ws:
             page = Page(ws, args.timeout)
+            # Device-size emulation: the headless window alone stops at about 496px wide.
+            page.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
             try:
                 ok = run_plan(page, args, base, folder, steps)
             finally:

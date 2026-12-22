@@ -7,6 +7,8 @@ interface PageHeaderProps {
   children?: ReactNode;
   /** One muted line beside the title; shown by the new interface only. */
   summary?: ReactNode;
+  /** A page-help banner for the header row; the new interface sits its ? button beside the title. */
+  help?: ReactNode;
   className?: string;
 }
 
@@ -16,10 +18,11 @@ interface PageHeaderProps {
  * rather than a hand-built `<h2>`, so the title size, colour treatment and the
  * gap below it are the same everywhere.
  */
-export function PageHeader({ title, summary, children, className }: PageHeaderProps) {
+export function PageHeader({ title, summary, help, children, className }: PageHeaderProps) {
   return (
     <div className={`page-header${className ? ` ${className}` : ''}`}>
       <h2 className="page-title">{title}</h2>
+      {help}
       {summary && <p className="page-header-summary">{summary}</p>}
       {children && <div className="page-header-actions">{children}</div>}
     </div>

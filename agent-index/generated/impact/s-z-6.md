@@ -76,7 +76,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/trap_rules.py`: `_restore_counters`
 - Routes (7): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/export`, `GET /api/metrics/events/{event_id}` (+1)
 - Requested by (6): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:syslogEventsExportPath`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
-- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+6)
+- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+7)
 
 ## `upgrade_campaigns`
 

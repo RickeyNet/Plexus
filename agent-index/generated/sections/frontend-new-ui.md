@@ -4,12 +4,12 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface (top bar) migration: line 1, 120 lines, 7.5 KB
+- New interface (top bar) migration: line 1, 134 lines, 9.0 KB
 - Rules for every change: line 8, 22 lines, 1.7 KB
 - The switch: line 30, 10 lines, 0.6 KB
 - The frame: line 40, 16 lines, 1.0 KB
-- Shared parts (CSS under the switch): line 56, 13 lines, 0.8 KB
-- Dashboard headline: line 69, 6 lines, 0.3 KB
-- New themes: line 75, 32 lines, 2.0 KB
-- Sweeping a page: line 107, 7 lines, 0.4 KB
-- Order of work: line 114, 7 lines, 0.4 KB
+- Shared parts (CSS under the switch): line 56, 14 lines, 1.0 KB
+- Dashboard headline: line 70, 6 lines, 0.3 KB
+- New themes: line 76, 32 lines, 2.0 KB
+- Sweeping a page: line 108, 20 lines, 1.7 KB
+- Order of work: line 128, 7 lines, 0.4 KB

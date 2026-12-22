@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tools: `tools/load_scratch.py` fills an empty scratch database with an invented company of any size and keeps polls, syslog messages and flow records coming, to size a server before a rollout. It refuses a database whose name does not have the word `scratch` in it.
 - Settings: **Try the new interface** on **Settings > Appearance** switches the app to a top-bar layout in this browser, in place of the sidebar, with each section's pages in a row under it. Pages, tabs and permissions are unchanged, and clearing the box returns the sidebar. Off by default. See [Administration](docs/administration.md#appearance).
 - IPAM: find who holds the addresses in a part of a large subnet. The subnet search now takes a first-last range (`192.0.2.10-192.0.2.50`, or `192.0.2.10-50`) and the leading octets of an address (`192.0.2`) as well as an address or CIDR, and finds the subnet around it. The subnet drilldown has a filter box above **Allocations** that takes the same entries, or a device or user name, and lists only the matching addresses; it starts with the part of the subnet the search named. Before, the drilldown always listed every address of the subnet. See [IPAM](docs/ipam.md#inspect-a-subnet).
 - Upgrade campaigns: the log no longer calls a stack's standby member a supervisor. After the reload a stack reads "standby switch STANDBY HOT" (a stack does report STANDBY HOT in `show redundancy`), a chassis still reads "standby supervisor", and the Transfer messages about a cold standby or its free flash space say "standby" for both.

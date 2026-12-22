@@ -7960,6 +7960,28 @@ code {
     overflow-wrap: anywhere;
 }
 
+/* Phone: a bare table (the Events list) has no scroll wrapper and its fixed
+   column widths pushed the page to 948px at 375px. Let it scroll on its own. */
+@media (max-width: 768px) {
+    [data-ui="next"] :not(.table-scroll) > table.data-table {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+    }
+    /* With the wrap rule above a card table squeezed to one character per
+       line instead of scrolling (SLA Detail targets). Wrap at spaces only. */
+    [data-ui="next"] .card > table.data-table td {
+        overflow-wrap: normal;
+    }
+    /* A probe URL in a scrolling table broke every few characters; keep it on
+       one line and let the table scroll. */
+    [data-ui="next"] .data-table td code {
+        overflow-wrap: normal;
+        word-break: normal;
+        white-space: nowrap;
+    }
+}
+
 /* Syslog and trap rule tables: the Patterns cell shrank to a few characters
    and made every row several screens tall. Give it a readable width. */
 [data-ui="next"] table[aria-label="Syslog rules"] td:nth-child(2),
@@ -8271,6 +8293,164 @@ code {
   [data-ui="next"] .card-sm div[style*="gap: 0.4rem"] {
     flex-wrap: wrap;
   }
+}
+
+/* Create Alert Suppression on a phone: Starts At and Ends At sat side by side and the
+   second date field ran past the dialog edge; stack them. */
+@media (max-width: 640px) {
+  [data-ui="next"] form[id] > div[style*="display: flex"]:has(input[type="datetime-local"]) {
+    flex-direction: column;
+  }
+}
+
+/* Instruction set card on a phone: the title column had a zero flex basis, so the four
+   action buttons took the whole row and the title was squeezed under them; give the title a
+   basis so the buttons wrap below it. */
+@media (max-width: 640px) {
+  [data-ui="next"] .card-sm > div[style*="justify-content: space-between"] > div[style*="min-width: 0"] {
+    flex: 1 1 12rem !important;
+  }
+}
+
+/* Configuration Config Drift on a phone: the four action buttons (Capture Snapshot, Set
+   Baseline, Accept All Open, Resolve All Open) sat on one non-wrapping row and ran past the
+   card edge; let them wrap onto the next line. */
+@media (max-width: 640px) {
+  [data-ui="next"] .toolbar > div[style*="margin-left: auto"] {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
+
+/* Intended Ignore rules form on a phone: the Driver select took the width of its longest
+   option and pushed the page 150px wider than the screen; keep each field within the card. */
+@media (max-width: 640px) {
+  [data-ui="next"] .toolbar > .form-group {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  [data-ui="next"] .toolbar > .form-group > select.form-select {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+/* IPAM header on a phone: the Source select took the width of its longest option (an inventory
+   group name) and pushed the page 30px wider than the screen; keep it within the screen. */
+@media (max-width: 640px) {
+  [data-ui="next"] .page-header-actions > label:has(> select.form-select) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
+  }
+
+  [data-ui="next"] .page-header-actions > label > select.form-select {
+    min-width: 0;
+    max-width: calc(100vw - 7rem);
+  }
+}
+
+/* IPAM Reconciliation (open drifts, recent runs): the table sits in a card or a plain div with no
+   scroll wrapper, and at 1280px ran past the right edge of the page. Let its holder scroll it sideways. */
+[data-ui="next"] .card:has(> table.data-table.table-sm),
+[data-ui="next"] .card > div:has(> table.data-table.table-sm) {
+  overflow-x: auto;
+}
+
+/* Dashboard header bar: title and the ? help button on the left; Updated,
+   Refresh, Add source, the dashboard selector, Manage and the time range on
+   the right. The bar spans the page area, the same edges as the cards. An
+   opened help banner takes its own full row under the bar. */
+[data-ui="next"] .page-header > .page-help {
+    flex: 1 0 100%;
+    order: 3;
+    margin: 0;
+}
+
+[data-ui="next"] .page-header > .page-help.page-help-collapsed {
+    flex: 0 0 auto;
+    order: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
+[data-ui="next"] .page-header-actions .time-range-bar {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    gap: var(--space-2);
+}
+
+/* Tighter gaps keep title, controls and range on one row at 1280px. */
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-end;
+    column-gap: var(--space-2);
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions .form-select {
+    width: 8rem;
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) {
+    column-gap: var(--space-2);
+}
+
+[data-ui="next"] .page-header-actions .time-range-btn {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions .btn {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+}
+
+[data-ui="next"] .page-header > .page-help.page-help-collapsed {
+    margin-right: auto;
+}
+
+/* On a phone the title and ? stay on one row and the controls take the next
+   ones, left-aligned, wrapping inside the page width. */
+@media (max-width: 768px) {
+    [data-ui="next"] .page-header:has(.time-range-bar) {
+        flex-direction: row;
+        align-items: center;
+    }
+
+    [data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions {
+        flex: 1 1 100%;
+        justify-content: flex-start;
+    }
+}
+
+/* A checkbox list row (CheckList.tsx) lets a long name shrink beside its box
+   instead of dropping to a line of its own on a phone. */
+[data-ui="next"] [role="group"] > label:has(> input[type="checkbox"]) > input + span {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+/* Phone: a one-column grid built inline in a card (the CIS Audit findings, a
+   table per category) grew to its widest table and pushed the page to 892px
+   at 375px. Pin its column to the card so the tables scroll on their own. */
+@media (max-width: 768px) {
+    [data-ui="next"] .card > div[style*="display: grid"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Phone: the header of a collapsible group in a card (CIS Audit category with
+   its severity badges) wraps instead of running past the card edge. */
+@media (max-width: 768px) {
+    [data-ui="next"] .card div[aria-expanded][style*="display: flex"] {
+        flex-wrap: wrap;
+    }
 }
 
 /* ═══ New interface (data-ui="next") - END ═══ */

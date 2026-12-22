@@ -181,7 +181,10 @@ export function useDeleteSavedPath() {
   const qc = useQueryClient();
   return useMutation<unknown, Error, number>({
     mutationFn: (id) => apiRequest(`${BASE}/${id}`, { method: 'DELETE' }),
-    onSuccess: () => invalidate(qc),
+    // Refetch everything except the deleted path's own queries (its detail is
+    // still mounted until the dialog goes back): they would only return 404.
+    onSuccess: (_data, id) =>
+      qc.invalidateQueries({ queryKey: ROOT, predicate: (q) => q.queryKey[2] !== id }),
   });
 }
 

@@ -214,10 +214,11 @@ export function App() {
 
       <main className="main-content" data-page-width={newUi ? pageWidth(pathname) : undefined}>
         {/* One band: where you are on the left, the metric range on the right. */}
+        {/* The new Dashboard puts its range in its own header bar. */}
         <div className="shell-topbar">
           <Breadcrumb />
           {!newUi && <HeaderSearch />}
-          <MetricTimeRangeBar />
+          {!(newUi && pathname === '/') && <MetricTimeRangeBar />}
         </div>
         <UpdateBanner />
         <ErrorBoundary resetKey={pathname}>
