@@ -81,7 +81,7 @@ from netcontrol.routes.shared import (
     uploaded_file,
     verify_ws_session,
 )
-from netcontrol.routes.state_captures import capture_for_upgrade
+from netcontrol.routes.state_captures import capture_for_upgrade, compare_hosts
 from netcontrol.telemetry import configure_logging
 
 try:
@@ -2158,6 +2158,118 @@ async def commit_devices(campaign_id: int, body: CampaignCommitRequest, request:
         "device_count": len(claimed),
         "skipped": [d["id"] for d in devices if d not in claimed],
     }
+
+
+async def _require_campaign_device(campaign_id: int, device_id: int) -> dict:
+    device = await db.get_upgrade_device(device_id)
+    if not device or device.get("campaign_id") != campaign_id:
+        raise HTTPException(404, "Device not found in this campaign")
+    return device
+
+
+@router.get("/api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state")
+@scoped("campaign")
+async def get_device_state(campaign_id: int, device_id: int, request: Request):
+    """The device's state before its newest reload and after it, what differs,
+    the verdict and any override. Readable by whoever may read the campaign;
+    that check covers its captures, also of a device added by address only."""
+    await _require_campaign(request, campaign_id)
+    device = await _require_campaign_device(campaign_id, device_id)
+
+    before, after = await db.get_upgrade_state_captures(device_id)
+    before_rows = await db.get_state_capture_states(before["id"], include_address_only=True) if before else []
+    after_rows = await db.get_state_capture_states(after["id"], include_address_only=True) if after else []
+    if not after_rows:
+        after = None  # replaced by a newer read between the two queries
+    hosts: list[dict] = []
+    if before_rows and after and after["status"] != "running":
+        # One device per capture: paired even if its inventory host was
+        # deleted between the two.
+        paired = [{**after_rows[0], "host_id": before_rows[0]["host_id"]}]
+        hosts = await asyncio.to_thread(compare_hosts, before_rows[:1], paired)
+        for host in hosts:
+            host["hostname"] = host["hostname"] or device.get("hostname") or device.get("ip_address", "")
+
+    override_by = device.get("commit_override_by") or ""
+    return {
+        "before": before,
+        "after": after,
+        "hosts": hosts,
+        "verdict": device.get("state_verdict") or "",
+        "reasons": json.loads(device.get("state_reasons") or "[]"),
+        "commit_deadline": device.get("commit_deadline"),
+        "override": {"by": override_by, "reason": device.get("commit_override_reason") or ""} if override_by else None,
+        "before_backup_id": before_rows[0]["config_backup_id"] if before_rows else None,
+        "after_backup_id": after_rows[0]["config_backup_id"] if after and after_rows else None,
+    }
+
+
+@router.post("/api/upgrades/campaigns/{campaign_id}/devices/{device_id}/install-state")
+@scoped("campaign")
+async def read_device_install_state(campaign_id: int, device_id: int, request: Request):
+    """Read a held device's auto-abort timer again and store when it ends.
+    Nothing changes on the switch. Gated like Commit, because it signs in with
+    the campaign's credential."""
+    session = _get_session(request)
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
+
+    campaign = await _require_campaign(request, campaign_id, write=True)
+    if not NETMIKO_AVAILABLE:
+        raise HTTPException(500, "netmiko is not installed")
+    if campaign_id in _running_campaigns:
+        raise HTTPException(409, "Campaign is already running a phase")
+    device = await _require_campaign_device(campaign_id, device_id)
+    if device.get("phase") != "awaiting_commit":
+        raise HTTPException(409, "Device is not waiting for Commit")
+
+    options = json.loads(campaign["options"]) if isinstance(campaign["options"], str) else campaign["options"]
+    cred = await _resolve_campaign_credential(
+        options.get("credential_id"),
+        campaign.get("created_by"),
+        session=credential_session(request),
+    )
+    ip = device["ip_address"]
+    # The same rule as a phase run: the credential goes only to the address
+    # the inventory records for the device.
+    if device.get("host_id") is not None or device.get("from_inventory"):
+        refusal = await recorded_address_refusal(
+            device.get("host_id"), ip, cred, deferred=not session_owns_credential(session, cred)
+        )
+        if refusal:
+            raise HTTPException(409, f"Not signed in to {ip}: {refusal}")
+
+    device_type = await _resolve_device_type(device)
+    try:
+        conn = await _connect_device(ip, device_login(cred), options, device_type=device_type)
+    except Exception as exc:
+        LOGGER.warning("upgrade %s: timer not read, connection failed: %s", device_id, type(exc).__name__)
+        raise HTTPException(502, "Could not connect to the device") from None
+    try:
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, device_id, ip)
+        state, note = await _read_install_state(conn, device_type)
+    finally:
+        try:
+            await asyncio.to_thread(conn.disconnect)
+        except Exception as exc:
+            LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
+    if state is None:
+        LOGGER.warning("upgrade %s: install state not read: %s", device_id, note or "not reported by the platform")
+        raise HTTPException(502, "The install state could not be read from the device")
+
+    now = datetime.now(UTC)
+    deadline, timer = _commit_timer(state, now)
+    if not await db.set_upgrade_commit_timer(device_id, deadline, timer, now.isoformat()):
+        raise HTTPException(409, "Device is not waiting for Commit")
+    await _emit_device_status(campaign_id, device_id, commit_deadline=deadline)
+    await _emit(campaign_id, device_id, "info", f"Timer read by {user}: {timer}", host=ip)
+    await _audit(
+        "upgrades",
+        "upgrade_timer_read",
+        user=user,
+        detail=f"Read the auto-abort timer of {ip} in campaign {campaign_id}",
+        correlation_id=_corr_id(request),
+    )
+    return {"commit_deadline": deadline, "phase_detail": timer}
 
 
 @router.post("/api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm")
@@ -4694,6 +4806,14 @@ async def _emit_state_differences(campaign_id, dev_id, ip, rows) -> None:
             )
 
 
+def _commit_timer(state: dict | None, now: datetime) -> tuple[str | None, str]:
+    """When a held device's auto-abort timer ends (UTC; ``None`` when no time
+    is shown, none is guessed) and the timer's text."""
+    left = _timer_seconds(state)
+    deadline = (now + timedelta(seconds=left)).isoformat() if left is not None else None
+    return deadline, _abort_timer_text(state) if state is not None else "auto-abort timer state unknown"
+
+
 async def _hold_for_commit(
     campaign_id,
     dev_id,
@@ -4714,9 +4834,7 @@ async def _hold_for_commit(
     timer text is kept in ``phase_detail``; no length is guessed."""
     state, _ = await _read_install_state(conn, device_type)
     now = datetime.now(UTC)
-    left = _timer_seconds(state)
-    deadline = (now + timedelta(seconds=left)).isoformat() if left is not None else None
-    timer = _abort_timer_text(state) if state is not None else "auto-abort timer state unknown"
+    deadline, timer = _commit_timer(state, now)
     message = ""
     if why:
         message = (

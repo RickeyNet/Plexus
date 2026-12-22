@@ -17,7 +17,7 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 | [pages-network-5.md](pages-network-5.md) | Modules imported mostly by `pages-network` files (part 5 of 5) | 3.4 |
 | [pages-devices-1.md](pages-devices-1.md) | Modules imported mostly by `pages-devices` files (part 1 of 4) | 15.2 |
 | [pages-devices-2.md](pages-devices-2.md) | Modules imported mostly by `pages-devices` files (part 2 of 4) | 15.3 |
-| [pages-devices-3.md](pages-devices-3.md) | Modules imported mostly by `pages-devices` files (part 3 of 4) | 12.0 |
+| [pages-devices-3.md](pages-devices-3.md) | Modules imported mostly by `pages-devices` files (part 3 of 4) | 12.1 |
 | [pages-devices-4.md](pages-devices-4.md) | Modules imported mostly by `pages-devices` files (part 4 of 4) | 5.1 |
 | [pages-config-1.md](pages-config-1.md) | Modules imported mostly by `pages-config` files (part 1 of 3) | 11.7 |
 | [pages-config-2.md](pages-config-2.md) | Modules imported mostly by `pages-config` files (part 2 of 3) | 15.5 |
@@ -28,4 +28,4 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 | [pages-other.md](pages-other.md) | Modules imported mostly by `pages-other` files | 2.2 |
 | [components.md](components.md) | Modules imported mostly by `components` files | 1.4 |
 | [outside-api.md](outside-api.md) | Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/` | 2.6 |
-| [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.4 |
+| [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.2 |

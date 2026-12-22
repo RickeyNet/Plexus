@@ -4,6 +4,17 @@
 
 Tables from s to z (part 4 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `synthetic_probe_daily`
+
+- Created in: base schema, 0155_probes_and_services
+- Queries (3):
+  - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
+- Callers (3):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
+  - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
+  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
+
 ## `synthetic_probe_results`
 
 - Created in: base schema, 0155_probes_and_services
@@ -163,15 +174,4 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/tls_certificates.py:list_overrides` uses `list_cert_scan_overrides` · `GET /api/admin/monitoring/certificates/overrides` ← `api/certificates.ts:useCertificateOverrides` (used by `pages/Settings/CertificateSettingsSection.tsx`)
   - `netcontrol/routes/tls_certificates.py:load_context` uses `list_cert_scan_overrides`
   - `netcontrol/routes/tls_certificates.py:put_override` uses `set_cert_scan_override` · `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` ← `api/certificates.ts:useSetCertificateOverride` (used by `pages/Settings/CertificateSettingsSection.tsx`)
-- Candidate tests: `tests/test_cert_inventory.py`
-
-## `tls_cert_scan_state`
-
-- Created in: base schema, 0164_tls_certificates
-- Queries (4):
-  - `routes/db/tls_certificates.py`: `claim_due_cert_scans`, `ensure_cert_scan_state`, `finish_cert_scan`, `get_cert_scan_state`
-- Callers (3):
-  - `netcontrol/routes/tls_certificates.py:check_host_and_record` uses `finish_cert_scan`
-  - `netcontrol/routes/tls_certificates.py:get_certificate` uses `get_cert_scan_state` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
-  - `netcontrol/routes/tls_certificates.py:run_due_scans` uses `claim_due_cert_scans`, `ensure_cert_scan_state`
 - Candidate tests: `tests/test_cert_inventory.py`

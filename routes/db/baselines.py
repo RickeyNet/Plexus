@@ -57,6 +57,7 @@ __all__ = [
     "get_upgrade_device",
     "update_upgrade_device",
     "claim_upgrade_device_commit",
+    "set_upgrade_commit_timer",
     "reset_interrupted_upgrade_commits",
     "add_upgrade_event",
     "add_upgrade_events",
@@ -682,6 +683,26 @@ async def claim_upgrade_device_commit(device_id: int) -> bool:
         cursor = await db.execute(
             "UPDATE upgrade_devices SET phase = 'committing' WHERE id = ? AND phase = 'awaiting_commit'",
             (device_id,),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def set_upgrade_commit_timer(
+    device_id: int, commit_deadline: str | None, phase_detail: str, read_at: str
+) -> bool:
+    """Store a fresh read of a held device's auto-abort timer. ``read_at``
+    goes to ``held_at``, which the held row shows as when the timer was read.
+    ``False`` when the device no longer waits for Commit: a Commit that
+    started meanwhile keeps its own state."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE upgrade_devices SET commit_deadline = ?, phase_detail = ?, held_at = ? "
+            "WHERE id = ? AND phase = 'awaiting_commit'",
+            (commit_deadline, phase_detail, read_at, device_id),
         )
         await db.commit()
         return (cursor.rowcount or 0) == 1

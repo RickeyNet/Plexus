@@ -401,6 +401,8 @@ While a device waits:
 
 - Its row shows **Waiting for Commit** and the switch's auto-abort timer as a countdown, for example "Rolls back at 14:32 (in 1 h 52 min), read at 12:40". The text turns to the warning colour under 30 minutes. Once the time has passed it says the switch has probably rolled back.
 - The rollback time is read from `show install summary` when the device is held and stored, so the wait survives a restart of Plexus. If the switch shows no time, the row shows the timer state read at the hold. Plexus does not guess a timer length.
+- **Read timer** on the row reads the timer from the switch again, after someone changed it there or when no time was shown. It changes nothing on the switch. It signs in with the campaign's credential, so only the campaign's creator or an admin can use it.
+- **Before / after** on a device whose state was compared shows what differs, and links to the configuration backups taken with the two captures (downloading one needs write access in Config Backups). A device that is not in the inventory has no backup.
 - Only **Commit** and **Check status** run on the device. Activate, Verify and the other phases refuse it with "This device is waiting for Commit; use Commit", so nothing reinstalls or commits it past its comparison.
 - Editing the campaign cannot remove a waiting device: its checkbox is locked, and it stays in the campaign even if its ad-hoc address is deleted from the list.
 - **Cancel** on a waiting device marks it cancelled and logs "Not committed: the switch rolls back when its auto-abort timer runs out". Plexus sends no `install abort`.
