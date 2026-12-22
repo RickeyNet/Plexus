@@ -213,6 +213,70 @@ def _kea_pool_ranges(pools: object) -> list[tuple[str, str]]:
     return found
 
 
+def _further_pool_rows(external_id: str, subnet_text: str, name: str, ranges: list[tuple[str, str]]) -> list[dict]:
+    """The scope rows of every range of a subnet after its first, which is
+    on the subnet's own row. A scope row holds one range, so each further
+    pool is a row of its own: every reader of the ranges (next-IP, the fixed
+    addresses inside a dynamic range) then sees all of them. The subnet's
+    counts stay on its first row alone, so no sum counts them twice and a
+    row without a size is no pool to the utilization alerts."""
+    return [
+        {
+            "external_id": f"{external_id}:pool{number}",
+            "subnet": subnet_text,
+            "name": name,
+            "range_start": start,
+            "range_end": end,
+            "total_addresses": 0,
+            "used_addresses": 0,
+            "free_addresses": 0,
+            "state": "active",
+            "metadata": {"pool_of": external_id, "pool": number},
+        }
+        for number, (start, end) in enumerate(ranges[1:], start=2)
+    ]
+
+
+def _infoblox_ranges(payload: object, subnets: list[str]) -> dict[str, list[tuple[str, str]]]:
+    """The dynamic ranges of an Infoblox ``range`` read, by the subnet in
+    ``subnets`` that holds them, each list ordered by first address. A range
+    belongs to the network it names, or else to the first subnet that holds
+    both its ends. Left out: a disabled range (the member leases nothing
+    from it), one whose ends are no ascending pair of one family, and one in
+    no subnet of ``subnets``."""
+    networks = {text: ipaddress.ip_network(text, strict=False) for text in subnets}
+    found: dict[str, list[tuple[Any, Any]]] = {}
+    for item in _coerce_list(payload):
+        if item.get("disable") is True:
+            continue
+        try:
+            first = ipaddress.ip_address(str(item.get("start_addr") or "").strip())
+            last = ipaddress.ip_address(str(item.get("end_addr") or "").strip())
+        except ValueError:
+            continue
+        if first.version != last.version or int(first) > int(last):
+            continue
+        try:
+            named = canonical_subnet(str(item.get("network") or ""))
+        except ValueError:
+            named = ""
+        if named not in networks:
+            named = next(
+                (
+                    text
+                    for text, net in networks.items()
+                    if net.version == first.version and first in net and last in net
+                ),
+                "",
+            )
+        if named:
+            found.setdefault(named, []).append((first, last))
+    return {
+        text: [(str(first), str(last)) for first, last in sorted(set(pairs), key=lambda p: (int(p[0]), int(p[1])))]
+        for text, pairs in found.items()
+    }
+
+
 # Kea's lifetime of a lease that never ends (RFC 2131: all 32 bits set).
 _KEA_INFINITE_LIFETIME = 0xFFFFFFFF
 
@@ -344,26 +408,7 @@ async def _collect_kea(server: dict, auth_config: dict, fetch_json) -> dict:
                 "metadata": sub,
             }
         )
-        # A scope row holds one range, so each further pool of the subnet is
-        # a row of its own: every reader of the ranges (next-IP, the fixed
-        # addresses inside a dynamic range) then sees all of them. The
-        # subnet's counts stay on its first row alone, so no sum counts them
-        # twice and a row without a size is no pool to the utilization alerts.
-        for number, (start, end) in enumerate(ranges[1:], start=2):
-            scopes.append(
-                {
-                    "external_id": f"{external_id}:pool{number}",
-                    "subnet": subnet_text,
-                    "name": name,
-                    "range_start": start,
-                    "range_end": end,
-                    "total_addresses": 0,
-                    "used_addresses": 0,
-                    "free_addresses": 0,
-                    "state": "active",
-                    "metadata": {"pool_of": external_id, "pool": number},
-                }
-            )
+        scopes.extend(_further_pool_rows(external_id, subnet_text, name, ranges))
     return {"scopes": scopes, "leases": leases}
 
 
@@ -475,11 +520,30 @@ async def _collect_infoblox(server: dict, auth_config: dict, fetch_json) -> dict
         auth=auth,
         verify=verify,
     )
-    scopes: list[dict] = []
+    # A network's dynamic ranges are objects of their own in WAPI. A failed
+    # read fails the sync: scopes stored with no range would hide every
+    # fixed address inside one, and next-IP would hand such addresses out.
+    ranges_payload = await fetch_json(
+        f"{base_url}/range",
+        headers=headers,
+        params={"_return_fields": "network,start_addr,end_addr,disable"},
+        auth=auth,
+        verify=verify,
+    )
+    network_items: list[tuple[str, dict]] = []
     for item in _coerce_list(networks_payload):
         subnet_text = _normalize_subnet(str(item.get("network") or ""))
-        if not subnet_text:
-            continue
+        if subnet_text:
+            network_items.append((subnet_text, item))
+    ranges_by_subnet = _infoblox_ranges(ranges_payload, [text for text, _ in network_items])
+    scopes: list[dict] = []
+    # The same network in two network views is two rows: only the first
+    # takes the ranges, so none is stored (and reported) twice.
+    for subnet_text, item in network_items:
+        ranges = ranges_by_subnet.pop(subnet_text, [])
+        range_start, range_end = ranges[0] if ranges else ("", "")
+        external_id = str(item.get("_ref") or subnet_text)
+        name = str(item.get("comment") or "").strip()
         total = int(item.get("total_hosts") or 0)
         used = int(item.get("used_hosts") or 0)
         if total == 0:
@@ -491,11 +555,11 @@ async def _collect_infoblox(server: dict, auth_config: dict, fetch_json) -> dict
         total_n, used_n, free_n = _scope_utilization(total, used)
         scopes.append(
             {
-                "external_id": str(item.get("_ref") or subnet_text),
+                "external_id": external_id,
                 "subnet": subnet_text,
-                "name": str(item.get("comment") or "").strip(),
-                "range_start": "",
-                "range_end": "",
+                "name": name,
+                "range_start": range_start,
+                "range_end": range_end,
                 "total_addresses": total_n,
                 "used_addresses": used_n,
                 "free_addresses": free_n,
@@ -503,6 +567,7 @@ async def _collect_infoblox(server: dict, auth_config: dict, fetch_json) -> dict
                 "metadata": item,
             }
         )
+        scopes.extend(_further_pool_rows(external_id, subnet_text, name, ranges))
 
     leases_payload = await fetch_json(
         f"{base_url}/lease",

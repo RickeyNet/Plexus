@@ -1046,6 +1046,14 @@ range of that whole prefix. Every pool's range is kept out of
 [next-IP](#take-the-next-free-address) and checked for
 [fixed addresses](#fixed-addresses-in-a-dynamic-range).
 
+An Infoblox network is listed the same way, with the DHCP ranges defined in
+it (WAPI `range` objects), in address order. A disabled range is left out,
+since Infoblox leases nothing from it, and a network with no range has a
+blank range: none of its addresses is kept out of next-IP or checked. When
+one network is in two network views, its ranges are listed once, on the
+first. The account Plexus signs in with must be able to read ranges: a sync
+that cannot read them fails and keeps the scopes of the last good sync.
+
 An OPNsense firewall added as a Map source appears here on its own, as a
 server of provider **OPNsense** named `<source name> (OPNsense)`: every
 collection of the source replaces its leases (ISC, Kea and Dnsmasq) and its

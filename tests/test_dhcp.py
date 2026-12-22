@@ -264,6 +264,80 @@ def test_infoblox_adapter_falls_back_to_subnet_size_when_total_missing():
     lease = snapshot["leases"][0]
     assert lease["address"] == "172.16.0.5"
     assert lease["scope_subnet"] == "172.16.0.0/24"
+    # A source that answers no range keeps its scope, with a blank range.
+    assert (scope["range_start"], scope["range_end"]) == ("", "")
+    assert len(snapshot["scopes"]) == 1
+
+
+def _infoblox_snapshot(networks: list[dict], ranges: object) -> tuple[dict, list[tuple[str, dict]]]:
+    server = {"provider": "infoblox", "base_url": "https://ib.example/wapi/v2.10", "auth_type": "none", "verify_tls": 1}
+    calls: list[tuple[str, dict]] = []
+
+    async def _fake_fetch(url, *, method="GET", headers=None, params=None, json_body=None, auth=None, verify=True):
+        calls.append((url.rsplit("/", 1)[-1], params or {}))
+        if url.endswith("/network"):
+            return networks
+        if url.endswith("/range"):
+            if isinstance(ranges, Exception):
+                raise ranges
+            return ranges
+        return []
+
+    return asyncio.run(collect_dhcp_snapshot(server, {}, fetch_json=_fake_fetch)), calls
+
+
+def test_infoblox_adapter_stores_every_dynamic_range_of_a_network():
+    snapshot, calls = _infoblox_snapshot(
+        [
+            {
+                "_ref": "network/aaa",
+                "network": "192.0.2.0/24",
+                "comment": "branch",
+                "total_hosts": 254,
+                "used_hosts": 9,
+            },
+            {"_ref": "network/bbb", "network": "198.51.100.0/24"},
+            {"_ref": "network/ccc", "network": "203.0.113.0/24"},
+            # The same network in a second network view: no range twice.
+            {"_ref": "network/ddd", "network": "192.0.2.0/24"},
+        ],
+        [
+            # Out of order: the rows follow the addresses.
+            {"network": "192.0.2.0/24", "start_addr": "192.0.2.100", "end_addr": "192.0.2.109"},
+            {"network": "192.0.2.0/24", "start_addr": "192.0.2.10", "end_addr": "192.0.2.19"},
+            {"network": "192.0.2.0/24", "start_addr": "192.0.2.10", "end_addr": "192.0.2.19"},
+            {"network": "192.0.2.0/24", "start_addr": "192.0.2.200", "end_addr": "192.0.2.210", "disable": True},
+            {"network": "192.0.2.0/24", "start_addr": "192.0.2.90", "end_addr": "192.0.2.80"},
+            {"network": "192.0.2.0/24", "start_addr": "not an address", "end_addr": "192.0.2.80"},
+            # No network named: the one that holds both ends.
+            {"start_addr": "198.51.100.128", "end_addr": "198.51.100.191"},
+            # In no network that was read.
+            {"network": "2001:db8::/64", "start_addr": "2001:db8::10", "end_addr": "2001:db8::20"},
+        ],
+    )
+    rows = [
+        (s["external_id"], s["subnet"], s["range_start"], s["range_end"], s["total_addresses"], s["used_addresses"])
+        for s in snapshot["scopes"]
+    ]
+    assert rows == [
+        ("network/aaa", "192.0.2.0/24", "192.0.2.10", "192.0.2.19", 254, 9),
+        ("network/aaa:pool2", "192.0.2.0/24", "192.0.2.100", "192.0.2.109", 0, 0),
+        ("network/bbb", "198.51.100.0/24", "198.51.100.128", "198.51.100.191", 254, 0),
+        ("network/ccc", "203.0.113.0/24", "", "", 254, 0),
+        ("network/ddd", "192.0.2.0/24", "", "", 254, 0),
+    ]
+    assert snapshot["scopes"][1]["name"] == "branch"
+    assert snapshot["scopes"][1]["metadata"] == {"pool_of": "network/aaa", "pool": 2}
+    assert snapshot["summary"]["scope_count"] == 5
+    asked = dict(calls)
+    assert set(asked) == {"network", "range", "lease"}
+    assert asked["range"] == {"_return_fields": "network,start_addr,end_addr,disable"}
+
+
+def test_infoblox_adapter_fails_the_sync_when_ranges_cannot_be_read():
+    # Scopes stored with no range would hide the fixed addresses in one.
+    with pytest.raises(DhcpAdapterError):
+        _infoblox_snapshot([{"_ref": "network/aaa", "network": "192.0.2.0/24"}], DhcpAdapterError("HTTP 403"))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
