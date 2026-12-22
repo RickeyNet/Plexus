@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -56,6 +57,12 @@ AREAS: dict[str, str] = {
     "poe": "PoE",
     "err_disabled": "Err-disabled ports",
 }
+# The five areas every capture reads, and the eleven only a capture on demand
+# or an upgrade's snapshot reads: a deployment's capture keeps the five, so its
+# timing and its stored rule do not change.
+BASE_AREAS: tuple[str, ...] = ("routes", "neighbors", "interfaces", "mac", "arp")
+UPGRADE_AREAS: tuple[str, ...] = tuple(area for area in AREAS if area not in BASE_AREAS)
+ALL_AREAS: tuple[str, ...] = (*BASE_AREAS, *UPGRADE_AREAS)
 # Areas a deployment's rule can limit; the others are shown, not judged.
 _JUDGED = ("routes", "neighbors", "interfaces", "mac", "arp")
 _PROTOCOLS = {"bgp": "BGP", "ospf": "OSPF", "isis": "IS-IS", "eigrp": "EIGRP"}
@@ -139,15 +146,23 @@ def _route_table(device_type: str | None) -> RouteTableCommands | None:
         return None
 
 
-def first_commands(device_type: str | None) -> tuple[str, ...]:
-    """The commands of a capture but for the route table itself, its summary
-    first. Empty for a platform whose state is not read."""
+def _area_of(read: str) -> str:
+    return "neighbors" if read in _PROTOCOLS else read
+
+
+def first_commands(device_type: str | None, areas: Iterable[str] = ALL_AREAS) -> tuple[str, ...]:
+    """The commands of a capture of ``areas`` but for the route table itself,
+    its summary first. Empty for a platform whose state is not read."""
     reads = get_driver(device_type).show_commands.state
     if not reads:
         return ()
+    wanted = set(areas)
     table = _route_table(device_type)
-    summary = (table.summary,) if table and table.summary else ()
-    return (*summary, *(command for commands in reads.values() for command in commands))
+    summary = (table.summary,) if table and table.summary and "routes" in wanted else ()
+    return (
+        *summary,
+        *(command for read, commands in reads.items() if _area_of(read) in wanted for command in commands),
+    )
 
 
 def _neighbor_reads(device_type: str | None, protocol: str) -> dict[str, tuple[str, ...]]:
@@ -754,11 +769,14 @@ def _err_disabled(text: str) -> dict[str, str]:
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
 
 
-def parse_state(device_type: str | None, outputs: dict[str, tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    """The state of a device from ``{command: (output, error type)}``."""
+def parse_state(
+    device_type: str | None, outputs: dict[str, tuple[str, str]], areas: Iterable[str] = ALL_AREAS
+) -> dict[str, dict[str, Any]]:
+    """The state of a device from ``{command: (output, error type)}``: the
+    ``areas`` asked for only (the others are left out, not ``absent``)."""
     reads = get_driver(device_type).show_commands.state
     plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
-    return {
+    state = {
         "routes": _routes(str(device_type or ""), plain),
         "neighbors": _neighbors(reads, plain),
         "interfaces": _interfaces(reads, plain),
@@ -776,6 +794,8 @@ def parse_state(device_type: str | None, outputs: dict[str, tuple[str, str]]) ->
         "poe": _tables("poe", reads, plain, _poe),
         "err_disabled": _tables("err_disabled", reads, plain, _err_disabled),
     }
+    wanted = set(areas)
+    return {area: read for area, read in state.items() if area in wanted}
 
 
 def summarise(state: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

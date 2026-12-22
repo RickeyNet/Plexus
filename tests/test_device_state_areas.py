@@ -181,6 +181,26 @@ def test_the_new_areas_are_known_and_every_command_is_allowed():
     assert "show environment" in ds.first_commands("cisco_ios")
 
 
+def test_a_capture_of_the_base_areas_sends_and_keeps_only_those():
+    assert ds.BASE_AREAS == ("routes", "neighbors", "interfaces", "mac", "arp")
+    assert set(ds.BASE_AREAS) | set(ds.UPGRADE_AREAS) == set(ds.AREAS)
+    assert not set(ds.BASE_AREAS) & set(ds.UPGRADE_AREAS)
+    for device_type in ("cisco_ios", "cisco_xe"):
+        base = ds.first_commands(device_type, ds.BASE_AREAS)
+        assert base and set(base) < set(ds.first_commands(device_type))
+        assert "show interfaces trunk" not in base and "show vlan brief" not in base
+        assert "show ip interface brief" in base or "show interfaces" in base or "show ip arp" in base
+    state = ds.parse_state("cisco_xe", {c: (t, "") for c, t in ANSWERS.items()}, ds.BASE_AREAS)
+    assert list(state) == list(ds.BASE_AREAS)
+    assert list(ds.parse_state("cisco_xe", {})) == list(ds.AREAS)
+    assert ds.first_commands("cisco_xe", ()) == ()
+    from netcontrol.routes.state_captures import _read_plan
+
+    assert set(_read_plan("cisco_xe", ds.BASE_AREAS)[0]) == set(ds.first_commands("cisco_xe", ds.BASE_AREAS))
+    assert _read_plan("cisco_xe", ("vlans",))[1]({}) == ()
+    assert {r["area"] for r in ds.compare_states(state, state)} <= set(ds.BASE_AREAS)
+
+
 def test_a_stack_and_a_dual_supervisor_chassis_are_read_without_noise():
     state = _state()
     assert state["stack"]["items"] == {

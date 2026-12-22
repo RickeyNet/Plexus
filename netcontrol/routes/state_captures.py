@@ -21,7 +21,7 @@ runner (``command_runs.py``), whose parts this module uses.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import routes.database as db
@@ -29,7 +29,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as app_state
-from netcontrol.device_state import compare_states, first_commands, parse_state, route_commands, summarise
+from netcontrol.device_state import (
+    ALL_AREAS,
+    BASE_AREAS,
+    compare_states,
+    first_commands,
+    parse_state,
+    route_commands,
+    summarise,
+)
 from netcontrol.drivers import get_driver
 from netcontrol.executors import run_long_blocking
 from netcontrol.object_scope import request_scope, scoped
@@ -69,17 +77,21 @@ class StateCaptureCreate(BaseModel):
 
 
 def _read_plan(
-    device_type: str | None,
+    device_type: str | None, areas: Iterable[str] = ALL_AREAS
 ) -> tuple[tuple[str, ...], Callable[[dict[str, tuple[str, str]]], tuple[str, ...]]]:
     """The commands to send first and the function naming the ones to send
     after them from the first answers: only what the driver's allow list
-    passes. The one place a capture's commands are chosen."""
+    passes. The one place a capture's commands are chosen; ``areas`` are the
+    ones it reads."""
     allowed = get_driver(device_type).show_commands
+    areas = tuple(areas)
 
     def then(outputs: dict[str, tuple[str, str]]) -> tuple[str, ...]:
+        if "routes" not in areas:
+            return ()
         return tuple(command for command in route_commands(device_type, outputs) if allowed.allows(command))
 
-    return tuple(command for command in first_commands(device_type) if allowed.allows(command)), then
+    return tuple(command for command in first_commands(device_type, areas) if allowed.allows(command)), then
 
 
 def read_on_session(conn: Any, device_type: str | None) -> dict[str, tuple[str, str]]:
@@ -97,10 +109,11 @@ def _outcome(state: dict[str, Any]) -> tuple[str, str]:
     return ("partial" if "failed" in read else "success"), ""
 
 
-async def _read_host(host: dict, credential: dict) -> tuple[str, str, dict[str, Any]]:
-    """One host's status, error and state (empty when no session opened)."""
+async def _read_host(host: dict, credential: dict, areas: Iterable[str] = ALL_AREAS) -> tuple[str, str, dict[str, Any]]:
+    """One host's status, error and state of ``areas`` (empty when no session
+    opened)."""
     device_type = host.get("device_type")
-    commands, then = _read_plan(device_type)
+    commands, then = _read_plan(device_type, areas)
 
     try:
         outputs = await run_long_blocking(
@@ -115,7 +128,7 @@ async def _read_host(host: dict, credential: dict) -> tuple[str, str, dict[str, 
             autodetect=False,
             enable_optional=True,
         )
-        state = await asyncio.to_thread(parse_state, device_type, outputs)
+        state = await asyncio.to_thread(parse_state, device_type, outputs, areas)
     except Exception as exc:  # noqa: BLE001 - one device must not end the capture
         LOGGER.warning("state capture: host %s not read: %s", host.get("id"), type(exc).__name__)
         return "failed", failure_text(exc), {}
@@ -132,16 +145,18 @@ async def _heartbeat(capture_id: int) -> None:
             LOGGER.warning("state capture %s: heartbeat failed: %s", capture_id, type(exc).__name__)
 
 
-async def execute_capture(capture_id: int, work: list[tuple[int, dict]], credential: dict) -> str:
-    """Read every host of a capture (``(capture host id, host)``), as many at
-    once as devices are worked on (``device_op_semaphore``), store each as it
-    ends, then close the capture."""
+async def execute_capture(
+    capture_id: int, work: list[tuple[int, dict]], credential: dict, areas: Iterable[str] = ALL_AREAS
+) -> str:
+    """Read the ``areas`` of every host of a capture (``(capture host id,
+    host)``), as many at once as devices are worked on
+    (``device_op_semaphore``), store each as it ends, then close the capture."""
     gate = app_state.device_op_semaphore()
 
     async def one(row_id: int, host: dict) -> None:
         async with gate:
             try:
-                status, error, state = await _read_host(host, credential)
+                status, error, state = await _read_host(host, credential, areas)
                 await db.finish_state_capture_host(row_id, status, error, summarise(state), state)
             except Exception as exc:  # noqa: BLE001 - finish_state_capture closes the host as failed
                 LOGGER.warning(
@@ -156,8 +171,8 @@ async def execute_capture(capture_id: int, work: list[tuple[int, dict]], credent
     return await db.finish_state_capture(capture_id)
 
 
-def _with_skip(host: dict, credential: dict, *, deferred: bool) -> dict:
-    commands = list(first_commands(host.get("device_type")))
+def _with_skip(host: dict, credential: dict, *, deferred: bool, areas: Iterable[str] = ALL_AREAS) -> dict:
+    commands = list(first_commands(host.get("device_type"), areas))
     return {**host, "skip": skip_reason(host, commands, credential, deferred=deferred)}
 
 
@@ -168,12 +183,14 @@ async def capture_for_deployment(
     change, and return it per host id (``status``, ``error``, ``state``).
     The hosts are read again from the inventory, and the address rule is
     applied to what is stored now: time has passed since the run started."""
-    hosts = [_with_skip(h, credential, deferred=deferred) for h in await db.get_hosts_by_ids(host_ids)]
+    hosts = [
+        _with_skip(h, credential, deferred=deferred, areas=BASE_AREAS) for h in await db.get_hosts_by_ids(host_ids)
+    ]
     capture_id, rows = await db.create_state_capture(
         name="", group_id=None, created_by=user, hosts=hosts, deployment_id=deployment_id, phase=phase
     )
     login = {**credential, "secret": credential.get("secret") or ""}
-    await execute_capture(capture_id, [(rows[int(h["id"])], h) for h in hosts if not h["skip"]], login)
+    await execute_capture(capture_id, [(rows[int(h["id"])], h) for h in hosts if not h["skip"]], login, BASE_AREAS)
     return {int(row["host_id"]): row for row in await db.get_state_capture_states(capture_id)}
 
 
