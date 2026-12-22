@@ -4998,7 +4998,7 @@ def _dhcp_lease_where(
 async def list_dhcp_leases(
     server_id: int | None = None,
     scope_subnet: str | None = None,
-    limit: int = 500,
+    limit: int | None = 500,
     *,
     q: str | None = None,
     offset: int = 0,
@@ -5006,13 +5006,17 @@ async def list_dhcp_leases(
 ) -> list[dict]:
     """Leases by address. ``q``: a part of an address, MAC (any common
     format) or host name. ``server_ids`` (``None``: every server) limits the
-    rows to those DHCP servers, before ``offset`` and ``limit``."""
+    rows to those DHCP servers, before ``offset`` and ``limit``.
+    ``limit`` ``None``: every match, from the first (no ``offset``)."""
     where, params = _dhcp_lease_where(server_id, scope_subnet, q, server_ids)
-    params += [int(max(1, min(limit, 5000))), max(0, int(offset))]
+    page_sql = ""
+    if limit is not None:
+        page_sql = " LIMIT ? OFFSET ?"
+        params += [int(max(1, min(limit, 5000))), max(0, int(offset))]
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"SELECT * FROM dhcp_leases{where} ORDER BY address, id LIMIT ? OFFSET ?",  # nosec B608 - fixed fragments, placeholders only
+            f"SELECT * FROM dhcp_leases{where} ORDER BY address, id{page_sql}",  # nosec B608 - fixed fragments, placeholders only
             tuple(params),
         )
         rows = await cursor.fetchall()

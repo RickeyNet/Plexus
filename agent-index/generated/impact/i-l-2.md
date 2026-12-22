@@ -55,13 +55,14 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Queries (15):
   - `routes/db/ipam.py` (14): `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_local_ipam_allocation` (+11)
   - `routes/db/organization.py`: `set_allocation_tenant`
-- Callers (33 in 13 files):
+- Callers (34 in 14 files):
   - `netcontrol/app.py`: `_ipam_sync_pass`
   - `netcontrol/bulk_import.py`: `AddressAdapter.apply`, `AddressAdapter.load`
   - `netcontrol/chatops/commands.py`: `_ip`
   - `netcontrol/data_validation.py`: `_objects`
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`
   - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
+  - `netcontrol/routes/dhcp.py`: `_correlate_leases_to_inventory`
   - `netcontrol/routes/export_templates.py`: `_addresses`
   - `netcontrol/routes/ipam.py` (16): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+13)
   - `netcontrol/routes/ipam_push.py`: `push_inventory_host_allocation`
@@ -71,7 +72,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_ip_addresses`
 - Routes (14): `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `DELETE /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/prefixes/{prefix_id}` (+8)
 - Requested by (14): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources` (+8)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_organization.py` (+21)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_organization.py` (+22)
 
 ## `ipam_ip_history`
 

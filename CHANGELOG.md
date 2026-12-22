@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: **Lease Correlation** no longer calls a DHCP lease unknown when its address is a device interface address or an IPAM allocation, and its counts cover all leases, not only the first 1000. `GET /api/dhcp/correlation` says what matched in `matched_by`, and `limit` now caps each of its two lists. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: select a server's name in the **DHCP Servers** card to see its scopes (range, used, free, percent used) and its leases (address, MAC, host name, state, expiry), with search and paging. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: DHCP leases can be searched through the API. `GET /api/dhcp/leases` takes `q` (part of an address or host name, or a MAC written with colons, dashes, dots or none) and `offset`, and answers `total`, how many leases match, next to the page of `leases`. See [IPAM](docs/ipam.md#searching-dhcp-leases).
 - IPAM: the **DHCP Servers** card shows the DHCP sync schedule, and admins can turn **Scheduled auto-sync** off or on and set the interval in minutes there, not only through the API. Others see it read-only. See [IPAM](docs/ipam.md#dhcp-servers).

@@ -257,12 +257,12 @@ export function DhcpCard({
             style={{ fontSize: '0.88em', marginBottom: '0.5rem' }}
           >
             {correlation.totals.known} known / {correlation.totals.unknown}{' '}
-            unknown leases against discovered inventory.
+            unknown leases against devices and IPAM.
           </div>
         )}
         {correlationError ? null : unknown.length === 0 ? (
           <div className="text-muted" style={{ fontSize: '0.85em' }}>
-            All leases match a discovered inventory host.
+            All leases match a device or an IPAM allocation.
           </div>
         ) : (
           <>
@@ -290,12 +290,12 @@ export function DhcpCard({
                 ))}
               </tbody>
             </DataTable>
-            {unknown.length > 25 && (
+            {correlation.totals.unknown > 25 && (
               <div
                 className="text-muted"
                 style={{ fontSize: '0.8em', marginTop: '0.4rem' }}
               >
-                …and {unknown.length - 25} more.
+                …and {correlation.totals.unknown - 25} more.
               </div>
             )}
           </>

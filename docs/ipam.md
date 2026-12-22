@@ -915,10 +915,21 @@ provider reported no scopes or leases.
 at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**
 (yellow).
 
-**Lease Correlation** counts leases whose address matches an inventory host
-(known) and leases that match none (unknown). It lists the first 25 unknown
-leases with address, MAC, host name and scope. Unknown leases can be devices
-that discovery has not found.
+**Lease Correlation** counts every lease as known or unknown. A lease is
+known when Plexus records its address as an inventory host's address, a device
+interface address or an [IPAM allocation](#inspect-a-subnet) (local or synced
+from an external source, whatever its status). Leases have no VRF, so a
+record in any VRF counts. The card lists the first 25 unknown leases with
+address, MAC, host name and scope. Unknown leases can be devices that
+discovery has not found.
+
+`GET /api/dhcp/correlation` answers `totals` (`known`, `unknown`, over all
+leases) and the `known` and `unknown` leases, at most `limit` of each (1000,
+at most 5000). `matched_by` lists what matched a lease: `inventory`,
+`interface`, `ipam`, or nothing for an unknown one. `inventory_hostname` is
+the device whose host or interface address it is. `server_id` narrows to one
+server. Users limited to some inventory groups, tenants or sites get no
+leases.
 
 ### Searching DHCP leases
 
@@ -1112,7 +1123,7 @@ GET    /api/dhcp/sync-config
 PUT    /api/dhcp/sync-config               {enabled?, interval_seconds?}
 GET    /api/dhcp/leases                    ?q=&server_id=&scope_subnet=&limit=&offset=
 GET    /api/dhcp/exhaustion
-GET    /api/dhcp/correlation
+GET    /api/dhcp/correlation               ?server_id=&limit=
 GET    /api/ipam/namespaces[?q=]
 POST   /api/ipam/namespaces                 {name, description?}
 GET    /api/ipam/namespaces/{id}

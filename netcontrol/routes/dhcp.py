@@ -14,6 +14,7 @@ lease; every write is admin only.
 from __future__ import annotations
 
 import ipaddress
+from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -23,11 +24,13 @@ from netcontrol.dhcp_pools import record_server_scopes
 from netcontrol.object_scope import (
     ScopeModel,
     filter_rows,
+    readable_host_ids,
     register_model,
     request_scope,
     require_row,
     scope_exempt,
     scoped,
+    sql_condition,
 )
 from netcontrol.routes import state
 from netcontrol.routes.dhcp_adapters import (
@@ -398,32 +401,52 @@ def _normalize_ip_for_match(value: str) -> str:
         return ""
 
 
-async def _correlate_leases_to_inventory(leases: list[dict]) -> dict:
-    """Classify each lease as known (matches an inventory host IP) or unknown."""
-    try:
-        hosts = await db.get_all_hosts()
-    except Exception:
-        hosts = []
-    host_ips: set[str] = set()
+async def _correlate_leases_to_inventory(leases: list[dict], scope_or_request: Any) -> dict:
+    """Split leases into known (Plexus records the address) and unknown.
+
+    ``matched_by`` names each kind of record with the address: ``inventory``
+    (a host's address), ``interface`` (a device interface address) and
+    ``ipam`` (an IPAM allocation), in that order. ``inventory_hostname`` is
+    the device of the first two. Leases have no VRF, so any VRF matches.
+    Only records the caller may read are matched.
+    """
+    host_ids = await readable_host_ids(scope_or_request)
+    hosts = await db.get_all_hosts(host_ids=host_ids, thin=True)
     host_by_ip: dict[str, str] = {}
     for h in hosts:
-        ip = _normalize_ip_for_match(str(h.get("ip") or h.get("ip_address") or ""))
-        if not ip:
-            continue
-        host_ips.add(ip)
-        host_by_ip[ip] = str(h.get("hostname") or h.get("name") or "")
+        ip = _normalize_ip_for_match(str(h.get("ip_address") or ""))
+        if ip:
+            host_by_ip[ip] = str(h.get("hostname") or "")
+    interface_by_ip: dict[str, str] = {}
+    addresses = await db.get_interface_addresses_for_hosts(h["id"] for h in hosts)
+    for h in hosts:
+        for row in addresses.get(int(h["id"]), []):
+            ip = _normalize_ip_for_match(str(row.get("address") or ""))
+            if ip:
+                interface_by_ip.setdefault(ip, str(h.get("hostname") or ""))
+    allocations = await db.list_ipam_allocation_records(
+        scope_condition=await sql_condition("ipam_allocation", scope_or_request, alias="a")
+    )
+    allocated = {_normalize_ip_for_match(str(a.get("address") or "")) for a in allocations}
+
     known: list[dict] = []
     unknown: list[dict] = []
     for lease in leases:
         addr = _normalize_ip_for_match(str(lease.get("address") or ""))
+        matched_by: list[str] = []
+        if addr:
+            if addr in host_by_ip:
+                matched_by.append("inventory")
+            if addr in interface_by_ip:
+                matched_by.append("interface")
+            if addr in allocated:
+                matched_by.append("ipam")
         entry = {
             **_serialize_lease(lease),
-            "inventory_hostname": host_by_ip.get(addr, ""),
+            "inventory_hostname": host_by_ip.get(addr) or interface_by_ip.get(addr, ""),
+            "matched_by": matched_by,
         }
-        if addr in host_ips:
-            known.append(entry)
-        else:
-            unknown.append(entry)
+        (known if matched_by else unknown).append(entry)
     return {"known": known, "unknown": unknown}
 
 
@@ -434,21 +457,18 @@ async def dhcp_correlation_api(
     server_id: int | None = Query(default=None),
     limit: int = Query(default=1000, ge=1, le=5000),
 ):
-    """Cross-reference DHCP leases against discovered inventory hosts.
+    """Cross-reference DHCP leases against the addresses Plexus records.
 
-    Returns leases split into ``known`` (lease IP appears in inventory) and
-    ``unknown`` (lease IP not seen by Plexus discovery - potential rogue
-    devices).
+    Returns leases split into ``known`` (a device, device interface or IPAM
+    allocation has the address) and ``unknown`` (none has it: potential rogue
+    devices). ``totals`` counts every lease; ``limit`` caps each list.
     """
     visible = await _visible_server_ids(request)
-    rows = [] if visible is not None and not visible else await db.list_dhcp_leases(server_id=server_id, limit=limit)
-    classified = await _correlate_leases_to_inventory(_of_servers(rows, visible))
+    rows = await db.list_dhcp_leases(server_id=server_id, limit=None, server_ids=visible)
+    classified = await _correlate_leases_to_inventory(rows, request) if rows else {"known": [], "unknown": []}
     return {
-        "totals": {
-            "known": len(classified["known"]),
-            "unknown": len(classified["unknown"]),
-        },
-        **classified,
+        "totals": {name: len(entries) for name, entries in classified.items()},
+        **{name: entries[:limit] for name, entries in classified.items()},
     }
 
 

@@ -9,6 +9,7 @@ import netcontrol.app as app_module
 import netcontrol.routes.dhcp as dhcp_routes
 import pytest
 import routes.database as db_module
+from netcontrol.object_scope import ObjectScope, ScopeRule
 from netcontrol.routes import state
 from netcontrol.routes.dhcp import (
     SCOPE_EXHAUSTION_PCT,
@@ -331,12 +332,134 @@ def test_correlate_leases_to_inventory_classifies_known_and_unknown(dhcp_db):
                 "scope_subnet": "10.0.0.0/24",
             },
         ]
-        result = await _correlate_leases_to_inventory(leases)
+        result = await _correlate_leases_to_inventory(leases, ObjectScope(unrestricted=True))
         assert len(result["known"]) == 1
         assert result["known"][0]["address"] == "10.0.0.5"
         assert result["known"][0]["inventory_hostname"] == "known-host"
         assert len(result["unknown"]) == 1
         assert result["unknown"][0]["address"] == "10.0.0.99"
+
+    asyncio.run(_go())
+
+
+async def _seed_records() -> dict:
+    """Two groups with a host each, interface addresses and IPAM allocations,
+    and a DHCP server whose leases hit each of them."""
+    ids: dict = {}
+    for name, n in (("near", 1), ("far", 2)):
+        group_id = await db_module.create_group(f"{name}-group")
+        host_id = await db_module.add_host(group_id, f"{name}-sw", f"192.0.2.{n}")
+        ids[f"{name}_group"] = group_id
+        await db_module.replace_host_bindings(
+            host_id,
+            [
+                {
+                    "interface": "Vlan10",
+                    "interface_key": "vlan10",
+                    "address": f"198.51.100.{n}",
+                    "prefix_length": 24,
+                    "network": "198.51.100.0/24",
+                    "vrf_name": "",
+                    "role": "primary",
+                    "protocol": "",
+                    "svi_vid": 10,
+                }
+            ],
+            {},
+        )
+    tenant = await db_module.create_tenant(name="Example Tenant")
+    ids["tenant"] = tenant["id"]
+    source = await db_module.get_or_create_builtin_ipam_source()
+    for address, tenant_id in (
+        ("203.0.113.1", ids["tenant"]),
+        ("203.0.113.2", None),
+        ("192.0.2.1", ids["tenant"]),
+        ("2001:0DB8:0000::0005", ids["tenant"]),
+    ):
+        await db_module.create_local_ipam_allocation(source["id"], "203.0.113.0/24", address, tenant_id=tenant_id)
+    server = await db_module.create_dhcp_server(provider="kea", name="lab-kea", base_url="http://kea.example.com/")
+    addresses = [
+        "192.0.2.1",  # host address and allocation
+        "192.0.2.2",  # host address, far
+        "198.51.100.1",  # interface address
+        "198.51.100.2",  # interface address, far
+        "198.51.100.99",  # nothing
+        "2001:db8::5",  # allocation written long
+        "203.0.113.1",  # allocation of the tenant
+        "203.0.113.2",  # allocation without a tenant
+    ]
+    await db_module.replace_dhcp_server_snapshot(
+        int(server["id"]), scopes=[], leases=[{"address": a} for a in addresses]
+    )
+    return ids
+
+
+def _by_address(result: dict) -> dict:
+    return {
+        e["address"]: (e["matched_by"], e["inventory_hostname"]) for name in ("known", "unknown") for e in result[name]
+    }
+
+
+def test_correlation_names_each_kind_of_match(dhcp_db):
+    async def _go():
+        await _seed_records()
+        leases = await db_module.list_dhcp_leases(limit=None)
+        result = await _correlate_leases_to_inventory(leases, ObjectScope(unrestricted=True))
+        assert _by_address(result) == {
+            "192.0.2.1": (["inventory", "ipam"], "near-sw"),
+            "192.0.2.2": (["inventory"], "far-sw"),
+            "198.51.100.1": (["interface"], "near-sw"),
+            "198.51.100.2": (["interface"], "far-sw"),
+            "198.51.100.99": ([], ""),
+            "2001:db8::5": (["ipam"], ""),
+            "203.0.113.1": (["ipam"], ""),
+            "203.0.113.2": (["ipam"], ""),
+        }
+        assert [e["address"] for e in result["unknown"]] == ["198.51.100.99"]
+
+    asyncio.run(_go())
+
+
+def test_correlation_matches_only_records_a_scoped_caller_reads(dhcp_db, monkeypatch):
+    async def _go():
+        ids = await _seed_records()
+        scope = ObjectScope(
+            unrestricted=False,
+            read_groups=frozenset({ids["near_group"]}),
+            rules=(ScopeRule("ipam_allocation", "tenant", ids["tenant"]),),
+        )
+        leases = await db_module.list_dhcp_leases(limit=None)
+        found = _by_address(await _correlate_leases_to_inventory(leases, scope))
+        assert found["192.0.2.1"] == (["inventory", "ipam"], "near-sw")
+        assert found["198.51.100.1"] == (["interface"], "near-sw")
+        assert found["203.0.113.1"] == (["ipam"], "")
+        for hidden in ("192.0.2.2", "198.51.100.2", "203.0.113.2"):
+            assert found[hidden] == ([], "")
+
+        # A DHCP server is in no group, so the route shows a scoped caller no lease.
+        async def _request_scope(request):
+            return request
+
+        monkeypatch.setattr(dhcp_routes, "request_scope", _request_scope)
+        answer = await dhcp_routes.dhcp_correlation_api(scope, server_id=None, limit=1000)
+        assert answer == {"totals": {"known": 0, "unknown": 0}, "known": [], "unknown": []}
+
+    asyncio.run(_go())
+
+
+def test_correlation_totals_count_leases_past_the_limit(dhcp_db, monkeypatch):
+    async def _go():
+        await _seed_records()
+
+        async def _request_scope(request):
+            return request
+
+        monkeypatch.setattr(dhcp_routes, "request_scope", _request_scope)
+        answer = await dhcp_routes.dhcp_correlation_api(ObjectScope(unrestricted=True), server_id=None, limit=2)
+        assert answer["totals"] == {"known": 7, "unknown": 1}
+        assert [e["address"] for e in answer["known"]] == ["192.0.2.1", "192.0.2.2"]
+        # The unknown lease sorts after the first two and is still listed.
+        assert [e["address"] for e in answer["unknown"]] == ["198.51.100.99"]
 
     asyncio.run(_go())
 

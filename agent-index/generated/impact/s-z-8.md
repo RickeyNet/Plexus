@@ -14,14 +14,14 @@ Tables from s to z (part 8 of 8). Per table, what a change to it moves, first or
   - `routes/db/routing.py`: `get_routing_instance`, `list_routing_instances`
   - `routes/db/intended_config.py`: `get_vrfs_for_hosts`
   - `routes/db/ipam.py`: `list_ipam_known_subnets`
-- Callers (41 in 9 files):
+- Callers (42 in 10 files):
   - `netcontrol/routes/routing.py` (11): `_instance_for_write`, `_instance_values`, `_require_instance_write` (+8)
   - `netcontrol/routes/ipam_model.py` (8): `get_namespace`, `get_route_target`, `get_vrf_route_targets` (+5)
   - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+2)
   - `netcontrol/routes/network_objects.py` (5): `create_vrf`, `delete_vrf`, `host_interface_addresses` (+2)
   - `netcontrol/graphql_api/context.py` (4): `(module)`, `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces` (+1)
   - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
-  - (+3 files)
+  - (+4 files)
 - Routes (18): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/namespaces/{namespace_id}`, `PUT /api/ipam/prefixes/{prefix_id}/namespace`, `GET /api/ipam/route-targets/{rt_id}`, `GET /api/ipam/vrfs`, `POST /api/ipam/vrfs` (+12)
 - Requested by (16): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVrf`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf` (+10)
 - Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_api.py`, `tests/test_virtualization.py` (+14)

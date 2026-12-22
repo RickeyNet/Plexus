@@ -132,21 +132,18 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 
 - Created in: 0086_add_vrfs_vlans_interface_addresses
 - Queries (15):
-  - `routes/db/intended_config.py`: `list_vlan_records`
-  - `routes/db/ipam_model.py`: `_check_vlan_group`, `get_vlan_group_detail`, `next_vlan_group_vid`
   - `routes/db/network_objects.py` (8): `_vlan_counts`, `create_vlan`, `delete_vlan` (+5)
+  - `routes/db/ipam_model.py`: `_check_vlan_group`, `get_vlan_group_detail`, `next_vlan_group_vid`
   - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
-- Callers (23 in 10 files):
+  - `routes/db/intended_config.py`: `list_vlan_records`
+- Callers (24 in 11 files):
   - `netcontrol/bulk_import.py` (4): `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.apply` (+1)
-  - `netcontrol/data_validation.py`: `_objects`
-  - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces`, `GraphQLContext.vlans`
-  - `netcontrol/routes/intended_config.py`: `build_variables`
-  - `netcontrol/routes/inventory_collection.py`: `_store_vlans`
-  - `netcontrol/routes/ipam_model.py`: `get_vlan_group`, `next_vlan_group_vid`
-  - `netcontrol/routes/mac_tracking.py`: `_collect_interface_inventory`
   - `netcontrol/routes/network_objects.py` (4): `create_vlan`, `delete_vlan`, `list_vlans` (+1)
   - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces`, `GraphQLContext.vlans`
+  - `netcontrol/routes/ipam_model.py`: `get_vlan_group`, `next_vlan_group_vid`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_vlans`
+  - (+5 files)
 - Routes (8): `GET /api/ipam/vlan-groups/{vlan_group_id}`, `GET /api/ipam/vlan-groups/{vlan_group_id}/next-vid`, `GET /api/ipam/vlans`, `POST /api/ipam/vlans`, `DELETE /api/ipam/vlans/{vlan_id}`, `PUT /api/ipam/vlans/{vlan_id}` (+2)
 - Requested by (6): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVlan`, `api/networkObjects.ts:useDeleteVlan`, `api/networkObjects.ts:useUpdateVlan`, `api/networkObjects.ts:useVlans`, `api/virtualization.ts:useVirtualMachine`
 - Candidate tests: `tests/test_network_objects_db.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_virtualization.py`, `tests/test_export_templates.py` (+5)

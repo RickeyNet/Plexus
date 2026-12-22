@@ -37,17 +37,17 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam.py` (4): `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets` (+1)
   - `routes/db/intended_config.py`: `get_interfaces_for_hosts`
   - `routes/db/inventory.py`: `find_hosts_by_ips`
-- Callers (28 in 14 files):
+- Callers (29 in 15 files):
   - `netcontrol/routes/network_objects.py` (6): `delete_vrf`, `get_vlan`, `get_vrf` (+3)
   - `netcontrol/bulk_import.py` (4): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+1)
   - `netcontrol/routes/ipam.py` (4): `_read_overview`, `ipam_address_context_api`, `ipam_subnet_detail_api` (+1)
   - `netcontrol/routes/ipam_model.py`: `get_vrf_route_targets`, `known_subnets`, `set_vrf_route_targets`
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext.vrfs`
   - `netcontrol/chatops/commands.py`: `_ip`
-  - (+8 files)
+  - (+9 files)
 - Routes (9): `GET /api/ipam/address/{ip}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
 - Requested by (8): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam_allocate.py` (+25)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam_allocate.py` (+26)
 
 ## `interface_error_events`
 
