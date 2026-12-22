@@ -544,7 +544,9 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
     """Make ``matches`` (``device_key``, ``advisory_id``, ``severity``) the
     set of open alerts: a new match opens an alert, a match that was
     resolved earlier reopens it (unacknowledged again), and an open alert
-    that no longer matches is resolved. Returns what changed."""
+    that no longer matches is resolved. An open alert that was only information
+    (an unconfirmed advisory that Cisco later gave versions) and now has a
+    real severity is listed as ``escalated`` so it can be notified. Returns what changed."""
     now = _now()
     db = await _dbcore.get_db()
     try:
@@ -554,6 +556,7 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
         existing = {(row["device_key"], row["advisory_id"]): row for row in rows_to_list(await cursor.fetchall())}
         new: list[dict] = []
         reopened: list[dict] = []
+        escalated: list[dict] = []
         seen: set[tuple[str, str]] = set()
         for match in matches:
             key = (str(match["device_key"]), str(match["advisory_id"]))
@@ -580,6 +583,10 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
                 await db.execute(
                     "UPDATE software_alerts SET severity = ?, last_seen = ? WHERE id = ?", (severity, now, row["id"])
                 )
+                if row["severity"] == "info" and severity != "info":
+                    escalated.append(
+                        {"id": row["id"], "device_key": key[0], "advisory_id": key[1], "severity": severity}
+                    )
         resolved = 0
         for key, row in existing.items():
             if key not in seen and not row["resolved_at"]:
@@ -591,7 +598,7 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
         raise
     finally:
         await db.close()
-    return {"new": new, "reopened": reopened, "resolved": resolved, "open": len(seen)}
+    return {"new": new, "reopened": reopened, "escalated": escalated, "resolved": resolved, "open": len(seen)}
 
 
 async def list_software_alerts(

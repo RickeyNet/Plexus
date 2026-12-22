@@ -1291,3 +1291,51 @@ def test_api_requires_the_software_feature(monkeypatch, request):
     request.addfinalizer(lambda: client.__exit__(None, None, None))
     assert client.get("/api/software/overview").status_code == 401
     assert "software" in app_module.FEATURE_FLAGS and "software.write" in app_module.FEATURE_FLAGS
+
+def test_an_open_alert_whose_severity_rises_is_listed_as_escalated(api):
+    """An unconfirmed (info) alert that becomes confirmed once Cisco adds
+    version data is open already, so only the rise lets it be notified."""
+
+    def _sync(severity):
+        return asyncio.run(
+            db_module.sync_software_alerts(
+                [{"device_key": "host:1", "advisory_id": "example-sa-0002", "severity": severity}]
+            )
+        )
+
+    first = _sync("info")
+    assert len(first["new"]) == 1 and first["escalated"] == []
+    assert _sync("info")["escalated"] == []
+    rose = _sync("high")
+    assert rose["new"] == [] and rose["reopened"] == []
+    assert [(a["advisory_id"], a["severity"]) for a in rose["escalated"]] == [("example-sa-0002", "high")]
+    assert _sync("high")["escalated"] == []
+    assert _sync("critical")["escalated"] == []  # a rise between real severities stays quiet
+    assert _sync("low")["escalated"] == []  # a fall is not notified
+
+
+def test_evaluate_notifies_an_escalated_alert(api, monkeypatch):
+    sent: list[list[dict]] = []
+
+    async def _sync(_matches):
+        return {
+            "new": [],
+            "reopened": [],
+            "escalated": [{"id": 7, "device_key": "host:1", "advisory_id": "a", "severity": "high"}],
+            "resolved": 0,
+            "open": 1,
+        }
+
+    async def _fake_notify(alerts, _settings):
+        sent.append(alerts)
+        return len(alerts)
+
+    async def _no_settings():
+        return {}
+
+    monkeypatch.setattr(software_routes.db, "sync_software_alerts", _sync)
+    monkeypatch.setattr(software_routes, "_notify", _fake_notify)
+    monkeypatch.setattr(software_routes, "_settings", _no_settings)
+    result = asyncio.run(software_routes.evaluate_software_alerts())
+    assert result["notified"] == 1 and sent[0][0]["id"] == 7
+

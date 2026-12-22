@@ -544,7 +544,7 @@ async def evaluate_software_alerts(
     result = await db.sync_software_alerts(matches)
     _overview_changed()
     notified = 0
-    to_notify = [*result["new"], *result["reopened"]]
+    to_notify = [*result["new"], *result["reopened"], *result["escalated"]]
     if notify and renotify_advisories:
         listed = {alert["id"] for alert in to_notify}
         to_notify.extend(
