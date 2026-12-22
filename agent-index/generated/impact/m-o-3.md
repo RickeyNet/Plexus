@@ -152,7 +152,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (7): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary` (+1)
 - Requested by (7): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:slaExportPath`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary` (+1)
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+39)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+40)
 
 ## `notification_outbox`
 

@@ -166,7 +166,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] action: Poll now, shown only with modify access to `monitoring` and to the device
 - [x] action: Compare metrics, shown with `monitoring`
 - [x] action: Show on map, Trace from here and Trace to here, shown once the device has an address
-- [ ] link: health header, info bar (Hostname, IP, Type, Liveness, CPU, Memory, Interfaces, Uptime, Last Poll), UPS and NAS status cards, IPAM context and IP Conflict badge — health header, info bar, UPS and NAS cards seen (the two cards after the seeded host types were set to a UPS and a NAS); IPAM context, IP Conflict badge, clusters, dependencies, DCIM, lifecycle, DHCP pools and wireless access points panels not seen: the seeded database has no row for any of them on a device
+- [ ] link: health header, info bar (Hostname, IP, Type, Liveness, CPU, Memory, Interfaces, Uptime, Last Poll), UPS and NAS status cards, IPAM context and IP Conflict badge — health header, info bar, UPS and NAS cards seen (the two cards on the seeded UPS and NAS devices, inv-ups-1 and inv-nas-1); IPAM context, IP Conflict badge, clusters, dependencies, DCIM, lifecycle, DHCP pools and wireless access points panels not seen: the seeded database has no row for any of them on a device
 - [ ] link: clusters, dependencies, DCIM, lifecycle, DHCP pools and wireless access points panels — not seen: the seeded database has no cluster, dependency, DCIM, lifecycle, DHCP pool or access point row for a device
 - [x] tab: Overview (default)
 - [x] tab: Interfaces

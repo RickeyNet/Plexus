@@ -34,7 +34,9 @@ async def test_extras_give_two_devices_routes_hardware_backups_drift_and_complia
     from netcontrol import route_monitor
 
     await _two_devices()
-    assert (await seeded.add_extras())["hosts"] == ["inv-rtr-1", "inv-sw-1"]  # not the ping-only device
+    made = await seeded.add_extras()
+    assert made["hosts"] == ["inv-rtr-1", "inv-sw-1"]  # not the ping-only device
+    assert made["vendor_hosts"] == ["inv-ups-1", "inv-nas-1"]
     by_name = {h["hostname"]: h for h in await db.get_all_hosts()}
     for name in ("inv-rtr-1", "inv-sw-1"):
         host = by_name[name]
@@ -47,9 +49,15 @@ async def test_extras_give_two_devices_routes_hardware_backups_drift_and_complia
         assert len(await db.get_config_drift_events(host_id=hid)) == 1
         results = await db.get_compliance_scan_results(host_id=hid)
         assert len(results) == 1 and results[0]["failed_rules"] == 1
-    assert (await db.get_host_vendor_status(by_name["inv-rtr-1"]["id"]))["kind"] == "apc_ups"
-    assert (await db.get_host_vendor_status(by_name["inv-sw-1"]["id"]))["kind"] == "synology_dsm"
-    assert await db.get_host_vendor_status(by_name["inv-ping-1"]["id"]) is None
+    # The device page shows the UPS or NAS card by device type, so each reading is on a device of that type.
+    for name, kind in (("inv-ups-1", "apc_ups"), ("inv-nas-1", "synology_dsm")):
+        host = by_name[name]
+        assert host["device_type"] == kind and host["group_id"] == by_name["inv-rtr-1"]["group_id"]
+        assert (await db.get_host_vendor_status(host["id"]))["kind"] == kind
+        polls = await db.get_monitoring_poll_history(host["id"])
+        assert len(polls) == 1 and polls[0]["device_type"] == kind
+    for name in ("inv-rtr-1", "inv-sw-1", "inv-ping-1"):
+        assert await db.get_host_vendor_status(by_name[name]["id"]) is None
     assert len(await db.get_compliance_assignments()) == 1
 
 

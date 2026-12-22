@@ -17,8 +17,8 @@ from the repo root with the repo's ``.venv`` Python.
 ``extras`` is the last step of ``start`` (it also runs alone: ``seeded_app.py extras
            <database url>``, on a filled database, once). It gives two devices (the first two
            by name that read the route table below) a route table, hardware components, two
-           config backups, a config drift event and a compliance scan result; the first also a UPS
-           reading and the second a NAS reading (a device has one vendor reading). It adds a
+           config backups, a config drift event and a compliance scan result. It adds a UPS device
+           (inv-ups-1) and a NAS device (inv-nas-1), each with a poll and its vendor reading. It adds a
            compliance profile and its assignment, and one invented login for the assignment.
            It also adds one invented row set each for the IPAM (subnets and a DHCP scope), Software
            (a version and an advisory match), Sync, Changes, Delegator and Lab pages.
@@ -242,7 +242,7 @@ NAS = {
     "volumes": [{"index": 1, "name": "Volume 1", "status_label": "Normal", "status_class": "ok",
                  "total_bytes": 4_000_000_000_000, "used_pct": 40}],
 }  # fmt: skip
-
+VENDOR_DEVICES = (("inv-ups-1", "192.0.2.61", "apc_ups", UPS), ("inv-nas-1", "192.0.2.62", "synology_dsm", NAS))
 
 PAGE_ROWS = ["ipam", "software", "sync", "changes", "delegator", "lab"]
 
@@ -363,12 +363,15 @@ async def add_extras() -> dict:
         await db.create_compliance_scan_result(
             assignment_id, profile_id, host_id, "non-compliant", 2, 1, 1, json.dumps(findings), new_text
         )
-        await db.set_host_vendor_status(
-            host_id, "apc_ups" if number == 1 else "synology_dsm", UPS if number == 1 else NAS
-        )
         out.append(name)
+    # The device page picks its UPS or NAS card by the device's type, so each reading sits on a
+    # device of that type, with one poll (the page reads the type from the newest poll).
+    for name, ip, kind, reading in VENDOR_DEVICES:
+        vendor_id = await db.add_host(int(hosts[0]["group_id"]), name, ip, kind, address_confirmed=True)
+        await db.create_monitoring_poll(vendor_id, uptime_seconds=86400, response_time_ms=2.0, icmp_alive=True)
+        await db.set_host_vendor_status(vendor_id, kind, reading)
     await add_page_rows(hosts[0], credential_id)
-    return {"hosts": out, "pages": PAGE_ROWS}
+    return {"hosts": out, "vendor_hosts": [d[0] for d in VENDOR_DEVICES], "pages": PAGE_ROWS}
 
 
 def run_extras(url: str) -> dict:
