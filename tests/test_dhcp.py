@@ -481,3 +481,100 @@ async def test_dhcp_sync_loop_applies_a_new_interval_at_once(monkeypatch):
         loop_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await loop_task
+
+
+# ── Searching and paging the leases ───────────────────────────────────────────
+
+
+def _seed_leases() -> tuple[int, int]:
+    """Two servers; their ids. MACs are stored as various collections wrote them."""
+
+    async def _go():
+        ids = []
+        for name in ("Kea-A", "Kea-B"):
+            server = await db_module.create_dhcp_server(provider="kea", name=name, base_url="http://kea.example/")
+            ids.append(int(server["id"]))
+        await db_module.replace_dhcp_server_snapshot(
+            ids[0],
+            scopes=[],
+            leases=[
+                {"address": "192.0.2.10", "mac_address": "00:00:5e:00:53:0a", "hostname": "Print_Room"},
+                {"address": "192.0.2.11", "mac_address": "00-00-5E-00-53-0B", "hostname": "laptop-7"},
+                {"address": "2001:db8::5", "mac_address": "", "hostname": "printXroom"},
+            ],
+        )
+        await db_module.replace_dhcp_server_snapshot(
+            ids[1],
+            scopes=[],
+            leases=[{"address": "198.51.100.20", "mac_address": "0000.5e00.530c", "hostname": "camera"}],
+        )
+        return ids[0], ids[1]
+
+    return asyncio.run(_go())
+
+
+def _search(client, **params) -> tuple[list[str], int]:
+    resp = client.get("/api/dhcp/leases", params=params)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    return [lease["address"] for lease in body["leases"]], body["total"]
+
+
+@pytest.mark.parametrize(
+    ("q", "found"),
+    [
+        ("2.0.2.1", ["192.0.2.10", "192.0.2.11"]),
+        ("2001:0DB8:0000:0000:0000:0000:0000:0005", ["2001:db8::5"]),
+        ("00:00:5E:00:53:0B", ["192.0.2.11"]),
+        ("00-00-5e-00-53-0a", ["192.0.2.10"]),
+        ("0000.5e00.530a", ["192.0.2.10"]),
+        ("00005e00530c", ["198.51.100.20"]),
+        ("00005e-00530c", ["198.51.100.20"]),
+        ("53:0c", ["198.51.100.20"]),
+        ("LAPTOP", ["192.0.2.11"]),
+        ("print_", ["192.0.2.10"]),  # "_" is itself, not "any character"
+        ("%", []),
+        ("  ", ["192.0.2.10", "192.0.2.11", "198.51.100.20", "2001:db8::5"]),
+    ],
+)
+def test_dhcp_lease_search(monkeypatch, request, q, found):
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+    _seed_leases()
+    assert _search(admin, q=q) == (found, len(found))
+
+
+def test_dhcp_lease_paging_and_total(monkeypatch, request):
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+    first, _ = _seed_leases()
+    everything = ["192.0.2.10", "192.0.2.11", "198.51.100.20", "2001:db8::5"]
+    # A caller that sends none of the new parameters gets the same rows.
+    assert _search(admin) == (everything, 4)
+    assert _search(admin, limit=3) == (everything[:3], 4)
+    assert _search(admin, limit=3, offset=3) == (everything[3:], 4)
+    assert _search(admin, offset=10) == ([], 4)
+    assert _search(admin, server_id=first, q="192.0.2", limit=1, offset=1) == (["192.0.2.11"], 2)
+    assert admin.get("/api/dhcp/leases?offset=-1").status_code == 422
+
+
+def test_dhcp_leases_of_a_scoped_user(monkeypatch, request):
+    from mcp_helpers import admin_client, user_client
+
+    admin = admin_client(monkeypatch, request)
+    _, second = _seed_leases()
+    group = asyncio.run(db_module.create_group("Branch"))
+    scoped_reader = user_client(admin, "dhcp-scoped", features=["ipam"], read_groups=[group])
+    # A DHCP server belongs to no inventory group: no lease and no count.
+    assert _search(scoped_reader) == ([], 0)
+    assert _search(scoped_reader, q="camera") == ([], 0)
+
+    # A caller who reads only some servers: the limit counts only their rows,
+    # though another server's addresses sort first.
+    async def _only_second(_request):
+        return {second}
+
+    monkeypatch.setattr(dhcp_routes, "_visible_server_ids", _only_second)
+    assert _search(scoped_reader, limit=1) == (["198.51.100.20"], 1)

@@ -36,6 +36,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.change_events import tracks_changes
+from routes.db.like import like_contains, search_clause
 from routes.db.network_objects import ensure_vrfs
 
 __all__ = [
@@ -109,6 +110,7 @@ __all__ = [
     "set_dhcp_server_sync_status",
     "list_dhcp_scopes",
     "list_dhcp_leases",
+    "count_dhcp_leases",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -4944,28 +4946,97 @@ async def list_dhcp_scopes(server_id: int | None = None) -> list[dict]:
         await db.close()
 
 
+# A search text that is a MAC or a part of one: colon or dash pairs, or the
+# dotted and dashed groups of four or six digits, or four or more bare digits.
+_MAC_PAIRS = re.compile(r"[0-9a-f]{1,2}([:-])(?:[0-9a-f]{2}\1)*[0-9a-f]{0,2}")
+_MAC_GROUPS = re.compile(r"[0-9a-f]{1,6}(?:[.-][0-9a-f]{0,6})+")
+_MAC_BARE = re.compile(r"[0-9a-f]{4,12}")
+
+
+def _mac_search_digits(text: str) -> str:
+    """The hex digits ``text`` searches MAC addresses for ("": it is no MAC)."""
+    text = text.lower()
+    grouped = _MAC_GROUPS.fullmatch(text) and any(len(part) in (4, 6) for part in re.split(r"[.-]", text))
+    if not (grouped or _MAC_PAIRS.fullmatch(text) or _MAC_BARE.fullmatch(text)):
+        return ""
+    return re.sub(r"[.:-]", "", text)
+
+
+def _dhcp_lease_where(
+    server_id: int | None, scope_subnet: str | None, q: str | None, server_ids: Iterable[int] | None
+) -> tuple[str, list]:
+    """The ``WHERE`` of ``list_dhcp_leases`` and ``count_dhcp_leases``."""
+    clauses: list[str] = []
+    params: list = []
+    if server_id is not None:
+        clauses.append("server_id = ?")
+        params.append(server_id)
+    if server_ids is not None:
+        ids = sorted({int(i) for i in server_ids})
+        clauses.append(f"server_id IN ({','.join('?' * len(ids))})" if ids else "1 = 0")
+        params.extend(ids)
+    if scope_subnet:
+        clauses.append("scope_subnet = ?")
+        params.append(scope_subnet)
+    text = str(q or "").strip()
+    if text:
+        found = [search_clause(("address", "hostname"), text, params)]
+        # A whole IPv6 address written long still matches the stored short form.
+        addr = _parse_address(text)
+        if addr is not None:
+            found.append("LOWER(address) = ?")
+            params.append(str(addr).lower())
+        digits = _mac_search_digits(text)
+        if digits:
+            # Stored MACs are compared without separators, however they were written.
+            found.append("REPLACE(REPLACE(REPLACE(LOWER(mac_address), ':', ''), '-', ''), '.', '') LIKE ?")
+            params.append(like_contains(digits))
+        clauses.append("(" + " OR ".join(found) + ")")
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
 async def list_dhcp_leases(
     server_id: int | None = None,
     scope_subnet: str | None = None,
     limit: int = 500,
+    *,
+    q: str | None = None,
+    offset: int = 0,
+    server_ids: Iterable[int] | None = None,
 ) -> list[dict]:
+    """Leases by address. ``q``: a part of an address, MAC (any common
+    format) or host name. ``server_ids`` (``None``: every server) limits the
+    rows to those DHCP servers, before ``offset`` and ``limit``."""
+    where, params = _dhcp_lease_where(server_id, scope_subnet, q, server_ids)
+    params += [int(max(1, min(limit, 5000))), max(0, int(offset))]
     db = await _dbcore.get_db(read_only=True)
     try:
-        clauses: list[str] = []
-        params: list = []
-        if server_id is not None:
-            clauses.append("server_id = ?")
-            params.append(server_id)
-        if scope_subnet:
-            clauses.append("scope_subnet = ?")
-            params.append(scope_subnet)
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(int(max(1, min(limit, 5000))))
         cursor = await db.execute(
-            f"SELECT * FROM dhcp_leases{where} ORDER BY address LIMIT ?",
+            f"SELECT * FROM dhcp_leases{where} ORDER BY address, id LIMIT ? OFFSET ?",  # nosec B608 - fixed fragments, placeholders only
             tuple(params),
         )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
+    finally:
+        await db.close()
+
+
+async def count_dhcp_leases(
+    server_id: int | None = None,
+    scope_subnet: str | None = None,
+    *,
+    q: str | None = None,
+    server_ids: Iterable[int] | None = None,
+) -> int:
+    """How many leases ``list_dhcp_leases`` matches, over every page."""
+    where, params = _dhcp_lease_where(server_id, scope_subnet, q, server_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT COUNT(*) AS n FROM dhcp_leases{where}",  # nosec B608 - fixed fragments, placeholders only
+            tuple(params),
+        )
+        row = await cursor.fetchone()
+        return int(row["n"]) if row else 0
     finally:
         await db.close()

@@ -58,7 +58,7 @@
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
 - `interface_history.py`: Interface history: the day partitions of ``interface_ts`` and the hourly and daily tiers.
 - `inventory.py`: Inventory persistence helpers.
-- `ipam.py` **[large: ~4k lines]**: Ipam persistence helpers.
+- `ipam.py` **[large: ~5k lines]**: Ipam persistence helpers.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
 - `ipam_reach.py`: IPAM reach rules: whether a range is routed across the network or stays local at a site, for the sources that do not report it.
 - `jobs.py`: Jobs persistence helpers.

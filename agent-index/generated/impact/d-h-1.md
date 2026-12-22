@@ -142,8 +142,8 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `dhcp_leases`
 
 - Created in: base schema, 0024_add_dhcp_tables
-- Queries (6):
-  - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`, `get_dhcp_server`, `list_dhcp_leases`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
+- Queries (7):
+  - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`, `count_dhcp_leases`, `get_dhcp_server`, `list_dhcp_leases`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
 - Callers (13):
   - `netcontrol/app.py:_dhcp_sync_pass` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`
@@ -151,7 +151,7 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer`
   - `netcontrol/routes/dhcp.py:dhcp_correlation_api` uses `list_dhcp_leases` · `GET /api/dhcp/correlation` ← `api/ipam.ts:useDhcpCorrelation`
   - `netcontrol/routes/dhcp.py:get_dhcp_server_api` uses `get_dhcp_server` · `GET /api/dhcp/servers/{server_id}`
-  - `netcontrol/routes/dhcp.py:list_dhcp_leases_api` uses `list_dhcp_leases` · `GET /api/dhcp/leases`
+  - `netcontrol/routes/dhcp.py:list_dhcp_leases_api` uses `count_dhcp_leases`, `list_dhcp_leases` · `GET /api/dhcp/leases`
   - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers`
   - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer`

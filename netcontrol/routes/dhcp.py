@@ -373,15 +373,17 @@ async def list_dhcp_leases_api(
     server_id: int | None = Query(default=None),
     scope_subnet: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
+    q: str | None = Query(default=None, max_length=255),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
 ) -> dict:
+    """One page of leases by address, and ``total``, how many match.
+
+    ``q`` is a part of an address, MAC (any common format) or host name.
+    """
     visible = await _visible_server_ids(request)
-    rows = (
-        []
-        if visible is not None and not visible
-        else await db.list_dhcp_leases(server_id=server_id, scope_subnet=scope_subnet, limit=limit)
-    )
-    rows = _of_servers(rows, visible)
-    return {"leases": [_serialize_lease(r) for r in rows]}
+    rows = await db.list_dhcp_leases(server_id, scope_subnet, limit, q=q, offset=offset, server_ids=visible)
+    total = await db.count_dhcp_leases(server_id, scope_subnet, q=q, server_ids=visible)
+    return {"leases": [_serialize_lease(r) for r in rows], "total": total}
 
 
 def _normalize_ip_for_match(value: str) -> str:
