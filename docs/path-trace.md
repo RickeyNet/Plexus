@@ -474,7 +474,30 @@ no collected subnet there. The result is *unknown*, never *allowed*, when:
   collected instance or VPN gateway
 - the VPC behind the site has no range or subnet with the address
 
+The end you picked is the one the trace must reach. Routes are followed by
+address, so when another network uses the picked subnet's range, the flow
+can end there instead. The trace then says so and is never *allowed*:
+
+- it ends in a VPC or VNet, and the pick is a site's or a device's subnet:
+  *unreachable*, "Several networks use this address range: traffic to
+  10.99.1.10 reaches Prod / prod-vpc (us-east-1), not Branch 01 MX
+  (Branch 01), the destination asked about"
+- it is delivered on another device, and the picked device is not on the
+  path: *unknown*, "delivered at Hub 01 MX, but the destination asked about
+  is on Other 01 MX (Other 01), which this path does not pass. Both use this
+  address range: whether they are the same network is not known"
+
+A flow counts as arrived on the picked device, on a device it passed on the
+way, on a device of the same site (a warm spare, the switch behind the
+appliance), on a device cabled to the picked one, or in the VPC or VNet the
+picked device is an instance in. The replies are held to the same rule
+against the source you picked. A pick that is no longer on the map is
+placed where its address is collected, and a note says so.
+
 A connected route that holds the destination delivers the flow there. A
+next hop whose address several devices have is followed to the one the map
+links to this device, or one of its site; when unrelated devices share the
+address and none is linked, the hop is *unknown* and names them. A
 next hop that is none of the above is *unknown*, and the trace stops at that
 hop after its egress rules and NAT. A device reached twice with the same
 destination is a routing loop and blocks the flow; a trace stops after 32

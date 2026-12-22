@@ -277,6 +277,57 @@ def test_a_next_hop_a_warm_spare_pair_shares_is_followed_to_the_primary():
     assert result["asymmetric"]["status"] == "no"
 
 
+def _twin_site() -> tuple[dict, list[dict]]:
+    """The branch and hub, and a third site whose VLAN has the hub's range:
+    the branch's only route to that range leads to the hub."""
+    snapshots = _branch_and_hub()
+    other = _mx(
+        {"Data": ("10.0.10.1", "10.0.10.0/24")},
+        routes=[route("10.1.10.0/24", "autovpn", peer={"site": "BR"}, source="AutoVPN from Branch 01")],
+        wan_ip="203.0.113.66",
+        gateway="203.0.113.65",
+    )
+    snapshots[1]["nodes"].append(_node("d:OTHER", "appliance", "OTHER", "Other 01 MX", other))
+    snapshots[1]["edges"].append(_edge("e2", "d:OTHER", "d:BR"))
+    snapshots[1]["sites"].append({"id": "OTHER", "name": "Other 01"})
+    return snapshots, [*_SUBNETS, {"org_ref": 1, "node_id": "d:OTHER", "cidr": "10.0.10.0/24"}]
+
+
+def test_a_destination_picked_on_one_site_is_not_called_reached_when_the_routes_deliver_it_at_another():
+    snapshots, subnets = _twin_site()
+    tracer = _tracer(snapshots, subnets=subnets)
+    asked = {"protocol": "tcp", "port": 443}
+    result = tracer.trace("10.1.10.5", "10.0.10.20", destination_node="meraki:1:d:OTHER", **asked)
+
+    assert result["destination"]["label"] == "Other 01 MX"
+    assert result["verdict"] == "unknown", result["summary"]
+    assert _labels(result["request"]) == ["Branch 01 MX", "Hub 01 MX"]
+    assert (
+        "The traffic to 10.0.10.20 is delivered at Hub 01 MX, but the destination asked about is on "
+        "Other 01 MX (Other 01), which this path does not pass. Both use this address range: whether they are "
+        "the same network is not known."
+    ) in result["summary"]
+    # Nothing says the request arrived, so no reply is traced and no port is called open.
+    assert result["reply"]["hops"] == [] and result["ports"]["allowed"] == {}
+    # The same flow to the site the routes lead to is still allowed.
+    hub = tracer.trace("10.1.10.5", "10.0.10.20", destination_node="meraki:1:d:HUB", **asked)
+    assert hub["verdict"] == "allowed", hub["summary"]
+
+
+def test_replies_the_routes_deliver_at_another_site_than_the_source_picked_are_not_called_delivered():
+    snapshots, subnets = _twin_site()
+    result = _tracer(snapshots, subnets=subnets).trace(
+        "10.0.10.20", "10.1.10.5", source_node="meraki:1:d:OTHER", protocol="tcp", port=443
+    )
+    assert result["request"]["verdict"] == "allowed", result["request"]["summary"]
+    assert _labels(result["reply"]) == ["Branch 01 MX", "Hub 01 MX"]
+    assert result["verdict"] == "unknown"
+    assert (
+        "Replies: Could not be decided at Hub 01 MX, Source: The replies to 10.0.10.20 are delivered at Hub 01 MX, but "
+        "the source asked about is on Other 01 MX (Other 01), which this path does not pass."
+    ) in result["summary"]
+
+
 def test_a_vpn_firewall_rule_that_denies_blocks_at_the_branch():
     deny = rule(1, "deny", src=["10.1.30.0/24"], dst=["10.0.0.0/8"], comment="Block guest over the VPN")
     result = _tracer(_branch_and_hub([deny]), subnets=_SUBNETS).trace("10.1.30.7", "10.0.10.20")

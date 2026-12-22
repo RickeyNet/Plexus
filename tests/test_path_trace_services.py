@@ -33,6 +33,8 @@ from netcontrol.integrations.pathtrace.model import net
 from netcontrol.routes import meraki_topology
 from netcontrol.routes.path_details import _cloud_holder_at
 
+from test_path_trace import _mx, _node, _snapshot
+
 ACCOUNT = {"id": 1, "name": "Prod", "last_sync_at": "2026-10-01T12:00:00+00:00", "last_sync_status": "success"}
 _CLOUDS = {
     "aws": (-1, build_aws, aws_sample, AwsReachability),
@@ -506,6 +508,8 @@ def _cato_aws_tracer(
     prod: str = _TWIN_ADDRESS,
     collected: tuple[str, ...] = tuple(_SIDES),
     interfaces: dict[str, list[str]] | None = None,
+    extra: dict[int, dict] | None = None,
+    extra_subnets: tuple[dict, ...] = (),
 ) -> Tracer:
     """A Cato user's way into the accounts of ``_account_rows`` over a site
     each, a vSocket or an IPsec tunnel; ``ranges`` are the ranges each
@@ -513,7 +517,8 @@ def _cato_aws_tracer(
     ``collected``: the sides whose AWS account was discovered.
     ``interfaces``: side -> the addresses its VPC has a network interface
     at, as an unfiltered DescribeNetworkInterfaces lists them (a Redshift
-    cluster's, whose own permissions the account lacks)."""
+    cluster's, whose own permissions the account lacks). ``extra``: the
+    snapshots of other sources, with ``extra_subnets`` their subnet rows."""
     raw = cato.build_sample_raw()
     raw["sites"] = [_cato_site(side, kind, _LINKED[side] if linked else "") for side in _SIDES]
     raw["interfaces"] = []
@@ -565,7 +570,7 @@ def _cato_aws_tracer(
     accounts = [
         {**ACCOUNT, "id": account, "name": side.title()} for side, account in _SIDES.items() if account in known
     ]
-    snapshots = {3: build_cato(raw), -1: build_aws(accounts, resources, connections)}
+    snapshots = {3: build_cato(raw), -1: build_aws(accounts, resources, connections), **(extra or {})}
     nodes: dict = {}
     edges: list = []
     merge_meraki_into_graph(
@@ -576,6 +581,7 @@ def _cato_aws_tracer(
         for ref, snapshot in snapshots.items()
         for row in subnet_index(snapshot)
     ]
+    subnets += list(extra_subnets)
     engine = AwsReachability(resources, connections)
     return Tracer({"nodes": list(nodes.values()), "edges": edges}, snapshots, {-1: engine}, {}, subnets)
 
@@ -991,3 +997,27 @@ def test_a_listeners_name_that_leads_elsewhere_is_not_called_the_gateways_name()
     assert "is a name set on Application gateway agw-hub, but DNS gives 8.8.8.8" in elsewhere[1]
     own = next(s for s in tracer.clouds[-2].services.holding("app.example.com"))
     assert "is the DNS name of" in tracer._looked_up_name("app.example.com", net(own.public[0]))[1]
+
+
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+def test_a_site_vlan_picked_as_the_destination_is_not_reached_when_cato_routes_its_range_to_a_vpc(kind):
+    # A branch VLAN has the range of the prod VPC's subnet; Cato knows the range at the AWS site only.
+    branch = _mx({"Data": ("10.99.1.1", "10.99.1.0/24")}, wan_ip="198.51.100.2", gateway="198.51.100.1")
+    meraki = _snapshot("Acme", [_node("d:BR", "appliance", "BR", "Branch 01 MX", branch)], [], {"BR": "Branch 01"})
+    vlan = {"org_ref": 1, "provider": "meraki", "node_id": "d:BR", "cidr": "10.99.1.0/24", "kind": "vlan"}
+    tracer = _cato_aws_tracer(kind, {"prod": [_SHARED_RANGE]}, extra={1: meraki}, extra_subnets=(vlan,))
+    picked, prod = tracer.graph_of[(1, "d:BR")], tracer.graph_of[(-1, "vpc:vpc-prod")]
+    result = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=picked, protocol="tcp", port=5432)
+
+    assert result["destination"]["label"] == "Branch 01 MX"
+    visited = [hop["node"] for hop in result["request"]["hops"]]
+    assert visited[-1] == prod and picked not in visited
+    assert result["verdict"] == "unreachable", result["summary"]
+    assert (
+        f"Several networks use this address range: traffic to {_TWIN_ADDRESS} reaches {_PLACES['prod']}, not "
+        "Branch 01 MX (Branch 01), the destination asked about."
+    ) in result["summary"]
+    assert result["ports"]["allowed"] == {} and result["reply"]["hops"] == []
+    # The VPC picked, the same way is allowed.
+    other = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=prod, protocol="tcp", port=5432)
+    assert other["verdict"] == "allowed", other["summary"]
