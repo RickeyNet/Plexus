@@ -9,6 +9,8 @@ interface Props {
   /** The drill-down's VRF ('' none): the address is taken and allocated in it. */
   vrf: string;
   onChanged: () => void;
+  /** The id of the hold shown here (null: none), so the list of holds leaves it out. */
+  onHeld?: (id: number | null) => void;
 }
 
 const ROW_STYLE = { display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', flexWrap: 'wrap' } as const;
@@ -17,7 +19,7 @@ const ROW_STYLE = { display: 'flex', justifyContent: 'flex-end', gap: 'var(--spa
  * Takes the next free address of the subnet: the server holds it, then the
  * admin allocates it or gives it back. Not offered for a single address (/32, /128).
  */
-export function TakeNextIp({ subnet, vrf, onChanged }: Props) {
+export function TakeNextIp({ subnet, vrf, onChanged, onHeld }: Props) {
   const fid = useId();
   const take = useTakeNextIp();
   const commit = useCommitNextIp();
@@ -45,8 +47,13 @@ export function TakeNextIp({ subnet, vrf, onChanged }: Props) {
     }
   };
 
+  const show = (hold: IpamPendingAllocation | null) => {
+    setHeld(hold);
+    onHeld?.(hold?.id ?? null);
+  };
+
   const reset = () => {
-    setHeld(null);
+    show(null);
     setShowForm(false);
     setHostname('');
     setDescription('');
@@ -61,7 +68,7 @@ export function TakeNextIp({ subnet, vrf, onChanged }: Props) {
         hostname: hostname.trim(),
         description: description.trim(),
       });
-      setHeld(result.allocation);
+      show(result.allocation);
     });
   };
 

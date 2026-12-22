@@ -32,6 +32,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `NetworkObjectModals.tsx`: Creates a VRF, or edits one's route distinguisher and description (the name cannot change).
 - `NetworkObjectParts.tsx`: Pieces the VRFs and VLANs tabs share.
 - `NextFreePrefix.tsx`: The next free subnet of an aggregate or a parent range: the free blocks a lookup found (shared with the Define Subnet modal), and the aggre…
+- `NextIp.tsx`: Next-IP in the drill-down: taking an address (admins), and the addresses being held.
 - `OverlapsCard.tsx`: The Overlapping Ranges panel of the IPAM page: range groups, nested ranges, shared local ranges and the site ranges inside cloud networks.
 - `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site, for the sources that do not report…
 - `ReconcileCard.tsx`: exports ReconcileCard

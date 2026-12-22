@@ -632,6 +632,7 @@ const KEYS = {
   snapshotConfig: ['ipam-snapshot-config'] as const,
   reconcileRuns: ['ipam-reconcile-runs'] as const,
   reconcileDiffs: ['ipam-reconcile-diffs'] as const,
+  pending: ['ipam-pending-allocations'] as const,
   dhcpProviders: ['dhcp-providers'] as const,
   dhcpServers: ['dhcp-servers'] as const,
   dhcpExhaustion: ['dhcp-exhaustion'] as const,
@@ -1073,8 +1074,25 @@ export function useDeleteIpamAllocation() {
 export interface IpamPendingAllocation {
   id: number;
   address: string;
+  hostname?: string;
+  /** The user who took it. */
+  created_by?: string;
   /** Naive UTC. */
   expires_at?: string | null;
+}
+
+/** The unexpired holds of a subnet in a VRF ('' none), newest first. */
+export function usePendingNextIps(subnet: string, vrf: string) {
+  return useQuery({
+    queryKey: [...KEYS.pending, subnet, vrf],
+    queryFn: ({ signal }) =>
+      apiRequest<{ allocations: IpamPendingAllocation[] }>(
+        `/ipam/allocate/pending?${new URLSearchParams({ state: 'pending', subnet, vrf })}`,
+        { signal },
+      ),
+    // A hold runs out, or another admin takes one, without anything done here.
+    refetchInterval: 30_000,
+  });
 }
 
 /** Holds the next free address of a subnet in a VRF ('' none; admins). A 409 says why there is none. */
@@ -1087,7 +1105,10 @@ export function useTakeNextIp() {
         body: payload,
       }),
     // A held address leaves the drill-down's available preview.
-    onSuccess: () => invalidateOverview(qc),
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.pending });
+    },
   });
 }
 
@@ -1096,6 +1117,8 @@ export function useCommitNextIp() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => apiRequest(`/ipam/allocate/${id}/commit`, { method: 'POST' }),
+    // Refused too: the hold may have run out or been settled elsewhere.
+    onSettled: () => qc.invalidateQueries({ queryKey: KEYS.pending }),
     onSuccess: () => {
       invalidateOverview(qc);
       qc.invalidateQueries({ queryKey: KEYS.history });
@@ -1108,6 +1131,8 @@ export function useReleaseNextIp() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => apiRequest(`/ipam/allocate/${id}/release`, { method: 'POST' }),
+    // Refused too: the hold may have run out or been settled elsewhere.
+    onSettled: () => qc.invalidateQueries({ queryKey: KEYS.pending }),
     onSuccess: () => invalidateOverview(qc),
   });
 }

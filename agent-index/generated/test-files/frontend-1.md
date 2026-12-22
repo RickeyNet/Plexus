@@ -266,6 +266,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `IpamSourceModal.test.tsx`
 - `NetworkObjectModals.test.tsx`
 - `NextFreePrefix.test.tsx`
+- `NextIp.test.tsx`: @vitest-environment jsdom
 - `OverlapsCard.test.tsx`
 - `ReachRulesTab.test.tsx`
 - `SnapshotScheduleBar.test.tsx`

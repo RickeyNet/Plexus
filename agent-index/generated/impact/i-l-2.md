@@ -116,9 +116,9 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Callers (7):
   - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
   - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate` ← `api/ipam.ts:useTakeNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
-  - `netcontrol/routes/ipam.py:commit_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/commit` ← `api/ipam.ts:useCommitNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
-  - `netcontrol/routes/ipam.py:list_pending_allocations_api` uses `list_pending_allocations` · `GET /api/ipam/allocate/pending`
-  - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release` ← `api/ipam.ts:useReleaseNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
+  - `netcontrol/routes/ipam.py:commit_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/commit` ← `api/ipam.ts:useCommitNextIp` (used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`)
+  - `netcontrol/routes/ipam.py:list_pending_allocations_api` uses `list_pending_allocations` · `GET /api/ipam/allocate/pending` ← `api/ipam.ts:usePendingNextIps` (used by `pages/Ipam/NextIp.tsx`)
+  - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release` ← `api/ipam.ts:useReleaseNextIp` (used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`)
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot` (used by `pages/Ipam/UtilizationTrend.tsx`)
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `expire_stale_pending_allocations`
 - Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_reporting.py` (+1)

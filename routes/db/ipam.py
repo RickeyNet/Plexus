@@ -3306,9 +3306,12 @@ async def list_pending_allocations(
     limit: int = 200,
     *,
     subnets: Iterable[str] | None = None,
+    subnet: str | None = None,
+    vrf: str | None = None,
 ) -> list[dict]:
     """``subnets`` (object scope; ``None``: every row) keeps the rows of
-    those subnets."""
+    those subnets; ``subnet`` (canonical CIDR) and ``vrf`` ("" the global
+    table) keep one subnet's or VRF's. All apply before ``limit``."""
     clauses: list[str] = []
     params: list = []
     if subnets is not None:
@@ -3317,6 +3320,12 @@ async def list_pending_allocations(
             return []
         clauses.append(f"subnet IN ({','.join('?' * len(wanted))})")
         params.extend(wanted)
+    if subnet is not None:
+        clauses.append("subnet = ?")
+        params.append(subnet)
+    if vrf is not None:
+        clauses.append("TRIM(vrf_name) = ?")
+        params.append(vrf.strip())
     db = await _dbcore.get_db()
     try:
         if state:

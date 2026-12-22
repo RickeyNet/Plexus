@@ -38,9 +38,10 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useDeleteIpamReservation`: `DELETE /api/ipam/reservations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useCreateIpamAllocation`: `POST /api/ipam/subnets/{subnet}/allocations` → `netcontrol/routes/ipam.py:create_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useDeleteIpamAllocation`: `DELETE /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
+- `usePendingNextIps`: `GET /api/ipam/allocate/pending` → `netcontrol/routes/ipam.py:list_pending_allocations_api` · used by `pages/Ipam/NextIp.tsx`
 - `useTakeNextIp`: `POST /api/ipam/allocate` → `netcontrol/routes/ipam.py:allocate_ip_api` · used by `pages/Ipam/TakeNextIp.tsx`
-- `useCommitNextIp`: `POST /api/ipam/allocate/{id}/commit` → `netcontrol/routes/ipam.py:commit_allocation_api` · used by `pages/Ipam/TakeNextIp.tsx`
-- `useReleaseNextIp`: `POST /api/ipam/allocate/{id}/release` → `netcontrol/routes/ipam.py:release_allocation_api` · used by `pages/Ipam/TakeNextIp.tsx`
+- `useCommitNextIp`: `POST /api/ipam/allocate/{id}/commit` → `netcontrol/routes/ipam.py:commit_allocation_api` · used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`
+- `useReleaseNextIp`: `POST /api/ipam/allocate/{id}/release` → `netcontrol/routes/ipam.py:release_allocation_api` · used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`
 - `useTakeUtilizationSnapshot`: `POST /api/ipam/utilization/snapshot` → `netcontrol/routes/ipam.py:snapshot_utilization_api` · used by `pages/Ipam/UtilizationTrend.tsx`
 - `useCreateDhcpServer`: `POST /api/dhcp/servers` → `netcontrol/routes/dhcp.py:create_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useUpdateDhcpServer`: `PATCH /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:update_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`

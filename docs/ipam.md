@@ -436,12 +436,18 @@ the allocation ended.
 4. Select **Allocate** to record it as a local allocation, or **Give back**
    to free it again.
 
+**Held Addresses**, under **Allocations**, lists the addresses being held in
+the drill-down's subnet and VRF: the address, host name, who took it and when
+the hold runs out. Admins can **Allocate** or **Give back** each one, so a hold
+is not lost when you close the drill-down. The list is hidden when nothing is
+held.
+
 When the subnet has no free address, or the allocation is refused (the hold
 ran out, or the address is already allocated), the server's message says so.
-An address you neither allocate nor give back, for example because you
-reloaded the page or selected another subnet, is freed when the hold runs
-out. The action is shown to admins only, and not for a /32 or /128. It uses
-the next-IP routes of the [API](#api).
+An address you neither allocate nor give back stays under **Held Addresses**
+until the hold runs out, which frees it. **Take next free IP** is shown to
+admins only, and not for a /32 or /128. It uses the next-IP routes of the
+[API](#api).
 
 ### Address history
 
@@ -1031,6 +1037,7 @@ POST   /api/ipam/sources/{source_id}/reconcile
 GET    /api/ipam/reconciliation/diffs
 POST   /api/ipam/reconciliation/diffs/{diff_id}/resolve
 POST   /api/ipam/allocate
+GET    /api/ipam/allocate/pending[?state=&include_expired=&limit=&subnet=&vrf=]
 GET    /api/ipam/history/{address}[?vrf=&limit=]
 GET    /api/ipam/history/{address}/at?when=<ISO-8601 time>[&vrf=]
 GET    /api/ipam/history/host/{hostname}[?limit=]
@@ -1254,6 +1261,17 @@ meanwhile (the pending allocation stays pending). `POST
 /api/ipam/subnets/{subnet}/allocations` gives `409` for an address already
 allocated in its VRF. Requests for the same subnet and `vrf_name` are handled
 one at a time, so two made at the same moment get different addresses.
+
+List the holds (the `ipam` feature):
+
+```json
+GET /api/ipam/allocate/pending?state=pending&subnet=198.51.100.0/24&vrf=
+```
+
+`state=pending` leaves out holds that ran out (unless `include_expired=true`).
+`subnet` and `vrf` keep one subnet's or VRF's holds (an empty `vrf` is the
+global table; without it, every VRF), and apply before `limit` (default 200,
+at most 1,000).
 
 Find the next free subnet (the `ipam` feature):
 

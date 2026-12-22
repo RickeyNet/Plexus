@@ -45,6 +45,7 @@ vi.mock('@/api/ipam', async (importOriginal) => ({
   useTakeNextIp: () => mutation,
   useCommitNextIp: () => mutation,
   useReleaseNextIp: () => mutation,
+  usePendingNextIps: () => query({ data: { allocations: [] } }),
 }));
 vi.mock('@/api/organization', () => ({ useSetIpamTenant: () => mutation }));
 // The object change list has its own tests.

@@ -41,7 +41,7 @@ import { StatGrid, StatTile } from '@/components/StatTile';
 import { AddressHistoryModal } from './AddressHistoryModal';
 import { historyVrf, vrfLabel } from './addressHistory';
 import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
-import { TakeNextIp } from './TakeNextIp';
+import { NextIp } from './NextIp';
 import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
@@ -902,7 +902,7 @@ function AllocationsSection({
         </button>
       )}
       {/* Keyed: an address held in one subnet or VRF is not offered under another. */}
-      {isAdmin && <TakeNextIp key={`${subnet}|${vrf}`} subnet={subnet} vrf={vrf} onChanged={onChanged} />}
+      <NextIp key={`${subnet}|${vrf}`} subnet={subnet} vrf={vrf} isAdmin={isAdmin} onChanged={onChanged} />
       {historyOf && (
         <AddressHistoryModal
           key={`${historyOf.address}|${historyOf.vrf}`}

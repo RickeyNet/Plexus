@@ -9,7 +9,7 @@ import pytest
 import routes.database as db_module
 from netcontrol.routes import monitoring, state
 
-from mcp_helpers import admin_client
+from mcp_helpers import admin_client, user_client
 
 
 @pytest.fixture
@@ -596,3 +596,70 @@ def test_allocate_ignores_a_reserved_range_it_cannot_read(alloc_db):
         assert await _next("192.0.2.0/29") == "192.0.2.1"
 
     asyncio.run(_go())
+
+
+PENDING = "/api/ipam/allocate/pending"
+
+
+def test_the_pending_list_filters_by_subnet_and_vrf_within_object_scope(monkeypatch, request):
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+
+    def take(subnet: str, vrf: str = "") -> str:
+        resp = admin.post("/api/ipam/allocate", json={"subnet": subnet, "vrf_name": vrf})
+        assert resp.status_code == 201, resp.text
+        return resp.json()["allocation"]["address"]
+
+    def listed(client, **params) -> list[tuple[str, str]]:
+        resp = client.get(PENDING, params={"state": "pending", **params})
+        assert resp.status_code == 200, resp.text
+        return sorted((r["address"], r["vrf_name"]) for r in resp.json()["allocations"])
+
+    # One switch, the gateway of 192.0.2.0/24 in the global table.
+    group = admin.post("/api/inventory", json={"name": "lab-core"}).json()["id"]
+    host = admin.post(f"/api/inventory/{group}/hosts", json={"hostname": "sw-01", "ip_address": "203.0.113.1"})
+    binding = {
+        "interface": "Vlan10",
+        "interface_key": "vlan10",
+        "address": "192.0.2.1",
+        "prefix_length": 24,
+        "network": SUBNET,
+        "vrf_name": "",
+        "role": "primary",
+        "protocol": "ipv4",
+        "svi_vid": 10,
+    }
+    assert asyncio.run(db_module.replace_host_bindings(host.json()["id"], [binding], {}))
+
+    plain = take(SUBNET)
+    blue = take(SUBNET, "blue")
+    # Newer than both: a limit applied before the filters would return only it.
+    other = take("198.51.100.0/24")
+
+    assert listed(admin) == sorted([(plain, ""), (blue, "blue"), (other, "")])
+    assert listed(admin, subnet=SUBNET) == sorted([(plain, ""), (blue, "blue")])
+    assert listed(admin, subnet="192.0.2.9/24", vrf="", limit=1) == [(plain, "")]
+    assert listed(admin, subnet=SUBNET, vrf="blue", limit=1) == [(blue, "blue")]
+    assert listed(admin, vrf="") == sorted([(plain, ""), (other, "")])
+    assert admin.get(PENDING, params={"subnet": "not-a-cidr"}).status_code == 400
+
+    reader = user_client(admin, "hold-reader", features=["ipam"], read_groups=[group])
+    assert listed(reader) == [(plain, "")]
+    assert listed(reader, subnet=SUBNET, vrf="") == [(plain, "")]
+    assert listed(reader, subnet=SUBNET, vrf="blue") == []
+    assert listed(reader, subnet="198.51.100.0/24") == []
+
+    # A hold that ran out leaves the list, before the retention pass marks it.
+    async def _run_out() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "UPDATE ipam_pending_allocations SET expires_at = '2000-01-01T00:00:00' WHERE address = ? AND vrf_name = ''",
+                (plain,),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_run_out())
+    assert listed(admin, subnet=SUBNET) == [(blue, "blue")]

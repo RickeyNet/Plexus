@@ -1379,12 +1379,23 @@ async def list_pending_allocations_api(
     state: str | None = Query(default=None),
     include_expired: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=1000),
+    subnet: str | None = Query(default=None),
+    vrf: str | None = Query(default=None),
 ):
+    """``subnet`` and ``vrf`` (empty: the global table) keep one subnet's
+    or VRF's allocations."""
+    if subnet is not None:
+        try:
+            subnet = str(ipaddress.ip_network(subnet.strip(), strict=False))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid subnet CIDR") from None
     view = await subnet_scope(request)
     rows = await db.list_pending_allocations(
         state=state,
         include_expired=include_expired,
         limit=limit,
+        subnet=subnet,
+        vrf=vrf,
         **({} if view is None else {"subnets": view.subnets}),
     )
     if view is not None:
