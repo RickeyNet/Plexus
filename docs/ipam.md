@@ -1396,7 +1396,9 @@ last (null without one): `provider` (`aws`, `azure`, `gcp`),
 or a Meraki client takes its `hostname` from it.
 `/api/ipam/address/{ip}` answers `seen` for the address (`cloud` too), with
 `dhcp_hostname` (its lease's) and `client_name` (its Meraki client's, for
-its IPv4 or its IPv6 address). Host and
+its IPv4 or its IPv6 address). AI clients get the same answer from the
+read-only MCP tool `ipam_address_lookup` (a token with the `ipam` category;
+see [AI access](ai-access.md#tool-reference)). Host and
 allocation rows also carry `vrf_name`, the VRF their address history is
 kept under (the drill-down's). A local allocation is added in `vrf_name`
 (empty or left out: the global table; 200 characters at most), its address

@@ -39,15 +39,15 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/inventory.py`: `find_hosts_by_ips`
 - Callers (32 in 16 files):
   - `netcontrol/routes/network_objects.py` (6): `delete_vrf`, `get_vlan`, `get_vrf` (+3)
-  - `netcontrol/routes/ipam.py` (5): `_read_overview`, `ipam_address_context_api`, `ipam_reclaimable_api` (+2)
+  - `netcontrol/routes/ipam.py` (5): `_read_overview`, `find_address_context`, `ipam_reclaimable_api` (+2)
   - `netcontrol/bulk_import.py` (4): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+1)
   - `netcontrol/routes/ipam_model.py`: `get_vrf_route_targets`, `known_subnets`, `set_vrf_route_targets`
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext.vrfs`
   - `netcontrol/ipam_conflict_alerts.py`: `evaluate_conflict_alerts`, `read_live_conflicts`
   - (+10 files)
-- Routes (10): `GET /api/ipam/address/{ip}`, `GET /api/ipam/reclaimable`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}` (+4)
-- Requested by (9): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useIpamReclaimable`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf` (+3)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam_allocate.py` (+30)
+- Routes (9): `GET /api/ipam/reclaimable`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
+- Requested by (8): `api/ipam.ts:useIpamReclaimable`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam.py`, `tests/test_ipam_allocate.py` (+29)
 
 ## `interface_error_events`
 

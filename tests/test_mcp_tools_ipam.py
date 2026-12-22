@@ -1,8 +1,16 @@
-"""MCP IPAM tool ``ipam_next_prefix`` (``netcontrol.mcp.tools.ipam``): the
-answer of ``GET /api/ipam/next-prefix`` through the same function; the
-route's errors as tool errors; the ``ipam`` category and feature; an
-unscoped owner and one limited by access group scope rules (an aggregate
-of another tenant is "not found", as on the route)."""
+"""MCP IPAM tools (``netcontrol.mcp.tools.ipam``).
+
+``ipam_next_prefix``: the answer of ``GET /api/ipam/next-prefix`` through
+the same function; the route's errors as tool errors; the ``ipam`` category
+and feature; an unscoped owner and one limited by access group scope rules
+(an aggregate of another tenant is "not found", as on the route).
+
+``ipam_address_lookup``: the answer of ``GET /api/ipam/address/{ip}``
+through the same function for a known, an unknown and an invalid address;
+the MAC address only with ``mac-tracking``; an owner limited to inventory
+groups gets what the route gives that user.
+
+Every name, address and MAC below is invented test data."""
 
 from __future__ import annotations
 
@@ -16,7 +24,16 @@ from netcontrol.mcp import auth, registry
 from netcontrol.object_scope import MCP_SCOPED_DETAIL
 from netcontrol.routes import state
 
-from mcp_helpers import TOKENS, CsrfClient, admin_client, call, create_token, create_user, scope_rule_client
+from mcp_helpers import (
+    TOKENS,
+    CsrfClient,
+    admin_client,
+    call,
+    create_token,
+    create_user,
+    scope_rule_client,
+    user_client,
+)
 
 API = "/api/ipam"
 NEXT = f"{API}/next-prefix"
@@ -65,8 +82,8 @@ def _ctx(token: str) -> auth.McpContext:
     return ctx
 
 
-def _tool(ctx: auth.McpContext, args: dict) -> tuple:
-    return asyncio.run(call(ctx, TOOL, args))
+def _tool(ctx: auth.McpContext, args: dict, tool: str = TOOL) -> tuple:
+    return asyncio.run(call(ctx, tool, args))
 
 
 def test_the_tool_answers_what_the_route_answers(admin):
@@ -203,3 +220,144 @@ def test_a_scoped_owner_reads_only_the_aggregates_of_its_tenants(admin):
     assert scoped.get(NEXT, params={"aggregate_id": agg_b, "length": 25}).status_code == 404
     # An unknown aggregate gives the same answer.
     assert _tool(lifted, {"aggregate_id": 999, "length": 25}) == ("Aggregate not found", True)
+
+
+# ── ipam_address_lookup ──────────────────────────────────────────────────────
+
+LOOKUP = "ipam_address_lookup"
+ADDRESS = f"{API}/address"
+MAC = "00:00:5e:00:53:04"
+
+
+def _host(admin: CsrfClient, group: str, name: str, ip: str) -> tuple[int, int]:
+    """A new inventory group with one host: (group id, host id)."""
+    group_id = int(_ok(admin.post("/api/inventory", json={"name": group}), 201)["id"])
+    host = _ok(admin.post(f"/api/inventory/{group_id}/hosts", json={"hostname": name, "ip_address": ip}), 201)
+    return group_id, int(host["id"])
+
+
+async def _arp(*rows: tuple[int, str, str, str]) -> None:
+    """ARP rows (host id, address, MAC, VRF) seen now."""
+    conn = await db.get_db()
+    try:
+        for row in rows:
+            await conn.execute("INSERT INTO arp_table (host_id, ip_address, mac_address, vrf) VALUES (?, ?, ?, ?)", row)
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def network(admin) -> dict[str, int]:
+    """Two inventory groups with one switch each, both holding 192.0.2.20
+    (a conflict); the subnet 192.0.2.0/24 in the global table and in VRF
+    blue; a laptop the east switch sees at 192.0.2.4, and a device it sees
+    at 192.0.2.50 in VRF blue."""
+    east, east_sw = _host(admin, "east-site", "east-sw-01", "192.0.2.20")
+    west, _ = _host(admin, "west-site", "west-sw-01", "192.0.2.20")
+    _define(admin, "192.0.2.0/24")
+    _define(admin, "192.0.2.0/24", vrf="blue")
+    asyncio.run(_arp((east_sw, "192.0.2.4", MAC, ""), (east_sw, "192.0.2.50", "00:00:5e:00:53:50", "blue")))
+    return {"east": east, "west": west}
+
+
+def test_the_address_lookup_answers_what_the_route_answers(admin, network):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    cases = [
+        {"ip": "192.0.2.4"},  # known: in a subnet and seen
+        {"ip": "192.0.2.20"},  # known: on two hosts
+        {"ip": "192.0.2.50", "vrf": "blue"},
+        {"ip": "192.0.2.50", "vrf": ""},  # the global table only
+        {"ip": "203.0.113.9"},  # unknown: no subnet, never seen
+        {"ip": "2001:db8::9"},
+    ]
+    answers = []
+    for args in cases:
+        data, is_error = _tool(ctx, args, LOOKUP)
+        assert is_error is False, (args, data)
+        params = {"vrf": args["vrf"]} if "vrf" in args else {}
+        assert data == _ok(admin.get(f"{ADDRESS}/{args['ip']}", params=params)), args
+        answers.append(data)
+    seen, conflict, blue, not_blue, unknown, unknown_v6 = answers
+    assert (seen["matched_subnet"]["subnet"], seen["matched_subnet"]["vrf_name"]) == ("192.0.2.0/24", "")
+    assert seen["seen"]["last_seen"] and seen["seen"]["mac_address"] == MAC
+    assert (seen["is_conflict"], seen["conflict_groups"]) == (False, [])
+    assert conflict["is_conflict"] is True
+    assert len(conflict["conflict_groups"]) == 2
+    assert (blue["vrf_name"], blue["matched_subnet"]["vrf_name"]) == ("blue", "blue")
+    assert blue["seen"]["seen_via"] == ["arp"]
+    assert not_blue["seen"] is None
+    for miss in (unknown, unknown_v6):
+        assert (miss["matched_subnet"], miss["seen"], miss["is_conflict"]) == (None, None, False)
+        assert miss["interfaces"] == [] and miss["seen_window_days"]
+    # Spaces around the address are dropped.
+    data, is_error = _tool(ctx, {"ip": " 192.0.2.4 "}, LOOKUP)
+    assert (is_error, data) == (False, seen)
+
+
+def test_an_invalid_address_is_a_tool_error(admin, network):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    cases = [
+        ({"ip": "not-an-ip"}, "Invalid IP address"),
+        ({"ip": "192.0.2.300"}, "Invalid IP address"),
+        ({"ip": "192.0.2.0/24"}, "Invalid IP address"),
+        ({"ip": ""}, "Invalid IP address"),
+        # The argument schema, before the handler runs.
+        ({}, "'ip' is a required property"),
+        ({"ip": 3221225988}, f"Invalid arguments for {LOOKUP}: ip"),
+        ({"ip": "192.0.2.4", "vrf": 7}, f"Invalid arguments for {LOOKUP}: vrf"),
+        ({"ip": "192.0.2.4", "group_id": 1}, "group_id"),
+    ]
+    for args, needle in cases:
+        text, is_error = _tool(ctx, args, LOOKUP)
+        assert is_error is True, (args, text)
+        assert needle in text, (args, text)
+    assert admin.get(f"{ADDRESS}/not-an-ip").status_code == 400
+
+
+def test_the_address_lookup_needs_the_ipam_category_and_feature(admin, network):
+    args = {"ip": "192.0.2.4"}
+    unknown = (f"Unknown tool: {LOOKUP}", True)
+    assert _tool(_ctx(create_token(admin, categories=("inventory",), name="inventory-bot")), args, LOOKUP) == unknown
+    plain = create_user(admin, "inventory-reader", features=["inventory"])
+    ctx = _ctx(create_token(admin, owner=plain, categories=("ipam",), name="plain-bot"))
+    assert _tool(ctx, args, LOOKUP) == unknown
+
+
+def test_the_mac_of_a_seen_address_needs_mac_tracking(admin, network):
+    ipam_only = user_client(admin, "ipam-only", features=["ipam"])
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "ipam-only"), categories=("ipam",), name="ipam-only-bot"))
+    data, is_error = _tool(ctx, {"ip": "192.0.2.4"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(ipam_only.get(f"{ADDRESS}/192.0.2.4")))
+    assert data["seen"]["last_seen"] and data["seen"]["mac_address"] == ""
+
+    both = user_client(admin, "ipam-mac", features=["ipam", "mac-tracking"])
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "ipam-mac"), categories=("ipam",), name="ipam-mac-bot"))
+    data, is_error = _tool(ctx, {"ip": "192.0.2.4"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(both.get(f"{ADDRESS}/192.0.2.4")))
+    assert data["seen"]["mac_address"] == MAC
+
+
+def test_a_scoped_owner_looks_up_only_what_its_groups_hold(admin, network):
+    # Limited to the west group: the east switch, its ARP table and the
+    # subnets defined in Plexus (of no tenant in the scope) are out of reach.
+    scoped = user_client(admin, "west-reader", features=["ipam", "mac-tracking"], read_groups=[network["west"]])
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "west-reader"), categories=("ipam",), name="west-bot"))
+    assert ctx.object_scoped is True
+    assert _tool(ctx, {"ip": "192.0.2.4"}, LOOKUP) == (MCP_SCOPED_DETAIL, True)
+
+    # The tool applies the owner's scope itself: shown with that refusal lifted.
+    lifted = dataclasses.replace(ctx, object_scoped=False)
+    whole = _ok(admin.get(f"{ADDRESS}/192.0.2.4"))
+    data, is_error = _tool(lifted, {"ip": "192.0.2.4"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(scoped.get(f"{ADDRESS}/192.0.2.4")))
+    # The east switch saw it; the west reader does not.
+    assert whole["seen"]["mac_address"] == MAC and data["seen"] is None
+    assert data != whole
+
+    # Its own host is known; the second holder, in the east group, is not,
+    # so there is no conflict to show.
+    data, is_error = _tool(lifted, {"ip": "192.0.2.20"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(scoped.get(f"{ADDRESS}/192.0.2.20")))
+    assert _ok(admin.get(f"{ADDRESS}/192.0.2.20"))["is_conflict"] is True
+    assert (data["is_conflict"], data["conflict_groups"]) == (False, [])

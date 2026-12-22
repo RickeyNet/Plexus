@@ -28,6 +28,7 @@ from netcontrol.ipam_export import subnets_workbook
 from netcontrol.ipam_scope import parse_sync_scope
 from netcontrol.ipam_snapshots import clear_fill_alerts, subnet_forecast, wake_ipam_snapshots
 from netcontrol.object_scope import (
+    ObjectScope,
     filter_rows,
     readable_host_ids,
     request_scope,
@@ -266,19 +267,20 @@ def _serialize_source(row: dict) -> dict:
 # ── Object scope ─────────────────────────────────────────────────────────────
 
 
-async def overview_filters(request: Request) -> dict:
+async def overview_filters(caller: ObjectScope | Request | None) -> dict:
     """Keyword arguments of ``db.get_ipam_overview`` (and, without
     ``prefix_scope``, of ``db.get_ipam_subnet_detail``) for the caller's
     object scope: ``{}`` for an unrestricted caller, else the hosts of the
     readable inventory groups and the prefixes and IP addresses of the
-    readable tenants."""
-    scope = await request_scope(request)
+    readable tenants. ``caller``: the request, or the ``ObjectScope`` of a
+    caller without one."""
+    scope = caller if isinstance(caller, ObjectScope) else await request_scope(caller)
     if scope.unrestricted:
         return {}
     return {
         "group_ids": scope.read_groups,
-        "prefix_scope": await sql_condition("ipam_prefix", request, alias="p"),
-        "allocation_scope": await sql_condition("ipam_allocation", request, alias="a"),
+        "prefix_scope": await sql_condition("ipam_prefix", scope, alias="p"),
+        "allocation_scope": await sql_condition("ipam_allocation", scope, alias="a"),
     }
 
 
@@ -551,6 +553,18 @@ async def ipam_address_context_api(
     ``cloud``) and, for a caller who has MAC Tracking, its MAC address and
     switch port.
     """
+    return await find_address_context(request, ip, vrf, mac_details=await sees_mac_tracking(request))
+
+
+async def find_address_context(
+    caller: ObjectScope | Request | None, ip: str, vrf: str | None = None, *, mac_details: bool = False
+) -> dict:
+    """The answer of ``GET /api/ipam/address/{ip}``
+    (``ipam_address_context_api``) for ``caller``: the request, or the
+    ``ObjectScope`` of a caller without one (the MCP tool
+    ``ipam_address_lookup``). ``mac_details``: whether the caller may see
+    the MAC address and switch port of a seen address. Raises the route's
+    ``HTTPException`` for an invalid address."""
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
@@ -558,7 +572,7 @@ async def ipam_address_context_api(
 
     target_vrf = (vrf or "").strip()
 
-    filters = await overview_filters(request)
+    filters = await overview_filters(caller)
     overview = await db.get_ipam_overview(include_cloud=False, include_external=True, **filters)
     subnets = overview.get("subnets", [])
 
@@ -591,7 +605,7 @@ async def ipam_address_context_api(
         str(addr),
         group_ids=filters.get("group_ids"),
         vrf=target_vrf if vrf is not None else None,
-        mac_details=await sees_mac_tracking(request),
+        mac_details=mac_details,
     )
 
     return {
@@ -602,7 +616,7 @@ async def ipam_address_context_api(
         "conflict_groups": conflict_entry.get("groups", []) if conflict_entry else [],
         "conflict_vrf": (conflict_entry.get("vrf_name") if conflict_entry else None),
         "interfaces": await db.find_interface_addresses(
-            ip, target_vrf or None, host_ids=await readable_host_ids(request)
+            ip, target_vrf or None, host_ids=await readable_host_ids(caller)
         ),
         "seen": sightings[0] if sightings else None,
         "seen_window_days": overview.get("summary", {}).get("seen_window_days"),

@@ -153,7 +153,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_collection.py:_store_neighbours` uses `upsert_arp_entries_batch`
   - `netcontrol/routes/path_details.py:_end_access` uses `get_arp_table_for_host`
   - `netcontrol/routes/topology.py:_correlate_fdb_topology` uses `get_arp_table_for_host`
-- Candidate tests: `tests/test_global_search.py`, `tests/test_opnsense_clients.py`, `tests/test_path_trace_paths.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_conflict_alerts.py` (+6)
+- Candidate tests: `tests/test_global_search.py`, `tests/test_opnsense_clients.py`, `tests/test_path_trace_paths.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_conflict_alerts.py` (+7)
 
 ## `audit_events`
 
