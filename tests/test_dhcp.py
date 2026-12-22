@@ -128,6 +128,30 @@ def _kea_snapshot(subnets: list[dict], leases: list[dict] | None = None) -> dict
     return asyncio.run(collect_dhcp_snapshot(server, {}, fetch_json=_fake_fetch))
 
 
+def test_kea_adapter_works_out_lease_end_from_cltt_and_lifetime():
+    """Kea's lease4-get-all gives no end time: it is cltt + valid-lft."""
+    leases = [
+        # 1767225600 = 2026-01-01T00:00:00Z, one hour's lifetime.
+        {"ip-address": "192.0.2.10", "subnet-id": 7, "cltt": 1767225600, "valid-lft": 3600},
+        # Numbers sent as text still count.
+        {"ip-address": "192.0.2.11", "subnet-id": 7, "cltt": "1767225600", "valid-lft": "86400"},
+        # No end to work out: a part missing, null, zero or no number,
+        # and Kea's infinite lifetime.
+        {"ip-address": "192.0.2.12", "subnet-id": 7},
+        {"ip-address": "192.0.2.13", "subnet-id": 7, "cltt": 1767225600},
+        {"ip-address": "192.0.2.14", "subnet-id": 7, "valid-lft": 3600},
+        {"ip-address": "192.0.2.15", "subnet-id": 7, "cltt": None, "valid-lft": 0},
+        {"ip-address": "192.0.2.16", "subnet-id": 7, "cltt": "soon", "valid-lft": [3600]},
+        {"ip-address": "192.0.2.17", "subnet-id": 7, "cltt": 1767225600, "valid-lft": 4294967295},
+        {"ip-address": "192.0.2.18", "subnet-id": 7, "cltt": 10**20, "valid-lft": 3600},
+    ]
+    snapshot = _kea_snapshot([{"id": 7, "subnet": "192.0.2.0/24"}], leases)
+    ends = {lease["address"]: lease["ends_at"] for lease in snapshot["leases"]}
+    assert ends.pop("192.0.2.10") == "2026-01-01T01:00:00+00:00"
+    assert ends.pop("192.0.2.11") == "2026-01-02T00:00:00+00:00"
+    assert len(ends) == 7 and set(ends.values()) == {""}
+
+
 def test_kea_adapter_stores_every_pool_of_a_subnet():
     snapshot = _kea_snapshot(
         [

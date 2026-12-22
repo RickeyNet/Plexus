@@ -18,6 +18,7 @@ scopes, provider ``cato``, ``appgate``, ``fmc``, ``panorama`` or
 from __future__ import annotations
 
 import ipaddress
+from datetime import UTC, datetime
 from typing import Any
 
 import routes.database as db
@@ -212,6 +213,27 @@ def _kea_pool_ranges(pools: object) -> list[tuple[str, str]]:
     return found
 
 
+# Kea's lifetime of a lease that never ends (RFC 2131: all 32 bits set).
+_KEA_INFINITE_LIFETIME = 0xFFFFFFFF
+
+
+def _kea_lease_end(lease: dict) -> str:
+    """When a Kea lease ends, as UTC ISO text: its last client transaction
+    (``cltt``, epoch seconds) plus its valid lifetime (``valid-lft``,
+    seconds), since ``lease4-get-all`` gives no end time. ``""`` when either
+    is missing or no number, or the lifetime is the infinite one."""
+    try:
+        cltt, lifetime = int(lease.get("cltt") or 0), int(lease.get("valid-lft") or 0)
+    except TypeError, ValueError, OverflowError:
+        return ""
+    if cltt <= 0 or lifetime <= 0 or lifetime >= _KEA_INFINITE_LIFETIME:
+        return ""
+    try:
+        return datetime.fromtimestamp(cltt + lifetime, UTC).isoformat(timespec="seconds")
+    except OverflowError, OSError, ValueError:
+        return ""
+
+
 async def _collect_kea(server: dict, auth_config: dict, fetch_json) -> dict:
     base_url = str(server.get("base_url") or "").strip().rstrip("/")
     if not base_url:
@@ -291,7 +313,7 @@ async def _collect_kea(server: dict, auth_config: dict, fetch_json) -> dict:
                 "client_id": str(lease.get("client-id") or "").strip(),
                 "state": "active" if int(lease.get("state") or 0) == 0 else "inactive",
                 "starts_at": "",
-                "ends_at": "",
+                "ends_at": _kea_lease_end(lease),
                 "metadata": lease,
             }
         )

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: leases synced from a Kea DHCP server now show when they expire. Kea reports when a lease was last renewed and how long it lasts, not its end time, and Plexus stored no end time, so the **Leases** list of a Kea server showed no expiry. A lease with an unlimited lifetime still shows none; the leases already stored get their expiry at the server's next sync.
 - Fixed: IPAM: searching DHCP leases for part of a MAC address written with separators (`53:0c`) no longer also finds leases where those digits straddle two bytes (`05:30:c0`). The separators now have to fall where they do in a MAC written that way; a part with no separator still matches anywhere. See [IPAM](docs/ipam.md#searching-dhcp-leases).
 - Fixed: IPAM: the audit log now names the user who added, edited, deleted or manually synced a DHCP server, and a new server records who created it. Before, these audit entries had no user and the creator was left blank.
 - IPAM: admins can **Delete subnet** on the subnet drilldown to remove a subnet defined in Plexus, after confirming; before, only the API (`DELETE /api/ipam/prefixes/{id}`) could, though the guide said to delete a subnet to change its CIDR or VRF. Its IP allocations and reserved ranges stay, and subnets from external sources are deleted in their own system. See [IPAM](docs/ipam.md#delete-a-subnet).
