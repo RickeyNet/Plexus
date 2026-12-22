@@ -81,7 +81,7 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
   - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
   - (+46 files)
-- Callers (594 in 134 files):
+- Callers (595 in 134 files):
   - `netcontrol/routes/monitoring.py` (62): `_alert_rule_summary`, `_alert_subject_filter`, `_awaiting_confirmation_hosts` (+59)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)

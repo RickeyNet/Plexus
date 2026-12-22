@@ -699,7 +699,7 @@ What each source's devices become:
 | Source | Devices listed | Device type | Plexus can |
 |---|---|---|---|
 | Meraki | MX, MS, MR, MG... with a LAN address, and the CDP/LLDP neighbors they report | ICMP-only (cloud-managed); a neighbor gets the driver its platform names (NX-OS, Junos...) when the reported platform says which | ping; a neighbor of a known platform is also polled over SNMP and, where its driver reads the configuration, backed up |
-| Cato | Sockets with an internal (LAN) address; IPsec sites are not devices | ICMP-only | ping |
+| Cato | Sockets with an internal (LAN) address, each HA member on its own; IPsec sites are not devices | `cato_socket` | ping, SNMP polling once an SNMP profile is assigned; no backup |
 | Cisco FMC | managed FTDs (ASAs) with a management address | `cisco_ftd` (`cisco_asa`) | ping, SNMP polling; no backup (the configuration lives in the FMC) |
 | Palo Alto Panorama | managed firewalls with a management address | `paloalto_panos` | ping, SNMP polling; no backup (the configuration lives in Panorama) |
 | Appgate SDP | Controllers, Gateways and other appliances with an address | ICMP-only | ping |

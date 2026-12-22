@@ -14,7 +14,7 @@ what Plexus can do with each once it is a host:
     platform the software tracker gives it; a platform with no driver that
     still answers SNMP (OPNsense) gets a device type of its own
     (``SNMP_DEVICE_TYPES``); any other platform with no driver (Meraki,
-    Cato Socket, Appgate appliance) or none known is ``icmp_only``;
+    Appgate appliance) or none known is ``icmp_only``;
   - SNMP polling works for every type but ``icmp_only`` (the monitoring
     poller skips SNMP for those and only pings them); configuration backup
     works where the driver names a capture command
@@ -57,8 +57,8 @@ PROVIDER_NOTES: dict[str, str] = {
         "come from the Meraki collection. CDP/LLDP neighbors of a known platform can be polled over SNMP."
     ),
     "cato": (
-        "Cato Sockets are cloud-managed: Plexus pings their LAN address, and their status and "
-        "version come from the Cato collection."
+        "Cato Sockets are pinged at their LAN address and, once an SNMP profile is assigned, polled over "
+        "SNMP for CPU, memory and interfaces. Their status and version come from the Cato collection."
     ),
     "fmc": (
         "FTDs are polled over SNMP once an SNMP profile is assigned. Their configuration lives in "
@@ -77,10 +77,12 @@ PROVIDER_NOTES: dict[str, str] = {
     ),
 }
 
-# platform -> the inventory device type of a platform Plexus has no SSH
-# driver for but polls over SNMP like any host (``GenericDriver``: no
-# configuration capture over SSH).
-SNMP_DEVICE_TYPES: dict[str, str] = {"opnsense": "opnsense"}
+# platform -> the inventory device type of a platform Plexus polls over SNMP
+# like any host: one it has no SSH driver for (``GenericDriver``: no
+# configuration capture over SSH), or a Cato Socket. The Cato Socket type
+# is not in ``DEVICE_TYPE_PLATFORMS``, which the software tracker reads.
+CATO_SOCKET_DEVICE_TYPE = "cato_socket"
+SNMP_DEVICE_TYPES: dict[str, str] = {"opnsense": "opnsense", "cato-socket": CATO_SOCKET_DEVICE_TYPE}
 
 NO_SNAPSHOT_REASON = "This source has not been collected yet. Collect it first, then import its devices."
 NO_DEVICES_REASON = "The latest collection of this source found no devices with a management address."

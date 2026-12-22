@@ -116,7 +116,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/seed.py`: `database_is_fresh`
 - Routes (9): `POST /api/admin/chatops/presets`, `DELETE /api/inventory/{group_id}`, `GET /api/jobs`, `GET /api/jobs/approvals`, `POST /api/jobs/launch`, `GET /api/jobs/queue` (+3)
 - Requested by (7): `api/chatops.ts:useCreateChatJobPreset`, `api/inventory.ts:useDeleteInventoryGroup`, `api/jobs.ts:useJobApprovals`, `api/jobs.ts:useJobQueue`, `api/jobs.ts:useJobs`, `api/jobs.ts:useLaunchJob` (+1)
-- Candidate tests: `tests/test_jobs.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_jobs_websocket.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_approvals.py`, `tests/test_job_inputs.py` (+42)
+- Candidate tests: `tests/test_jobs.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_jobs_websocket.py`, `tests/test_feature_write_permissions.py`, `tests/test_job_approvals.py`, `tests/test_job_inputs.py` (+43)
 
 ## `lab_devices`
 

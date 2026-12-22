@@ -119,7 +119,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
-- Callers (12):
+- Callers (13):
   - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
@@ -132,6 +132,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
+  - `netcontrol/routes/source_import.py:_mark_cato_sockets` uses `get_monitoring_mode_hosts`
 - Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`, `tests/test_poll_staleness.py`
 
 ## `hardware_collection_state`

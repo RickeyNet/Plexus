@@ -14,16 +14,20 @@ with them:
     credential the administrator already has, when some of the devices are
     of a platform Config Backups can read.
 
-Nothing is imported automatically, existing hosts are never changed (a
-device already in the inventory is skipped and reported; only its link to
-the source device is recorded when it has none), and no credential or SNMP
-community is ever created here.
+Nothing is imported automatically. A device already in the inventory is
+skipped and reported; its link to the source device is recorded when it has
+none, and a Cato Socket among them gets the Cato Socket device type. Its poll
+mode is never changed, and no credential or SNMP community is ever created
+here.
 
 Each host added or found is linked to the source device it is
 (``hosts.source_provider`` / ``source_org_ref`` / ``source_device_id``,
 migration 0167), and a host the import adds is monitored from the source
 (monitoring mode ``source``, ``netcontrol.monitoring_mode``): not polled,
-its up/down is the device's state in the source's collections. The mode is
+its up/down is the device's state in the source's collections. A Cato
+Socket is the exception: it is polled (mode ``full``), so its SNMP readings
+and reachability come from its own LAN address, and its Cato status stays
+the source's. The mode is
 set on the group when the import creates it (one switch then changes every
 imported host), and on each added host when it goes into an existing group
 (the group's other hosts keep their mode). The hosts imported before links
@@ -49,7 +53,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
 from netcontrol import monitored_hosts, monitoring_mode
-from netcontrol.integrations.inventory_import import PROVIDER_NOTES, importable_devices
+from netcontrol.integrations.inventory_import import CATO_SOCKET_DEVICE_TYPE, PROVIDER_NOTES, importable_devices
 from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.routes import meraki_topology
 from netcontrol.routes.config_backups import ConfigBackupPolicyCreate, create_backup_policy
@@ -196,12 +200,22 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     to_add = [d for d in selected if not d["existing"]]
     result: dict[str, list] = {"added": [], "skipped": [], "errors": []}
     if to_add:
-        entries = [HostBulkEntry(hostname=d["name"], ip_address=d["ip"], device_type=d["device_type"]) for d in to_add]
+        entries = [
+            HostBulkEntry(
+                hostname=d["name"],
+                ip_address=d["ip"],
+                device_type=d["device_type"],
+                # A Cato Socket's serial: its later polls and collections match the host by it.
+                serial_number=d["serial"][:128] if d["device_type"] == CATO_SOCKET_DEVICE_TYPE else "",
+            )
+            for d in to_add
+        ]
         result = await _bulk_add(entries, group_id, request)
 
     # ── Source links and monitoring mode ─────────────────────────────────
     provider = provider_key(meraki_topology._provider_of(org))
     key_by_ip = {d["ip"]: d["key"] for d in selected}
+    type_by_ip = {d["ip"]: d["device_type"] for d in selected}
     added_ids = [int(a["id"]) for a in result["added"] if a.get("id") is not None]
     links = {int(a["id"]): key_by_ip.get(str(a.get("ip_address") or "")) for a in result["added"] if a.get("id")}
     # A device already in the inventory (by address, serial or name).
@@ -209,18 +223,32 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         if row.get("host_id") is not None:
             links.setdefault(int(row["host_id"]), row.get("key") or key_by_ip.get(str(row.get("ip_address") or "")))
     linked = await _link_hosts(provider, org_ref, links, set(added_ids))
+    # A Cato Socket is polled over SNMP (mode full); the other added hosts are monitored from their source.
+    socket_ids = [
+        int(a["id"])
+        for a in result["added"]
+        if a.get("id") is not None and type_by_ip.get(str(a.get("ip_address") or "")) == CATO_SOCKET_DEVICE_TYPE
+    ]
+    source_ids = [i for i in added_ids if i not in socket_ids]
     mode: dict[str, Any] = {"mode": monitoring_mode.MODE_SOURCE, "set_on": "none"}
-    if added_ids and group_created:
+    if source_ids and group_created:
         await db.set_group_monitoring_mode(group_id, monitoring_mode.MODE_SOURCE)
         mode["set_on"] = "group"
-    elif added_ids:
-        await db.set_hosts_monitoring_mode(added_ids, monitoring_mode.MODE_SOURCE)
+    elif source_ids:
+        await db.set_hosts_monitoring_mode(source_ids, monitoring_mode.MODE_SOURCE)
         mode["set_on"] = "hosts"
+    if socket_ids:
+        await db.set_hosts_monitoring_mode(socket_ids, monitoring_mode.MODE_FULL)
     # The hosts added before links existed, for this source.
     try:
         backfill = await monitored_hosts.backfill_source_links(org_ref)
     except Exception:  # noqa: BLE001 - best effort; the import itself is done
         backfill = {"checked": 0, "linked": 0}
+
+    # A Cato Socket already in the inventory gets its device type; its address, group and poll mode stay.
+    socket_keys = {d["key"] for d in selected if d["device_type"] == CATO_SOCKET_DEVICE_TYPE}
+    already_socket_ids = sorted(h for h, key in links.items() if key in socket_keys and h not in added_ids)
+    updated = await _mark_cato_sockets(already_socket_ids)
 
     # ── SNMP profile ─────────────────────────────────────────────────────
     snmp: dict[str, Any] = {"status": "none", "profile_id": "", "profile_name": ""}
@@ -266,6 +294,7 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         detail=(
             f"org={org['name']} snapshot_id={meta['id']} group_id={group_id} group_created={group_created} "
             f"added={len(result['added'])} skipped={len(skipped)} errors={len(result['errors'])} "
+            f"updated={len(updated)} "
             f"snmp_profile={snmp['status']} backup_policy={backup['status']}"
         ),
         correlation_id=_corr_id(request),
@@ -276,6 +305,8 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         "added": result["added"],
         "skipped": skipped,
         "errors": result["errors"],
+        "updated": updated,
+        "polled": len(socket_ids),
         "counts": {"added": len(result["added"]), "skipped": len(skipped), "errors": len(result["errors"])},
         "snmp_profile": snmp,
         "backup_policy": backup,
@@ -284,6 +315,30 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         "monitoring_mode": mode,
         "source_links": {"linked": linked, "backfilled": backfill["linked"]},
     }
+
+
+async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
+    """Give each of these hosts the Cato Socket device type when it has
+    another; a host that has it already is not written. Returns the hosts
+    changed, with their previous device type."""
+    if not host_ids:
+        return []
+    current = {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=host_ids)}
+    changed: list[dict] = []
+    for host_id in host_ids:
+        host = current.get(host_id)
+        if host is None or host.get("device_type") == CATO_SOCKET_DEVICE_TYPE:
+            continue
+        await db.set_host_device_type(host_id, CATO_SOCKET_DEVICE_TYPE)
+        changed.append(
+            {
+                "host_id": host_id,
+                "hostname": str(host.get("hostname") or ""),
+                "previous_device_type": str(host.get("device_type") or ""),
+                "device_type": CATO_SOCKET_DEVICE_TYPE,
+            }
+        )
+    return changed
 
 
 async def _link_hosts(provider: str, org_ref: int, links: dict[int, str | None], added: set[int]) -> int:

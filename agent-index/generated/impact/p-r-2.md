@@ -91,7 +91,7 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `routes/db/synthetic_probes.py`: `claim_due_synthetic_probes`, `get_synthetic_probe`, `list_synthetic_probes`
   - `routes/db/path_tests.py`: `get_path_test`, `list_path_tests`
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
-- Callers (43 in 11 files):
+- Callers (44 in 11 files):
   - `netcontrol/routes/remote_pollers.py` (19): `_authenticate`, `_check_in`, `_check_name` (+16)
   - `netcontrol/routes/path_tests.py` (5): `_get_or_404`, `_run_claimed`, `get_path_test_run` (+2)
   - `netcontrol/monitored_hosts.py` (4): `apply_to_dashboard`, `backfill_source_links`, `host_context` (+1)
