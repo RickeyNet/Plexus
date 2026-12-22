@@ -10,6 +10,8 @@ import asyncio
 import httpx
 import pytest
 from netcontrol.integrations.software.meraki_advisories import (
+    CSAF_MAX_BYTES,
+    CSAF_TIMEOUT_SECONDS,
     csaf_url,
     families_in_text,
     fetch_csaf,
@@ -189,7 +191,10 @@ def _fetch(handler, advisory=None):
 def test_fetch_csaf(monkeypatch):
     from netcontrol.routes import outbound_http
 
+    sent: list[dict] = []
+
     async def fake_send(method, url, **kwargs):
+        sent.append(kwargs)
         return await httpx.AsyncClient(transport=kwargs["transport"]).request(method, url)
 
     monkeypatch.setattr(outbound_http, "send_request", fake_send)
@@ -201,6 +206,8 @@ def test_fetch_csaf(monkeypatch):
 
     assert _fetch(ok) == {"vulnerabilities": []}
     assert seen[0].startswith("https://sec.cloudapps.cisco.com/") and "cisco-sa-meraki-example-0001" in seen[0]
+    assert sent[0]["timeout_s"] == CSAF_TIMEOUT_SECONDS
+    assert sent[0]["max_bytes"] == CSAF_MAX_BYTES
     assert _fetch(lambda r: httpx.Response(404)) is None
     assert _fetch(lambda r: httpx.Response(200, text="<html>")) is None
     assert _fetch(lambda r: httpx.Response(200, json=[1])) is None
