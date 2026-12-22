@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: the 60-second status poll shares one SNMP engine between its SNMPv1 and v2c devices instead of building one per device, so a poll round of a few hundred such devices ends in time on one CPU core. SNMPv3 devices keep their own engine.
 - Deployment: the memory limit of each container can be set in `.env` with `PLEXUS_APP_MEMORY_LIMIT` (default `3g`), `POSTGRES_MEMORY_LIMIT` (`2g`) and `NGINX_MEMORY_LIMIT` (`256m`), so a server with more memory can give the app and database more without editing `docker-compose.yml`. Unset, the limits are what they were. When raising `POSTGRES_MEMORY_LIMIT`, raise the Postgres memory settings with it. See [Deployment](deploy/DEPLOYMENT.md#container-memory-limits).
 - Tools: `tools/load_scratch.py` fills an empty scratch database with an invented company of any size and keeps polls, syslog messages and flow records coming, to size a server before a rollout; `--simulate` runs polls back to back without waiting. It refuses a database holding other hosts, notification channels or sources, and does not run the roll-up and retention loops (see Operations > Load tool).
 
