@@ -140,7 +140,7 @@ One capture is one SSH session per device with read-only commands:
 | **MAC addresses** | The number of entries. |
 | **ARP entries** | The number of entries. |
 
-On Cisco IOS and IOS-XE the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports. Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
+On Cisco IOS and IOS-XE the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports. Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Juniper Junos devices are read the same way for every area but err-disabled ports, which Junos has no table for; their first-hop redundancy is VRRP only, their neighbors LLDP only, and trunks are the ports with a tagged VLAN. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
 
 ### The limits
 

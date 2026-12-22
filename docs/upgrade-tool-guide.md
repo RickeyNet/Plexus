@@ -434,6 +434,8 @@ Plexus reads the switch's state twice in each Activate: before the activate comm
 | PoE | A port that was on is off, faulty or err-disabled |
 | Err-disabled ports | A port is err-disabled after the change and was not before |
 
+Juniper Junos devices are read on the same areas, except err-disabled ports, which Junos has no table for: port-channels are the members of each `ae` interface, the stack is the Virtual Chassis, modules are the FPC slots, neighbors come from LLDP only and first-hop redundancy from VRRP only.
+
 Timers, costs, watts, uptime and which supervisor or switch is Active are left out of the comparison, so they do not count as a difference. For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
 
 ### Step 4. Verify each switch
