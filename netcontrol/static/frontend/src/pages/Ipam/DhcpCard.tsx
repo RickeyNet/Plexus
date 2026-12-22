@@ -15,6 +15,7 @@ import {
 } from '@/api/ipam';
 import { formatBackendDateTime } from '@/lib/datetime';
 
+import { DhcpRangeConflicts } from './DhcpRangeConflicts';
 import { DhcpServerDialog } from './DhcpServerDialog';
 import { DhcpSyncSchedule } from './DhcpSyncSchedule';
 import { isCollectionFed, providerLabel } from './helpers';
@@ -246,6 +247,8 @@ export function DhcpCard({
           </DataTable>
         </div>
       )}
+
+      <DhcpRangeConflicts />
 
       <div>
         <div style={{ fontWeight: 600, marginBottom: '0.4rem' }}>

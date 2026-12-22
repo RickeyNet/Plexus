@@ -38,7 +38,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py` (9): `_read_overview`, `allocate_ip_api`, `create_ipam_reservation_api` (+6)
   - `netcontrol/routes/topology.py`: `_build_topology`
 - Routes (8): `GET /api/dhcp/range-conflicts`, `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `DELETE /api/ipam/reservations/{reservation_id}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/subnets/{subnet:path}/reservations` (+2)
-- Requested by (6): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamReservation`, `api/ipam.ts:useDeleteIpamReservation`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useTakeNextIp`, `api/ipam.ts:useTakeUtilizationSnapshot`
+- Requested by (7): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamReservation`, `api/ipam.ts:useDeleteIpamReservation`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useTakeNextIp` (+1)
 - Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_dhcp.py` (+12)
 
 ## `ipam_sources`

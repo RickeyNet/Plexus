@@ -22,6 +22,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useDhcpSyncConfig`: `GET /api/dhcp/sync-config` → `netcontrol/routes/dhcp.py:get_dhcp_sync_config_api` · used by `pages/Ipam/DhcpSyncSchedule.tsx`
 - `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
 - `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/DhcpCard.tsx`, `pages/Ipam/Ipam.tsx`
+- `useDhcpRangeConflicts`: `GET /api/dhcp/range-conflicts` → `netcontrol/routes/dhcp.py:dhcp_range_conflicts_api` · used by `pages/Ipam/DhcpRangeConflicts.tsx`
 - `useNextPrefix`: `GET /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:next_prefix` · used by `pages/Ipam/NextFreePrefix.tsx`
 - `useIpamIpHistory`: `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
 - `useIpamIpOwnerAt`: `GET /api/ipam/history/{address}/at` → `netcontrol/routes/ipam.py:get_ip_owner_at_api`; `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`

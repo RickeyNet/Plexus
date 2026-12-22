@@ -476,6 +476,29 @@ export interface DhcpExhaustion {
   threshold_pct: number;
 }
 
+/** A fixed address inside the dynamic range of a DHCP scope. */
+export interface DhcpRangeConflict {
+  address: string;
+  record: {
+    kind: 'inventory' | 'interface' | 'ipam';
+    /** The device's host name, or the allocation's DNS name; '' when it has none. */
+    hostname: string;
+    host_id?: number;
+    interface?: string;
+    allocation_id?: number;
+    description?: string;
+    /** The external IPAM source of a synced allocation; '' for a local one. */
+    source_name?: string;
+  };
+  scope: DhcpScope;
+  server: { id: number; name: string; provider: string };
+}
+
+export interface DhcpRangeConflicts {
+  conflicts: DhcpRangeConflict[];
+  total: number;
+}
+
 export interface DhcpUnknownLease {
   address: string;
   mac_address?: string;
@@ -678,6 +701,7 @@ const KEYS = {
   dhcpCorrelation: ['dhcp-correlation'] as const,
   dhcpScopes: ['dhcp-scopes'] as const,
   dhcpLeases: ['dhcp-leases'] as const,
+  dhcpRangeConflicts: ['dhcp-range-conflicts'] as const,
   nextPrefix: ['ipam-next-prefix'] as const,
   history: ['ipam-history'] as const,
   ipHistory: (address: string, vrf: string) => ['ipam-history', 'address', address, vrf] as const,
@@ -687,10 +711,11 @@ const KEYS = {
   utilizationOf: (subnet: string, vrf: string) => ['ipam-utilization', subnet, vrf] as const,
 };
 
-/** Refetches the IPAM overview and subnet detail. */
+/** Refetches the IPAM overview, subnet detail and fixed addresses in a DHCP range. */
 export function invalidateOverview(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['ipam-overview'] });
   qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpRangeConflicts });
 }
 
 /** Refetches what a new subnet changes: the overview, the free blocks and aggregate usage. */
@@ -715,6 +740,7 @@ function invalidateDhcp(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: KEYS.dhcpCorrelation });
   qc.invalidateQueries({ queryKey: KEYS.dhcpScopes });
   qc.invalidateQueries({ queryKey: KEYS.dhcpLeases });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpRangeConflicts });
 }
 
 // ── Queries ────────────────────────────────────────────────────────────────
@@ -885,6 +911,13 @@ export function useDhcpCorrelation() {
   return useQuery<DhcpCorrelation>({
     queryKey: KEYS.dhcpCorrelation,
     queryFn: ({ signal }) => apiRequest('/dhcp/correlation?limit=1000', { signal }),
+  });
+}
+
+export function useDhcpRangeConflicts() {
+  return useQuery<DhcpRangeConflicts>({
+    queryKey: KEYS.dhcpRangeConflicts,
+    queryFn: ({ signal }) => apiRequest('/dhcp/range-conflicts', { signal }),
   });
 }
 

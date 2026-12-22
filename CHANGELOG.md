@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPAM: the **DHCP Servers** card now lists **Fixed addresses in a DHCP range**: each address, what holds it, the scope and the server, so you can move the address or exclude it on the DHCP server. See [IPAM](docs/ipam.md#fixed-addresses-in-a-dynamic-range).
 - IPAM: the API now lists fixed addresses that sit in a DHCP dynamic range, a common cause of address conflicts. `GET /api/dhcp/range-conflicts` names each inventory host, device interface or IPAM allocation in the range of a scope of an enabled, synced DHCP server, with the scope, the server and the current lease. Addresses in a reserved range and records in a VRF are left out. See [IPAM](docs/ipam.md#fixed-addresses-in-a-dynamic-range).
 - Fixed: IPAM: **Lease Correlation** no longer calls a DHCP lease unknown when its address is a device interface address or an IPAM allocation, and its counts cover all leases, not only the first 1000. `GET /api/dhcp/correlation` says what matched in `matched_by`, and `limit` now caps each of its two lists. See [IPAM](docs/ipam.md#dhcp-servers).
 - IPAM: select a server's name in the **DHCP Servers** card to see its scopes (range, used, free, percent used) and its leases (address, MAC, host name, state, expiry), with search and paging. See [IPAM](docs/ipam.md#dhcp-servers).

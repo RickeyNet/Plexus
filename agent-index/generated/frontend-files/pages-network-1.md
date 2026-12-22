@@ -26,6 +26,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `AllocationEditForm.tsx`: Edits the host name and description of a local IP allocation on its row of the subnet drilldown.
 - `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
 - `DhcpCard.tsx`: exports DhcpCard
+- `DhcpRangeConflicts.tsx`: Fixed addresses a DHCP server could also lease out; nothing when there are none.
 - `DhcpServerDialog.tsx`: What is inside one DHCP server: its scopes, and its leases with search and paging.
 - `DhcpServerModal.tsx`: exports DhcpServerModal
 - `DhcpSyncSchedule.tsx`: The DHCP server sync schedule.

@@ -934,8 +934,14 @@ leases.
 ### Fixed addresses in a dynamic range
 
 A server can lease an address of its dynamic range to any device, so a device
-with that address set by hand can end up in a conflict.
-`GET /api/dhcp/range-conflicts` lists such addresses: `conflicts`, ordered by
+with that address set by hand can end up in a conflict. The **DHCP Servers**
+panel lists such addresses under **Fixed addresses in a DHCP range**: the
+**Address**, what it is **Held by** (a device, a device interface or an IPAM
+allocation), the **Scope** and the **Server**. Move the address, or exclude it
+from the range on the DHCP server, then **Sync** the server. The panel lists
+the first 25 and counts the rest. The list is not shown when there are none.
+
+`GET /api/dhcp/range-conflicts` answers the same list: `conflicts`, ordered by
 address, and `total`. Each entry has the `address`, the `record` that has it
 (`kind` `inventory`, `interface` or `ipam`, the latter local or synced from an
 external source, whatever its status), the `scope` whose range holds it, that
