@@ -16,7 +16,7 @@ refuse instead of guessing when the output is not what it expects.
 
 | Page | Used for |
 |---|---|
-| [M4250 / M4350 CLI manual](https://www.downloads.netgear.com/files/GDC/M4350/M4350_CLI_Manual_EN.pdf) (202-12994-01, November 2026), also the [M4250 copy](https://www.downloads.netgear.com/files/GDC/M4250/M4250_CLI_Manual_EN.pdf) | `copy`, SCP push, dual images, `boot system`, `show bootvar`, `update bootcode`, stacks, `reload` |
+| [M4250 / M4350 CLI manual](https://www.downloads.netgear.com/files/GDC/M4350/M4350_CLI_Manual_EN.pdf) (202-12994-01, November 2026), also the [M4250 copy](https://www.downloads.netgear.com/files/GDC/M4250/M4250_CLI_Manual_EN.pdf) | `copy`, SCP push, dual images, `image verify`, `boot system`, `show bootvar`, `update bootcode`, stacks, `reload` |
 | [M4300 CLI manual](https://www.downloads.netgear.com/files/GDC/M4300/M4300-M4300-96X_CLI_EN.pdf) (software 12.0.15 and earlier) | The same for M4300 |
 | [M4500 CLI manual](https://www.downloads.netgear.com/files/GDC/M4500/M4500_CLI_EN.pdf) (software 7.0.0 and later) | Why M4500 is refused |
 | Release notes: [M4350 14.0.6.19](https://kb.netgear.com/000070700/M4350-Firmware-Version-14-0-6-19), [M4350 14.0.9.10](https://kb.netgear.com/000070891/M4350-Firmware-Version-14-0-9-10), [M4250 13.0.7.6](https://kb.netgear.com/000070972/M4250-Firmware-Version-13-0-7-6), [M4300 12.0.19.24](https://kb.netgear.com/000070974/M4300-Firmware-Version-12-0-19-24), [M4300 12.0.7.9](https://kb.netgear.com/000060350/M4300-Firmware-Version-12-0-7-9) | File names, `update bootcode`, upgrade and downgrade warnings, the TFTP copy and reload steps |
@@ -106,17 +106,33 @@ target version (copied by hand).
 **unconfirmed**, so the per-unit check below decides.
 
 **Image check.** No command that prints a hash of an image on the switch was
-found. The `verify` keyword of `copy` checks a digital signature only when that
-feature is enabled (`file verify`), and is not sent. The check is therefore:
+found. The M4250 / M4350 manual documents `image verify {image1 | image2}`
+(Privileged EXEC): the switch calculates a digest of the image in that slot and
+compares it with the digest from the digital signature extracted when the image
+was downloaded. The M4300 manual does not list it. The `verify` keyword of
+`copy` checks a signature during the download only when that feature is enabled
+(`file verify`), and is not sent. The check is therefore:
 
 - before the transfer, Plexus verifies the stored image's own checksum, as it
   does today;
 - after it, `show bootvar` must show the target version in the backup slot on
   **every** unit. A missing or different version fails the device, and the
-  active slot is unchanged.
+  active slot is unchanged;
+- on M4250 and M4350, `image verify` on that slot must then report success. A
+  failure or unrecognised output fails the device with what the switch printed.
 
-`skip_md5` has no effect, and a `warn` says the image is checked by version
-only. A backup slot that already holds the target on every unit skips the copy.
+Transfer runs both switch checks, also when the copy is skipped because the
+backup slot already holds the target on every unit. Activate repeats them before
+`boot system`, so an image left by an interrupted Transfer is not booted
+unchecked.
+
+The manual prints no output for `image verify`, so its success and failure
+text and how long it takes are **unconfirmed**. So is whether an image pushed
+over SCP, or downloaded with `file verify` off, has a signature to compare, and
+whether the command checks stack members other than the management unit.
+
+`skip_md5` has no effect on these switch checks. On M4300 a `warn` says the
+image on the switch is checked by version only.
 
 ## Prestage
 
@@ -134,7 +150,8 @@ boots the release that was running.
 In order, on the campaign's SSH session in privileged mode:
 
 1. Gates again: model, `show bootvar` (target version in the backup slot on all
-   units), stack health, not already running the target.
+   units), `image verify` on that slot (M4250, M4350), stack health, not already
+   running the target.
 2. The snapshot before, with the config backup (the shared step).
 3. `write memory confirm` (the driver's existing save command). This saves any
    unsaved running configuration, and the event log says so.
@@ -155,7 +172,8 @@ In order, on the campaign's SSH session in privileged mode:
 
 A restart of Plexus before the reload is safe to run again: every step starts
 from what `show version` and `show bootvar` report. A target already active but
-not running (interrupted between 4 and 7) continues from step 6.
+not running (interrupted between 4 and 7) continues from step 6, after
+`image verify` on that slot (M4250, M4350).
 
 A restart does not mark the device failed by itself:
 `_repair_stale_running_campaign` only updates the campaign's status, and the
@@ -359,6 +377,7 @@ Each fails the device with a message before anything changes, unless noted.
 | `dir` shows too little free space | Needed and free |
 | M4300 copy needed and no `image_server_url` | Set the image server or copy the image by hand |
 | The backup slot does not hold the target on every unit at Activate | Run Transfer |
+| `image verify` does not report success (M4250, M4350; Transfer, or Activate before `boot system` or `update bootcode`) | Which slot, and what the switch printed |
 | The before snapshot reads nothing | The state before Activate could not be read |
 | After `boot system`, the target is not active (stops before `reload`) | What `show bootvar` reported |
 | `update bootcode` errors (stops before `reload`) | The new image is selected; how to set the old one back |
@@ -387,7 +406,9 @@ addresses.
   Prestage, Transfer and Activate; nothing but reads in Prestage; the SCP server
   turned off again after a failed push and after an interrupted run; TFTP copy
   with its prompt; backup slot already holding the target skips the copy; each
-  refusal sends no `boot system` or `reload`; a failed `update bootcode` sends
+  refusal sends no `boot system` or `reload`; `image verify` after a copy and
+  after a skipped copy, its failure and unrecognised output refused at Transfer
+  and Activate, and never sent to an M4300; a failed `update bootcode` sends
   no `reload`; re-running Activate after an interruption between `boot system`
   and `reload`; Hold before commit ignored with the `warn`; a failed comparison
   fails the device; a stored campaign with `verify_upgrade: false` is verified.
@@ -409,7 +430,8 @@ addresses.
   `docs/vendor-monitoring-coverage.md`, and the driver's module docstring.
 
 **Before release, on real switches** (one M4250, one M4300 stack, one M4350):
-record the output and prompts of `show bootvar`, `dir`, `boot system`,
+record the output and prompts of `show bootvar`, `dir`, `image verify` (after
+an SCP push with `file verify` off, and on a stack), `boot system`,
 `update bootcode`, `reload`, the SCP push and each snapshot command; confirm a
 pushed image reaches every stack member; and roll one back. Keep the captured
 output out of the repository.
