@@ -43,6 +43,8 @@ export interface MerakiAlert {
   alert_via: string;
   /** Its device or network is muted; absent from older servers. */
   muted?: boolean;
+  /** The Meraki device entity it is about (`meraki:<org_ref>:device:d:<serial>`, its detail `?entity=`); '' for none. */
+  entity_key?: string;
 }
 
 export interface MerakiAlertSettingsConfig {

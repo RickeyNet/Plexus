@@ -184,7 +184,17 @@ describe('initialExpiry', () => {
 
 describe('CATEGORY_HELP', () => {
   it('describes every category the server offers', () => {
-    for (const key of ['inventory', 'configs', 'compliance', 'monitoring', 'topology', 'software', 'traffic', 'audit']) {
+    for (const key of [
+      'inventory',
+      'configs',
+      'compliance',
+      'monitoring',
+      'topology',
+      'software',
+      'traffic',
+      'ipam',
+      'audit',
+    ]) {
       expect(CATEGORY_HELP[key]).toBeTruthy();
     }
   });

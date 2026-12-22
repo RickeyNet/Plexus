@@ -8,6 +8,8 @@
 type Loader = () => Promise<Record<string, unknown>>;
 
 export const pageLoaders = {
+  alertDetail: () => import('@/pages/Monitoring/AlertDetail'),
+  incidentDetail: () => import('@/pages/Monitoring/IncidentDetail'),
   compliance: () => import('@/pages/Compliance/Compliance'),
   configuration: () => import('@/pages/Configuration/Configuration'),
   customDashboards: () => import('@/pages/Dashboard/CustomDashboards'),
@@ -27,7 +29,9 @@ export const pageLoaders = {
   sync: () => import('@/pages/Sync/Sync'),
   jobs: () => import('@/pages/Jobs/Jobs'),
   lab: () => import('@/pages/Lab'),
+  metricCompare: () => import('@/pages/MetricCompare/MetricCompare'),
   monitoring: () => import('@/pages/Monitoring/Monitoring'),
+  topLists: () => import('@/pages/TopLists/TopLists'),
   networkTools: () => import('@/pages/NetworkTools/NetworkTools'),
   pluginPage: () => import('@/pages/Plugins/PluginPage'),
   reports: () => import('@/pages/Reports/Reports'),
@@ -61,6 +65,8 @@ const ROUTE_TO_PAGE: Record<string, PageKey> = {
   '/software': 'software',
   '/software/upgrades': 'software',
   '/cloud-visibility': 'cloudVisibility',
+  '/metric-compare': 'metricCompare',
+  '/top-lists': 'topLists',
   '/monitoring': 'monitoring',
   '/configuration': 'configuration',
   '/compliance': 'compliance',
@@ -70,6 +76,7 @@ const ROUTE_TO_PAGE: Record<string, PageKey> = {
   '/network-tools/traffic': 'networkTools',
   '/network-tools/reachability': 'networkTools',
   '/network-tools/summarize': 'networkTools',
+  '/network-tools/ap-planner': 'networkTools',
   '/federation': 'federation',
   '/floor-plan': 'floorPlan',
   '/lab': 'lab',
@@ -99,9 +106,12 @@ const SECTION_TO_PAGE: Record<string, PageKey> = {
   'change-management': 'changeManagement',
   reports: 'reports',
   approvals: 'jobs',
+  'show-commands': 'jobs',
   jobs: 'jobs',
   playbooks: 'jobs',
   templates: 'jobs',
+  'metric-compare': 'metricCompare',
+  'top-lists': 'topLists',
   monitoring: 'monitoring',
   'network-tools': 'networkTools',
   'cloud-visibility': 'cloudVisibility',
@@ -110,9 +120,20 @@ const SECTION_TO_PAGE: Record<string, PageKey> = {
   plugins: 'pluginPage',
 };
 
+// Detail routes inside a section whose page is not the section's own
+// (/monitoring/alerts/42 is the alert detail page, not the Monitoring tabs;
+// /monitoring/alerts/vendor redirects to the Alerts tab: alert ids are numbers;
+// /monitoring/incidents/7 is one incident's page).
+const DETAIL_ROUTES: [RegExp, PageKey][] = [
+  [/^\/monitoring\/alerts\/\d+$/, 'alertDetail'],
+  [/^\/monitoring\/incidents\/\d+$/, 'incidentDetail'],
+];
+
 function pageForPath(path: string): PageKey | undefined {
   const exact = ROUTE_TO_PAGE[path];
   if (exact) return exact;
+  const detail = DETAIL_ROUTES.find(([pattern]) => pattern.test(path));
+  if (detail) return detail[1];
   const section = path.split('/')[1];
   return section ? SECTION_TO_PAGE[section] : undefined;
 }

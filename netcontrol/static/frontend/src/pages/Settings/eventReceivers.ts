@@ -9,17 +9,21 @@ import type { SummaryStripItem } from '@/components/SummaryStrip';
 import { formatCount } from '@/lib/formatCount';
 import { formatBackendDate, formatRelativeTime, toDate } from '@/lib/datetime';
 
-/** `syslog` is the UDP syslog listener; `syslog_tcp` and `syslog_tls` are the stream listeners. */
-export type ReceiverKind = 'syslog' | SyslogStreamKind | 'trap';
+/**
+ * `syslog` is the UDP syslog listener; `syslog_tcp` and `syslog_tls` are the
+ * stream listeners; `telemetry` is the gRPC streaming telemetry receiver.
+ */
+export type ReceiverKind = 'syslog' | SyslogStreamKind | 'trap' | 'telemetry';
 
 /** In the order the tab and the save summary list them. */
-export const RECEIVER_KINDS: readonly ReceiverKind[] = ['syslog', 'syslog_tcp', 'syslog_tls', 'trap'];
+export const RECEIVER_KINDS: readonly ReceiverKind[] = ['syslog', 'syslog_tcp', 'syslog_tls', 'trap', 'telemetry'];
 
 export const RECEIVER_LABEL: Record<ReceiverKind, string> = {
   syslog: 'Syslog over UDP',
   syslog_tcp: 'Syslog over TCP',
   syslog_tls: 'Syslog over TLS',
   trap: 'SNMP traps',
+  telemetry: 'Streaming telemetry',
 };
 
 /** The protocol each listener binds its port on (TLS runs over TCP). */
@@ -28,6 +32,7 @@ export const RECEIVER_PROTOCOL: Record<ReceiverKind, 'UDP' | 'TCP'> = {
   syslog_tcp: 'TCP',
   syslog_tls: 'TCP',
   trap: 'UDP',
+  telemetry: 'TCP',
 };
 
 export const RECEIVER_DEFAULT_PORT: Record<ReceiverKind, number> = {
@@ -35,10 +40,18 @@ export const RECEIVER_DEFAULT_PORT: Record<ReceiverKind, number> = {
   syslog_tcp: 1514,
   syslog_tls: 6514,
   trap: 10162,
+  telemetry: 57500,
 };
 
 export function isStreamKind(kind: ReceiverKind): kind is SyslogStreamKind {
   return kind === 'syslog_tcp' || kind === 'syslog_tls';
+}
+
+/** Why an enabled listener is not running (the stream listeners and telemetry report one); '' otherwise. */
+export function listenerError(cfg: EventReceiverConfig, kind: ReceiverKind): string {
+  if (isStreamKind(kind)) return cfg[`${kind}_error`] ?? '';
+  if (kind === 'telemetry') return cfg.telemetry_error ?? '';
+  return '';
 }
 
 /** The saved settings only: the runtime fields are not sent back on save. */
@@ -61,6 +74,8 @@ export function receiverSettings(cfg: EventReceiverConfig): EventReceiverSetting
     syslog_tls_match_client_cert: cfg.syslog_tls_match_client_cert,
     syslog_udp_actions: cfg.syslog_udp_actions,
     trap_alerts: cfg.trap_alerts,
+    telemetry_enabled: cfg.telemetry_enabled,
+    telemetry_port: cfg.telemetry_port,
   };
 }
 
@@ -98,6 +113,14 @@ export function validateReceiverPorts(s: EventReceiverSettings): Partial<Record<
     && s.syslog_tcp_port === s.syslog_tls_port
   ) {
     errors.syslog_tls_port = 'Use a different port from the TCP syslog receiver.';
+  }
+  if (
+    !errors.telemetry_port
+    && s.telemetry_enabled
+    && ((s.syslog_tcp_enabled && s.syslog_tcp_port === s.telemetry_port)
+      || (s.syslog_tls_enabled && s.syslog_tls_port === s.telemetry_port))
+  ) {
+    errors.telemetry_port = 'Use a different port from the TCP and TLS syslog receivers.';
   }
   return errors;
 }
@@ -153,7 +176,7 @@ export function saveSummary(saved: EventReceiverConfig): string {
     if (!saved[`${kind}_enabled`]) return `${label} off`;
     const port = `${RECEIVER_PROTOCOL[kind]} ${saved[`${kind}_port`]}`;
     if (saved[`${kind}_running`]) return `${label} listening on ${port}`;
-    const why = isStreamKind(kind) ? saved[`${kind}_error`] : '';
+    const why = listenerError(saved, kind);
     return why ? `${label} did not start: ${why.replace(/\.$/, '')}` : `${label} failed to start on ${port} (check the logs)`;
   });
   return `Receiver settings saved: ${parts.join(', ')}.`;
@@ -169,6 +192,19 @@ export function receiverCounters(cfg: EventReceiverConfig, kind: ReceiverKind, n
       value: formatRelativeTime(cfg[`${kind}_last_message_at`] || null, now, 'None yet'),
     },
   ];
+  if (kind === 'telemetry') {
+    const warn = (value: number | undefined) => ((value ?? 0) > 0 ? ('warning' as const) : undefined);
+    items.push(
+      { label: 'Samples stored', value: formatCount(cfg.telemetry_samples_stored) },
+      { label: 'Unreadable', value: formatCount(errors), tone: warn(errors) },
+      { label: 'Path not read', value: formatCount(cfg.telemetry_unknown_path) },
+      { label: 'Not an inventory host', value: formatCount(cfg.telemetry_unknown_host), tone: warn(cfg.telemetry_unknown_host) },
+      { label: 'Queue full, dropped', value: formatCount(cfg.telemetry_queue_dropped), tone: warn(cfg.telemetry_queue_dropped) },
+      { label: 'Open streams', value: formatCount(cfg.telemetry_streams) },
+      { label: 'Streams refused', value: formatCount(cfg.telemetry_streams_refused) },
+    );
+    return items;
+  }
   if (!isStreamKind(kind)) {
     items.push({ label: 'Unreadable', value: formatCount(errors), tone: errors > 0 ? 'warning' : undefined });
     if (kind === 'trap') {

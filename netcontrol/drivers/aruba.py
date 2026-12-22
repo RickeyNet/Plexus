@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import (
     CiscoStyleTables,
     Driver,
@@ -61,6 +62,7 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     device_types = ("aruba_aoscx",)
     vendor = "aruba"
     display_name = "Aruba AOS-CX"
+    show_commands = show.ARUBA_AOSCX
 
     def route_table_commands(self) -> RouteTableCommands:
         # ``all-vrfs`` prints every VRF's table under a "VRF: NAME" header.
@@ -156,6 +158,7 @@ class ArubaOSSwitchDriver(Driver):
     device_types = ("aruba_osswitch", "aruba_procurve", "hp_procurve")
     vendor = "aruba"
     display_name = "Aruba AOS-Switch / HP ProCurve"
+    show_commands = show.ARUBA_OSSWITCH
     session_type = "hp_procurve"
 
     def route_table_commands(self) -> RouteTableCommands:

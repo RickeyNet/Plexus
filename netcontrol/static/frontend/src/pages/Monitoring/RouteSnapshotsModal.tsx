@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { CopyButton } from '@/components/CopyButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
@@ -16,7 +17,10 @@ export function RouteSnapshotsModal({ hostId, hostname, onClose }: { hostId: num
   const [selected, setSelected] = useState<{ text: string; ts: string } | null>(null);
 
   return (
-    <Modal isOpen onClose={onClose} title={`${hostname} - Route Snapshots`} size="medium">
+    <Modal isOpen onClose={onClose} title="Route Snapshots" size="medium">
+      <p style={{ margin: '0 0 var(--space-3)' }}>
+        Device: <DeviceLink hostId={hostId} name={hostname} />
+      </p>
       {snapshots.error && !snapshots.data ? (
         <QueryError what="route snapshots" query={snapshots} />
       ) : (

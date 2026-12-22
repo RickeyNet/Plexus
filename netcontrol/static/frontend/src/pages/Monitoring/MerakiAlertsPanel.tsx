@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { useMerakiAlerts, usePollMerakiAlerts } from '@/api/merakiAlerts';
+import { useMerakiAlerts } from '@/api/merakiAlerts';
 
 import { AlertFeedPanel } from './AlertFeedPanel';
 import { merakiAlertRow } from './alertFeed';
@@ -9,13 +9,13 @@ import { useAlertFeedFilter } from './useAlertFeedFilter';
 /**
  * Meraki alerts from the assurance-alert poll and the webhook receiver,
  * deduplicated across both. Raised on the server like other monitoring
- * alerts; the poll and webhook settings are under Topology > Sources.
+ * alerts; the poll and webhook settings and Poll Now are under Monitoring >
+ * Configure > Rules (Kind: Vendor alert feeds).
  */
 export function MerakiAlertsPanel() {
   const [includeResolved, setIncludeResolved] = useState(false);
   const { filter, setFilter, params } = useAlertFeedFilter();
   const alerts = useMerakiAlerts(includeResolved, params);
-  const poll = usePollMerakiAlerts();
 
   return (
     <AlertFeedPanel
@@ -25,19 +25,15 @@ export function MerakiAlertsPanel() {
         'they happen. The same alert from both paths is one row; it closes when Meraki resolves it.'
       }
       what="Meraki alerts"
-      sourceNoun="organization"
       emptyText="No Meraki alerts - add a Meraki organization with an API key under Topology."
       rows={alerts.data?.alerts.map(merakiAlertRow)}
       total={alerts.data?.total}
       sources={alerts.data?.sources}
       filter={filter}
       onFilterChange={setFilter}
-      alertsSource="meraki"
       query={alerts}
       includeResolved={includeResolved}
       onIncludeResolved={setIncludeResolved}
-      pollBusy={poll.isPending}
-      onPoll={(done, failed) => poll.mutate(undefined, { onSuccess: done, onError: failed })}
     />
   );
 }

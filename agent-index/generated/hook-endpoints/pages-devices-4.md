@@ -4,25 +4,6 @@
 
 Modules imported mostly by `pages-devices` files (part 4 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
-## netcontrol/static/frontend/src/api/upgrades.ts
-
-- `useUpgradeBackups`: `GET /api/upgrades/backups` → `netcontrol/routes/upgrades.py:list_backups` · used by `pages/Upgrades/BackupsTab.tsx`
-- `useDeleteUpgradeBackup`: `DELETE /api/upgrades/backups/{filename}` → `netcontrol/routes/upgrades.py:delete_backup` · used by `pages/Upgrades/BackupsTab.tsx`
-- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`
-- `useUpgradeImages`: `GET /api/upgrades/images` → `netcontrol/routes/upgrades.py:list_images` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`
-- `useUpdateUpgradeImage`: `PATCH /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:update_image` · used by `pages/Upgrades/EditImageModal.tsx`
-- `useDeleteUpgradeImage`: `DELETE /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:delete_image` · used by `pages/Upgrades/ImagesTab.tsx`
-- `useUpgradeCampaigns`: `GET /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:list_campaigns` · used by `pages/Upgrades/CampaignsTab.tsx`
-- `useUpgradeCampaign`: `GET /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:get_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/CampaignViewerModal.tsx`
-- `useCreateUpgradeCampaign`: `POST /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:create_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
-- `useUpdateUpgradeCampaign`: `PATCH /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:update_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
-- `useDeleteUpgradeCampaign`: `DELETE /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:delete_campaign` · used by `pages/Upgrades/CampaignsTab.tsx`
-- `useExecuteUpgradePhase`: `POST /api/upgrades/campaigns/{campaignId}/execute` → `netcontrol/routes/upgrades.py:execute_phase` · used by `pages/Upgrades/PhaseConfirmModal.tsx`
-- `useCancelUpgradeCampaign`: `POST /api/upgrades/campaigns/{campaignId}/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign` · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useCancelUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/devices/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useConfirmUpgradeLogicReset`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/logic-reset-confirm` → `netcontrol/routes/upgrades.py:confirm_device_logic_reset` · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useUpgradeDeviceEvents`: `GET /api/upgrades/campaigns/{campaignId}/events` → `netcontrol/routes/upgrades.py:get_campaign_events` · used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`
-
 ## netcontrol/static/frontend/src/api/virtualization.ts
 
 - `useClusterTypes`: `GET /api/virtualization/cluster-types` → `netcontrol/routes/virtualization.py:list_cluster_types` · used by `pages/Virtualization/CatalogTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`

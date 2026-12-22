@@ -16,6 +16,7 @@ export const CATEGORY_HELP: Record<string, string> = {
   topology: 'Neighbors, interfaces, topology changes and path trace.',
   software: 'Software versions, advisories and CVEs.',
   traffic: 'Where a MAC or IP address was seen, and top talkers from flow records.',
+  ipam: 'IPAM: the next free subnets of a range or an aggregate.',
   audit: 'The Plexus audit log. Needs an owner who is an admin.',
 };
 

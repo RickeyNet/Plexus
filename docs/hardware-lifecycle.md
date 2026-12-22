@@ -122,6 +122,11 @@ back at the next check. When the condition clears (a contract is renewed, a
 notice changes, the device is covered again), its alert is acknowledged as
 `auto-resolved`. A device moving from *nearing* to *past* its last date of
 support gets a new alert. Contracts that cover no device do not alert.
+An active alert suppression of the device, its group or globally, with the
+metric empty or `hardware lifecycle: <condition>` (`end_of_support`,
+`end_of_support_soon`, `contract_expired`, `contract_expiring`), keeps a new
+condition from alerting; it alerts at the first check after the suppression
+ends if it still holds.
 
 **Alert settings** (`lifecycle.write`): alerts on or off (off resolves every
 open lifecycle alert at the next check), the contract warning window and the

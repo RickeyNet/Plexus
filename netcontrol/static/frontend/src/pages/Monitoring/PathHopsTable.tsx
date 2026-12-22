@@ -1,4 +1,3 @@
-import { Link } from 'react-router';
 
 import type { PathHop } from '@/api/serviceMonitoring';
 import { Badge } from '@/components/Badge';
@@ -6,6 +5,7 @@ import { EmptyState } from '@/components/EmptyState';
 
 import { hopAddressText } from './pathTests';
 import { formatLossPct, formatMs } from './serviceMonitoring';
+import { DeviceLink } from '@/components/DeviceLink';
 
 /**
  * The hops of one path test run. A hop that did not answer shows `*`; a hop
@@ -29,7 +29,7 @@ export function PathHopsTable({ hops, changed }: { hops: readonly PathHop[]; cha
                 <code>{hopAddressText(h)}</code>
                 {isChanged && <Badge tone="warning" size="sm" style={{ marginLeft: '0.4rem' }}>changed</Badge>}
               </td>
-              <td>{h.host_id != null ? <Link to={`/devices/${h.host_id}`}>{h.hostname || `Host #${h.host_id}`}</Link> : '-'}</td>
+              <td>{h.host_id != null ? <DeviceLink hostId={h.host_id} name={h.hostname} /> : '-'}</td>
               <td>{formatMs(h.rtt_ms)}</td>
               <td>{formatLossPct(h.loss_pct)}</td>
             </tr>

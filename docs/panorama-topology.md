@@ -61,8 +61,9 @@ The map shows the most recent collection until you run another.
 - **Panorama address**: `https://` and the host (and port) of Panorama,
   nothing else. A bare host is taken as https; `http` and a URL with a path
   are refused, and redirects are not followed, so the credentials cannot be
-  sent elsewhere. Untick **Verify the Panorama certificate** for a Panorama
-  that still has its self-signed certificate. The address passes the
+  sent elsewhere. Untick **Verify the Panorama certificate**, under the login, for
+  a Panorama that still has its self-signed certificate; **Test Login** says
+  so when that is why it fails. The address passes the
   [outbound address check](webhooks.md#outbound-address-check) when saved
   and when a collection connects: a cloud metadata address and a name that
   does not resolve are refused, private addresses too when
@@ -244,7 +245,16 @@ rules come in the effective order above, the two default rules last. A rule
 also matches on what Plexus cannot evaluate on addresses and ports alone: a
 specific application (App-ID), `application-default` with one, a user, a URL
 category, a HIP profile, an FQDN or a dynamic address group. Such a rule is
-kept, and a flow it matches is *unknown* rather than allowed or denied. The
+kept, and a flow it matches is *unknown* rather than allowed or denied. A
+trace that asks about an application decides the applications, URL
+categories and FQDN objects ([Internet applications and
+domains](path-trace.md#internet-applications-and-domains)), and one from a
+user decides `source-user`, a condition beside the source addresses
+([User and users group
+criteria](path-trace.md#user-and-users-group-criteria)): `known-user`
+matches any user, `unknown` and `pre-logon` no user, and a name the user
+of that name; for anyone else a name may be a group whose members are not
+read, so the rule is *unknown*. The
 rules configured on the firewall itself are not read and are listed under
 **Not checked**. PAN-OS matches a security rule on the destination before
 NAT and the zone after it; the trace applies the rules after destination
@@ -252,6 +262,15 @@ NAT, so a rule whose destination is the original address of a destination
 NAT rule matches its translated address too. When two virtual systems of a
 firewall have a zone of the same name, the zones are told apart as
 `vsys1/trust` and `vsys2/trust`.
+
+A GlobalProtect address pool is attached to its gateway's tunnel interface
+(the gateway's `remote-user-tunnel` or `tunnel-interface`). A flow from a
+pool address, such as a connected user's, enters the gateway firewall (or
+either member of its HA pair) on that interface, in its zone, so the rules
+from the GlobalProtect zone apply, and a trace from a user decides their
+`source-user`. Replies to a pool address, and flows to one, leave by that
+interface. An address in a pool starts and ends at the gateway firewall,
+even where another firewall has a static route to the pool.
 
 ### IPAM
 
@@ -263,6 +282,39 @@ address pools are owned ranges; connected subnets are listed but
 are not owned ranges, so the subnet a VM-Series
 sits in does not count as an overlap with its own VPC. Static route
 destinations are not listed on the IPAM page.
+
+### Addresses in use in IPAM
+
+Each collection that read a firewall's GlobalProtect users also tells IPAM
+which addresses the users were given. They are stored as the leases of a
+DHCP server named after the source, *<source name> (Palo Alto Panorama)*,
+on the IPAM page's **DHCP Servers** list (provider **Palo Alto
+Panorama**). The first such collection creates the server and every one
+replaces its leases; it cannot be synced or added by hand. Each connected
+user's virtual IP (`virtual-ip` of the gateway's current users) is an
+*active* lease named after the user's computer, with the user. An address
+in no listed pool is stored too.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder: "Palo Alto Panorama remote user" with the user, such as
+"Palo Alto Panorama remote user alex.kim". Each IPv4 GlobalProtect pool of
+up to 16,777,216 addresses is a scope of the server (used = the virtual IPs
+in it) when every firewall of its box (both members of an HA pair) had its
+users read; [DHCP pool utilization](monitoring.md#dhcp-pool-utilization)
+tracks and alerts on it. The Panorama node's **IPAM addresses in use**
+section says what the collection stored.
+
+Nothing changes when no firewall's users were read (the **Device state** or
+the **GlobalProtect** option off, the firewalls not connected to Panorama,
+or the command refused). A firewall whose users were not read adds no address.
+Disable the server in IPAM to stop storing them. Deleting the source keeps
+the server and its leases; delete it from IPAM. The sample Panorama stores
+nothing.
+
+Not checked against a live Panorama: PAN-OS documents the current users'
+fields only by an example answer (`username`, `computer`, `virtual-ip`,
+`public-ip`), which names no IPv6 virtual address, so none is read.
 
 ## What is collected
 
@@ -344,7 +396,7 @@ type (and so could declare entities) is refused by the parser.
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the firewalls (devices), their uplinks, site-to-site tunnels and HA links. Panorama itself, GlobalProtect users and VPN peers are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the firewalls (devices), their uplinks, site-to-site tunnels and HA links. Panorama itself, GlobalProtect users and VPN peers are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ## API reference
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from netcontrol.integrations.cato import network_rules
 from netcontrol.integrations.cato.normalize import network_rule_policy
-from netcontrol.integrations.cato.sample import _endpoint, _ref, build_sample_raw, network_rule
+from netcontrol.integrations.cato.sample import NAT_NEW_YORK, _endpoint, _ref, build_sample_raw, network_rule
 from netcontrol.integrations.pathtrace.model import net
 
 _MADISON_HOST = "10.60.20.5"  # Branch-Madison's Users range
@@ -14,14 +14,17 @@ _DANA = "10.88.0.11"  # a remote user on PoP New York
 _SQL = "203.0.113.60"  # the AWS sample's public SQL server
 
 
-def _evaluate(raw: dict, src: str, dst: str = _SQL, protocol: str = "tcp", port: int | None = 1433) -> dict:
+def _evaluate(
+    raw: dict, src: str, dst: str = _SQL, protocol: str = "tcp", port: int | None = 1433, user: str = ""
+) -> dict:
     ports = (port, port) if port is not None else None
-    return network_rules.evaluate(network_rule_policy(raw), net(src), net(dst), protocol, ports)  # type: ignore[arg-type]
-
-
-def _trace(raw: dict, src: str, dst: str = _SQL) -> dict:
     policy = network_rule_policy(raw)
-    return network_rules.trace_egress(policy, net(src), net(dst), "tcp", (1433, 1433))  # type: ignore[arg-type]
+    return network_rules.evaluate(policy, net(src), net(dst), protocol, ports, user=user)  # type: ignore[arg-type]
+
+
+def _trace(raw: dict, src: str, dst: str = _SQL, user: str = "") -> dict:
+    policy = network_rule_policy(raw)
+    return network_rules.trace_egress(policy, net(src), net(dst), "tcp", (1433, 1433), user=user)  # type: ignore[arg-type]
 
 
 def _rules(raw: dict) -> list[dict]:
@@ -210,3 +213,74 @@ def test_no_rule_matching_is_the_connected_pops_shared_address():
     traced = _trace(raw, _DANA)
     assert any(t.startswith("No internet network rule matches") for _s, _st, _w, t, _i in traced["items"])
     assert "shared address of its PoP" in traced["unknown"]
+
+
+# ── A user's egress ──────────────────────────────────────────────────────────
+
+_ENGINEERING = _ref("ug-3", "Engineering")  # Sam Okafor and Lee Park, both connected
+_ALL_STAFF = _ref("ug-4", "All Staff")  # its members were not read
+
+
+def _ahead(raw: dict, name: str, **source: list) -> None:
+    """An INTERNET rule ahead of the others that NATs the users or users
+    groups its source names to the New York allocated IP."""
+    _rules(raw).insert(0, network_rule(1, name, "NAT", source=_endpoint(**source), allocation=[dict(NAT_NEW_YORK)]))
+
+
+def test_a_users_group_decides_the_egress_of_the_user_asked_about_wherever_it_connects_from():
+    raw = build_sample_raw()
+    _ahead(raw, "Engineering egress", usersGroup=[_ENGINEERING])
+    engineering = network_rule_policy(raw)["rules"][0]
+    # By address, the group is its members' VPN addresses now; by identity, their ids, names and e-mails.
+    assert engineering["src"] == ["10.88.0.12/32", "10.88.0.14/32"] and engineering["src_cidrs"] == []
+    [group] = engineering["src_names"]
+    assert group["kind"] == "users_group" and group["text"] == "users group Engineering"
+    assert {"9004", "lee park", "lee.park@example.com", "sam.okafor@example.com"} <= set(group["keys"])
+
+    # Asked about no user, a Madison host is no member's address: rule 3 by address.
+    assert _evaluate(raw, _MADISON_HOST)["rule"]["index"] == 3
+    # Asked about Lee (any case), the group decides from the same address: New York's allocated IP.
+    found = _evaluate(raw, _MADISON_HOST, user="Lee.Park@example.com")
+    assert found["state"] == "matched" and found["rule"]["name"] == "Engineering egress"
+    traced = _trace(raw, _MADISON_HOST, user="lee.park@example.com")
+    assert traced["addresses"] == ["192.0.2.102"]
+    assert traced["items"][-1][3] == (
+        "Source 10.60.20.5 becomes 192.0.2.102 (NAT IP New York - 192.0.2.102, PoP New York)."
+    )
+    # Someone else: the rule does not apply.
+    assert _evaluate(raw, _MADISON_HOST, user="dana.reyes@example.com")["rule"]["index"] == 3
+
+
+def test_an_exception_that_names_a_user_excludes_that_user():
+    raw = build_sample_raw()
+    _ahead(raw, "Engineering egress", usersGroup=[_ENGINEERING])
+    _rules(raw)[0]["exceptions"] = [
+        {
+            "name": "Not Sam",
+            "source": _endpoint(user=[_ref("9002", "Sam Okafor")]),
+            "destination": _endpoint(),
+            "application": {},
+        }
+    ]
+    sam = _evaluate(raw, _MADISON_HOST, user="sam.okafor@example.com")
+    assert sam["rule"]["index"] == 3
+    assert [(s["rule"]["name"], s["exception"]) for s in sam["skipped"]] == [("Engineering egress", "Not Sam")]
+    assert _evaluate(raw, _MADISON_HOST, user="lee park")["rule"]["name"] == "Engineering egress"
+
+
+def test_a_users_group_whose_members_were_not_read_may_be_the_users_egress():
+    raw = build_sample_raw()
+    _ahead(raw, "Staff egress", usersGroup=[_ALL_STAFF])
+    found = _evaluate(raw, _MADISON_HOST, user="svc-plexus@example.com")
+    assert found["rule"]["index"] == 3
+    staff = found["candidates"][0]
+    assert (staff["rule"]["name"], staff["why"]) == ("Staff egress", "unknown")
+    assert staff["detail"] == ["it names users group All Staff, whose members are not collected"]
+    item = next(i for i in _trace(raw, _MADISON_HOST, user="svc-plexus@example.com")["items"] if i[4] == 1)
+    assert item[1] == "unknown" and item[3] == (
+        "Rule 1 Staff egress may apply: it names users group All Staff, whose members are not collected. "
+        "Its route would be: NAT out of the allocated IP 192.0.2.102 (NAT IP New York - 192.0.2.102, PoP New York)."
+    )
+    # Asked about no user, it is worded as it always was.
+    plain = next(i for i in _trace(raw, _MADISON_HOST)["items"] if i[4] == 1)
+    assert plain[3].startswith("Rule 1 Staff egress may apply: users group All Staff cannot be resolved to addresses.")

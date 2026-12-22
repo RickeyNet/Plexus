@@ -1,5 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { useAuthStatus } from '@/api/auth';
+import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
 import { EmptyState } from '@/components/EmptyState';
@@ -16,10 +18,20 @@ import {
   type AlertSuppression,
   type SuppressionCreate,
 } from '@/api/monitoring';
-import { formatBackendDateTime, parseBackendDate, toLocalInputValue } from '@/lib/datetime';
+import {
+  RECURRENCE_LABEL,
+  WEEKDAYS,
+  describeRecurrence,
+  toggleWeekdayBit,
+  type WindowRecurrence,
+} from '@/api/maintenanceWindows';
+import { formatBackendDateTime, toLocalInputValue } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { canWriteFeature } from '@/lib/tabGating';
 
-import { INACTIVE_OPACITY } from './helpers';
+import { INACTIVE_OPACITY, suppressionStatus } from './helpers';
+import { INTERFACE_METRIC_OPTIONS } from './interfaceRules';
+import { ScopeLabel } from './ScopeLabel';
 import { SYSLOG_BUILTIN_METRICS, TRAP_BUILTIN_METRICS } from './syslogRules';
 
 export function SuppressionsTab() {
@@ -27,6 +39,8 @@ export function SuppressionsTab() {
   const suppressions = useAlertSuppressions();
   const deleteMut = useDeleteSuppression();
   const [showCreate, setShowCreate] = useState(false);
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const deleting = usePendingKeys<number>();
   const now = new Date();
 
@@ -43,9 +57,11 @@ export function SuppressionsTab() {
 
   return (
     <div>
-      <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
-        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>+ New Suppression</button>
-      </div>
+      {canWrite && (
+        <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn btn-primary" onClick={() => setShowCreate(true)}>+ New Suppression</button>
+        </div>
+      )}
 
       {suppressions.error && !suppressions.data ? (
         <QueryError what="suppressions" query={suppressions} />
@@ -57,28 +73,25 @@ export function SuppressionsTab() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           {suppressions.data.map((s) => {
-            const ends = parseBackendDate(s.ends_at) ?? new Date(NaN);
-            const starts = parseBackendDate(s.starts_at) ?? new Date(NaN);
-            const isActive = ends > now && starts <= now;
-            const status = isActive ? 'Active' : ends <= now ? 'Expired' : 'Scheduled';
-            const statusColor = isActive ? 'success' : 'text-muted';
-            // Only the description of an inactive window is dimmed; its Delete button stays full strength.
-            const dim = isActive ? 1 : INACTIVE_OPACITY;
-            const scope = s.hostname ? `Host: ${s.hostname}` : s.group_name ? `Group: ${s.group_name}` : 'Global';
+            const status = suppressionStatus(s, now);
+            // Only the description of an expired window is dimmed; its Delete button stays full strength.
+            const dim = status.dim ? INACTIVE_OPACITY : 1;
             return (
               <div key={s.id} className="card card-sm">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
                   <div style={{ opacity: dim }}>
-                    <span style={{ color: `var(--${statusColor})`, fontSize: '0.8em', fontWeight: 600, textTransform: 'uppercase' }}>{status}</span>
+                    <Badge tone={status.tone} size="sm">{status.label}</Badge>
                     <strong style={{ marginLeft: '0.4rem' }}>{s.name || 'Unnamed'}</strong>
                     <span className="text-muted" style={{ fontSize: '0.85em', marginLeft: '0.5rem' }}>
-                      {scope} · {s.metric ? `Metric: ${s.metric}` : 'All metrics'}
+                      <ScopeLabel hostId={s.host_id} hostName={s.hostname} groupName={s.group_name} everything="Global" />
+                      {` · ${s.metric ? `Metric: ${s.metric}` : 'All metrics'}`}
                     </span>
                   </div>
-                  <DeleteButton busy={deleting.isPending(s.id)} onClick={() => void handleDelete(s)} />
+                  {canWrite && <DeleteButton busy={deleting.isPending(s.id)} onClick={() => void handleDelete(s)} />}
                 </div>
                 <div className="text-muted" style={{ marginTop: '0.3rem', fontSize: '0.85em', opacity: dim }}>
                   {formatBackendDateTime(s.starts_at)} - {formatBackendDateTime(s.ends_at)}
+                  {describeRecurrence(s.recurrence, s.weekday_mask) && ` · Repeats ${describeRecurrence(s.recurrence, s.weekday_mask).toLowerCase()}`}
                   {s.reason && ` · Reason: ${s.reason}`}
                   {s.created_by && ` · By ${s.created_by}`}
                 </div>
@@ -94,7 +107,24 @@ export function SuppressionsTab() {
   );
 }
 
-function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+/** A suppression drafted from one alert (the alert page's Suppress): its device and metric. */
+export interface SuppressionDraft {
+  name: string;
+  hostId: number;
+  hostname: string;
+  metric: string;
+}
+
+export function CreateSuppressionModal({
+  isOpen,
+  onClose,
+  initial,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  /** Starts the form on one device and metric (the alert page). */
+  initial?: SuppressionDraft;
+}) {
   const formId = useId();
   const createMut = useCreateSuppression();
   // Kept mounted so a cancelled draft survives a reopen; only the query waits for the open.
@@ -102,13 +132,15 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
   const hosts = useHostOptions(isOpen);
 
   const now = new Date();
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initial?.name ?? '');
   const [starts, setStarts] = useState(toLocalInputValue(now));
   const [ends, setEnds] = useState(toLocalInputValue(new Date(now.getTime() + 2 * 3600_000)));
   const [groupId, setGroupId] = useState('');
-  const [hostId, setHostId] = useState('');
-  const [metric, setMetric] = useState('');
+  const [hostId, setHostId] = useState(initial ? String(initial.hostId) : '');
+  const [metric, setMetric] = useState(initial?.metric ?? '');
   const [reason, setReason] = useState('');
+  const [recurrence, setRecurrence] = useState<WindowRecurrence>('none');
+  const [weekdayMask, setWeekdayMask] = useState(0);
   const [startsError, setStartsError] = useState('');
   const [endsError, setEndsError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -129,6 +161,10 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
     setStartsError(startsErr);
     setEndsError(endsErr);
     if (startsErr || endsErr) return;
+    if (recurrence === 'weekly' && weekdayMask === 0) {
+      setSaveError('Pick at least one weekday to repeat on');
+      return;
+    }
     // UTC as "YYYY-MM-DD HH:MM:SS": the server stores the text and compares
     // it as text with SQL datetime('now'), which has this form; an ISO
     // "...T...Z" would sort after it on the same day.
@@ -138,6 +174,8 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
       ends_at: endsDate.toISOString().replace('T', ' ').slice(0, 19),
       metric: metric || undefined,
       reason: reason.trim() || undefined,
+      recurrence,
+      weekday_mask: recurrence === 'weekly' ? weekdayMask : 0,
     };
     if (hostId) data.host_id = parseInt(hostId, 10);
     else if (groupId) data.group_id = parseInt(groupId, 10);
@@ -200,6 +238,44 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           </div>
         </div>
         <div className="form-group">
+          <label className="form-label" htmlFor={`${formId}-repeat`}>Repeat</label>
+          <select
+            id={`${formId}-repeat`}
+            className="form-select"
+            value={recurrence}
+            onChange={(e) => setRecurrence(e.target.value as WindowRecurrence)}
+            aria-describedby={`${formId}-repeat-help`}
+          >
+            {(Object.keys(RECURRENCE_LABEL) as WindowRecurrence[]).map((r) => (
+              <option key={r} value={r}>{r === 'none' ? 'Does not repeat' : RECURRENCE_LABEL[r]}</option>
+            ))}
+          </select>
+          <div className="form-help" id={`${formId}-repeat-help`}>
+            A repeating suppression repeats the start and end above, at the same time of day, until deleted.
+          </div>
+        </div>
+        {recurrence === 'weekly' && (
+          <div className="form-group">
+            <div className="form-label" id={`${formId}-weekdays`}>Weekdays</div>
+            <div role="group" aria-labelledby={`${formId}-weekdays`} style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
+              {WEEKDAYS.map((d) => {
+                const on = !!(weekdayMask & d.bit);
+                return (
+                  <button
+                    key={d.bit}
+                    type="button"
+                    className={`btn btn-sm ${on ? 'btn-primary' : 'btn-ghost'}`}
+                    aria-pressed={on}
+                    onClick={() => setWeekdayMask(toggleWeekdayBit(weekdayMask, d.bit))}
+                  >
+                    {d.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-scope-group`}>Scope: Group</label>
           <select id={`${formId}-scope-group`} className="form-select" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
             <option value="">All Groups</option>
@@ -209,9 +285,13 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           </select>
         </div>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Host (overrides group)</label>
+          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Device (overrides group)</label>
           <select id={`${formId}-scope-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
-            <option value="">All Hosts</option>
+            <option value="">All Devices</option>
+            {/* The drafted device, named while the device list loads. */}
+            {initial && !(hosts.data ?? []).some((h) => h.id === initial.hostId) && (
+              <option value={initial.hostId}>{initial.hostname}</option>
+            )}
             {(hosts.data ?? []).map((h) => (
               <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>
             ))}
@@ -221,9 +301,14 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           <label className="form-label" htmlFor={`${formId}-metric`}>Metric (blank = all)</label>
           <select id={`${formId}-metric`} className="form-select" value={metric} onChange={(e) => setMetric(e.target.value)}>
             <option value="">All Metrics</option>
+            {/* The alert's own metric, first (it may also be one of the choices below). */}
+            {initial?.metric && (
+              <option value={initial.metric}>{initial.metric} (this alert)</option>
+            )}
             <option value="cpu">CPU</option>
             <option value="memory">Memory</option>
-            <option value="interface_down">Interfaces Down</option>
+            <option value="interface_down">Interfaces Down (count per device)</option>
+            <option value="interface_critical_down">Critical Interface Down</option>
             <option value="vpn_down">VPN Down</option>
             <option value="module_down">Hardware Module Down</option>
             <option value="power_supply_down">Power Supply Down</option>
@@ -253,6 +338,8 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             <option value="wireless_channel_util">Wireless Channel Utilization</option>
             <option value="wireless_ap_clients">Wireless AP Clients</option>
             <option value="dhcp_pool">DHCP Pool Utilization</option>
+            <option value="ipam_subnet_full">IPAM Subnet Filling</option>
+            <option value="ap_needs_location">AP Needs a Location (AP Planner)</option>
             <option value="ups_on_battery">UPS On Battery</option>
             <option value="ups_battery">UPS Battery</option>
             <option value="ups_output">UPS Output Off / Bypass</option>
@@ -261,6 +348,10 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             <option value="ups_communication">UPS Communication Lost</option>
             {SYSLOG_BUILTIN_METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             {TRAP_BUILTIN_METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            {/* The alerts of the alert rules on a per-interface metric: a suppression matches them by the rule's metric. */}
+            <optgroup label="Per-interface alert rules">
+              {INTERFACE_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </optgroup>
           </select>
         </div>
         <div className="form-group">

@@ -388,7 +388,7 @@ def test_api_build_feeds_dhcp_leases_and_mac_tracking(api, monkeypatch):  # noqa
 
     # The collection-fed server is neither synced nor created by hand.
     refused = api.post(f"/api/dhcp/servers/{server['id']}/sync")
-    assert refused.status_code == 409 and "OPNsense" in refused.text
+    assert refused.status_code == 409 and "collection_fed" in refused.text
     assert api.post("/api/dhcp/servers", json={"provider": "opnsense", "name": "x"}).status_code == 400
     url = f"/api/dhcp/servers/{server['id']}"
     edited = api._c.patch(url, headers=api._headers, json={"provider": "opnsense", "notes": "kept"})

@@ -48,7 +48,7 @@ as in a bulk scan.
 ## How a scan works
 
 A profile may mix two kinds of rules. Config rules (`must_contain`,
-`must_not_contain`, `regex_match`) are evaluated by host scans over SSH and
+`must_not_contain`, `regex_match`, `regex_not_match`) are evaluated by host scans over SSH and
 skipped by Meraki scans; Meraki rules are evaluated by Meraki scans and
 skipped by host scans. A `regex_match` pattern is RE2 syntax, matched
 without regard to case with `^` and `$` at each line: lookarounds

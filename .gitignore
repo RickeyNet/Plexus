@@ -279,3 +279,6 @@ _pytest_one.txt
 
 # Pyodide runtime the Topology HTML export embeds (scripts/fetch_pyodide.py)
 netcontrol/static/vendor/
+
+# TypeScript incremental build state, rewritten by every typecheck
+netcontrol/static/frontend/*.tsbuildinfo

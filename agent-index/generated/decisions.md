@@ -4,6 +4,10 @@
 
 Comments that record a deliberate choice or an invariant, so a change does not undo one by accident. Grep for the file or the symbol you are changing. Each entry: the function or class the comment belongs to (`(module)` for file level), then the comment on one line. Terms: "deliberately", "intentionally", "on purpose", "by design", "do not change", "don't change", "must not", "must never", "keep in sync", "kept in sync", "in sync with", "must stay". Tests are left out.
 
+## .claude/skills/verify-plexus/seeded_app.py
+
+- `run`: MSYS_NO_PATHCONV: Git Bash must not rewrite a /path argument for docker.
+
 ## netcontrol/app.py
 
 - `_is_dev_bootstrap_mode`: "test" intentionally excluded - avoid deterministic admin password in CI/test environments unless explicitly opted in via PLEXUS_DEV_BOOTSTRAP=1.
@@ -107,6 +111,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Address space that is never routed on the internet. The documentation ranges are left out on purpose: samples and examples use them as public addresses.
 
+## netcontrol/ipam_reach.py
+
+- `(module)`: Those ranges overlap by design while each stays local; only a range advertised into the site-to-site VPN reaches the other sites.
+
 ## netcontrol/ipsec_health.py
 
 - `(module)`: * **Stopped tracking** (`forget_peer`): an operator removed a peer on purpose.
@@ -139,6 +147,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/routes/admin_updates.py
 
 - `(module)`: A git remote or branch name. No leading "-": the value is passed to git as an argument and must never be read as an option (--upload-pack=...).
+
+## netcontrol/routes/alert_commands.py
+
+- `(module)`: A burst of alerts must not become a burst of sessions: `RAISED_AT_ONCE` devices at a time, `RAISED_WAITING` waiting at most, and `RAISED_PER_HOST` runs per device in `RAISED_WINDOW_SECONDS`; what is over is not run (logged), and can be run from the alert page.
 
 ## netcontrol/routes/audit.py
 
@@ -173,8 +185,12 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/compliance.py
 
-- `_config_has_directive`: Feature explicitly disabled — the "no ..." line contains the bare directive but must not count as present.
-- `_evaluate_rule`: Rule types: - must_contain: config must contain the pattern (substring or regex) - must_not_contain: config must NOT contain the pattern - regex_match: config must match the regex pattern - meraki: not a config rule - evaluated by a Meraki compliance scan (see netcontrol.routes.meraki_compliance)...
+- `_directive_sections`: Feature explicitly disabled — the "no ..." line contains the bare directive but must not count as present.
+- `_evaluate_rule_pattern`: Rule types: - must_contain: config must contain the pattern (substring or regex) - must_not_contain: config must NOT contain the pattern - regex_match: config must match the regex pattern - regex_not_match: config must NOT match the regex pattern; one match anywhere fails - section_match: every s...
+
+## netcontrol/routes/compliance_remediation.py
+
+- `_fit_to_host`: The commands to push to `host`, and why they must not be pushed ("" when they may).
 
 ## netcontrol/routes/credentials.py
 
@@ -219,23 +235,27 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/metrics_engine.py
 
-- `_downsampling_loop`: Interface rollups: closed buckets, then the backfill. Its own guard: a failure here must not stop the passes below.
-- `_downsampling_loop`: Syslog alerts that time out (a flapping link quiet again). Its own guard: a failure here must not delay the rollups.
+- `_downsampling_minute`: Interface rollups: closed buckets, then the backfill. Its own guard: a failure here must not stop the passes below.
+- `_downsampling_minute`: Syslog alerts that time out (a flapping link quiet again). Its own guard: a failure here must not delay the rollups.
 
 ## netcontrol/routes/monitoring.py
 
 - `_poll_host_monitoring._walk_table`: A walk and whether it ran to its end: a table cut short by a timeout, or by the row cap (the walk stops there without an error), must not read as rows that left it. `cap`: the health walks' cap, or a reader's own (hardware components).
 - `_metric_read_from_poll`: The value of `metric` the poll actually read; None when it read none. `_metric_value_from_poll` gives 0 for some values the poll did not read (no interface table, no CLI read): a 0 that must not resolve an alert. A failed poll read nothing.
 - `_down_host_names`: These down hosts for the message of an alert on a host of inventory group `group_id`: the names of those in that group, by name, capped; the others are only counted. An alert is read by the users who may see its host's group, and its text must not name a host outside it.
+- `_process_poll_result`: `evaluate` False stores the reading only (poll row, availability, rates, metric samples): no alert, baseline, vendor state, DHCP / QoS state or route history, for a result an hour-old condition must not alert on because a newer one follows.
+- `_HostStoreOrder.turn`: Shielded: cancelling this store must not cancel the other.
 - `_poll_target`: That sweep stores the result and records the failure; the caller must not do either again.
 - `_poll_target`: Shielded: cancelling this sweep must not cancel the other's future.
-- `_run_monitoring_poll_once`: one host's persistence must not abort the cycle
+- `_store_failed_poll`: one host's persistence must not abort the cycle
+- `_run_monitoring_poll_once._store`: one host's persistence must not abort the cycle
 - `monitoring_poll_now_stream._sweep_events`: one host's persistence must not kill the stream
 - `forget_ipsec_peer`: Stop tracking an IPsec peer removed on purpose: it is forgotten and ignored until it is seen up again, and its open alert resolves.
 
 ## netcontrol/routes/notification_channels.py
 
-- `(module)`: When a queue is full and a new alert arrives, the OLDEST queued alert is dropped and counted; alert *creation* (the DB insert) must never block on a wedged notification endpoint. We deliberately do not gate alert inserts on notification delivery.
+- `_finish`: Remove a sent or given-up row and keep the notice (`alert`, `ok`, `attempts`, `error`) on its alert's timeline. Shielded: a stop that arrives now must not leave a sent row to be sent again.
+- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. `channel` is its id, name and type. A dropped notice has no `attempts` (0). Never raises: a failed write must not stop the channel.
 - `on_alert_created`: Never raises - alert inserts must not break.
 
 ## netcontrol/routes/outbound_http.py
@@ -315,6 +335,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `parse_semver`: This is intentionally lenient: callers need a consistent ordering ("is there a newer version?", "is this plugin compatible?"), not full SemVer 2.0 precedence rules.
 
+## netcontrol/wireless_health.py
+
+- `(module)`: A radio that is off has no utilization: the one its table still holds is not on the air and must not alert.
+
 ## routes/builtin_compliance_profiles.py
 
 - `(module)`: Only indented continuation lines may sit between "line con 0" and the login directive - crossing into the next top-level section (e.g. "line vty 0 4") must not count as console auth.
@@ -340,7 +364,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## routes/db/ipam.py
 
-- `create_local_ipam_allocation`: An ignored insert (address already allocated for this source) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
+- `create_local_ipam_allocation`: An ignored insert (address already allocated for this source in this VRF) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
 - `record_ip_release`: recorded_by is intentionally not stored on release - it's an event, not a new assignment. Caller can pass via note if needed.
 
 ## routes/db/jobs.py
@@ -348,9 +372,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `start_job`: Transition a queued job to running with started_at timestamp. Returns True only when this call won the queued→running transition; a False return means another path (a concurrent queue kick, a cancel) already moved the job, and the caller must NOT launch the runner.
 - `reap_orphaned_running_jobs`: Re-queuing is deliberately avoided: an interrupted config/ firmware push must not silently re-execute - the operator re-runs it.
 
+## routes/db/metrics.py
+
+- `get_annotations_in_range`: Check if detail references this host_id An exact id: host_id=1 must not match host_id=15.
+
 ## routes/db/monitoring.py
 
 - `create_monitoring_alert`: Notification delivery must never break alert ingestion.
+- `_notify_escalated`: Hand an escalated alert to the alert-created hook as an `escalated` notice. Never raises: a notice must never break an escalation.
 
 ## routes/db/webhooks.py
 
@@ -388,6 +417,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: This module is intentionally underscore-prefixed so the playbook auto-loader in `__init__.py` skips it.
 
+## tools/agent_index_impact.py
+
+- `file_calls`: Both groups always exist; a name list that is empty matches nothing (`(?!)`). The name must not follow a word character or a dot, checked below: a leading lookbehind makes the scan twice as slow.
+
 ## tools/build_agent_index.py
 
 - `(module)`: It writes: - `api-routes/`: built-in FastAPI HTTP and WebSocket registrations, their full paths, handlers, modules and declared dependencies, a file per area; framework routes, ASGI mounts and runtime-loaded plugins are not indexed; - `db-tables.md`: tables declared in the base schema or migratio...
@@ -396,6 +429,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## tools/check_rules.py
 
 - `DocToken`: written ~~`like this`~~: a name that is gone on purpose
+
+## netcontrol/static/frontend/src/api/apPlanner.ts
+
+- `apPlannerKeys`: The Meraki lists and import jobs live outside ['geo']: a floor edit must not refetch a settled job, whose record the server drops a while after it ends.
 
 ## netcontrol/static/frontend/src/api/auth.ts
 
@@ -421,6 +458,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `ROUTE_TO_PAGE`: Maps the sidebar's static route paths to their page chunk. Dynamic detail routes (/devices/:id, /dashboards/:id) are intentionally absent - they have no nav link to hover, so there is nothing to prefetch.
 
+## netcontrol/static/frontend/src/lib/tabPath.ts
+
+- `resolvePathTab`: The tab's own segment stays even for the default tab, whose bare path is `base`: `/page/<default>/<sub>` must not become `/page/<sub>`.
+
 ## netcontrol/static/frontend/src/lib/useShowMore.ts
 
 - `useShowMore`: The limit intentionally never auto-resets when `items` changes — interval refetches replace the array identity every cycle, and collapsing the user's expanded view on each poll would be worse than showing a longer list after a new search.
@@ -441,6 +482,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `IpsecPeersSection`: The IPsec peers the Cisco tunnel read tracks on the host (seen up, or in its configuration backup) with their state at the last poll, and "Stop tracking" for a peer removed on purpose. Nothing for a host the read does not apply to, or with no peer.
 
+## netcontrol/static/frontend/src/pages/DeviceDetail/interfaceTable.ts
+
+- `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.
@@ -448,6 +493,18 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/MaintenanceWindows/MaintenanceWindowModal.tsx
 
 - `MaintenanceWindowModal`: Seeded once per window: a background refetch must not overwrite edits.
+
+## netcontrol/static/frontend/src/pages/Monitoring/CapacityTab.tsx
+
+- `(module)`: `?threshold=none`: the box was cleared on purpose (no estimate), unlike an absent parameter, which takes the metric's preset.
+
+## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/exportMap.ts
+
+- `(module)`: The page is white with dark ink whatever the app theme, so a printed or shared map reads the same everywhere: fixed colors on purpose, not tokens.
+
+## netcontrol/static/frontend/src/pages/Reports/ScheduleFormModal.tsx
+
+- `ScheduleFormModal.submit`: Keep parameters the form has no field for (an edit must not drop them).
 
 ## netcontrol/static/frontend/src/pages/Reports/helpers.ts
 
@@ -471,7 +528,11 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 
+- `(module)`: How long an open trace must stay put before its URL is written.
+- `Topology.applyDetail`: With their place as it is now: an update must not move a dragged node.
 - `Topology.renderGraph`: A fit queued for the instance just replaced must not fire on this one.
+- `Topology.renderGraph`: The lit devices are gone, so the banner and the address must not claim them.
+- `Topology.clearSearchHighlight`: A neighbors link's highlight is in the address too; a reload must not light it again.
 - `Topology`: Top edge in the page, not in the viewport: scrolling must not resize the map.
 
 ## netcontrol/static/frontend/src/pages/Topology/helpers.ts

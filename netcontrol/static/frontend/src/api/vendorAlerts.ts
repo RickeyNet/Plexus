@@ -40,6 +40,8 @@ export interface VendorAlert {
    */
   alert_via: string;
   muted?: boolean;
+  /** The tracked entity it is about (`<provider>:<org_ref>:<type>:<id>`, its detail `?entity=`); '' for none. */
+  entity_key?: string;
 }
 
 export interface VendorAlertConfig {

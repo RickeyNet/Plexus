@@ -15,7 +15,7 @@ import { useTimeRange } from '@/lib/timeRange-context';
 import { clampPreset } from '@/lib/timeRangeMap';
 
 import { CountLink } from './CountLink';
-import { HEALTH_LABELS, PANEL_BODY_STYLE } from './helpers';
+import { HEALTH_LABELS, PANEL_BODY_STYLE, USAGE_THRESHOLDS } from './helpers';
 import { PanelEmpty, PanelError, PanelRangeEmpty } from './PanelStates';
 import {
   TOP_ROWS,
@@ -27,6 +27,7 @@ import {
   interfaceLabel,
   topDevicesBy,
 } from './topDevices';
+import { devicePath } from '@/lib/devicePath';
 
 const STATUS_TONE: Record<UsageStatus, Exclude<Tone, 'neutral'>> = {
   healthy: 'primary',
@@ -72,7 +73,7 @@ export function TopUsagePanel({ devices, metric }: { devices: DeviceHealth[]; me
           <div className="dashboard-alert-item" key={row.device.host_id ?? row.name}>
             <span className="dashboard-alert-host dashboard-top-name">
               <CountLink
-                to={row.device.host_id == null ? null : `/devices/${row.device.host_id}`}
+                to={row.device.host_id == null ? null : devicePath(row.device.host_id)}
                 label={`Open ${row.name}, ${label} ${formatUsagePct(row.value)}`}
               >
                 {row.name}
@@ -82,9 +83,10 @@ export function TopUsagePanel({ devices, metric }: { devices: DeviceHealth[]; me
               <ProgressBar value={row.value} tone={STATUS_TONE[row.status]} size="sm" />
             </div>
             <span className="dashboard-top-value">{formatUsagePct(row.value)}</span>
+            {/* Why it is flagged: the level and the threshold the value crossed (rule 2). */}
             {row.status !== 'healthy' && (
               <Badge tone={STATUS_TONE[row.status]} solid={row.status === 'critical'} size="sm">
-                {HEALTH_LABELS[row.status]}
+                {HEALTH_LABELS[row.status]} from {USAGE_THRESHOLDS[metric][row.status]}%
               </Badge>
             )}
           </div>
@@ -131,7 +133,7 @@ function InterfaceErrorRow({ row }: { row: TopInterfaceErrors }) {
   return (
     <div className="dashboard-alert-item">
       <span className="dashboard-alert-host dashboard-top-name">
-        <CountLink to={`/devices/${row.host_id}`} label={`Open ${host}, interface ${iface}`}>
+        <CountLink to={devicePath(row.host_id)} label={`Open ${host}, interface ${iface}`}>
           {host}
         </CountLink>
       </span>

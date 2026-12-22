@@ -2,103 +2,63 @@
 
 # Hook endpoints: pages-network
 
-Modules imported mostly by `pages-network` files (part 1 of 2). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-network` files (part 1 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
-## netcontrol/static/frontend/src/api/floorPlan.ts
+## netcontrol/static/frontend/src/api/apPlanner.ts
 
-- `floorImageUrl`: `/api/geo/floors/{floorId}/image` (link) → `netcontrol/routes/geolocation.py:get_floor_image_api` · used by `pages/FloorPlan/FloorCanvas.tsx`
-- `useGeoOverview`: `GET /api/geo/overview` → `netcontrol/routes/geolocation.py:geo_overview_api` · used by `pages/FloorPlan/FloorPlan.tsx`
-- `useGeoSites`: `GET /api/geo/sites` → `netcontrol/routes/geolocation.py:list_geo_sites_api` · used by `components/CustomDataFilter.tsx`, `pages/Configuration/useIntendedScopeLookups.ts`, `pages/Dcim/hooks.ts` (+5)
-- `useGeoSite`: `GET /api/geo/sites/{siteId}` → `netcontrol/routes/geolocation.py:get_geo_site_api` · used by `pages/FloorPlan/FloorPlan.tsx`
-- `useGeoFloor`: `GET /api/geo/floors/{floorId}` → `netcontrol/routes/geolocation.py:get_geo_floor_api` · used by `pages/FloorPlan/FloorPlan.tsx`
-- `useFloorPlacements`: `GET /api/geo/floors/{floorId}/placements` → `netcontrol/routes/geolocation.py:get_floor_placements_api` · used by `pages/FloorPlan/FloorPlan.tsx`
-- `useCreateGeoFloor`: `POST /api/geo/sites/{siteId}/floors` → `netcontrol/routes/geolocation.py:create_geo_floor_api` · used by `pages/FloorPlan/modals.tsx`
-- `useUpdateGeoFloor`: `PUT /api/geo/floors/{floorId}` → `netcontrol/routes/geolocation.py:update_geo_floor_api` · used by `pages/FloorPlan/modals.tsx`
-- `useDeleteGeoFloor`: `DELETE /api/geo/floors/{floorId}` → `netcontrol/routes/geolocation.py:delete_geo_floor_api` · used by `pages/FloorPlan/useConfirmDeleteFloor.ts`
-- `useUploadFloorImage`: `POST /api/geo/floors/{floorId}/image` → `netcontrol/routes/geolocation.py:upload_floor_image_api` · used by `pages/FloorPlan/modals.tsx`
-- `useUpsertFloorPlacement`: `PUT /api/geo/floors/{floorId}/placements/{hostId}` → `netcontrol/routes/geolocation.py:upsert_floor_placement_api` · used by `pages/FloorPlan/FloorCanvas.tsx`
-- `useDeleteFloorPlacement`: `DELETE /api/geo/floors/{floorId}/placements/{hostId}` → `netcontrol/routes/geolocation.py:delete_floor_placement_api`
+- `apPlannerApi.list`: `GET /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:list_floor_aps_api`
+- `apPlannerApi.create`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`
+- `apPlannerApi.update`: `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`
+- `apPlannerApi.remove`: `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`
+- `apPlannerApi.resetPosition`: `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`
+- `apPlannerApi.autoPlace`: `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`
+- `apPlannerApi.merakiNetworks`: `GET /api/geo/meraki/networks` → `netcontrol/routes/geo_aps.py:list_meraki_floor_networks_api`
+- `apPlannerApi.startImport`: `POST /api/geo/meraki/import` → `netcontrol/routes/geo_aps.py:start_meraki_floor_import_api`
+- `apPlannerApi.importJob`: `GET /api/geo/meraki/import/{jobId}` → `netcontrol/routes/geo_aps.py:get_meraki_floor_import_api`
+- `apPlannerApi.pending`: `GET /api/geo/aps/pending` → `netcontrol/routes/geo_aps.py:list_pending_aps_api`
+- `apPlannerApi.updateSource`: `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`
+- `apPlannerApi.removeSource`: `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api`
+- `apPlannerApi.syncSource`: `POST /api/geo/ap-sources/{sourceId}/sync` → `netcontrol/routes/geo_aps.py:sync_ap_source_api`
+- `floorApsQueryOptions`: `GET /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:list_floor_aps_api` · used by `pages/NetworkTools/ApPlanner/exportRunner.ts`
+- `useFloorAps`: `GET /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:list_floor_aps_api` · used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`
+- `pendingApsQueryOptions`: `GET /api/geo/aps/pending` → `netcontrol/routes/geo_aps.py:list_pending_aps_api`
+- `useMerakiFloorNetworks`: `GET /api/geo/meraki/networks` → `netcontrol/routes/geo_aps.py:list_meraki_floor_networks_api` · used by `pages/NetworkTools/ApPlanner/MerakiImportModal.tsx`
+- `importJobQueryOptions`: `GET /api/geo/meraki/import/{jobId}` → `netcontrol/routes/geo_aps.py:get_meraki_floor_import_api`
+- `useMerakiImportJob`: `GET /api/geo/meraki/import/{jobId}` → `netcontrol/routes/geo_aps.py:get_meraki_floor_import_api` · used by `pages/NetworkTools/ApPlanner/MerakiImportModal.tsx`
+- `apPlannerMutations`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api`
+- `useCreateAp`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApDialogs.tsx`
+- `useUpdateAp`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`
+- `useDeleteAp`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`
+- `useResetApPosition`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`
+- `useAutoPlaceAps`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`
+- `useStartMerakiImport`: `POST /api/geo/meraki/import` → `netcontrol/routes/geo_aps.py:start_meraki_floor_import_api` · used by `pages/NetworkTools/ApPlanner/MerakiImportModal.tsx`
+- `useUpdateApSource`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`
+- `useDeleteApSource`: `POST /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:create_floor_ap_api`; `PUT /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:update_floor_ap_api`; `DELETE /api/geo/floors/{floorId}/aps/{apId}` → `netcontrol/routes/geo_aps.py:delete_floor_ap_api`; `POST /api/geo/floors/{floorId}/aps/{apId}/reset-position` → `netcontrol/routes/geo_aps.py:reset_floor_ap_position_api`; `POST /api/geo/floors/{floorId}/aps/auto-place` → `netcontrol/routes/geo_aps.py:auto_place_floor_aps_api`; `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`; `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`
+- `useSyncApSource`: `POST /api/geo/ap-sources/{sourceId}/sync` → `netcontrol/routes/geo_aps.py:sync_ap_source_api` · used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`, `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`
 
-## netcontrol/static/frontend/src/api/host-details.ts
+## netcontrol/static/frontend/src/api/customData.ts
 
-- `useHostInterfaceInventory`: `GET /api/hosts/{hostId}/interface-inventory` → `netcontrol/routes/audit.py:list_host_interface_inventory` · used by `pages/Topology/EdgeDetails.tsx`, `pages/Topology/HostDataTabs.tsx`
-- `useHostVlans`: `GET /api/hosts/{hostId}/vlans` → `netcontrol/routes/audit.py:list_host_vlans` · used by `pages/Topology/HostDataTabs.tsx`
-- `useHostMacArp`: `GET /api/mac-tracking/host/{hostId}` → `netcontrol/routes/mac_tracking.py:get_host_mac_arp` · used by `pages/Topology/HostDataTabs.tsx`
-- `useHostConfigBackups`: `GET /api/config-backups` → `netcontrol/routes/config_backups.py:list_config_backups` · used by `pages/Topology/HostDataTabs.tsx`, `pages/Topology/OpnsenseRulesTab.tsx`
-- `useHostInterfaceErrors`: `GET /api/interfaces/{hostId}/errors` → `netcontrol/routes/interface_errors.py:interface_error_summary` · used by `pages/Topology/HostDataTabs.tsx`
-- `useHostAuditFindings`: `GET /api/hosts/{hostId}/audit-findings` → `netcontrol/routes/audit.py:list_host_audit_findings` · used by `pages/Topology/HostDataTabs.tsx`
-- `useHostsByVlan`: `GET /api/topology/search/hosts-by-vlan` → `netcontrol/routes/topology.py:search_hosts_by_vlan` · used by `pages/Topology/TopologySearchPanel.tsx`
-
-## netcontrol/static/frontend/src/api/ipam.ts
-
-- `useIpamOverview`: `GET /api/ipam/overview` → `netcontrol/routes/ipam.py:ipam_overview_api` · used by `pages/Ipam/Ipam.tsx`
-- `ipamExportUrl`: `/api/ipam/export` (link) → `netcontrol/routes/ipam.py:export_ipam_subnets_api` · used by `pages/Ipam/Ipam.tsx`
-- `useIpamSubnetDetail`: `GET /api/ipam/subnets/{subnet}` → `netcontrol/routes/ipam.py:ipam_subnet_detail_api` · used by `pages/Ipam/Ipam.tsx`
-- `useIpamProviders`: `GET /api/ipam/providers` → `netcontrol/routes/ipam.py:ipam_providers_api` · used by `pages/Ipam/IpamSourceModal.tsx`
-- `useIpamSources`: `GET /api/ipam/sources` → `netcontrol/routes/ipam.py:ipam_sources_api` · used by `pages/Ipam/Ipam.tsx`
-- `useIpamSyncConfig`: `GET /api/ipam/sync-config` → `netcontrol/routes/ipam.py:get_ipam_sync_config_api` · used by `pages/Ipam/Ipam.tsx`
-- `useReconcileRuns`: `GET /api/ipam/reconciliation/runs` → `netcontrol/routes/ipam.py:list_reconciliation_runs_api` · used by `pages/Ipam/Ipam.tsx`
-- `useReconcileDiffs`: `GET /api/ipam/reconciliation/diffs` → `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` · used by `pages/Ipam/Ipam.tsx`
-- `useDhcpProviders`: `GET /api/dhcp/providers` → `netcontrol/routes/dhcp.py:list_dhcp_providers_api` · used by `pages/Ipam/DhcpServerModal.tsx`
-- `useDhcpServers`: `GET /api/dhcp/servers` → `netcontrol/routes/dhcp.py:list_dhcp_servers_api` · used by `pages/Ipam/Ipam.tsx`
-- `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/Ipam.tsx`
-- `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/Ipam.tsx`
-- `useCreateIpamSource`: `POST /api/ipam/sources` → `netcontrol/routes/ipam.py:create_ipam_source_api` · used by `pages/Ipam/IpamSourceModal.tsx`
-- `useUpdateIpamSource`: `PUT /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:update_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/IpamSourceModal.tsx`
-- `useDeleteIpamSource`: `DELETE /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:delete_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
-- `useSyncIpamSource`: `POST /api/ipam/sources/{id}/sync` → `netcontrol/routes/ipam.py:sync_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
-- `useRunReconcile`: `POST /api/ipam/sources/{id}/reconcile` → `netcontrol/routes/ipam.py:reconcile_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
-- `useResolveDiff`: `POST /api/ipam/reconciliation/diffs/{diffId}/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diff_api` · used by `pages/Ipam/Ipam.tsx`
-- `useUpdateIpamSyncConfig`: `PUT /api/ipam/sync-config` → `netcontrol/routes/ipam.py:update_ipam_sync_config_api` · used by `pages/Ipam/Ipam.tsx`
-- `useCreateIpamPrefix`: `POST /api/ipam/prefixes` → `netcontrol/routes/ipam.py:create_ipam_prefix_api` · used by `pages/Ipam/DefineSubnetModal.tsx`
-- `useCreateIpamReservation`: `POST /api/ipam/subnets/{subnet}/reservations` → `netcontrol/routes/ipam.py:create_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
-- `useDeleteIpamReservation`: `DELETE /api/ipam/reservations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
-- `useCreateIpamAllocation`: `POST /api/ipam/subnets/{subnet}/allocations` → `netcontrol/routes/ipam.py:create_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
-- `useDeleteIpamAllocation`: `DELETE /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
-- `useCreateDhcpServer`: `POST /api/dhcp/servers` → `netcontrol/routes/dhcp.py:create_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
-- `useUpdateDhcpServer`: `PATCH /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:update_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
-- `useDeleteDhcpServer`: `DELETE /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:delete_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
-- `useSyncDhcpServer`: `POST /api/dhcp/servers/{id}/sync` → `netcontrol/routes/dhcp.py:sync_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
-
-## netcontrol/static/frontend/src/api/meraki.ts
-
-- `topologyExportUrl`: `/api/topology/export.html` (link) → `netcontrol/routes/meraki_topology.py:export_topology_html_api` · used by `pages/Topology/Topology.tsx`
-- `useMerakiNodeDetails`: `GET /api/sources/nodes` → `netcontrol/routes/meraki_topology.py:get_meraki_node_api` · used by `pages/Topology/MerakiDetails.tsx`, `pages/Topology/NodeDetails.tsx`
-- `useMerakiSubnets`: `GET /api/sources/subnets` → `netcontrol/routes/meraki_topology.py:list_meraki_subnets_api` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
-- `usePathTrace`: `GET /api/topology/path` → `netcontrol/routes/meraki_topology.py:topology_path_api` · used by `pages/Topology/PathTracePanel.tsx`
-- `usePathAppSuggestions`: `GET /api/topology/path/apps` → `netcontrol/routes/meraki_topology.py:topology_path_apps_api` · used by `pages/Topology/Topology.tsx`
-- `reachabilityFileUrl`: `/api/topology/reachability` (link) → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
-- `useReachability`: `GET /api/topology/reachability` → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
-- `useSummarize`: `POST /api/topology/summarize` → `netcontrol/routes/meraki_topology.py:topology_summarize_api` · used by `pages/Topology/Summarize.tsx`
-- `useTopologyDeepSearch`: `GET /api/topology/search/deep` → `netcontrol/routes/meraki_topology.py:topology_deep_search_api` · used by `pages/Topology/Topology.tsx`
-- `useMerakiOrgs`: `GET /api/sources` → `netcontrol/routes/meraki_topology.py:list_meraki_orgs_api` · used by `pages/Topology/AddSourceDialog.tsx`, `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useTopologySources`: `GET /api/topology/sources` → `netcontrol/routes/meraki_topology.py:list_topology_sources_api` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Topology/ImportDevicesStep.tsx`, `pages/Topology/Reachability.tsx` (+3)
-- `useSourceSchedule`: `GET /api/sources/schedule` → `netcontrol/routes/meraki_topology.py:get_source_schedule_api` · used by `pages/Topology/SourceScheduleBar.tsx`, `pages/Topology/SourceSetupModal.tsx`
-- `useUpdateSourceSchedule`: `PUT /api/sources/schedule` → `netcontrol/routes/meraki_topology.py:update_source_schedule_api` · used by `pages/Topology/SourceScheduleBar.tsx`, `pages/Topology/SourceSetupModal.tsx`
-- `useMerakiSnapshots`: `GET /api/sources/snapshots` → `netcontrol/routes/meraki_topology.py:list_meraki_snapshots_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useSnapshotWarnings`: `GET /api/sources/snapshots/{snapshotId}/warnings` → `netcontrol/routes/meraki_topology.py:get_meraki_snapshot_warnings_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useMerakiBuildJob`: `GET /api/sources/builds/{jobId}` → `netcontrol/routes/meraki_topology.py:get_meraki_build_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useCreateMerakiOrg`: `POST /api/sources` → `netcontrol/routes/meraki_topology.py:create_meraki_org_api` · used by `pages/Topology/SourceFormModal.tsx`
-- `useUpdateMerakiOrg`: `PUT /api/sources/{id}` → `netcontrol/routes/meraki_topology.py:update_meraki_org_api` · used by `pages/Topology/SourceFormModal.tsx`
-- `useDeleteMerakiOrg`: `DELETE /api/sources/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useValidateMerakiOrg`: `POST /api/sources/{id}/validate` → `netcontrol/routes/meraki_topology.py:validate_meraki_org_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useStartMerakiBuild`: `POST /api/sources/{id}/build` → `netcontrol/routes/meraki_topology.py:build_meraki_topology_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useStartInventoryCollection`: `POST /api/topology/inventory/collect` → `netcontrol/routes/inventory_collection.py:collect_inventory_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useBuildMerakiSample`: `POST /api/sources/sample` → `netcontrol/routes/meraki_topology.py:build_sample_topology_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useDeleteMerakiSnapshot`: `DELETE /api/sources/snapshots/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_snapshot_api` · used by `pages/Topology/SourcesModal.tsx`
-
-## netcontrol/static/frontend/src/api/networkObjects.ts
-
-- `useVrfs`: `GET /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:list_vrfs` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VrfsTab.tsx`, `pages/Routing/RoutingModals.tsx` (+1)
-- `useVrf`: `GET /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:get_vrf` · used by `pages/Ipam/VrfsTab.tsx`
-- `useVlans`: `GET /api/ipam/vlans` → `netcontrol/routes/network_objects.py:list_vlans` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VlansTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
-- `useVlan`: `GET /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:get_vlan` · used by `pages/Ipam/VlansTab.tsx`
-- `useHostInterfaceAddresses`: `GET /api/hosts/{hostId}/interface-addresses` → `netcontrol/routes/network_objects.py:host_interface_addresses` · used by `components/InterfaceAddressesTable.tsx`
-- `useCreateVrf`: `POST /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:create_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useUpdateVrf`: `PUT /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:update_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useDeleteVrf`: `DELETE /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:delete_vrf` · used by `pages/Ipam/VrfsTab.tsx`
-- `useCreateVlan`: `POST /api/ipam/vlans` → `netcontrol/routes/network_objects.py:create_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useUpdateVlan`: `PUT /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:update_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useDeleteVlan`: `DELETE /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:delete_vlan` · used by `pages/Ipam/VlansTab.tsx`
-- `useSetVrfRouteTargets`: `PUT /api/ipam/vrfs/{vrfId}/route-targets` → `netcontrol/routes/ipam_model.py:set_vrf_route_targets` · used by `pages/Ipam/VrfRouteTargetsModal.tsx`
-- `useRebuildInterfaceAddresses`: `POST /api/ipam/interface-addresses/rebuild` → `netcontrol/routes/network_objects.py:rebuild` · used by `pages/Ipam/VrfsTab.tsx`
+- Request helpers (the URL comes from the caller): `detailRequest`
+- `useTags`: `GET /api/tags` → `netcontrol/routes/custom_fields.py:list_tags` · used by `components/CustomDataFilter.tsx`, `components/TagPicker.tsx`, `pages/Monitoring/RuleExtraFields.tsx` (+1)
+- `useCustomFields`: `GET /api/custom-fields` → `netcontrol/routes/custom_fields.py:list_fields` · used by `components/CustomDataFilter.tsx`, `components/CustomFieldsForm.tsx`, `components/ObjectDataPanel.tsx` (+3)
+- `useObjectData`: `GET /api/hosts/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_host_data`; `GET /api/inventory/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_group_data`; `GET /api/ipam/prefix-custom-data` → `netcontrol/routes/custom_fields.py:get_prefix_data`; `GET /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_object_custom_data` · used by `lib/useCustomDataDraft.ts`, `pages/Ipam/SubnetDrilldown.tsx`
+- `useSaveObjectData`: `PUT /api/hosts/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_host_data`; `PUT /api/inventory/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_group_data`; `PUT /api/ipam/prefix-custom-data` → `netcontrol/routes/custom_fields.py:put_prefix_data`; `PUT /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_object_custom_data` · used by `components/ObjectDataPanel.tsx`, `lib/useCustomDataDraft.ts`, `pages/Inventory/GroupModal.tsx` (+2)
+- `useBulkTagHosts`: `POST /api/hosts/bulk-tags` → `netcontrol/routes/custom_fields.py:bulk_tag_hosts` · used by `pages/Inventory/BulkTagModal.tsx`
+- `useCreateTag`: `POST /api/tags` → `netcontrol/routes/custom_fields.py:create_tag` · used by `components/TagPicker.tsx`, `pages/Settings/TagModal.tsx`
+- `useUpdateTag`: `PUT /api/tags/{id}` → `netcontrol/routes/custom_fields.py:update_tag` · used by `pages/Settings/TagModal.tsx`
+- `useDeleteTag`: `DELETE /api/tags/{id}` → `netcontrol/routes/custom_fields.py:delete_tag` · used by `pages/Settings/CustomDataTab.tsx`
+- `useCreateCustomField`: `POST /api/custom-fields` → `netcontrol/routes/custom_fields.py:create_field` · used by `pages/Settings/CustomFieldModal.tsx`
+- `useUpdateCustomField`: `PUT /api/custom-fields/{id}` → `netcontrol/routes/custom_fields.py:update_field` · used by `pages/Settings/CustomFieldModal.tsx`
+- `useDeleteCustomField`: `DELETE /api/custom-fields/{id}` → `netcontrol/routes/custom_fields.py:delete_field` · used by `pages/Settings/CustomDataTab.tsx`
+- `useObjectTypes`: `GET /api/custom-object-types` → `netcontrol/routes/custom_fields.py:list_object_types` · used by `components/ObjectDataPanel.tsx`
+- `useFullObjectData`: `GET /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_object_custom_data` · used by `components/ObjectDataPanel.tsx`
+- `useObjectLookup`: `GET /api/objects/{type}/lookup` → `netcontrol/routes/custom_fields.py:lookup_objects` · used by `components/ObjectDataPanel.tsx`
+- `useAddObjectLink`: `POST /api/objects/{type}/{id}/relationships` → `netcontrol/routes/custom_fields.py:add_object_link` · used by `components/ObjectDataPanel.tsx`
+- `useDeleteObjectLink`: `DELETE /api/objects/{type}/{id}/relationships/{linkId}` → `netcontrol/routes/custom_fields.py:delete_object_link` · used by `components/ObjectDataPanel.tsx`
+- `useComputedFields`: `GET /api/computed-fields` → `netcontrol/routes/custom_fields.py:list_computed` · used by `components/ObjectDataPanel.tsx`, `pages/Settings/ComputedRelationshipSections.tsx`
+- `useSaveComputedField`: `POST /api/computed-fields` → `netcontrol/routes/custom_fields.py:create_computed`; `PUT /api/computed-fields/{id}` → `netcontrol/routes/custom_fields.py:update_computed` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useDeleteComputedField`: `DELETE /api/computed-fields/{id}` → `netcontrol/routes/custom_fields.py:delete_computed` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `usePreviewComputedField`: `POST /api/computed-fields/preview` → `netcontrol/routes/custom_fields.py:preview_computed`
+- `useRelationships`: `GET /api/relationships` → `netcontrol/routes/custom_fields.py:list_relationship_definitions` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useSaveRelationship`: `POST /api/relationships` → `netcontrol/routes/custom_fields.py:create_relationship`; `PUT /api/relationships/{id}` → `netcontrol/routes/custom_fields.py:update_relationship` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useDeleteRelationship`: `DELETE /api/relationships/{id}` → `netcontrol/routes/custom_fields.py:delete_relationship` · used by `pages/Settings/ComputedRelationshipSections.tsx`

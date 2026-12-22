@@ -80,15 +80,19 @@ def unreached(*addresses: str | None) -> pt.TraceResult:
 @pytest.fixture(autouse=True)
 def _recorders(monkeypatch):
     """Monitoring alert notifications and channel deliveries, recorded."""
-    sent: dict[str, list[dict]] = {"alerts": [], "channels": []}
+    sent: dict[str, list[dict]] = {"alerts": [], "channels": [], "resolved": []}
 
     async def _hook(alert: dict) -> None:
         sent["alerts"].append(alert)
+
+    async def _resolved(alert: dict) -> None:
+        sent["resolved"].append(alert)
 
     async def _channels(event: dict) -> None:
         sent["channels"].append(event)
 
     monkeypatch.setattr(db_monitoring, "_alert_created_hook", _hook)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _resolved)
     monkeypatch.setattr(notification_channels, "on_alert_created", _channels)
     monkeypatch.setattr(routes_pt, "_RUNNING", set())
     return sent
@@ -406,18 +410,30 @@ async def test_a_confirmed_change_is_marked_and_alerted(monkeypatch):
     assert [a["metric"] for a in await _open_alerts(inv["dest"])] == ["path_changed"]
 
 
-async def test_a_hostless_test_alerts_the_channels(monkeypatch, _recorders):
+async def test_a_hostless_test_raises_an_alert_with_no_host_and_resolves_it(monkeypatch, _recorders):
+    """MC-07: the alert of a test with no inventory host is a monitoring
+    alert about the test; it resolves when the path is back and sends a
+    recovery notice."""
     await db.init_db()
-    use_engine(monkeypatch, unreached(GW))
+    use_engine(monkeypatch, unreached(GW), unreached(GW), unreached(GW), reached(GW, DEST))
     test = await _create(failures_to_alert=2)
     await _run(test["id"])
-    assert _recorders["channels"] == []
+    assert _recorders["alerts"] == []
     await _run(test["id"])
     await _run(test["id"])  # raised once, not again while it lasts
-    assert [(e["metric"], e["host_id"], e["dedup_key"]) for e in _recorders["channels"]] == [
-        ("path_unreachable", None, f"pathtest:{test['id']}:unreachable")
+    key = f"pathtest:{test['id']}:unreachable"
+    assert [(e["metric"], e["host_id"], e["dedup_key"]) for e in _recorders["alerts"]] == [
+        ("path_unreachable", None, key)
     ]
-    assert _recorders["alerts"] == []
+    assert _recorders["alerts"][0]["subject_kind"] == "path_test"
+    assert _recorders["alerts"][0]["hostname"] == "to dc" and _recorders["channels"] == []
+    (row,) = [a for a in await db.get_monitoring_alerts(acknowledged=False) if a["dedup_key"] == key]
+    assert row["host_id"] is None and row["subject_ref"] == str(test["id"]) and row["subject_name"] == "to dc"
+    assert row["occurrence_count"] == 1
+    await _run(test["id"])  # reached again
+    assert [a for a in await db.get_monitoring_alerts(acknowledged=False) if a["dedup_key"] == key] == []
+    (notice,) = _recorders["resolved"]
+    assert notice["event"] == "resolved" and notice["dedup_key"] == key and notice["subject_kind"] == "path_test"
 
 
 async def test_an_error_run_raises_nothing(monkeypatch, _recorders):
@@ -597,6 +613,41 @@ def test_api_runs_and_changes_only(admin, monkeypatch):
     assert admin.get(BASE).json()["path_tests"][0]["last_changed_at"] is not None
 
 
+def test_api_one_run(admin, monkeypatch):
+    use_engine(monkeypatch, reached(GW, MID, DEST))
+    test_id = admin.post(BASE, json={"name": "one-run", "target": DEST}).json()["id"]
+    other_id = admin.post(BASE, json={"name": "other", "target": OTHER}).json()["id"]
+    admin.post(f"{BASE}/{test_id}/run")
+    listed = admin.get(f"{BASE}/{test_id}/runs").json()["runs"][0]
+    assert admin.get(f"{BASE}/{test_id}/runs/{listed['id']}").json() == listed
+    # An unknown run, and a run read through another test.
+    for path in (f"{test_id}/runs/999999", f"{other_id}/runs/{listed['id']}"):
+        assert admin.get(f"{BASE}/{path}").status_code == 404
+    assert admin.get(f"{BASE}/9999/runs/{listed['id']}").status_code == 404
+
+
+async def test_trace_sources_are_the_servers_and_the_pollers_addresses():
+    from netcontrol.trace_source import trace_sources
+
+    assert (await trace_sources([None]))(None) == ""  # not set: never guessed
+    await db.set_software_settings({"connectivity_source_address": "192.0.2.50"})
+    poller_id = await db.create_remote_poller("branch", "", "hash", "pfx", created_by="admin")
+    other_id = await db.create_remote_poller("new", "", "hash2", "pfx", created_by="admin")
+    await db.record_remote_poller_check_in(poller_id, address="198.51.100.7")
+    source_of = await trace_sources([None, poller_id, other_id])
+    assert [source_of(None), source_of(poller_id), source_of(other_id)] == ["192.0.2.50", "198.51.100.7", ""]
+
+
+def test_api_names_the_trace_source(admin):
+    admin.post(BASE, json={"name": "src", "target": DEST})
+    assert admin.get(BASE).json()["path_tests"][0]["trace_source"] == ""
+    saved = admin.put("/api/software/settings", json={"connectivity_source_address": "192.0.2.50"})
+    assert saved.status_code == 200, saved.text
+    assert admin.get(BASE).json()["path_tests"][0]["trace_source"] == "192.0.2.50"
+    admin.post("/api/monitoring/probes", json={"name": "ping", "probe_type": "icmp", "target": DEST})
+    assert admin.get("/api/monitoring/probes").json()["probes"][0]["trace_source"] == "192.0.2.50"
+
+
 def test_api_supported_flag(admin, monkeypatch):
     monkeypatch.setattr(pt, "engine_support", lambda: (False, "Path tests need Linux."))
     body = admin.get(BASE).json()
@@ -631,6 +682,10 @@ def test_api_object_scope(admin):
     assert scoped.get(f"{BASE}/{ids['on-a']}/runs").status_code == 200
     assert scoped.get(f"{BASE}/{ids['on-b']}/runs").status_code == 404
     assert scoped.get(f"{BASE}/{ids['none']}/runs").status_code == 404
+    unknown = admin.get(f"{BASE}/9999/runs/1")
+    for name in ("on-b", "none"):
+        hidden = scoped.get(f"{BASE}/{ids[name]}/runs/1")
+        assert (hidden.status_code, hidden.json()) == (404, unknown.json())
 
 
 def test_api_object_scope_hides_hop_hosts_outside_scope(admin, monkeypatch):
@@ -644,6 +699,7 @@ def test_api_object_scope_hides_hop_hosts_outside_scope(admin, monkeypatch):
         listed = [(h["address"], h["host_id"], h["hostname"]) for h in client.get(BASE).json()["path_tests"][0]["hops"]]
         run = client.get(f"{BASE}/{test_id}/runs").json()["runs"][0]
         assert [(h["address"], h["host_id"], h["hostname"]) for h in run["hops"]] == listed
+        assert client.get(f"{BASE}/{test_id}/runs/{run['id']}").json() == run
         return listed
 
     assert names(admin) == [("192.0.2.10", host_a, "hop-a"), ("198.51.100.20", host_b, "hop-b"), (DEST, None, None)]

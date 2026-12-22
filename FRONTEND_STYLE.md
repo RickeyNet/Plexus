@@ -323,7 +323,7 @@ a new CSS rule.
 - **No CSS Modules / styled-components / emotion.** One styling system.
 - **No `pf-v6-u-*` utility classes.** They're not loaded.
 - **No emojis in UI strings** unless the legacy module had them. Use the
-  inline SVG icons in `Sidebar.tsx` or status glyphs the legacy uses.
+  inline SVG icons in `components/navItems.tsx` or status glyphs the legacy uses.
 
 ---
 
@@ -478,7 +478,7 @@ adding `react-hook-form` - but not before.
   `src/lib/pageLoaders.ts`, its `lazy()` import at the top of `App.tsx`,
   the route in the block, and a label entry to `LABELS` in
   `src/lib/breadcrumbs.ts`.
-- Sidebar entries live in `components/Sidebar.tsx`. Each nav item has:
+- Sidebar entries live in `components/navItems.tsx`. Each nav item has:
   - `to` - the route path
   - `feature` - backend feature key for per-user gating
   - `visKey` - admin-side visibility key (groups multiple entries
@@ -537,8 +537,9 @@ Pages following this: Monitoring, Network Tools, Software, CloudVisibility,
 Compliance, ChangeManagement, Reports, Configuration, Settings. (Delegator's
 tabs are top-level paths - /assignments, /tasks, ... - so Jobs.tsx maps them
 itself.) Monitoring nests a second level: `/monitoring/:tab?/:sub?`, where
-the top level passes `nested: ['configure']` and ConfigureTab resolves its
-sub-tab with `usePathTab('/monitoring/configure', ...)`. Network Tools does
+the top level passes `nested` (Devices, Events, Availability & SLA, Services,
+Configure) and ConfigureTab resolves its sub-tab with
+`usePathTab('/monitoring/configure', ...)`. Network Tools does
 the same for Traffic Analysis (`/network-tools/traffic/<view>`).
 
 ---
@@ -587,6 +588,12 @@ log is for that.
 | Event handler prop | `onX` | `onClose`, `onExecuted`, `onShowCorrelation` |
 | Internal handler | `handleX` | `handleSubmit`, `handleExecute` |
 | Constant | `SCREAMING_SNAKE_CASE` | `MUTATION_METHODS`, `PAGE_HOME` |
+
+**Words on screen.** An inventory device is a **device** in labels, help and
+user docs, even where the code and API say host (`host_id`, `hosts`). What an
+integration reports is named by its type (`entityTypeLabel`: device, site,
+uplink, tunnel); never show "entity", and say "integration items" only when
+no wording without a collective noun works ("12 down on integrations").
 
 ---
 

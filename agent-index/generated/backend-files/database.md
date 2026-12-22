@@ -12,7 +12,7 @@
 - `builtin_compliance_profiles.py`: builtin_compliance_profiles.py - Preloaded compliance rule sets.
 - `builtin_templates.py`: builtin_templates.py - Config templates (Delegator > Instructions) that ship with Plexus.
 - `crypto.py`: crypto.py - AES-256-GCM encryption for stored credentials.
-- `database.py` **[large: ~3k lines]**: database.py - Async database layer for Plexus (PostgreSQL only).
+- `database.py` **[large: ~4k lines]**: database.py - Async database layer for Plexus (PostgreSQL only).
 - `runner.py`: runner.py - Base playbook runner and registry.
 - `secret_resolver.py`: secret_resolver.py - Resolve {{secret.NAME}} placeholders in template commands.
 - `seed.py`: seed.py - Populate the database with starter data for demo/development.
@@ -21,6 +21,7 @@
 ## routes/db/
 
 - `__init__.py`: Domain modules split from routes/database.py.
+- `alert_tickets.py`: The tickets ticketing notification channels open for alerts (migration 0208).
 - `audit.py`: Audit persistence helpers.
 - `baselines.py`: Baselines persistence helpers.
 - `billing.py`: Billing persistence helpers.
@@ -29,6 +30,7 @@
 - `chatops.py`: ChatOps bots, user mappings, job presets and the command log (``netcontrol.chatops``).
 - `circuits.py`: Circuits: providers, provider networks, circuit types, circuits and their A / Z terminations.
 - `cloud.py`: Cloud persistence helpers.
+- `command_runs.py`: Command runs (migration 0216): read-only show commands sent to inventory hosts and what each host answered (``netcontrol/routes/command_run…
 - `component_templates.py`: Device type component templates and their instantiation on hosts.
 - `credentials.py`: Credentials persistence helpers.
 - `critical_interfaces.py`: Critical interfaces: storage only (what they raise is ``netcontrol.interface_rules`` and the monitoring poll).
@@ -37,9 +39,13 @@
 - `dcim_cables.py`: Cables, cable traces and rack power for the physical DCIM.
 - `device_model.py`: Device model for hosts: manufacturers, device types, roles, lifecycle statuses, and the host columns that point at them (plus ``site_id`` i…
 - `dhcp_pools.py`: DHCP pool utilization: storage only (the sources, levels and alerts are ``netcontrol.dhcp_pools``, the API ``netcontrol.routes.dhcp_pools``…
+- `discovery_crawl.py`: The discovery crawl's finds (``discovery_crawl_finds``, migration 0213): devices outside the inventory that the CDP / LLDP crawl (``netcont…
 - `dynamic_groups.py`: Dynamic group persistence (migration 0097).
+- `endpoint_tracking.py`: Endpoint tracking: storage only (the API, the schedule and the alerts are ``netcontrol.routes.endpoint_tracking``, the rules ``netcontrol.e…
+- `escalation_policies.py`: Escalation policies, on-call rotations and the steps alerts reached (migration 0204, ``netcontrol.escalation_policies``).
 - `export_templates.py`: Export templates: storage only.
 - `flows.py`: Flows persistence helpers.
+- `geo_aps.py`: AP planner storage: Wi-Fi access points on floor plans (``geo_ap_placements``, migration 0183; ``needs_review``, 0184; ``vendor_name``, the…
 - `geolocation.py`: Geolocation persistence helpers.
 - `git_sources.py`: Git data sources and the templates, playbooks and config contexts they own.
 - `graphs.py` **[large: ~1k lines]**: Graphs persistence helpers.
@@ -47,10 +53,14 @@
 - `hardware_lifecycle.py`: Hardware lifecycle: end-of-life notices, support contracts and the devices they cover, the settings and the alert state of the lifecycle ch…
 - `health_memory.py`: The polled health checks' per-host memory: storage only (what is remembered and when it is written is ``netcontrol.health_memory``).
 - `host_dependencies.py`: Down root cause beyond the neighbor links: storage only (the classifier is ``netcontrol.host_reachability``, the API ``netcontrol.routes.ho…
+- `host_health.py`: Reads of the host health reasons (``netcontrol.host_health``) and the host health history (``netcontrol.health_history``).
+- `incidents.py`: Monitoring incidents: the alerts of one event grouped into one incident.
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
+- `interface_history.py`: Interface history: the day partitions of ``interface_ts`` and the hourly and daily tiers.
 - `inventory.py`: Inventory persistence helpers.
-- `ipam.py` **[large: ~3k lines]**: Ipam persistence helpers.
+- `ipam.py` **[large: ~4k lines]**: Ipam persistence helpers.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
+- `ipam_reach.py`: IPAM reach rules: whether a range is routed across the network or stays local at a site, for the sources that do not report it.
 - `jobs.py`: Jobs persistence helpers.
 - `lab.py`: Lab persistence helpers.
 - `latest_rows.py`: Shared SQL for "newest row per key" reads.
@@ -61,10 +71,11 @@
 - `meraki.py`: Meraki topology persistence helpers.
 - `meraki_alerts.py`: Near-real-time Meraki alerts (polled assurance alerts and webhooks).
 - `meraki_compliance.py`: Meraki compliance persistence helpers.
-- `metrics.py` **[large: ~2k lines]**: Metrics persistence helpers.
-- `monitoring.py` **[large: ~2k lines]**: Monitoring persistence helpers.
+- `metrics.py` **[large: ~3k lines]**: Metrics persistence helpers.
+- `monitoring.py` **[large: ~4k lines]**: Monitoring persistence helpers.
 - `monitoring_modes.py`: Monitoring modes of inventory groups and hosts, and the host's topology source link: storage only (the rules are ``netcontrol.monitoring_mo…
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
+- `notification_outbox.py`: The stored outbox of notification channel notices (migration 0197).
 - `object_changes.py`: Per-object change log persistence (migration 0095).
 - `object_scope.py`: Object scope storage beyond the inventory group grants (``routes.db.users``): the per-model scope rules of access groups (migration 0111) a…
 - `opnsense_alias_tables.py`: OPNsense alias tables: storage only.
@@ -75,12 +86,15 @@
 - `path_tests.py`: Path tests: storage only (the traceroute and the rules are ``netcontrol.path_tests``, the API and the scheduler ``netcontrol.routes.path_te…
 - `playbooks.py`: Playbooks persistence helpers.
 - `poll_intervals.py`: Monitoring poll interval overrides: storage only (the effective interval and the due decision are ``netcontrol.poll_schedule``, the schedul…
+- `poller_health.py`: Plexus's own poller: stored sweep figures and background loop heartbeats (migration 0196).
 - `qos.py`: QoS policy monitoring storage (``netcontrol.qos_health``): the newest read of each host and the history of one class.
 - `remote_pollers.py`: Remote polling agents: storage only (the assignment rules and the offline check are ``netcontrol.remote_pollers``, the API ``netcontrol.rou…
 - `reporting.py`: Reporting persistence helpers.
 - `route_history.py`: Route table monitoring: storage only (the diff, rules and alerts are ``netcontrol.route_monitor``, the API ``netcontrol.routes.route_monito…
 - `routing.py`: Routing objects: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devices), and the obser…
+- `running_checks.py`: Checks of running state (migration 0219): what is compared, on which devices, and the newest result per device (``netcontrol/routes/running…
 - `saml.py`: SAML assertion replay cache (migration 0111).
+- `saved_paths.py`: Saved paths: storage only (the API, the runs and the scheduler are ``netcontrol.routes.saved_paths``, the comparison ``netcontrol.trace_com…
 - `scalars.py`: Read one value from a statement's first row.
 - `secrets_providers.py`: External secrets providers storage (migration 0106).
 - `security_events.py`: Security events: storage only.
@@ -90,13 +104,14 @@
 - `software.py`: Software version tracking persistence helpers.
 - `software_eol.py`: Software end-of-life entries: the end-of-life date of a release series.
 - `source_status.py`: Status reads of the topology sources (migration 0168).
+- `state_captures.py`: State captures (migration 0218): what devices held at one moment, taken before and after a deployment or on demand (``netcontrol/routes/sta…
 - `sync.py`: Sync framework storage: connections, jobs, runs and run entries.
 - `synthetic_probes.py`: Synthetic probes: storage only (what a check does is ``netcontrol.synthetic_probes``; the scheduler, alerts and API are ``netcontrol.routes…
 - `syslog_rules.py`: Syslog alert rules: storage only.
 - `tls_certificates.py`: Certificate inventory: storage only (the rules are ``netcontrol.cert_inventory``, the scheduler, alerts and API ``netcontrol.routes.tls_cer…
 - `tool_history.py`: Tool history persistence (migration 0107).
-- `topology.py` **[large: ~3k lines]**: Topology persistence helpers.
-- `topology_availability.py`: Availability tracking of topology (API-collected) entities.
+- `topology.py` **[large: ~4k lines]**: Topology persistence helpers.
+- `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).
 - `users.py`: Users persistence helpers.

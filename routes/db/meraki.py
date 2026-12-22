@@ -6,6 +6,7 @@ keeps its full public surface.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -17,6 +18,7 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.endpoint_tracking import note_known_addresses
 
 __all__ = [
     "create_meraki_org",
@@ -31,6 +33,7 @@ __all__ = [
     "create_meraki_snapshot",
     "list_meraki_snapshots",
     "get_latest_meraki_snapshot_ids",
+    "get_meraki_snapshot_ids_as_of",
     "get_meraki_snapshot",
     "delete_meraki_snapshot",
     "prune_meraki_snapshots",
@@ -247,6 +250,7 @@ async def delete_meraki_org(org_ref: int) -> bool:
         # Explicit child delete: SQLite only cascades with foreign_keys=ON.
         await db.execute("DELETE FROM meraki_topology_snapshots WHERE org_ref = ?", (org_ref,))
         await db.execute("DELETE FROM meraki_clients WHERE org_ref = ?", (org_ref,))
+        await db.execute("DELETE FROM mac_known_addresses WHERE starts_with(place, ?)", (f"m:{org_ref}:",))
         # The last tunnel counter readings of the source (migration 0125).
         await db.execute("DELETE FROM topology_traffic_counters WHERE org_ref = ?", (org_ref,))
         # The security events of the source (migration 0126).
@@ -368,6 +372,19 @@ async def get_latest_meraki_snapshot_ids() -> list[tuple[int, int]]:
         await db.close()
 
 
+async def get_meraki_snapshot_ids_as_of(as_of: datetime) -> dict[int, int]:
+    """``org_ref -> id`` of the newest snapshot of each source collected by
+    ``as_of``; a source with none that old kept is left out."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT org_ref, MAX(id) FROM meraki_topology_snapshots WHERE created_at <= ? GROUP BY org_ref", (as_of,)
+        )
+        return {int(row[0]): int(row[1]) for row in await cursor.fetchall()}
+    finally:
+        await db.close()
+
+
 async def get_meraki_snapshot(snapshot_id: int, *, include_body: bool = True) -> dict | None:
     columns = _SNAPSHOT_META_COLUMNS + (", snapshot_json" if include_body else "")
     db = await _dbcore.get_db(read_only=True)
@@ -422,6 +439,7 @@ _CLIENT_FIELDS = (
     "network_name",
     "mac_address",
     "ip_address",
+    "ip6_address",
     "vlan",
     "device_serial",
     "device_name",
@@ -440,7 +458,12 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
 
     One row per (organization, network, MAC): a client seen again has its
     location and ``last_seen`` refreshed while ``first_seen`` is kept, and a
-    client missing from this collection is left as it was.
+    client missing from this collection is left as it was. A new address
+    (``ip_address``, ``ip6_address``) or description replaces the stored
+    one; an empty one keeps it. ``signal_dbm`` is the reading of this
+    collection: none (``None``) clears the stored one, so it is never stale.
+    So is ``onboarding_failures`` (a dict, stored as JSON; ``None`` is
+    unknown, which zero counts are not).
     """
     if not clients:
         return 0
@@ -450,13 +473,19 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
     db = await _dbcore.get_db()
     try:
         await db.executemany(
-            f"""INSERT INTO meraki_clients (org_ref, {columns})
-                VALUES (?, {marks})
+            f"""INSERT INTO meraki_clients (org_ref, {columns}, signal_dbm, onboarding_failures)
+                VALUES (?, {marks}, ?, ?)
                 ON CONFLICT(org_ref, network_id, mac_address) DO UPDATE SET
                  {", ".join(f"{c} = excluded.{c}" for c in refreshed)},
+                 signal_dbm = excluded.signal_dbm,
+                 onboarding_failures = excluded.onboarding_failures,
                  ip_address = CASE
                      WHEN excluded.ip_address <> '' THEN excluded.ip_address
                      ELSE meraki_clients.ip_address
+                 END,
+                 ip6_address = CASE
+                     WHEN excluded.ip6_address <> '' THEN excluded.ip6_address
+                     ELSE meraki_clients.ip6_address
                  END,
                  description = CASE
                      WHEN excluded.description <> '' THEN excluded.description
@@ -466,8 +495,21 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
                      WHEN excluded.last_seen > meraki_clients.last_seen THEN excluded.last_seen
                      ELSE meraki_clients.last_seen
                  END""",
-            [(org_ref, *(client[f] for f in _CLIENT_FIELDS)) for client in clients],
+            [
+                (
+                    org_ref,
+                    *(client[f] for f in _CLIENT_FIELDS),
+                    client.get("signal_dbm"),
+                    None if (failed := client.get("onboarding_failures")) is None else json.dumps(failed),
+                )
+                for client in clients
+            ],
         )
+        networks: dict[str, list[tuple[str, int]]] = {}
+        for client in clients:
+            networks.setdefault(str(client["network_id"]), []).append((client["mac_address"], client["vlan"]))
+        for network_id, sightings in sorted(networks.items()):
+            await note_known_addresses(db, f"m:{org_ref}:{network_id}", None, sightings)
         await db.commit()
         return len(clients)
     except Exception:
@@ -477,9 +519,11 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
         await db.close()
 
 
-async def search_meraki_clients(query: str, limit: int = 100) -> list[dict]:
-    """Clients matching a MAC (any format), IP, port, client name or device
-    name. A blank query returns the most recently seen clients."""
+async def search_meraki_clients(query: str, limit: int = 100, *, wireless_only: bool = False) -> list[dict]:
+    """Clients matching a MAC (any format), IP, IPv6 address (any spelling
+    of a whole one: ``ip6_address`` is canonical text), port, client name or
+    device name. A blank query returns the most recently seen clients.
+    ``wireless_only``: only clients on an SSID."""
     raw = query.strip()
     where = ""
     params: list = []
@@ -491,12 +535,20 @@ async def search_meraki_clients(query: str, limit: int = 100) -> list[dict]:
             mac_clause, mac_pattern = "REPLACE(c.mac_address, ':', '') LIKE ?", f"%{normalized}%"
         else:
             mac_clause, mac_pattern = "c.mac_address LIKE ?", pattern
+        try:
+            ip6_pattern = f"%{ipaddress.IPv6Address(raw)}%"
+        except ValueError:
+            ip6_pattern = pattern
         where = f"""WHERE {mac_clause}
                        OR c.ip_address LIKE ?
+                       OR c.ip6_address LIKE ?
                        OR LOWER(c.port_name) LIKE ?
                        OR LOWER(c.description) LIKE ?
                        OR LOWER(c.device_name) LIKE ?"""
-        params = [mac_pattern, pattern, pattern, pattern, pattern]
+        where = "WHERE (" + where[len("WHERE ") :] + ")"
+        params = [mac_pattern, pattern, ip6_pattern, pattern, pattern, pattern]
+    if wireless_only:
+        where = (where + " AND " if where else "WHERE ") + "c.ssid <> ''"
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(

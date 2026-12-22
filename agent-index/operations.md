@@ -17,6 +17,13 @@ Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `ag
 - `deploy/build-ca/*.crt`: extra PEM CAs trusted by apt/pip/npm during the build (TLS-inspecting proxies); empty by default.
 - Entrypoint `deploy/docker-entrypoint.sh` runs as root, creates/chowns `/app/state/software_images` and
   `/app/state/updates`, then drops to `plexus`. CMD `python templates/run.py --host 0.0.0.0 --port 8080`.
+- Outbound HTTPS trust: before dropping to `plexus` the entrypoint runs `scripts/trusted_ca.py` (the image's
+  root-owned copy, `/usr/local/lib/plexus/trusted_ca.py`, with `python -I`). With a CA certificate in
+  `certs/trusted-ca/` (host directory, read at every start) or `deploy/build-ca/` (in the image), it writes
+  `/etc/ssl/plexus-ca-bundle.pem` (certifi's bundle plus those) and the entrypoint exports `SSL_CERT_FILE`, which
+  `httpx` reads (`outbound_http._system_trust_context`). None added, or `SSL_CERT_FILE` / `SSL_CERT_DIR` set in
+  `.env`: nothing changes. The cloud SDKs do not read it (`known-issues.md`). User steps: `deploy/FIREWALL.md` 7d;
+  the text of a warning that names the directory: `outbound_http.inspection_remedy`. Tests: `tests/test_trusted_ca.py`.
 - Healthcheck: `GET http://127.0.0.1:8080/api/health`. `.dockerignore` excludes `.env`, `*.key`, `*.pem`, `certs/`, `*.db`, venvs, caches.
 
 ## Compose
@@ -28,12 +35,14 @@ Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `ag
 | `deploy/ubuntu-host-monitor.compose.yml` | Opt-in override: mounts the host monitor report dir read-only, sets `APP_HOST_MONITOR_DIR` (`docs/ubuntu-host-monitoring.md`) |
 
 App ports: `127.0.0.1:8080` (behind nginx), `2055/udp` NetFlow, `6343/udp` sFlow, host `162/udp` → container
-`10162` SNMP traps, `1514/udp+tcp` syslog, `6514/tcp` syslog TLS. Volumes: `plexus-db` → `/app/state` (keys,
+`10162` SNMP traps, `1514/udp+tcp` syslog, `6514/tcp` syslog TLS, `57500/tcp` streaming telemetry. Volumes: `plexus-db` → `/app/state` (keys,
 floor plans, software images), `plexus-postgres`, `plexus-geoip`; bind mounts `./certs`, `./software_images`,
 `./state/updates` (rw), `./state/update-status` (ro). Compose sets `APP_DB_ENGINE`, `APP_DATABASE_URL` (host
 `postgres`), `APP_SESSION_KEY_FILE`, `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_SOFTWARE_IMAGES_DIR`, `PLEXUS_UPDATES_DIR`,
 `PLEXUS_UPDATE_STATUS_DIR`, `APP_FLOW_ASN_DB`, `GEO_FLOOR_PLAN_DIR`, `FORWARDED_ALLOW_IPS` (= nginx's address).
 `deploy/nginx.conf` overwrites `X-Forwarded-For` with `$remote_addr`; the app trusts it only from nginx.
+Memory and CPU at 100 to 10,000 devices, and disk per device, syslog message and flow record:
+[server-sizing.md](server-sizing.md).
 
 ## `deploy/`
 
@@ -82,7 +91,7 @@ The app has no Docker socket: apply writes `request.json` into `PLEXUS_UPDATES_D
 
 Set outside `.env.example`: `APP_ENV` (`dev` from `scripts/dev-env.*`), `APP_SESSION_KEY_FILE`,
 `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_VERSION`, `PLEXUS_GIT_SHA`, `PLEXUS_UPDATES_DIR`, `PLEXUS_UPDATE_STATUS_DIR`,
-`PLEXUS_SOFTWARE_IMAGES_DIR`, `FORWARDED_ALLOW_IPS`, `APP_HOST_MONITOR_DIR`, `PLEXUS_TEST_PG_URL` (tests),
+`PLEXUS_SOFTWARE_IMAGES_DIR`, `FORWARDED_ALLOW_IPS`, `APP_HOST_MONITOR_DIR`, `PLEXUS_TEST_PG_URL` (tests), `PLEXUS_LOAD_PG_URL` (`tools/load_scratch.py`),
 `PLEXUS_BACKEND_URL` (Vite proxy target). Grep `os.getenv("NAME"` for the authoritative default of any variable.
 
 ## Key files
@@ -110,6 +119,7 @@ other (DEVSETUP.md, "One database, two key files"). Never read, print or commit 
 | `tools/build_wiki.py` | Builds the GitHub wiki from docs (`--out DIR`), `--check` in CI; page list in `netcontrol/docs_catalog.py` |
 | `tools/coverage_gate.py` | Per-module coverage minimums over `coverage.json` |
 | `tools/upgrade_check.py` | Start the working tree on a DB made by an older ref (`--from-ref`) |
+| `tools/load_scratch.py` | Fill a scratch database with an invented company and keep load on it (below) |
 | `tools/check_requirements_lock.py` | Locks cover `requirements.txt` / `requirements-cloud.txt` |
 | `tools/check_release_consistency.py` | `_FALLBACK_VERSION` == newest `## X.Y.Z` in CHANGELOG.md (== tag if given) |
 | `tools/migrate_sqlite_to_postgres.py` | Move a legacy SQLite `netcontrol.db` into Postgres (`--dry-run`, `--with-checksums`) |
@@ -119,6 +129,25 @@ Requirements: `requirements.txt` (runtime), `requirements-dev.txt` (test/lint to
 `requirements-cloud.txt` (AWS/Azure/GCP SDKs), hashed `requirements-lock.txt` / `requirements-cloud-lock.txt`
 (what the image installs), `requirements-pip.txt` (hashed pip pin). Dependabot (`.github/dependabot.yml`) covers
 pip, github-actions, npm (frontend), docker and docker-compose.
+
+### Load tool (`tools/load_scratch.py`)
+
+For sizing a server. Polls, syslog, NetFlow, vendor API collections and cloud discoveries go through the code that
+stores real ones; only the device read is invented (no packet leaves the machine). From the Plexus venv:
+
+```
+createdb plexus_scratch
+PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch python tools/load_scratch.py \
+  --switches 40 --routers 5 --firewalls 5 --access-points 20 --ping-only 10 --api-devices 10 \
+  --cloud-resources 10 --syslog-rate 50 --flow-rate 200 --duration 60
+```
+
+- Rates are per second over all devices. `--duration 0` fills and polls once; also `--poll-interval` (300 s) and
+  `--collect-interval` (3600 s). The JSON report has the counts, sweep times, rows stored and lost, database size.
+- Refused: a database name without the word `scratch`, one holding other hosts, a second run at the same time, fewer
+  devices than it holds. Run again after a stop to continue, or with larger counts to grow. It deletes nothing.
+- To open the database in Plexus meanwhile, first turn polling off in Settings > Monitoring: the app would ping the
+  invented addresses (198.18.0.0/15) and store them as down.
 
 ## Versioning and release notes
 
@@ -134,6 +163,41 @@ pip, github-actions, npm (frontend), docker and docker-compose.
   keep their old numbers, so headings are not in numeric order.
 - `RELEASE_NOTES.md` is an older free-form summary ("Unreleased changes after 1.0.2", `###` topic sections);
   nothing checks it. `deploy/airgap/RELEASE_NOTES_v1.0.0.md` belongs to the air-gap bundle.
+
+## Outside consumers (rename with care)
+
+Callers outside the repo hold these names, so grep and the generated maps never show them as used. Renaming or
+removing one breaks deployed installs silently: keep the old name working (a redirect, an alias, a legacy key) or
+mark the change as breaking in `CHANGELOG.md`.
+
+- **URLs registered with a third party:** OIDC callback `GET /api/auth/oidc/callback` and SAML ACS
+  `POST /api/auth/saml/acs` (set at the identity provider). Each install also stores the full OIDC
+  `redirect_uri`, which sign-in sends as stored, and the `oidc_tx` sign-in cookie only reaches paths under
+  `/api/auth/oidc` (`netcontrol/routes/auth.py`), so a callback moved outside it never gets the cookie.
+  ChatOps `POST /api/chatops/slack/commands`, `.../slack/interactivity`, `.../teams`, `.../webex`,
+  `.../matrix` (set in the chat app).
+- **Clients on other hosts:** server agents post to `POST /api/server-agent/v1/report`
+  (`deploy/systemd/plexus-server-agent@.service`); AI clients call the `/mcp` mount and its tool names; GraphQL
+  and API-token scripts call `/api/graphql` and `/api/...` routes, not only the SPA hooks.
+- **Other Plexus versions:** a federation sync (`netcontrol/routes/federation.py`) reads a peer's
+  `/api/inventory/groups`, `/api/inventory/hosts`, `/api/monitoring/alerts`, `/api/compliance/profiles` and
+  `/api/admin/capabilities`; the peer may run an older or newer release.
+- **Values stored in deployed databases:** feature keys, setting keys, provider keys, alert and notification type
+  names. A rename needs a migration and a legacy alias, as
+  `routes/migrations/0070_rename_anyconnect_provider_to_fmc.py` did: `LEGACY_PROVIDERS` in
+  `netcontrol/integrations/provider_keys.py` reads `anyconnect` as `fmc` for the source routes, the
+  device import and the software tracker. Copying 0070 alone loses data: most copies of a provider key came after
+  it. Also rename each `provider` column that holds a source's key (grep `provider` in `routes/migrations/` from 0075
+  on: availability, mutes, SLA, security events, vendor alerts), `hosts.source_provider`, and the keys that contain
+  it (`vendor_alerts.alert_key`; the `topo:`, `sla:topo:`, `security:`, `vendor_alert:` and `meraki_alert:` alert
+  `dedup_key` values, else open alerts never clear).
+- **Deploy and update names:** env var names in operators' `.env` files (section above), the key file paths,
+  image tags and the GitHub Releases lookup the updater uses (section "In-app updates"), listener ports devices
+  send syslog, traps and flows to (`deploy/FIREWALL.md`).
+- **Help and wiki page names:** `PAGES` in `netcontrol/docs_catalog.py` names the wiki page of each `docs/` file
+  (`tools/build_wiki.py`); the in-app Help and outside links open guides by that name (a page's `guide:` value), so
+  keep a published page name: page names have no alias, so a rename is a breaking change. Renaming the
+  `docs/` file only means updating its `PAGES` row and the relative links to it.
 
 ## Gotchas
 

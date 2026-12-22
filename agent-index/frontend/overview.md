@@ -23,7 +23,7 @@ Long-form conventions: `FRONTEND_STYLE.md` (repo root; partly stale, see Gotchas
 | Path | What belongs there |
 |---|---|
 | `src/main.tsx` | Root render: imports `../../css/style.css`, `initAppearance()`, `watchUserInput()`, `createAppQueryClient()`, `startEarlyLoads()`; providers `QueryClientProvider > TimeRangeProvider > BrowserRouter > DialogProvider > AddSourceProvider > App` |
-| `src/App.tsx` | Auth gate (`useAuthStatus` -> `<Login>` or shell), session-expiry wiring, shell (Sidebar, breadcrumb, `TimeRangeBar`, `UpdateBanner`), the one `<Routes>` block inside `ErrorBoundary` + `Suspense` |
+| `src/App.tsx` | Auth gate (`useAuthStatus` -> `<Login>` or shell), session-expiry wiring, shell (`Sidebar`, or `TopBar` when `useNewUi()` is true; breadcrumb, `TimeRangeBar`, `UpdateBanner`), the one `<Routes>` block inside `ErrorBoundary` + `Suspense` |
 | `src/api/` | One module per backend domain: response `interface`s, query-key factory, `use<X>` query hooks, `useCreate<X>`/`useUpdate<X>`/`useDelete<X>` mutations. `client.ts` is the only fetch wrapper |
 | `src/components/` | Cross-page UI building blocks (catalogue: [shared-ui.md](shared-ui.md)). Pure logic split out of a component lives beside it as `*.ts` (`navVisibility.ts`, `menuNav.ts`, `modalFocus.ts`) because component files may only export components |
 | `src/lib/` | Cross-page non-UI helpers and hooks (formatters, tab/path logic, gating, `use*` hooks, ECharts wrapper) |
@@ -81,12 +81,19 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   `prefetchRoute(path)` on hover via `ROUTE_TO_PAGE` in the same file.
 - Lazy sub-components inside a page: `lazyNamed(() => import('./FlowTab'), 'FlowTab')` (`lib/lazyNamed.ts`).
 - Tabbed pages use one route with optional segments: `/compliance/:tab?`, `/monitoring/:tab?/:sub?`.
-- Retired paths stay alive as `<Route path="/old" element={<Navigate to="/new/tab" replace />} />`;
+- A detail page inside a tabbed section (`/monitoring/alerts/:alertId`, `AlertDetail`) is its own route; its static
+  prefix outranks the tab route. Add its path pattern to `DETAIL_ROUTES` in `lib/pageLoaders.ts` (early load) and
+  a pattern branch in `breadcrumbTrail` (`lib/breadcrumbs.ts`), as `/devices/*` has. A static path under the same
+  prefix (the old `/monitoring/alerts/vendor`, now a `MOVED_MONITORING_PATHS` redirect) outranks the `:alertId`
+  route, and the detail patterns match numeric ids only.
+- Retired paths stay alive as `<Route path="/old" element={<Navigate to="/new/tab" replace />} />`, or
+  `<PathRedirect to="/new/tab" />` (`components/PathRedirect.tsx`) to keep the old link's query string and hash
+  (the Monitoring views that became sub-tabs: `MOVED_MONITORING_PATHS` in `pages/Monitoring/monitoringTabs.ts`);
   catch-all `*` -> `/`. Delegator (`Jobs.tsx`) maps several top-level paths to its tabs itself.
 - Breadcrumb labels: `LABELS` in `lib/breadcrumbs.ts` (`breadcrumbTrail`), not `App.tsx`. `/page/<tab>` falls back to `/page`.
-- Sidebar: `NAV` in `components/Sidebar.tsx`: Dashboard, groups Assets / Observe / Change, then Help, Settings;
+- Sidebar and top bar (`navSections.ts` folds Help and plugin pages into Settings): `NAV` in `components/navItems.tsx`, read through `useVisibleNav()`: Dashboard, groups Assets / Observe / Change, then Help, Settings;
   plugin pages are inserted before Settings. Each entry `{ label, icon, to, feature?, altFeature?, visKey? }`.
-- Metric time range bar shows only on `/`, `/dashboards*`, `/devices/*`, `/network-tools/traffic*` (`MetricTimeRangeBar` in `App.tsx`); read it with `useTimeRange()` (`lib/timeRange-context.ts`).
+- Metric time range bar shows only on `/`, `/dashboards*`, `/devices/*`, `/network-tools/traffic*` (`hasTimeRange` in `lib/timeRangeMap.ts`); read it with `useTimeRange()` (`lib/timeRange-context.ts`). On those pages only, the range is `?range=` in the URL (a preset or `YYYY-MM-DD..YYYY-MM-DD`): `rangeQuery` for chart endpoints (`range` or `start`/`end`), `clampPreset` for views that end now. `?compare=previous` (same context, `compare`; toggle only where `comparesOn`): a query hook takes `compare` and returns `previous` (`usePreviousPeriod`), and the chart merges it with `compareSeries` (`lib/compare.ts`).
 
 ### Tabs in the URL
 - `const [tab, selectTab] = usePathTab(base, TAB_KEYS, defaultTab, allowed?, nested?)` (`lib/usePathTab.ts`):
@@ -96,6 +103,12 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   `<TabBar>` and `auth ? shownTabs.map(t => t.key) : undefined` as `allowed` (see `pages/Compliance/Compliance.tsx`).
 - Sub-tabs: parent passes `nested: ['configure']`; the child calls `usePathTab('/monitoring/configure', …)`
   and renders `<TabBar size="sm">`. Examples: Monitoring Configure, Network Tools Traffic, Configuration Backups, Settings.
+  The default tab may be nested (Monitoring Devices: `/monitoring` shows its first sub-tab, `/monitoring/devices/<sub>`
+  the others; a sub-tab resolver on a path outside its base leaves the URL to the page). Monitoring's Devices, Alerts,
+  Events and Availability & SLA share `MonitoringSubTabs` (sub-tab row, one-line description, lazy panels; lists in
+  `monitoringTabs.ts`). An old URL a query or hash must reroute (the integrations once at
+  `/monitoring/availability?source=...`) is sent on by the parent view (`legacyIntegrationsLink` in
+  `pages/Dashboard/sourceHealth.ts`, rendered as `<Navigate replace>` in `AvailabilityViewsTab`).
 - Non-navigation toggles (list/canvas, open/resolved) are `<SegmentedControl>` + local state, not tabs.
 
 ## Permissions and feature gating (UI side only; the server enforces)
@@ -130,6 +143,10 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   `TextField` (`pages/Settings/FormFields.tsx`), `SaveBar`/`AutoSaveNote`, `PageHelp variant="heading"`.
 - Accessibility: `useId()` per component, label `htmlFor`; icon buttons get `aria-label`; clickable rows/cards spread
   `clickableProps(onActivate)` (`lib/clickable.ts`, `{ role: null }` on `<tr>`); no `aria-live` on polling containers.
+- New interface: a change that adds or changes a page, tab, dialog, column or button also checks it with the "Try the new
+  interface" switch on, in the Astral and Light themes at 1280px and 375px. Fix new-interface problems only in the
+  `[data-ui="next"]` section at the end of `style.css`, never in a rule that changes the switch-off view. Rules and the
+  checklists: [new-ui.md](new-ui.md), and add or tick the rows in the matching `new-ui-checklist*.md` in the same change.
 
 ## State, effects and ESLint rules that bite
 
@@ -184,5 +201,5 @@ Add a page, tab, API hook or modal: the `add-frontend-page` skill (`.claude/skil
 - A form whose data failed to load must not render (it could save blanks over the real record).
 - A list-wide mutation's `isPending` disables every row: use `usePendingKeys` for per-row busy state.
 - `usePathTab`'s `allowed` must be `undefined` until auth has loaded, or every tab redirects to the first.
-- Sidebar `NAV` comments still mention legacy `href` items; the legacy SPA is deleted.
+- Sidebar `NAV` (`navItems.tsx`) comments still mention legacy `href` items; the legacy SPA is deleted.
 - Do not `ruff`/format directories or touch `dist/`; the working tree may hold others' uncommitted work.

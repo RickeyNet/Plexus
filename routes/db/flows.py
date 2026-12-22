@@ -22,6 +22,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _minute_bucket_expr,
+    _time_compare,
     rows_to_list,
 )
 from routes.db.inventory import group_ids_condition
@@ -36,6 +37,25 @@ __all__ = [
     "FLOW_OVERVIEW_PARTS",
     "cleanup_old_flow_records",
     "cleanup_old_flow_summaries",
+    "summarize_flow_hours",
+    "cleanup_old_flow_hourly",
+    "FLOW_HOURLY_TOP_N",
+    "upsert_flow_application_names",
+    "get_flow_application_names",
+    "list_flow_app_definitions",
+    "get_flow_app_definitions",
+    "create_flow_app_definition",
+    "update_flow_app_definition",
+    "delete_flow_app_definition",
+    "FLOW_APP_DEFINITIONS_MAX",
+    "list_flow_alert_rules",
+    "get_flow_alert_rule",
+    "create_flow_alert_rule",
+    "update_flow_alert_rule",
+    "delete_flow_alert_rule",
+    "record_flow_alert_rule_value",
+    "get_flow_rule_bytes",
+    "FLOW_ALERT_RULE_FIELDS",
     "get_flow_top_interfaces",
     "get_exporter_host_map",
     "upsert_flow_exporter",
@@ -59,8 +79,10 @@ __all__ = [
 _FLOW_INSERT = """INSERT INTO flow_records
                (exporter_ip, host_id, flow_type, src_ip, dst_ip, src_port, dst_port,
                 protocol, bytes, packets, src_as, dst_as, input_if, output_if,
-                tos, tcp_flags, start_time, end_time)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                tos, tcp_flags, start_time, end_time, application_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+# Fields of a flow row before the optional application ID (the 19th).
+_FLOW_ROW_BASE_FIELDS = 18
 
 _INT4_MAX = 2**31 - 1
 _INT8_MAX = 2**63 - 1
@@ -96,7 +118,8 @@ async def create_flow_records_batch(rows: list[tuple]) -> int:
     """Batch insert flow records; returns how many were stored. Each tuple:
     (exporter_ip, host_id, flow_type, src_ip, dst_ip, src_port, dst_port,
      protocol, bytes, packets, src_as, dst_as, input_if, output_if,
-     tos, tcp_flags, start_time, end_time)
+     tos, tcp_flags, start_time, end_time[, application_id])
+    (a row without the application ID stores '').
 
     The integer fields come off the wire as the exporter sent them (a v9 or
     IPFIX template sets each field's width). A row with one that fits no
@@ -106,6 +129,7 @@ async def create_flow_records_batch(rows: list[tuple]) -> int:
     """
     if not rows:
         return 0
+    rows = [row if len(row) > _FLOW_ROW_BASE_FIELDS else (*row, "") for row in rows]
     db = await _dbcore.get_db()
     try:
         try:
@@ -141,15 +165,22 @@ def _with_host_scope(where: str, params: list, group_ids: Iterable[int] | None) 
     return f"{where} AND host_id IN (SELECT id FROM hosts WHERE {scope_sql})"
 
 
-def _flow_where(hours: int, host_id: int | None, group_ids: Iterable[int] | None) -> tuple[str, list]:
+def _flow_where(
+    hours: int, host_id: int | None, group_ids: Iterable[int] | None, if_index: int | None = None
+) -> tuple[str, list]:
     """The ``WHERE`` clause and its parameters of the flow views: the records
     received in the last ``hours`` hours, of ``host_id`` when given, of the
-    exporters in the inventory groups ``group_ids`` when given."""
+    exporters in the inventory groups ``group_ids`` when given, that entered
+    or left on the interface ``if_index`` (the number the records carry)
+    when given."""
     where = "WHERE received_at >= datetime('now', ? || ' hours')"
     params: list = [f"-{max(1, int(hours))}"]
     if host_id is not None:
         where += " AND host_id = ?"
         params.append(host_id)
+    if if_index is not None:
+        where += " AND (input_if = ? OR output_if = ?)"
+        params.extend([int(if_index), int(if_index)])
     return _with_host_scope(where, params, group_ids), params
 
 
@@ -159,14 +190,66 @@ _FLOW_SETS: dict[str, tuple[tuple[str, str], ...]] = {
     "total": (),
     "top_src": (("src_ip", "ip"),),
     "top_dst": (("dst_ip", "ip"),),
-    "top_applications": (("dst_port", "port"), ("protocol", "protocol")),
+    "top_applications": (("app_key", "app_key"),),
     "top_conversations": (("src_ip", "src_ip"), ("dst_ip", "dst_ip")),
+    "top_dscp": (("dscp", "dscp"),),
+    "top_src_as": (("src_as", "asn"),),
+    "top_dst_as": (("dst_as", "asn"),),
     "if_in": (("host_id", "host_id"), ("exporter_ip", "exporter_ip"), ("input_if", "if_index")),
     "if_out": (("host_id", "host_id"), ("exporter_ip", "exporter_ip"), ("output_if", "if_index")),
     "timeline": (("bucket", "bucket"),),
 }
 # The sets cut to their ``limit`` biggest groups by bytes; the others are whole.
-_RANKED_SETS = frozenset({"top_src", "top_dst", "top_applications", "top_conversations"})
+_RANKED_SETS = frozenset(
+    {"top_src", "top_dst", "top_applications", "top_conversations", "top_dscp", "top_src_as", "top_dst_as"}
+)
+
+
+def _app_key_expr(app: str, port: str, proto: str) -> str:
+    """SQL for the application key of a record (or an hourly row) from its
+    application ID, destination port and protocol columns (trusted names):
+    ``a:<application ID>`` when the exporter named the application, else
+    ``d:<definition id>`` for the first user definition (lowest id) whose
+    protocol (0: any) and port range hold it, else ``p:<port>/<protocol>``.
+    A definition added later applies to the records and hourly rows already
+    kept."""
+    return (
+        f"(CASE WHEN {app} <> '' THEN 'a:' || {app} ELSE COALESCE("
+        "(SELECT 'd:' || CAST(d.id AS TEXT) FROM flow_app_definitions d"
+        f" WHERE (d.protocol = 0 OR d.protocol = COALESCE({proto}, 0))"
+        f" AND COALESCE({port}, 0) BETWEEN d.port_low AND d.port_high ORDER BY d.id LIMIT 1),"
+        f" 'p:' || CAST(COALESCE({port}, 0) AS TEXT) || '/' || CAST(COALESCE({proto}, 0) AS TEXT)) END)"
+    )
+
+
+# Columns of the flow sets computed from the record columns.
+_COMPUTED_COLUMNS: dict[str, str] = {
+    "app_key": _app_key_expr("flow_records.application_id", "flow_records.dst_port", "flow_records.protocol"),
+    "dscp": "(COALESCE(tos, 0) / 4)",
+}
+
+
+def split_app_key(row: dict) -> dict:
+    """``row`` (with ``app_key``) with ``application_id`` (the exporter's,
+    else ''), ``definition_id`` (a user definition's, else None), ``port``
+    and ``protocol`` (0 when the application is named) taken from the key."""
+    key = str(row.get("app_key") or "")
+    row.update(application_id="", definition_id=None, port=0, protocol=0)
+    kind, _, rest = key.partition(":")
+    if kind == "a":
+        row["application_id"] = rest
+    elif kind == "d":
+        try:
+            row["definition_id"] = int(rest)
+        except ValueError:
+            pass
+    elif kind == "p":
+        port, _, proto = rest.partition("/")
+        try:
+            row["port"], row["protocol"] = int(port), int(proto)
+        except ValueError:
+            pass
+    return row
 
 
 async def _flow_aggregates(
@@ -186,7 +269,9 @@ async def _flow_aggregates(
     wanted = set(sets)
     names = [name for name in _FLOW_SETS if name in wanted]
     columns = list(dict.fromkeys(col for name in names for col, _ in _FLOW_SETS[name]))
-    source = [col for col in columns if col != "bucket"]
+    source = [
+        f"{_COMPUTED_COLUMNS[col]} AS {col}" if col in _COMPUTED_COLUMNS else col for col in columns if col != "bucket"
+    ]
     if "bucket" in columns:
         source.append(f"{_minute_bucket_expr('received_at', max(1, min(int(bucket_minutes), 60)))} AS bucket")
     source += ["bytes", "packets", "received_at"] if "total" in names else ["bytes", "packets"]
@@ -246,6 +331,8 @@ async def _flow_aggregates(
         item.update(total_bytes=row["total_bytes"], total_packets=row["total_packets"], flow_count=row["flow_count"])
         if name == "total":
             item.update(first_seen=row["first_seen"], last_seen=row["last_seen"])
+        if name == "top_applications":
+            split_app_key(item)
         found[name].append(item)
     for name in _RANKED_SETS & set(found):
         # Each branch comes in its own order; a stable sort keeps the ties
@@ -350,25 +437,488 @@ async def get_flow_overview(
     bucket_minutes: int = 5,
     group_ids: Iterable[int] | None = None,
     parts: Iterable[str] | None = None,
+    raw_hours: int | None = None,
+    if_index: int | None = None,
 ) -> dict[str, list[dict]]:
     """The aggregates of the flow views from one scan of the records:
     ``top_src`` and ``top_dst`` (``get_flow_top_talkers``),
-    ``top_applications``, ``top_conversations``, ``top_interfaces`` and
+    ``top_applications`` (``split_app_key`` rows), ``top_conversations``,
+    ``top_dscp``, ``top_src_as``, ``top_dst_as``, ``top_interfaces`` and
     ``timeline``, each the rows its own reader returns for the same
     arguments; ``parts`` (names of ``FLOW_OVERVIEW_PARTS``): only those
     (``None``: all). ``group_ids``: over the flows of exporters in those
-    inventory groups."""
+    inventory groups.
+
+    ``raw_hours``: how long the raw records are kept. A window longer than
+    that is read from the hourly summaries (``flow_hourly``) instead, whole
+    hours, with a timeline of one-hour buckets.
+
+    ``if_index``: only the records that entered or left on that interface
+    of ``host_id``'s exporters. The hourly summaries keep no interface per
+    talker, so such a window is read from the raw records alone (the caller
+    cuts it to ``raw_hours``)."""
     chosen = [p for p in FLOW_OVERVIEW_PARTS if parts is None or p in set(parts)]
     sets = {s for p in chosen for s in (("if_in", "if_out") if p == "top_interfaces" else (p,))}
     if not sets:
         return {}
-    where, params = _flow_where(hours, host_id, group_ids)
-    found, _ = await _flow_aggregates(where, params, sets, limit, bucket_minutes)
+    if if_index is None and raw_hours is not None and int(hours) > int(raw_hours):
+        found = await _hourly_aggregates(hours, host_id, group_ids, sets, limit)
+    else:
+        where, params = _flow_where(hours, host_id, group_ids, if_index)
+        found, _ = await _flow_aggregates(where, params, sets, limit, bucket_minutes)
     return {p: _interfaces(found, limit) if p == "top_interfaces" else found[p] for p in chosen}
 
 
 # The parts of ``get_flow_overview``, in response order.
-FLOW_OVERVIEW_PARTS = ("top_src", "top_dst", "top_applications", "top_conversations", "top_interfaces", "timeline")
+FLOW_OVERVIEW_PARTS = (
+    "top_src",
+    "top_dst",
+    "top_applications",
+    "top_conversations",
+    "top_dscp",
+    "top_src_as",
+    "top_dst_as",
+    "top_interfaces",
+    "timeline",
+)
+
+
+# ── Hourly summaries ────────────────────────────────────────────────────────
+
+# Groups each view keeps per exporter and hour (the biggest by bytes). A
+# longer window adds the hours up, so a group that never made an hour's top
+# is missing from it and the totals of the rest are exact.
+FLOW_HOURLY_TOP_N = 50
+# Most hours one summary pass writes (the rest wait for the next pass).
+FLOW_HOURLY_MAX_HOURS_PER_PASS = 72
+# An hour is summarized once this long after it ended: records still being
+# buffered by the collector (flushed every 10 s) are in by then.
+FLOW_HOURLY_SETTLE = timedelta(minutes=2)
+_FLOW_HOURLY_CURSOR = "flow_hourly"
+_HOUR_FMT = "%Y-%m-%d %H:00:00"
+
+# dim -> SQL over flow_records for (key1, key2, num1, num2), trusted text.
+_HOURLY_DIMS: dict[str, tuple[str, str, str, str]] = {
+    "total": ("''", "''", "0", "0"),
+    "src": ("src_ip", "''", "0", "0"),
+    "dst": ("dst_ip", "''", "0", "0"),
+    "app": ("application_id", "''", "dst_port", "protocol"),
+    "conv": ("src_ip", "dst_ip", "0", "0"),
+    "dscp": ("''", "''", "(COALESCE(tos, 0) / 4)", "0"),
+    "src_as": ("''", "''", "src_as", "0"),
+    "dst_as": ("''", "''", "dst_as", "0"),
+    "if_in": ("''", "''", "input_if", "0"),
+    "if_out": ("''", "''", "output_if", "0"),
+}
+
+# flow set -> (dim, [(SQL over flow_hourly, result name), ...]).
+_HOURLY_SETS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
+    "top_src": ("src", (("key1", "ip"),)),
+    "top_dst": ("dst", (("key1", "ip"),)),
+    "top_applications": (
+        "app",
+        ((_app_key_expr("flow_hourly.key1", "flow_hourly.num1", "flow_hourly.num2"), "app_key"),),
+    ),
+    "top_conversations": ("conv", (("key1", "src_ip"), ("key2", "dst_ip"))),
+    "top_dscp": ("dscp", (("num1", "dscp"),)),
+    "top_src_as": ("src_as", (("num1", "asn"),)),
+    "top_dst_as": ("dst_as", (("num1", "asn"),)),
+    "if_in": ("if_in", (("host_id", "host_id"), ("exporter_ip", "exporter_ip"), ("num1", "if_index"))),
+    "if_out": ("if_out", (("host_id", "host_id"), ("exporter_ip", "exporter_ip"), ("num1", "if_index"))),
+    "timeline": ("total", (("REPLACE(hour, ' ', 'T')", "bucket"),)),
+}
+
+
+def _hour_start(at: datetime) -> datetime:
+    at = at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
+    return at.replace(minute=0, second=0, microsecond=0)
+
+
+async def _hourly_aggregates(
+    hours: int, host_id: int | None, group_ids: Iterable[int] | None, sets: Iterable[str], limit: int
+) -> dict[str, list[dict]]:
+    """The flow sets ``sets`` over the hourly summaries of the last ``hours``
+    hours (from the start of the hour ``hours`` back), in the row shapes of
+    ``_flow_aggregates``: one statement per set."""
+    since = (_hour_start(datetime.now(UTC)) - timedelta(hours=max(1, int(hours)))).strftime(_HOUR_FMT)
+    found: dict[str, list[dict]] = {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        for name in sets:
+            dim, cols = _HOURLY_SETS[name]
+            where = "WHERE dim = ? AND hour >= ?"
+            params: list = [dim, since]
+            if host_id is not None:
+                where += " AND host_id = ?"
+                params.append(host_id)
+            where = _with_host_scope(where, params, group_ids)
+            select = ", ".join(f"{expr} AS {label}" for expr, label in cols)
+            group = ", ".join(str(i + 1) for i in range(len(cols)))
+            if name == "timeline":
+                order = " ORDER BY bucket"
+            elif name in _RANKED_SETS:
+                order = f" ORDER BY total_bytes DESC, {group} LIMIT {max(1, int(limit))}"
+            else:
+                order = ""
+            sql = (
+                f"SELECT {select}, CAST(SUM(bytes) AS BIGINT) AS total_bytes,"  # nosec B608 - trusted constants
+                " CAST(SUM(packets) AS BIGINT) AS total_packets, CAST(SUM(flows) AS BIGINT) AS flow_count"
+                f" FROM flow_hourly {where} GROUP BY {group}{order}"
+            )
+            cursor = await db.execute(sql, params)
+            rows = rows_to_list(await cursor.fetchall())
+            if name == "top_applications":
+                rows = [split_app_key(r) for r in rows]
+            found[name] = rows
+    finally:
+        await db.close()
+    return found
+
+
+async def summarize_flow_hours(
+    raw_hours: int,
+    now: datetime | None = None,
+    top_n: int = FLOW_HOURLY_TOP_N,
+    max_hours: int = FLOW_HOURLY_MAX_HOURS_PER_PASS,
+) -> int:
+    """Write the hourly summaries (``flow_hourly``) of the complete hours not
+    summarized yet, oldest first, back to the raw retention (``raw_hours``)
+    at most: for each exporter and view (``_HOURLY_DIMS``) its ``top_n``
+    biggest groups by bytes. An hour is rewritten whole in one transaction,
+    so a pass run twice (two servers) leaves one copy. Returns the number of
+    hours written; the last one is kept in ``auth_settings`` so the next pass
+    starts after it."""
+    now = now or datetime.now(UTC)
+    current = _hour_start(now)
+    last = current - timedelta(hours=1) if now - current >= FLOW_HOURLY_SETTLE else current - timedelta(hours=2)
+    earliest = current - timedelta(hours=max(1, int(raw_hours)))
+    cursor_row = await _dbcore.get_auth_setting(_FLOW_HOURLY_CURSOR) or {}
+    start = earliest
+    try:
+        done = datetime.strptime(str(cursor_row.get("done_through") or ""), _HOUR_FMT).replace(tzinfo=UTC)
+        start = max(earliest, done + timedelta(hours=1))
+    except ValueError:
+        pass
+    hours: list[datetime] = []
+    at = start
+    while at <= last and len(hours) < max(1, int(max_hours)):
+        hours.append(at)
+        at += timedelta(hours=1)
+    if not hours:
+        return 0
+    top = max(1, int(top_n))
+    db = await _dbcore.get_db()
+    try:
+        for hour in hours:
+            text = hour.strftime(_HOUR_FMT)
+            lower, lower_params = _time_compare("received_at", ">=", hour)
+            upper, upper_params = _time_compare("received_at", "<", hour + timedelta(hours=1))
+            await db.execute("DELETE FROM flow_hourly WHERE hour = ?", (text,))
+            for dim, (k1, k2, n1, n2) in _HOURLY_DIMS.items():
+                await db.execute(
+                    f"""INSERT INTO flow_hourly
+                           (hour, exporter_ip, host_id, dim, key1, key2, num1, num2, bytes, packets, flows)
+                        SELECT ?, exporter_ip, host_id, ?, key1, key2, num1, num2, b, p, n FROM (
+                            SELECT exporter_ip, MAX(host_id) AS host_id,
+                                   COALESCE({k1}, '') AS key1, COALESCE({k2}, '') AS key2,
+                                   COALESCE({n1}, 0) AS num1, COALESCE({n2}, 0) AS num2,
+                                   COALESCE(SUM(bytes), 0) AS b, COALESCE(SUM(packets), 0) AS p, COUNT(*) AS n,
+                                   ROW_NUMBER() OVER (PARTITION BY exporter_ip ORDER BY SUM(bytes) DESC NULLS LAST)
+                                       AS rn
+                            FROM flow_records WHERE {lower} AND {upper}
+                            GROUP BY exporter_ip, 3, 4, 5, 6
+                        ) t WHERE rn <= ?""",  # nosec B608 - trusted constants of _HOURLY_DIMS
+                    (text, dim, *lower_params, *upper_params, top),
+                )
+            await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+    await _dbcore.set_auth_setting(_FLOW_HOURLY_CURSOR, {"done_through": hours[-1].strftime(_HOUR_FMT)})
+    return len(hours)
+
+
+async def cleanup_old_flow_hourly(days: int) -> int:
+    """Delete hourly summaries of hours more than ``days`` ago
+    (``summary_retention_days``)."""
+    cutoff = (_hour_start(datetime.now(UTC)) - timedelta(days=max(1, int(days)))).strftime(_HOUR_FMT)
+    return await _dbcore.chunked_delete("flow_hourly", "hour < ?", (cutoff,))
+
+
+# ── Application names ───────────────────────────────────────────────────────
+
+# Most user application definitions (each is checked per record a view reads).
+FLOW_APP_DEFINITIONS_MAX = 200
+
+
+async def upsert_flow_application_names(entries: Iterable[tuple[str, str, str, str]]) -> int:
+    """Store application names exporters sent: ``(exporter_ip,
+    application_id, name, description)`` each. Returns the rows written."""
+    clean = {
+        (str(e)[:64], str(a)[:64]): (str(n or "")[:128], str(d or "")[:255])
+        for e, a, n, d in entries
+        if e and a and (n or d)
+    }
+    if not clean:
+        return 0
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    db = await _dbcore.get_db()
+    try:
+        await db.executemany(
+            """INSERT INTO flow_applications (exporter_ip, application_id, name, description, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (exporter_ip, application_id) DO UPDATE SET
+                   name = EXCLUDED.name, description = EXCLUDED.description,
+                   updated_at = EXCLUDED.updated_at""",
+            [(e, a, n, d, now) for (e, a), (n, d) in sorted(clean.items())],
+        )
+        await db.commit()
+        return len(clean)
+    finally:
+        await db.close()
+
+
+async def get_flow_application_names(application_ids: Iterable[str]) -> dict[str, dict[str, str]]:
+    """``{application_id: {"name", "description"}}`` from any exporter that
+    named it (the newest name wins); IDs nobody named are missing."""
+    ids = sorted({str(a) for a in application_ids if a})
+    if not ids:
+        return {}
+    placeholders = ",".join("?" * len(ids))
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT application_id, name, description FROM flow_applications
+                WHERE application_id IN ({placeholders}) AND name <> ''
+                ORDER BY updated_at, exporter_ip""",  # nosec B608 - placeholders only
+            tuple(ids),
+        )
+        found: dict[str, dict[str, str]] = {}
+        for r in await cursor.fetchall():
+            d = dict(r)
+            found[str(d["application_id"])] = {"name": str(d["name"]), "description": str(d["description"] or "")}
+        return found
+    finally:
+        await db.close()
+
+
+async def list_flow_app_definitions() -> list[dict]:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id, name, protocol, port_low, port_high, created_by, created_at FROM flow_app_definitions ORDER BY id"
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_flow_app_definitions(ids: Iterable[int]) -> dict[int, dict]:
+    wanted = sorted({int(i) for i in ids if i is not None})
+    if not wanted:
+        return {}
+    placeholders = ",".join("?" * len(wanted))
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT id, name, protocol, port_low, port_high FROM flow_app_definitions WHERE id IN ({placeholders})",  # nosec B608
+            tuple(wanted),
+        )
+        return {int(r["id"]): dict(r) for r in await cursor.fetchall()}
+    finally:
+        await db.close()
+
+
+async def create_flow_app_definition(
+    name: str, protocol: int, port_low: int, port_high: int, created_by: str = ""
+) -> int | None:
+    """Add a definition; None when ``FLOW_APP_DEFINITIONS_MAX`` are kept."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("SELECT COUNT(*) AS n FROM flow_app_definitions")
+        if int((await cursor.fetchone())["n"]) >= FLOW_APP_DEFINITIONS_MAX:
+            return None
+        cursor = await db.execute(
+            """INSERT INTO flow_app_definitions (name, protocol, port_low, port_high, created_by)
+               VALUES (?, ?, ?, ?, ?)""",
+            (name, int(protocol), int(port_low), int(port_high), created_by),
+        )
+        await db.commit()
+        return cursor.lastrowid
+    finally:
+        await db.close()
+
+
+async def update_flow_app_definition(def_id: int, name: str, protocol: int, port_low: int, port_high: int) -> bool:
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE flow_app_definitions SET name = ?, protocol = ?, port_low = ?, port_high = ? WHERE id = ?",
+            (name, int(protocol), int(port_low), int(port_high), int(def_id)),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+async def delete_flow_app_definition(def_id: int) -> bool:
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("DELETE FROM flow_app_definitions WHERE id = ?", (int(def_id),))
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+# ── Flow alert rules ────────────────────────────────────────────────────────
+
+# The columns a rule's create or update sets.
+FLOW_ALERT_RULE_FIELDS = (
+    "name",
+    "kind",
+    "match_value",
+    "match_label",
+    "direction",
+    "host_id",
+    "if_index",
+    "threshold_mbps",
+    "window_minutes",
+    "severity",
+    "enabled",
+    "channel_ids",
+)
+
+
+async def list_flow_alert_rules(enabled_only: bool = False) -> list[dict]:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        sql = """SELECT r.*, h.hostname AS hostname, h.group_id AS group_id
+                 FROM flow_alert_rules r LEFT JOIN hosts h ON h.id = r.host_id"""
+        if enabled_only:
+            sql += " WHERE r.enabled = 1"
+        cursor = await db.execute(sql + " ORDER BY r.id")
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_flow_alert_rule(rule_id: int) -> dict | None:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT r.*, h.hostname AS hostname, h.group_id AS group_id
+               FROM flow_alert_rules r LEFT JOIN hosts h ON h.id = r.host_id WHERE r.id = ?""",
+            (int(rule_id),),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+    finally:
+        await db.close()
+
+
+async def create_flow_alert_rule(fields: dict, created_by: str = "") -> int:
+    cols = [c for c in FLOW_ALERT_RULE_FIELDS if c in fields]
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"INSERT INTO flow_alert_rules ({', '.join(cols)}, created_by) VALUES ({', '.join('?' for _ in cols)}, ?)",  # nosec B608 - FLOW_ALERT_RULE_FIELDS names
+            (*(fields[c] for c in cols), created_by),
+        )
+        await db.commit()
+        return int(cursor.lastrowid)
+    finally:
+        await db.close()
+
+
+async def update_flow_alert_rule(rule_id: int, fields: dict) -> bool:
+    cols = [c for c in FLOW_ALERT_RULE_FIELDS if c in fields]
+    if not cols:
+        return False
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"UPDATE flow_alert_rules SET {', '.join(f'{c} = ?' for c in cols)}, updated_at = datetime('now') WHERE id = ?",  # nosec B608 - FLOW_ALERT_RULE_FIELDS names
+            (*(fields[c] for c in cols), int(rule_id)),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+async def delete_flow_alert_rule(rule_id: int) -> bool:
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("DELETE FROM flow_alert_rules WHERE id = ?", (int(rule_id),))
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+async def record_flow_alert_rule_value(rule_id: int, mbps: float) -> None:
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            "UPDATE flow_alert_rules SET last_mbps = ?, last_evaluated_at = datetime('now') WHERE id = ?",
+            (float(mbps), int(rule_id)),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_flow_rule_bytes(rule: dict) -> int:
+    """The bytes of the raw flow records of the last ``window_minutes`` the
+    rule ``rule`` matches: a talker (``match_value`` the address as source,
+    destination or either, ``direction``), an application (its key,
+    ``_app_key_expr``) or an interface (``host_id`` and ``if_index``,
+    entering, leaving or either); ``host_id`` keeps one exporter's flows."""
+    clauses = ["received_at >= datetime('now', ? || ' minutes')"]
+    params: list = [f"-{max(1, int(rule.get('window_minutes') or 5))}"]
+    kind = rule.get("kind")
+    direction = rule.get("direction") or "any"
+    value = str(rule.get("match_value") or "")
+    if rule.get("host_id") is not None:
+        clauses.append("host_id = ?")
+        params.append(int(rule["host_id"]))
+    if kind == "talker":
+        if direction in ("src", "dst"):
+            clauses.append(f"{direction}_ip = ?")
+            params.append(value)
+        else:
+            clauses.append("(src_ip = ? OR dst_ip = ?)")
+            params += [value, value]
+    elif kind == "application":
+        clauses.append(f"{_COMPUTED_COLUMNS['app_key']} = ?")
+        params.append(value)
+    elif kind == "interface":
+        index = int(rule.get("if_index") or 0)
+        if direction == "in":
+            clauses.append("input_if = ?")
+            params.append(index)
+        elif direction == "out":
+            clauses.append("output_if = ?")
+            params.append(index)
+        else:
+            clauses.append("(input_if = ? OR output_if = ?)")
+            params += [index, index]
+    else:
+        raise ValueError(f"unknown flow rule kind {kind!r}")
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT CAST(COALESCE(SUM(bytes), 0) AS BIGINT) AS b FROM flow_records WHERE {' AND '.join(clauses)}",  # nosec B608 - trusted fragments
+            params,
+        )
+        row = await cursor.fetchone()
+        return int(row["b"] or 0) if row else 0
+    finally:
+        await db.close()
 
 
 async def cleanup_old_flow_records(hours: int = 48) -> int:

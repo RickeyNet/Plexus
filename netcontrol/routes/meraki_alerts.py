@@ -21,11 +21,14 @@ Two ingest paths share one normaliser
 each new warning or critical alert once, server-side, like the Cato egress
 check and the topology availability tracker: on the inventory host the
 Meraki device matches (``create_monitoring_alert``, alert type
-``meraki_alert``), otherwise straight to the notification channels. A
+``meraki_alert``), otherwise as a monitoring alert with no host; either
+way its subject is the feed entry (``subject_kind`` ``vendor_alert``,
+``subject_ref`` ``meraki:<alert key>``). A
 device-down alert whose device the topology availability tracker has already
 alerted on is recorded without a second notification, and the tracker skips
 a device a Meraki alert already covers. When an alert resolves, its
-monitoring alert is acknowledged as ``auto-resolved``. Best-effort
+monitoring alert is acknowledged as ``auto-resolved``, which sends a
+recovery notice. Best-effort
 throughout: a failure is logged (exception type only) and never breaks the
 loop or the webhook response.
 
@@ -69,7 +72,7 @@ from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.meraki_topology import PROVIDER_MERAKI, _is_demo
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, read_bounded_body
-from netcontrol.routes.topology_availability import _mute_index, deliver_alert, finish_removal
+from netcontrol.routes.topology_availability import _mute_index, deliver_alert, entity_subject_ref, finish_removal
 from netcontrol.routes.vendor_alerts import SEVERITY_FILTER_RE, backoff_delay, clear_monitoring_alerts
 from netcontrol.telemetry import configure_logging
 
@@ -216,6 +219,23 @@ async def _topology_device(org_ref: int, serial: str) -> dict | None:
     return rows[0] if rows else None
 
 
+def entity_key(row: dict) -> str:
+    """The key of the Meraki device entity an alert is about
+    (``meraki:<org_ref>:device:d:<serial>``, its detail view ``?entity=``),
+    or '' for an alert of a network or organization."""
+    serial = str(row.get("device_serial") or "")
+    if not serial:
+        return ""
+    return entity_subject_ref(
+        {
+            "provider": PROVIDER_MERAKI,
+            "org_ref": int(row.get("org_ref") or 0),
+            "entity_type": "device",
+            "entity_id": f"d:{serial}",
+        }
+    )
+
+
 def _muted(row: dict, index: db.TopologyMuteIndex) -> dict | None:
     """The topology mute covering an alert row: a mute of its device
     (entity ``d:<serial>``, which a mute of the device's site covers too) or
@@ -271,7 +291,7 @@ async def _raise_alert(row: dict, index: InventoryIndex) -> tuple[str, int | Non
         return "topology", None
     host = await _host_for(row, index, tracked)
     name = str(row.get("device_name") or serial or row.get("network_name") or row.get("org_name") or "")
-    # The shared delivery: a monitoring alert on the host, else the channels.
+    # The shared delivery: a monitoring alert, on the host when there is one.
     via = await deliver_alert(
         host_id=int(host["id"]) if host else None,
         name=str(host.get("hostname") or name) if host else name,
@@ -280,6 +300,9 @@ async def _raise_alert(row: dict, index: InventoryIndex) -> tuple[str, int | Non
         message=_message(row),
         severity=severity,
         dedup_key=dedup_key(key),
+        subject_kind="vendor_alert",
+        subject_ref=f"meraki:{key}",
+        subject_name=name,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
@@ -707,7 +730,9 @@ async def list_meraki_alerts_api(
     marks the alerts of a muted device or network. ``q`` searches the name,
     message, device, network, organization and alert type; ``total`` is how
     many match before ``limit``; ``sources`` the organizations with alerts
-    (any ``org_ref``, ``q`` or ``severity`` aside)."""
+    (any ``org_ref``, ``q`` or ``severity`` aside). ``entity_key`` names the
+    Meraki device entity an alert is about ('' for none), for its detail
+    view."""
     host_ids = await readable_host_ids(request)
     rows = await db.list_meraki_alerts(
         include_resolved=include_resolved, org_ref=org_ref, limit=limit, host_ids=host_ids, search=q, severity=severity
@@ -723,6 +748,7 @@ async def list_meraki_alerts_api(
     mutes = await _mute_index(PROVIDER_MERAKI, org_ref) if rows else None
     for row in rows:
         row["muted"] = bool(mutes and _muted(row, mutes))
+        row["entity_key"] = entity_key(row)
     sources = await db.list_meraki_alert_sources(include_resolved=include_resolved, host_ids=host_ids)
     return {"alerts": rows, "total": total, "sources": sources}
 

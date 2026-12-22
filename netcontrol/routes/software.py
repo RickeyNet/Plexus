@@ -17,7 +17,10 @@ What runs what:
   version of every Cisco platform in the tracked set, synced from the
   GitHub repository security advisories of the monitored applications
   (:mod:`software_ghsa`), or generated for release series that are ending
-  or end of life (:mod:`software_eol`, source ``lifecycle``).
+  or end of life (:mod:`software_eol`, source ``lifecycle``). Cisco field
+  notices (kind ``field-notice``) are entered by hand or imported only:
+  Cisco has no public field notice feed. Every entry may name Cisco bug
+  IDs, which the overview search matches.
 * When turned on, the advisories' CVE ids are enriched from NVD (CVSS) and
   the CISA KEV catalogue (known exploited); see :mod:`software_cve`.
 * A new or reopened alert at or above the configured severity floor is
@@ -49,6 +52,8 @@ from pydantic import BaseModel, Field
 
 from netcontrol.integrations import apps as app_monitors
 from netcontrol.integrations.apc.snmp import STATUS_KIND as UPS_STATUS_KIND
+from netcontrol.integrations.pathtrace.source_user import clean_source_user
+from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.integrations.software.lifecycle import (
     MAX_WARN_DAYS,
     WARN_DAYS_SETTING,
@@ -57,12 +62,18 @@ from netcontrol.integrations.software.lifecycle import (
 )
 from netcontrol.integrations.software.psirt import OS_TYPES, PsirtApiError, PsirtClient
 from netcontrol.integrations.software.versions import (
+    ADVISORY_KINDS,
+    EVERY_VERSION,
+    FIELD_NOTICE,
     PLATFORMS,
     SEVERITIES,
     UPS_FIRMWARE_PLATFORM,
+    advisory_matches_search,
     classify_host,
     compare_versions,
     find_advisory_matches,
+    normalize_bug_ids,
+    normalize_field_notice_id,
     normalize_severity,
     severity_at_least,
     snapshot_device_key,
@@ -129,6 +140,10 @@ _ADVISORY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,119}$")
 # Alert severities the notification channels know.
 _NOTIFY_SEVERITY = {"critical": "critical", "high": "critical", "medium": "warning", "low": "info", "info": "info"}
 _MAX_IMPORT = 1000
+# The open alerts the overview lists, most severe first; with a search they
+# are filtered from every open alert first.
+_OVERVIEW_ALERT_LIMIT = 500
+_SEARCH_ALERT_LIMIT = 100_000
 
 # The /api/software/overview payload per (platform, search, source) query, for
 # unrestricted callers only: a scoped caller's payload is filtered by its
@@ -180,6 +195,11 @@ class AdvisoryBody(BaseModel):
     # it; "default": enrichment may set it. Omitted: inferred (see
     # ``_severity_source``).
     severity_source: Literal["admin", "default"] | None = None
+    # "field-notice": a Cisco field notice, whose ID is its FN number. On an
+    # edit, omitted keeps the stored kind.
+    kind: Literal["advisory", "field-notice"] = "advisory"
+    # Cisco bug IDs (CSCwf67316). On an edit, omitted keeps the stored ones.
+    bug_ids: list[str] = Field(default_factory=list, max_length=200)
 
 
 class AdvisoryImportBody(BaseModel):
@@ -208,12 +228,16 @@ class SettingsBody(BaseModel):
     # The Plexus server's address on its network, where the connectivity
     # check's path traces start ("" clears it).
     connectivity_source_address: str | None = Field(default=None, max_length=64)
+    # The user the network knows the server's traffic by (a name or an
+    # e-mail), whom the traces are from ("" clears it).
+    connectivity_source_user: str | None = Field(default=None, max_length=256)
 
 
 class SourcesCheckBody(BaseModel):
-    # Replaces (and is saved as) the stored source address; omitted uses it,
-    # "" clears it.
+    # Replace (and are saved as) the stored source address and user; omitted
+    # uses the stored one, "" clears it.
     source_address: str | None = Field(default=None, max_length=64)
+    source_user: str | None = Field(default=None, max_length=256)
 
 
 def _severity_source(body: AdvisoryBody, existing: dict | None, severity: str) -> str:
@@ -231,11 +255,27 @@ def _severity_source(body: AdvisoryBody, existing: dict | None, severity: str) -
     return str(existing.get("severity_source") or "default")
 
 
-def _clean_advisory(body: AdvisoryBody) -> dict[str, Any]:
-    advisory_id = body.advisory_id.strip()
-    if not _ADVISORY_ID_RE.match(advisory_id):
+def _clean_advisory(body: AdvisoryBody, kind: str | None = None) -> dict[str, Any]:
+    """The catalogue entry of an administrator's create, edit or import, of
+    ``kind`` (default: the body's). A field notice's ID is its ``FN``
+    number; bug IDs are stored in Cisco's spelling, each once."""
+    kind = kind or body.kind
+    if kind == FIELD_NOTICE:
+        advisory_id = normalize_field_notice_id(body.advisory_id)
+        if not advisory_id:
+            raise HTTPException(
+                status_code=400, detail="advisory_id must be a Cisco field notice number such as FN74035"
+            )
+    else:
+        advisory_id = body.advisory_id.strip()
+        if not _ADVISORY_ID_RE.match(advisory_id):
+            raise HTTPException(
+                status_code=400, detail="advisory_id may only contain letters, digits, '.', '_', ':' and '-'"
+            )
+    bug_ids, invalid = normalize_bug_ids(body.bug_ids)
+    if invalid:
         raise HTTPException(
-            status_code=400, detail="advisory_id may only contain letters, digits, '.', '_', ':' and '-'"
+            status_code=400, detail=f"Bug ID {invalid[0][:40]!r} is not a Cisco bug ID such as CSCwf67316"
         )
     platform = body.platform.strip().lower()
     if platform and platform not in PLATFORMS:
@@ -247,6 +287,11 @@ def _clean_advisory(body: AdvisoryBody) -> dict[str, Any]:
         problem = validate_version_spec(spec)
         if problem:
             raise HTTPException(status_code=400, detail=f"Affected version {spec!r}: {problem}")
+    if EVERY_VERSION in specs and not platform and not body.product_match.strip():
+        # "*" alone with nothing else would match every device Plexus tracks.
+        raise HTTPException(
+            status_code=400, detail="An affected version of * (every version) needs a platform or a model"
+        )
     url = body.url.strip()
     if url and not url.lower().startswith(("https://", "http://")):
         raise HTTPException(status_code=400, detail="url must start with https:// or http://")
@@ -265,6 +310,8 @@ def _clean_advisory(body: AdvisoryBody) -> dict[str, Any]:
         "published": body.published.strip(),
         "summary": body.summary.strip(),
         "enabled": body.enabled,
+        "kind": kind,
+        "bug_ids": bug_ids,
     }
 
 
@@ -278,8 +325,8 @@ async def _settings() -> dict[str, str]:
 
 def _admin_settings(raw: dict[str, str]) -> dict[str, Any]:
     """The settings view of the admin settings routes: the public view and
-    the connectivity check's source address (the server's own address,
-    kept out of the overview every reader gets)."""
+    the connectivity check's source address and user (the server's own
+    address and identity, kept out of the overview every reader gets)."""
     return {**_public_settings(raw), **software_connectivity.public_settings(raw)}
 
 
@@ -320,7 +367,9 @@ async def collect_software_entries() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     claimed_hosts: set[int] = set()
     for org_ref, snapshot in await latest_snapshots():
-        provider = str(snapshot.get("provider") or "meraki")
+        # A snapshot stored under a legacy key (migration 0070 renamed the
+        # stored rows, not the snapshots) keys its devices as the current one.
+        provider = provider_key(snapshot.get("provider")) or "meraki"
         org_name = str((snapshot.get("org") or {}).get("name") or "")
         for device in snapshot_devices(snapshot, provider):
             host_id = device.get("host_id")
@@ -411,13 +460,19 @@ async def _notify(alerts: list[dict], raw_settings: dict[str, str]) -> int:
         advisory = advisories.get(alert["advisory_id"]) or {}
         label = PLATFORMS.get(device.get("platform") or "", PLATFORMS["other"])["label"]
         fixed = advisory.get("fixed_versions") or []
+        bug_ids = advisory.get("bug_ids") or []
+        entry = alert["advisory_id"]
+        if advisory.get("kind") == FIELD_NOTICE:
+            entry = f"field notice {entry}"
         message = (
             f"{device.get('name') or alert['device_key']} ({device.get('model') or 'unknown model'}) runs "
-            f"{label} {device.get('version') or '?'}, affected by {alert['advisory_id']}: "
+            f"{label} {device.get('version') or '?'}, affected by {entry}: "
             f"{advisory.get('title') or alert['advisory_id']} [{alert['severity']}]"
         )
         if fixed:
             message += f" - fixed in {', '.join(fixed[:3])}"
+        if bug_ids:
+            message += f" - bug IDs {', '.join(bug_ids[:3])}"
         if advisory.get("known_exploited"):
             added = advisory.get("kev_date_added")
             message += " - known exploited (CISA KEV" + (f", added {added})" if added else ")")
@@ -603,17 +658,22 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
                     if exc.status_code in (401, 403):
                         break
                     continue
-                platform = _PLATFORM_OF_OS_TYPE[os_type]
+                os_platform = _PLATFORM_OF_OS_TYPE[os_type]
                 for advisory in advisories:
                     existing = await db.get_software_advisory(advisory["advisory_id"])
-                    if existing and existing.get("platform") not in ("", platform):
-                        platform = ""  # affects more than one platform: match on version only
+                    platform = os_platform
+                    if existing and existing.get("platform") != os_platform:
+                        # Answered for more than one platform (now or by an
+                        # earlier sync): match on version only, and stay so.
+                        platform = ""
                     await db.upsert_software_advisory(
                         {
                             **advisory,
                             "source": "cisco-psirt",
                             "platform": platform,
                             "affected_versions": [version],
+                            # Cisco's bugIDs in its spelling; merged across versions.
+                            "bug_ids": normalize_bug_ids(advisory.get("bug_ids") or [])[0],
                             # Cisco's Security Impact Rating: enrichment keeps it.
                             "severity_source": "vendor",
                         },
@@ -756,17 +816,39 @@ async def software_overview_api(
     return json_response(request, payload)
 
 
+def _search_catalogue(
+    search: str, devices: list[dict], open_alerts: list[dict], advisories: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    """The open alerts and catalogue entries an overview ``search`` shows:
+    the alerts of the ``devices`` it found (already narrowed to what the
+    caller may read), and the entries it names (ID, title, CVE or Cisco bug
+    ID) or that have one of those alerts."""
+    shown = {device["device_key"] for device in devices}
+    alerts = [alert for alert in open_alerts if alert["device_key"] in shown]
+    alerted = {alert["advisory_id"] for alert in alerts}
+    entries = [
+        entry for entry in advisories if entry["advisory_id"] in alerted or advisory_matches_search(entry, search)
+    ]
+    return alerts[:_OVERVIEW_ALERT_LIMIT], entries
+
+
 async def _overview_payload(request: Request, raw: dict, platform: str, search: str, source: str) -> dict:
-    """The overview of the tracked software the caller of ``request`` may read."""
+    """The overview of the tracked software the caller of ``request`` may read.
+
+    ``platform``, ``source`` and ``search`` narrow the device list; a
+    ``search`` also finds the devices with an open alert for an advisory or
+    field notice whose ID, CVE or Cisco bug ID it names, and narrows the
+    alert and catalogue lists to what it found (``_search_catalogue``)."""
     scope_kwargs: dict[str, Any] = await group_filter(request)
     filters = bool(platform or search or source)
+    searching = bool(search.strip())
 
     async def _versions() -> tuple[list[dict], list[dict] | None]:
         if not filters:
             return await db.list_software_versions(), None
         every_row, matching = await asyncio.gather(
             db.list_software_versions(),
-            db.list_software_versions(platform=platform, source=source, search=search),
+            db.list_software_versions(platform=platform, source=source, search=search, match_advisories=True),
         )
         return every_row, matching
 
@@ -776,11 +858,18 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         db.count_open_alerts_by_device(),
         db.software_alert_summary(**scope_kwargs),
         db.list_software_advisories(),
-        db.list_software_alerts(include_resolved=False, **scope_kwargs),
+        db.list_software_alerts(
+            include_resolved=False,
+            limit=_SEARCH_ALERT_LIMIT if searching else _OVERVIEW_ALERT_LIMIT,
+            **scope_kwargs,
+        ),
         db.list_recent_version_changes(50, **scope_kwargs),
     )
     every = await _readable_devices(request, tracked)
     filtered = every if filtered_rows is None else await _readable_devices(request, filtered_rows)
+    catalogue = advisories
+    if searching:
+        open_alerts, catalogue = _search_catalogue(search, filtered, open_alerts, advisories)
     spread = version_spread(every)
     newest = {entry["platform"]: entry["newest_version"] for entry in spread}
     lifecycle = await device_statuses(every, all_devices=tracked)
@@ -816,6 +905,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
             "alerts_by_severity": by_severity,
             "advisories": len(advisories),
             "enabled_advisories": sum(1 for a in advisories if a["enabled"]),
+            # Of the catalogue entries above, the Cisco field notices.
+            "field_notices": sum(1 for a in advisories if a["kind"] == FIELD_NOTICE),
             "sources": sources,
             # Devices per end-of-life status of the series they run.
             "lifecycle": status_counts(list(lifecycle.values())),
@@ -828,7 +919,9 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         "severities": list(SEVERITIES),
         "devices": filtered,
         "alerts": open_alerts,
-        "advisories": advisories,
+        "advisories": catalogue,
+        # The whole catalogue's size, before a search narrowed ``advisories``.
+        "advisories_total": len(advisories),
         "changes": changes,
         "settings": _public_settings(raw),
     }
@@ -867,8 +960,21 @@ async def software_history_api(
 
 @router.get("/api/software/advisories")
 @scope_exempt("the shared advisory catalogue: no host or inventory group data")
-async def list_advisories_api():
-    return {"advisories": await db.list_software_advisories()}
+async def list_advisories_api(
+    kind: str = Query(default="", max_length=20),
+    search: str = Query(default="", max_length=200),
+):
+    """The catalogue; ``kind`` (``advisory`` or ``field-notice``) keeps one
+    kind, ``search`` the entries whose ID, title, CVE or bug ID it names."""
+    if kind and kind not in ADVISORY_KINDS:
+        raise HTTPException(status_code=400, detail="kind must be 'advisory' or 'field-notice'")
+    return {
+        "advisories": [
+            entry
+            for entry in await db.list_software_advisories()
+            if (not kind or entry["kind"] == kind) and advisory_matches_search(entry, search)
+        ]
+    }
 
 
 @router.post("/api/software/advisories", status_code=201)
@@ -889,7 +995,7 @@ async def create_advisory_api(body: AdvisoryBody, request: Request):
         "software",
         "advisory_create",
         user=_session_user(request),
-        detail=f"advisory={advisory['advisory_id']} severity={advisory['severity']}",
+        detail=f"advisory={advisory['advisory_id']} kind={advisory['kind']} severity={advisory['severity']}",
         correlation_id=_corr_id(request),
     )
     return {"advisory": stored, "alerts": alerts}
@@ -902,7 +1008,11 @@ async def update_advisory_api(advisory_id: str, body: AdvisoryBody, request: Req
     existing = await db.get_software_advisory(advisory_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Advisory not found")
-    advisory = _clean_advisory(body)
+    # A body without ``kind`` or ``bug_ids`` (an older client) keeps the stored ones.
+    kind = body.kind if "kind" in body.model_fields_set else existing.get("kind")
+    advisory = _clean_advisory(body, kind)
+    if "bug_ids" not in body.model_fields_set:
+        del advisory["bug_ids"]
     if advisory["advisory_id"] != advisory_id:
         raise HTTPException(status_code=400, detail="advisory_id cannot be changed")
     advisory["source"] = existing.get("source") or "manual"
@@ -1054,13 +1164,15 @@ async def update_settings_api(body: SettingsBody, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     values.update(software_ghsa.settings_update(body.ghsa_enabled))
-    if body.connectivity_source_address is not None:
-        try:
+    try:
+        if body.connectivity_source_address is not None:
             values[software_connectivity.SOURCE_ADDRESS_SETTING] = software_connectivity.clean_source_address(
                 body.connectivity_source_address
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if body.connectivity_source_user is not None:
+            values[software_connectivity.SOURCE_USER_SETTING] = clean_source_user(body.connectivity_source_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await db.set_software_settings(values)
     _overview_changed()
     if WARN_DAYS_SETTING in values:
@@ -1095,24 +1207,34 @@ async def test_psirt_api():
 async def check_sources_api(request: Request, body: SourcesCheckBody | None = None):
     """Check whether each advisory feed can be reached from this server, stage
     by stage (``software_connectivity``); the answer waits for it. A given
-    ``source_address`` is saved as the stored one."""
+    ``source_address`` or ``source_user`` is saved as the stored one."""
     raw = await _settings()
-    stored = raw.get(software_connectivity.SOURCE_ADDRESS_SETTING) or ""
-    source = stored
-    if body is not None and body.source_address is not None:
-        try:
+    source = raw.get(software_connectivity.SOURCE_ADDRESS_SETTING) or ""
+    source_user = raw.get(software_connectivity.SOURCE_USER_SETTING) or ""
+    try:
+        if body is not None and body.source_address is not None:
             source = software_connectivity.clean_source_address(body.source_address)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if source != stored:
-            await db.set_software_settings({software_connectivity.SOURCE_ADDRESS_SETTING: source})
-    report = await software_connectivity.check_sources(raw, source, scope=await request_scope(request))
+        if body is not None and body.source_user is not None:
+            source_user = clean_source_user(body.source_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    given = {
+        software_connectivity.SOURCE_ADDRESS_SETTING: source,
+        software_connectivity.SOURCE_USER_SETTING: source_user,
+    }
+    await db.set_software_settings({key: value for key, value in given.items() if value != (raw.get(key) or "")})
+    report = await software_connectivity.check_sources(
+        raw, source, source_user=source_user, scope=await request_scope(request)
+    )
     counts = report["counts"]
     await _audit(
         "software",
         "sources_check",
         user=_session_user(request),
-        detail=f"source={source or '-'} ok={counts['ok']} warn={counts['warn']} fail={counts['fail']}",
+        detail=(
+            f"source={source or '-'} source_user={source_user or '-'} "
+            f"ok={counts['ok']} warn={counts['warn']} fail={counts['fail']}"
+        ),
         correlation_id=_corr_id(request),
     )
     return report

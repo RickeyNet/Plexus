@@ -462,9 +462,9 @@ _NODES = [
 ]
 
 
-def _asa_hosts():
+def _asa_hosts(config: str = ASA_CONFIG):
     # Without OSPF, the configured routes are all the routes: the default decides.
-    static_only = ASA_CONFIG.replace("router ospf 1\n network 10.1.0.0 255.255.255.0 area 0\n", "")
+    static_only = config.replace("router ospf 1\n network 10.1.0.0 255.255.255.0 area 0\n", "")
     fw = forwarding_for_host(
         {"ip_address": "10.1.0.1", "device_type": "cisco_asa"}, [], None, [], config_backup={"config_text": static_only}
     )
@@ -531,3 +531,123 @@ def test_trace_through_an_asa():
     across = tracer.trace("10.2.0.20", "10.3.0.20", protocol="tcp", port=22)
     deny = next(i for i in across["request"]["hops"][0]["items"] if i["status"] == "blocked")
     assert deny["where"] == SECURITY_LEVELS and "inter-interface" in deny["text"]
+
+
+# ── Users ────────────────────────────────────────────────────────────────────
+
+# User object groups: a user is DOMAIN\name, a directory group DOMAIN\\name.
+_USER_GROUPS = r"""object-group user ADMINS
+ description On-call admins
+ user LOCAL\admin
+ user EXAMPLE\alice
+ group-object ONCALL
+object-group user ONCALL
+ user EXAMPLE\carol
+object-group user STAFF
+ user EXAMPLE\dave
+ user-group EXAMPLE\\Staff
+object-group user LOOP
+ group-object LOOP
+"""
+
+
+def _with_users(*entries: str) -> str:
+    """ASA_CONFIG with the user object groups, and ``entries`` in inside_in before its last deny."""
+    first = "access-list inside_in remark Web out\n"
+    last = "access-list inside_in extended deny ip any any log\n"
+    config = ASA_CONFIG.replace(first, _USER_GROUPS + first)
+    return config.replace(last, "".join(f"access-list inside_in extended {e}\n" for e in entries) + last)
+
+
+def test_user_arguments_are_identity_criteria_and_security_groups_stay_unresolved():
+    arguments = [
+        r"user EXAMPLE\alice",
+        r"user-group EXAMPLE\\Staff",
+        "object-group-user ADMINS",
+        "object-group-user STAFF",
+        "object-group-user LOOP",
+        "object-group-user NOWHERE",
+        "user any",
+        "user none",
+        "security-group name Contractors",
+    ]
+    config = parse_config(_with_users(*(f"permit tcp {a} any any eq 2222" for a in arguments)))
+    entries = [e for e in _entries(config, "inside_in") if e.dst_ports == "2222"]
+    # Each stays unresolved as it always was: a trace from no user cannot decide it.
+    assert [e.unresolved for e in entries] == [[a] for a in arguments]
+    assert all(e.src == [ANY] for e in entries)
+    found = [[(c["kind"], c["value"], c.get("keys"), c.get("why")) for c in e.src_users] for e in entries]
+    assert found == [
+        [("user", "EXAMPLE\\alice", ["example\\alice"], None)],
+        # The double backslash separates a group's domain: the directory's name has one.
+        [("users_group", "EXAMPLE\\Staff", None, None)],
+        # The users of the group and of the groups it nests.
+        [("users_group", "ADMINS", ["example\\alice", "example\\carol", "local\\admin"], None)],
+        # A group that holds a directory group may hold anyone, beside its own users.
+        [
+            ("users_group", "STAFF", ["example\\dave"], None),
+            ("users_group", "STAFF", None, "which holds user-group EXAMPLE\\Staff, whose members are not collected"),
+        ],
+        [("users_group", "LOOP", None, "which holds object-group LOOP, which is not read")],
+        [("users_group", "NOWHERE", None, "which is not in the configuration")],
+        [("known_user", "any", None, None)],
+        [("unknown_user", "none", None, None)],
+        # A TrustSec security group is not a user.
+        [],
+    ]
+    assert entries[0].src_users[0]["email_unknown"] is True
+
+
+def _ssh_from(tracer, user: str | None = None) -> tuple[str, str, str]:
+    """``(verdict, status, text)`` of inside_in for TCP 2222 from the inside network to the partner network."""
+    result = tracer.trace("10.1.0.20", "172.16.5.10", source_node=7, protocol="tcp", port=2222, source_user=user)
+    item = _item(result["request"]["hops"][0], "ACL inside_in in on inside")
+    return result["verdict"], item["status"], item["text"]
+
+
+def test_trace_from_a_user_decides_the_user_argument():
+    tracer = _asa_hosts(_with_users(r"permit tcp user EXAMPLE\alice any any eq 2222"))
+    # Asked about no user: unknown, as it always was.
+    verdict, status, text = _ssh_from(tracer)
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("also matches on user EXAMPLE\\alice, which Plexus cannot evaluate.")
+
+    # That user, with the domain or without it: allowed.
+    for user in ("alice", "example\\Alice"):
+        verdict, status, text = _ssh_from(tracer, user)
+        assert (verdict, status) == ("allowed", "ok") and text.endswith("on user EXAMPLE\\alice.")
+    # Another user, or alice of another domain: the last entry denies it.
+    for user in ("bob", "corp\\alice"):
+        verdict, status, _text = _ssh_from(tracer, user)
+        assert (verdict, status) == ("blocked", "blocked")
+    # The ASA knows no e-mail address: unknown.
+    verdict, _status, text = _ssh_from(tracer, "alice@example.com")
+    assert verdict == "unknown" and text.endswith(
+        "it names user EXAMPLE\\alice, whose e-mail address is not collected."
+    )
+
+
+def test_trace_from_a_user_decides_user_keywords_and_object_groups():
+    anyone = _asa_hosts(_with_users("permit tcp user any any any eq 2222"))
+    assert _ssh_from(anyone)[0] == "unknown" and _ssh_from(anyone, "bob")[0] == "allowed"
+    # user none is traffic from an address mapped to no user: never a user's.
+    nobody = _asa_hosts(_with_users("permit tcp user none any any eq 2222"))
+    assert _ssh_from(nobody, "bob")[:2] == ("blocked", "blocked")
+
+    admins = _asa_hosts(_with_users("permit tcp object-group-user ADMINS any any eq 2222"))
+    verdict, _status, text = _ssh_from(admins, "carol")
+    assert verdict == "allowed" and text.endswith("It matches user carol on object-group-user ADMINS.")
+    assert _ssh_from(admins, "bob")[0] == "blocked"
+
+    staff = _asa_hosts(_with_users("permit tcp object-group-user STAFF any any eq 2222"))
+    assert _ssh_from(staff, "dave")[0] == "allowed"
+    verdict, _status, text = _ssh_from(staff, "bob")
+    assert verdict == "unknown" and text.endswith(
+        "may match user bob: it names object-group-user STAFF, which holds user-group EXAMPLE\\Staff, "
+        "whose members are not collected."
+    )
+    group = _asa_hosts(_with_users(r"permit tcp user-group EXAMPLE\\Staff any any eq 2222"))
+    verdict, _status, text = _ssh_from(group, "bob")
+    assert verdict == "unknown" and text.endswith(
+        "it names user-group EXAMPLE\\\\Staff, whose members are not collected."
+    )

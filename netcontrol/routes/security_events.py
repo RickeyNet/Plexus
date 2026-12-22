@@ -38,7 +38,9 @@ feed (``netcontrol.routes.vendor_alerts.record_security``, per site).
 
 ``GET /api/monitoring/security-events`` lists the events (monitoring
 access; object scope: a scoped caller sees the events of the hosts it may
-read only, never those of a device that is no inventory host).
+read only, never those of a device that is no inventory host). Each event
+carries ``in_inventory`` and the ``alert`` it counted on
+(``netcontrol.event_alerts.attach_security_alerts``).
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from typing import Any, Literal
 import routes.database as db
 from fastapi import APIRouter, Query, Request
 
+from netcontrol.event_alerts import attach_security_alerts
 from netcontrol.integrations.traffic import parse_time, store_time
 from netcontrol.object_scope import readable_host_ids, require_host, scoped
 from netcontrol.routes.topology_availability import PROVIDER_LABELS, deliver_alert
@@ -314,6 +317,7 @@ async def list_security_events_api(
     if host_id is not None:
         await require_host(request, host_id)
     since = store_time(datetime.now(UTC) - timedelta(hours=hours))
+    readable = await readable_host_ids(request)
     found = await db.list_security_events(
         provider=provider,
         org_ref=org_ref,
@@ -323,8 +327,9 @@ async def list_security_events_api(
         action=action,
         since=since,
         search=q,
-        host_ids=await readable_host_ids(request),
+        host_ids=readable,
         limit=limit,
         offset=offset,
     )
+    found["events"] = await attach_security_alerts(found.get("events") or [], readable)
     return {**found, "since": since, "hours": hours, "limit": limit, "offset": offset}

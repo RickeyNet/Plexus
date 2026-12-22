@@ -52,6 +52,10 @@ The map shows the most recent collection until you run another.
   is reported as not collected (in the collection report and in the
   **Policies not collected** row of the **Cato Cloud** node) and everything
   else still loads.
+- **Default remote user range** (optional): the account's **Default IP
+  Range** under **Access > IP Allocation Policy**, which the API does not
+  report. IPAM lists it as a VPN pool and counts the remote users in it;
+  left empty, Cato's default `10.41.0.0/16` is assumed. See [IPAM](#ipam).
 
 The key is stored encrypted and is never returned by the API or shown in the
 UI again.
@@ -158,7 +162,8 @@ addresses a network rule with route NAT leaves from.
 A flow that leaves the Cato Cloud for the internet is routed by the first
 enabled INTERNET network rule that matches it on addresses: its source
 (sites, ranges, users, users groups, groups, resolved as the firewall rules
-are), its destination and the address part of its application field
+are; for a trace from a user, its users and users groups decided for that
+user), its destination and the address part of its application field
 (global IP ranges, groups of addresses, custom services, custom applications
 defined by destination IP or port). An exception of the rule that matches
 excludes it. The path trace shows the rule at the Cato Cloud hop with the
@@ -276,6 +281,15 @@ users group whose members were not read in full, an FQDN or IP range
 container, a host, an application, a category, a country) makes a rule that
 may match *not decided*, never allowed.
 
+A trace from a user (a name or e-mail, as the Software page's **Check
+connectivity** asks for) decides the users and users groups a rule's
+source names for that user instead of by address: a user by its id, name
+and e-mail, a users group by its members', from any address, and a users
+group none of whose members is connected matches its members too. A users
+group whose members were not read stays *not decided*. The Network Rules
+are decided the same way, so the egress address is the one the user's
+rule gives; see [path-trace.md](path-trace.md#user-and-users-group-criteria).
+
 A trace to an internet application or a domain (for example a remote user
 to `YouTube`) decides the Internet firewall rules that name applications,
 app categories, custom applications, domains and FQDNs, the WAN firewall's
@@ -391,6 +405,8 @@ A Cato site that connects to AWS is joined to the AWS side of the map by
 public address: a vSocket to its instance, an IPsec site to the AWS VPN
 gateway it terminates on. See [aws-topology.md](aws-topology.md).
 
+### IPAM
+
 The network ranges each site has configured also appear on the **IPAM** page
 as subnets used by **Cato**, with their VLAN tag and site, and a range two
 sites both hold, or that sits inside a VPC, is listed under **Overlapping
@@ -401,10 +417,72 @@ lookup lists for the site that its configuration does not have stays on the
 map, in the search and in Path Mode, but is not an IPAM subnet. A site whose
 configuration was not read keeps every range in IPAM. The ranges of the
 **Dynamic IP allocation** policy (its enabled rules, when the policy is
-enabled) are the remote users' address pools: the Cato Cloud lists them in a
-**VPN address pools** table and IPAM as VPN pools. The account's default
-remote user range, outside any rule, is not read by the API calls Plexus
-makes, so it is not listed.
+enabled) and the account's default remote user range are the remote users'
+address pools: the Cato Cloud lists them in a **VPN address pools** table and
+IPAM as VPN pools (**VPN pool** and the range's name). The default range is
+the **Default IP Range** under **Access > IP Allocation Policy**: the range
+of the users no rule matches. No Cato API query returns it, so enter it as
+**Default remote user range** in the source's settings (one or more IPv4
+networks separated by commas); its pool is **VPN pool Default range**. Left
+empty, Plexus assumes Cato's documented default, `10.41.0.0/16`, as long as
+the remote users are collected, and names the pool **VPN pool Default range
+(assumed)**: this is not checked against your account. The default range is
+listed whether or not the Dynamic IP allocation policy was read or is
+enabled; a network a rule also allocates from keeps the rule's row. When a
+connected user's VPN IP lies in no pool Plexus knows and is no SDP static
+IP, the collection report warns how many users that is (no address is
+named) and asks you to set the default range. Like any collection warning
+it makes the collection finish as **partial**; the map, IPAM and
+availability tracking are not affected.
+
+### Addresses in use in IPAM
+
+Each collection also tells IPAM which addresses are in use. They are stored
+as the leases of a DHCP server named after the source, *<source name>
+(Cato)*, on the IPAM page's **DHCP Servers** list (provider **Cato**). The
+first collection creates the server and every collection replaces its
+leases; it cannot be synced or added by hand. The leases are:
+
+- each connected remote user whose VPN IP lies in a VPN pool (*active*,
+  named after the user's device, with the user and the PoP);
+- each enabled rule of an enabled **SDP static IP allocation** policy
+  (*static*), unless a connected user holds the address;
+- each site's known hosts: a DHCP lease (*DYNAMIC*) is *active* until it
+  expires, a reservation (*RESERVED*) *static*, and a host Cato gives no
+  allocation type (*NA*, *UNKNOWN*) is *active* when Cato saw it in the
+  last 7 days (IPAM's seen window) and left out otherwise;
+- each site's static hosts (*static*).
+
+IPAM counts them as addresses seen in use, in the subnet list and the
+subnet drill-down (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+The drill-down names the holder of each: "Cato remote user" and "Cato
+static IP allocation" with the user, "Cato known host" or "Cato static
+host".
+The ranges they fill are the server's scopes, which
+[DHCP pool utilization](monitoring.md#dhcp-pool-utilization) tracks and
+alerts on: each site network range whose DHCP type is **DHCP range** (its
+first to last address; a range on the account default, on a relay or with
+DHCP disabled has no scope, and neither has a site whose known hosts were
+not read), and each IPv4 VPN pool of up to 16,777,216 addresses when the
+remote users were collected. The **Cato Cloud** node's **IPAM addresses in
+use** section says what the collection stored. Nothing changes when
+neither the remote users nor the site configuration were collected.
+Disable the server in IPAM to stop storing them. Deleting the source keeps
+the server and its leases; delete it from IPAM. The sample account stores
+nothing.
+
+Not checked against a live account:
+
+- A user's VPN IP is the `internalIP` field of `accountSnapshot`, which
+  Cato's schema describes as the address of the PoP the Client is connected
+  to; Plexus takes it as the address the user was given (the other address
+  field, `remoteIP`, is the Client's public address). An address in no
+  known pool is not stored.
+- A VPN pool's addresses are taken to be the network less its network and
+  broadcast addresses, as IPAM counts a subnet: Cato does not document which
+  addresses of a range it hands out.
+- A range's use counts the known hosts Plexus read, at most 1000 a site.
 
 ## What is collected
 
@@ -562,8 +640,10 @@ that comes back. A warning alerts once while it stays open: as a
 `cato_shared_host` monitoring alert when the finding's address (one
 affected host, or the next hop) is an inventory host (acknowledged as
 `auto-resolved` when the finding resolves or turns informational), otherwise
-straight to the notification channels. Informational findings are listed,
-never alerted.
+as the same alert with no device, about the finding (listed on the Alerts tab
+as "Integration <name>" for users not limited to inventory groups). Either
+way its notices are on the alert's timeline and its resolve sends a recovery
+notice. Informational findings are listed, never alerted.
 
 **System range.** The default is Cato's `10.254.254.0/24`. An account that
 changed it in the Cato Management Application sets the environment variable
@@ -580,7 +660,7 @@ deep: what a vSocket does with the tunnel past its LAN interface is Cato's.
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: Sockets and IPsec sites (devices), sites (from their connectivity status: connected is up, degraded is degraded, disconnected is down), Socket WAN uplinks and the Socket and IPsec site tunnels. Remote users, PoPs and the Cato Cloud are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: Sockets and IPsec sites (devices), sites (from their connectivity status: connected is up, degraded is degraded, disconnected is down), Socket WAN uplinks and the Socket and IPsec site tunnels. Remote users, PoPs and the Cato Cloud are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 Between collections, the account's events feed raises site and link disconnects (and HA, Socket fail-over and last-mile quality events) within about a minute, and stores its IPS events as security events: see [Cato alerts](cato-alerts.md). A site or link down is not notified twice by the two.
 
@@ -630,7 +710,7 @@ traffic (and its RTT, jitter and loss, if Cato reports any for an IPsec
 tunnel: no Socket measures it) is stored for the tunnel. The newest bucket
 shows in the WAN link's details (*Loss / RTT / jitter*) and the IPsec
 tunnel's (*Loss / RTT / jitter / traffic*), the history and the average
-traffic in **Monitoring > Availability > Integrations and cloud**. A
+traffic in **Monitoring > Availability & SLA > Integrations**. A
 refused query is one collection warning: Plexus retries once without
 `interfaceInfo` and `ipsecInfo` (Socket links matched by name, IPsec
 tunnels only when the site has one) and stops at a second refusal. That
@@ -650,7 +730,7 @@ A Cato account uses the organization endpoints listed in
 | Method | Path | Notes for Cato |
 |---|---|---|
 | `GET` | `/api/sources` | Each entry has `provider` (`meraki` or `cato`); `cato_default_options` lists the Cato collection options |
-| `POST` | `/api/sources` | `{"name", "provider": "cato", "org_id": "<account ID>", "api_key", "base_url"?, "options"?}` (admin) |
+| `POST` | `/api/sources` | `{"name", "provider": "cato", "org_id": "<account ID>", "api_key", "base_url"?, "options"?}` (admin). `options.default_user_range` is the default remote user range: IPv4 networks separated by commas or spaces, stored canonical (`10.41.0.0/16, 198.51.100.0/24`); text that names none is refused with `400` (also on `PUT /api/sources/{id}`) |
 | `POST` | `/api/sources/{id}/validate` | Runs one query against the account (admin) |
 | `POST` | `/api/sources/{id}/build` | Start a collection; returns `job_id` |
 | `POST` | `/api/sources/sample?provider=cato` | Add / refresh the demo Cato account |
@@ -662,5 +742,5 @@ groups sees no finding and cannot run it):
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/monitoring/cato-shared-hosts/findings?include_resolved=<bool>&limit=<int>` | `{"findings": [...]}`: each stored finding (`finding_key`, `cato_org_ref`, `cato_org_name`, `provider`, `resource_id`, `resource_name`, `private_ip`, `protocol`, `ports`, `filter_name`, `rule_name`, `rule_id`, `kind`, `severity`, `message`, `detail`, `status`, `first_seen`, `last_seen`, `resolved_at`, `alert_state`, `alert_via`, `check_name`) with its `kind_label`; open ones only unless `include_resolved`; `limit` 1 to 10000 (default 1000) |
+| `GET` | `/api/monitoring/cato-shared-hosts/findings?include_resolved=<bool>&limit=<int>` | `{"findings": [...]}`: each stored finding (`finding_key`, `cato_org_ref`, `cato_org_name`, `provider`, `resource_id`, `resource_name`, `private_ip`, `protocol`, `ports`, `filter_name`, `rule_name`, `rule_id`, `kind`, `severity`, `message`, `detail`, `status`, `first_seen`, `last_seen`, `resolved_at`, `alert_state`, `alert_via`, `check_name`) with its `kind_label` and `entity_key` (the tracked entity of its cloud resource, whose view the finding's **Resource** opens; '' for none); open ones only unless `include_resolved`; `limit` 1 to 10000 (default 1000) |
 | `POST` | `/api/monitoring/cato-shared-hosts/run` | Runs the check now: `{"ok", "trigger", "cato_accounts", "clouds", "clouds_not_read", "findings", "warnings", "new", "resolved", "alerted", "alerts_cleared"}` (`error` instead when it failed); audited as `cato_shared_host.checked` |

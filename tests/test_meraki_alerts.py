@@ -20,6 +20,7 @@ import netcontrol.routes.state as state
 import netcontrol.routes.topology_availability as tracking
 import pytest
 import routes.database as db_module
+import routes.db.monitoring as db_monitoring
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from netcontrol.integrations.meraki import alerts, alerts_sample as sample
 
@@ -49,6 +50,9 @@ def notifications(monkeypatch):
 
     # Both feeds deliver through topology_availability.deliver_alert.
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    # An alert no host matched is a monitoring alert with no host (MC-07): its
+    # notification goes through the alert-created hook.
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _capture)
     return events
 
 
@@ -175,7 +179,8 @@ async def test_the_same_alert_by_both_paths_is_one_alert_raised_once(notificatio
     assert len(rows) == 1
     row = rows[0]
     assert row["seen_via"] == ["poll", "webhook"] and row["occurrences"] == 2
-    assert row["device_model"] == "MR46" and row["alert_via"] == "notification" and row["alert_state"] == "critical"
+    # No inventory host: a monitoring alert with no host, about the feed entry (MC-07).
+    assert row["device_model"] == "MR46" and row["alert_via"] == "monitoring" and row["alert_state"] == "critical"
     assert len(notifications) == 1
     event = notifications[0]
     assert event["alert_type"] == routes.ALERT_TYPE and event["severity"] == "critical"
@@ -226,7 +231,8 @@ async def test_an_alert_on_an_inventory_device_is_a_monitoring_alert_cleared_on_
     assert alerts_on_host[0]["alert_type"] == "meraki_alert" and alerts_on_host[0]["severity"] == "critical"
     (row,) = await db_module.list_meraki_alerts()
     assert row["alert_via"] == "monitoring" and row["host_id"] == 9511
-    assert notifications == []  # the monitoring alert's own hook notifies
+    (notice,) = notifications  # the monitoring alert's own hook notifies, once
+    assert notice["host_id"] == 9511 and notice["subject_kind"] == "vendor_alert"
 
     result = await routes.ingest([], poll_scope=(org["id"], set()))
     assert result["alerts_cleared"] == 1
@@ -290,7 +296,8 @@ async def test_webhook_only_alerts_expire_and_resolved_alerts_are_purged():
     event = _webhook_event(1)
     await db_module.apply_meraki_alert_events([event], now=T0)
     assert await db_module.expire_meraki_webhook_alerts(24, now=T1) == []
-    expired = await db_module.expire_meraki_webhook_alerts(1, now="2026-11-10 10:00:01")
+    # Resolved at the real time: the purge below counts its days from today.
+    expired = await db_module.expire_meraki_webhook_alerts(1)
     assert [r["alert_key"] for r in expired] == [event["key"]]
     assert await db_module.purge_meraki_alerts(30) == 0
     db = await db_module.get_db()
@@ -438,9 +445,18 @@ async def _seed_listed() -> None:
                 alert_type="uplink_down",
                 category="connectivity",
             ),
-            _listed("m3", ORG_B, title="High channel use", alert_type="high_channel_utilization", category="wireless", severity="info"),
+            _listed(
+                "m3",
+                ORG_B,
+                title="High channel use",
+                alert_type="high_channel_utilization",
+                category="wireless",
+                severity="info",
+            ),
             _listed("m4", ORG_B, title="CRC errors at 50%", device_name="sw_core", device_serial="Q2CC-0000-0003"),
-            _listed("m5", ORG_B, title="CRC errors at 500 ports", device_name="swxcore", device_serial="Q2DD-0000-0004"),
+            _listed(
+                "m5", ORG_B, title="CRC errors at 500 ports", device_name="swxcore", device_serial="Q2DD-0000-0004"
+            ),
         ],
         now=T0,
     )

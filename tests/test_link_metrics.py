@@ -21,6 +21,7 @@ import netcontrol.routes.monitoring as monitoring_routes
 import netcontrol.routes.topology_availability as tracking
 import pytest
 import routes.database as db_module
+import routes.db.monitoring as db_monitoring
 from netcontrol.integrations import availability, link_metrics
 from netcontrol.integrations.cato import link_metrics as cato_metrics
 from netcontrol.integrations.cato.client import CatoClient
@@ -331,6 +332,9 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    # An entity's SLA alert is an alert row (with no host when none matched):
+    # its notice comes through the alert-created hook.
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _capture)
     return events
 
 

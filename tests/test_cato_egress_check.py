@@ -17,6 +17,7 @@ import netcontrol.app as app_module
 import netcontrol.routes.cato_egress_check as runner
 import pytest
 import routes.database as db_module
+import routes.db.monitoring as db_monitoring
 from netcontrol.integrations.aws.reachability import Reachability as AwsReachability
 from netcontrol.integrations.aws.sample import build_sample as aws_sample
 from netcontrol.integrations.azure import sample as azure_sample
@@ -356,8 +357,18 @@ def notifications(monkeypatch):
     async def _capture(event: dict) -> None:
         events.append(event)
 
-    monkeypatch.setattr(runner.notification_channels, "on_alert_created", _capture)
+    async def _resolved(event: dict) -> None:
+        events.append({**event, "event": "resolved"})
+
+    # Every finding's alert is a monitoring alert row: its notices go
+    # through the alert hooks (raised, and the recovery).
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _capture)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _resolved)
     return events
+
+
+def _raised(events: list[dict]) -> list[dict]:
+    return [e for e in events if e.get("event") != "resolved"]
 
 
 def _inputs(monkeypatch, raw: dict, failed: set[str] | None = None, aws=None):
@@ -380,11 +391,16 @@ async def test_a_run_stores_findings_alerts_once_and_resolves_when_cleared(monke
     stored = await _stored()
     assert {f["kind"] for f in stored.values()} == {"hostname_only"} and len(stored) == 2
     row = next(iter(stored.values()))
-    assert row["status"] == "open" and row["alert_state"] == "warning" and row["alert_via"] == "notification"
+    assert row["status"] == "open" and row["alert_state"] == "warning" and row["alert_via"] == "monitoring"
     assert row["detail"]["allowed_ips"] and row["cato_org_ref"] == _ORG
     assert [e["alert_type"] for e in notifications] == ["cato_egress", "cato_egress"]
-    assert notifications[0]["dedup_key"] == f"cato_egress:{row['finding_key']}"
+    keys = {e["dedup_key"] for e in notifications}
+    assert f"cato_egress:{row['finding_key']}" in keys
     assert notifications[0]["host_id"] is None and "Reachable only by hostname" in notifications[0]["message"]
+    # No inventory host: an alert row about the finding, listed under Alerts.
+    listed = await db_module.get_monitoring_alerts(acknowledged=False, source="cato-egress")
+    assert {(a["host_id"], a["subject_kind"]) for a in listed} == {(None, "entity")}
+    assert {a["subject_ref"] for a in listed} == keys
 
     # Same condition: no new alert.
     again = await runner.run_egress_check("test")
@@ -393,14 +409,16 @@ async def test_a_run_stores_findings_alerts_once_and_resolves_when_cleared(monke
     # Fixed in Cato: the findings resolve.
     _inputs(monkeypatch, _raw(_by_address(NAT_ASHBURN, NAT_NEW_YORK)))
     fixed = await runner.run_egress_check("test")
-    assert fixed["resolved"] == 2 and fixed["findings"] == 0
+    assert fixed["resolved"] == 2 and fixed["findings"] == 0 and fixed["alerts_cleared"] == 2
     assert await db_module.list_cato_egress_findings() == []
+    # Each finding's alert recovers with a notice.
+    assert {e["dedup_key"] for e in notifications if e.get("event") == "resolved"} == keys
     assert {f["status"] for f in (await _stored()).values()} == {"resolved"}
 
     # Broken again: reopened and alerted again.
     _inputs(monkeypatch, build_sample_raw())
     broken = await runner.run_egress_check("test")
-    assert broken["alerted"] == 2 and len(notifications) == 4
+    assert broken["alerted"] == 2 and len(_raised(notifications)) == 4
     assert {f["status"] for f in (await _stored()).values()} == {"open"}
 
 
@@ -419,7 +437,8 @@ async def test_a_finding_on_an_inventory_host_raises_and_clears_a_monitoring_ale
     await runner.run_egress_check("test")
     alerts = await db_module.get_monitoring_alerts(host_id=9411)
     assert len(alerts) == 2 and {a["alert_type"] for a in alerts} == {"cato_egress"}
-    assert {a["severity"] for a in alerts} == {"warning"} and notifications == []
+    assert {a["severity"] for a in alerts} == {"warning"}
+    assert {(e["host_id"], e["subject_kind"]) for e in notifications} == {(9411, "")}
     assert {f["alert_via"] for f in (await _stored()).values()} == {"monitoring"}
 
     _inputs(monkeypatch, _raw(_by_address(NAT_ASHBURN, NAT_NEW_YORK)))

@@ -73,11 +73,13 @@ describe('host marks', () => {
     expect(hostMark(7, undefined)).toBeNull();
   });
 
-  it('marks a down root cause and links to its alerts', () => {
+  it('marks a down root cause and links to its device page and its alerts', () => {
     const mark = hostMark(7, host({ reachability: 'down', down_since: '2026-01-02 11:57:00' }))!;
     expect(mark.reach).toBe('down');
     expect(mark.lines[0]).toBe('Down since 2026-01-02 11:57:00 (root cause)');
     expect(mark.alertsHref).toBe('/monitoring/alerts?host=7');
+    // The device page's health header says why it is flagged.
+    expect(mark.detailHref).toBe('/devices/7');
   });
 
   it('names the cause of a host unreachable behind it', () => {
@@ -129,6 +131,10 @@ describe('integration devices', () => {
     expect(mark.reach).toBe('down');
     expect(mark.badge).toEqual({ count: 1, severity: 'critical', acknowledged: false });
     expect(mark.alertsHref).toContain('source=meraki%3A1');
+    // The device's own view: state, why, history and alerts.
+    expect(mark.detailHref).toBe(
+      `/monitoring/availability/integrations?entity=${encodeURIComponent(`meraki:1:device:${ENTITY.entity_id}`)}`,
+    );
     expect(nodeMonitoringMark({ ...MERAKI, meraki: { ...MERAKI.meraki!, node_id: 'd:OTHER' } }, undefined, entities)).toBeNull();
   });
 
@@ -226,17 +232,17 @@ describe('canvas marks', () => {
     expect(ops.filter((op) => op === 'lineTo')).toHaveLength(2); // the cross
     expect(ops.filter((op) => op === 'fillRect')).toHaveLength(2); // the pause bars
     expect(calls.find((c) => c.op === 'fillText')?.args[0]).toBe('2!!');
-    // The state mark and the badge both lead to the host's alerts.
-    expect(hits.map((h) => h.href)).toEqual(['/monitoring/alerts?host=7', '/monitoring/alerts?host=7']);
+    // The state mark opens the device page (why), the badge the host's alerts.
+    expect(hits.map((h) => h.href)).toEqual(['/devices/7', '/monitoring/alerts?host=7']);
     const places = markPlaces(at, 20);
     expect(hitMark(hits, places.badge)?.href).toBe('/monitoring/alerts?host=7');
     expect(hitMark(hits, { x: at.x - 40, y: at.y - 40 })).toBeNull();
   });
 
-  it('draws a question mark for a host unreachable behind another, and nothing to click without alerts', () => {
+  it('draws a question mark for a host unreachable behind another, which opens its device page', () => {
     const { ctx, calls } = recordingContext();
     const mark = { ...hostMark(9, host({ reachability: 'unreachable' }))!, alertsHref: null };
-    expect(drawNodeMarks(ctx, at, 18, mark, COLORS, '#101010')).toEqual([]);
+    expect(drawNodeMarks(ctx, at, 18, mark, COLORS, '#101010').map((h) => h.href)).toEqual(['/devices/9']);
     expect(calls.find((c) => c.op === 'fillText')?.args[0]).toBe('?');
   });
 });

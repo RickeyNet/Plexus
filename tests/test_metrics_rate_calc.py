@@ -7,18 +7,31 @@ swallowed at DEBUG — so every interface rate silently stayed NULL and the
 bandwidth dashboard was permanently empty. ``_parse_db_time`` normalizes the
 stored timestamp to aware UTC; ``_counter_delta`` is width-aware so a counter
 reset no longer fabricates a spike.
+
+Interface counters are never invented: a counter the walk did not return
+gives no rate and leaves the stored counter, a drop on a 64-bit counter is a
+reset, the monitoring poll and topology discovery never share a baseline
+(``counter_source``), and a rate runs from read time to read time.
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db_module
+from netcontrol import remote_poller_protocol
 from netcontrol.routes.metrics_engine import (
+    POLL_COUNTER_SOURCE,
+    TOPOLOGY_32_COUNTER_SOURCE,
+    TOPOLOGY_HC_COUNTER_SOURCE,
     _counter_delta,
     _parse_db_time,
+    compute_interface_rates,
+    db_time_text,
+    poll_read_time,
+    store_interface_error_metrics_from_poll,
     store_interface_ts_from_poll,
 )
 
@@ -60,14 +73,21 @@ def test_counter_delta_64bit_reset_is_none():
     assert _counter_delta(5_000_000_000, 1_000_000) is None
 
 
-async def _seed_prev_stat(host_id: int, if_index: int, polled_at: str, in_octets: int, out_octets: int) -> None:
+async def _seed_prev_stat(
+    host_id: int,
+    if_index: int,
+    polled_at: str,
+    in_octets: int,
+    out_octets: int,
+    source: str = POLL_COUNTER_SOURCE,
+) -> None:
     db = await db_module.get_db()
     try:
         await db.execute(
             """INSERT INTO interface_stats
-               (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, polled_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (host_id, if_index, "Gi0/1", 1000, in_octets, out_octets, polled_at),
+               (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, polled_at, counter_source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (host_id, if_index, "Gi0/1", 1000, in_octets, out_octets, polled_at, source),
         )
         await db.commit()
     finally:
@@ -128,3 +148,243 @@ def test_counter_reset_yields_null_rate_not_spike(rate_db):
         assert rows[0]["in_rate_bps"] is None
 
     asyncio.run(_go())
+
+
+def test_counter_delta_64bit_drop_is_a_reset_even_below_2_pow_32():
+    """A known 64-bit counter that drops is reset, though both samples fit in
+    32 bits; a known 32-bit counter that drops wrapped."""
+    assert _counter_delta(1_000_000, 500, bits=64) is None
+    assert _counter_delta(2**32 - 10, 5, bits=32) == 15
+    assert _counter_delta(100, 500, bits=64) == 400
+
+
+def _iface(if_index: int, in_octets, out_octets, **errors) -> dict:
+    row = {"if_index": if_index, "name": f"Gi0/{if_index}", "speed_mbps": 1000}
+    row.update(in_octets=in_octets, out_octets=out_octets)
+    row.update({key: errors.get(key, 0) for key in ("in_errors", "out_errors", "in_discards", "out_discards")})
+    return row
+
+
+async def _stat(host_id: int, if_index: int) -> dict:
+    rows = {r["if_index"]: r for r in await db_module.get_interface_stats_for_host(host_id)}
+    return rows[if_index]
+
+
+def test_a_64bit_drop_below_2_pow_32_gives_no_rate(rate_db):
+    """The poll reads 64-bit counters: a drop is a reboot, never a 32-bit
+    wrap (which would invent ~34 Gbit over the interval)."""
+
+    async def _go():
+        host_id = await _add_host("drop-host")
+        read = datetime.now(UTC)
+        await _seed_prev_stat(host_id, 3, db_time_text(read - timedelta(seconds=60)), 3_000_000, 3_000_000)
+        rates = await compute_interface_rates(host_id, [_iface(3, 1_000, 1_000)], errors=False, read_at=read)
+        assert rates.rates[3]["if_in_rate_bps"] is None
+        assert rates.rates[3]["if_out_rate_bps"] is None
+
+    asyncio.run(_go())
+
+
+def test_an_unread_counter_gives_no_rate_and_keeps_the_stored_counter(rate_db):
+    """A column the walk did not return (None) is not a 0: no rate this
+    poll, the stored counter and its time stay, and the next read is
+    measured against them."""
+
+    async def _go():
+        host_id = await _add_host("unread-host")
+        t0 = datetime.now(UTC) - timedelta(seconds=120)
+        await _seed_prev_stat(host_id, 4, db_time_text(t0), 10_000, 20_000)
+        t1 = t0 + timedelta(seconds=60)
+        rates = await compute_interface_rates(host_id, [_iface(4, None, 25_000)], errors=False, read_at=t1)
+        assert rates.rates[4]["if_in_rate_bps"] is None
+        await store_interface_ts_from_poll(host_id, [_iface(4, None, 25_000)], rates)
+        stat = await _stat(host_id, 4)
+        assert stat["in_octets"] == 10_000
+        assert stat["out_octets"] == 20_000
+        assert _parse_db_time(stat["polled_at"]) == t0
+        ts = await db_module.query_interface_ts(host_id, if_index=4)
+        assert ts[0]["in_octets"] is None and ts[0]["in_rate_bps"] is None
+
+        # The next poll reads both: the rate spans the whole 120 s.
+        t2 = t0 + timedelta(seconds=120)
+        rates = await compute_interface_rates(host_id, [_iface(4, 130_000, 20_000)], errors=False, read_at=t2)
+        assert rates.rates[4]["if_in_rate_bps"] == pytest.approx(120_000 * 8 / 120)
+
+    asyncio.run(_go())
+
+
+def test_an_unread_error_counter_gives_no_rate_and_keeps_the_stored_counters(rate_db):
+    async def _go():
+        host_id = await _add_host("unread-errors")
+        t0 = datetime.now(UTC) - timedelta(seconds=180)
+        await db_module.upsert_interface_error_stats_batch(
+            host_id, [(5, "Gi0/5", 1, 1, 1, 1)], polled_at=db_time_text(t0)
+        )
+        await db_module.upsert_interface_error_stats_batch(
+            host_id, [(5, "Gi0/5", 2, 2, 2, 2)], polled_at=db_time_text(t0 + timedelta(seconds=60))
+        )
+        iface = _iface(5, 0, 0, in_errors=None, out_errors=8, in_discards=2, out_discards=2)
+        rates = await compute_interface_rates(host_id, [iface], traffic=False, read_at=t0 + timedelta(seconds=120))
+        assert rates.rates[5]["if_in_errors_rate"] is None
+        assert rates.rates[5]["if_out_errors_rate"] == pytest.approx(6 / 60)
+        await store_interface_error_metrics_from_poll(host_id, [iface], rates)
+        stored = (await db_module.get_interface_error_stats_for_host(host_id))[0]
+        assert (stored["in_errors"], stored["out_errors"]) == (2, 2)
+        assert _parse_db_time(stored["polled_at"]) == t0 + timedelta(seconds=60)
+
+    asyncio.run(_go())
+
+
+def test_the_rate_uses_the_read_time_and_stores_it(rate_db):
+    """A result processed late still measures read to read; the stored
+    counters carry the read time, not the processing time."""
+
+    async def _go():
+        host_id = await _add_host("read-time")
+        t0 = datetime.now(UTC) - timedelta(minutes=10)
+        await _seed_prev_stat(host_id, 6, db_time_text(t0), 0, 0)
+        read = t0 + timedelta(seconds=100)
+        res = {"read_at": read.isoformat()}
+        assert poll_read_time(res) == read
+        iface = _iface(6, 1_000_000, 500_000)
+        rates = await compute_interface_rates(host_id, [iface], errors=False, read_at=poll_read_time(res))
+        assert rates.rates[6]["if_in_rate_bps"] == pytest.approx(1_000_000 * 8 / 100)
+        assert rates.rates[6]["if_out_rate_bps"] == pytest.approx(500_000 * 8 / 100)
+        await store_interface_ts_from_poll(host_id, [iface], rates)
+        stat = await _stat(host_id, 6)
+        assert _parse_db_time(stat["polled_at"]) == read
+        assert _parse_db_time(stat["prev_polled_at"]) == t0
+        assert stat["counter_source"] == POLL_COUNTER_SOURCE
+
+    asyncio.run(_go())
+
+
+def test_a_result_without_a_read_time_is_read_now():
+    before = datetime.now(UTC)
+    assert poll_read_time({}) >= before
+    assert poll_read_time({"read_at": "not-a-time"}) >= before
+
+
+def test_the_poll_does_not_rate_against_topology_counters(rate_db):
+    """Topology discovery's counters (32-bit here) are not the poll's
+    baseline: no rate, and the poll's write starts its own."""
+
+    async def _go():
+        host_id = await _add_host("two-writers")
+        t0 = datetime.now(UTC) - timedelta(seconds=120)
+        await _seed_prev_stat(host_id, 7, db_time_text(t0), 4_000_000_000, 4_000_000_000, TOPOLOGY_32_COUNTER_SOURCE)
+        iface = _iface(7, 9_000_000_000, 9_000_000_000)
+        rates = await compute_interface_rates(host_id, [iface], errors=False, read_at=t0 + timedelta(seconds=60))
+        assert rates.rates[7]["if_in_rate_bps"] is None
+        await store_interface_ts_from_poll(host_id, [iface], rates)
+        stat = await _stat(host_id, 7)
+        assert stat["counter_source"] == POLL_COUNTER_SOURCE
+        assert stat["prev_in_octets"] is None and stat["prev_polled_at"] is None
+
+    asyncio.run(_go())
+
+
+def test_a_writer_change_starts_a_new_baseline(rate_db):
+    """Each upsert from another source than the stored one clears prev_*;
+    the same source shifts the counters as before."""
+
+    async def _go():
+        host_id = await _add_host("baseline")
+        t0 = datetime.now(UTC) - timedelta(minutes=5)
+        row = (host_id, 8, "Gi0/8", 1000)
+        await db_module.upsert_interface_stats_batch([(*row, 100, 100, db_time_text(t0), POLL_COUNTER_SOURCE)])
+        t1 = t0 + timedelta(seconds=60)
+        await db_module.upsert_interface_stats_batch([(*row, 200, 200, db_time_text(t1), POLL_COUNTER_SOURCE)])
+        stat = await _stat(host_id, 8)
+        assert stat["prev_in_octets"] == 100 and _parse_db_time(stat["prev_polled_at"]) == t0
+        t2 = t1 + timedelta(seconds=60)
+        await db_module.upsert_interface_stats_batch([(*row, 50, 50, db_time_text(t2), TOPOLOGY_HC_COUNTER_SOURCE)])
+        stat = await _stat(host_id, 8)
+        assert stat["counter_source"] == TOPOLOGY_HC_COUNTER_SOURCE
+        assert stat["prev_in_octets"] is None and stat["prev_polled_at"] is None
+
+    asyncio.run(_go())
+
+
+def test_topology_discovery_leaves_a_recent_poll_row_and_takes_over_a_stale_one(rate_db):
+    from netcontrol.routes.topology import _calc_interface_utilization, _write_links_and_stats
+
+    async def _go():
+        host_id = await _add_host("topology-writer")
+        now = datetime.now(UTC)
+        await _seed_prev_stat(host_id, 9, db_time_text(now - timedelta(minutes=2)), 5_000, 5_000)
+        await _seed_prev_stat(host_id, 10, db_time_text(now - timedelta(days=2)), 5_000, 5_000)
+        read = now.isoformat()
+        stats = [
+            {
+                "host_id": host_id,
+                "if_index": i,
+                "if_name": f"Gi0/{i}",
+                "if_speed_mbps": 1000,
+                "in_octets": 7_000,
+                "out_octets": 7_000,
+                "counter_bits": 32,
+                "read_at": read,
+            }
+            for i in (9, 10, 11)
+        ]
+        # 11: the walk returned no out counter: nothing stored.
+        stats[2]["out_octets"] = None
+        await _write_links_and_stats(host_id, [], stats)
+        rows = {r["if_index"]: r for r in await db_module.get_interface_stats_for_host(host_id)}
+        assert rows[9]["counter_source"] == POLL_COUNTER_SOURCE and rows[9]["in_octets"] == 5_000
+        assert rows[10]["counter_source"] == TOPOLOGY_32_COUNTER_SOURCE and rows[10]["in_octets"] == 7_000
+        assert rows[10]["prev_in_octets"] is None
+        assert 11 not in rows
+
+        # Two 32-bit topology reads: a drop wraps (the 32-bit counter), and
+        # the utilization uses both reads' times.
+        later = now + timedelta(seconds=100)
+        stats = [{**stats[1], "in_octets": 1_000, "out_octets": 1_000, "read_at": later.isoformat()}]
+        await _write_links_and_stats(host_id, [], stats)
+        stat = await _stat(host_id, 10)
+        util = _calc_interface_utilization(stat)
+        assert util is not None
+        assert util["in_bps"] == round((2**32 - 6_000) * 8 / 100)
+
+    asyncio.run(_go())
+
+
+def test_the_monitoring_poll_leaves_an_unread_column_unread(monkeypatch, rate_db):
+    """A walk that did not return ifHCInOctets for an interface gives None,
+    not 0, and the result carries when the counters were read."""
+    from snmp_health_fakes import Agent, poll
+
+    rows = {
+        "1.3.6.1.2.1.2.2.1.8.1": 1,
+        "1.3.6.1.2.1.2.2.1.7.1": 1,
+        "1.3.6.1.2.1.31.1.1.1.1.1": "Gi0/1",
+        "1.3.6.1.2.1.31.1.1.1.10.1": 4_000,
+        "1.3.6.1.2.1.2.2.1.14.1": 3,
+    }
+    host = {"id": 1, "hostname": "sw-a", "ip_address": "192.0.2.84", "device_type": "cisco_xe"}
+    before = datetime.now(UTC)
+    result = asyncio.run(poll(monkeypatch, host, Agent(rows)))
+    (iface,) = result["if_details"]
+    assert iface["in_octets"] is None
+    assert iface["out_octets"] == 4_000
+    assert iface["in_errors"] == 3
+    assert iface["out_errors"] is None
+    assert poll_read_time(result) >= before
+
+
+def test_a_remote_result_keeps_unread_counters_and_its_read_time():
+    now = datetime.now(UTC)
+    raw = {
+        "if_details": [{"if_index": 1, "name": "Gi0/1", "status": "up", "in_octets": None, "out_octets": 7}],
+        "read_at": now.isoformat(),
+    }
+    result, _dropped = remote_poller_protocol.clean_result(1, raw, frozenset())
+    assert result["if_details"][0]["in_octets"] is None
+    assert result["if_details"][0]["out_octets"] == 7
+    assert result["if_details"][0]["in_errors"] is None
+    assert result["read_at"] == now.isoformat()
+    ahead = {**raw, "read_at": (now + timedelta(hours=1)).isoformat()}
+    assert "read_at" not in remote_poller_protocol.clean_result(1, ahead, frozenset())[0]
+    from_epoch = _parse_db_time(remote_poller_protocol.read_time(now.timestamp()))
+    assert from_epoch is not None and abs((from_epoch - now).total_seconds()) < 0.001

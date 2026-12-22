@@ -21,7 +21,7 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 ## netcontrol/static/frontend/src/pages/Compliance/
 
 - `Compliance.tsx`: exports Compliance
-- `FindingResultCell.tsx`: The Result cell of a findings table: PASS, FAIL or UNREADABLE in its tone.
+- `FindingResultCell.tsx`: The Result cell of a findings table: PASS, FAIL, UNREADABLE or N/A in its tone.
 - `FindingsModal.tsx`: exports FindingsModal
 - `FixAcrossDevices.tsx`: Fix one failed rule on chosen devices: list every host whose latest scan for the profile fails the rule, pick the ones to fix (writable hos…
 - `HostAssignModal.tsx`: Bind host profiles (profiles with config rules) to inventory groups on a schedule, every selected profile to every selected group in one re…
@@ -33,12 +33,12 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `MerakiScanProgress.tsx`: Live view of one Meraki compliance scan job, single (one assignment) or bulk (several assignments): progress while it runs, the outcome onc…
 - `MerakiTab.tsx`: Meraki organizations scanned against profiles with "meraki" rules: the assignments (with Scan Now as a background job), the latest status p…
 - `ProfileModals.tsx`: exports NewProfileModal, EditProfileModal
-- `RemediationPlan.tsx`: exports RiskBadge, ConfigLines, RemediationCredentialSelect, ApplyOptions, RemediationPlan
+- `RemediationPlan.tsx`: exports RiskBadge, ConfigLines, RemediationCredentialSelect, UnknownHostCommands, ApplyOptions, RemediationPlan
 - `RunScanModal.tsx`: exports RunScanModal
 - `ScanBanner.tsx`: The banner a background scan reports in (host and Meraki scan progress): a Callout with a Dismiss action once the scan has settled.
 - `assignPlan.ts`: Planning of a bulk compliance assign: every selected profile x every selected target (an inventory group for host profiles, an organization…
 - `merakiHelpers.ts`: exports MERAKI_KIND_LABEL, MERAKI_KIND_SHORT_LABEL, profileHasMerakiRules, profileHasHostRules
-- `remediationHelpers.ts`: exports ruleRisk, riskLabel, riskTone, parseCommands, commandsEdited, findPlaceholders, confirmPhrase, phraseMatches, outcomeLabel, outcomeTone (+2)
+- `remediationHelpers.ts`: exports ruleRisk, riskLabel, riskTone, parseCommands, commandsEdited, CommandGroup, groupHostCommands, nameList, findPlaceholders, confirmPhrase (+5)
 - `scanHelpers.ts`: exports RESULTS_TABLE_MAX_HEIGHT, scanPercent, reasonSentence, scanErrorSummary, hostScanOutcome, findingOutcome, scanPollProblem, merakiBulkScanRunning, merakiBulkScanOutcome, assignmentBulkScanRunning (+2)
 
 ## netcontrol/static/frontend/src/pages/Configuration/
@@ -79,6 +79,7 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `DeploymentCorrelationModal.tsx`: exports DeploymentCorrelationModal
 - `DeploymentDetailModal.tsx`: exports DeploymentDetailModal
 - `DeploymentJobStreamModal.tsx`: exports DeploymentJobStreamModal
+- `DeploymentStateSection.tsx`: What the devices held before and after the deployment, and what it lost.
 - `Deployments.tsx`: exports Deployments
 - `NewDeploymentModal.tsx`: exports NewDeploymentModal
 - `helpers.ts`: exports commandCount, filterDeployments, canExecute, isApprovalBlocking, canRollback, canDelete, executeConfirmOptions, rollbackConfirmOptions, deploymentIdFromSearch, DeploymentRowAction (+5)
@@ -86,6 +87,10 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 ## netcontrol/static/frontend/src/pages/Jobs/
 
 - `ApprovalsTab.tsx`: Jobs awaiting approval that the signed-in user may decide (the server leaves out their own jobs and jobs outside their object scope).
+- `CommandRunCompare.tsx`: What changed between two runs, device by device.
+- `CommandRunView.tsx`: One run: its devices, and the output of the one opened.
+- `CommandsTab.tsx`: Show Commands: the runs, one run's output (`?run=<id>`) or two runs side by side (`?run=<earlier>&compare=<later>`).
+- `HostTargetPicker.tsx`: The inventory groups with their hosts as checkboxes, and a search box: a group's box picks all its hosts.
 - `JobInputsForm.tsx`: The run dialog's typed inputs, one labelled control per schema field.
 - `JobOutputModal.tsx`: exports JobOutputModal
 - `Jobs.tsx`: exports Jobs
@@ -94,8 +99,11 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `PlaybookFormModal.tsx`: exports PlaybookFormModal
 - `PlaybookInputsEditor.tsx`: Edits the typed inputs the run dialog asks for: one block per field.
 - `PlaybooksTab.tsx`: exports PlaybooksTab
+- `RunCommandsModal.tsx`: Start a command run: the devices, the commands and the credential.
+- `RunCredentialField.tsx`: The credential a command run signs in with; '' is the default credential.
 - `TemplateFormModal.tsx`: exports TemplateFormModal
 - `TemplatesTab.tsx`: exports TemplatesTab
+- `commandRuns.ts`: Pure helpers of the Show Commands tab: what a run is called, what it covered, the body a new one sends, and the summary of a comparison.
 - `helpers.ts`: exports priorityLabel, priorityTone, isJobCancellable, isJobFinished, isJobRetryable, jobDeviceCounts, jobTargetLabel, JobStreamLine, JobStreamFrame, classifyJobFrame (+11)
 - `jobInputs.ts`: Typed job inputs: the run dialog's values and checks, and the schema editor's rows.
 

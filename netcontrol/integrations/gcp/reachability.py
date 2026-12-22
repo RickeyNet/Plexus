@@ -96,9 +96,19 @@ from netcontrol.integrations.aws.reachability import (
     _show,
     _traffic_cover,
     is_public_net,
+    listed_rule,
+    name_one,
     peer_cidr_cover,
 )
-from netcontrol.integrations.gcp.normalize import DEFAULT_INTERNET_GATEWAY, SERVICE_TYPES, _meta, _rid, _short, _text
+from netcontrol.integrations.gcp.normalize import (
+    DEFAULT_INTERNET_GATEWAY,
+    SERVICE_TYPES,
+    _meta,
+    _rid,
+    _short,
+    _text,
+    nat_serves,
+)
 from netcontrol.integrations.pathtrace import ports as port_sets
 
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -429,21 +439,8 @@ class Reachability:
             if _text(router["meta"].get("region")) != region:
                 continue
             for nat in router["meta"].get("nats") or []:
-                if not isinstance(nat, dict):
-                    continue
-                scope = _text(nat.get("scope"))
-                if scope == "all" or (scope == "primary" and not range_name):
+                if isinstance(nat, dict) and nat_serves(nat, subnet["rid"], range_name):
                     return router, nat
-                for entry in nat.get("subnets") or []:
-                    if not isinstance(entry, dict) or _text(entry.get("subnet_id")) != subnet["rid"]:
-                        continue
-                    ranges = set(entry.get("ranges") or ["ALL_IP_RANGES"])
-                    if "ALL_IP_RANGES" in ranges:
-                        return router, nat
-                    if not range_name and "PRIMARY_IP_RANGE" in ranges:
-                        return router, nat
-                    if range_name and range_name in (entry.get("secondary_ranges") or []):
-                        return router, nat
         return None
 
     # ── Routing ────────────────────────────────────────────────────────────
@@ -979,20 +976,19 @@ class Reachability:
                 if not self._aims_at(meta, instance):
                     continue
             candidates.append(entry)
-        candidates.append(
-            {
-                "name": f"implied {'allow egress' if outbound else 'deny ingress'}",
-                "priority": _IMPLIED_PRIORITY,
-                "action": "allow" if outbound else "deny",
-                "cover": _FULL,
-                "peer": _FULL,
-                "entries": [{"protocol": "all"}],
-            }
-        )
+        implied = {
+            "name": f"implied {'allow egress' if outbound else 'deny ingress'}",
+            "priority": _IMPLIED_PRIORITY,
+            "action": "allow" if outbound else "deny",
+            "cover": _FULL,
+            "peer": _FULL,
+            "entries": [{"protocol": "all"}],
+        }
+        candidates.append(implied)
         candidates.sort(key=lambda r: (r["priority"], r["action"] != "deny"))
 
         def name(rule: dict) -> str:
-            if rule["priority"] == _IMPLIED_PRIORITY and rule["name"].startswith("implied"):
+            if rule is implied:
                 return f"the {rule['name']} rule"
             return f"rule {rule['name']} (priority {rule['priority']})"
 
@@ -1016,28 +1012,24 @@ class Reachability:
         ]
         result = {"direction": FORWARD, "stage": "security_group", "where": where}
         other = [r for r in partly if r["action"] != action]
+        named = decided
         if other:
-            first = ", ".join(name(r) for r in other[:4])
-            rest = "denied" if action == "deny" else "allowed"
-            verb = "allow" if action == "deny" else "deny"
-            status, text = PARTIAL, f"{first} {verb}(s) part of it; the rest is {rest} by {name(decided)}."
+            named = other[0]
+            verb, rest = ("allows", "denied") if action == "deny" else ("denies", "allowed")
+            status, text = PARTIAL, f"{name(named)} {verb} part of it; the rest is {rest}."
         elif action == "allow":
             status, text = OK, f"Allowed by {name(decided)}."
         else:
             status, text = BLOCKED, f"Denied by {name(decided)}."
             if tie:
-                text += f" On a tie a deny rule wins over {', '.join(name(r) for r in tie[:3])}."
+                text += " On a tie a deny rule wins."
         # A rule for some instances that would decide otherwise for them.
         some = [
             r for r in skipped if r["action"] != action and r["cover"] != _NONE and r["priority"] <= decided["priority"]
         ]
         if some and status != PARTIAL:
-            verb = "allow" if action == "deny" else "deny"
             status = PARTIAL
-            text = (
-                f"{text} For some instances {', '.join(name(r) for r in some[:4])} {verb}(s) it: "
-                "they apply only to instances with given network tags or service accounts."
-            )
+            text = f"{text} For some instances it is {'allowed' if action == 'deny' else 'denied'} by another rule."
         policies = self._policies.get(network, [])
         if policies:
             status = UNKNOWN
@@ -1045,14 +1037,22 @@ class Reachability:
                 f"The VPC firewall rules decide: {text} But network firewall policy {', '.join(policies)} is "
                 "associated with this network, and its rules are not evaluated."
             )
-        steps: list[dict[str, Any]] = [
-            {
-                **result,
-                "status": status,
-                "text": text,
-                "ports": self._firewall_ports(candidates, skipped, network, protocol, ports),
-            }
+        # The other rules that match the far end. The implied rule is in every
+        # network: listed only when it decides the rest.
+        others = [
+            listed_rule(name(r), r["action"], r["cover"])
+            for r in candidates
+            if r is not named and r["peer"] != _NONE and (r is decided or r is not implied)
         ]
+        target_note = "Applies only to instances with given network tags or service accounts."
+        others += [listed_rule(name(r), r["action"], min(r["cover"], _PART), target_note) for r in some]
+        step = {
+            **result,
+            "status": status,
+            "text": text,
+            "ports": self._firewall_ports(candidates, skipped, network, protocol, ports),
+        }
+        steps: list[dict[str, Any]] = [name_one(step, others)]
         if skipped:
             what = "no collected instance has this address" if _is_host(place["net"]) else "this end is a whole subnet"
             steps.append(
@@ -1087,6 +1087,11 @@ class Reachability:
         index ``locate`` reads, for the external IPs of the instances
         (``pathtrace.cloud.public_addresses``)."""
         return self._address_owner
+
+    def resources(self) -> list[dict]:
+        """Every indexed row (``rid``, ``meta`` and its account), for
+        ``pathtrace.name_owner``."""
+        return [row for rows in self._by_type.values() for row in rows.values()]
 
     def services(self) -> list[dict]:
         """The indexed rows of the managed services (``normalize.SERVICE_TYPES``),

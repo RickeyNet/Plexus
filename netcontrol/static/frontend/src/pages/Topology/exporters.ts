@@ -1,6 +1,7 @@
 import type { Network } from 'vis-network';
 
 import type { TopologyData } from '@/api/topology';
+import { downloadText } from '@/lib/csv';
 import { maxOf, minOf } from '@/lib/extent';
 
 import type { TopoThemeColors } from './helpers';
@@ -96,12 +97,7 @@ export function exportPNG(network: Network, groupName: string): void {
 }
 
 export function exportJSON(data: TopologyData): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const link = document.createElement('a');
-  link.download = `topology-${new Date().toISOString().slice(0, 10)}.json`;
-  link.href = URL.createObjectURL(blob);
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadText(`topology-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
 }
 
 export function exportSVG(network: Network, data: TopologyData, groupName: string, _tc: TopoThemeColors): void {
@@ -170,10 +166,5 @@ ${nodeSvg}
 </g>
 </svg>`;
 
-  const blob = new Blob([svg], { type: 'image/svg+xml' });
-  const link = document.createElement('a');
-  link.download = `topology-${new Date().toISOString().slice(0, 10)}.svg`;
-  link.href = URL.createObjectURL(blob);
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadText(`topology-${new Date().toISOString().slice(0, 10)}.svg`, svg, 'image/svg+xml');
 }

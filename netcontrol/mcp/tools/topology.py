@@ -13,6 +13,7 @@ from typing import Any
 import routes.database as db
 
 from netcontrol.integrations.pathtrace.model import net
+from netcontrol.integrations.pathtrace.source_user import MAX_SOURCE_USER_CHARS, clean_source_user
 from netcontrol.mcp.auth import McpContext
 from netcontrol.mcp.dispatch import no_data, page_args
 from netcontrol.mcp.registry import Tool, ToolError, register
@@ -110,6 +111,10 @@ async def trace_path(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
     # this is the one place the tracer is assembled from stored data.
     from netcontrol.routes.meraki_topology import _path_tracer
 
+    try:
+        user = clean_source_user(args.get("source_user"))
+    except ValueError as exc:
+        raise ToolError(f"source_user: {exc}") from None
     source, source_node = await _endpoint(args["source"], "source")
     destination, destination_node = await _endpoint(args["destination"], "destination")
     make_tracer = await _path_tracer()
@@ -124,6 +129,7 @@ async def trace_path(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
             destination_node=destination_node,
             protocol=str(args.get("protocol") or ""),
             port=args.get("port"),
+            source_user=user or None,
         )
     except ValueError as exc:
         raise ToolError(f"The path cannot be traced: {exc}") from None
@@ -176,7 +182,8 @@ register(
             "take the same way back. Answers 'why can't A reach B': the result names the device and "
             "rule that drops the flow, or the point where the path is not known. Nothing is sent on the "
             "network; the answer is as current as the stored data. protocol is tcp, udp or icmp; port "
-            "is the destination port."
+            "is the destination port. source_user names the user the flow is from (a name or an "
+            "e-mail): firewall rules that name users or user groups are then decided for that user."
         ),
         category="topology",
         input_schema=schema(
@@ -185,6 +192,11 @@ register(
                 "destination": ENDPOINT_ARG,
                 "protocol": {"type": "string", "enum": list(PROTOCOLS)},
                 "port": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "source_user": {
+                    "type": "string",
+                    "maxLength": MAX_SOURCE_USER_CHARS,
+                    "description": "The user the flow is from: a user name or an e-mail address.",
+                },
             },
             required=("source", "destination"),
         ),

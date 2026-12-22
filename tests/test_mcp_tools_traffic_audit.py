@@ -44,6 +44,17 @@ async def test_search_by_ip():
     assert data["items"][0]["ip_address"] == "192.0.2.78"
 
 
+async def test_a_meraki_client_is_found_by_its_ipv6_address():
+    from netcontrol.integrations.meraki.clients import client_records
+
+    org = await db.create_meraki_org("Example Campus", org_id="example-campus")
+    client = {"mac": "00:00:5e:00:53:02", "ip": "192.0.2.79", "ip6": "2001:db8::79", "ip6Local": "fe80::79"}
+    await db.upsert_meraki_clients(org["id"], client_records({"networks_detail": {"N1": {"clients": [client]}}}))
+    data, _ = await call(await db_ctx(), "search_mac_or_ip", {"query": "2001:DB8::79"})
+    (row,) = data["items"]
+    assert (row["source"], row["ip_address"], row["ip6_address"]) == ("meraki", "192.0.2.79", "2001:db8::79")
+
+
 async def test_mac_history_on_request():
     await _seed_macs()
     ctx = await db_ctx()

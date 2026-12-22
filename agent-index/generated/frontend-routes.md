@@ -7,13 +7,14 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/` → `Dashboard` (`@/pages/Dashboard/Dashboard`)
 - `/dashboards` → `CustomDashboards` (`@/pages/Dashboard/CustomDashboards`)
 - `/dashboards/:id` → `DashboardViewer` (`@/pages/Dashboard/DashboardViewer`)
-- `/devices/:hostId` → `DeviceDetail` (`@/pages/DeviceDetail/DeviceDetail`)
 - `/lab` → `Lab` (`@/pages/Lab`)
+- `/metric-compare` → `MetricCompare` (`@/pages/MetricCompare/MetricCompare`)
+- `/top-lists` → `RequireFeature` (`@/components/RequireFeature`)
 - `/network-tools/:tab?/:sub?` → `NetworkTools` (`@/pages/NetworkTools/NetworkTools`)
 - `/mac-tracking` → redirect to `/network-tools`
 - `/traffic-analysis` → redirect to `/network-tools/traffic`
 - `/federation` → `Federation` (`@/pages/Federation/Federation`)
-- `/floor-plan` → `FloorPlan` (`@/pages/FloorPlan/FloorPlan`)
+- `/floor-plan/:tab?` → `FloorPlan` (`@/pages/FloorPlan/FloorPlan`)
 - `/inventory` → `Inventory` (`@/pages/Inventory/Inventory`)
 - `/hardware/:tab?` → `Hardware` (`@/pages/Hardware/Hardware`)
 - `/ipam/:tab?` → `Ipam` (`@/pages/Ipam/Ipam`)
@@ -33,10 +34,11 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/risk-analysis` → redirect to `/change-management`
 - `/deployments` → redirect to `/change-management/deployments`
 - `/maintenance-windows` → redirect to `/change-management/maintenance`
-- `/graph-templates` → redirect to `/monitoring/configure/graph-templates`
+- `/graph-templates` → `PathRedirect` (`@/components/PathRedirect`)
 - `/configuration/search` → redirect to `/configuration/backups`
 - `/assignments` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/approvals` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/show-commands` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/tasks` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/instructions` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/credentials` → redirect to `/settings/auth`
@@ -44,6 +46,8 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/playbooks` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/templates` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/monitoring/:tab?/:sub?` → `Monitoring` (`@/pages/Monitoring/Monitoring`)
+- `/monitoring/alerts/:alertId` → `AlertDetail` (`@/pages/Monitoring/AlertDetail`)
+- `/monitoring/incidents/:incidentId` → `IncidentDetail` (`@/pages/Monitoring/IncidentDetail`)
 - `/monitoring/routes` → redirect to `/monitoring/alerts`
 - `/monitoring/rules` → redirect to `/monitoring/configure`
 - `/monitoring/suppressions` → redirect to `/monitoring/configure/suppressions`

@@ -64,10 +64,11 @@ mapped from Meraki's `alertLevel` (webhooks) or `severity` (assurance alerts):
 | anything else | warning |
 
 Records are stored in the `meraki_alerts` table and listed under
-**Monitoring > Availability > Meraki alerts**, with a search (alert name and
+**Monitoring > Alerts** with the **Source** filter on **Meraki** (`?source=meraki`),
+under the alerts it raised, with a search (alert name and
 message, device name or serial, network, organization, alert type and
 category), a severity filter, an organization filter when there is more
-than one, and sortable columns (see [Availability](monitoring.md#availability)).
+than one, and sortable columns (see [Vendor alerts](monitoring.md#vendor-alerts)).
 The search and filters run on the server over every stored alert; the
 panel lists up to 500 and says so when more match. The monitoring alerts
 they raise are under **Monitoring > Alerts**: **Open in Alerts** on the
@@ -107,11 +108,12 @@ open alert (again only if the severity gets worse):
   alert on the host (alert type `meraki_alert`, dedup key
   `meraki_alert:<key>`); it is listed under **Monitoring > Alerts** and the
   notification channels deliver it;
-- otherwise the alert goes straight to the notification channels (see
-  [alert-notification-channels.md](alert-notification-channels.md)) with the
-  same event shape;
+- otherwise Plexus creates a monitoring alert with no host, under the
+  device's name (listed under **Monitoring > Alerts** for users not limited
+  to inventory groups; see
+  [alert-notification-channels.md](alert-notification-channels.md));
 - when the alert resolves, its monitoring alert is acknowledged as
-  `auto-resolved`;
+  `auto-resolved` and the channels get a recovery notice;
 - an alert whose device or network is muted
   ([meraki-topology.md](meraki-topology.md#muting)) is stored but not
   raised: it is listed with **Plexus: Muted**, and hidden from the list
@@ -187,8 +189,8 @@ alert types that are not assurance alerts).
    interval suits you (60 seconds by default).
 3. Click **Poll Now**. The organization's row shows **Last success** with the
    time, or **Last error** (for example `HTTP 401`).
-4. Open **Monitoring > Availability**: active alerts are listed under
-   **Meraki alerts**.
+4. Open **Monitoring > Alerts** and pick **Meraki** in **Source**: active
+   alerts are listed under **Meraki alerts**, below the list.
 
 ### Tuning the interval against the API budget
 
@@ -336,7 +338,7 @@ alerts is not rejected.
 
 - **Send test webhook** in Meraki sets **Last test webhook** in Plexus.
 - Unplug a lab access point (or wait for a real alert): the alert appears
-  under **Monitoring > Availability > Meraki alerts** with **Via**
+  under **Monitoring > Alerts** (Source **Meraki**) in **Meraki alerts** with **Via**
   `webhook`, and later `poll, webhook` when the poll sees it too.
 
 ## Scenario C: internal deployment that still wants push
@@ -557,7 +559,7 @@ If the same alert keeps notifying, check whether it resolves and reopens
 
 **A device I muted still shows.** A muted device is left off the Dashboard
 and sends no notifications, but stays listed under **Monitoring >
-Availability** with a **Muted** badge, by design, so a mute never hides
+Availability & SLA > Integrations** with a **Muted** badge, by design, so a mute never hides
 something without a trace. Its Meraki alerts are hidden unless **Show muted**
 is ticked.
 

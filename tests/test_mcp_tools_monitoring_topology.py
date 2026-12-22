@@ -60,6 +60,12 @@ async def test_alerts_default_to_active():
     assert [r["host"]["hostname"] for r in inventory] == ["edge-rtr-01"]
     assert inventory[0]["severity"] == "critical" and inventory[0]["message"] == "CPU above 90%"
     assert inventory[0]["acknowledged"] is False
+    # What to check (MC-17): a key per row, each key's entry once per page.
+    assert inventory[0]["guidance_key"] == "type:threshold"
+    meraki = [r for r in data["items"] if r["source"] == "meraki"]
+    assert meraki and meraki[0]["guidance_key"] == "type:meraki_alert"
+    assert set(data["what_to_check"]) == {r["guidance_key"] for r in data["items"]}
+    assert data["what_to_check"]["type:threshold"]["checks"]
 
     data, _ = await call(ctx, "list_alerts", {"state": "all"})
     assert {r["host"]["hostname"] for r in data["items"] if r["source"] == "inventory"} == {
@@ -107,6 +113,73 @@ async def test_alerts_by_source_and_search():
 
     _, is_error = await call(ctx, "list_alerts", {"source": "snmp"})
     assert is_error is True
+
+
+def _feed_event(key: str, **fields) -> dict:
+    """An invented open vendor alert feed event."""
+    return {
+        "key": key,
+        "state": "open",
+        "org_ref": 7,
+        "org_name": "Example Org A",
+        "entity_type": "site",
+        "entity_name": "Branch-Austin",
+        "site": "Branch-Austin",
+        "event_type": "Connectivity",
+        "title": "Site disconnected",
+        "severity": "warning",
+        "started_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        **fields,
+    }
+
+
+async def test_alerts_include_the_vendor_feeds():
+    ids = await _hosts()
+    await _seed_alerts(ids)
+    await db.apply_vendor_alert_events("cato", [_feed_event("c1", condition="site_disconnected")])
+    await db.apply_vendor_alert_events(
+        "aws",
+        [
+            _feed_event(
+                "a1",
+                org_name="Example AWS",
+                entity_type="instance",
+                entity_name="web-01",
+                site="us-east-1",
+                title="Instance status check failed",
+                severity="critical",
+            ),
+            _feed_event("a2", org_name="Example AWS", entity_name="db-01", site="us-east-1", title="Volume degraded"),
+        ],
+    )
+    await db.apply_vendor_alert_events("aws", [{"key": "a2", "state": "resolved"}])
+    # The Cato alert was raised on an inventory host.
+    await pg_raw.execute("UPDATE vendor_alerts SET host_id = $1 WHERE alert_key = 'c1'", ids["sw"])
+    ctx = await db_ctx()
+
+    data, is_error = await call(ctx, "list_alerts", {})
+    assert is_error is False
+    feeds = {r["source"]: r for r in data["items"] if r["source"] in ("cato", "aws", "azure")}
+    # Active only: the resolved AWS alert is left out.
+    assert set(feeds) == {"cato", "aws"}
+    assert feeds["aws"]["entity"] == "web-01" and feeds["aws"]["severity"] == "critical"
+    assert feeds["cato"]["type"] == "site_disconnected" and feeds["cato"]["host_id"] == ids["sw"]
+    assert feeds["cato"]["site"] == "Branch-Austin" and feeds["cato"]["organization"] == "Example Org A"
+
+    data, _ = await call(ctx, "list_alerts", {"source": "aws", "state": "all"})
+    assert sorted((r["entity"], r["status"]) for r in data["items"]) == [("db-01", "resolved"), ("web-01", "open")]
+    data, _ = await call(ctx, "list_alerts", {"source": "azure"})
+    assert data["items"] == []
+
+    # Search, severity and device reach the feed records too.
+    data, _ = await call(ctx, "list_alerts", {"search": "branch-austin"})
+    assert [r["source"] for r in data["items"]] == ["cato"]
+    data, _ = await call(ctx, "list_alerts", {"severity": "critical", "source": "aws"})
+    assert [r["entity"] for r in data["items"]] == ["web-01"]
+    data, _ = await call(ctx, "list_alerts", {"host": "core-sw-01"})
+    assert [r["source"] for r in data["items"]] == ["cato"]
+    data, _ = await call(ctx, "list_alerts", {"source": "meraki"})
+    assert {r["source"] for r in data["items"]} == {"meraki"}
 
 
 async def test_alert_window_is_read_in_sql(monkeypatch):
@@ -371,6 +444,22 @@ async def test_trace_unknown_endpoint_is_tool_error():
     assert is_error is True and text.startswith("destination: No host matches")
     text, is_error = await call(ctx, "trace_path", {"source": "192.0.2.10", "destination": "x", "protocol": "gre"})
     assert is_error is True
+
+
+async def test_trace_path_traces_as_the_user_asked_about():
+    await _seed_trace()
+    ctx = await db_ctx()
+    ends = {"source": "edge-rtr-01", "destination": "192.0.2.200"}
+    data, is_error = await call(ctx, "trace_path", {**ends, "source_user": " alice@example.com "})
+    assert is_error is False, data
+    assert data["source_user"] == "alice@example.com"
+    for plain in (ends, {**ends, "source_user": "  "}):
+        data, is_error = await call(ctx, "trace_path", plain)
+        assert is_error is False and "source_user" not in data
+    text, is_error = await call(ctx, "trace_path", {**ends, "source_user": "alice\x07"})
+    assert is_error is True and text == "source_user: The source user must not contain control characters"
+    text, is_error = await call(ctx, "trace_path", {**ends, "source_user": "x" * 129})
+    assert is_error is True and text.startswith("Invalid arguments for trace_path: source_user")
 
 
 async def test_hidden_without_category():

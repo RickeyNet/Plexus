@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import type { MerakiSubnet, PathDirection, PathHop } from '@/api/meraki';
+import type { MerakiSubnet, PathDirection, PathHop, PathInterface } from '@/api/meraki';
 
 import { appPick, connectPicks, type PathPick } from './paths';
 import {
   destinationAppText,
   hopTitle,
+  interfaceLines,
   itemWhere,
   legKey,
   mergeHighlights,
@@ -38,6 +39,46 @@ const branch = subnet('10.1.10.0/24', 'mx-a', 'Branch 01');
 const hub = subnet('10.0.10.0/24', 'hub', 'Hub 01');
 const mx: PathPick = { key: 'n:mx-a', node: 'mx-a', label: 'Branch 01 MX' };
 
+describe('interface state of a hop', () => {
+  const port: PathInterface = {
+    direction: 'out',
+    name: 'Vlan11',
+    measured: true,
+    utilization_pct: 10,
+    in_bps: 100_000_000,
+    out_bps: 0,
+    speed_mbps: 1000,
+    in_errors_per_sec: 0,
+    out_errors_per_sec: 0,
+    in_drops_per_sec: 0,
+    out_drops_per_sec: null,
+    polled_at: '2026-01-01 00:00:10',
+  };
+
+  it('says how busy it is and that it neither errors nor drops', () => {
+    const [state] = interfaceLines([port]);
+    expect(state.warn).toBe(false);
+    expect(state.text).toMatch(/^out Vlan11: 10% used \(in 100(\.0+)? Mbps, out .*\) · errors none · drops none · read /);
+  });
+
+  it('warns on errors, drops and a busy interface', () => {
+    const [state] = interfaceLines([{ ...port, in_errors_per_sec: 5, out_errors_per_sec: 0.5, out_drops_per_sec: 0.001 }]);
+    expect(state.warn).toBe(true);
+    expect(state.text).toContain('errors 5.5/s · drops under 0.01/s');
+    expect(interfaceLines([{ ...port, utilization_pct: 80 }])[0].warn).toBe(true);
+  });
+
+  it('says what was not measured', () => {
+    const none = { utilization_pct: null, in_errors_per_sec: null, out_errors_per_sec: null, in_drops_per_sec: null };
+    expect(interfaceLines([{ ...port, ...none }])[0].text).toContain('utilization not measured · errors not measured');
+    const unread = { ...port, ...none, measured: false };
+    expect(interfaceLines([{ ...unread, direction: 'in', name: 'Vlan10' }, unread])).toEqual([
+      { text: 'not measured: in Vlan10, out Vlan11', warn: false },
+    ]);
+    expect(interfaceLines(undefined)).toEqual([]);
+  });
+});
+
 describe('path trace query', () => {
   it('traces two subnets or addresses, with the typed address and the owners', () => {
     expect(pathTraceQuery(pick(branch, '10.1.10.5'), pick(hub), { protocol: 'tcp', port: 443 })).toEqual({
@@ -68,6 +109,28 @@ describe('path trace query', () => {
       port: 53,
     });
     expect(traceEnds(reverseTraceQuery(forward)!)).toBe('10.0.10.20 → 10.1.10.5');
+    // The same past date both ways.
+    expect(reverseTraceQuery({ ...forward, as_of: '2026-01-01T00:00:00Z' })).toMatchObject({ as_of: '2026-01-01T00:00:00Z' });
+  });
+
+  it('traces the request as the user named, and the reverse with no user', () => {
+    const lan = subnet('192.0.2.0/24', 'mx-a', 'Branch 01');
+    const dmz = subnet('198.51.100.0/24', 'hub', 'Hub 01');
+    const forward = pathTraceQuery(pick(lan, '192.0.2.10'), pick(dmz, '198.51.100.20'), { protocol: 'tcp', port: 443 }, ' alice@example.com ')!;
+    expect(forward).toMatchObject({ source: '192.0.2.10', destination: '198.51.100.20', source_user: 'alice@example.com' });
+    expect(traceEnds(forward)).toBe('192.0.2.10 → 198.51.100.20 as user alice@example.com');
+    // The reverse is a new connection from the destination, which is not the user's.
+    const backward = reverseTraceQuery(forward)!;
+    expect(backward).not.toHaveProperty('source_user');
+    expect(traceEnds(backward)).toBe('198.51.100.20 → 192.0.2.10');
+    // No user, or only blanks: the query carries none.
+    expect(pathTraceQuery(pick(lan), pick(dmz), { protocol: '' }, '   ')).not.toHaveProperty('source_user');
+    expect(pathTraceQuery(pick(lan), pick(dmz), { protocol: '' })).not.toHaveProperty('source_user');
+    // A trace to an internet application is the user's too.
+    expect(pathTraceQuery(appPick('YouTube'), pick(lan, '192.0.2.10'), { protocol: '' }, 'example\\alice')).toMatchObject({
+      destination_app: 'YouTube',
+      source_user: 'example\\alice',
+    });
   });
 
   it('says which end to add as a subnet', () => {
@@ -231,7 +294,7 @@ describe('a trace to an internet application', () => {
     expect(uncheckedTraceNote(mx, app)).toBe(
       'YouTube is traced from a subnet or IP address: add Branch 01 MX with the subnet box instead (one of its subnets, or an IP address).',
     );
-    expect(uncheckedTraceNote(app, appPick('example.com'))).toContain('Two internet applications');
+    expect(uncheckedTraceNote(app, appPick('example.com'))).toContain('Two applications or domains');
     expect(uncheckedTraceNote(pick(lan), app)).toBeNull();
   });
 

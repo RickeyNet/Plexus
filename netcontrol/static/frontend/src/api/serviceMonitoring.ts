@@ -106,6 +106,11 @@ export interface Probe {
   has_credential?: boolean;
   /** `app` probes: the application's facts (null until a check read them). */
   app?: ProbeAppFacts | null;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
+  poller_name?: string | null;
+  /** In the list: the address its checks leave from, '' when not known. */
+  trace_source?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -129,6 +134,8 @@ export interface ProbeInput {
   credential?: string;
   /** The test only: the stored probe whose credential to use when none is sent. */
   probe_id?: number;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
 }
 
 /** POST /api/monitoring/probes/test: one check, nothing stored. */
@@ -306,6 +313,11 @@ export interface PathTest {
   last_changed_at: string | null;
   /** The hops of the newest run. */
   hops: PathHop[];
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
+  poller_name?: string | null;
+  /** In the list: the address its runs leave from, '' when not known. */
+  trace_source?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -323,6 +335,8 @@ export interface PathTestInput {
   alert_on_change: boolean;
   latency_warn_ms: number | null;
   failures_to_alert: number;
+  /** The remote poller that runs it (null: the Plexus server). */
+  poller_id?: number | null;
 }
 
 export interface PathTestList {
@@ -364,6 +378,7 @@ export const serviceMonitoringKeys = {
   pathTestRuns: (id: number | null, hours: number, changesOnly: boolean) =>
     ['monitoring-path-test-runs', id, hours, changesOnly] as const,
   pathTestRunsAll: ['monitoring-path-test-runs'] as const,
+  pathTestRun: (id: number, runId: number | null) => ['monitoring-path-test-run', id, runId] as const,
 };
 
 // A probe's state feeds the services it is a member of, so a probe change
@@ -517,6 +532,16 @@ export function usePathTestRuns(id: number | null, hours: number, changesOnly: b
     queryFn: ({ signal }) =>
       apiRequest(`/monitoring/path-tests/${id}/runs?hours=${hours}&changes_only=${changesOnly}`, { signal }),
     enabled: id != null,
+  });
+}
+
+/** One run of a path test; it never changes once stored. */
+export function usePathTestRun(id: number, runId: number | null) {
+  return useQuery<PathTestRun>({
+    queryKey: serviceMonitoringKeys.pathTestRun(id, runId),
+    queryFn: ({ signal }) => apiRequest(`/monitoring/path-tests/${id}/runs/${runId}`, { signal }),
+    enabled: runId != null,
+    staleTime: Infinity,
   });
 }
 

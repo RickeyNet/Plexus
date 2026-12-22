@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import {
@@ -38,6 +37,7 @@ import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { ContractModal, LifecycleSettingsModal, NoticeModal } from './LifecycleModals';
 import { ContractStateBadge, CoverageBadge, StageBadge } from './LifecycleParts';
+import { DeviceLink } from '@/components/DeviceLink';
 
 const SECTIONS = [
   { key: 'devices', label: 'Devices' },
@@ -239,9 +239,12 @@ function DevicesSection() {
                   {devices.map((d) => (
                     <tr key={d.host_id}>
                       <td>
-                        <Link to={`/devices/${d.host_id}`} style={{ fontWeight: 600 }}>
-                          {d.hostname || d.ip_address}
-                        </Link>
+                        <DeviceLink
+                          hostId={d.host_id}
+                          name={d.hostname}
+                          address={d.ip_address}
+                          style={{ fontWeight: 600 }}
+                        />
                         <div className="text-muted" style={{ fontSize: '0.85em' }}>
                           {d.ip_address}
                         </div>

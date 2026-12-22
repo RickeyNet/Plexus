@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass
 from typing import ClassVar
 
+from netcontrol.drivers.show_commands import NONE as NO_SHOW_COMMANDS, ShowCommands
+
 
 class DriverCapabilityError(NotImplementedError):
     """Raised when a driver is asked for a capability it does not implement.
@@ -210,6 +212,9 @@ class Driver:
     # session's has no templates: a Netgear managed switch is reached with
     # Netmiko's ``netgear_prosafe`` and prints the Broadcom ICOS tables.
     template_platform: ClassVar[str | None] = None
+    # The read-only commands the command runner may send to the platform
+    # (``show_commands.py``). Nothing is allowed unless the driver says so.
+    show_commands: ClassVar[ShowCommands] = NO_SHOW_COMMANDS
 
     def build_netflow_config(self, cfg: NetflowConfig) -> list[str]:
         """Return the config-mode command lines that enable NetFlow export."""

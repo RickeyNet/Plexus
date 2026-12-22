@@ -20,6 +20,14 @@ describe('breadcrumbTrail', () => {
     ]);
   });
 
+  it('names every Changes tab, including Change Log', () => {
+    expect(breadcrumbTrail('/change-management')[1]).toEqual({ label: 'Risk Analysis' });
+    expect(breadcrumbTrail('/change-management/changelog')).toEqual([
+      { label: 'Changes', to: '/change-management' },
+      { label: 'Change Log' },
+    ]);
+  });
+
   it('links a tab back to its page', () => {
     expect(breadcrumbTrail('/monitoring/alerts')).toEqual([
       { label: 'Monitoring', to: '/monitoring' },
@@ -54,6 +62,34 @@ describe('breadcrumbTrail', () => {
     ]);
   });
 
+  it('names the Monitoring tab of a sub-tab', () => {
+    expect(breadcrumbTrail('/monitoring/devices/wireless')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Devices' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/events/security')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Events' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/availability/sla')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Availability & SLA' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/availability/integrations')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Availability & SLA' },
+    ]);
+    // The old Vendor alerts sub-tab (it redirects to Alerts), not an alert's detail page.
+    expect(breadcrumbTrail('/monitoring/alerts/vendor')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Alerts' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/services/probes')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Services' },
+    ]);
+  });
+
   it('parents detail routes under their list page', () => {
     expect(breadcrumbTrail('/devices/42')).toEqual([
       { label: 'Inventory', to: '/inventory' },
@@ -64,6 +100,11 @@ describe('breadcrumbTrail', () => {
       { label: 'Dashboard' },
     ]);
     expect(breadcrumbTrail('/plugins/example/spares')).toEqual([{ label: 'Plugins' }]);
+    expect(breadcrumbTrail('/monitoring/alerts/42')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Alerts', to: '/monitoring/alerts' },
+      { label: 'Alert Detail' },
+    ]);
   });
 
   it('names a help guide under Help', () => {

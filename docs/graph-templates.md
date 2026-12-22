@@ -7,17 +7,25 @@ device when the device is added. A graph tree is an outline you build by
 hand to group devices and their graphs. Use them to define one standard set
 of graphs for every device of a kind.
 
-In this version Plexus stores the templates, the host templates, the graphs
-they create on each device (host graphs) and the trees, but no page draws
-host graphs yet. To see the charts of a device today, use the device detail
-page ([Monitoring](monitoring.md#the-device-detail-page)) or a custom
-dashboard ([Dashboard](dashboard.md#custom-dashboards)).
+The device page draws the graphs a device's templates created: **Graph
+templates** on its Overview ([Monitoring](monitoring.md#the-device-detail-page)),
+one chart per device-scope graph over the page's time range, with the
+template's series, colours and Y-axis label. A series whose metric has no
+samples in the range is left out and named under the chart; if none has,
+the card says nothing is recorded yet. A device with no graphs shows **No
+graph template applies to this device**. The section needs the
+`graph-templates` feature and is hidden without it. Interface-scope graphs
+are not drawn on the device page yet. A custom dashboard
+([Dashboard](dashboard.md#custom-dashboards)) charts any metric too.
 
 ## Where it is and what you need
 
-- **Observe > Monitoring > Configure**, sub-tabs **Graph Templates**,
-  **Host Templates** and **Graph Trees**. The old address `/graph-templates`
-  opens **Graph Templates**.
+- **Observe > Monitoring > Configure > Graphs**, one page with three
+  sections: **Graph templates**, **Host templates** and **Graph trees**.
+  Old **Graph Templates**, **Host Templates** and **Graph Trees** bookmarks
+  jump to the matching heading after that list and the lists above it load
+  or show an error. The old standalone address `/graph-templates` jumps to
+  **Graph templates**.
 - You need the `graph-templates` feature. It covers viewing and changing.
 - The metrics a template plots come from the monitoring poller, so devices
   must be polled. See [Monitoring](monitoring.md).
@@ -26,7 +34,7 @@ dashboard ([Dashboard](dashboard.md#custom-dashboards)).
 
 ### Create a template
 
-1. On **Graph Templates**, click **+ New Template**.
+1. In the **Graph templates** section, click **+ New Template**.
 2. In **New Graph Template**, fill in:
 
    | Field | Meaning | Default |
@@ -42,6 +50,12 @@ dashboard ([Dashboard](dashboard.md#custom-dashboards)).
    | **Grid Width (1-12 columns)**, **Grid Height (1-12 rows)** | The graph's size | 6, 4 |
 
 3. Click **Create**.
+
+   On a device's Overview page every template graph is drawn as a line or
+   area time chart. **Graph Type** (Bar, Gauge, Heatmap), **Stacked** and **Area
+   Fill** do not change that drawing yet. Only each series' **Line Type** decides
+   the fill: Area and Stacked area are drawn as filled lines, Line and Bar as
+   plain lines.
 
 ### Add the data series
 
@@ -71,8 +85,8 @@ poller records: `cpu_percent`, `memory_percent`, `memory_used_mb`,
 `if_out_discards_rate`. The raw counters (`if_in_errors` and the others
 without `_rate`) are no longer recorded, so a series on one of them has no
 new data. The values of the custom OID profiles are recorded as
-`custom_<metric_name>` (type the name; the suggestion list does not offer
-them). See [Metrics collected](monitoring.md#metrics-collected) and
+`custom_<metric_name>`, offered in the suggestion list
+after the built-in names (a table's rows are separate series, label `row`). See [Metrics collected](monitoring.md#metrics-collected) and
 [Custom OID profiles](monitoring.md#custom-oid-profiles).
 
 The suggestion list of the **Metric** field also offers names that the
@@ -93,7 +107,7 @@ you want.
 A host template says which graph templates a device of a given platform
 gets.
 
-1. On **Host Templates**, click **+ New Host Template**.
+1. In the **Host templates** section, click **+ New Host Template**.
 2. Fill in **Name**, **Description** and **Device Types (comma-separated,
    leave empty for all)**, for example `cisco_ios, cisco_nxos`. The device
    types are inventory platforms; empty means every device.
@@ -120,7 +134,7 @@ never gets the same graph twice.
 A graph tree is a named outline of header, device and graph nodes. Trees
 are stored and edited here only.
 
-1. On **Graph Trees**, click **+ New Tree**, enter a **Name** and an
+1. In the **Graph trees** section, click **+ New Tree**, enter a **Name** and an
    optional **Description**, and click **Create**.
 2. Click the tree to open it, then **+ Add Node**.
 3. Choose the **Type**:

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ExternalReferenceBody, ReferencedRow } from '@/lib/secretsProviders';
 
 import { apiRequest } from './client';
+import { detailRequest } from './customData';
 import { useInventoryGroups } from './inventory';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -286,6 +287,10 @@ export interface MonitoringConfig {
    */
   min_interval_seconds: number;
   retention_days: number;
+  /** Devices polled at once by a sweep (1 to 256). */
+  poll_concurrency: number;
+  /** Seconds one device's poll may take before it is stored as failed (5 to 3600). */
+  per_host_timeout_seconds: number;
   cpu_threshold: number;
   memory_threshold: number;
   collect_routes: boolean;
@@ -306,6 +311,12 @@ export interface MonitoringConfig {
   collect_vpn: boolean;
   /** Seconds between SSH reads (VPN and routes); never below interval_seconds. */
   cli_poll_interval_seconds: number;
+  /** Seconds between status polls (a ping and the interface oper status; 0 off, 10 to 3600). */
+  status_poll_interval_seconds: number;
+  /** Interface types (ifType numbers) left out of the poll unless an interface's own choice keeps it. */
+  interface_skip_types: number[];
+  /** A regular expression; interfaces whose name or alias it matches are left out of the poll ('' none). */
+  interface_skip_name_pattern: string;
   /**
    * Seconds between status-only reads of each topology source (0: off;
    * never below min_interval_seconds). A source may set its own.
@@ -315,14 +326,34 @@ export interface MonitoringConfig {
   escalation_after_minutes: number;
   escalation_check_interval: number;
   default_cooldown_minutes: number;
+  /** Group the alerts of one event into one incident with one notice (netcontrol/incidents.py). */
+  incidents_enabled: boolean;
+  /** Alerts of one site raised within this many minutes of each other share an incident (1 to 240). */
+  incident_window_minutes: number;
+  /** Run a new alert's show commands and keep the output with it (netcontrol/routes/alert_commands.py). */
+  alert_commands_on_raise: boolean;
+  /** The mildest alert they run for. */
+  alert_commands_min_severity: 'info' | 'warning' | 'critical';
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
+  /** Own poll intervals without a stored poll before a centrally polled host raises its not polled alert (2 to 50). */
+  not_polled_after_intervals: number;
   /** Global poll intervals without a check-in before a remote poller is offline (2 to 20, at least 5 minutes). */
   poller_offline_after_intervals: number;
+  /** Poll intervals without a finished scheduled sweep before this server's poll loop raises its behind alert (2 to 20). */
+  poll_behind_after_intervals: number;
   /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
   interface_down_alert_scope: 'all' | 'critical';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
   critical_links_auto: boolean;
+  /** Days received syslog messages and SNMP traps are kept (1 to 3650; Monitoring > Events). */
+  event_retention_days: number;
+  /** Days the per-poll interface samples are kept (7 to 365; day partitions dropped past it). */
+  interface_detail_retention_days: number;
+  /** Days the hourly interface history (average, maximum, 95th percentile) is kept (7 to 1095). */
+  interface_hourly_retention_days: number;
+  /** Days the daily interface history is kept (30 to 3650). */
+  interface_daily_retention_days: number;
   /** A host with no SNMP or SSH answer is down when it does not answer the ping. */
   icmp_down_detection: boolean;
   /** Read the spanning tree root and topology changes of switches. */
@@ -343,7 +374,7 @@ export interface MonitoringConfig {
   dhcp_pool_min_size: number;
   /** Points below a threshold a pool must fall to leave its level. */
   dhcp_pool_hysteresis_pct: number;
-  /** Read wireless controllers' access points (Monitoring > Wireless). */
+  /** Read wireless controllers' access points (Monitoring > Devices > Wireless). */
   wireless_health_enabled: boolean;
   /** Seconds between reads of a wireless controller (60 to 86400). */
   wireless_interval_seconds: number;
@@ -423,6 +454,9 @@ export interface EventReceiverSettings {
   syslog_udp_actions: boolean;
   /** Raise alerts from the SNMP trap rules (re-poll and backup follow the two triggers above). */
   trap_alerts: boolean;
+  /** Streaming telemetry dialed out by devices over gRPC (TCP). */
+  telemetry_enabled: boolean;
+  telemetry_port: number;
 }
 
 /** The syslog stream listeners: TCP and TLS. */
@@ -479,11 +513,34 @@ export interface EventReceiverConfig extends EventReceiverSettings {
   /** Events dropped on buffer overflow since Plexus started (both receivers). */
   events_dropped?: number;
   events_pending?: number;
+  /** Traps and syslog have a buffer each: their drops and queued events. */
+  trap_events_dropped?: number;
+  syslog_events_dropped?: number;
+  trap_events_pending?: number;
+  syslog_events_pending?: number;
   /** OPNsense filterlog lines counted into the rule evidence since Plexus started. */
   filterlog_received?: number;
   /** Filterlog lines dropped (switch off, unknown source, memory bound) since Plexus started. */
   filterlog_dropped?: number;
   filterlog_unknown_source?: number;
+  /** The streaming telemetry receiver: state and counters since it started. */
+  telemetry_running?: boolean;
+  telemetry_listening_port?: number | null;
+  telemetry_received?: number;
+  /** Messages that were not valid protobuf. */
+  telemetry_errors?: number;
+  telemetry_samples_stored?: number;
+  /** Messages on a path Plexus does not read. */
+  telemetry_unknown_path?: number;
+  /** Messages from an allowed source that is no inventory host. */
+  telemetry_unknown_host?: number;
+  telemetry_queue_dropped?: number;
+  telemetry_streams?: number;
+  telemetry_streams_refused?: number;
+  telemetry_last_message_at?: string;
+  telemetry_started_at?: string;
+  /** Why the enabled receiver is not running; '' when fine. */
+  telemetry_error?: string;
 }
 
 export interface TopologyDiscoveryConfig {
@@ -810,6 +867,8 @@ export interface SiemSink {
   max_retries: number;
   backoff_base: number;
   backoff_cap: number;
+  /** What the sink takes: `audit` events, `alerts` (every alert notice), or both. */
+  sources?: ('audit' | 'alerts')[];
 }
 
 export interface SiemSinkStats {
@@ -889,7 +948,17 @@ export function useTestSiemSink() {
 // ── Alert notification channels ─────────────────────────────────────────────
 
 export type NotificationChannelType =
-  'email' | 'pagerduty' | 'webhook' | 'teams' | 'slack' | 'webex' | 'matrix' | 'session';
+  | 'email'
+  | 'pagerduty'
+  | 'webhook'
+  | 'teams'
+  | 'slack'
+  | 'webex'
+  | 'matrix'
+  | 'session'
+  | 'servicenow'
+  | 'jira'
+  | 'opsgenie';
 
 export interface NotificationChannel {
   id: string;
@@ -898,6 +967,8 @@ export interface NotificationChannel {
   type: NotificationChannelType | string;
   severity_floor: string;
   queue_size: number;
+  /** Sends of this channel at once (1-16, default 4). */
+  concurrency?: number;
   max_retries: number;
   backoff_base: number;
   backoff_cap: number;
@@ -910,8 +981,23 @@ export interface NotificationChannel {
   smtp_password: string;
   mail_from: string;
   mail_to: string;
-  // pagerduty
+  // pagerduty: integration key; opsgenie: API key
   routing_key: string;
+  /** Opsgenie API region: `us` or `eu`. */
+  opsgenie_region?: string;
+  // servicenow / jira
+  ticket_url?: string;
+  /** Empty: the token is sent as a bearer token. */
+  ticket_username?: string;
+  ticket_token?: string;
+  /** Jira project key; ServiceNow assignment group. */
+  ticket_project?: string;
+  /** Jira issue type (default Task). */
+  ticket_issue_type?: string;
+  /** Jira resolve transition (default Done); ServiceNow close code (default Solved (Permanently)). */
+  ticket_resolve_as?: string;
+  /** PagerDuty / ServiceNow / Jira: signs the messages that acknowledge or resolve an alert. */
+  inbound_secret?: string;
   // webhook
   webhook_url: string;
   webhook_auth_header: string;
@@ -923,6 +1009,27 @@ export interface NotificationChannel {
   chat_channel?: string;
   relay_url?: string;
   relay_token?: string;
+  /** Notice templates with `{variable}`s (`template_variables`); empty: the built-in wording. */
+  title_template?: string;
+  body_template?: string;
+  /** Storm control: at most this many notices per window, the rest as one digest (0: no limit). */
+  rate_limit_count?: number;
+  rate_limit_window_seconds?: number;
+}
+
+/** A routing rule: an alert matching every condition it sets also goes to its channels. */
+export interface NotificationRoute {
+  id: string;
+  name: string;
+  enabled: boolean;
+  channel_ids: string[];
+  /** Inventory groups, geo sites, severities and alert types (sources); empty: any. */
+  group_ids: number[];
+  site_ids: number[];
+  severities: string[];
+  sources: string[];
+  /** The rules after this one are not looked at for an alert it matched. */
+  stop: boolean;
 }
 
 export interface NotificationChannelStats {
@@ -932,6 +1039,9 @@ export interface NotificationChannelStats {
   type: string;
   queue_depth: number;
   queue_size: number;
+  /** Stored notices waiting; `sending` of them in flight now. */
+  concurrency?: number;
+  sending?: number;
   delivered: number;
   delivery_failures: number;
   dropped_queue_full: number;
@@ -939,11 +1049,18 @@ export interface NotificationChannelStats {
   last_error: string;
   last_delivery_at: string;
   last_failure_at: string;
+  /** Storm control: notices held for a digest now, digests sent, notices they carried. */
+  rate_limited?: boolean;
+  digests_sent?: number;
+  folded?: number;
 }
 
 export interface NotificationChannelsResponse {
   channels: NotificationChannel[];
   default_channel_ids: string[];
+  routes?: NotificationRoute[];
+  /** The `{variable}` names a notice template may use. */
+  template_variables?: string[];
   stats: NotificationChannelStats[];
 }
 
@@ -1016,6 +1133,44 @@ export function useSetNotificationDefaults() {
         { method: 'PUT', body: { default_channel_ids } },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
+  });
+}
+
+/** Replace the ordered routing rules (a rule with no id gets one). */
+export function useSetNotificationRoutes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (routes: NotificationRoute[]) =>
+      apiRequest<{ routes: NotificationRoute[] }>('/admin/notification-routes', { method: 'PUT', body: { routes } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
+  });
+}
+
+// ── Public base URL (links in alert messages) ───────────────────────────────
+
+export interface PublicUrlSetting {
+  /** `scheme://host[:port]` as the server stored it; '' when unset. */
+  base_url: string;
+}
+
+/** Admin-only. The address alert emails and chat messages build their links on. */
+export function usePublicUrl() {
+  return useQuery<PublicUrlSetting>({
+    queryKey: ['admin', 'public-url'],
+    queryFn: ({ signal }) => apiRequest('/admin/public-url', { signal }),
+  });
+}
+
+/**
+ * Saves the public base URL ('' clears it). A refused value fails with the
+ * server's reason as the error's message (`detailRequest`).
+ */
+export function useUpdatePublicUrl() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (base_url: string) =>
+      detailRequest<PublicUrlSetting>('/admin/public-url', { method: 'PUT', body: { base_url } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'public-url'] }),
   });
 }
 
@@ -1205,7 +1360,7 @@ export function useUpdateEventReceiverConfig() {
 export type ListenerSourcePolicy = 'inventory' | 'any';
 
 /** The listeners that share the source allowlist (`netcontrol/listener_sources.py`). */
-export type ListenerName = 'trap' | 'syslog' | 'flow';
+export type ListenerName = 'trap' | 'syslog' | 'flow' | 'telemetry';
 
 /** The saved settings: the body of `PUT /api/admin/listener-sources`. */
 export interface ListenerSourceSettings {
@@ -1215,6 +1370,8 @@ export interface ListenerSourceSettings {
   trap_rate_limit: number;
   syslog_rate_limit: number;
   flow_rate_limit: number;
+  /** Streaming telemetry: messages per second per source address. */
+  telemetry_rate_limit: number;
 }
 
 /** One listener's drop counters since Plexus started. */
@@ -1224,6 +1381,8 @@ export interface ListenerSourceStats {
   dropped_community: number;
   dropped_v3: number;
   tracked_sources: number;
+  /** Buckets kept: one per inventory address plus a fixed number of others. */
+  max_tracked_sources?: number;
 }
 
 /** `GET` / `PUT /api/admin/listener-sources`: the settings plus runtime state. */

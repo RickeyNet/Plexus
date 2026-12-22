@@ -34,6 +34,7 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 - `GET /api/config-drift/events/{event_id}/history` → `get_config_drift_event_history` · deps: `require_auth`, `require_feature_method('config-drift')`
 - `GET /api/config-drift/events/{event_id}` → `get_config_drift_event` · deps: `require_auth`, `require_feature_method('config-drift')`
 - `GET /api/config-drift/events` → `list_config_drift_events` · deps: `require_auth`, `require_feature_method('config-drift')`
+- `GET /api/config-drift/hosts/{host_id}/change-marks` → `host_config_change_marks` · deps: `require_auth`, `require_feature_method('config-drift')`
 - `GET /api/config-drift/snapshots/{snapshot_id}` → `get_config_snapshot` · deps: `require_auth`, `require_feature_method('config-drift')`
 - `GET /api/config-drift/snapshots` → `list_config_snapshots` · deps: `require_auth`, `require_feature_method('config-drift')`
 - `GET /api/config-drift/summary` → `get_config_drift_summary` · deps: `require_auth`, `require_feature_method('config-drift')`
@@ -58,9 +59,11 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 ## netcontrol/routes/deployments.py
 
 - `DELETE /api/deployments/{deployment_id}` → `delete_deployment_endpoint` · deps: `require_auth`, `require_feature_method('deployments')`
+- `GET /api/deployments/hosts/{host_id}/marks` → `host_deployment_marks` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/job/{job_id}/status` → `get_deployment_job_status` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/summary` → `get_deployment_summary_endpoint` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/{deployment_id}/correlation` → `get_deployment_correlation` · deps: `require_auth`, `require_feature_method('deployments')`
+- `GET /api/deployments/{deployment_id}/state` → `get_deployment_state` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments/{deployment_id}` → `get_deployment_detail` · deps: `require_auth`, `require_feature_method('deployments')`
 - `GET /api/deployments` → `list_deployments` · deps: `require_auth`, `require_feature_method('deployments')`
 - `POST /api/deployments/intended-remediation` → `create_intended_remediation_deployments` · deps: `require_auth`, `require_feature_method('deployments')`

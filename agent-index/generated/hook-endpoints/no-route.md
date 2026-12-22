@@ -6,10 +6,13 @@ Requests no registered route serves, and totals. Each exported `src/api/` functi
 
 ## No registered route
 
+- `api/monitoring.ts` `useAcknowledgeAlert`: `GET /api/monitoring/alerts/{alertId}/acknowledge`
+- `api/monitoring.ts` `useResolveAlert`: `GET /api/monitoring/alerts/{alertId}/resolve`
 - `api/plugins.ts` `usePluginTable`: `GET /api/plugins/{plugin}/{source}`
 - `api/plugins.ts` `submitPluginForm`: `? /api/plugins/{plugin}/{submit}`
+- `pages/Settings/NotificationsTab.tsx` `INBOUND_PATH`: `link /api/notifications/inbound`
 
 ## Totals
 
-- 928 hooks and functions send 1072 requests: 1070 matched, 2 with no registered route, 0 unresolved
-- 18 functions build `/api/` links; 11 requests and literals outside `src/api/`
+- 1115 hooks and functions send 1350 requests: 1346 matched, 4 with no registered route, 0 unresolved
+- 25 functions build `/api/` links; 13 requests and literals outside `src/api/`

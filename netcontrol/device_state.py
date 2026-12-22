@@ -1,0 +1,548 @@
+"""The running state of a device as one comparable record: its routes,
+routing neighbors, interface states, and how many MAC and ARP entries it
+holds (docs/deployments.md "State before and after").
+
+A state capture (``netcontrol/routes/state_captures.py``) sends a device the
+commands ``first_commands`` and ``route_commands`` name, all on its driver's
+allow list (``drivers/show_commands.py``), and ``parse_state`` turns the
+output into ``{area: {"status", "error", "count", "items"}}`` for ``AREAS``:
+
+* ``status``: ``ok``; ``failed`` (the device was asked and gave nothing
+  usable, ``error`` says why); ``absent`` (the platform has no such table).
+* ``items``: what is compared, a text per name: a route's protocol and next
+  hops, a neighbor's state, an interface's state. ``None`` where only the
+  count is kept: MAC and ARP, and a route table of more than ``MAX_ROUTES``.
+
+Ages, timers, metrics and prefix counts are left out: they differ between
+any two reads of a network nothing happened to.
+
+``compare_states`` says what differs, ``judge`` whether a deployment's rule
+(``StateRule``) lets it pass.
+
+Pure (no I/O).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
+from netcontrol.drivers.show_commands import command_rejected
+from netcontrol.integrations.pathtrace.inventory import parse_route_table
+from netcontrol.integrations.pathtrace.route_tables import route_entry
+from netcontrol.route_monitor import build_table
+from netcontrol.routes.route_capture import _parse_route_summary_count
+
+# Area -> its name, in the order they are shown.
+AREAS: dict[str, str] = {
+    "routes": "Routes",
+    "neighbors": "Routing neighbors",
+    "interfaces": "Interfaces",
+    "mac": "MAC addresses",
+    "arp": "ARP entries",
+}
+_PROTOCOLS = {"bgp": "BGP", "ospf": "OSPF", "isis": "IS-IS", "eigrp": "EIGRP"}
+
+# A larger route table is compared by its size only.
+MAX_ROUTES = 10_000
+# The differences listed per device and area; the totals count all of them.
+MAX_LISTED = 200
+# A MAC or ARP table smaller than this before the change is not judged: a
+# few idle hosts ageing out would be a large share of it.
+MIN_JUDGED_COUNT = 10
+DEFAULT_ROUTES = ("0.0.0.0/0", "::/0")
+
+
+class StateRule(BaseModel):
+    """What a deployment's verification accepts. Each limit is the most that
+    may be lost; ``None``: that is not checked. A default route that is lost
+    fails whenever routes are checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    neighbors_lost: int | None = Field(default=0, ge=0, le=10_000)
+    interfaces_down: int | None = Field(default=0, ge=0, le=10_000)
+    routes_lost_pct: int | None = Field(default=10, ge=0, le=100)
+    mac_drop_pct: int | None = Field(default=50, ge=0, le=100)
+    arp_drop_pct: int | None = Field(default=50, ge=0, le=100)
+
+
+def stored_rule(text: str | None) -> StateRule:
+    """The rule of a stored deployment; the defaults when it has none (a
+    deployment made before there was one)."""
+    if not text:
+        return StateRule()
+    try:
+        return StateRule.model_validate_json(text)
+    except ValidationError:
+        return StateRule()
+
+
+# ── What to send ─────────────────────────────────────────────────────────────
+
+
+def _route_table(device_type: str | None) -> RouteTableCommands | None:
+    try:
+        return get_driver(device_type).route_table_commands()
+    except DriverCapabilityError:
+        return None
+
+
+def first_commands(device_type: str | None) -> tuple[str, ...]:
+    """The commands of a capture but for the route table itself, its summary
+    first. Empty for a platform whose state is not read."""
+    reads = get_driver(device_type).show_commands.state
+    if not reads:
+        return ()
+    table = _route_table(device_type)
+    summary = (table.summary,) if table and table.summary else ()
+    return (*summary, *(command for commands in reads.values() for command in commands))
+
+
+def _neighbor_reads(device_type: str | None, protocol: str) -> dict[str, tuple[str, ...]]:
+    reads = get_driver(device_type).show_commands.state
+    return {read: reads[read] for read in _PROTOCOLS if reads.get(read) and protocol in ("", read)}
+
+
+def neighbor_commands(device_type: str | None, protocol: str = "") -> tuple[str, ...]:
+    """The commands that print the routing neighbors of ``protocol`` (one of
+    the driver's, such as ``bgp``; empty: of each). Empty: the platform's
+    driver reads none."""
+    return tuple(command for commands in _neighbor_reads(device_type, protocol).values() for command in commands)
+
+
+def read_neighbors(device_type: str | None, outputs: dict[str, tuple[str, str]], protocol: str = "") -> dict[str, Any]:
+    """The ``neighbors`` area of ``parse_state`` from the answers to
+    ``neighbor_commands`` alone."""
+    plain = {command: (text.replace("\r", ""), error) for command, (text, error) in outputs.items()}
+    return _neighbors(_neighbor_reads(device_type, protocol), plain)
+
+
+def route_summary_command(device_type: str | None) -> str:
+    """The command that prints the size of the route table; empty when the
+    platform has none."""
+    table = _route_table(device_type)
+    return (table.summary or "") if table else ""
+
+
+def neighbor_is_up(state: str) -> bool:
+    """Whether a neighbor's state, as ``parse_state`` spells it, is up."""
+    return state in _GOOD["neighbors"]
+
+
+def route_commands(device_type: str | None, outputs: dict[str, tuple[str, str]]) -> tuple[str, ...]:
+    """The commands that print the route table, given what the first ones
+    answered: none when the summary counts more than ``MAX_ROUTES``."""
+    table = _route_table(device_type)
+    if table is None or (_summary_count(table, outputs) or 0) > MAX_ROUTES:
+        return ()
+    return (table.table, table.all_vrfs) if table.all_vrfs else (table.table,)
+
+
+def _summary_count(table: RouteTableCommands, outputs: dict[str, tuple[str, str]]) -> int | None:
+    """The size the route summary printed, or ``None``."""
+    return _parse_route_summary_count(outputs.get(table.summary or "", ("", ""))[0])
+
+
+# ── Reading the output ───────────────────────────────────────────────────────
+
+
+def _area(status: str, *, error: str = "", count: int = 0, items: dict[str, str] | None = None) -> dict[str, Any]:
+    return {"status": status, "error": error, "count": len(items) if items is not None else count, "items": items}
+
+
+def _unread(error: str) -> dict[str, Any]:
+    late = "timeout" in error.lower()
+    return _area("failed", error="The device did not finish answering in time" if late else f"Not read ({error})")
+
+
+def _address(text: str) -> str:
+    """``text`` as an address, or empty (``192.0.2.1,`` is a sentence's)."""
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return ""
+
+
+_PANOS_FLAGS = {"S": "Static route", "C": "Connected", "B": "BGP", "R": "RIP", "H": "Local address"}
+
+
+def _panos_routes(text: str) -> list[dict]:
+    """The active routes of ``show routing route`` (the path trace has no
+    reader for it)."""
+    routes: list[dict] = []
+    router = ""
+    for line in text.splitlines():
+        header = re.match(r"^VIRTUAL ROUTER:\s+(\S+)", line)
+        if header:
+            router = "" if header.group(1) == "default" else header.group(1)
+            continue
+        words = line.split()
+        if len(words) < 3 or "/" not in words[0] or not _address(words[0].split("/")[0]):
+            continue
+        flags = [w for w in words[2:] if re.fullmatch(r"[A-Z?~][io12]?", w)]
+        if "A" not in flags:
+            continue
+        protocol = next((_PANOS_FLAGS[f] for f in flags if f in _PANOS_FLAGS), "")
+        if not protocol and any(f.startswith("O") for f in flags):
+            protocol = "OSPF"
+        iface = next((w for w in words[3:] if re.match(r"[a-z][a-z-]*[\d/.]", w)), "")
+        routes.append(route_entry(words[0], "dynamic", next_hop=words[1], iface=iface, vrf=router, source=protocol))
+    return routes
+
+
+def _routes(device_type: str, outputs: dict[str, tuple[str, str]]) -> dict[str, Any]:
+    table = _route_table(device_type)
+    if table is None:
+        return _area("absent")
+    if table.table not in outputs:
+        size = _summary_count(table, outputs)
+        return _area("ok", count=size) if size else _unread("NotRead")
+    text, error = outputs[table.table]
+    if error:
+        return _unread(error)
+    if command_rejected(text):
+        return _area("failed", error="The device does not accept the route table command")
+    vrfs, vrf_error = outputs.get(table.all_vrfs or "", ("", ""))
+    if vrf_error:
+        return _unread(vrf_error)
+    if vrfs and not command_rejected(vrfs):
+        text += "\n\n" + vrfs
+    parsed = _panos_routes(text) if device_type.startswith("paloalto") else parse_route_table(text, device_type)[0]
+    if not parsed:
+        return _area("failed", error="No route table in the device's answer")
+    items: dict[str, str] = {}
+    for (vrf, prefix), route in build_table(parsed).routes.items():
+        if route.protocol == "ARP adjacency":  # NX-OS lists each neighbor of a subnet as a host route
+            continue
+        items[f"{prefix} ({vrf})" if vrf else prefix] = f"{route.protocol} via {route.hops_text() or '-'}"
+    return _area("ok", count=len(items)) if len(items) > MAX_ROUTES else _area("ok", items=items)
+
+
+_BGP_CONTEXT = (
+    re.compile(r"^For address family:\s*(?P<name>.+?)\s*$"),
+    re.compile(r"^BGP summary information for VRF (?P<name>[^\s,]+)"),
+    re.compile(r"^Address[ -]Family\s*:\s*(?P<name>.+?)\s*$", re.IGNORECASE),
+    re.compile(r"^VRF\s*:\s*(?P<name>\S+)"),
+)
+_BGP_STATE = re.compile(r"\b(Idle|Connect|Active|OpenSent|OpenConfirm|Estab\w*|Shut\w*)\b", re.IGNORECASE)
+_BGP_PANOS = re.compile(r"^\s*peer\s+(?P<name>.+?):\s+AS\s+\d+,\s*(?P<state>[^,]+?),\s*IP\s+(?P<ip>\S+)")
+
+
+def _bgp(text: str) -> dict[str, str]:
+    """The peers of a BGP summary: the first address of a line and, after
+    it, a state word, else a received-prefix count, which only an
+    established session has. An IPv6 peer's line may be wrapped."""
+    peers: dict[str, str] = {}
+    context = wrapped = ""
+    for line in text.splitlines():
+        named = next((m.group("name") for m in (p.match(line) for p in _BGP_CONTEXT) if m), None)
+        if named is not None:
+            context = "" if named.lower() in ("default", "ipv4 unicast") else named
+            continue
+        panos = _BGP_PANOS.match(line)
+        if panos:
+            peers[f"BGP {panos['ip']}"] = panos["state"]
+            continue
+        words = (f"{wrapped} {line}" if wrapped else line).split()
+        wrapped = ""
+        at = next((i for i, w in enumerate(words) if _address(w.lstrip("*").split("+")[0])), None)
+        if at is None:
+            continue
+        peer, rest = _address(words[at].lstrip("*").split("+")[0]), words[at + 1 :]
+        if not rest and at == 0:
+            wrapped = words[0]
+            continue
+        if len(rest) < 3:
+            continue
+        said = _BGP_STATE.search(" ".join(rest))
+        if said:
+            state = "Established" if said.group(1).lower().startswith("estab") else said.group(1)
+        else:
+            state = "Established" if rest[-1][0].isdigit() else rest[-1].strip("()")
+        peers[f"BGP {peer} ({context})" if context else f"BGP {peer}"] = state
+    return peers
+
+
+_OSPF_STATE = re.compile(
+    r"(?<![\w.-])(FULL|2-?WAY|INIT|DOWN|ATTEMPT|EX-?START|EXCHANGE|LOADING)(?![\w.-])", re.IGNORECASE
+)
+_OSPF_PANOS = re.compile(r"^\s*(?P<key>neighbor address|status):\s*(?P<value>\S+)", re.IGNORECASE)
+
+
+def _ospf_word(word: str) -> str:
+    return "2-Way" if word.lower().replace("-", "") == "2way" else word.capitalize()
+
+
+def _ospf(text: str) -> dict[str, str]:
+    """The neighbors of an OSPF neighbor table: a line with the router ID,
+    the address and a state. The role (DR, BDR) is left out."""
+    neighbors: dict[str, str] = {}
+    block = ""
+    for line in text.splitlines():
+        panos = _OSPF_PANOS.match(line)
+        if panos:
+            if panos["key"].lower() != "status":
+                block = panos["value"]
+            elif block:
+                neighbors[f"OSPF {block}"], block = _ospf_word(panos["value"]), ""
+            continue
+        said = _OSPF_STATE.search(line)
+        addresses = [a for a in (_address(w) for w in line.split()) if a]
+        if said and len(addresses) >= 2:
+            neighbors[f"OSPF {addresses[0]} / {addresses[1]}"] = _ospf_word(said.group(1))
+    return neighbors
+
+
+def _isis(text: str) -> dict[str, str]:
+    """The adjacencies of an IS-IS table: the words before the state name
+    one (system, level, interface), those after it are timers."""
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        words = line.split()
+        at = next((i for i, w in enumerate(words) if i and w.lower() in ("up", "down", "init")), None)
+        if at is not None and len(words) > at + 1:
+            found["IS-IS " + " ".join(words[:at])] = words[at].capitalize()
+    return found
+
+
+_EIGRP_LINE = re.compile(r"^\s*\d+\s+(?P<ip>[0-9A-Fa-f:.]+)\s+(?P<iface>[A-Za-z]\S*)\s+\d+\s")
+
+
+def _eigrp(text: str) -> dict[str, str]:
+    lines = (_EIGRP_LINE.match(line) for line in text.splitlines())
+    return {f"EIGRP {m['ip']} on {m['iface']}": "Up" for m in lines if m and _address(m["ip"])}
+
+
+_NEIGHBOR_READERS = {"bgp": _bgp, "ospf": _ospf, "isis": _isis, "eigrp": _eigrp}
+
+
+def _neighbors(reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]]) -> dict[str, Any]:
+    """Every protocol's neighbors. A device that refuses a protocol's
+    command does not run it, so it has no neighbors of it."""
+    asked = [(read, command) for read in _PROTOCOLS for command in reads.get(read, ())]
+    if not asked:
+        return _area("absent")
+    items: dict[str, str] = {}
+    for read, command in asked:
+        text, error = outputs.get(command, ("", "NotRead"))
+        if error:
+            return _unread(error)
+        if not command_rejected(text):
+            items.update(_NEIGHBOR_READERS[read](text))
+    return _area("ok", items=items)
+
+
+# One line per interface, as each platform prints it: ``admin`` and ``oper``.
+_INTERFACE_LINES = (
+    # IOS, XR and EOS "show interfaces description", Junos "terse", ASA "ip brief".
+    re.compile(
+        r"^(?P<name>\S+)\s+(?:\S+\s+(?:YES|NO)\s+\S+\s+)?"
+        r"(?P<admin>admin(?:istratively)?[ -]down|up|down|deleted|reset)\s+"
+        r"(?P<oper>up|down|admin-down|deleted|lowerlayerdown|notpresent|dormant|testing|unknown)\b",
+        re.IGNORECASE,
+    ),
+    # NX-OS "show interface status": the state before the VLAN and duplex.
+    re.compile(
+        r"^(?P<name>\S+)\s+(?:.*?\s)??(?P<admin>(?P<oper>[A-Za-z-]+))\s+(?:\d+|trunk|routed|f-path|--)\s+"
+        r"(?:auto|full|half|a-full|a-half|--)\s+\S+"
+    ),
+    # PAN-OS "show interface all": speed/duplex/state.
+    re.compile(
+        r"^(?P<name>\S+)\s+\d+\s+(?:\[n/a\]|[^/\s]+)/(?:\[n/a\]|[^/\s]+)/(?P<admin>(?P<oper>up|down))", re.IGNORECASE
+    ),
+    # AOS-CX "show interface brief": enabled, status.
+    re.compile(r"^(?P<name>\S+)\s+.*?\s(?P<admin>yes|no)\s+(?P<oper>up|down)\b"),
+    # AOS-Switch "show interfaces brief": alert, enabled, status.
+    re.compile(r"^\s+(?P<name>[\w/-]+)\*?\s.*\|\s+(?:Yes|No)\s+(?P<admin>Yes|No)\s+(?P<oper>Up|Down)\b"),
+    # Netgear "show port all": admin mode ... link status.
+    re.compile(
+        r"^(?P<name>\d+/\d+(?:/\d+)?|(?:lag|vlan) \d+)\s+.*?(?P<admin>Enable|Disable)\b.*?\s(?P<oper>Up|Down)\b"
+    ),
+)
+_FORTIOS_NAME = re.compile(r"^\s*==\s*\[(\S+)\]")
+_FORTIOS_STATUS = re.compile(r"^\s*status:\s*(up|down)", re.IGNORECASE)
+# Made and removed with each dial-in session.
+_SESSION_INTERFACE = re.compile(r"^(virtual-access|vi)\d", re.IGNORECASE)
+
+
+def _interface_state(admin: str, oper: str) -> str:
+    if admin.lower().startswith("admin") or admin.lower() in ("no", "disable", "disabled", "deleted"):
+        return "disabled"
+    return "up" if oper.lower() in ("up", "connected") else "down"
+
+
+def _interfaces(reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]]) -> dict[str, Any]:
+    if not reads.get("interfaces"):
+        return _area("absent")
+    items: dict[str, str] = {}
+    for command in reads["interfaces"]:
+        text, error = outputs.get(command, ("", "NotRead"))
+        if error:
+            return _unread(error)
+        block = ""
+        for line in text.splitlines():
+            named = _FORTIOS_NAME.match(line)
+            if named:
+                block = named.group(1)
+                continue
+            status = _FORTIOS_STATUS.match(line) if block else None
+            if status:
+                items[block], block = status.group(1).lower(), ""
+                continue
+            found = next((m for m in (p.match(line) for p in _INTERFACE_LINES) if m), None)
+            if found and not _SESSION_INTERFACE.match(found["name"]):
+                items[found["name"]] = _interface_state(found["admin"], found["oper"])
+    return _area("ok", items=items) if items else _area("failed", error="No interface list in the device's answer")
+
+
+_MAC = re.compile(
+    r"(?<![0-9A-Fa-f])(?:(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}|(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}"
+    r"|[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6})(?![0-9A-Fa-f])"
+)
+
+
+def _entries(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]]) -> dict[str, Any]:
+    """The size of the MAC or ARP table: its lines with a MAC address (an
+    unresolved ARP entry has none), without the switch's own."""
+    if not reads.get(read):
+        return _area("absent")
+    count = 0
+    for command in reads[read]:
+        text, error = outputs.get(command, ("", "NotRead"))
+        if error:
+            return _unread(error)
+        if command_rejected(text):  # a router without a switch module
+            return _area("absent")
+        count += sum(1 for line in text.splitlines() if _MAC.search(line) and not re.search(r"\bCPU\b", line))
+    return _area("ok", count=count)
+
+
+def parse_state(device_type: str | None, outputs: dict[str, tuple[str, str]]) -> dict[str, dict[str, Any]]:
+    """The state of a device from ``{command: (output, error type)}``."""
+    reads = get_driver(device_type).show_commands.state
+    plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
+    return {
+        "routes": _routes(str(device_type or ""), plain),
+        "neighbors": _neighbors(reads, plain),
+        "interfaces": _interfaces(reads, plain),
+        "mac": _entries("mac", reads, plain),
+        "arp": _entries("arp", reads, plain),
+    }
+
+
+def summarise(state: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """A state without its items."""
+    return {area: {key: value for key, value in read.items() if key != "items"} for area, read in state.items()}
+
+
+# ── What differs ─────────────────────────────────────────────────────────────
+
+_GOOD = {"neighbors": ("Established", "Full", "2-Way", "Up"), "interfaces": ("up",)}
+
+
+def _worse(area: str, before: str | None, after: str | None) -> bool:
+    """Whether a difference is a loss: a route that is gone, a neighbor or
+    an interface that was up and no longer is."""
+    if area == "routes":
+        return after is None
+    good = _GOOD[area]
+    return before in good and after not in good
+
+
+def compare_states(before: dict[str, dict] | None, after: dict[str, dict] | None) -> list[dict[str, Any]]:
+    """What differs, a row per area: ``result`` (``same``, ``changed``,
+    ``not_compared``: not read before, or the platform has none; ``unread``:
+    read before and not after), the counts, the ``error`` of the read that is
+    missing, how many items changed (``total``) and were lost (``lost``), and
+    the first ``MAX_LISTED`` of them, losses first."""
+    rows: list[dict[str, Any]] = []
+    for area, label in AREAS.items():
+        old = (before or {}).get(area) or _area("failed", error="Not read")
+        new = (after or {}).get(area) or _area("failed", error="Not read")
+        row: dict[str, Any] = {
+            "area": area,
+            "label": label,
+            "result": "same",
+            "before": old["count"] if old["status"] == "ok" else None,
+            "after": new["count"] if new["status"] == "ok" else None,
+            "error": "",
+            "total": 0,
+            "lost": 0,
+            "default_route_lost": False,
+            "items": [],
+        }
+        rows.append(row)
+        if old["status"] != "ok" or new["status"] != "ok":
+            row["result"] = "unread" if old["status"] == "ok" else "not_compared"
+            row["error"] = (
+                old["error"] or ("" if old["status"] != "absent" else "This device has no such table")
+                if old["status"] != "ok"
+                else new["error"] or "Not read"
+            )
+            continue
+        if old["items"] is None or new["items"] is None:
+            row["result"] = "same" if old["count"] == new["count"] else "changed"
+            row["lost"] = max(0, old["count"] - new["count"])
+            continue
+        changes = [
+            {"item": name, "before": was, "after": now, "worse": _worse(area, was, now)}
+            for name in old["items"].keys() | new["items"].keys()
+            if (was := old["items"].get(name)) != (now := new["items"].get(name))
+        ]
+        changes.sort(key=lambda c: (not c["worse"], c["item"]))
+        row["total"] = len(changes)
+        row["lost"] = sum(1 for c in changes if c["worse"])
+        row["items"] = changes[:MAX_LISTED]
+        row["default_route_lost"] = area == "routes" and any(
+            c["worse"] and c["item"].split(" ")[0] in DEFAULT_ROUTES for c in changes
+        )
+        if changes:
+            row["result"] = "changed"
+    return rows
+
+
+def _named(row: dict[str, Any], most: int = 3) -> str:
+    """The first few losses of a row: ``: Gi0/1, Gi0/2 and 4 more``."""
+    names = [c["item"] for c in row["items"] if c["worse"]][:most]
+    more = row["lost"] - len(names)
+    return ": " + ", ".join(names) + (f" and {more} more" if more else "")
+
+
+def judge(rows: list[dict[str, Any]], rule: StateRule) -> list[str]:
+    """Why the differences of one device break ``rule``; empty when they do
+    not. An area that was read before the change and not after it breaks the
+    rule; one that was not read before is not judged."""
+    limits = {
+        "routes": rule.routes_lost_pct,
+        "neighbors": rule.neighbors_lost,
+        "interfaces": rule.interfaces_down,
+        "mac": rule.mac_drop_pct,
+        "arp": rule.arp_drop_pct,
+    }
+    reasons: list[str] = []
+    for row in rows:
+        area, limit = row["area"], limits[row["area"]]
+        if limit is None or row["result"] in ("same", "not_compared"):
+            continue
+        if row["result"] == "unread":
+            reasons.append(f"{row['label']} could not be read after the change ({row['error']})")
+        elif area == "neighbors" and row["lost"] > limit:
+            reasons.append(f"Routing neighbors lost ({row['lost']}, limit {limit}){_named(row)}")
+        elif area == "interfaces" and row["lost"] > limit:
+            reasons.append(f"Interfaces down ({row['lost']}, limit {limit}){_named(row)}")
+        elif area == "routes" and row["default_route_lost"]:
+            reasons.append("The default route is lost")
+        elif area in ("routes", "mac", "arp"):
+            small = area != "routes" and row["before"] < MIN_JUDGED_COUNT
+            if not small and row["lost"] * 100 > limit * row["before"]:
+                reasons.append(
+                    f"{row['label']} lost ({row['lost']} of {row['before']}, limit {limit}%)"
+                    + (_named(row) if row["items"] else "")
+                )
+    return reasons

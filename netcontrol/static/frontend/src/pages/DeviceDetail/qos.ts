@@ -1,10 +1,11 @@
 /**
- * Display rules of the device page's QoS tab: the classes grouped per
+ * Display rules of the QoS part of an interface's detail (device page, Interfaces): the classes grouped per
  * interface and direction in policy tree order, their badge, and the text
  * of their rates.
  */
 import type { HostQos, QosClass, QosClassHistory, QosSeriesMetric } from '@/api/qos';
 import { formatBpsValue } from '@/lib/chartFormat';
+import { formatBackendDateTime } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
 
 export interface QosGroup {
@@ -109,4 +110,26 @@ export function historySeries(history: QosClassHistory | undefined, metrics: Qos
       data: (history.series[metric] ?? []).map(([time, value]) => ({ time, value })),
     }))
     .filter((s) => s.data.length > 0);
+}
+
+/**
+ * Why a class is among the top drops (monitoring-ux rule 2): what it dropped
+ * against what it was offered, at which read, and whether that raised an
+ * alert: "Dropped 1.2 Mbps, 3.4% of 35 Mbps offered, at the read of
+ * <time>; dropping 3 reads in a row, alert open."
+ */
+export function qosDropReason(
+  cls: Pick<QosClass, 'drop_bps' | 'drop_pct' | 'offered_bps' | 'streak' | 'alerting' | 'watched' | 'priority'>,
+  readAt: string | null,
+): string {
+  const offered = cls.offered_bps != null ? ` of ${rateText(cls.offered_bps)} offered` : '';
+  const pct = cls.drop_pct != null ? `, ${pctText(cls.drop_pct)}${offered}` : '';
+  const when = readAt ? `, at the read of ${formatBackendDateTime(readAt)}` : '';
+  const streak = cls.streak > 1 ? `dropping ${cls.streak} reads in a row, ` : '';
+  const raised = cls.alerting
+    ? `${streak}${cls.priority ? 'priority drop alert' : 'drop alert'} open`
+    : cls.watched
+      ? `${streak}no alert yet`
+      : 'class-default, not alerted';
+  return `Dropped ${rateText(cls.drop_bps)}${pct}${when}; ${raised}.`;
 }

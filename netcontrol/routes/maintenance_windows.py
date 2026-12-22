@@ -15,6 +15,12 @@ Windows define when production changes are allowed. Each window has a
 A window applies to a target group if its ``maintenance_window_scopes``
 includes that group, or if the window has no scope rows (global).
 
+While it is in force a window can also silence the alerts of the hosts of
+its groups (``silence_alerts``: it is matched as an alert suppression,
+``db.get_active_alert_suppressions``) and leave its time out of their SLA
+and availability uptime (``exclude_from_sla``: ``db.host_state_history``).
+When it is in force: ``netcontrol.maintenance_schedule``.
+
 Object scope (model ``maintenance_window``): an account limited to selected
 inventory groups sees the global windows and those covering a readable
 group (with only its readable groups listed), and creates, changes or
@@ -24,12 +30,13 @@ windows are changed by unrestricted callers only.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from netcontrol.maintenance_schedule import RECURRENCES, parse_iso, row_active
 from netcontrol.object_scope import (
     READ_ONLY_DETAIL,
     WRITE_SCOPE_DETAIL,
@@ -90,10 +97,12 @@ class MaintenanceWindowCreate(BaseModel):
     description: str = ""
     start_at: str  # ISO 8601, UTC recommended
     end_at: str
-    recurrence: str = "none"  # 'none' | 'daily' | 'weekly'
+    recurrence: str = "none"  # 'none' | 'daily' | 'weekly' | 'monthly'
     weekday_mask: int = 0  # bit 0 = Mon ... bit 6 = Sun (only for weekly)
     policy: str = "block_outside_window"
     enabled: bool = True
+    silence_alerts: bool = False
+    exclude_from_sla: bool = False
     group_ids: list[int] = Field(default_factory=list)
 
 
@@ -106,94 +115,38 @@ class MaintenanceWindowUpdate(BaseModel):
     weekday_mask: int | None = None
     policy: str | None = None
     enabled: bool | None = None
+    silence_alerts: bool | None = None
+    exclude_from_sla: bool | None = None
     group_ids: list[int] | None = None
 
 
 # ── Time logic (pure, no DB) ──────────────────────────────────────────────────
 
 
-def _parse_iso(value: str) -> datetime:
-    """Parse an ISO 8601 timestamp. Naive values are treated as UTC."""
-    if not value:
-        raise ValueError("empty timestamp")
-    # Python's fromisoformat accepts 'Z' only from 3.11+; normalize.
-    s = value.strip()
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    dt = datetime.fromisoformat(s)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt
+_parse_iso = parse_iso
 
 
 def window_is_active(window: dict, now: datetime | None = None) -> bool:
-    """True if `window` is currently in effect.
-
-    For ``recurrence='none'``: exact start_at..end_at.
-    For ``daily``: every day between start_at date and end_at date the
-    time-of-day band repeats. (end_at < start_at means the band crosses
-    midnight; we wrap.)
-    For ``weekly``: same as daily but only on weekdays whose bit in
-    ``weekday_mask`` is set.
-
-    Disabled windows always return False.
-    """
-    # A NULL enabled column means enabled; dict-default alone would treat
-    # None as disabled (the default only applies when the key is missing).
-    enabled = window.get("enabled")
-    if enabled is not None and not enabled:
-        return False
-    now = now or datetime.now(UTC)
-    start = _parse_iso(window["start_at"])
-    end = _parse_iso(window["end_at"])
-    recurrence = (window.get("recurrence") or "none").lower()
-
-    if recurrence == "none":
-        return start <= now <= end
-
-    if now < start:
-        # Recurrence hasn't begun yet.
-        return False
-
-    # Daily/weekly: derive today's band based on start_at's time-of-day
-    # and the duration end-start.
-    duration = end - start
-    if duration <= timedelta(0):
-        # Crosses midnight: e.g. start=22:00, end=02:00 next day on the
-        # same calendar marker. Treat duration as (end + 1d) - start.
-        duration = duration + timedelta(days=1)
-
-    today_band_start = now.replace(
-        hour=start.hour,
-        minute=start.minute,
-        second=start.second,
-        microsecond=start.microsecond,
-    )
-    yday_band_start = today_band_start - timedelta(days=1)
-
-    candidates: list[datetime] = []
-    if recurrence == "daily":
-        candidates = [yday_band_start, today_band_start]
-    elif recurrence == "weekly":
-        mask = int(window.get("weekday_mask") or 0)
-        if mask == 0:
-            return False
-        if _weekday_bit_set(mask, yday_band_start.weekday()):
-            candidates.append(yday_band_start)
-        if _weekday_bit_set(mask, today_band_start.weekday()):
-            candidates.append(today_band_start)
-    else:
-        return False
-
-    for band_start in candidates:
-        if band_start <= now <= band_start + duration:
-            return True
-    return False
+    """True if ``window`` is in effect at ``now`` (``netcontrol.maintenance_schedule``):
+    one-shot ``start_at``..``end_at``, or that band repeated daily, weekly
+    (weekdays of ``weekday_mask``) or monthly. Disabled windows never are."""
+    return row_active(window, now)
 
 
-def _weekday_bit_set(mask: int, weekday: int) -> bool:
-    """weekday is Python's Mon=0..Sun=6 - same as our bit layout."""
-    return bool(mask & (1 << weekday))
+def _validate_schedule(start_at: str, end_at: str, recurrence: str, weekday_mask: int) -> None:
+    """400 for timestamps that do not parse, an empty one-shot band, an
+    unknown recurrence or a weekly one with no weekday."""
+    try:
+        start = _parse_iso(start_at)
+        end = _parse_iso(end_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"invalid timestamp: {exc}") from exc
+    if recurrence not in RECURRENCES:
+        raise HTTPException(status_code=400, detail=f"invalid recurrence '{recurrence}'")
+    if recurrence == "none" and end <= start:
+        raise HTTPException(status_code=400, detail="end_at must be after start_at")
+    if recurrence == "weekly" and (int(weekday_mask or 0) & 0x7F) == 0:
+        raise HTTPException(status_code=400, detail="weekly recurrence requires weekday_mask != 0")
 
 
 # ── Gate predicate ────────────────────────────────────────────────────────────
@@ -313,19 +266,9 @@ async def get_window(window_id: int, request: Request):
 async def create_window(body: MaintenanceWindowCreate, request: Request):
     await _require_groups_writable(request, body.group_ids, detail=WRITE_SCOPE_DETAIL)
     # Validate timestamps and policy up front so we surface 400 not 500.
-    try:
-        start = _parse_iso(body.start_at)
-        end = _parse_iso(body.end_at)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"invalid timestamp: {exc}") from exc
-    if body.recurrence == "none" and end <= start:
-        raise HTTPException(status_code=400, detail="end_at must be after start_at")
+    _validate_schedule(body.start_at, body.end_at, body.recurrence, body.weekday_mask)
     if body.policy not in db.VALID_WINDOW_POLICY:
         raise HTTPException(status_code=400, detail=f"invalid policy '{body.policy}'")
-    if body.recurrence not in db.VALID_RECURRENCE:
-        raise HTTPException(status_code=400, detail=f"invalid recurrence '{body.recurrence}'")
-    if body.recurrence == "weekly" and (body.weekday_mask & 0x7F) == 0:
-        raise HTTPException(status_code=400, detail="weekly recurrence requires weekday_mask != 0")
 
     session = _get_session(request)
     user = session["user"] if session else ""
@@ -338,6 +281,8 @@ async def create_window(body: MaintenanceWindowCreate, request: Request):
         weekday_mask=body.weekday_mask,
         policy=body.policy,
         enabled=body.enabled,
+        silence_alerts=body.silence_alerts,
+        exclude_from_sla=body.exclude_from_sla,
         created_by=user,
         group_ids=body.group_ids,
     )
@@ -345,7 +290,10 @@ async def create_window(body: MaintenanceWindowCreate, request: Request):
         "maintenance-windows",
         "window.created",
         user=user,
-        detail=f"id={window_id} name={body.name} policy={body.policy}",
+        detail=(
+            f"id={window_id} name={body.name} policy={body.policy} "
+            f"silence_alerts={body.silence_alerts} exclude_from_sla={body.exclude_from_sla}"
+        ),
         correlation_id=_corr_id(request),
     )
     return {"id": window_id}
@@ -358,6 +306,14 @@ async def update_window(window_id: int, body: MaintenanceWindowUpdate, request: 
     await _require_groups_writable(request, existing.get("group_ids"), detail=READ_ONLY_DETAIL)
     if body.group_ids is not None:
         await _require_groups_writable(request, body.group_ids, detail=WRITE_SCOPE_DETAIL)
+    if any(v is not None for v in (body.start_at, body.end_at, body.recurrence, body.weekday_mask)):
+        # The schedule as it will be stored, checked whole.
+        _validate_schedule(
+            body.start_at if body.start_at is not None else existing["start_at"],
+            body.end_at if body.end_at is not None else existing["end_at"],
+            body.recurrence if body.recurrence is not None else (existing.get("recurrence") or "none"),
+            body.weekday_mask if body.weekday_mask is not None else int(existing.get("weekday_mask") or 0),
+        )
     try:
         await db.update_maintenance_window(
             window_id,
@@ -369,6 +325,8 @@ async def update_window(window_id: int, body: MaintenanceWindowUpdate, request: 
             weekday_mask=body.weekday_mask,
             policy=body.policy,
             enabled=body.enabled,
+            silence_alerts=body.silence_alerts,
+            exclude_from_sla=body.exclude_from_sla,
             group_ids=body.group_ids,
         )
     except ValueError as exc:

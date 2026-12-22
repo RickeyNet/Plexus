@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { useAuthStatus } from '@/api/auth';
 import { SeverityBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
@@ -21,13 +22,22 @@ import {
   type SyslogRule,
   type SyslogSeverity,
 } from '@/api/syslogRules';
+import { useOpenAlertCountsByRule } from '@/api/monitoring';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { formatCount } from '@/lib/formatCount';
+import { canWriteFeature } from '@/lib/tabGating';
 
 import { INACTIVE_OPACITY } from './helpers';
-import { RuleNameField, RuleSeverityField, RuleThresholdFields } from './RuleSettingsFields';
+import { RuleAlertCount } from './RuleAlertCount';
+import {
+  BuiltinRoutingModal,
+  RuleNameField,
+  RuleRoutingFields,
+  RuleScopeNote,
+  RuleSeverityField,
+  RuleThresholdFields,
+} from './RuleSettingsFields';
 import { SyslogActivitySection } from './SyslogActivitySection';
-import { TrapRulesSection } from './TrapRulesSection';
 import {
   activityByKey,
   activityWindowLabel,
@@ -48,19 +58,24 @@ import {
 } from './syslogRules';
 import { useRuleRowActions } from './useRuleRowActions';
 
-// Monitoring -> Configure -> Syslog Rules: the built-in rules (enable and
-// severity only) and the custom rules that turn received syslog messages
-// into alerts (docs/syslog-rules.md).
+// Monitoring -> Configure -> Rules, Kind Syslog rules: the built-in rules
+// (enable and severity only) and the custom rules that turn received syslog
+// messages into alerts (docs/syslog-rules.md), with the messages received.
 export function SyslogRulesTab() {
   const rules = useSyslogRules();
+  const openCounts = useOpenAlertCountsByRule();
   const { change, remove, pending, deleting } = useRuleRowActions({
     patchBuiltin: usePatchBuiltinSyslogRule(),
     updateCustom: useUpdateSyslogRule(),
     deleteCustom: useDeleteSyslogRule(),
     what: 'syslog rule',
   });
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<SyslogRule | null>(null);
+  const [scoping, setScoping] = useState<SyslogRule | null>(null);
+  const patchBuiltin = usePatchBuiltinSyslogRule();
   const [hours, setHours] = useState(DEFAULT_SYSLOG_ACTIVITY_HOURS);
   const activity = useSyslogActivity(hours);
   const matchesByKey = activityByKey(activity.data);
@@ -76,10 +91,10 @@ export function SyslogRulesTab() {
     <div>
       <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
         <span className="text-muted" style={{ fontSize: '0.85em' }}>
-          Rules run on the server against syslog (and, below, SNMP traps) from inventory hosts and raise alerts under
-          Monitoring → Alerts.
+          Rules run on the server against syslog from inventory devices and raise alerts under Monitoring → Alerts.
+          A Cisco <code>clogMessageGenerated</code> trap also goes through them.
         </span>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Syslog Rule</button>
+        {canWrite && <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Syslog Rule</button>}
       </div>
 
       {rules.error && !rules.data ? <QueryError what="syslog rules" query={rules} /> : rules.isPending && <LoadingState />}
@@ -93,6 +108,7 @@ export function SyslogRulesTab() {
               <th>Patterns</th>
               <th style={{ whiteSpace: 'nowrap' }}>Matched ({windowLabel})</th>
               <th style={{ whiteSpace: 'nowrap' }}>Last match</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Open alerts</th>
               <th>Severity</th>
               <th>Threshold</th>
               <th>Auto-resolve</th>
@@ -112,6 +128,7 @@ export function SyslogRulesTab() {
                     {r.builtin && r.families.length > 0 && (
                       <div className="text-muted" style={{ fontSize: '0.8em' }}>{r.families.join(', ')}</div>
                     )}
+                    <RuleScopeNote rule={r} />
                   </td>
                   <td style={{ fontSize: '0.82em', maxWidth: '28rem', overflowWrap: 'anywhere' }}>
                     {r.builtin ? (
@@ -131,7 +148,7 @@ export function SyslogRulesTab() {
                       <LoadingState variant="inline" text="" />
                     ) : counts ? (
                       <>
-                        <span title={counts.hosts ? `From ${countLabel(counts.hosts, 'host', 'hosts')}` : undefined}>{formatCount(counts.raised)}</span>
+                        <span title={counts.hosts ? `From ${countLabel(counts.hosts, 'device', 'devices')}` : undefined}>{formatCount(counts.raised)}</span>
                         {counts.cleared != null && (
                           <div className="text-muted" style={{ fontSize: '0.8em' }}>Cleared {formatCount(counts.cleared)}</div>
                         )}
@@ -141,6 +158,9 @@ export function SyslogRulesTab() {
                   <td style={{ whiteSpace: 'nowrap' }}>
                     {activity.isPending ? <LoadingState variant="inline" text="" /> : formatBackendDateTime(counts?.last_at)}
                   </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <RuleAlertCount counts={openCounts} rule={{ metric: r.metric }} name={r.name} />
+                  </td>
                   <td>
                     <label className="sr-only" htmlFor={`syslog-sev-${r.key}`}>Severity of {r.name}</label>
                     <select
@@ -148,7 +168,7 @@ export function SyslogRulesTab() {
                       className="form-select"
                       style={{ width: 'auto', minWidth: '7rem' }}
                       value={r.severity}
-                      disabled={busy}
+                      disabled={busy || !canWrite}
                       onChange={(e) => void change(r, { severity: e.target.value as SyslogSeverity })}
                     >
                       {SYSLOG_SEVERITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -158,11 +178,16 @@ export function SyslogRulesTab() {
                   <td style={{ whiteSpace: 'nowrap' }}>{autoResolveLabel(r.auto_resolve_minutes)}</td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
-                      {!r.builtin && <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>}
-                      <BusyButton className="btn btn-sm btn-secondary" busy={busy} onClick={() => void change(r, { enabled: !r.enabled })}>
-                        {r.enabled ? 'Disable' : 'Enable'}
-                      </BusyButton>
-                      {!r.builtin && <DeleteButton busy={deleting.isPending(r.key)} onClick={() => void remove(r)} />}
+                      {canWrite && (
+                        <>
+                          {!r.builtin && <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>}
+                          {r.builtin && <button className="btn btn-sm btn-secondary" onClick={() => setScoping(r)}>Scope</button>}
+                          <BusyButton className="btn btn-sm btn-secondary" busy={busy} onClick={() => void change(r, { enabled: !r.enabled })}>
+                            {r.enabled ? 'Disable' : 'Enable'}
+                          </BusyButton>
+                          {!r.builtin && <DeleteButton busy={deleting.isPending(r.key)} onClick={() => void remove(r)} />}
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -172,14 +197,12 @@ export function SyslogRulesTab() {
         </DataTable>
       ))}
 
-      <TrapRulesSection />
-
       <SyslogActivitySection
         hours={hours}
         onHoursChange={setHours}
         activity={activity}
         rules={rules.data}
-        onCreateRule={createFrom}
+        onCreateRule={canWrite ? createFrom : undefined}
       />
 
       <SyslogRuleModal
@@ -187,6 +210,11 @@ export function SyslogRulesTab() {
         isCreate={creating}
         prefill={prefill}
         onClose={() => { setEditing(null); setCreating(false); setPrefill(null); }}
+      />
+      <BuiltinRoutingModal
+        rule={scoping}
+        onClose={() => setScoping(null)}
+        onSave={(r, data) => patchBuiltin.mutateAsync({ key: r.key, data })}
       />
     </div>
   );
@@ -287,6 +315,7 @@ function SyslogRuleModal({ rule, isCreate, prefill, onClose }: {
           <input id={`${formId}-clear`} className="form-input" value={form.clear_pattern} onChange={(e) => set('clear_pattern', e.target.value)} maxLength={500} />
         </div>
         <RuleThresholdFields formId={formId} form={form} onChange={patch} />
+        <RuleRoutingFields formId={formId} form={form} onChange={patch} />
 
         <div className="form-group" style={{ marginTop: '1rem' }}>
           <label className="form-label" htmlFor={`${formId}-sample`}>Test against a sample message</label>
@@ -331,7 +360,7 @@ function SyslogRuleModal({ rule, isCreate, prefill, onClose }: {
                   </span>
                 ))}
             </div>
-            {result.config_change && <div>Starts a config backup and drift check of the host.</div>}
+            {result.config_change && <div>Starts a config backup and drift check of the device.</div>}
             {result.repoll && <div>{repollLabel(result.repoll)}</div>}
             {result.recollect && <div>{recollectLabel(result.recollect)}</div>}
           </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 
 import {
   type Cluster,
@@ -24,6 +24,7 @@ import { DetailSection, OriginBadge, SplitLayout } from '@/pages/Ipam/NetworkObj
 import { AddClusterHostModal, ClusterModal, VmModal } from './VirtualizationModals';
 import { useCanWriteVirtualization, useConfirmDelete } from './virtualizationHooks';
 import { VmStatusBadge } from './VirtualizationParts';
+import { DeviceLink } from '@/components/DeviceLink';
 
 const RIGHT = { textAlign: 'right' } as const;
 
@@ -199,7 +200,7 @@ function ClusterDetailPanel({ id }: { id: number | null }) {
             {c.hosts.map((h) => (
               <tr key={h.id}>
                 <td>
-                  <Link to={`/devices/${h.id}`}>{h.hostname}</Link>
+                  <DeviceLink hostId={h.id} name={h.hostname} />
                 </td>
                 <td style={{ fontFamily: 'var(--font-mono)' }}>{h.ip_address}</td>
                 {canWrite && (

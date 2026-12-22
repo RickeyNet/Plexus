@@ -1,9 +1,11 @@
 # Database layer (Postgres via a SQLite-style dialect)
 
 Read this when you write SQL, add a table/column/index, add a `db.<fn>` helper, write a migration,
-or touch retention. Every table, where it is created and the modules that query it, is in
-[../generated/db-tables.md](../generated/db-tables.md); every `routes/db/*.py` module has a one-line
-summary in [../generated/backend-files/](../generated/backend-files/README.md). Ops view: `docs/database-backends.md`.
+or touch retention. [../generated/db-tables.md](../generated/db-tables.md) indexes table definitions
+and direct SQL references (dynamically composed queries may be absent). Every `routes/db/*.py` module has a one-line
+summary in [../generated/backend-files/](../generated/backend-files/README.md). Before changing a table, grep
+[../generated/impact/](../generated/impact/README.md): its query functions, their callers, routes, hooks and
+candidate tests (for a large table, `python tools/build_agent_index.py --impact <table>`). Ops view: `docs/database-backends.md`.
 
 ## Key files
 
@@ -40,6 +42,7 @@ Do not read `routes/database.py` whole: grep `^def \|^async def \|^class ` or re
 
 - Postgres-native SQL is fine too (`NOW()`, `::int`, `INTERVAL`, `RETURNING`, `LATERAL`, `ON CONFLICT ... DO UPDATE`, `jsonb`).
 - Most legacy timestamp columns are `TEXT` (ISO strings); newer ones are `TIMESTAMPTZ`. Compare a `TIMESTAMPTZ` column with `_dbcore._now_minus_expr("hours")` (one bound int param), not `datetime('now', ...)` (that yields text).
+- A `TEXT` time column filled by a `NOW()` default holds `2026-01-02 03:04:05.6+00`, which sorts before an ISO `2026-01-02T...` of the same day: compare it with a Python moment through `_time_compare(col, ">=", moment)` (SQL and two params; compares as times, keeps the column's index usable), not `col >= ?` with ISO text. A route reads that moment from a query parameter with `netcontrol.routes.shared.time_param` (400 when it is no time).
 - Other expression helpers in `routes/database.py`: `_minute_bucket_expr(col, n)`, `_minutes_between_expr(a, b)`, `_safe_dynamic_update(table, ["col = ?"...], values, where, val)` (validates column names).
 
 ## Connections and transactions
@@ -85,7 +88,7 @@ finally:
   - new table → in `SCHEMA` **and** in a migration;
   - new column → in the table in `SCHEMA` **and** `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in a migration;
   - an index/constraint/view that uses a new column → **migration only** (in `SCHEMA` it fails with `UndefinedColumnError` on upgrade). Guarded by `tests/test_schema_index_order.py`. <!-- rules: allow doc-name -- an asyncpg error class -->
-- `tools/upgrade_check.py --from-ref <ref>` builds a DB with the old commit's `init_db()`, starts the working tree on it twice, and diffs tables/columns against a fresh DB. CI runs it against the last green default-branch build. Needs `PLEXUS_TEST_PG_URL`.
+- `tools/upgrade_check.py --from-ref <ref>` builds a DB with the old commit's `init_db()`, starts the working tree on it twice, diffs tables/columns against a fresh DB, and fails when a built-in compliance rule stored by the old commit is not rewritten to the tree's. CI runs it against the last green default-branch build. Needs `PLEXUS_TEST_PG_URL`.
 - Plugins: `run_plugin_migrations(db, plugin, package, table_prefix)` with `plugin_statement_violations` guarding table names.
 
 ## Retention

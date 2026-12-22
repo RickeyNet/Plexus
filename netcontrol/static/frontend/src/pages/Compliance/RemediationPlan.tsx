@@ -11,11 +11,13 @@ import {
   commandsEdited,
   confirmPhrase,
   findPlaceholders,
+  nameList,
   parseCommands,
   phraseMatches,
   riskLabel,
   riskTone,
   ruleRisk,
+  type CommandGroup,
 } from './remediationHelpers';
 
 const PRE_STYLE = {
@@ -107,6 +109,38 @@ function RuleGuidance({ rule }: { rule: RemediationRule }) {
   );
 }
 
+// Groups of hosts whose own commands the preview lists; the rest are counted.
+const COMMAND_GROUPS_SHOWN = 10;
+
+/** What a fix pushes to each host, where that differs between them. */
+function HostCommands({ groups }: { groups: readonly CommandGroup[] }) {
+  const hidden = groups.slice(COMMAND_GROUPS_SHOWN).reduce((n, g) => n + g.hostnames.length, 0);
+  return (
+    <>
+      {groups.slice(0, COMMAND_GROUPS_SHOWN).map((group) => (
+        <div key={group.hostnames[0]}>
+          <div style={{ fontWeight: 600 }}>{nameList(group.hostnames)}</div>
+          {group.commands ? (
+            <pre style={PRE_STYLE}>{group.commands.join('\n')}</pre>
+          ) : (
+            <UnknownHostCommands />
+          )}
+        </div>
+      ))}
+      {hidden > 0 && <div className="text-muted">The commands of {hidden} more host(s) are not shown.</div>}
+    </>
+  );
+}
+
+/** Stands in for the commands of a host whose configuration is not known yet. */
+export function UnknownHostCommands() {
+  return (
+    <div className="text-muted" style={{ fontSize: '0.85em' }}>
+      The VTY blocks are not known yet: the device is read when the fix is applied, and each block it has is set.
+    </div>
+  );
+}
+
 export interface ApplyOptions {
   /** Edited commands, or null to push the rule's own. */
   commands: string[] | null;
@@ -119,9 +153,12 @@ export interface ApplyOptions {
  * may edit), the target hosts, a save-to-startup toggle, and a typed
  * confirmation when any fix is high risk. Commands holding example values
  * cannot be applied; ones flagged as needing edits must be checked first.
+ * A fix fitted to each host lists every host's own commands instead
+ * (`hostCommands`), until the caller edits them.
  */
 export function RemediationPlan({
   rules,
+  hostCommands,
   hostnames,
   canEditCommands,
   busy,
@@ -131,6 +168,8 @@ export function RemediationPlan({
   children,
 }: {
   rules: RemediationRule[];
+  /** For one rule whose fix differs per host: what each host gets (groupHostCommands). */
+  hostCommands?: readonly CommandGroup[];
   hostnames: string[];
   canEditCommands: boolean;
   busy: boolean;
@@ -142,9 +181,14 @@ export function RemediationPlan({
 }) {
   const fid = useId();
   const single = rules.length === 1 ? rules[0] : null;
-  const original = single?.remediation ?? [];
+  // One list for every host reads, and is edited, as the rule's own commands would be.
+  const shared = hostCommands?.length === 1 ? hostCommands[0].commands : null;
+  const groups = shared ? null : hostCommands?.length ? hostCommands : null;
+  const original = shared ?? single?.remediation ?? [];
   const editable = single != null && canEditCommands;
-  const [text, setText] = useState(original.join('\n'));
+  // The edited text; null until the user edits.
+  const [typedCommands, setTypedCommands] = useState<string | null>(null);
+  const text = typedCommands ?? original.join('\n');
   const [saveConfig, setSaveConfig] = useState(true);
   const [checked, setChecked] = useState(false);
   const [typed, setTyped] = useState('');
@@ -178,18 +222,44 @@ export function RemediationPlan({
       {single && (
         <div className="form-group" style={{ marginBottom: 0 }}>
           <label className="form-label" htmlFor={`${fid}-commands`}>
-            Commands pushed in config mode{edited ? ' (edited)' : ''}
+            Commands pushed in config mode{edited ? ' (edited)' : groups ? ', per host' : ''}
           </label>
-          {editable ? (
+          {groups && !edited && (
+            <div id={editable && typedCommands != null ? undefined : `${fid}-commands`} className="stack stack-sm">
+              <HostCommands groups={groups} />
+            </div>
+          )}
+          {editable && groups && (
+            <div className="toolbar" style={{ margin: '0.4rem 0' }}>
+              {typedCommands == null ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setTypedCommands(original.join('\n'))}
+                >
+                  Edit commands for every host
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setTypedCommands(null)}>
+                    Use each host’s own commands
+                  </button>
+                  <span className="text-muted">Once changed, they are pushed to every host as typed.</span>
+                </>
+              )}
+            </div>
+          )}
+          {editable && (!groups || typedCommands != null) && (
             <textarea
               id={`${fid}-commands`}
               className="form-input form-code"
               spellCheck={false}
               rows={Math.min(12, Math.max(3, commands.length + 1))}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => setTypedCommands(e.target.value)}
             />
-          ) : (
+          )}
+          {!editable && !groups && (
             <pre id={`${fid}-commands`} style={PRE_STYLE}>
               {original.join('\n')}
             </pre>
@@ -224,8 +294,7 @@ export function RemediationPlan({
 
       <div>
         <strong>Target{hostnames.length === 1 ? '' : `s (${hostnames.length})`}:</strong>{' '}
-        {hostnames.length ? hostnames.slice(0, 20).join(', ') : <span className="text-muted">No host chosen</span>}
-        {hostnames.length > 20 && ` and ${hostnames.length - 20} more`}
+        {hostnames.length ? nameList(hostnames) : <span className="text-muted">No host chosen</span>}
       </div>
 
       <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

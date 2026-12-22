@@ -77,6 +77,9 @@ services:
       # on in Settings > Syslog & Traps. TCP and UDP share the number 1514.
       - "1514:1514/tcp"    # Syslog over TCP
       - "6514:6514/tcp"    # Syslog over TLS
+      # Streaming telemetry dialed out by devices over gRPC (off until
+      # turned on in Settings > Syslog & Traps).
+      - "57500:57500/tcp"  # Streaming telemetry
     volumes:
       - plexus-db:/app/state
       - ./certs:/app/certs:ro
@@ -95,10 +98,11 @@ services:
     # Resource limits act as runaway backstops (a busy flow collector + job
     # fan-out + large image uploads must not exhaust host memory and OOM
     # Postgres). Tune to the host; these are generous starting points.
+    # PLEXUS_APP_MEMORY_LIMIT in .env raises or lowers the limit.
     deploy:
       resources:
         limits:
-          memory: 3g
+          memory: ${PLEXUS_APP_MEMORY_LIMIT:-3g}
         reservations:
           memory: 512m
     healthcheck:
@@ -128,7 +132,7 @@ services:
     # ecosystem) proposes bumps. Air-gap installs load the image from a tar,
     # which has no registry digest, so deploy/airgap/bundle.sh writes a
     # docker-compose.airgap.yml override that names the same image by tag.
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: plexus-postgres
     restart: unless-stopped
     logging: *default-logging
@@ -163,7 +167,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2g
+          memory: ${POSTGRES_MEMORY_LIMIT:-2g}
         reservations:
           memory: 256m
     healthcheck:
@@ -193,7 +197,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256m
+          memory: ${NGINX_MEMORY_LIMIT:-256m}
     depends_on:
       plexus:
         condition: service_healthy

@@ -47,6 +47,11 @@ export interface ComplianceScanResult {
   findings?: string;
   /** Why the status is `error`; null for any other status. */
   error?: string | null;
+  /**
+   * On one result: rule name -> the commands its fix pushes to this host, for
+   * fixes that depend on the host (its VTY blocks); null with no config backup.
+   */
+  host_commands?: Record<string, string[] | null>;
 }
 
 export interface ComplianceHostStatus {
@@ -67,6 +72,8 @@ export interface ComplianceFinding {
   pattern?: string;
   detail?: string;
   passed: boolean;
+  /** The rule does not concern this host (passed is true); not in the score. */
+  not_applicable?: boolean;
   remediation?: string[];
 }
 

@@ -30,8 +30,8 @@ SNMPv3 user), the server also acts on it:
 APC UPS traps (PowerNet-MIB) keep their own handler, which raises the UPS
 alerts under the poll's keys: see [APC UPS](apc-ups.md#snmp-traps).
 
-The rules are listed under **Monitoring > Configure > Syslog Rules**, in
-the **SNMP trap rules** section below the syslog rules.
+The rules are listed under **Monitoring > Configure > Rules**, Kind **Trap rules**
+(`/monitoring/configure?kind=trap`), each with its open alerts.
 
 ## Intake
 
@@ -100,8 +100,9 @@ receiver settings show the counts since the receiver started
 (`trap_deferred`, **Burst deferred**; `trap_decode_dropped`, **Burst
 dropped**; `trap_decode_backlog`, the datagrams waiting now), and the log
 has at most one warning a minute while a burst lasts. A datagram that
-arrives while the event queue is full (`events_dropped`) is no longer
-decoded or answered first. If the decode process cannot start or dies,
+arrives while the trap queue is full (`trap_events_dropped`) is no longer
+decoded or answered first. Syslog messages queue apart, so a syslog flood
+does not fill the trap queue. If the decode process cannot start or dies,
 the backlog is decoded on the event loop one trap at a time for a minute
 before it is tried again (logged).
 
@@ -335,6 +336,12 @@ Create it with **+ New Trap Rule** in the **SNMP trap rules** section.
   trap resolves the open alert of the same host and instance.
 - **Severity, threshold, auto-resolve, enabled**: as for a custom syslog
   rule ([syslog-rules.md](syslog-rules.md#custom-rules)).
+- **Scope and channels** (optional): one inventory group or one device the
+  rule raises alerts for, and the notification channels its alerts go to,
+  as for a syslog rule ([syslog-rules.md](syslog-rules.md#scope-and-channels)).
+  A built-in trap rule takes them from **Scope** on its row, or
+  `PATCH /api/monitoring/trap-rules/builtin/{key}` with `host_id`,
+  `group_id` and `channel_ids`.
 
 A custom rule is evaluated next to the built-in rules, by the same engine:
 its alert has type `trap`, metric `trap_custom_<id>` and the key

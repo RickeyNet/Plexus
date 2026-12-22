@@ -1,0 +1,75 @@
+# Server sizing: how the poll settings were measured
+
+Read this to check or repeat the figures behind [Poll settings by number of
+devices](server-sizing.md#poll-settings-by-number-of-devices). Measured 2026-12-18, code of commit 6ccb3347, with the
+mix of devices given in that guide. The answer time is how long the whole poll of one device waits for the device.
+
+## Rounds measured
+
+Waiting only, one server: each device waits the answer time, the load tool invents the reading, the app stores it.
+Seconds per round with a pool of 30; **bold** does not end in time, *italic* is worked out from polled devices × answer time ÷ concurrency.
+
+| Devices (polled) | Answer time | Smallest that ends in time | With room to spare | Too low |
+|---|---|---|---|---|
+| 1,000 (900) | 0.5 s | 16: 30 | 16: 30 | |
+| 1,000 (900) | 2 s | 16: 115 | 16: 115 | |
+| 1,000 (900) | 10 s | 32: 291 | 48: 191 | *16: **563*** |
+| 5,000 (4,500) | 0.5 s | 16: 146 | 16: 146 | |
+| 5,000 (4,500) | 2 s | 32: 285 | 48: 191 | *16: **563*** |
+| 5,000 (4,500) | 10 s | 160: 293 | 192: 243 | *128: **352*** |
+| 10,000 (9,000) | 0.5 s | 16: 291 | 32: 155 | |
+| 10,000 (9,000) | 2 s | 64: 295 | 96: 213 | *32: **563*** |
+| 10,000 (9,000) | 10 s | none | none | 256: **365** |
+
+"Smallest" is the smallest value tried (16, 32, 48, 64, 96, 160, 192, 256); below 16 nothing was tried. A round
+within 10 seconds of the interval has no room for one slow device.
+
+With the CPU work of SNMP added (0.58 s per switch, router or firewall and 0.31 s per access point, the figures
+[measured there](server-sizing.md#cpu-the-work-would-need-worked-out), status poll off):
+
+| Process | Devices (polled) | Answer time | Concurrency | Round | Inside 5 minutes |
+|---|---|---|---|---|---|
+| Server, storing too | 1,000 (900) | 2 s | 16 | 360 s | **no** |
+| Server, storing too | 1,000 (900) | 2 s | 64 | 347 s | **no** |
+| Remote poller | 750 (674) | 0.5 s | 16 | 265 s | yes, little to spare |
+| Remote poller | 750 (674) | 2 s | 16 | 280 s | yes, little to spare |
+| Remote poller | 750 (674) | 10 s | 32 | 314 s | **no** |
+| Remote poller | 750 (674) | 10 s | 48 | 299 s | at the limit |
+| Remote poller | 500 (450) | 0.5 s | 16 | 186 s | yes |
+| Remote poller | 500 (450) | 2 s | 16 | 190 s | yes |
+| Remote poller | 500 (450) | 10 s | 16 | 309 s | **no** |
+| Remote poller | 500 (450) | 10 s | 32 | 215 s | yes |
+
+On a full core a higher concurrency makes the pages worse: a one-row query, timed every half second, took 1.9 seconds
+(95th percentile) at 16 and 10.9 at 64.
+
+## Database pool measured
+
+| Work | Pool | Round | Most connections in use | Samples with the pool full |
+|---|---|---|---|---|
+| 10,000 devices, 0.5 s, concurrency 32 | 5 / 10 / 30 / 80 | 148 / 180 / 155 / 174 s | 5 / 9 / 9 / 9 | 67 / 0 / 0 / 0% |
+| 5,000 devices, 10 s, concurrency 192 | 5 / 10 / 30 | 244 / 245 / 243 s | 5 / 9 / 9 | 35 / 0 / 0% |
+| 10,000 devices, 2 s, concurrency 96 | 10 / 30 / 80 | 196 / 213 / 201 s | 9 / 9 / 9 | 0 / 0 / 0% |
+| Storing 10,000 devices from 20 pollers at once | 10 / 30 | 98 / 90 s | 10 / 20 | 47 / 0% |
+
+- The server stores with at most 8 workers (`RESULT_WORKERS_MAX`), one connection each, whatever the concurrency; the
+  ninth is the timed query. A simulated read holds none;
+  a real one can take one for a moment, to look up a secret variable. The spread between pools is run to run noise.
+- Each poller that sends results uses one connection. 30 therefore leaves about 10 for pages with 20 pollers; with
+  more pollers, add one per poller. The app allows at most 80.
+- The server keeps up with storing: 31 s for 1,000 devices from 2 pollers, 49 s for 5,000 from 10, 90 s for 10,000 from 20
+  (0.82 of its core meanwhile, all pollers sending at the same moment).
+
+## Method and limits (poll settings)
+
+1. An export of the commit with the load tool (load_scratch.py, commit 5edcca9a, not in main at this date) filled a
+   database per size; every run had its own copy. The tool has no answer time of its own, so a driver
+   script put the wait in front of its invented reading and ran the app's own sweep (`_run_monitoring_poll_once`).
+2. Remote pollers: the same read, through the agent's polling code (`_poll_target` under one semaphore), without HTTPS.
+   Their results were stored through the server's own `_store_results`, 200 a request, not over HTTP.
+3. SNMP work was a busy loop of that much CPU time in ten parts between the waits, so it is a model, not real SNMP. The
+   [real stack](server-sizing.md#does-a-poll-round-end-inside-5-minutes) took longer (447 s for 1,000 devices, 360 here), so do not go past 500 devices.
+4. Each setting ran once, up to 10 runs side by side, on the machine of that guide (Windows, PostgreSQL 16.11, no containers).
+
+Not covered: users, topology, syslog and flows beside the polling; pollers on real hardware; many silent
+devices; SSH reads. The thread pool for SSH reads is sized from `poll_concurrency` at start, so restart after a change.

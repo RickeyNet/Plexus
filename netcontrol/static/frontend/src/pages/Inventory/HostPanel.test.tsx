@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import type { InventoryHost } from '@/api/inventory';
+import type { HostHealth } from '@/api/monitoring';
 
 import { HostPanel } from './HostPanel';
 
@@ -20,9 +21,10 @@ const HOST: InventoryHost = {
 
 const noop = () => {};
 
-function render(auth: Record<string, unknown>, canWrite = true): string {
+function render(auth: Record<string, unknown>, canWrite = true, health?: HostHealth): string {
   const qc = new QueryClient();
   qc.setQueryData(['auth', 'status'], auth);
+  if (health) qc.setQueryData(['device-health', HOST.id], health);
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
@@ -65,5 +67,44 @@ describe('HostPanel', () => {
     expect(viewer).not.toContain('>Config<');
     expect(viewer).toContain('>Changelog<');
     expect(viewer).toMatch(/<button[^>]*disabled=""[^>]*>Edit<\/button>/);
+  });
+
+  it("shows the monitoring state: the badge opens the device page, the worst reason its alert", () => {
+    const health = {
+      host_id: 40,
+      state: 'critical',
+      reachability: 'up',
+      reasons: [
+        {
+          kind: 'alert',
+          severity: 'critical',
+          since: null,
+          message: 'CPU at 97%',
+          subject: null,
+          alert_id: 12,
+          alert_type: 'threshold',
+          metric: 'cpu_percent',
+          value: null,
+          threshold: null,
+          rule_id: null,
+          rule_name: '',
+          acknowledged: false,
+        },
+      ],
+      alerts_open: 1,
+      alerts_open_worst: 'critical',
+      alerts_acked: 0,
+      alerts_acked_worst: null,
+      suppressed: false,
+      suppressed_metrics: [],
+      maintenance: [],
+    } as unknown as HostHealth;
+    const html = render({ authenticated: true, role: 'admin', feature_access: [] }, true, health);
+    expect(html).toMatch(/<a [^>]*aria-label="Health Critical: open the device page" href="\/devices\/40"/);
+    expect(html).toContain('CPU at 97%');
+    expect(html).toMatch(/<a href="\/monitoring\/alerts\/12"[^>]*>Alert #12<\/a>/);
+    // Without monitoring there is no state to show.
+    const viewer = render({ authenticated: true, role: 'user', feature_access: ['inventory'] }, false, health);
+    expect(viewer).not.toContain('Health Critical');
   });
 });

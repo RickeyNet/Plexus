@@ -8,10 +8,18 @@ import {
   useRiskTemplates,
 } from '@/api/riskAnalysis';
 import { Callout } from '@/components/Callout';
+import { Disclosure } from '@/components/Disclosure';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { changeTypeOptions } from '@/lib/changeTypes';
+import {
+  checksFromDraft,
+  DEFAULT_CHECKS,
+  limitDraft,
+  limitError,
+  LIMITS,
+} from '@/pages/StateCaptures/stateCaptures';
 
 interface Props {
   isOpen: boolean;
@@ -37,6 +45,8 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
   const [templateId, setTemplateId] = useState<string>('');
   const [riskAnalysisId, setRiskAnalysisId] = useState<string>('');
   const [commands, setCommands] = useState('');
+  const [checkState, setCheckState] = useState(DEFAULT_CHECKS.enabled);
+  const [limits, setLimits] = useState(() => limitDraft(DEFAULT_CHECKS));
   const [errors, setErrors] = useState<{
     name?: string;
     group?: string;
@@ -67,6 +77,12 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
     };
     setErrors(nextErrors);
     if (nextErrors.name || nextErrors.group || nextErrors.credential || nextErrors.commands) return;
+    const badLimit = checkState && LIMITS.find(({ key, percent }) => limitError(limits[key], percent));
+    if (badLimit) {
+      // Said here too: the section that holds the field may be closed.
+      setSaveError(`State checks, ${badLimit.label}: ${limitError(limits[badLimit.key], badLimit.percent)}`);
+      return;
+    }
 
     create.mutate(
       {
@@ -78,6 +94,7 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
         proposed_commands: cmdLines,
         template_id: templateId ? parseInt(templateId, 10) : null,
         risk_analysis_id: riskAnalysisId ? parseInt(riskAnalysisId, 10) : null,
+        state_checks: checkState ? checksFromDraft(true, limits) : { ...DEFAULT_CHECKS, enabled: false },
       },
       {
         onSuccess: (result) => {
@@ -258,6 +275,39 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
           />
           <FieldError>{errors.commands}</FieldError>
         </div>
+        <Disclosure title="State checks" summary={checkState ? 'Compare the devices before and after' : 'Off'}>
+          <div className="form-group">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={checkState} onChange={(e) => setCheckState(e.target.checked)} />
+              Capture routes, neighbors, interfaces, MAC and ARP before and after
+            </label>
+            <small className="text-muted">
+              The verification fails when a device loses more than the limits below. Leave a limit empty to not check it.
+            </small>
+          </div>
+          {checkState && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 1rem' }}>
+              {LIMITS.map(({ key, label, percent }) => {
+                const error = limitError(limits[key], percent);
+                return (
+                  <div className="form-group" key={key}>
+                    <label className="form-label" htmlFor={`${formId}-${key}`}>{label}</label>
+                    <input
+                      id={`${formId}-${key}`}
+                      className="form-input"
+                      inputMode="numeric"
+                      value={limits[key]}
+                      onChange={(e) => setLimits((prev) => ({ ...prev, [key]: e.target.value }))}
+                      aria-invalid={!!error}
+                      placeholder="Not checked"
+                    />
+                    <FieldError>{error}</FieldError>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Disclosure>
       </form>
     </Modal>
   );

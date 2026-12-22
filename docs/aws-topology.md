@@ -123,7 +123,7 @@ refuses skips only the piece that needs it.
 | Direct Connect | `directconnect:DescribeVirtualInterfaces`, `directconnect:DescribeDirectConnectGateways`, `directconnect:DescribeDirectConnectGatewayAssociations` | Optional | Direct Connect stops at the connection |
 | EC2 | `ec2:DescribeNetworkAcls` | Optional | The AWS check of a path reports the ACLs as not collected |
 | EC2 | `ec2:DescribeTransitGatewayRouteTables`, `ec2:SearchTransitGatewayRoutes` | Optional | The AWS check of a path reports the transit gateway routes as not collected |
-| EC2 | `ec2:DescribeNetworkInterfaces` | Optional | FSx (Lustre, Windows), load balancers and VPC endpoints are listed without their private addresses |
+| EC2 | `ec2:DescribeNetworkInterfaces` | Optional | FSx (Lustre, Windows), load balancers and VPC endpoints are listed without their private addresses, and Path Mode cannot place a server named only by DNS (one whose service is not collected) in its VPC by the network interface at its address |
 | EC2 | `ec2:DescribeVpcEndpoints` | Optional | No VPC endpoints |
 | FSx | `fsx:DescribeFileSystems` | Optional | No FSx file systems |
 | FSx | `fsx:DescribeStorageVirtualMachines` | Optional | No ONTAP storage virtual machines |
@@ -143,7 +143,9 @@ refuses skips only the piece that needs it.
 | MSK | `kafka:GetBootstrapBrokers` | Optional | No bootstrap broker endpoints |
 | MSK | `kafka:ListNodes` | Optional | No broker addresses |
 | Redshift | `redshift:DescribeClusters` | Optional | No provisioned Redshift clusters |
+| Redshift | `redshift:DescribeEndpointAccess` | Optional | No Redshift-managed VPC endpoints of provisioned clusters |
 | Redshift Serverless | `redshift-serverless:ListWorkgroups` | Optional | No Redshift Serverless workgroups |
+| Redshift Serverless | `redshift-serverless:ListEndpointAccess` | Optional | No Redshift-managed VPC endpoints of Serverless workgroups |
 | CloudWatch | `cloudwatch:GetMetricData` | Optional | No traffic history of the site-to-site VPN and Direct Connect connections ([VPN and Direct Connect traffic](#vpn-and-direct-connect-traffic)) |
 
 The AWS managed read-only policies that cover them:
@@ -213,7 +215,9 @@ optional ones you do not want collected):
         "kafka:GetBootstrapBrokers",
         "kafka:ListNodes",
         "redshift:DescribeClusters",
+        "redshift:DescribeEndpointAccess",
         "redshift-serverless:ListWorkgroups",
+        "redshift-serverless:ListEndpointAccess",
         "cloudwatch:GetMetricData"
       ],
       "Resource": "*"
@@ -302,7 +306,8 @@ Aurora DB instances, clusters and proxies (Neptune and DocumentDB too,
 named by their engine), Application, Network, Gateway and Classic Load
 Balancers, VPC endpoints, EFS file systems, ElastiCache replication groups,
 clusters and serverless caches, OpenSearch domains, MSK clusters, Redshift
-clusters and Redshift Serverless workgroups. Each service has a table in
+clusters, Redshift Serverless workgroups and the Redshift-managed VPC
+endpoints of both, each in the VPC it was created in. Each service has a table in
 its VPC's details (name, ID or ARN, kind, engine, version, state, endpoints
 as `host:port`, addresses, subnets, security groups) and every endpoint is
 a row of the **Service endpoints** table with its DNS name, port and
@@ -410,7 +415,12 @@ Click a VPC for its tabs:
   endpoints, EFS file systems, ElastiCache, OpenSearch domains, MSK
   clusters, Redshift) and the Service endpoints table
 - **VLANs**: the subnets (CIDR, name, availability zone, route table, where
-  the default route goes, free addresses, network ACL)
+  the default route goes, free addresses, network ACL). A dual-stack subnet
+  has a row for each IPv6 range too, with where `::/0` goes; its free
+  addresses are on the IPv4 row. Wherever the details name a subnet (an
+  instance, a gateway, a file system, a service, a network ACL) they give
+  every range of a dual-stack one: "core-app (198.51.100.0/24,
+  2001:db8:10::/64)"
 - **Routing**: every route of every route table of the VPC
 - **Firewall**: the security group rules and the network ACL rules
 
@@ -468,7 +478,12 @@ incomplete, with the reason, in both directions.
   route out of AWS for an address that is in a VPC, and a private address
   sent to an internet or NAT gateway are blocks.
 - **VPC peerings.** The peering must be active and lead to the VPC that
-  holds the address; a peering carries nothing beyond its two VPCs.
+  holds the address; a peering carries nothing beyond its two VPCs. A
+  peering route covers only the range it names: when the peer VPC has
+  secondary CIDR blocks, the route table needs a route to the peering for
+  each of its ranges. An address in a range with no such route is blocked
+  with *No route to* that address, though the VPC's primary range is
+  reached.
 - **Transit gateways.** The route table associated with the attachment the
   traffic arrives on decides where it goes: to a VPC, out over a VPN (not
   when every tunnel is down) or Direct Connect, or on to a peered transit
@@ -541,6 +556,7 @@ check.
 | Network ACLs | `DescribeNetworkAcls` |
 | Transit gateway route tables with their active and blackhole routes (up to 1000 per table) and the table each attachment is associated with | `DescribeTransitGatewayRouteTables`, `SearchTransitGatewayRoutes`, `DescribeTransitGatewayAttachments` |
 | Instances and their network interfaces | `DescribeInstances` |
+| The private addresses of every network interface of each VPC, whatever made it (an instance, a load balancer, a Redshift cluster, a Lambda function), with the interface's id, subnet, description, interface type and the service that manages it: one unfiltered call per region, which also gives FSx, the load balancers and the VPC endpoints their interfaces. Stored as one compact record per VPC (resource type `vpc_network_interfaces`), read only by Path Mode (see [Path trace](path-trace.md#internet-applications-and-domains)); nothing is drawn or counted twice from it | `DescribeNetworkInterfaces` |
 | Customer gateways | `DescribeCustomerGateways` |
 | Amazon FSx file systems and ONTAP storage virtual machines with their endpoints, and the addresses of the file systems' network interfaces | `fsx:DescribeFileSystems`, `fsx:DescribeStorageVirtualMachines`, `ec2:DescribeNetworkInterfaces` |
 | RDS / Aurora DB instances (endpoint and port, subnet group, engine and version, Multi-AZ, public access, cluster), clusters (writer, reader and custom endpoints) and proxies | `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:DescribeDBSubnetGroups` (only for a cluster with no instance read), `rds:DescribeDBProxies` |
@@ -551,6 +567,7 @@ check.
 | OpenSearch Service domains (public, VPC, dual-stack and custom endpoints, VPC options, engine version; of fine-grained access control only whether it is on) | `es:ListDomainNames`, `es:DescribeDomains` (five domains a call) |
 | MSK clusters (client subnets, security groups, Kafka version), their bootstrap brokers and their broker endpoints and addresses | `kafka:ListClustersV2`, `kafka:GetBootstrapBrokers` and `kafka:ListNodes` (one call each per active cluster) |
 | Redshift clusters (endpoint, managed VPC endpoints, node addresses, version) and Redshift Serverless workgroups (endpoint, VPC endpoint addresses) | `redshift:DescribeClusters`, `redshift-serverless:ListWorkgroups` |
+| Redshift-managed VPC endpoints of clusters and Serverless workgroups (name, DNS name, port, private addresses, VPC, subnets, security groups, the cluster or workgroup they lead to) | `redshift:DescribeEndpointAccess`, `redshift-serverless:ListEndpointAccess` |
 | Direct Connect connections, virtual interfaces, gateways | `DescribeConnections`, `DescribeVirtualInterfaces`, `DescribeDirectConnectGateways`, `DescribeDirectConnectGatewayAssociations` |
 
 Not collected: prefix lists, load balancer listeners and target groups,
@@ -562,7 +579,32 @@ software tracker (the version is shown in the service's table), and the on-premi
 Direct Connect (a Direct Connect is the edge of the map). The subnets also
 appear in IPAM's cloud CIDR view, where each VPC's range is checked against
 the ranges of every Meraki, Cato and Cisco FMC site under **Overlapping
-Ranges** (see the [Meraki guide](meraki-topology.md#ipam)).
+Ranges** (see the [Meraki guide](meraki-topology.md#ipam)). IPAM counts
+the private addresses of the instances, their network interfaces, NAT
+gateways, load balancers, VPC endpoints and the managed services' endpoints
+that report an address (EFS, FSx, MSK, Redshift; RDS, ElastiCache and
+OpenSearch report DNS names only) as
+addresses in use in those subnets ("Seen 2h ago (AWS instance web-01)"),
+for 7 days after the discovery that last found them; public and Elastic IP
+addresses are not counted (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+
+**Secondary CIDR blocks.** A VPC can hold more than one IPv4 range.
+Discovery keeps every associated block of a VPC, the primary one first, as
+`cidr_blocks` in the VPC's `metadata` (`GET /api/cloud/resources`); its
+`cidr` is the primary block, and a block being removed is left out. The
+VPC's details on the map list every block under **CIDR**, the primary one
+first. IPAM lists each of these ranges as a subnet row and
+checks each, not only the primary one: a site's range in a
+secondary block is compared with the subnets of that VPC (see
+[Overlapping ranges](ipam.md#overlapping-ranges)). The IPv6 blocks of a
+VPC are kept apart, as `ipv6_cidr_blocks` (a block being removed is left
+out), and shown under **IPv6 CIDR**; the IPv6 ranges of a subnet are its
+`ipv6_cidrs`. IPAM lists and checks them the same way. A subnet in a secondary
+block is drawn on its VPC like any other, and the path check routes it by
+the VPC's local route for that block. A route to a peering covers only the
+range it names, so each block of the peer VPC needs its own route (see
+[The AWS check of a path](#the-aws-check-of-a-path)).
 
 ## Virtual machines
 
@@ -576,7 +618,7 @@ terminated offline. vCPUs and memory are not collected. See
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the instances drawn on the map, the transit, VPN, NAT and Direct Connect gateways and the Direct Connect connections (devices), site-to-site VPN connections (up when a tunnel is UP), Direct Connect connections, virtual interfaces and gateway associations (circuits), VPC peerings, transit gateway and VPN gateway attachments (links), and the services listed in the VPC details (RDS / Aurora instances, clusters and proxies, load balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift and Redshift Serverless) as services, by their state: for example a load balancer `active` is up, `active_impaired` degraded, `provisioning` unknown and `failed` down; a database `available` or `backing-up` is up and `stopped` down (see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPCs, customer gateways and Classic Load Balancers (they report no state) are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the instances drawn on the map, the transit, VPN, NAT and Direct Connect gateways and the Direct Connect connections (devices), site-to-site VPN connections (up when a tunnel is UP), Direct Connect connections, virtual interfaces and gateway associations (circuits), VPC peerings, transit gateway and VPN gateway attachments (links), and the services listed in the VPC details (RDS / Aurora instances, clusters and proxies, load balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift, Redshift Serverless and Redshift-managed VPC endpoints) as services, by their state: for example a load balancer `active` is up, `active_impaired` degraded, `provisioning` unknown and `failed` down; a database `available` or `backing-up` is up and `stopped` down (see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPCs, customer gateways and Classic Load Balancers (they report no state) are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ### VPN and Direct Connect traffic
 
@@ -598,7 +640,7 @@ Availability tracking stores each period once, at its end time (the three
 hours span three hourly discoveries, so a missed discovery leaves no gap),
 with daily rollups; the newest period shows in the connection's details
 (*Traffic*), the history and the average traffic in **Monitoring >
-Availability > Integrations and cloud**. A refused or failed read is one
+Availability & SLA > Integrations**. A refused or failed read is one
 warning in the discovery report (section `link_metrics`, with the IAM
 action to add) and does not stop the removal of what is gone. AWS notes
 that `TunnelDataIn` / `TunnelDataOut` also count status checks and ARP /
@@ -638,7 +680,7 @@ or higher) and raised as alerts on the entity they name. See
 | `GET` | `/api/topology` | AWS nodes carry `source: "meraki"` and a `meraki` reference whose `provider` is `aws` and whose `org_ref` is `-1` (all AWS accounts share one reference) |
 | `GET` | `/api/sources/nodes?org_ref=-1&node_id=…` | Detail sections of one AWS node |
 | `GET` | `/api/sources/subnets` | Includes the subnets of every VPC (`provider: "aws"`, `site_id` is the VPC ID) |
-| `GET` | `/api/sources/aws/reachability?source=&destination=` | The AWS check of a flow. `source` / `destination` are IP addresses or networks; optional `protocol` (`tcp`, `udp`, `icmp`), `port`, and `source_vpc` / `destination_vpc` for a range that exists in several VPCs. Returns `applies`, `verdict` (`allowed`, `blocked`, `partial`, `unknown`), `summary` and `steps` |
+| `GET` | `/api/sources/aws/reachability?source=&destination=` | The AWS check of a flow. `source` / `destination` are IP addresses or networks; optional `protocol` (`tcp`, `udp`, `icmp`), `port`, and `source_vpc` / `destination_vpc` for a range that exists in several VPCs. Returns `applies`, `verdict` (`allowed`, `blocked`, `partial`, `unknown`), `summary` and `steps`. A network ACL or security group step names one rule in its `text`; `rules` lists the others that match both ends (`rule`, `action`, `applies`: `all`, `part` or `other_traffic`) and is absent when there are none |
 
 ## The Sources dialog
 

@@ -47,6 +47,7 @@ from netcontrol.integrations.meraki.forwarding import ANY, canonical, is_address
 from netcontrol.integrations.pathtrace.device_config import (
     AclEntry,
     ConfigInterface,
+    RouteMapEntry,
     RunningConfig,
     StaticRoute,
     VirtualAddress,
@@ -165,6 +166,10 @@ _DIRECTIONS = {
 class Block:
     header: str
     children: list[tuple[int, str]]
+
+    def text(self) -> str:
+        """The block's lines: the header and its indented lines."""
+        return "\n".join([self.header, *(" " * indent + line for indent, line in self.children)])
 
 
 def blocks(text: str) -> list[Block]:
@@ -659,7 +664,9 @@ def read_interface(name: str, children: list[tuple[int, str]], config: RunningCo
             add_note(config, MAC_ACCESS_LISTS)
         elif words[:3] == ["ip", "port", "access-group"]:
             add_note(config, PORT_ACCESS_LISTS)
-        elif words[:3] == ["ip", "policy", "route-map"] or words[:3] == ["service-policy", "type", "pbr"]:
+        elif words[:3] == ["ip", "policy", "route-map"] and len(tokens) > 3:
+            found.policy_map = tokens[3]
+        elif words[:3] == ["service-policy", "type", "pbr"]:
             add_note(config, POLICY_BASED_ROUTES)
         elif words[:2] == ["apply", "pbr"]:
             add_note(config, POLICY_BASED_ROUTES)
@@ -671,6 +678,77 @@ def read_interface(name: str, children: list[tuple[int, str]], config: RunningCo
         elif words[:2] == ["zone-member", "security"]:
             add_note(config, ZONE_FIREWALL)
     return found
+
+
+# ``set`` words of a route-map that mark a packet or a route and do not
+# change where the flow goes.
+_MARKING = frozenset(
+    "as-path automatic-tag comm-list community dscp df extcommunity level local-preference metric metric-type "
+    "origin precedence qos-group tag tos weight".split()
+)
+
+
+def read_route_map(tokens: list[str], lines: list[list[str]], config: RunningConfig) -> None:
+    """Keep the entry a ``route-map NAME [permit|deny] [SEQ]`` block defines
+    (IOS, IOS-XE, NX-OS and ASA), in sequence order. A line that sets an
+    option of the whole map (NX-OS ``route-map NAME pbr-statistics``) defines
+    no entry."""
+    words = [t.lower() for t in tokens]
+    if len(words) > 2 and words[2] not in ("permit", "deny") and not words[2].isdigit():
+        return
+    action = "deny" if "deny" in words[2:3] else "permit"
+    sequence = next((int(w) for w in words[2:4] if w.isdigit()), 10)
+    entry = RouteMapEntry(sequence, action)
+    for line in lines:
+        low = [t.lower() for t in line]
+        if low[0] == "match":
+            if low[1:3] == ["ip", "address"] and len(line) > 3 and low[3] != "prefix-list":
+                entry.access_lists += line[3:]
+            else:
+                entry.unresolved.append(" ".join(line[1:]))
+        elif low[0] == "set":
+            _route_map_set(line[1:], entry)
+    entries = config.route_maps.setdefault(tokens[1], [])
+    entries[:] = sorted([e for e in entries if e.sequence != sequence] + [entry], key=lambda e: e.sequence)
+
+
+def _route_map_set(tokens: list[str], entry: RouteMapEntry) -> None:
+    words = [t.lower() for t in tokens]
+    if not words:
+        return
+    plain = words[1:] if words[0] == "ip" else words
+    hops = [t for t in tokens if is_address(t)]
+    if plain[:1] == ["next-hop"] and hops:
+        if plain[1:2] == ["verify-availability"]:
+            # ``verify-availability A SEQ track N``
+            entry.next_hops.append(hops[0])
+            if "track" in words[:-1]:
+                entry.tracks.append(tokens[words.index("track") + 1])
+            return
+        entry.next_hops += hops
+        entry.recursive = entry.recursive or "recursive" in plain
+        entry.load_share = entry.load_share or "load-share" in plain
+    elif plain == ["next-hop", "verify-availability"]:
+        return  # checks the next hops by CDP
+    elif plain[:2] == ["default", "next-hop"] and hops:
+        entry.default_next_hops += hops
+    elif words[0] == "interface" and len(tokens) > 1:
+        entry.interface = entry.interface or tokens[1]
+    elif words[:2] == ["default", "interface"] and len(tokens) > 2:
+        entry.default_interface = entry.default_interface or tokens[2]
+    elif words[0] == "vrf" and len(tokens) == 2:
+        entry.vrf = tokens[1]
+    elif words == ["global"]:
+        entry.vrf = ""
+    elif plain[0] not in _MARKING:
+        entry.set_unresolved.append(" ".join(tokens))
+
+
+def note_missing_route_maps(config: RunningConfig) -> None:
+    """A route-map an interface names and the configuration does not define
+    is listed as not collected."""
+    if any(i.policy_map and i.policy_map not in config.route_maps for i in config.interfaces):
+        add_note(config, POLICY_BASED_ROUTES)
 
 
 def add_note(config: RunningConfig, name: str) -> None:
@@ -793,6 +871,8 @@ def parse_config(text: str) -> RunningConfig:
             numbered.setdefault(tokens[1], []).append(tokens[2:])
         elif words[0] == "interface" and len(tokens) > 1:
             config.interfaces.append(read_interface("".join(tokens[1:]), block.children, config))
+        elif words[0] == "route-map" and len(tokens) > 1:
+            read_route_map(tokens, children, config)
         elif words[:2] == ["ip", "route"]:
             route = static_route(tokens[2:], "")
             if route is not None:
@@ -823,4 +903,5 @@ def parse_config(text: str) -> RunningConfig:
         holder = by_name.get(iface.lower())
         if holder is not None:
             add_virtual(holder, protocol, group, value)
+    note_missing_route_maps(config)
     return config

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { DASHBOARD_REFRESH_MS, useAnnotations, type Annotation } from '@/api/dashboard';
+import { DeviceLink } from '@/components/DeviceLink';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { EVENT_CATEGORY_COLORS } from '@/lib/themeColors';
 import { useTimeRange } from '@/lib/timeRange-context';
@@ -103,6 +104,12 @@ function EventRow({ event }: { event: Annotation }) {
         {label}
       </span>
       <span className="dashboard-events-title">{event.title || '(untitled)'}</span>
+      {/* The device the event is about opens its page (rule 1); a deleted host is not linked. */}
+      {event.host_id != null && event.hostname && (
+        <span className="dashboard-events-host">
+          <DeviceLink hostId={event.host_id} name={event.hostname} />
+        </span>
+      )}
       {event.description ? (
         <span className="dashboard-events-desc">{event.description}</span>
       ) : null}

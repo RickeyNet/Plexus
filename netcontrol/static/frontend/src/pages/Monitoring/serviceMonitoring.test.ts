@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import { statusTone } from '@/lib/severity';
 
-import { formatLossPct, formatMs, intInRange, numberText, optionalPositive, sortByStatus, statusSortRank } from './serviceMonitoring';
+import {
+  formatLossPct,
+  formatMs,
+  intInRange,
+  numberText,
+  optionalPositive,
+  parseServiceDays,
+  sortByStatus,
+  statusSortRank,
+  subjectAlertsLink,
+} from './serviceMonitoring';
 
 describe('status sorting', () => {
   it('ranks every status of the three lists worst first', () => {
@@ -58,5 +68,24 @@ describe('number fields', () => {
     expect(optionalPositive('250', 'Latency')).toEqual({ value: 250, error: '' });
     expect(optionalPositive('0', 'Latency').error).toBe('Latency must be a number above 0, or empty');
     expect(optionalPositive('abc', 'Latency').error).not.toBe('');
+  });
+});
+
+describe('subjectAlertsLink and parseServiceDays', () => {
+  it('opens the one Alerts list filtered to a probe, path test or service by its id', () => {
+    expect(subjectAlertsLink('probe', 4, 'Portal health')).toBe(
+      '/monitoring/alerts?subject_kind=probe&subject_ref=4&about=Portal+health&ack=all',
+    );
+    expect(subjectAlertsLink('path_test', 9, 'To edge')).toBe(
+      '/monitoring/alerts?subject_kind=path_test&subject_ref=9&about=To+edge&ack=all',
+    );
+    expect(subjectAlertsLink('service', 2)).toBe('/monitoring/alerts?subject_kind=service&subject_ref=2&ack=all');
+  });
+
+  it('takes only a listed window', () => {
+    expect(parseServiceDays('90')).toBe(90);
+    expect(parseServiceDays('12')).toBeNull();
+    expect(parseServiceDays(null)).toBeNull();
+    expect(parseServiceDays('')).toBeNull();
   });
 });

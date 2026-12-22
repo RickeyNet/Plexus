@@ -47,6 +47,7 @@ export const FALLBACK_CATO_OPTIONS: CatoBuildOptions = {
   include_client_reports: true,
   include_link_metrics: true,
   inventory_enrich: true,
+  default_user_range: "",
 };
 
 type CatoToggleKey = {
@@ -93,7 +94,7 @@ export const CATO_OPTION_TOGGLES: {
   {
     key: "include_link_metrics",
     label: "Link RTT, jitter, loss and traffic",
-    hint: "Each Socket WAN link's round trip time to the Cato Cloud, jitter, packet loss and traffic, and each IPsec site tunnel's traffic, in five-minute buckets since the last collection (up to 6 hours), from Cato's accountMetrics: one query per 50 sites. Stored for the link or tunnel in Monitoring > Availability, where SLA targets evaluate them.",
+    hint: "Each Socket WAN link's round trip time to the Cato Cloud, jitter, packet loss and traffic, and each IPsec site tunnel's traffic, in five-minute buckets since the last collection (up to 6 hours), from Cato's accountMetrics: one query per 50 sites. Stored for the link or tunnel in Monitoring > Availability & SLA > Integrations, where SLA targets evaluate them.",
   },
   {
     key: "inventory_enrich",
@@ -120,9 +121,13 @@ export const FALLBACK_FMC_OPTIONS: FmcBuildOptions = {
   inventory_enrich: true,
 };
 
-type FmcToggleKey = {
-  [K in keyof FmcBuildOptions]: FmcBuildOptions[K] extends boolean ? K : never;
-}[keyof FmcBuildOptions];
+// verify_tls is a checkbox of its own next to the login, not a kind of data.
+type FmcToggleKey = Exclude<
+  {
+    [K in keyof FmcBuildOptions]: FmcBuildOptions[K] extends boolean ? K : never;
+  }[keyof FmcBuildOptions],
+  "verify_tls"
+>;
 
 export const FMC_OPTION_TOGGLES: {
   key: FmcToggleKey;
@@ -174,11 +179,6 @@ export const FMC_OPTION_TOGGLES: {
     label: "Correlate with Plexus inventory",
     hint: "Attach SNMP/SSH data Plexus already holds for an FTD that is also an inventory host.",
   },
-  {
-    key: "verify_tls",
-    label: "Verify the FMC certificate",
-    hint: "Turn off only for an FMC with a self-signed certificate.",
-  },
 ];
 
 export const PANORAMA_URL_PLACEHOLDER = "https://panorama.example.com";
@@ -198,11 +198,15 @@ export const FALLBACK_PANORAMA_OPTIONS: PanoramaBuildOptions = {
   inventory_enrich: true,
 };
 
-type PanoramaToggleKey = {
-  [K in keyof PanoramaBuildOptions]: PanoramaBuildOptions[K] extends boolean
-    ? K
-    : never;
-}[keyof PanoramaBuildOptions];
+// verify_tls is a checkbox of its own next to the login, not a kind of data.
+type PanoramaToggleKey = Exclude<
+  {
+    [K in keyof PanoramaBuildOptions]: PanoramaBuildOptions[K] extends boolean
+      ? K
+      : never;
+  }[keyof PanoramaBuildOptions],
+  "verify_tls"
+>;
 
 export const PANORAMA_OPTION_TOGGLES: {
   key: PanoramaToggleKey;
@@ -244,11 +248,6 @@ export const PANORAMA_OPTION_TOGGLES: {
     key: "inventory_enrich",
     label: "Correlate with Plexus inventory",
     hint: "Attach SNMP/SSH data Plexus already holds for a firewall that is also an inventory host.",
-  },
-  {
-    key: "verify_tls",
-    label: "Verify the Panorama certificate",
-    hint: "Turn off only for a Panorama with a self-signed certificate.",
   },
 ];
 
@@ -389,7 +388,7 @@ export const OPNSENSE_OPTION_TOGGLES: {
   {
     key: "include_ids_alerts",
     label: "IDS alerts (Suricata)",
-    hint: "The intrusion detection alerts, when the IDS is enabled, kept as security events (Monitoring > Security). One alert per signature for priority 1 and 2 events. An inventory host is also read every monitoring poll. Needs the privilege Services: Intrusion Detection.",
+    hint: "The intrusion detection alerts, when the IDS is enabled, kept as security events (Monitoring > Events > Security (IDS)). One alert per signature for priority 1 and 2 events. An inventory host is also read every monitoring poll. Needs the privilege Services: Intrusion Detection.",
   },
   {
     key: "config_backup",
@@ -450,12 +449,12 @@ export const OPTION_TOGGLES: { key: ToggleKey; label: string; hint: string }[] =
     {
       key: "include_uplink_metrics",
       label: "Uplink loss and latency",
-      hint: "Each MX uplink's packet loss and latency in five-minute windows since the last collection (up to 6 hours): one organization API call per window. Stored for the uplink in Monitoring > Availability, where SLA targets evaluate them. Meraki reports no jitter.",
+      hint: "Each MX uplink's packet loss and latency in five-minute windows since the last collection (up to 6 hours): one organization API call per window. Stored for the uplink in Monitoring > Availability & SLA > Integrations, where SLA targets evaluate them. Meraki reports no jitter.",
     },
     {
       key: "include_vpn_stats",
       label: "AutoVPN loss, latency, jitter and traffic",
-      hint: "Each AutoVPN tunnel's packet loss, latency, jitter and traffic in 20-minute windows (Meraki's usage aggregation) since the last collection, the newest ending 30 minutes ago: one organization API call per window. Stored for the tunnel in Monitoring > Availability, where SLA targets evaluate them. Non-Meraki IPsec peers have no statistics.",
+      hint: "Each AutoVPN tunnel's packet loss, latency, jitter and traffic in 20-minute windows (Meraki's usage aggregation) since the last collection, the newest ending 30 minutes ago: one organization API call per window. Stored for the tunnel in Monitoring > Availability & SLA > Integrations, where SLA targets evaluate them. Non-Meraki IPsec peers have no statistics.",
     },
     {
       key: "include_dhcp_subnets",

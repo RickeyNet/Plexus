@@ -15,6 +15,7 @@ import { QueryError } from '@/components/QueryError';
 import { HARD_MIN_POLL_INTERVAL } from '@/lib/pollInterval';
 
 import { CheckboxField, NumberField, SettingList, TextField } from './FormFields';
+import { SkipTypesField } from './SkipTypesField';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
 import { FormStatus } from './StatusLine';
@@ -43,11 +44,12 @@ export function MonitoringTab() {
     return <LoadingState />;
   }
 
-  const num = (label: string, key: NumKey, min: number, help?: string) => (
+  const num = (label: string, key: NumKey, min: number, help?: string, max?: number) => (
     <NumberField
       label={label}
       value={draft[key]}
       min={min}
+      max={max}
       help={help}
       onChange={(v) => setDraft({ ...draft, [key]: v })}
     />
@@ -99,12 +101,61 @@ export function MonitoringTab() {
               "No poll interval can be set below this: the global one, a group's or a host's (30 to 86400). A stored one under it is polled at this.",
             )}
             {num(
+              'Status poll interval (s)',
+              'status_poll_interval_seconds',
+              0,
+              'Time between status polls: a ping and the interface up/down state of every device this server polls. A change polls the device in full at once, so a device down is reported within "Host down after" status polls. 0 turns it off; 10 to 3600.',
+              3600,
+            )}
+            {num(
               'Source status interval (s)',
               'source_status_interval_seconds',
               0,
               'Time between status-only reads of each topology source (Meraki, Cato, AWS, Azure): device, uplink and tunnel states between full collections. 0 turns them off; saved no lower than the minimum interval. A source can set its own.',
             )}
             {num('Retention (days)', 'retention_days', 1, 'Raw poll results older than this are purged.')}
+            {num(
+              'Syslog and trap retention (days)',
+              'event_retention_days',
+              1,
+              'Received syslog messages and SNMP traps (Monitoring > Events) older than this are purged (1 to 3650). Longer periods use more disk.',
+              3650,
+            )}
+            {num(
+              'Devices polled at once',
+              'poll_concurrency',
+              1,
+              'How many devices a sweep polls at the same time (1 to 256). Raise it when System health shows sweeps longer than the interval. A raise applies to SSH reads after a restart.',
+              256,
+            )}
+            {num(
+              'Device poll timeout (s)',
+              'per_host_timeout_seconds',
+              5,
+              "The longest one device's poll may take before it is stored as a failed poll (5 to 3600).",
+              3600,
+            )}
+          </SettingList>
+        </SectionCard>
+
+        <SectionCard
+          title="Interfaces left out"
+          description="Interfaces these rules match are not monitored: no traffic, errors, history or alerts. An interface's own choice on the device page overrides them."
+        >
+          <SettingList>
+            <SkipTypesField
+              key={(query.data?.interface_skip_types ?? []).join(',')}
+              value={draft.interface_skip_types ?? []}
+              onChange={(v) => setDraft({ ...draft, interface_skip_types: v })}
+            />
+            <TextField
+              label="Name or alias pattern"
+              value={draft.interface_skip_name_pattern ?? ''}
+              onChange={(v) => setDraft({ ...draft, interface_skip_name_pattern: v })}
+              placeholder="^(Null|Loopback)"
+              help="A regular expression matched anywhere in the interface name or alias (at most 256 characters). Empty: none."
+              wide
+            />
           </SettingList>
         </SectionCard>
 
@@ -123,11 +174,55 @@ export function MonitoringTab() {
               0,
               'A poll alert back within this long after it cleared reopens without a new notification (0 to 1440; 0: a new alert every time). A rule uses its own.',
             )}
+            <CheckboxField
+              label="Group alerts into incidents"
+              checked={draft.incidents_enabled}
+              onChange={(v) => setDraft({ ...draft, incidents_enabled: v })}
+              help="The alerts of one event share one incident with one notice: a device down and the devices behind it, and the alerts of one site raised close together. Off: every alert stands alone and is notified."
+            />
+            {num(
+              'Incident window (min)',
+              'incident_window_minutes',
+              1,
+              'Alerts of one site raised within this long of each other join one incident (1 to 240). Alerts behind a down device join its incident whenever they come.',
+              240,
+            )}
+            <CheckboxField
+              label="Run show commands when an alert is raised"
+              checked={draft.alert_commands_on_raise}
+              onChange={(v) => setDraft({ ...draft, alert_commands_on_raise: v })}
+              help="Plexus signs in to the device with the service credential, runs the read-only show commands of the alert's What to check, and keeps the output with the alert. At most 3 runs per device in 10 minutes."
+            />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${fid}-commands-severity`}>Run them for</label>
+              <select
+                id={`${fid}-commands-severity`}
+                className="form-select"
+                value={draft.alert_commands_min_severity}
+                disabled={!draft.alert_commands_on_raise}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    alert_commands_min_severity: e.target.value as MonitoringConfig['alert_commands_min_severity'],
+                  })
+                }
+              >
+                <option value="critical">Critical alerts</option>
+                <option value="warning">Warning and critical alerts</option>
+                <option value="info">All alerts</option>
+              </select>
+            </div>
             {num(
               'Host down after (polls)',
               'host_down_after_polls',
               1,
               'Failed polls in a row before a host is reported down (1 to 10).',
+            )}
+            {num(
+              'Not polled after (intervals)',
+              'not_polled_after_intervals',
+              2,
+              'Poll intervals without a stored poll before a device this server polls raises its not polled alert (2 to 50).',
             )}
             <CheckboxField
               label="Ping decides down"
@@ -140,6 +235,12 @@ export function MonitoringTab() {
               'poller_offline_after_intervals',
               2,
               'Poll intervals without a check-in before a remote poller raises its offline alert (2 to 20; at least 5 minutes).',
+            )}
+            {num(
+              'Poll loop behind after (intervals)',
+              'poll_behind_after_intervals',
+              2,
+              'Poll intervals without a finished scheduled sweep before Plexus raises an alert that its own poll loop is behind (2 to 20).',
             )}
             {check('Escalation enabled', 'escalation_enabled')}
             {num(
@@ -175,6 +276,7 @@ export function MonitoringTab() {
               </select>
               <div className="form-help" id={`${fid}-if-down-scope-help`}>
                 Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+                The Dashboard and Alerts &gt; Right now count interfaces down the same way.
               </div>
             </div>
             <CheckboxField
@@ -183,6 +285,35 @@ export function MonitoringTab() {
               onChange={(v) => setDraft({ ...draft, critical_links_auto: v })}
               help="Interfaces with a CDP/LLDP link to another inventory device count as critical."
             />
+          </SettingList>
+        </SectionCard>
+
+        <SectionCard
+          title="Interface history"
+          description="How long interface traffic is kept at each level of detail. Longer periods use more disk."
+        >
+          <SettingList>
+            {num(
+              'Per-poll samples (days)',
+              'interface_detail_retention_days',
+              7,
+              'Every poll\'s rates, and the charts up to 30 days (7 to 365). Bandwidth billing reads these: keep at least 35 for monthly periods.',
+              365,
+            )}
+            {num(
+              'Hourly history (days)',
+              'interface_hourly_retention_days',
+              7,
+              'Hourly average, peak and 95th percentile of each interface, kept after the samples are gone (7 to 1095).',
+              1095,
+            )}
+            {num(
+              'Daily history (days)',
+              'interface_daily_retention_days',
+              30,
+              'Daily average, peak and 95th percentile of each interface, for a year or more of history (30 to 3650).',
+              3650,
+            )}
           </SettingList>
         </SectionCard>
 
@@ -310,7 +441,7 @@ export function MonitoringTab() {
                   label="Wireless access points"
                   checked={draft.wireless_health_enabled}
                   onChange={(v) => setDraft({ ...draft, wireless_health_enabled: v })}
-                  help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Wireless). Off: not read, and the controllers' wireless alerts resolve."
+                  help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Devices > Wireless). Off: not read, and the controllers' wireless alerts resolve."
                 />
                 {num('Wireless read interval (s)', 'wireless_interval_seconds', 60, 'Time between reads of a controller (60 to 86400).')}
                 {num('Channel utilization alert %', 'wireless_util_threshold', 1)}

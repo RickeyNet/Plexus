@@ -126,11 +126,7 @@ def _section(text: str, wanted: str) -> str:
         # One header per line, so the dispatcher's line-based masking applies.
         headers = "\n" + "\n".join(block.header for block in found[:MAX_SECTION_HEADERS])
         raise ToolError(f"No section starts with '{wanted}'. Sections in this configuration include: {headers}")
-    out: list[str] = []
-    for block in chosen:
-        out.append(block.header)
-        out.extend(" " * indent + line for indent, line in block.children)
-    return "\n".join(out) + "\n"
+    return "".join(block.text() + "\n" for block in chosen)
 
 
 async def get_device_config(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:

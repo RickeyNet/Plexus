@@ -14,6 +14,7 @@ import os
 import re
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -29,6 +30,7 @@ from netcontrol import authz_cache
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.mcp.redact import redact_config_text
 from netcontrol.routes import opnsense_masking
+from netcontrol.service_status import parse_utc
 from netcontrol.sso import single_line
 from netcontrol.task_supervision import supervise_task as supervise_task  # re-exported for route modules
 from netcontrol.telemetry import configure_logging
@@ -323,6 +325,46 @@ def resolve_state_root() -> str | None:
 def _corr_id(request) -> str:
     """Extract the correlation ID attached by correlation_id_middleware."""
     return getattr(request.state, "correlation_id", "") if hasattr(request, "state") else ""
+
+
+def time_param(value: str, name: str) -> datetime:
+    """A time query parameter as an aware UTC datetime: ISO 8601 with a
+    ``T`` or a space, ``Z`` or an offset (none: UTC). Anything else is a
+    400 naming the parameter, as is a time in year 1 or 9999 (a day
+    bound of ``routes.database._time_compare``, which compares it with a
+    stored time, would fall outside Python's dates)."""
+    try:
+        moment = parse_utc(value)
+    except OverflowError:
+        moment = None
+    if moment is None or not datetime.min.year < moment.year < datetime.max.year:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"
+        )
+    return moment
+
+
+def time_window(start: str | None, end: str | None) -> tuple[datetime, datetime]:
+    """``start`` and ``end`` query values as aware UTC times (see
+    ``time_param``): ``end`` defaults to now, ``start`` to a day before ``end``."""
+    until = time_param(end, "end") if end else datetime.now(UTC)
+    since = time_param(start, "start") if start else until - timedelta(days=1)
+    return since, until
+
+
+def custom_window(start: str | None, end: str | None) -> tuple[datetime, datetime] | None:
+    """A ``start``/``end`` pair of query parameters as aware UTC times, the
+    end cut to now; ``None`` when neither is given. 400 when only one is,
+    or the start is not before the end."""
+    if not start and not end:
+        return None
+    if not start or not end:
+        raise HTTPException(status_code=400, detail="Give both start and end, or neither")
+    since = time_param(start, "start")
+    until = min(time_param(end, "end"), datetime.now(UTC))
+    if since >= until:
+        raise HTTPException(status_code=400, detail="start must be before end and not in the future")
+    return since, until
 
 
 async def read_bounded_body(request, max_bytes: int) -> bytes | None:
@@ -1209,6 +1251,44 @@ async def _run_show_command(
     return await asyncio.to_thread(_do_run)
 
 
+def _read_show_commands(
+    host: dict,
+    credentials: dict,
+    commands: tuple[str, ...],
+    *,
+    read_timeout: float = 30,
+    then: Callable[[dict[str, tuple[str, str]]], tuple[str, ...]] | None = None,
+    **session_options,
+) -> dict[str, tuple[str, str]]:
+    """Blocking: one SSH session, every show command, best-effort per
+    command. Returns ``{command: (output, error type)}``; the error type is
+    ``""`` for a command that was read, and one bad command does not lose the
+    rest. ``then`` names more commands to send on the same session from what
+    the first ones answered. A failed login raises. ``session_options``
+    (``autodetect``, ``enable_optional``, ``conn_timeout`` ...) go to
+    :func:`_open_netmiko_session`. Run it off the event loop."""
+    conn, _resolved = _open_netmiko_session(host, credentials, **session_options)
+    outputs: dict[str, tuple[str, str]] = {}
+
+    def send(batch: tuple[str, ...]) -> None:
+        for command in batch:
+            try:
+                outputs[command] = (str(conn.send_command(command, read_timeout=read_timeout)), "")
+            except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
+                outputs[command] = ("", type(exc).__name__)
+
+    try:
+        send(commands)
+        if then is not None:
+            send(then(outputs))
+    finally:
+        try:
+            conn.disconnect()
+        except Exception:  # noqa: BLE001 - best-effort teardown
+            LOGGER.debug("disconnect after show commands failed for %s", host.get("ip_address"))
+    return outputs
+
+
 def _run_show_commands(
     host: dict,
     credentials: dict,
@@ -1217,26 +1297,11 @@ def _run_show_commands(
     read_timeout: float = 30,
     **session_options,
 ) -> dict[str, str]:
-    """Blocking: one SSH session, every show command, best-effort per
-    command. Returns ``{command: output}``; a command that fails gives
-    ``(command failed: <error type>)`` as its output, so one bad command
-    does not lose the rest. A failed login raises. ``session_options``
-    (``autodetect``, ``enable_optional``, ``conn_timeout`` ...) go to
-    :func:`_open_netmiko_session`. Run it with ``asyncio.to_thread``."""
-    conn, _resolved = _open_netmiko_session(host, credentials, **session_options)
-    outputs: dict[str, str] = {}
-    try:
-        for command in commands:
-            try:
-                outputs[command] = str(conn.send_command(command, read_timeout=read_timeout))
-            except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
-                outputs[command] = f"(command failed: {type(exc).__name__})"
-    finally:
-        try:
-            conn.disconnect()
-        except Exception:  # noqa: BLE001 - best-effort teardown
-            LOGGER.debug("disconnect after show commands failed for %s", host.get("ip_address"))
-    return outputs
+    """:func:`_read_show_commands` as ``{command: output}``: a command that
+    fails gives ``(command failed: <error type>)`` as its output. Run it with
+    ``asyncio.to_thread``."""
+    outputs = _read_show_commands(host, credentials, commands, read_timeout=read_timeout, **session_options)
+    return {command: f"(command failed: {error})" if error else text for command, (text, error) in outputs.items()}
 
 
 async def _collect_mac_table_via_cli(host: dict, credentials: dict) -> list[dict]:

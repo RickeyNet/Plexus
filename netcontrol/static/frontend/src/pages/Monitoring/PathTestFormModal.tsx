@@ -6,6 +6,8 @@ import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 import { Field, HostSelect } from '@/pages/Routing/RoutingParts';
 
+import { RunFromField } from './RunFromField';
+
 import {
   emptyPathTestForm,
   PATH_TARGET_MAX,
@@ -81,6 +83,7 @@ export function PathTestFormModal({ test, onClose }: { test: PathTest | null; on
           help="The destination's inventory host: its alerts are raised on it. Without one they go to the notification channels only.">
           <HostSelect id={id('host')} value={form.host_id} allowNone noneLabel="None" onChange={(v) => set({ host_id: v })} />
         </Field>
+        <RunFromField id={id('poller')} what="path test" value={form.poller_id} onChange={(v) => set({ poller_id: v })} />
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <Cell>
             <Field id={id('protocol')} label="Protocol">

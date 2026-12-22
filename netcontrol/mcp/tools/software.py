@@ -14,9 +14,10 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.integrations.software.versions import ADVISORY_KINDS, FIELD_NOTICE, normalize_bug_id
 from netcontrol.mcp.auth import McpContext
 from netcontrol.mcp.dispatch import no_data, page_args
-from netcontrol.mcp.registry import Tool, register
+from netcontrol.mcp.registry import Tool, ToolError, register
 from netcontrol.mcp.tools._common import PAGING, db_time, parse_time, schema
 from netcontrol.routes.software_eol import device_statuses
 
@@ -81,6 +82,10 @@ async def list_advisories(_ctx: McpContext, args: dict[str, Any]) -> dict[str, A
     cve = str(args.get("cve") or "").strip().lower()
     host = str(args.get("host") or "").strip().lower()
     exploited_only = args.get("known_exploited") is True
+    kind = str(args.get("kind") or "").strip().lower()
+    bug_id = normalize_bug_id(args.get("bug_id"))
+    if str(args.get("bug_id") or "").strip() and not bug_id:
+        raise ToolError("Invalid bug_id: use a Cisco bug ID such as CSCwf67316.")
 
     affected: dict[str, list[dict[str, Any]]] = {}
     for alert in await db.list_software_alerts(limit=10_000):
@@ -96,11 +101,17 @@ async def list_advisories(_ctx: McpContext, args: dict[str, Any]) -> dict[str, A
             continue
         if exploited_only and not advisory.get("known_exploited"):
             continue
+        if kind and advisory.get("kind") != kind:
+            continue
+        if bug_id and bug_id not in (advisory.get("bug_ids") or []):
+            continue
         if host and not any(host in str(h.get("name") or "").lower() for h in hosts):
             continue
         rows.append(
             {
                 "id": advisory["advisory_id"],
+                # advisory (a security advisory) or field-notice (a Cisco field notice).
+                "kind": advisory.get("kind") or "advisory",
                 "title": advisory.get("title"),
                 "severity": advisory.get("severity"),
                 # default, enriched (from NVD / CISA KEV), vendor or admin.
@@ -112,6 +123,7 @@ async def list_advisories(_ctx: McpContext, args: dict[str, Any]) -> dict[str, A
                 "kev_due_date": advisory.get("kev_due_date") or None,
                 "kev_ransomware": advisory.get("kev_ransomware") or None,
                 "cves": advisory.get("cves") or [],
+                "bug_ids": advisory.get("bug_ids") or [],
                 "platform": advisory.get("platform"),
                 "affected_versions": advisory.get("affected_versions") or [],
                 "fixed_in": advisory.get("fixed_versions") or [],
@@ -123,7 +135,8 @@ async def list_advisories(_ctx: McpContext, args: dict[str, Any]) -> dict[str, A
                 "source": advisory.get("source"),
             }
         )
-    covered = {str(a.get("platform") or "") for a in advisories if a.get("enabled")}
+    # A field notice is no vulnerability source: it covers no platform.
+    covered = {str(a.get("platform") or "") for a in advisories if a.get("enabled") and a.get("kind") != FIELD_NOTICE}
     tracked = Counter(str(d.get("platform") or "unknown") for d in devices)
     result = page_args(rows, args)
     result["platforms_without_advisories"] = [
@@ -163,18 +176,22 @@ register(
     Tool(
         name="list_advisories",
         description=(
-            "Lists security advisories and CVEs Plexus checks versions against, each with the devices it "
-            "currently affects and the versions that fix it, the CVSS score, and whether a CVE is in the "
+            "Lists the security advisories, Cisco field notices and CVEs Plexus checks versions against "
+            "(kind: advisory or field-notice), each with the devices it currently affects and the versions "
+            "that fix it, the Cisco bug IDs it names, the CVSS score, and whether a CVE is in the "
             "CISA Known Exploited Vulnerabilities catalogue (known_exploited, with the date added and the "
-            "remediation due date). Filter by severity, CVE id, known_exploited, or part of an affected "
-            "device's name. platforms_without_advisories names platforms that have devices but "
-            "no advisory source, so their absence from the list is not a clean bill of health."
+            "remediation due date). Filter by severity, CVE id, Cisco bug ID (bug_id, such as CSCwf67316), "
+            "kind, known_exploited, or part of an affected device's name. platforms_without_advisories names "
+            "platforms that have devices but no advisory source, so their absence from the list is not a "
+            "clean bill of health."
         ),
         category="software",
         input_schema=schema(
             {
                 "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
                 "cve": {"type": "string", "maxLength": 40},
+                "bug_id": {"type": "string", "maxLength": 40, "description": "A Cisco bug ID, such as CSCwf67316."},
+                "kind": {"type": "string", "enum": list(ADVISORY_KINDS)},
                 "known_exploited": {
                     "type": "boolean",
                     "description": "true: only advisories with a CVE in the CISA KEV catalogue.",

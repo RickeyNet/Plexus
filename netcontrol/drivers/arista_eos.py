@@ -30,6 +30,7 @@ differences that motivate a dedicated driver instead of reusing
 
 from __future__ import annotations
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import (
     CiscoStyleTables,
     Driver,
@@ -45,6 +46,7 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
     device_types = ("arista_eos",)
     vendor = "arista"
     display_name = "Arista EOS"
+    show_commands = show.ARISTA_EOS
 
     def route_table_commands(self) -> RouteTableCommands:
         # EOS prints every VRF with ``vrf all``, as NX-OS does.

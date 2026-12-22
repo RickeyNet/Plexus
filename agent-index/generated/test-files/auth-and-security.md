@@ -49,6 +49,7 @@ Sign-in, accounts, sessions, credentials, secrets, scopes, audit, HTTP hardening
 - `test_feature_write_permissions.py`: The feature-permission model.
 - `test_http_middleware.py`: The app's HTTP middleware (netcontrol/http_middleware.py).
 - `test_idle_accounts.py`: External accounts not used for ``external_idle_days`` are disabled (``netcontrol.idle_accounts``): what counts as activity, who is exempt,…
+- `test_ipam_scope.py`: The Sync Scope of an external IPAM source: the parser (``netcontrol.ipam_scope``), the shared client-side filter, and the query parameters…
 - `test_job_secret_targets.py`: Secret variables and ad-hoc job targets.
 - `test_ldap_recheck.py`: The periodic re-check of LDAP accounts against the directory (netcontrol/ldap_recheck.py), against a fake directory: no network.
 - `test_local_password_scope.py`: A local password belongs to a local account only.

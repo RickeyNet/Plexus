@@ -5,6 +5,8 @@ import type { TopologySource } from '@/api/meraki';
 
 import {
   STALE_FALLBACK_MS,
+  bulkMuteRequestBody,
+  bulkUnmuteConfirmMessage,
   classifySourceHealth,
   describeProblem,
   isSourceStale,
@@ -12,6 +14,7 @@ import {
   matchesAvailabilityState,
   muteBadgeTitle,
   muteEntityChoiceLabel,
+  muteTargetsLabel,
   parseAvailabilityState,
   problemLocation,
   sourceLabel,
@@ -203,10 +206,104 @@ describe('mute wording', () => {
       'Unmute Hub - Branch-12?\nThis unmutes everything at site Branch-12.',
     );
   });
+  it('says the mute of the device covers more than the entity', () => {
+    const through = { scope: 'entity' as const, through_device: true, device_name: 'Branch-12 MX' };
+    expect(unmuteConfirmMessage('Branch-12 wan1', through, 'Branch-12')).toBe(
+      'Unmute Branch-12 wan1?\nIt is muted by the mute of device Branch-12 MX. ' +
+        'This unmutes that device and everything else its mute covers.',
+    );
+    // A device the account may not see is not named.
+    expect(unmuteConfirmMessage('Branch-12 wan1', { ...through, device_name: '' }, 'Branch-12')).toBe(
+      'Unmute Branch-12 wan1?\nIt is muted by the mute of its device. ' +
+        'This unmutes that device and everything else its mute covers.',
+    );
+    // The entity's own mute says nothing more.
+    expect(unmuteConfirmMessage('Branch-12 wan1', { scope: 'entity', through_device: false }, 'Branch-12')).toBe(
+      'Unmute Branch-12 wan1?',
+    );
+  });
   it('titles the Muted badge with reason, who and when', () => {
     const title = muteBadgeTitle({ reason: 'Not installed yet', created_by: 'alice', created_at: '2026-11-13 10:00:00' });
     expect(title.startsWith('Not installed yet - alice, ')).toBe(true);
     expect(title).toContain('2026');
+  });
+});
+
+describe('bulk mute wording', () => {
+  const tunnel = (n: number) => ({ entity_type: 'tunnel', name: `Branch-${n} - Partner VPN`, site: `Branch-${n}` });
+
+  it('counts the targets by their type, or as integration items when the types differ', () => {
+    expect(muteTargetsLabel([tunnel(1), tunnel(2)])).toBe('2 tunnels');
+    expect(muteTargetsLabel([tunnel(1)])).toBe('1 tunnel');
+    expect(muteTargetsLabel([{ entity_type: 'vpn_connection' }, { entity_type: 'vpn_connection' }])).toBe(
+      '2 VPN connections',
+    );
+    expect(muteTargetsLabel([tunnel(1), { entity_type: 'device' }])).toBe('2 integration items');
+    expect(muteTargetsLabel([{ entity_type: 'gadget' }, { entity_type: 'gadget' }])).toBe('2 integration items');
+  });
+
+  it('builds one bulk body with the trimmed reason and each entity, without names or sites', () => {
+    const t = { provider: 'meraki', org_ref: 7, entity_type: 'tunnel', entity_id: 'vpn:a>b', name: 'Branch-1 - Partner VPN', site: 'Branch-1' };
+    expect(bulkMuteRequestBody([t, { ...t, org_ref: 8, entity_id: 'vpn:c>d' }], '  Peer not configured  ')).toEqual({
+      reason: 'Peer not configured',
+      entities: [
+        { provider: 'meraki', org_ref: 7, entity_type: 'tunnel', entity_id: 'vpn:a>b' },
+        { provider: 'meraki', org_ref: 8, entity_type: 'tunnel', entity_id: 'vpn:c>d' },
+      ],
+    });
+  });
+
+  it('asks to unmute how many, and names the sites a site mute covers', () => {
+    const entityMute = { scope: 'entity' as const };
+    expect(bulkUnmuteConfirmMessage([1, 2, 3].map((n) => ({ ...tunnel(n), mute: entityMute })))).toBe(
+      'Unmute 3 tunnels?',
+    );
+    // One row: the single-entity wording.
+    expect(bulkUnmuteConfirmMessage([{ ...tunnel(1), mute: { scope: 'site' } }])).toBe(
+      'Unmute Branch-1 - Partner VPN?\nThis unmutes everything at site Branch-1.',
+    );
+    // Two rows under one site mute name the site once; the mute's own site wins over the row's.
+    const site12 = { scope: 'site' as const, site: 'Branch-12' };
+    expect(
+      bulkUnmuteConfirmMessage([
+        { ...tunnel(1), mute: site12 },
+        { ...tunnel(2), mute: site12 },
+        { ...tunnel(3), mute: entityMute },
+      ]),
+    ).toBe('Unmute 3 tunnels?\nThis unmutes everything at site Branch-12, not only what is selected.');
+    // Rows muted by their device's mute name the devices, after the sites.
+    const via = (device_name: string) => ({ scope: 'entity' as const, through_device: true, device_name });
+    expect(
+      bulkUnmuteConfirmMessage([
+        { ...tunnel(1), mute: via('Branch-1 MX') },
+        { ...tunnel(2), mute: via('Branch-1 MX') },
+        { ...tunnel(3), mute: entityMute },
+      ]),
+    ).toBe('Unmute 3 tunnels?\nThis unmutes device Branch-1 MX and everything its mute covers, not only what is selected.');
+    expect(
+      bulkUnmuteConfirmMessage([
+        { ...tunnel(1), mute: via('Branch-1 MX') },
+        { ...tunnel(2), mute: via('Branch-2 MX') },
+        { ...tunnel(3), mute: site12 },
+      ]),
+    ).toBe(
+      'Unmute 3 tunnels?\nThis unmutes everything at site Branch-12, not only what is selected.\n' +
+        'This unmutes devices Branch-1 MX and Branch-2 MX and everything their mutes cover, not only what is selected.',
+    );
+    expect(
+      bulkUnmuteConfirmMessage([
+        { ...tunnel(1), mute: via('Branch-1 MX') },
+        { ...tunnel(2), mute: via('') },
+      ]),
+    ).toBe(
+      'Unmute 2 tunnels?\nThis unmutes the devices whose mutes cover them, and everything else those mutes cover, ' +
+        'not only what is selected.',
+    );
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...tunnel(i + 1), mute: { scope: 'site' as const } }));
+    expect(bulkUnmuteConfirmMessage(many)).toBe(
+      'Unmute 12 tunnels?\nThis unmutes everything at sites Branch-1, Branch-2, Branch-3, Branch-4, Branch-5, ' +
+        'Branch-6, Branch-7, Branch-8, Branch-9, Branch-10 and 2 more, not only what is selected.',
+    );
   });
 });
 

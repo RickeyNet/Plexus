@@ -124,8 +124,11 @@ topology availability tracker:
   worse): a monitoring alert (alert type `vendor_alert`, dedup key
   `vendor_alert:<key>`) on the inventory host it matches, by the Socket serial
   of the event, else the host the availability tracker matched to the entity
-  or to a device of its site; otherwise straight to the notification channels.
-  Info alerts are listed only.
+  or to a device of its site; otherwise a monitoring alert with no host, under
+  the entity's name (listed under **Monitoring > Alerts** for users not
+  limited to inventory groups). Either way the alert names the feed entry
+  (`subject_kind` `vendor_alert`) and its clearing sends a recovery notice to
+  the channels. Info alerts are listed only.
 - **Cleared** (acknowledged `auto-resolved`) when the alert closes: its
   recovery event; for a site or link down, a later collection that shows the
   site (or every uplink and tunnel of the site) up, in case the recovery
@@ -141,13 +144,16 @@ topology availability tracker:
   alerts: they are stored as **Muted** and not raised; creating a mute
   acknowledges the open ones.
 
-The alerts are listed under **Monitoring > Availability > Cato alerts**, with
-the event sub-type and how Plexus alerted.
+The alerts are listed under **Monitoring > Alerts** with the **Source** filter on
+**Cato** (`?source=cato`): the alerts it raised, then the feed's own entries, with
+the event sub-type and how Plexus alerted. Its settings and **Poll Now** are also
+under **Monitoring > Configure > Rules** (Kind **Vendor alert feeds**).
 
 ## IPS events
 
 Events of sub-type `IPS` are stored in the vendor-neutral security event store
-(kind `ids_alert`, provider `cato`) and listed under Monitoring > Security,
+(kind `ids_alert`, provider `cato`) and listed under Monitoring > Events >
+Security (IDS),
 like OPNsense's Suricata alerts:
 
 - one source name per site (`<account> / <site>`), with the site's inventory

@@ -17,6 +17,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import routes.database as db
@@ -24,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 import netcontrol.routes.state as state
 from netcontrol.db_errors import client_error_for
+from netcontrol.device_neighbors import name_key as _name_key
 from netcontrol.integrations.meraki.unified import external_key, external_keys
 from netcontrol.interface_rules import normalize_interface_name as _normalize_iface
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation
@@ -39,6 +41,15 @@ from netcontrol.object_scope import (
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.prefix_index import PrefixIndex
 from netcontrol.routes import topology_monitoring
+from netcontrol.routes.metrics_engine import (
+    TOPOLOGY_32_COUNTER_SOURCE,
+    TOPOLOGY_HC_COUNTER_SOURCE,
+    _counter_delta,
+    _parse_db_time,
+    counter_bits,
+    db_time_text,
+    is_poll_counter_source,
+)
 from netcontrol.routes.shared import DISCOVERY_RUNS, LIVE_STREAMS, fan_out
 from netcontrol.routes.snmp import (  # noqa: F401
     _discover_neighbors,
@@ -143,15 +154,51 @@ async def _write_links_and_stats(host_id: int, neighbors: list[dict], if_stats: 
         ],
     )
     if if_stats:
-        await db.upsert_interface_stats_batch(
-            [
-                (s["host_id"], s["if_index"], s["if_name"], s["if_speed_mbps"], s["in_octets"], s["out_octets"])
-                for s in if_stats
-            ]
-        )
+        rows = await _topology_stat_rows(host_id, if_stats)
+        if rows:
+            await db.upsert_interface_stats_batch(rows)
     # Links/stats changed → drop the assembled-topology cache so the next
     # /api/topology load reflects this discovery instead of a stale snapshot.
     invalidate_topology_cache()
+
+
+# A monitoring poll's counters newer than this are kept: topology discovery
+# does not overwrite them (the poll reads more often, so its rates are the
+# better ones); an older poll row (monitoring off for the host) is taken over.
+_POLL_COUNTERS_FRESH_SECONDS = 3600
+
+
+async def _topology_stat_rows(host_id: int, if_stats: list[dict]) -> list[tuple]:
+    """The ``interface_stats`` rows of one discovery's counters. An
+    interface whose octets the walk did not return, or whose stored counters
+    are a recent monitoring poll's, is left as stored: discovery and the poll
+    never share a baseline (``counter_source``)."""
+    existing = {int(r["if_index"]): r for r in await db.get_interface_stats_for_host(host_id)}
+    now = datetime.now(UTC)
+    rows: list[tuple] = []
+    for s in if_stats:
+        if s.get("in_octets") is None or s.get("out_octets") is None:
+            continue
+        stored = existing.get(int(s["if_index"]))
+        if stored is not None and is_poll_counter_source(stored.get("counter_source")):
+            polled = _parse_db_time(stored.get("polled_at"))
+            if polled is not None and (now - polled).total_seconds() < _POLL_COUNTERS_FRESH_SECONDS:
+                continue
+        read_at = _parse_db_time(s.get("read_at"))
+        source = TOPOLOGY_32_COUNTER_SOURCE if s.get("counter_bits") == 32 else TOPOLOGY_HC_COUNTER_SOURCE
+        rows.append(
+            (
+                s["host_id"],
+                s["if_index"],
+                s["if_name"],
+                s["if_speed_mbps"],
+                s["in_octets"],
+                s["out_octets"],
+                db_time_text(read_at) if read_at is not None else None,
+                source,
+            )
+        )
+    return rows
 
 
 def _normalize_ip_text(raw_ip: str) -> str:
@@ -303,34 +350,15 @@ def _weathermap_width(utilization_pct: float) -> int:
     return 8
 
 
-def _counter_delta(prev: int, cur: int) -> int | None:
-    """Delta between two monotonic SNMP octet counters.
-
-    A negative delta means either a 32-bit counter wrap or a counter reset
-    (device reboot / SNMP agent restart). High-capacity Counter64 values do
-    not realistically wrap, so a negative delta on 64-bit-range samples is a
-    reset and the interval is unusable (returns None) rather than being
-    "corrected" by +2**32, which fabricated a huge utilization spike after
-    every reboot. Only a genuine 32-bit counter (both samples < 2**32) gets
-    the +2**32 wrap correction.
-    """
-    delta = cur - prev
-    if delta >= 0:
-        return delta
-    if prev < 2**32 and cur < 2**32:
-        return delta + 2**32
-    return None
-
-
 def _calc_interface_utilization(stat: dict) -> dict | None:
     """Calculate utilization percentage from two counter snapshots."""
     if not stat.get("prev_polled_at") or not stat.get("polled_at"):
         return None
     try:
-        from datetime import datetime as _dt
-
-        t1 = _dt.fromisoformat(stat["prev_polled_at"])
-        t2 = _dt.fromisoformat(stat["polled_at"])
+        t1 = _parse_db_time(stat["prev_polled_at"])
+        t2 = _parse_db_time(stat["polled_at"])
+        if t1 is None or t2 is None:
+            return None
         delta_sec = (t2 - t1).total_seconds()
         if delta_sec <= 0:
             return None
@@ -345,8 +373,9 @@ def _calc_interface_utilization(stat: dict) -> dict | None:
         # Width-aware wrap/reset handling (see _counter_delta). A reboot
         # between polls yields a negative delta on 64-bit counters; drop the
         # interval instead of inventing a spike.
-        in_delta = _counter_delta(stat["prev_in_octets"], stat["in_octets"])
-        out_delta = _counter_delta(stat["prev_out_octets"], stat["out_octets"])
+        bits = counter_bits(stat.get("counter_source"))
+        in_delta = _counter_delta(stat["prev_in_octets"], stat["in_octets"], bits=bits)
+        out_delta = _counter_delta(stat["prev_out_octets"], stat["out_octets"], bits=bits)
         if in_delta is None or out_delta is None:
             return None
 
@@ -986,9 +1015,7 @@ async def _correlate_fdb_topology(
     return inferred_by_host
 
 
-_SNMP_NOT_ENABLED_DETAIL = (
-    "SNMP is not enabled for this group or any of its hosts. Configure an SNMP profile first."
-)
+_SNMP_NOT_ENABLED_DETAIL = "SNMP is not enabled for this group or any of its hosts. Configure an SNMP profile first."
 
 
 def _snmp_hosts(hosts: list[dict], group_id: int | None) -> tuple[list[dict], dict[int, dict]]:
@@ -1137,6 +1164,9 @@ async def _run_topology_discovery_once() -> dict:
             await db.resolve_topology_target_host_ids()
         except Exception as exc:
             LOGGER.warning("topology scheduled: target host id resolution failed: %s", exc)
+        from netcontrol import endpoint_watch
+
+        await endpoint_watch.after_collection()
         LOGGER.info(
             "topology scheduled: scanned %d groups, %d links discovered, %d errors",
             groups_scanned,
@@ -1197,18 +1227,20 @@ async def _discovery_follow_up(host: dict, neighbors: list[dict], if_stats: list
                 LOGGER.warning(
                     "topology scheduled: data source auto-discovery failed for %s: %s", host["ip_address"], exc
                 )
-            # Collect MAC/ARP tables during topology discovery
+            # Collect MAC/ARP tables during topology discovery, unless
+            # they are collected on a schedule of their own
             try:
                 from netcontrol.routes.mac_tracking import collect_mac_arp_tables
 
-                await collect_mac_arp_tables(
-                    host["id"],
-                    host["ip_address"],
-                    cfg,
-                    device_type=host.get("device_type", ""),
-                    host=host,
-                    engine=engine,
-                )
+                if not state.MAC_TRACKING_CONFIG.get("enabled"):
+                    await collect_mac_arp_tables(
+                        host["id"],
+                        host["ip_address"],
+                        cfg,
+                        device_type=host.get("device_type", ""),
+                        host=host,
+                        engine=engine,
+                    )
             except Exception as exc:
                 LOGGER.warning("topology scheduled: MAC/ARP collection failed for %s: %s", host["ip_address"], exc)
             # Per-port inventory + VLAN definitions (feeds audit rules)
@@ -1387,11 +1419,6 @@ async def admin_delete_topology_stp_root_policy(policy_id: int):
 # ══════════════════════════════════════════════════════════════════════════════
 # Topology-feature routes (router - registered with require_auth + require_feature("topology"))
 # ══════════════════════════════════════════════════════════════════════════════
-
-
-def _name_key(name: str) -> str:
-    """A device name as the map matches neighbors by it (no domain, lower case)."""
-    return str(name or "").strip().lower().split(".")[0]
 
 
 # The most changes counted for a scoped caller (filtered in Python).
@@ -1940,7 +1967,9 @@ async def _merge_meraki(
 # still builds its own edge list (they filter edges differently). Entries are
 # unscoped; a scoped caller's links are filtered after the cache.
 _UTIL_CACHE_TTL = 4.0  # seconds
-_UTIL_CACHE: PayloadCache[tuple[list, dict]] = PayloadCache("topology-utilization", ttl=_UTIL_CACHE_TTL, max_entries=256)
+_UTIL_CACHE: PayloadCache[tuple[list, dict]] = PayloadCache(
+    "topology-utilization", ttl=_UTIL_CACHE_TTL, max_entries=256
+)
 
 
 async def _compute_util_map_and_links(group_id: int | None) -> tuple[list, dict]:

@@ -109,10 +109,12 @@ _ENFORCED_READ = (
     "secrets-providers",
 )
 # Read-only catalog keys (no ``.write``): dashboard, mac-tracking,
-# traffic-analysis, organization, graphql, chatops, secrets-providers.
+# traffic-analysis, organization, graphql, chatops, secrets-providers, and
+# federation (every federation route is admin only).
 _NO_WRITE = frozenset(
     {
         "dashboard",
+        "federation",
         "mac-tracking",
         "traffic-analysis",
         "organization",
@@ -158,12 +160,15 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     # The change log is open to every signed-in user; it filters by feature
     # per object type and by the caller's inventory groups itself.
     "netcontrol.routes.object_changes:router",
+    # Header search: open to every signed-in user; each kind checks its feature and the scope.
+    "netcontrol.routes.global_search:router",
     # Export templates: open to every signed-in user; a render checks the
     # object type's feature and loads through the type's scoped list.
     "netcontrol.routes.export_templates:router",
     # Monitoring and alerting.
     "netcontrol.routes.monitoring:router",
     "netcontrol.routes.path_tests:router",
+    "netcontrol.routes.escalation_policies:router",
     "netcontrol.routes.qos:router",
     "netcontrol.routes.route_monitoring:router",
     "netcontrol.routes.dhcp_pools:router",
@@ -178,13 +183,19 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.vendor_alerts:router",
     "netcontrol.routes.security_events:router",
     "netcontrol.routes.metrics_engine:router",
+    "netcontrol.routes.event_viewer:router",
     "netcontrol.routes.baseline_alerting:router",
+    "netcontrol.routes.running_checks:router",
     "netcontrol.routes.interface_errors:router",
     "netcontrol.routes.reporting:oid_profiles_router",
+    "netcontrol.routes.rest_pollers:router",
     "netcontrol.routes.dashboards:router",
     # Jobs, change management and compliance.
     "netcontrol.routes.jobs:router",
     "netcontrol.routes.jobs:approvals_router",
+    "netcontrol.routes.command_runs:router",
+    "netcontrol.routes.state_captures:router",
+    "netcontrol.routes.alert_commands:router",
     "netcontrol.routes.jobs:ws_router",
     "netcontrol.routes.playbooks:router",
     "netcontrol.routes.templates:router",
@@ -199,14 +210,18 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.upgrades:ws_router",
     # Topology, tracking, software and lifecycle.
     "netcontrol.routes.topology:router",
+    "netcontrol.routes.topology_views:router",
     "netcontrol.routes.meraki_topology:router",
+    "netcontrol.routes.saved_paths:router",
     "netcontrol.routes.tool_history:router",
     "netcontrol.routes.inventory_collection:router",
     "netcontrol.routes.mac_tracking:router",
+    "netcontrol.routes.endpoint_tracking:router",
     "netcontrol.routes.flow_collector:router",
     "netcontrol.routes.software:router",
     "netcontrol.routes.hardware_lifecycle:router",
     "netcontrol.routes.geolocation:router",
+    "netcontrol.routes.geo_aps:router",
     "netcontrol.routes.cloud_visibility:router",
     # IPAM, organization, circuits, virtualization and routing.
     "netcontrol.routes.ipam:router",

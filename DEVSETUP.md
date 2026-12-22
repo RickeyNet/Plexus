@@ -156,6 +156,12 @@ shipping. `-NoFrontend` / `-NoBackend` skip a window. Before pushing, run
    ```powershell
    python templates/run.py --port 8081
    ```
+
+   The output can go to a file or a pipe
+   (`python templates/run.py *> plexus.log`). Windows Python then writes
+   in the ANSI code page, which has no box-drawing characters, so the
+   startup banner is drawn with `+`, `=` and `|` there; in a terminal it
+   keeps its box. No `PYTHONUTF8` or `PYTHONIOENCODING` setting is needed.
 3. In a second PowerShell, start the Vite dev server (repo root):
    ```powershell
    cd netcontrol\static\frontend

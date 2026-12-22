@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import re
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import Driver, RouteTableCommands, register_driver
 
 _CONFIG_HOSTNAME = re.compile(r'^\s*set\s+hostname\s+"?([^"\r\n]+?)"?\s*$', re.MULTILINE)
@@ -60,6 +61,7 @@ class FortinetFortiOSDriver(Driver):
     device_types = ("fortinet",)
     vendor = "fortinet"
     display_name = "Fortinet FortiOS"
+    show_commands = show.FORTINET_FORTIOS
 
     def route_table_commands(self) -> RouteTableCommands:
         # FortiOS has no cheap summary, so the poll reads the whole table

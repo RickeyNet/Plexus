@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   '/lab': 'Lab / Digital Twin',
   '/federation': 'Federation',
   '/floor-plan': 'Floor Plans',
+  '/floor-plan/map': 'Floor Plans · Site map',
   '/inventory': 'Inventory',
   '/hardware': 'Hardware · Components',
   '/hardware/changes': 'Hardware · Changes',
@@ -41,21 +42,27 @@ const LABELS: Record<string, string> = {
   '/configuration': 'Configuration',
   '/change-management': 'Changes · Risk Analysis',
   '/change-management/deployments': 'Changes · Deployments',
+  '/change-management/state': 'Changes · State Captures',
   '/change-management/maintenance': 'Changes · Maintenance',
+  '/change-management/changelog': 'Changes · Change Log',
   '/reports': 'Reports',
   '/assignments': 'Delegator · Assignments',
+  '/show-commands': 'Delegator · Show Commands',
   '/tasks': 'Delegator · Tasks',
   '/instructions': 'Delegator · Instructions',
   // Legacy paths that still open the Delegator tabs (LEGACY_PATHS in Jobs.tsx).
   '/jobs': 'Delegator · Assignments',
   '/playbooks': 'Delegator · Tasks',
   '/templates': 'Delegator · Instructions',
+  '/metric-compare': 'Observe · Compare metrics',
+  '/top-lists': 'Observe · Top lists',
   '/monitoring': 'Monitoring',
+  // A tab's sub-tabs (/monitoring/devices/wireless) fall back to the tab's label.
+  '/monitoring/devices': 'Monitoring · Devices',
   '/monitoring/alerts': 'Monitoring · Alerts',
   '/monitoring/events': 'Monitoring · Events',
-  '/monitoring/security': 'Monitoring · Security',
-  '/monitoring/sla': 'Monitoring · SLA',
-  '/monitoring/availability': 'Monitoring · Availability',
+  '/monitoring/availability': 'Monitoring · Availability & SLA',
+  '/monitoring/services': 'Monitoring · Services',
   '/monitoring/capacity': 'Monitoring · Capacity',
   '/monitoring/configure': 'Monitoring · Configure',
   '/cloud-visibility': 'Cloud Visibility',
@@ -70,6 +77,7 @@ const LABELS: Record<string, string> = {
   '/network-tools/traffic': 'Network Tools · Traffic Analysis',
   '/network-tools/reachability': 'Network Tools · Reachability',
   '/network-tools/summarize': 'Network Tools · Summarize',
+  '/network-tools/ap-planner': 'Network Tools · AP Planner',
 };
 
 // Pages whose tabs are sibling top-level paths rather than /page/<tab>.
@@ -85,6 +93,14 @@ export function breadcrumbTrail(pathname: string): Crumb[] {
   let label = LABELS[pathname];
   if (!label && pathname.startsWith('/devices/')) {
     return [{ label: 'Inventory', to: '/inventory' }, { label: 'Device Detail' }];
+  }
+  // An alert id is a number; /monitoring/alerts/vendor (the old Vendor alerts sub-tab) redirects to Alerts.
+  if (!label && /^\/monitoring\/alerts\/\d+$/.test(pathname)) {
+    return [
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Alerts', to: '/monitoring/alerts' },
+      { label: 'Alert Detail' },
+    ];
   }
   if (!label && pathname.startsWith('/help/')) {
     return [{ label: 'Help', to: '/help' }, { label: decodeURIComponent(pathname.slice('/help/'.length)).replace(/-/g, ' ') }];

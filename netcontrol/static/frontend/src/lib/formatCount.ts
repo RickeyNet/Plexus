@@ -19,3 +19,10 @@ export function formatCount(value: unknown): string {
 export function countLabel(n: number, one: string, many: string): string {
   return `${formatCount(n)} ${n === 1 ? one : many}`;
 }
+
+/** The first `max` names, then how many more: "A", "A and B", "A, B and C", "A, B, C and 4 more". */
+export function joinNames(names: readonly string[], max = 3): string {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length <= max) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${names.slice(0, max).join(', ')} and ${formatCount(names.length - max)} more`;
+}

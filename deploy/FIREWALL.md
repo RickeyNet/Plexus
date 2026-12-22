@@ -35,6 +35,7 @@ NETFLOW_EXPORTERS="10.20.0.0/16" # Routers/switches sending NetFlow v5/v9/IPFIX
 SFLOW_EXPORTERS="10.20.0.0/16"   # Switches sending sFlow
 SYSLOG_SOURCES="10.20.0.0/16"    # Devices sending syslog
 SNMP_TRAP_SOURCES="10.20.0.0/16" # Devices sending SNMP traps
+TELEMETRY_SOURCES="10.20.0.0/16" # Devices streaming telemetry (gRPC dial-out)
 DNS_SERVER="10.0.0.53"           # Internal DNS used by Plexus
 NTP_SERVER="10.0.0.123"          # Internal NTP used by Plexus
 # Federation peers (optional - leave empty if unused)
@@ -90,6 +91,10 @@ sudo ufw allow from "$SYSLOG_SOURCES"    to any port 1514 proto udp comment 'Sys
 # Settings > Syslog & Traps.
 sudo ufw allow from "$SYSLOG_SOURCES"    to any port 1514 proto tcp comment 'Syslog (TCP)'
 sudo ufw allow from "$SYSLOG_SOURCES"    to any port 6514 proto tcp comment 'Syslog (TLS)'
+
+# Streaming telemetry (57500/tcp, gRPC dial-out), when turned on in
+# Settings > Syslog & Traps.
+sudo ufw allow from "$TELEMETRY_SOURCES" to any port 57500 proto tcp comment 'Streaming telemetry'
 ```
 
 ## 5. Inbound - federation (optional)
@@ -192,6 +197,82 @@ mirrors.
 # sudo ufw allow out to any port 443 proto tcp comment 'NVD / CISA KEV (HTTPS)'
 ```
 
+## 7c. AP planner floor plan images (optional)
+
+A Meraki import or **Sync** in the AP planner
+([docs/ap-planner.md](../docs/ap-planner.md#import-from-meraki)) downloads
+each floor plan image from the link the Dashboard API gives for it. The
+link points at an object storage host, not at a Dashboard API host (for
+example `meraki-na.s3.amazonaws.com`; the name follows the organization's
+region), so the rule of 7a does not cover it. Plexus needs outbound HTTPS
+(TCP 443) to that host. The API key is never sent there.
+
+When the host is not reachable the floors and APs still import, and each
+floor gets the warning "image not downloaded" with the host's name and the
+reason:
+
+- **"could not connect to the image host"** or **"did not answer in
+  time"**: allow the named host on the firewall or proxy.
+- **"does not trust the certificate of the image host"**: a firewall or
+  proxy that inspects HTTPS re-signs the host's certificate with its own
+  CA. Exempt the storage host from inspection, or give Plexus that CA's
+  certificate ([7d](#7d-a-firewall-or-proxy-that-inspects-https)).
+
+```bash
+# AP planner floor images: outbound to Meraki's image storage (only if
+# outgoing is set to deny; allow the host name on a proxy, its addresses change)
+# sudo ufw allow out to any port 443 proto tcp comment 'Meraki floor plan images (HTTPS)'
+```
+
+## 7d. A firewall or proxy that inspects HTTPS
+
+A firewall or proxy that inspects HTTPS (Cato, Zscaler, Netskope, Palo
+Alto, ...) re-signs the certificate of each host it inspects with a CA of
+its own. Plexus trusts the public CAs only, so its request to such a host
+fails the certificate check: a floor plan image is "not downloaded" (7c),
+the advisory feed check reports "the server's TLS certificate is not
+trusted", a vendor API collection fails. A browser on the same network
+shows nothing wrong, because the computer it runs on trusts that CA.
+
+Either exempt the named host from inspection, or give Plexus the CA's root
+certificate:
+
+1. Export it as a `.crt`, `.pem` or `.cer` file, PEM or DER
+   (`deploy/build-ca/README.txt` has the commands). A PEM file may hold
+   more than one certificate.
+2. Put it in `certs/trusted-ca/`, next to `docker-compose.yml`, and restart
+   the app:
+
+```bash
+mkdir -p certs/trusted-ca
+cp proxy-root-ca.crt certs/trusted-ca/
+docker compose restart plexus
+docker compose logs --since 5m plexus | grep 'plexus: '
+# plexus: outbound HTTPS also trusts the CA certificates of trusted-ca/proxy-root-ca.crt
+```
+
+Nothing is rebuilt, so this also serves an image pulled from a registry.
+At every start the app container reads that directory, and the
+certificates of `deploy/build-ca/` in an image built on this host (a CA
+the build already trusts needs no second copy), and adds them to the
+public CAs its outbound HTTPS requests trust: the vendor API clients,
+webhooks and notification channels, the advisory feeds, the floor plan
+image download. A file that holds no certificate is skipped and named in
+the log; it does not stop the start. With no certificate in either place,
+nothing changes.
+
+- `SSL_CERT_FILE` or `SSL_CERT_DIR` in `.env` names a CA bundle of your own
+  instead. The two directories are then not read.
+- The AWS, Azure and GCP SDKs keep CA bundles of their own and do not read
+  these directories: exempt the cloud API hosts from inspection.
+- A request still refused after the restart: the warning, or the server
+  log, gives the reason of the check. "unable to get local issuer
+  certificate" means the certificate added is not the one that signs the
+  host's (add the root the firewall presents). A reason about the
+  certificate itself, such as "Missing Authority Key Identifier", means the
+  firewall re-signs with a certificate Python's strict check refuses, which
+  no added CA changes: exempt the host from inspection.
+
 ## 8. Enable and verify
 
 ```bash
@@ -227,6 +308,7 @@ sudo iptables -I DOCKER-USER -p udp --dport 10162 -s "$SNMP_TRAP_SOURCES" -j RET
 sudo iptables -I DOCKER-USER -p udp --dport 1514 -s "$SYSLOG_SOURCES"    -j RETURN
 sudo iptables -I DOCKER-USER -p tcp --dport 1514 -s "$SYSLOG_SOURCES"    -j RETURN
 sudo iptables -I DOCKER-USER -p tcp --dport 6514 -s "$SYSLOG_SOURCES"    -j RETURN
+sudo iptables -I DOCKER-USER -p tcp --dport 57500 -s "$TELEMETRY_SOURCES" -j RETURN
 
 # Web UI: admin + user networks only
 sudo iptables -I DOCKER-USER -p tcp --dport 443  -s "$ADMIN_NET" -j RETURN
@@ -244,6 +326,7 @@ sudo iptables -A DOCKER-USER -p udp --dport 10162 -j DROP
 sudo iptables -A DOCKER-USER -p udp --dport 1514 -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 1514 -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 6514 -j DROP
+sudo iptables -A DOCKER-USER -p tcp --dport 57500 -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 443  -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 80   -j DROP
 sudo iptables -A DOCKER-USER -p tcp --dport 8080 -j DROP

@@ -7,7 +7,9 @@ Tables (migration 0067): ``software_versions`` (the current version of
 every tracked device), ``software_version_history`` (every version a
 device was seen on and when), ``software_advisories`` (what to check
 versions against), ``software_alerts`` (which device matches which
-advisory) and ``software_settings`` (key/value).
+advisory) and ``software_settings`` (key/value). Migration 0185 adds
+``software_advisories.kind`` (``advisory`` or ``field-notice``: a Cisco
+field notice, matched alike) and ``bug_ids_json`` (Cisco bug IDs).
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
+
+from netcontrol.integrations.software.versions import ADVISORY_KINDS, advisory_search_terms
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
@@ -61,8 +65,9 @@ _DEVICE_FIELDS = (
     "major_upgrade",
 )
 # ``device_keys`` (migration 0091): the tracked devices an advisory is
-# limited to; empty means every device it otherwise matches.
-_ADVISORY_LISTS = ("affected_versions", "fixed_versions", "cves", "device_keys")
+# limited to; empty means every device it otherwise matches. ``bug_ids``
+# (migration 0185): the Cisco bug IDs it names.
+_ADVISORY_LISTS = ("affected_versions", "fixed_versions", "cves", "device_keys", "bug_ids")
 _ADVISORY_FIELDS = (
     "source",
     "title",
@@ -81,6 +86,9 @@ _ADVISORY_FIELDS = (
     # Migration 0129: where the severity and the CVSS score come from.
     "severity_source",
     "cvss_source",
+    # Migration 0185: the kind of catalogue entry and its Cisco bug IDs.
+    "kind",
+    "bug_ids_json",
 )
 # The severity sources CVE enrichment may change (``default``: the source
 # gave none; ``enriched``: set by enrichment). ``vendor`` and ``admin`` are kept.
@@ -215,9 +223,13 @@ async def _open_history(db, key: str, entry: dict, now: str) -> None:
     )
 
 
-async def list_software_versions(platform: str = "", source: str = "", search: str = "") -> list[dict]:
+async def list_software_versions(
+    platform: str = "", source: str = "", search: str = "", *, match_advisories: bool = False
+) -> list[dict]:
     """Every tracked device, by name. ``search`` matches name, model,
-    serial, site, organization or version."""
+    serial, site, organization or version; with ``match_advisories`` also
+    the ID, a CVE or a Cisco bug ID of an advisory the device has an open
+    alert for (the Software page's search)."""
     clauses: list[str] = []
     params: list = []
     if platform:
@@ -228,11 +240,21 @@ async def list_software_versions(platform: str = "", source: str = "", search: s
         params.append(source)
     if search.strip():
         pattern = f"%{search.strip().lower()}%"
-        clauses.append(
-            "(LOWER(name) LIKE ? OR LOWER(model) LIKE ? OR LOWER(serial) LIKE ? OR LOWER(site) LIKE ? "
-            "OR LOWER(org_name) LIKE ? OR LOWER(version) LIKE ?)"
+        device_match = (
+            "LOWER(name) LIKE ? OR LOWER(model) LIKE ? OR LOWER(serial) LIKE ? OR LOWER(site) LIKE ? "
+            "OR LOWER(org_name) LIKE ? OR LOWER(version) LIKE ?"
         )
         params.extend([pattern] * 6)
+        if match_advisories:
+            for term in advisory_search_terms(search):
+                device_match += (
+                    " OR device_key IN (SELECT a.device_key FROM software_alerts a "
+                    "JOIN software_advisories adv ON adv.advisory_id = a.advisory_id WHERE a.resolved_at = '' "
+                    "AND (LOWER(adv.advisory_id) LIKE ? OR LOWER(adv.cves_json) LIKE ? "
+                    "OR LOWER(adv.bug_ids_json) LIKE ?))"
+                )
+                params.extend([f"%{term}%"] * 3)
+        clauses.append(f"({device_match})")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -300,6 +322,7 @@ def _advisory_row(row) -> dict | None:
         return None
     for name in _ADVISORY_LISTS:
         advisory[name] = _parse_list(advisory.pop(f"{name}_json", "[]"))
+    advisory["kind"] = advisory.get("kind") or ADVISORY_KINDS[0]
     advisory["enabled"] = bool(advisory.get("enabled"))
     advisory["known_exploited"] = bool(advisory.get("known_exploited"))
     return advisory
@@ -380,7 +403,10 @@ async def upsert_software_advisory(
     already stored are kept and the new ones added, which is how a PSIRT
     sync accumulates the versions Cisco answered for one advisory.
     An advisory without a ``device_keys`` field keeps the stored one (an
-    edit or a PSIRT sync never widens or narrows a device scope).
+    edit or a PSIRT sync never widens or narrows a device scope), and one
+    without ``bug_ids`` or a known ``kind`` keeps the stored ones (a sync
+    that knows nothing of them never clears them); a new one is of kind
+    ``advisory``.
     ``severity_source`` (``default`` when missing) says where the severity
     comes from; an administrator's severity and the values CVE enrichment
     filled in survive a sync's write (see ``_settle_sources``), and
@@ -394,8 +420,11 @@ async def upsert_software_advisory(
     advisory["advisory_id"] = advisory_id
     now = _now()
     existing = await get_software_advisory(advisory_id)
-    if "device_keys" not in advisory:
-        advisory["device_keys"] = list((existing or {}).get("device_keys") or [])
+    for name in ("device_keys", "bug_ids"):
+        if name not in advisory:
+            advisory[name] = list((existing or {}).get(name) or [])
+    if advisory.get("kind") not in ADVISORY_KINDS:
+        advisory["kind"] = (existing or {}).get("kind") or ADVISORY_KINDS[0]
     if merge_lists:
         if existing:
             for name in _ADVISORY_LISTS:
@@ -557,6 +586,7 @@ async def list_software_alerts(
                        adv.title, adv.url, adv.cvss, adv.source AS advisory_source,
                        adv.fixed_versions_json, adv.cves_json, adv.severity_source, adv.cvss_source,
                        adv.known_exploited, adv.kev_date_added, adv.kev_due_date, adv.kev_ransomware,
+                       adv.kind, adv.bug_ids_json,
                        v.name AS device_name, v.model, v.version, v.platform, v.site, v.org_name,
                        v.source AS device_source, v.host_id
                 FROM software_alerts a
@@ -573,6 +603,8 @@ async def list_software_alerts(
     for alert in alerts:
         alert["fixed_versions"] = _parse_list(alert.pop("fixed_versions_json", "[]"))
         alert["cves"] = _parse_list(alert.pop("cves_json", "[]"))
+        alert["bug_ids"] = _parse_list(alert.pop("bug_ids_json", "[]"))
+        alert["kind"] = alert.get("kind") or ADVISORY_KINDS[0]
         alert["title"] = alert.get("title") or alert["advisory_id"]
         alert["acknowledged"] = bool(alert.get("acknowledged_at"))
         alert["resolved"] = bool(alert.get("resolved_at"))

@@ -269,7 +269,9 @@ async def delete_service(service_id: int) -> bool:
 async def get_service_member_inputs(host_ids: Iterable[int], interface_host_ids: Iterable[int]) -> dict[str, Any]:
     """What member states are computed from, in three queries whatever the
     number of members: ``host_states`` (host id -> the new state of its
-    newest host availability transition), ``interfaces`` (host id -> the
+    newest host availability transition; a host not polled
+    (``unknown``, ``netcontrol.poll_staleness``) whose last known state was
+    ``down`` stays ``down``, as ``get_down_host_states`` has it), ``interfaces`` (host id -> the
     ``if_details`` of its newest poll that stored them, for
     ``interface_host_ids``) and ``probes`` (probe id -> its ``status``,
     ``enabled``, ``last_detail`` and ``name``)."""
@@ -281,13 +283,21 @@ async def get_service_member_inputs(host_ids: Iterable[int], interface_host_ids:
         if hosts:
             marks = ", ".join("?" for _ in hosts)
             cursor = await db.execute(
-                f"""SELECT h.id AS host_id, t.new_state
+                f"""SELECT h.id AS host_id,
+                           CASE WHEN t.new_state = 'unknown' AND k.new_state = 'down'
+                                THEN 'down' ELSE t.new_state END AS new_state
                     FROM hosts h
                     JOIN LATERAL (
                         SELECT a.new_state FROM availability_transitions a
                         WHERE a.host_id = h.id AND a.entity_type = 'host' AND a.entity_id = ''
                         ORDER BY a.id DESC LIMIT 1
                     ) t ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT a.new_state FROM availability_transitions a
+                        WHERE a.host_id = h.id AND a.entity_type = 'host' AND a.entity_id = ''
+                          AND a.new_state <> 'unknown'
+                        ORDER BY a.id DESC LIMIT 1
+                    ) k ON TRUE
                     WHERE h.id IN ({marks})""",  # nosec B608 - placeholders only
                 tuple(hosts),
             )

@@ -27,7 +27,7 @@ has its own guide, this page gives a short summary and the link.
 | **Security Check** | Warnings about settings that weaken the install; read-only |
 | **Logging** | Forwarding of the application log to syslog |
 | **SIEM** | Forwarding of audit events to a SIEM |
-| **Discovery** | Topology discovery and STP polling schedules, STP root policies |
+| **Discovery** | Topology discovery, the discovery crawl and its finds, STP polling schedules, STP root policies |
 | **Monitoring** | Polling switch, interval, retention, CPU and memory thresholds, alert escalation |
 | **NetFlow** | The NetFlow, IPFIX and sFlow collector |
 | **Syslog & Traps** | The receivers for device syslog messages (UDP, TCP and TLS) and SNMP traps, the syslog TLS certificate, and what a received syslog message triggers |
@@ -190,6 +190,16 @@ to present it.
 
 **Theme** and **Space Depth Intensity** (**Off**, **Low**, **Medium**,
 **High**). Changes apply at once and are saved in this browser only.
+
+**Try the new interface** (a checkbox at the bottom of the tab) switches the
+app to the new layout in this browser: a top bar with the sections
+**Dashboard**, **Assets**, **Observe**, **Change** and **Settings**, and a row
+of that section's pages under it, in place of the sidebar. The pages, tabs,
+buttons and permissions are the same; only the layout changes. The sidebar
+stays the default. To go back, clear **Try the new interface** on
+**Settings > Appearance**; the sidebar returns at once. The
+choice is kept in this browser only, so other browsers and other users keep
+the layout they chose.
 
 ### Authentication
 
@@ -609,6 +619,14 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
 - **Topology Discovery:** **Enable scheduled topology discovery** and
   **Interval (seconds)**, then **Save Schedule**. **Run Now** runs one
   discovery.
+- **MAC Tracking:** **Collect MAC and ARP tables on a schedule** and
+  **Interval (seconds)** (default 1800), then **Save Schedule**. See
+  [Collect on a schedule](network-tools.md#collect-on-a-schedule).
+- **Discovery Crawl:** the seed groups and devices, **Hop limit**,
+  **Address ranges**, **Device limit** and **Crawl on a schedule**, then
+  **Save Crawl**; **Crawl Now** crawls once. **Crawl finds** lists the
+  devices it found outside the inventory to add to a group or dismiss. See
+  [Discovery](discovery.md#crawl-from-seed-devices).
 - **STP Polling:** **Enable scheduled STP polling**, **Poll all VLANs** (or
   one **VLAN ID**), **Interval (seconds)** and **Max VLANs** (1 to 256,
   default 64), then **Save Schedule**. **Run Now** polls once.
@@ -616,7 +634,7 @@ HTTPS, in CEF or ECS JSON, with a severity floor per sink. See
   Bridge ID** (for example `32768.aabb.ccdd.eeff`) and **Expected
   Hostname**, then **Save Policy**.
 
-Both schedules are off by default with a 3600-second interval. The server
+The topology and STP schedules are off by default with a 3600-second interval. The server
 keeps both intervals between 300 and 86400 seconds, even though the form
 accepts 60.
 
@@ -624,10 +642,20 @@ accepts 60.
 
 **Enabled** (off by default), **Collect routes**, **Collect VPN**,
 **Escalation enabled**, **Interval (s)** (default 300; 60 to 86400),
-**Retention (days)** of raw poll results (default 30; 1 to 365), **CPU
+**Retention (days)** of raw poll results (default 30; 1 to 365), **Syslog
+and trap retention (days)** of the received syslog messages and SNMP traps
+(`event_retention_days`, default 30; 1 to 3650; see
+[Events](monitoring.md#events)), **CPU
 threshold (%)** and **Memory threshold (%)** (default 90; 1 to 100),
 **Cooldown (min)** (default 15; 1 to 1440), **Escalate after (min)**
 (default 30; 5 to 1440) and **Escalation check (s)** (default 60; 30 to 3600).
+**Group alerts into incidents** (on by default) and **Incident window (min)**
+(default 10; 1 to 240) group the alerts of one event into one
+[incident](monitoring.md#incidents) with one notice.
+**Run show commands when an alert is raised** (off by default) and **Run them
+for** (default **Critical alerts**) collect the
+[show command output of a new alert](monitoring.md#run-the-show-commands-of-an-alert)
+with the service credential.
 **SSH read interval (s)** (`cli_poll_interval_seconds`, default 900; saved no
 lower than **Interval (s)**, up to 86400) is how often the SSH part of the
 poll runs, and **Full route table interval (s)**
@@ -658,8 +686,13 @@ the receiver shows **Stopped**.
 
 Each receiver shows **Running on UDP** with its port, or **Stopped**, and since it
 last started: **Received** messages, **Last message** and **Unreadable**
-messages (ones that could not be parsed). Below them is the number of events
-dropped since Plexus started because the write buffer was full.
+messages (ones that could not be parsed). Below them are the traps and the
+syslog messages dropped since Plexus started because their write buffer was
+full. Traps and syslog have a buffer each (10,000 events), so a syslog flood
+never drops a trap; `GET /api/admin/metrics/receivers/config` gives
+`trap_events_dropped`, `syslog_events_dropped`, `trap_events_pending` and
+`syslog_events_pending` (`events_dropped` and `events_pending` are their
+sums).
 
 Four switches set what a received syslog message or trap does:
 
@@ -731,10 +764,20 @@ refused (400) when the TCP and TLS listeners share a port, TLS is enabled
 without a certificate, client certificates are required without a client
 CA, or UDP actions are turned off without a TCP or TLS listener.
 
+**Streaming telemetry**: **Enabled** (off by default) and a **TCP port**
+(57500). Devices dial out their model-driven telemetry to it over gRPC;
+its samples join the poll's charts
+([monitoring.md](monitoring.md#streaming-telemetry)). It shows whether it
+runs and, since it last started, the messages received, unreadable
+messages, samples stored, messages on a path Plexus does not read, messages
+from an allowed source that is no inventory host, streams refused by the
+source allowlist and open streams. Saving is refused (400) when it shares a
+TCP port with an enabled syslog TCP or TLS listener.
+
 In Docker, `docker-compose.yml` publishes host port 162 to the trap
 receiver's 10162 and 1514 to the syslog receiver's 1514, so devices send
 traps to 162 and syslog to 1514. It also publishes 1514/tcp and 6514/tcp
-for syslog over TCP and TLS. For devices that can only send syslog to
+for syslog over TCP and TLS, and 57500/tcp for streaming telemetry. For devices that can only send syslog to
 UDP 514, add `"514:1514/udp"` to the `plexus` service's `ports`. A port
 changed here needs the matching container port in `docker-compose.yml`, and
 the firewall must let the devices reach the host port
@@ -743,8 +786,10 @@ the firewall must let the devices reach the host port
 ### Listener sources
 
 UDP source addresses can be forged, so the trap receiver, the syslog
-receiver and the flow collector share one source allowlist and a
-per-source rate limit (`netcontrol/listener_sources.py`). Set them on the
+receiver, the flow collector and the streaming telemetry receiver share one
+source allowlist and a per-source rate limit
+(`netcontrol/listener_sources.py`). A telemetry stream from a source the
+allowlist refuses is closed as it opens. Set them on the
 **Listener Sources** tab (under **Monitoring**, below **Syslog & Traps**)
 and choose **Save Listener Sources**; they apply to the next datagram,
 without a restart.
@@ -756,6 +801,7 @@ without a restart.
 | **SNMP traps** (`trap_rate_limit`) | 100 | SNMP trap datagrams per second per source address. |
 | **Syslog** (`syslog_rate_limit`) | 1000 | Syslog datagrams per second per source address. |
 | **NetFlow / IPFIX / sFlow** (`flow_rate_limit`) | 5000 | NetFlow / IPFIX / sFlow datagrams per second per source address. |
+| **Streaming telemetry** (`telemetry_rate_limit`) | 1000 | Telemetry messages per second per source address, over all its streams. |
 
 A rate limit of 0 turns it off; the largest is 1,000,000. A source may
 send a burst of two seconds' worth of its limit. The tab checks each
@@ -798,7 +844,10 @@ in the flow
 collector's `GET /api/flows/status` and `/api/admin/flows/config`. The
 **Dropped since Plexus started** table of the **Listener Sources** tab shows
 them per listener (refreshed every 15 seconds), with a count above zero
-marked, and the number of source addresses the rate limit tracks. Drops are
+marked, and the number of source addresses the rate limit tracks. Each
+listener tracks one per inventory address plus 4,096 others
+(`max_tracked_sources`), so a large fleet never loses a host's rate limit
+to a flood of other sources; the least recently seen others go first. Drops are
 logged at warning level at most once a minute per listener, with the count
 since the last line.
 
@@ -995,7 +1044,12 @@ and `syslog_tls`, `<listener>_running`, `_listening_port`, `_received`,
 `_errors`, `_last_message_at`, `_started_at`, `_connections`,
 `_connections_refused` and `_error`, and for `syslog_tls`
 `syslog_tls_connections_cert_refused` (connections closed because the
-certificate did not name the host). The `tls` routes answer
+certificate did not name the host). It also takes `telemetry_enabled` and
+`telemetry_port` (the streaming telemetry receiver); the `GET` answer adds
+`telemetry_running`, `_listening_port`, `_received`, `_errors`,
+`_samples_stored`, `_unknown_path`, `_unknown_host`, `_queue_dropped`,
+`_streams`, `_streams_refused`, `_dropped_source`, `_dropped_rate`,
+`_last_message_at`, `_started_at` and `_error`. The `tls` routes answer
 `has_certificate`, `certificate` (`subject`, `issuer`, `not_before`,
 `not_after`, `sha256_fingerprint`, `sans`, `self_signed`, or null),
 `cert_pem`, `has_client_ca`, `client_ca` (`subject`, `not_after` of each

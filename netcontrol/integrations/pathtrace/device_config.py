@@ -27,6 +27,8 @@ capture does not give, and returns it as a ``RunningConfig``:
   ``dst_zones``) and they are applied to every flow;
 - the NAT rules (``nat``), already in the forwarding ``nat`` shape, naming
   interfaces by their zone or name;
+- the route-maps that policy-route what an interface takes in
+  (``policy_map``, ``route_maps``);
 - the static routes, including those of VRFs; which routing protocols run;
   and what the configuration uses that is not read (``notes``, for
   not_collected).
@@ -49,6 +51,7 @@ __all__ = [
     "AclEntry",
     "ConfigInterface",
     "ConfigPolicy",
+    "RouteMapEntry",
     "RunningConfig",
     "StaticRoute",
     "VirtualAddress",
@@ -86,6 +89,9 @@ class ConfigInterface:
     # internet-facing interface, so a default route out of it leads to the
     # internet); empty: told by the name.
     kind: str = ""
+    # The route-map that policy-routes what comes in on the interface
+    # (``ip policy route-map``, ASA ``policy-route route-map``).
+    policy_map: str = ""
 
 
 @dataclass
@@ -111,6 +117,12 @@ class AclEntry:
     # Name criteria the entry narrows by (``pathtrace.apps``, a rule's
     # ``app_names``): applications, URL categories, each also unresolved.
     app_names: list[dict] = field(default_factory=list)
+    # The users it matches beside its source addresses (``pathtrace.apps``
+    # identity criteria, a rule's ``src_users``), any of which matches: a
+    # FortiOS policy's users and groups, an ASA entry's user argument, a
+    # Junos policy's source identities. Each is also unresolved, so they
+    # are decided only for a trace from a user.
+    src_users: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -137,6 +149,36 @@ class StaticRoute:
     vrf: str = ""
     distance: int | None = None
     name: str = ""
+    # Decides between routes of the same distance, the lowest first (FortiOS).
+    priority: int | None = None
+
+
+@dataclass
+class RouteMapEntry:
+    """One ``route-map NAME permit|deny SEQ`` block as policy-based routing
+    reads it (``policy_routes``)."""
+
+    sequence: int
+    action: str  # "permit" or "deny"
+    # ``match ip address``: the access lists, any of which matches.
+    access_lists: list[str] = field(default_factory=list)
+    # What else it matches on, which Plexus cannot evaluate.
+    unresolved: list[str] = field(default_factory=list)
+    # ``set ip next-hop``: the first that is reachable takes the flow, or
+    # each a share of it (``load_share``); ``recursive``: not adjacent.
+    next_hops: list[str] = field(default_factory=list)
+    recursive: bool = False
+    load_share: bool = False
+    # The tracking objects ``verify-availability`` names.
+    tracks: list[str] = field(default_factory=list)
+    interface: str = ""
+    # Used only when no route but a default covers the destination.
+    default_next_hops: list[str] = field(default_factory=list)
+    default_interface: str = ""
+    # The VRF the flow is looked up in (``""`` the global table).
+    vrf: str | None = None
+    # ``set`` lines that change the way and are not read.
+    set_unresolved: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -147,6 +189,9 @@ class RunningConfig:
     # Forwarding ``nat`` entries (``netcontrol.integrations.meraki.forwarding.nat``).
     nat: list[dict[str, Any]] = field(default_factory=list)
     static_routes: list[StaticRoute] = field(default_factory=list)
+    # Route-map name -> its entries in order, for the ones an interface's
+    # ``policy_map`` names.
+    route_maps: dict[str, list[RouteMapEntry]] = field(default_factory=dict)
     # The routing protocols configured (``router ospf 1``...), by display name.
     routing: list[str] = field(default_factory=list)
     # What the configuration uses that is not read, for not_collected.

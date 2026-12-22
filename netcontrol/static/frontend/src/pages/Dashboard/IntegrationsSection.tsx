@@ -142,7 +142,7 @@ function IntegrationCardView({ card }: { card: IntegrationCard }) {
 }
 
 // Down and degraded lead with a mark and a word, so they read without colour.
-// Each count opens Monitoring -> Availability filtered to this source, type
+// Each count opens Monitoring -> Availability & SLA -> Integrations filtered to this source, type
 // and state (plain when the card has no availability link).
 function EntityTypeRow({
   counts: c,

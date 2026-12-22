@@ -6,6 +6,7 @@ import {
   useLatestConfigBackupsPerHost,
 } from '@/api/configuration';
 import { DASHBOARD_REFRESH_MS, type DeviceHealth } from '@/api/dashboard';
+import { DeviceLink } from '@/components/DeviceLink';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { formatRelativeTime } from '@/lib/datetime';
 import { useParamFilter } from '@/lib/useLinkedParam';
@@ -215,7 +216,8 @@ function ProblemRow({ rollup }: { rollup: HostRollup }) {
         }}
         title={rollup.hostname}
       >
-        {rollup.hostname}
+        {/* The host opens its device page (rule 1). */}
+        <DeviceLink hostId={rollup.hostId} name={rollup.hostname} />
       </span>
       <span
         style={{

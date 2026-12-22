@@ -277,6 +277,158 @@ def test_parse_netflow_v9_data_without_template_is_ignored():
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+# IPFIX parser (RFC 7011: template set 2, options template set 3)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_PEN = 32473  # the documentation enterprise number (RFC 5612)
+
+
+def _ipfix_set(set_id: int, body: bytes) -> bytes:
+    return struct.pack("!HH", set_id, 4 + len(body)) + body
+
+
+def _ipfix_packet(*sets: bytes) -> bytes:
+    body = b"".join(sets)
+    # version, message length, export time, sequence, observation domain
+    return struct.pack("!HHIII", 10, 16 + len(body), 1_700_000_000, 0, 1) + body
+
+
+def _ipfix_spec(f_type: int, f_len: int, pen: int = 0) -> bytes:
+    if pen:
+        return struct.pack("!HHI", f_type | 0x8000, f_len, pen)
+    return struct.pack("!HH", f_type, f_len)
+
+
+def _ipfix_varlen(value: bytes) -> bytes:
+    if len(value) < 255:
+        return bytes([len(value)]) + value
+    return b"\xff" + struct.pack("!H", len(value)) + value
+
+
+def _build_ipfix_packet() -> bytes:
+    """An IPFIX message as an exporter sends it: an options template (set 3)
+    and its data, a template (set 2) with a variable-length field
+    (interfaceName, 82) and an enterprise field, then two data records,
+    the second with a variable-length value of 300 bytes."""
+    options_tpl = (
+        struct.pack("!HHH", 300, 2, 1)  # template id, field count, scope field count
+        + _ipfix_spec(149, 4)  # observationDomainId (scope)
+        + _ipfix_spec(41, 8)  # exportedMessageTotalCount
+    )
+    options_data = struct.pack("!IQ", 1, 99)
+    fields = (
+        _ipfix_spec(8, 4)  # sourceIPv4Address
+        + _ipfix_spec(12, 4)  # destinationIPv4Address
+        + _ipfix_spec(7, 2)  # sourceTransportPort
+        + _ipfix_spec(11, 2)  # destinationTransportPort
+        + _ipfix_spec(4, 1)  # protocolIdentifier
+        + _ipfix_spec(82, 65535)  # interfaceName, variable length
+        + _ipfix_spec(1, 4, pen=_PEN)  # enterprise field 1: not octetDeltaCount
+        + _ipfix_spec(1, 8)  # octetDeltaCount
+        + _ipfix_spec(2, 4)  # packetDeltaCount
+    )
+    template = struct.pack("!HH", 256, 9) + fields
+
+    def record(src, dst, sport, dport, proto, if_name, nbytes, npkts):
+        return (
+            socket.inet_aton(src)
+            + socket.inet_aton(dst)
+            + struct.pack("!HHB", sport, dport, proto)
+            + _ipfix_varlen(if_name)
+            + struct.pack("!I", 0xFFFFFFFF)  # the enterprise value
+            + struct.pack("!QI", nbytes, npkts)
+        )
+
+    data = record("192.0.2.1", "198.51.100.2", 40000, 443, 6, b"Gi0/1", 6_000_000_000, 9) + record(
+        "192.0.2.3", "203.0.113.4", 5353, 53, 17, b"x" * 300, 120, 1
+    )
+    return _ipfix_packet(
+        _ipfix_set(3, options_tpl + b"\x00\x00"),  # padded
+        _ipfix_set(300, options_data),
+        _ipfix_set(2, template),
+        _ipfix_set(256, data + b"\x00\x00\x00"),  # padding shorter than a record
+    )
+
+
+def test_parse_ipfix_template_set_variable_length_and_enterprise_fields():
+    flow_collector._nf9_templates.clear()
+    recs = flow_collector.parse_netflow_v9(_build_ipfix_packet(), ("192.0.2.50", 4739))
+
+    assert [
+        (
+            r["flow_type"],
+            r["src_ip"],
+            r["dst_ip"],
+            r["src_port"],
+            r["dst_port"],
+            r["protocol"],
+            r["bytes"],
+            r["packets"],
+        )
+        for r in recs
+    ] == [
+        ("ipfix", "192.0.2.1", "198.51.100.2", 40000, 443, 6, 6_000_000_000, 9),
+        ("ipfix", "192.0.2.3", "203.0.113.4", 5353, 53, 17, 120, 1),
+    ]
+    # The options template is read but not kept: its data is no flow.
+    kept = flow_collector._nf9_templates["192.0.2.50"]
+    assert 300 not in kept
+    assert kept[256][6] == (1, 4, _PEN)
+
+
+def test_ipfix_data_in_a_later_packet_uses_the_stored_template():
+    flow_collector._nf9_templates.clear()
+    exporter = ("192.0.2.51", 4739)
+    tpl = struct.pack("!HH", 260, 3) + _ipfix_spec(8, 4) + _ipfix_spec(12, 4) + _ipfix_spec(1, 4)
+    assert flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(2, tpl)), exporter) == []
+    data = socket.inet_aton("192.0.2.9") + socket.inet_aton("198.51.100.9") + struct.pack("!I", 1500)
+    recs = flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(260, data)), exporter)
+    assert [(r["src_ip"], r["bytes"]) for r in recs] == [("192.0.2.9", 1500)]
+
+
+def test_ipfix_options_template_replaces_a_flow_template_of_its_id():
+    flow_collector._nf9_templates.clear()
+    exporter = ("192.0.2.52", 4739)
+    tpl = struct.pack("!HH", 270, 2) + _ipfix_spec(8, 4) + _ipfix_spec(12, 4)
+    flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(2, tpl)), exporter)
+    assert 270 in flow_collector._nf9_templates[exporter[0]]
+    opts = struct.pack("!HHH", 270, 1, 1) + _ipfix_spec(149, 4, pen=_PEN)
+    data = struct.pack("!II", 7, 7)
+    recs = flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(3, opts), _ipfix_set(270, data)), exporter)
+    assert recs == []
+    assert 270 not in flow_collector._nf9_templates[exporter[0]]
+
+
+def test_ipfix_template_withdrawal_and_a_record_cut_short():
+    flow_collector._nf9_templates.clear()
+    exporter = ("192.0.2.53", 4739)
+    tpl = struct.pack("!HH", 280, 2) + _ipfix_spec(8, 4) + _ipfix_spec(82, 65535)
+    flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(2, tpl)), exporter)
+    # The second record says 200 bytes of name follow and the set ends.
+    data = socket.inet_aton("192.0.2.7") + _ipfix_varlen(b"eth0") + socket.inet_aton("192.0.2.8") + b"\xc8abc"
+    recs = flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(280, data)), exporter)
+    assert [r["src_ip"] for r in recs] == ["192.0.2.7"]
+
+    flow_collector.parse_netflow_v9(_ipfix_packet(_ipfix_set(2, struct.pack("!HH", 280, 0))), exporter)
+    assert 280 not in flow_collector._nf9_templates[exporter[0]]
+
+
+def test_v9_vendor_field_types_above_32767_stay_four_byte_specifiers():
+    # NetFlow v9 has no enterprise bit: a vendor type such as 40005 is a
+    # plain 4-byte specifier and the fields after it decode as before.
+    flow_collector._nf9_templates.clear()
+    header = struct.pack("!HHIIII", 9, 2, 0, 1_700_000_000, 0, 1)
+    fields = [(40005, 1), (8, 4), (12, 4), (1, 4)]
+    body = struct.pack("!HH", 290, len(fields)) + b"".join(struct.pack("!HH", t, n) for t, n in fields)
+    data = b"\x01" + socket.inet_aton("192.0.2.5") + socket.inet_aton("198.51.100.5") + struct.pack("!I", 64)
+    pkt = header + struct.pack("!HH", 0, 4 + len(body)) + body + struct.pack("!HH", 290, 4 + len(data)) + data
+    recs = flow_collector.parse_netflow_v9(pkt, ("198.51.100.60", 2055))
+    assert [(r["flow_type"], r["src_ip"], r["dst_ip"], r["bytes"]) for r in recs] == [
+        ("netflow_v9", "192.0.2.5", "198.51.100.5", 64)
+    ]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 # sFlow v5 parser
 # ═════════════════════════════════════════════════════════════════════════════
 
@@ -797,13 +949,14 @@ async def test_rows_and_exporter_stats_of_a_v5_packet(flushed):
     p.connection_made(None)
     await receive(p, NF5_PACKET, (EXPORTER_IP, 2055))
     # (exporter, host, type, src, dst, sport, dport, proto, bytes, packets,
-    # src_as, dst_as, in_if, out_if, tos, tcp_flags, start, end): the times
-    # are unix_secs 1_700_000_000 less (uptime - first) and (uptime - last).
+    # src_as, dst_as, in_if, out_if, tos, tcp_flags, start, end, application
+    # ID): the times are unix_secs 1_700_000_000 less (uptime - first) and
+    # (uptime - last); v5 carries no application ID.
     start, end = "2023-11-14T22:11:40+00:00", "2023-11-14T22:13:19+00:00"
     head = (EXPORTER_IP, EXPORTER_HOST_ID, "netflow_v5")
     expected = [
-        (*head, "198.51.100.1", "203.0.113.9", 5555, 443, 6, 2048, 1, 0, 0, 1, 2, 0, 0, start, end),
-        (*head, "198.51.100.2", "203.0.113.9", 12345, 53, 17, 100, 3, 0, 0, 1, 2, 0, 0, start, end),
+        (*head, "198.51.100.1", "203.0.113.9", 5555, 443, 6, 2048, 1, 0, 0, 1, 2, 0, 0, start, end, ""),
+        (*head, "198.51.100.2", "203.0.113.9", 12345, 53, 17, 100, 3, 0, 0, 1, 2, 0, 0, start, end, ""),
     ]
     assert p._buffer == expected
     assert dict(flow_collector._pending_exporter_stats) == {

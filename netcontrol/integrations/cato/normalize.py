@@ -62,7 +62,13 @@ members were read in full and are all such objects) are resolved; the rest
 the rule's ``unresolved`` list, so a flow such a rule may cover is reported
 as unknown. A rule whose source or destination names only objects with no
 address (a users group none of whose members is connected) matches no flow.
-A policy that was not collected is a note on the PoPs and the Cloud instead.
+The users and users groups a rule's source names (firewall and network
+rules) are also kept as identity criteria (``src_names``, ``IdentityIndex``):
+a trace asked about a user decides them for that user, by the id, name and
+e-mail of the user or of the group's members, rather than by the VPN
+addresses they hold now; a users group whose members were not read stays
+undecided. A policy that was not collected is a note on the PoPs and the
+Cloud instead.
 
 Every other policy Cato's API has (Socket LAN, TLS inspection, client
 connectivity, IP allocation... ``collector.POLICIES``) is listed, not
@@ -113,8 +119,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.integrations.cato import network_rules
+from netcontrol.integrations.cato.client import note_entry
 from netcontrol.integrations.cato.client_reports import NOT_COLLECTED, ClientReports, describe
-from netcontrol.integrations.cato.collector import POLICIES, POLICY_LISTS, PolicySpec
+from netcontrol.integrations.cato.collector import POLICIES, POLICY_LISTS, PolicySpec, user_ranges
 from netcontrol.integrations.cato.link_metrics import LinkMetrics
 from netcontrol.integrations.cato.site_config import account_config_sections, site_config_sections
 from netcontrol.integrations.link_metrics import latest_text
@@ -160,9 +167,25 @@ CLOUD_KINDS = ("cloud", "user")
 RANGE_SECTION_TITLE = "Network ranges"
 RANGE_COLUMNS = ["Subnet", "Name", "Interface", "VLAN", "Source"]
 # The Cato Cloud's remote user address pools (the dynamic IP allocation
-# policy's ranges); the subnet index lists them as VPN pools.
+# policy's ranges and the account's default range); the subnet index lists
+# them as VPN pools, named "VPN pool <Name>".
 VPN_POOL_TITLE = "VPN address pools"
 VPN_POOL_COLUMNS = ["Subnet", "Name", "Rule"]
+# Cato's default for the account's Default IP Range (Access > IP Allocation
+# Policy): the range of the remote users no dynamic IP allocation rule
+# matches. Cato knowledge base, "IP Allocation Policy for Remote Users":
+# 10.41.0.0/16 unless the administrator changes it. No API query returns the range, so
+# while the source's ``default_user_range`` option is empty this is an
+# assumption, and its row says so.
+CATO_DEFAULT_USER_RANGE = "10.41.0.0/16"
+DEFAULT_POOL_NAME = "Default range"
+ASSUMED_POOL_NAME = "Default range (assumed)"
+DEFAULT_POOL_RULE = "Account default range (set in the source's settings)"
+ASSUMED_POOL_RULE = (
+    "Account default range: Cato's default, assumed (the API does not report it; set it in the source's settings)"
+)
+# The path of the collection warning about connected users in no known pool.
+UNPOOLED_USERS_PATH = "IP allocation (default remote user range)"
 
 MAX_LISTED_USERS = 5000
 
@@ -196,6 +219,86 @@ def _is_connected(user: dict) -> bool:
 
 def _connected_users(raw: dict) -> list[dict]:
     return [u for u in raw.get("users") or [] if isinstance(u, dict) and _is_connected(u)]
+
+
+def users_read(raw: dict) -> bool:
+    """Whether the remote users were collected (asked for and read)."""
+    if not (raw.get("options") or {}).get("include_users", True):
+        return False
+    errors = [e for e in raw.get("errors") or [] if isinstance(e, dict)]
+    return not any(_text(e.get("path")) == "accountSnapshot.users" for e in errors)
+
+
+def ip_of(value: Any) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address ``value`` names, or ``None``."""
+    try:
+        return ipaddress.ip_address(_text(value))
+    except ValueError:
+        return None
+
+
+def default_user_pools(raw: dict) -> list[list[str]]:
+    """The "VPN address pools" rows (Subnet, Name, Rule) of the account's
+    default remote user range: the networks of the source's
+    ``default_user_range`` option; with the option empty, when the users
+    were asked for, Cato's default (``CATO_DEFAULT_USER_RANGE``), marked as
+    assumed."""
+    options = raw.get("options") or {}
+    ranges = user_ranges(options.get("default_user_range"))
+    if ranges:
+        return [[cidr, DEFAULT_POOL_NAME, DEFAULT_POOL_RULE] for cidr in ranges]
+    if options.get("include_users", True):
+        return [[CATO_DEFAULT_USER_RANGE, ASSUMED_POOL_NAME, ASSUMED_POOL_RULE]]
+    return []
+
+
+def static_ip_allocations(raw: dict) -> list[dict[str, Any]]:
+    """The addresses of the enabled rules of an enabled SDP static IP
+    allocation policy, in rule order: ``ip`` (canonical), ``rule`` (the
+    rule's name) and ``users`` (the names of the users it names). A rule
+    read with the reduced query has no address and is left out."""
+    payload = raw.get("sdp_static_ip_allocation")
+    if not isinstance(payload, dict) or payload.get("enabled", True) is False:
+        return []
+    found: list[dict[str, Any]] = []
+    for _index, item in _ordered_rules(payload):
+        address = ip_of(item.get("ip")) if item.get("enabled", True) is not False else None
+        if address is None:
+            continue
+        users = [_ref_name(u) for u in _items_of(_obj(item.get("source")).get("user")) if _ref_name(u)]
+        found.append({"ip": str(address), "rule": _text(item.get("name")), "users": users})
+    return found
+
+
+def unpooled_users(raw: dict, pools: list[str]) -> list[dict]:
+    """The connected users whose VPN IP (``internalIP``) lies in none of
+    ``pools`` (networks) and is the address of no SDP static IP allocation
+    (``static_ip_allocations``): users of a range Plexus does not know,
+    whose addresses IPAM cannot count. A user with no address is none."""
+    networks = [ipaddress.ip_network(cidr) for cidr in (canonical(p) for p in pools) if cidr]
+    static = {a["ip"] for a in static_ip_allocations(raw)}
+    found = []
+    for user in _connected_users(raw):
+        address = ip_of(user.get("internalIP"))
+        if address is None or str(address) in static:
+            continue
+        if not any(address.version == n.version and address in n for n in networks):
+            found.append(user)
+    return found
+
+
+def unpooled_warning(count: int) -> dict[str, Any]:
+    """The collection warning for ``count`` users ``unpooled_users`` found:
+    marked ``info`` (the collection was complete; availability tracking
+    does not count it, ``availability.clean_entity_types``)."""
+    who = "1 connected remote user holds" if count == 1 else f"{count} connected remote users hold"
+    message = (
+        f"{who} a VPN IP in no address pool Plexus knows (the dynamic IP allocation ranges and the "
+        "default remote user range) and no SDP static IP: set the account's Default IP Range (Access > "
+        "IP Allocation Policy) as the default remote user range in the source's settings. Until then IPAM "
+        "does not count their addresses."
+    )
+    return {**note_entry("account", UNPOOLED_USERS_PATH, message), "info": True}
 
 
 def _email(value: Any) -> str:
@@ -609,6 +712,27 @@ def _destination_names(endpoint: Any, book: AddressBook, custom_apps: Any) -> tu
     return _name_criteria(unresolved, custom_apps), list(dict.fromkeys(cidrs))
 
 
+# The fields of a rule's source that name who a flow is from.
+_IDENTITY_FIELDS = ("user", "usersGroup")
+
+
+def _identity_names(endpoint: Any, book: AddressBook, identities: IdentityIndex | None) -> tuple[list[dict], list[str]]:
+    """The users and users groups a rule's source names, as identity
+    criteria (``pathtrace.apps``) a trace asked about a user decides, with
+    what else it names that cannot be resolved (a host, a system group:
+    criteria that may match), and the addresses its other objects list
+    beside them, any of which matches; ``([], [])`` when it names no user
+    or users group (or no ``identities`` are given)."""
+    endpoint = _obj(endpoint)
+    named = [(field, ref) for field in _IDENTITY_FIELDS for ref in _items_of(endpoint.get(field))]
+    if identities is None or not named:
+        return [], []
+    others = {field: value for field, value in endpoint.items() if field not in _IDENTITY_FIELDS}
+    cidrs, unresolved, _named = _endpoint_parts(others, book)
+    criteria = [identities.criterion(field, ref) for field, ref in named]
+    return criteria + _name_criteria(unresolved, None), list(dict.fromkeys(cidrs))
+
+
 def _rule_service(service: Any) -> tuple[list[tuple[str, str]], list[str]]:
     """``([(protocol, port expression)], unresolved)`` of a rule's service:
     one entry per protocol, ``[]`` for any service. A predefined service
@@ -737,7 +861,14 @@ def _ordered_rules(payload: dict) -> list[tuple[int, dict]]:
     ]
 
 
-def _firewall_rules(payload: dict, book: AddressBook, *, directional: bool, custom_apps: Any = None) -> list[dict]:
+def _firewall_rules(
+    payload: dict,
+    book: AddressBook,
+    *,
+    directional: bool,
+    custom_apps: Any = None,
+    identities: IdentityIndex | None = None,
+) -> list[dict]:
     """A Cato firewall policy's rules as forwarding rules, in Cato's order.
 
     ``directional`` (the WAN firewall): a rule applies from its source to its
@@ -751,7 +882,14 @@ def _firewall_rules(payload: dict, book: AddressBook, *, directional: bool, cust
     them as ``dst_names`` beside the addresses it lists (``dst_cidrs``), and
     the application field of a WAN firewall rule as ``app_names``
     (``pathtrace.apps``): a trace that asks about an application decides
-    them. ``custom_apps`` is the collected custom application list."""
+    them. ``custom_apps`` is the collected custom application list.
+
+    The users and users groups the end a rule applies from names are its
+    ``src_names`` beside the addresses of that end's other objects
+    (``src_cidrs``, ``_identity_names`` with ``identities``): a trace that
+    asks about a user decides them. An end that names only objects with no
+    address now matches no flow, unless it names users a trace can ask
+    about (its ``src`` is then empty)."""
     found: list[dict] = []
     now = datetime.now(UTC)
     for index, item in _ordered_rules(payload):
@@ -762,23 +900,27 @@ def _firewall_rules(payload: dict, book: AddressBook, *, directional: bool, cust
         unresolved = unresolved_src + unresolved_dst + unresolved_service + _rule_context(item) + unresolved_period
         dst_names, dst_cidrs = _destination_names(item.get("destination"), book, custom_apps)
         app_names = _application_criteria(item, custom_apps)
+        # Who a flow is from, by the end it starts at (a reverse rule's is the destination).
+        from_source = _identity_names(item.get("source"), book, identities)
+        from_destination = _identity_names(item.get("destination"), book, identities)
         if payload.get("reduced"):
             src, dst, unresolved = [ANY], [ANY], [*unresolved, _REDUCED]
             dst_names, dst_cidrs, app_names = [], [], []
-        elif not src or not dst:
-            # It names only objects with no address now: it matches no flow.
-            continue
+            from_source = from_destination = ([], [])
         raw_action = _text(item.get("action")).upper()
         action = _ACTIONS.get(raw_action, raw_action.lower() or "unknown")
         comment = "Remote browser isolation" if raw_action == "RBI" else _text(item.get("description"))
         direction = _text(item.get("direction")).upper() if directional else "TO"
         ends = {
-            "FROM": [(dst, src, "")],
-            "BOTH": [(src, dst, ""), (dst, src, " (two-way rule, reverse direction)")],
-        }.get(direction, [(src, dst, "")])
-        for rule_src, rule_dst, suffix in ends:
+            "FROM": [(dst, src, from_destination, "")],
+            "BOTH": [(src, dst, from_source, ""), (dst, src, from_destination, " (two-way rule, reverse direction)")],
+        }.get(direction, [(src, dst, from_source, "")])
+        for rule_src, rule_dst, (src_names, src_cidrs), suffix in ends:
             # Names are what a flow is for: they stay with the rule's own destination.
             names = dst_names if rule_dst is dst else []
+            if not rule_dst or not (rule_src or src_names):
+                # It names only objects with no address now: it matches no flow.
+                continue
             for protocol, ports in services or [(ANY, ANY)]:
                 found.append(
                     rule(
@@ -795,6 +937,8 @@ def _firewall_rules(payload: dict, book: AddressBook, *, directional: bool, cust
                         dst_names=names,
                         dst_cidrs=dst_cidrs,
                         app_names=app_names,
+                        src_names=src_names,
+                        src_cidrs=src_cidrs,
                     )
                 )
     return found
@@ -899,26 +1043,35 @@ def _app_criteria(app: Any, book: AddressBook, custom_apps: Any) -> list[dict]:
     return found
 
 
-def network_rule_policy_of(payload: Any, book: AddressBook, *, custom_apps: Any, allocated: Any) -> dict:
+def network_rule_policy_of(
+    payload: Any, book: AddressBook, *, custom_apps: Any, allocated: Any, identities: IdentityIndex | None = None
+) -> dict:
     """The INTERNET rules of the Network Rules policy (``wan_network``) as
     ``network_rules.evaluate`` reads them, in Cato's order: sources and
     destinations as CIDRs (``_rule_addresses``, as the firewall rules), the
-    application field as criteria (``_app_criteria``), the exceptions the
-    same way, the route each takes (``network_rules.egress_of``) and the
-    account's allocated IPs (``allocated``: ``None`` when not collected)."""
+    users and users groups a source names as identity criteria beside the
+    addresses of its other objects (``src_names``, ``src_cidrs``:
+    ``_identity_names`` with ``identities``), the application field as
+    criteria (``_app_criteria``), the exceptions the same way, the route
+    each takes (``network_rules.egress_of``) and the account's allocated
+    IPs (``allocated``: ``None`` when not collected)."""
     if not isinstance(payload, dict):
         return network_rules.not_collected()
 
     def matched(entry: dict) -> dict:
         src, src_unresolved = _rule_addresses(entry.get("source"), book)
         dst, dst_unresolved = _rule_addresses(entry.get("destination"), book)
-        return {
+        src_names, src_cidrs = _identity_names(entry.get("source"), book, identities)
+        found = {
             "src": src,
             "src_unresolved": src_unresolved,
             "dst": dst,
             "dst_unresolved": dst_unresolved,
             "app": _app_criteria(entry.get("application"), book, custom_apps),
         }
+        if src_names:
+            found.update(src_names=src_names, src_cidrs=src_cidrs)
+        return found
 
     rules = []
     for index, item in _ordered_rules(payload):
@@ -947,14 +1100,23 @@ def network_rule_policy_of(payload: Any, book: AddressBook, *, custom_apps: Any,
 
 
 def _firewall_policy(
-    name: str, applies: str, payload: dict, book: AddressBook, *, default: str, custom_apps: Any = None
+    name: str,
+    applies: str,
+    payload: dict,
+    book: AddressBook,
+    *,
+    default: str,
+    custom_apps: Any = None,
+    identities: IdentityIndex | None = None,
 ) -> dict:
     """A collected Cato firewall policy as a rule set. A policy that is
     turned off holds no rules, and what Cato then does with the traffic is
     not documented: the default action is unknown, never a guess."""
     if payload.get("enabled", True) is False:
         return policy_set(name, "firewall", applies, [], default="unknown")
-    rules = _firewall_rules(payload, book, directional=applies == "wan_traffic", custom_apps=custom_apps)
+    rules = _firewall_rules(
+        payload, book, directional=applies == "wan_traffic", custom_apps=custom_apps, identities=identities
+    )
     return policy_set(name, "firewall", applies, rules, default=default)
 
 
@@ -1045,6 +1207,47 @@ def _member_of(groups: GroupIndex, ref: Any, user: dict) -> bool | None:
     if keys is None:
         return None
     return bool(keys & _user_keys(user))
+
+
+class IdentityIndex:
+    """Who the users and users groups a rule's source names are, for a path
+    trace asked about a user (``pathtrace.apps`` identity criteria): a user
+    by the id, name and e-mail the collected user list (``user_directory``)
+    gives it, else by the id and name the rule's reference carries (its
+    e-mail then not known); a users group by its members' identities
+    (``GroupIndex.member_keys``), not known when they were not read."""
+
+    def __init__(self, directory: list[dict], groups: GroupIndex) -> None:
+        self.groups = groups
+        self._users: dict[str, dict | None] = {}
+        for entry in directory:
+            for key in _identity_keys({"id": entry.get("user_id"), "name": entry.get("name")}):
+                # A name several users share finds none of them.
+                self._users[key] = None if key in self._users else entry
+
+    def _user(self, ref: Any) -> dict | None:
+        ref = ref if isinstance(ref, dict) else {"name": ref}
+        for key in sorted(_identity_keys({"id": ref.get("id"), "name": ref.get("name")})):
+            found = self._users.get(key)
+            if found is not None:
+                return found
+        return None
+
+    def criterion(self, field: str, ref: Any) -> dict[str, Any]:
+        """The identity criterion of one ``user`` or ``usersGroup`` a rule
+        names, with the text of its ``unresolved`` entry (``_endpoint_parts``)."""
+        name = _ref_name(ref)
+        text = f"{_OBJECT_WORDS[field]} {name}"
+        if field == "usersGroup":
+            members = self.groups.member_keys(ref)
+            keys = None if members is None else [key.split(":", 1)[1] for key in members]
+            return trace_apps.criterion(trace_apps.USERS_GROUP, name, text, keys=keys)
+        entry = self._user(ref) or {}
+        own = [_text(ref.get("id")), _text(ref.get("name"))] if isinstance(ref, dict) else [name]
+        listed = [entry.get("user_id"), entry.get("name"), entry.get("email")]
+        return trace_apps.criterion(
+            trace_apps.USER, name, text, keys=[*own, *listed], email_unknown=not _text(entry.get("email"))
+        )
 
 
 def _site_in_group(groups: GroupIndex, ref: Any, site_id: str, site_name: str) -> bool | None:
@@ -1804,12 +2007,16 @@ class _Builder:
         # The groups and users groups rules name, with their members.
         self.groups = GroupIndex(raw.get("groups"))
         self.users_groups = GroupIndex(raw.get("user_groups"))
+        # Who the users and users groups rules name are, for a trace asked about a user.
+        self.identities = IdentityIndex(self.directory, self.users_groups)
         # The Client Connectivity Policy reports of the users' devices.
         self.client_reports = ClientReports(raw.get("client_reports"))
         # The address book, built once the sites are (``_address_book``).
         self._book: AddressBook | None = None
         # The WAN links' RTT, jitter and loss history (``accountMetrics``).
         self.link_metrics = LinkMetrics(raw.get("link_metrics"))
+        # Collection warnings of the build itself, after the collector's.
+        self.warnings: list[dict] = []
 
     # ── Graph primitives ───────────────────────────────────────────────────
 
@@ -2331,7 +2538,12 @@ class _Builder:
             table_section("Sites without a PoP", ["Site", "Device", "State"], self._cloud_sites),
         )
         self._policy_tables(cloud["sections"], include_users)
-        _add(cloud["sections"], table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, self._vpn_pool_rows()))
+        pool_rows = self._vpn_pool_rows()
+        _add(cloud["sections"], table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, pool_rows))
+        if self._users_read():
+            outside = unpooled_users(self.raw, [row[0] for row in pool_rows])
+            if outside:
+                self.warnings.append(unpooled_warning(len(outside)))
         # The public addresses network rules NAT to (``popLocations.allocatedIpList``).
         allocated = [a for a in _items_of(self.raw.get("allocated_ips")) if isinstance(a, dict)]
         _add(
@@ -2351,19 +2563,22 @@ class _Builder:
     def _vpn_pool_rows(self) -> list[list[str]]:
         """The address pools Cato hands remote users: the networks of the
         global IP ranges the enabled rules of an enabled dynamic IP
-        allocation policy allocate from, each once (a range whose networks
-        are not known is left out)."""
-        payload = self.raw.get("dynamic_ip_allocation")
-        if not isinstance(payload, dict) or payload.get("enabled", True) is False:
-            return []
-        book = self._address_book()
+        allocation policy allocate from (a range whose networks are not
+        known is left out), then the account's default range
+        (``default_user_pools``), which exists whether or not the policy was
+        read or is enabled. Each network once: a rule's row first."""
         rows: dict[str, list[str]] = {}
-        for _index, item in _ordered_rules(payload):
-            if item.get("enabled", True) is False:
-                continue
-            for ref in _items_of(_obj(item.get("range")).get("globalIpRange")):
-                for cidr in _resolve(book, "globalIpRange", ref) or []:
-                    rows.setdefault(cidr, [cidr, _ref_name(ref), _text(item.get("name"))])
+        payload = self.raw.get("dynamic_ip_allocation")
+        if isinstance(payload, dict) and payload.get("enabled", True) is not False:
+            book = self._address_book()
+            for _index, item in _ordered_rules(payload):
+                if item.get("enabled", True) is False:
+                    continue
+                for ref in _items_of(_obj(item.get("range")).get("globalIpRange")):
+                    for cidr in _resolve(book, "globalIpRange", ref) or []:
+                        rows.setdefault(cidr, [cidr, _ref_name(ref), _text(item.get("name"))])
+        for row in default_user_pools(self.raw):
+            rows.setdefault(row[0], row)
         return list(rows.values())
 
     def _asked(self, option: str) -> bool:
@@ -2858,6 +3073,7 @@ class _Builder:
             book,
             custom_apps=self.raw.get("custom_applications"),
             allocated=self.raw.get("allocated_ips"),
+            identities=self.identities,
         )
 
     def _firewall_policies(self, book: AddressBook) -> tuple[list[dict], list[str]]:
@@ -2875,7 +3091,13 @@ class _Builder:
             if isinstance(payload, dict):
                 policies.append(
                     _firewall_policy(
-                        name, applies, payload, book, default=default, custom_apps=self.raw.get("custom_applications")
+                        name,
+                        applies,
+                        payload,
+                        book,
+                        default=default,
+                        custom_apps=self.raw.get("custom_applications"),
+                        identities=self.identities,
                     )
                 )
             else:
@@ -2966,10 +3188,7 @@ class _Builder:
 
     def _users_read(self) -> bool:
         """Whether the remote users were collected (asked for and read)."""
-        if not (self.raw.get("options") or {}).get("include_users", True):
-            return False
-        errors = [e for e in self.raw.get("errors") or [] if isinstance(e, dict)]
-        return not any(_text(e.get("path")) == "accountSnapshot.users" for e in errors)
+        return users_read(self.raw)
 
     def build_policies(self) -> None:
         """The rules of the site-scoped policies on the Sockets of the sites
@@ -3175,7 +3394,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         "collection": {
             "sources": ["Cato Networks API"],
             "stats": raw.get("stats") or {},
-            "errors": raw.get("errors") or [],
+            "errors": [*(raw.get("errors") or []), *builder.warnings],
             "options": raw.get("options") or {},
         },
         "sites": sites,

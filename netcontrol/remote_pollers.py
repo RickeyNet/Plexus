@@ -37,6 +37,12 @@ assignments are never rewritten, so the hosts go back by themselves once
 the poller is stable. Each host has one effective poller at any time, so
 central and a poller never both poll it in one cycle; a late post of the
 assigned poller for its own hosts is still accepted.
+
+**Probes and path tests** (migration 0215). A synthetic probe or a path
+test may name a poller (``poller_id``) that runs it from its site; the
+poller's failover policy applies to it as to its hosts (``CheckPlan``).
+The central schedulers skip the checks a poller runs now
+(``central_check_skips``).
 """
 
 from __future__ import annotations
@@ -234,6 +240,100 @@ def failover_text(to: int | None, pollers: Mapping[int, Mapping[str, Any]]) -> s
     if to is None:
         return "polled centrally"
     return f"polled by backup poller '{failover_info(to, pollers)['poller_name'] or to}'"
+
+
+# ── Probes and path tests on a poller ────────────────────────────────────────
+
+# ``CheckPlan.runner``: nobody runs the check now (its poller is failed and
+# its failover policy is ``none``).
+NO_RUNNER = -1
+
+
+@dataclass
+class CheckPlan:
+    """Who runs a synthetic probe or a path test whose ``poller_id`` names a
+    remote poller, now: the poller itself, after failover its backup poller
+    or central (the poller's **Failover** setting, as for its hosts), or
+    nobody (failover ``none``). A check with no poller, or whose poller is
+    unknown or disabled, runs on central."""
+
+    pollers: dict[int, dict] = field(default_factory=dict)
+    routes: dict[int, int | None] = field(default_factory=dict)
+    failed: set[int] = field(default_factory=set)
+
+    def runner(self, poller_id: int | None) -> int | None:
+        """The poller id that runs the check, ``None`` for central, or
+        ``NO_RUNNER``."""
+        if poller_id is None:
+            return None
+        poller = self.pollers.get(int(poller_id))
+        if poller is None or not poller.get("enabled"):
+            return None
+        if int(poller_id) in self.routes:
+            return self.routes[int(poller_id)]
+        if int(poller_id) in self.failed:
+            return NO_RUNNER
+        return int(poller_id)
+
+    def central_skips(self) -> set[int]:
+        """The pollers whose checks central does not run now."""
+        return {pid for pid in self.pollers if self.runner(pid) is not None}
+
+    def run_by(self, runner_id: int) -> set[int]:
+        """The pollers whose checks ``runner_id`` runs now (its own, and
+        those of the pollers it is the active backup of)."""
+        return {pid for pid in self.pollers if self.runner(pid) == runner_id}
+
+    def failover(self, poller_id: int | None) -> dict | None:
+        """``failover_info`` of a check's poller while it is failed over,
+        else None."""
+        if poller_id is None or int(poller_id) not in self.routes:
+            return None
+        return failover_info(self.routes[int(poller_id)], self.pollers)
+
+
+def plan_checks(pollers: Mapping[int, dict], now: float, threshold: float, interval: float) -> CheckPlan:
+    failed = {pid for pid, p in pollers.items() if is_failed(p, now, threshold, interval)}
+    return CheckPlan(dict(pollers), failover_routes(pollers, now, threshold, interval), failed)
+
+
+async def check_plan(now: float | None = None) -> CheckPlan:
+    """``plan_checks`` of the stored pollers, now."""
+    _groups, _own, pollers = await db.get_poller_assignment_rows()
+    now = time.time() if now is None else now
+    return plan_checks(pollers, now, offline_after_seconds(), interval_seconds())
+
+
+class PollerFieldError(ValueError):
+    """A ``poller_id`` that names no remote poller, or is not an id."""
+
+
+async def checked_poller_id(body: Any, current: Mapping[str, Any] | None = None) -> int | None:
+    """The ``poller_id`` of a probe or path test body: the body's (``null``:
+    central), else the stored one of ``current``. ``PollerFieldError`` for
+    a value that is not the id of a stored poller."""
+    if not isinstance(body, Mapping) or "poller_id" not in body:
+        stored = current.get("poller_id") if current is not None else None
+        return int(stored) if stored is not None else None
+    raw = body.get("poller_id")
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise PollerFieldError("poller_id must be the id of a remote poller, or null for this server")
+    if await db.get_remote_poller(raw) is None:
+        raise PollerFieldError("poller_id names no remote poller")
+    return raw
+
+
+async def central_check_skips() -> set[int]:
+    """The pollers whose probes and path tests the central schedulers leave
+    alone now. A failure to read the pollers skips none (central runs every
+    check, as before pollers existed)."""
+    try:
+        return (await check_plan()).central_skips()
+    except Exception as exc:  # noqa: BLE001 - central runs the checks
+        LOGGER.warning("remote pollers: reading the pollers failed: %s", redact_value(str(exc)))
+        return set()
 
 
 def offline_alert_key(poller_id: int) -> str:

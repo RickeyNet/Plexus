@@ -65,6 +65,7 @@ from netcontrol.integrations.meraki.unified import (
     virtual_appliance_pairs,
 )
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, apply_user_directory
+from netcontrol.routes.software import collect_software_entries
 
 DOMAINS_HEADER = json.dumps([{"name": "Global", "uuid": DOMAIN_UUID}, {"name": "Global/Branch", "uuid": "branch-uuid"}])
 LOGIN_HEADERS = {
@@ -1181,7 +1182,7 @@ def test_remote_user_directory_is_set_with_nobody_connected_and_skipped_without_
 
 def test_snapshot_fmc_node_lists_the_whole_fmc(snapshot):
     fmc = _node(snapshot, FMC_NODE_ID)
-    assert fmc["kind"] == "cloud" and fmc["ip"] == "10.210.2.20"
+    assert fmc["kind"] == "cloud" and fmc["ip"] == "10.210.2.25"
     info = _kv(fmc, "Cisco FMC")
     assert info["HA pairs"] == "1" and info["Clusters"] == "1" and info["Site-to-site VPN topologies"] == "2"
     assert info["Network objects"] == "16" and info["Security zones"] == "5" and info["Health alerts"] == "2"
@@ -1518,7 +1519,7 @@ def test_api_accepts_the_legacy_anyconnect_provider_as_fmc(api):
 def test_api_reads_a_stored_anyconnect_entry_and_snapshot_as_fmc(api):
     async def _seed() -> int:
         org = await db_module.create_meraki_org(
-            "Sample AnyConnect FMC (demo data)", provider="anyconnect", base_url="https://10.210.2.20"
+            "Sample AnyConnect FMC (demo data)", provider="anyconnect", base_url="https://10.210.2.25"
         )
         snapshot = build_snapshot(build_sample_raw())
         snapshot["provider"] = "anyconnect"
@@ -1534,6 +1535,11 @@ def test_api_reads_a_stored_anyconnect_entry_and_snapshot_as_fmc(api):
     graph = api.get("/api/topology").json()
     assert {(n.get("meraki") or {}).get("provider") for n in graph["nodes"] if n.get("meraki")} == {"fmc"}
     assert api.get(f"/api/sources/nodes?org_ref={org_ref}&node_id=d:{D3}").json()["provider"] == "fmc"
+    # Its tracked software is keyed as the FMC's, as migration 0070 renamed the
+    # stored software rows, so a device's version history is not split.
+    tracked = [e for e in asyncio.run(collect_software_entries()) if e["org_ref"] == org_ref]
+    assert tracked and {e["source"] for e in tracked} == {"fmc"}
+    assert all(e["device_key"].startswith(f"fmc:{org_ref}:") for e in tracked)
     # Rebuilding the sample renames that entry instead of adding a second demo FMC.
     built = api.post("/api/sources/sample?provider=fmc").json()
     assert built["org_ref"] == org_ref
@@ -1613,10 +1619,18 @@ def test_api_ipam_overview_lists_the_fmc_subnets(api):
     vpc = subnets["10.220.0.0/16"]
     assert vpc["source_types"] == ["cloud"] and vpc["topology_count"] == 0
     assert vpc["used_by"] == ["AWS"]
-    # The demo pools are carved out of the apps VPC: an overlap, not a VPN one.
+    # The demo pools are carved out of the apps VPC: the one on its subnet
+    # apps-web-a is an overlap, not a VPN one; the one in address space no
+    # subnet of the VPC uses is no finding.
     pairs = [(p["a"]["subnet"], p["b"]["subnet"], p["relation"], p["vpn_conflict"]) for p in body["overlaps"]]
     assert ("10.220.0.0/16", "10.220.0.0/22", "contains", False) in pairs
-    assert ("10.220.0.0/16", "10.220.8.0/24", "contains", False) in pairs
+    [pool] = [p for p in body["overlaps"] if p["b"]["subnet"] == "10.220.0.0/22"]
+    assert pool["cloud_subnet"] == {"subnet": "10.220.1.0/24", "name": "apps-web-a"}
+    assert not any(b == "10.220.8.0/24" for _a, b, _r, _v in pairs)
+    unused = [
+        (e["kind"], e["network"]["subnet"]) for e in body["cloud_ranges"] if e["site"]["subnet"] == "10.220.8.0/24"
+    ]
+    assert unused == [("cloud_space", "10.220.0.0/16")]
     # Connected subnets are not owned ranges: no overlap of their own.
     assert not any("10.60.20.0/24" in (a, b) for a, b, _r, _v in pairs)
 
@@ -1895,6 +1909,101 @@ def test_forwarding_resolves_static_auto_nat_and_unresolved_networks():
     assert (back["src_interface"], back["dst_interface"], back["protocol"]) == ("outside", "guest", "tcp")
     blocked = block["policies"][-1]["rules"][-1]
     assert blocked["dst"] == ["any"] and blocked["unresolved"] == ["updates.example.com", "Country Narnia"]
+
+
+# ── Path trace from a user ───────────────────────────────────────────────────
+
+
+def test_access_rule_users_are_identity_criteria():
+    from netcontrol.integrations.fmc.forwarding import _extras, _src_users
+
+    special = {"type": "Realm", "name": "Special Identities"}
+    item = {
+        "users": {
+            "objects": [
+                {"type": "RealmUser", "name": "alice", "realm": {"type": "Realm", "name": "ExampleAD"}},
+                {"type": "RealmUserGroup", "name": "Engineering"},
+                {"type": "RealmUser", "name": "Failed Authentication", "realm": special},
+                {"type": "RealmUser", "name": "No Authentication Required", "realm": special},
+                {"type": "RealmUser", "name": "Unknown", "realm": special},
+                {"type": "RealmUser", "name": "Guest", "realm": special},
+                {"name": "ops-admins"},
+                {"type": "RealmUser"},
+            ]
+        }
+    }
+    found = [(c["kind"], c["value"], c.get("keys"), c.get("why")) for c in _src_users(item)]
+    assert found == [
+        ("user", "alice", ["alice"], None),
+        ("users_group", "Engineering", None, None),
+        ("unknown_user", "Failed Authentication", None, None),
+        ("unknown_user", "No Authentication Required", None, None),
+        ("unknown_user", "Unknown", None, None),
+        ("other", "Guest", None, "a special identity for captive portal guests, who are not collected"),
+        # No type: a user or a group.
+        ("user_or_group", "ops-admins", None, None),
+    ]
+    # Worded as they always were for a trace from no user.
+    assert _extras(item) == [f"user {c[1]}" for c in found]
+
+
+def _user_tracer(*users: dict):
+    """The sample with rule 3 allowing the branch FTD's inside zone (the voice
+    VLAN to the LAN) for the user condition ``users``, on the map as Path
+    Mode sees it."""
+    from netcontrol.integrations.fmc.sample import ZONE_INSIDE
+    from netcontrol.integrations.pathtrace.engine import Tracer
+
+    raw = build_sample_raw()
+    inside = {"objects": [{"type": "SecurityZone", "id": ZONE_INSIDE, "name": "inside"}]}
+    raw["access_rules"][ACP_ID][2].update(
+        name="Admins-SSH", action="ALLOW", sourceZones=inside, destinationZones=inside, users={"objects": list(users)}
+    )
+    snapshot = build_snapshot(raw)
+    nodes: dict = {}
+    edges: list = []
+    merge_meraki_into_graph(nodes, edges, [(9, snapshot)], host_node=lambda _id: None, resolve_external=lambda *_: None)
+    subnets = [{"org_ref": 9, **s} for s in subnet_index(snapshot)]
+    return Tracer({"nodes": list(nodes.values()), "edges": edges}, {9: snapshot}, {}, {}, subnets)
+
+
+def _voice_ssh(tracer, user: str | None = None) -> tuple[str, str, str]:
+    """``(verdict, status, text)`` of the access control policy for SSH from the voice VLAN to the LAN."""
+    result = tracer.trace("10.60.20.5", "10.60.0.10", protocol="tcp", port=22, source_user=user)
+    [hop] = result["request"]["hops"]
+    [item] = [i for i in hop["items"] if i["where"] == "Access control policy Corp-ACP"]
+    return result["verdict"], item["status"], item["text"]
+
+
+def test_trace_decides_access_rule_users_for_the_user_asked_about():
+    tracer = _user_tracer({"type": "RealmUser", "name": "alice"})
+    # Asked about no user: unknown, as it always was.
+    verdict, status, text = _voice_ssh(tracer)
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("also matches on user alice, which Plexus cannot evaluate.")
+
+    for user in ("alice", "Example\\Alice"):
+        verdict, status, text = _voice_ssh(tracer, user)
+        assert (verdict, status) == ("allowed", "ok") and text.endswith("on user alice.")
+    verdict, status, text = _voice_ssh(tracer, "bob")
+    assert (verdict, status, text) == ("blocked", "blocked", "No rule matches: the default action denies it.")
+    # The FMC's users carry no e-mail address: unknown.
+    verdict, _status, text = _voice_ssh(tracer, "alice@example.com")
+    assert verdict == "unknown" and text.endswith("it names user alice, whose e-mail address is not collected.")
+
+
+def test_trace_decides_realm_groups_and_special_identities():
+    group = _user_tracer({"type": "RealmUserGroup", "name": "Engineering"})
+    verdict, _status, text = _voice_ssh(group, "bob")
+    assert verdict == "unknown" and text.endswith(
+        "may match user bob: it names user Engineering, whose members are not collected."
+    )
+    special = {"type": "Realm", "name": "Special Identities"}
+    nobody = _user_tracer(
+        {"type": "RealmUser", "name": "Unknown", "realm": special},
+        {"type": "RealmUser", "name": "Failed Authentication", "realm": special},
+    )
+    assert _voice_ssh(nobody)[0] == "unknown" and _voice_ssh(nobody, "bob")[:2] == ("blocked", "blocked")
 
 
 def test_snapshot_fmc_node_lists_port_objects_and_prefilter_rules(snapshot):

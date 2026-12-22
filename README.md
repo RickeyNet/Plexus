@@ -6,6 +6,18 @@ stream live job output - all through a REST API with WebSocket support.
 
 **Scope (current):** FastAPI backend with playbook runner, WebSocket streaming, SNMP discovery, IPAM, topology, compliance, and digital-twin lab mode.
 
+![The Plexus Dashboard in the Coral theme: a Needs attention banner with three critical alerts above the Active Alerts list, which shows six open alerts, each with its device, message, age and an Acknowledge button.](docs/images/dashboard-coral.png)
+
+*The Dashboard in the Coral theme with sample data: open alerts, critical first, each linking to its device.*
+
+![The Plexus Topology map in the Coral theme: a sample campus of 32 devices drawn as a tree, from an edge firewall and WAN router through two core switches and four distribution switches to twelve access switches, each with its own access point, with the links between them and the extra uplinks that join the core pair to the distribution layer.](docs/images/topology-coral.png)
+
+*The Topology map in the Coral theme with an invented campus of 32 devices and 34 discovered links, laid out as a tree from the edge to the access points.*
+
+![The Plexus Path Trace in the Coral theme: a trace of tcp/443 from 192.0.2.10 to 198.51.100.20 passes through the hops ACC-A1, DIST-SW1, CORE-SW1 and CORE-SW2 and is allowed at every hop, with the reverse trace also allowed, and the whole first hop shown at the bottom of the result panel with its route (a static default route via 10.200.1.2), its link to DIST-SW1 and its in and out interfaces, above a zoomed-out map that does not highlight the path.](docs/images/path-trace-coral.png)
+
+*A completed Path Trace in the Coral theme between two invented endpoints: four hops, each one allowing the traffic, with the reverse direction traced too.*
+
 ## Features
 
 - **Inventory and playbooks** - device groups and hosts, Python playbooks, live job output over WebSocket.
@@ -155,6 +167,7 @@ A new file under `docs/` must be added to `PAGES` in
 - [docs/floor-plan.md](docs/floor-plan.md) - sites, floors and placing hosts on a plan
 - [docs/network-tools.md](docs/network-tools.md) - MAC tracking and traffic analysis
 - [docs/jobs.md](docs/jobs.md) - launching and watching jobs; tasks, instruction sets, credentials and secrets
+- [docs/command-runner.md](docs/command-runner.md) - read-only show commands on many devices, two runs compared
 - [docs/config-backups-and-drift.md](docs/config-backups-and-drift.md) - backup policies, search, restore and drift detection
 - [docs/compliance.md](docs/compliance.md) - compliance profiles, rules, scans and findings
 - [docs/change-management.md](docs/change-management.md) - how risk analysis, deployments and maintenance windows fit together

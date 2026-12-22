@@ -41,6 +41,15 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True for a 403 or 404: the record is not there for this user (not in
+ * their groups, or the feature is not open to them). A page says so
+ * plainly instead of showing the raw error.
+ */
+export function isNotAvailable(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+
 // Turn a FastAPI error `detail` into a human string. FastAPI request
 // validation (422) returns `detail` as an array of {loc, msg, type} objects;
 // String()-ing that yields "[object Object],[object Object]". Flatten it to

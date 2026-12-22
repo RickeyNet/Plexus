@@ -1,4 +1,5 @@
-import type { DhcpPool, DhcpPoolLevel, DhcpPoolSample } from '@/api/dhcpPools';
+import type { DhcpPool, DhcpPoolLevel, DhcpPoolSample, DhcpPoolThresholds } from '@/api/dhcpPools';
+import { formatBackendDateTime } from '@/lib/datetime';
 import type { TimeSeriesPoint } from '@/lib/echart';
 import type { Tone } from '@/lib/severity';
 
@@ -26,6 +27,47 @@ export function dhcpPoolWhere(pool: Pick<DhcpPool, 'hostname' | 'device_name' | 
   const device = pool.hostname || pool.device_name;
   if (pool.site && pool.site !== device) return device ? `${device} · ${pool.site}` : pool.site;
   return device;
+}
+
+/**
+ * Why a pool is at its level (monitoring-ux rule 2), empty for an OK pool:
+ * what was measured against which threshold, and since when. A pool held at
+ * a level by the hysteresis, or under the minimum size, says so.
+ */
+export function dhcpPoolReason(
+  pool: Pick<DhcpPool, 'level' | 'utilization_pct' | 'free' | 'size' | 'level_since'>,
+  thresholds: Pick<DhcpPoolThresholds, 'warning_pct' | 'critical_pct' | 'min_free' | 'min_size'> | undefined,
+): string {
+  if (pool.level !== 'warning' && pool.level !== 'critical') return '';
+  const pct = `${pool.utilization_pct.toFixed(1)}% used`;
+  const since = pool.level_since ? ` since ${formatBackendDateTime(pool.level_since)}` : '';
+  if (!thresholds) return `${pct}${since}`;
+  let why: string;
+  if (pool.size < Math.max(1, thresholds.min_size)) {
+    why = `no free address in a pool under the ${thresholds.min_size}-address minimum size`;
+  } else if (pool.level === 'critical' && pool.utilization_pct >= thresholds.critical_pct) {
+    why = `${pct}, at or over the critical ${thresholds.critical_pct}%`;
+  } else if (pool.level === 'critical' && thresholds.min_free > 0 && pool.free < thresholds.min_free) {
+    why = `${pool.free} free, under the minimum of ${thresholds.min_free} free`;
+  } else if (pool.level === 'warning' && pool.utilization_pct >= thresholds.warning_pct) {
+    why = `${pct}, at or over the warning ${thresholds.warning_pct}%`;
+  } else {
+    // Back under the threshold but not yet past the hysteresis.
+    const bar = pool.level === 'critical' ? thresholds.critical_pct : thresholds.warning_pct;
+    why = `${pct}, held at ${pool.level} until it falls well under ${bar}%`;
+  }
+  return `${why}${since}`;
+}
+
+/** The level of a `?dhcp_level=` link, or null when it names none. */
+export function parseDhcpLevel(value: string | null): DhcpPoolLevel | null {
+  return value === 'ok' || value === 'warning' || value === 'critical' ? value : null;
+}
+
+/** The pool id of a `?pool=` link, or null when it is not one. */
+export function parsePoolId(value: string | null): number | null {
+  if (!value || !/^\d{1,12}$/.test(value)) return null;
+  return Number(value);
 }
 
 /** The pools whose name, subnet, VLAN, device or site holds `text`, at `level` ('' for any). */

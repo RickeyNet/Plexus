@@ -18,7 +18,8 @@ const REACH_BADGE: Record<NodeMonitoringMark['reach'], { label: string; tone: 'd
 /**
  * A device's monitoring state at the top of its details pane while the
  * status overlay is on: its state, open alerts and mutes as badges, one line
- * per fact, and a link to the device's alerts.
+ * per fact, a link to the device page (or the integration device's entity
+ * view), which says why it is flagged, and a link to its alerts.
  */
 export function MonitoringSummary({ mark }: Props) {
   const reach = REACH_BADGE[mark.reach];
@@ -41,6 +42,7 @@ export function MonitoringSummary({ mark }: Props) {
         {mark.lines.map((line) => (
           <div key={line}>{line}</div>
         ))}
+        <Link to={mark.detailHref}>{mark.detailLabel}</Link>
         {mark.alertsHref && <Link to={mark.alertsHref}>{mark.alertsLabel}</Link>}
       </div>
     </div>

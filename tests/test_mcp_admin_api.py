@@ -39,7 +39,8 @@ def test_create_returns_plaintext_once(monkeypatch, request):
     listing = admin.get(TOKENS)
     assert data["token"] not in listing.text
     body = listing.json()
-    assert "audit" in body["categories"] and len(body["categories"]) == 8
+    assert body["categories"] == list(mcp_auth.CATEGORIES)
+    assert {"audit", "ipam"} <= set(body["categories"]) and len(body["categories"]) == 9
     assert body["expiry_default_days"] == mcp_auth.TOKEN_DEFAULT_DAYS
     assert body["expiry_max_days"] == mcp_auth.TOKEN_MAX_DAYS
     (record,) = body["tokens"]

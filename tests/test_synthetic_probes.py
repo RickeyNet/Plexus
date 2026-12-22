@@ -41,10 +41,13 @@ NOW = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
 def _quiet(monkeypatch):
     """Loops idle (monitoring off), no cooldown, and recorders for the
     alert-created hook and the notification channels."""
-    sent: dict[str, list[dict]] = {"hook": [], "channels": []}
+    sent: dict[str, list[dict]] = {"hook": [], "channels": [], "resolved": []}
 
     async def _hook(alert: dict) -> None:
         sent["hook"].append(alert)
+
+    async def _resolved(alert: dict) -> None:
+        sent["resolved"].append(alert)
 
     async def _channels(event: dict) -> None:
         sent["channels"].append(event)
@@ -52,6 +55,7 @@ def _quiet(monkeypatch):
     monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", False)
     monkeypatch.setitem(state.MONITORING_CONFIG, "default_cooldown_minutes", 0)
     monkeypatch.setattr(db_monitoring, "_alert_created_hook", _hook)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _resolved)
     monkeypatch.setattr(topology_availability.notification_channels, "on_alert_created", _channels)
     return sent
 
@@ -629,17 +633,27 @@ async def test_a_host_linked_probe_raises_after_n_failures_and_resolves(monkeypa
     assert daily[0]["latency_count"] == 1 and daily[0]["latency_sum"] == 10.0 and daily[0]["latency_sum_sq"] == 100.0
 
 
-async def test_a_hostless_probe_goes_to_the_channels(monkeypatch, _quiet):
+async def test_a_hostless_probe_raises_an_alert_with_no_host_and_resolves_it(monkeypatch, _quiet):
+    """MC-07: the alert of a probe with no inventory host is a monitoring
+    alert about the probe, listed under Alerts; recovery resolves it and
+    sends a recovery notice."""
     await db.init_db()
     probe = await _create(None, failures_to_alert=1, severity="warning")
     await _run(monkeypatch, probe["id"], _down("timeout"))
-    assert len(_quiet["channels"]) == 1 and _quiet["hook"] == []
-    event = _quiet["channels"][0]
+    assert len(_quiet["hook"]) == 1 and _quiet["channels"] == []
+    event = _quiet["hook"][0]
     assert event["host_id"] is None and event["metric"] == "probe_down" and event["severity"] == "warning"
     assert event["dedup_key"] == f"probe:{probe['id']}:down" and event["hostname"] == "Portal"
+    assert event["subject_kind"] == "probe" and event["subject_ref"] == str(probe["id"])
+    (row,) = await db.get_monitoring_alerts(acknowledged=False, search="Portal")
+    assert row["host_id"] is None and row["hostname"] is None and row["subject_name"] == "Portal"
     await _run(monkeypatch, probe["id"], _down("timeout"))
+    assert len(_quiet["hook"]) == 1  # no repeat
     await _run(monkeypatch, probe["id"], _up())
-    assert len(_quiet["channels"]) == 1  # no repeat, no recovery message
+    assert await db.get_monitoring_alerts(acknowledged=False, search="Portal") == []
+    (notice,) = _quiet["resolved"]
+    assert notice["event"] == "resolved" and notice["dedup_key"] == f"probe:{probe['id']}:down"
+    assert notice["subject_name"] == "Portal" and notice["resolved_by"].startswith("auto-resolved")
 
 
 async def test_a_suppression_holds_the_alert(monkeypatch):

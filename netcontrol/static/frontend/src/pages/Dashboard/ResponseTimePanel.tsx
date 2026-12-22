@@ -64,7 +64,7 @@ export function ResponseTimePanel() {
           hint="Samples are recorded each time a device is polled."
         />
       ) : (
-        <TimeSeriesChart series={series} area yAxisName="ms" unit=" ms" height={PANEL_BODY_HEIGHT} />
+        <TimeSeriesChart series={series} downloadName="Response time" area yAxisName="ms" unit=" ms" height={PANEL_BODY_HEIGHT} />
       )}
     </div>
   );

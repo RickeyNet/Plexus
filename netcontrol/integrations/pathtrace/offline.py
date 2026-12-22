@@ -54,6 +54,7 @@ MODULES = (
     "netcontrol/integrations/meraki/dhcp_subnets.py",
     "netcontrol/integrations/meraki/forwarding.py",
     "netcontrol/integrations/meraki/normalize.py",
+    "netcontrol/integrations/meraki/radios.py",
     "netcontrol/integrations/meraki/subnets.py",
     "netcontrol/integrations/meraki/wireless.py",
     "netcontrol/integrations/pathtrace/__init__.py",
@@ -62,9 +63,11 @@ MODULES = (
     "netcontrol/integrations/pathtrace/engine.py",
     "netcontrol/integrations/pathtrace/model.py",
     "netcontrol/integrations/pathtrace/offline.py",
+    "netcontrol/integrations/pathtrace/policy_routes.py",
     "netcontrol/integrations/pathtrace/ports.py",
     "netcontrol/integrations/pathtrace/services.py",
     "netcontrol/integrations/traffic.py",
+    "netcontrol/prefix_index.py",
 )
 
 # Cloud provider -> the routes and filtering rules engine Path Mode asks.
@@ -115,11 +118,14 @@ def export_trace(trace: dict[str, Any], node_ids: set[str], edge_ids: dict[str, 
     for end in ("source", "destination"):
         if isinstance(out.get(end), dict):
             out[end]["node"] = node(out[end].get("node"))
-    for direction in ("request", "reply"):
-        for each in (out.get(direction) or {}).get("hops") or []:
-            each["node"] = node(each.get("node"))
-            gid = each.get("edge")
-            each["edge"] = edge_ids.get(str(gid)) if gid is not None else None
+    for name in ("request", "reply"):
+        direction = out.get(name) or {}
+        # The path shown and the other equal-cost ones.
+        for path in (direction, *(direction.get("paths") or [])):
+            for each in path.get("hops") or []:
+                each["node"] = node(each.get("node"))
+                gid = each.get("edge")
+                each["edge"] = edge_ids.get(str(gid)) if gid is not None else None
     return out
 
 
@@ -133,13 +139,15 @@ def trace(
     protocol: str = "",
     port: int | None = None,
     destination_app: str | None = None,
+    source_user: str | None = None,
     node_ids: set[str],
     edge_ids: dict[str, str],
 ) -> dict[str, Any]:
     """One direction of a leg as the export carries it: the trace in the
     export's ids, or why there is none. ``destination_app`` names an
     application or domain the flow is for (``Tracer.trace``); with no
-    ``destination`` its address is not known, as nothing is looked up here."""
+    ``destination`` its address is not known, as nothing is looked up here.
+    ``source_user`` names the user the flow is from (``Tracer.trace``)."""
     try:
         found = tracer.trace(
             source,
@@ -149,6 +157,7 @@ def trace(
             protocol=protocol,
             port=port,
             destination_app=destination_app,
+            source_user=source_user,
         )
     except ValueError as exc:
         return {"applies": False, "traffic": "", "verdict": "unknown", "summary": str(exc)}
@@ -231,7 +240,8 @@ def open_session(path: str) -> Callable[[str], str]:
     """Build the tracer over the inputs JSON at ``path`` and return what the
     file calls for each trace: a request as JSON (``source``, ``destination``,
     ``source_node``, ``destination_node``, ``protocol``, ``port``,
-    ``destination_app``) in, the direction ``trace`` returns as JSON out."""
+    ``destination_app``, ``source_user``) in, the direction ``trace``
+    returns as JSON out."""
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     tracer = build(data)
@@ -243,6 +253,7 @@ def open_session(path: str) -> Callable[[str], str]:
         asked = json.loads(request)
         port = asked.get("port")
         app = asked.get("destination_app")
+        user = asked.get("source_user")
         return json.dumps(
             trace(
                 tracer,
@@ -253,6 +264,7 @@ def open_session(path: str) -> Callable[[str], str]:
                 protocol=str(asked.get("protocol") or ""),
                 port=port if isinstance(port, int) and not isinstance(port, bool) else None,
                 destination_app=str(app) if app not in (None, "") else None,
+                source_user=user if isinstance(user, str) and user.strip() else None,
                 node_ids=node_ids,
                 edge_ids=edge_ids,
             ),

@@ -12,9 +12,11 @@ import { PageHelp } from '@/components/PageHelp';
 import { ProgressBar } from '@/components/ProgressBar';
 import { QueryError } from '@/components/QueryError';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { SegmentedControl } from '@/components/SegmentedControl';
 import { TabBar } from '@/components/TabBar';
 import { useAuthStatus } from '@/api/auth';
 import {
+  type AdvisoryKind,
   type SoftwareAdvisory,
   type SoftwareAlert,
   type SoftwareDevice,
@@ -39,16 +41,25 @@ import { formatBackendDateTime } from '@/lib/datetime';
 import { AdvisoryModal } from './AdvisoryModal';
 import { ConnectivityModal } from './ConnectivityModal';
 import { DeviceHistoryModal } from './DeviceHistoryModal';
+import { BugIdLinks, CveLinks } from './EntryIds';
 import { ImportAdvisoriesModal } from './ImportAdvisoriesModal';
 import { LifecycleTab } from './LifecycleTab';
 import { SettingsModal } from './SettingsModal';
 import { SoftwareEolCard, SoftwareEolChip } from './SoftwareEol';
 import {
+  ADVISORY_KIND_FILTERS,
+  type AdvisoryKindFilter,
   SOFTWARE_EOL_FILTERS,
   type SoftwareTab,
+  advisoriesEmptyText,
+  advisoryKindLabel,
+  affectedVersionsText,
   barWidth,
+  isFieldNotice,
   knownExploitedTitle,
+  matchesAdvisoryKind,
   matchesSoftwareEolFilter,
+  searchMatchText,
   severityLabel,
   severitySourceLabel,
   sourceLabel,
@@ -56,7 +67,7 @@ import {
 
 type ModalState =
   | { kind: 'none' }
-  | { kind: 'advisory'; advisory: SoftwareAdvisory | null }
+  | { kind: 'advisory'; advisory: SoftwareAdvisory | null; entryKind: AdvisoryKind }
   | { kind: 'import' }
   | { kind: 'settings' }
   | { kind: 'connectivity' }
@@ -302,9 +313,10 @@ function VersionsTab() {
     });
 
   const handleDelete = async (adv: SoftwareAdvisory) => {
+    const noun = advisoryKindLabel(adv.kind).toLowerCase();
     const ok = await confirm({
-      title: 'Delete advisory',
-      message: `Delete advisory ${adv.advisory_id}? Its alerts are removed as well.`,
+      title: `Delete ${noun}`,
+      message: `Delete ${noun} ${adv.advisory_id}? Its alerts are removed as well.`,
       confirmLabel: 'Delete',
       confirmVariant: 'danger',
     });
@@ -335,7 +347,9 @@ function VersionsTab() {
             ? 'var(--warning)'
             : undefined,
     },
-    { label: 'Advisories', value: summary?.advisories ?? 0 },
+    // `advisories` counts every catalogue entry: split it so the two cards add up to it.
+    { label: 'Security Advisories', value: Math.max(0, (summary?.advisories ?? 0) - (summary?.field_notices ?? 0)) },
+    { label: 'Field Notices', value: summary?.field_notices ?? 0 },
   ];
 
   return (
@@ -343,12 +357,12 @@ function VersionsTab() {
       <div className="toolbar">
         <input
           type="search"
-          aria-label="Search devices"
+          aria-label="Search devices, advisories, field notices and bug IDs"
           className="form-input form-input-sm"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name, model, serial, site, version"
-          style={{ flex: '1 1 220px', maxWidth: 320 }}
+          placeholder="Search name, model, serial, site, version, CVE or bug ID"
+          style={{ flex: '1 1 260px', maxWidth: 400 }}
         />
         <select
           aria-label="Platform"
@@ -463,7 +477,7 @@ function VersionsTab() {
         guide="Software-Versions-and-Vulnerabilities"
         pageKey="software"
         title="Software Versions & Vulnerability Alerts"
-        text="Every software version Plexus knows - inventory hosts polled by SNMP/SSH, and the Meraki, Cato and Cisco FMC devices of the latest topology collections - in one list, with the version spread per platform, a history of upgrades and downgrades, and alerts when a device runs a version an advisory names. Add advisories by hand, import them, or let Plexus ask Cisco PSIRT about every Cisco version it tracks."
+        text="Every software version Plexus knows - inventory hosts polled by SNMP/SSH, and the Meraki, Cato and Cisco FMC devices of the latest topology collections - in one list, with the version spread per platform, a history of upgrades and downgrades, and alerts when a device runs a version an advisory or Cisco field notice names. Add advisories by hand, import them, or let Plexus ask Cisco PSIRT about every Cisco version it tracks; add field notices by hand or import them. The search also finds CVEs and Cisco bug IDs."
       />
 
       <div className="stack">
@@ -530,6 +544,7 @@ function VersionsTab() {
                 />
                 <AlertsCard
                   alerts={alerts}
+                  search={search}
                   canWrite={canWrite}
                   onAcknowledge={(a) => void handleAcknowledge(a)}
                   isAcknowledging={acknowledging.isPending}
@@ -539,11 +554,13 @@ function VersionsTab() {
                 <SpreadCard spread={spread} />
                 <AdvisoriesCard
                   advisories={advisories}
+                  total={data?.advisories_total}
+                  search={search}
                   canWrite={canWrite}
                   platformLabel={platformLabel}
-                  onAdd={() => setModal({ kind: 'advisory', advisory: null })}
+                  onAdd={(entryKind) => setModal({ kind: 'advisory', advisory: null, entryKind })}
                   onImport={() => setModal({ kind: 'import' })}
-                  onEdit={(advisory) => setModal({ kind: 'advisory', advisory })}
+                  onEdit={(advisory) => setModal({ kind: 'advisory', advisory, entryKind: advisory.kind })}
                   onDelete={handleDelete}
                 />
                 <SoftwareEolCard
@@ -562,6 +579,7 @@ function VersionsTab() {
       {modal.kind === 'advisory' && (
         <AdvisoryModal
           advisory={modal.advisory}
+          defaultKind={modal.entryKind}
           platforms={catalog.filter((p) => p.key !== 'other')}
           severities={severities}
           onClose={() => setModal({ kind: 'none' })}
@@ -736,19 +754,21 @@ function SpreadCard({ spread }: { spread: SoftwarePlatformSpread[] }) {
 
 interface AlertsCardProps {
   alerts: SoftwareAlert[];
+  /** The page's search, '' for none. */
+  search: string;
   canWrite: boolean;
   onAcknowledge: (alert: SoftwareAlert) => void;
   isAcknowledging: (alertId: number) => boolean;
 }
 
-function AlertsCard({ alerts, canWrite, onAcknowledge, isAcknowledging }: AlertsCardProps) {
+function AlertsCard({ alerts, search, canWrite, onAcknowledge, isAcknowledging }: AlertsCardProps) {
   const open = alerts.filter((a) => !a.acknowledged).length;
   return (
     <div className="card">
-      <h3 style={{ margin: '0 0 0.75rem' }}>Vulnerability Alerts</h3>
+      <h3 style={{ margin: '0 0 0.75rem' }}>Software Alerts</h3>
       {alerts.length === 0 ? (
         <p className="text-muted" style={{ margin: 0 }}>
-          No tracked device runs a version an enabled advisory names.
+          No tracked device runs a version an enabled advisory or field notice names.
         </p>
       ) : (
         <>
@@ -767,6 +787,7 @@ function AlertsCard({ alerts, canWrite, onAcknowledge, isAcknowledging }: Alerts
                     {severityLabel(a.severity)}
                     {a.cvss != null ? ` ${a.cvss}` : ''}
                   </SeverityBadge>
+                  <FieldNoticeBadge item={a} />
                   <KnownExploitedBadge item={a} />
                   {a.url ? (
                     <a href={a.url} target="_blank" rel="noreferrer">
@@ -782,6 +803,8 @@ function AlertsCard({ alerts, canWrite, onAcknowledge, isAcknowledging }: Alerts
                     {a.site ? ` · ${a.site}` : ''}
                     {a.fixed_versions.length > 0 ? ` · fixed in ${a.fixed_versions.slice(0, 3).join(', ')}` : ''}
                   </div>
+                  <CveLinks item={a} max={3} search={search} />
+                  <BugIdLinks ids={a.bug_ids} max={3} search={search} />
                   {a.acknowledged && (
                     <div className="text-muted" style={{ fontSize: '0.8em' }}>
                       Acknowledged by {a.acknowledged_by || 'someone'} {formatBackendDateTime(a.acknowledged_at, 'Never')}
@@ -817,38 +840,111 @@ function KnownExploitedBadge({ item }: { item: SoftwareAdvisory | SoftwareAlert 
   );
 }
 
+/** Marks a field notice's row; security advisories carry no marker. */
+function FieldNoticeBadge({ item }: { item: SoftwareAdvisory | SoftwareAlert }) {
+  if (!isFieldNotice(item)) return null;
+  return (
+    <Badge tone="info" size="sm" title="Cisco field notice" style={{ marginRight: '0.4rem' }}>
+      Field notice
+    </Badge>
+  );
+}
+
 interface AdvisoriesCardProps {
   advisories: SoftwareAdvisory[];
+  /** The catalogue size before the search filter. */
+  total: number | undefined;
+  /** The page's search, '' for none. */
+  search: string;
   canWrite: boolean;
   platformLabel: (key: string) => string;
-  onAdd: () => void;
+  onAdd: (kind: AdvisoryKind) => void;
   onImport: () => void;
   onEdit: (advisory: SoftwareAdvisory) => void;
   onDelete: (advisory: SoftwareAdvisory) => void;
 }
 
-function AdvisoriesCard({ advisories, canWrite, platformLabel, onAdd, onImport, onEdit, onDelete }: AdvisoriesCardProps) {
+function AdvisoriesCard({
+  advisories,
+  total,
+  search,
+  canWrite,
+  platformLabel,
+  onAdd,
+  onImport,
+  onEdit,
+  onDelete,
+}: AdvisoriesCardProps) {
+  const [kindFilter, setKindFilter] = useState<AdvisoryKindFilter>('all');
+  const searching = search.trim() !== '';
+  const shown = advisories.filter((adv) => matchesAdvisoryKind(adv, kindFilter));
+  const fieldNotices = advisories.filter(isFieldNotice).length;
+  const counts: Record<AdvisoryKindFilter, number> = {
+    all: advisories.length,
+    advisory: advisories.length - fieldNotices,
+    'field-notice': fieldNotices,
+  };
   return (
     <div className="card">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-        <h3 style={{ margin: 0 }}>Advisories</h3>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '0.5rem',
+          marginBottom: '0.75rem',
+        }}
+      >
+        <div>
+          <h3 style={{ margin: 0 }}>Advisories &amp; Field Notices</h3>
+          {searching && (
+            <div className="text-muted" style={{ fontSize: '0.88em', marginTop: '0.2rem' }}>
+              {searchMatchText(advisories.length, total)}
+            </div>
+          )}
+        </div>
         {canWrite && (
           <div style={{ display: 'flex', gap: '0.4rem' }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onImport}>
               Import
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onAdd}>
-              + Add
-            </button>
+            <Menu
+              label="Add to the catalogue"
+              width={280}
+              trigger={
+                <button type="button" className="btn btn-primary btn-sm">
+                  + Add ▾
+                </button>
+              }
+            >
+              <MenuItem onSelect={() => onAdd('advisory')} description="A vendor security advisory and its CVEs">
+                Security advisory
+              </MenuItem>
+              <MenuItem onSelect={() => onAdd('field-notice')} description="A Cisco field notice, such as FN74035">
+                Field notice
+              </MenuItem>
+            </Menu>
           </div>
         )}
       </div>
-      {advisories.length === 0 ? (
+      {advisories.length > 0 && (
+        <div style={{ marginBottom: '0.5rem' }}>
+          <SegmentedControl
+            aria-label="Kind of entry"
+            size="xs"
+            options={ADVISORY_KIND_FILTERS.map((f) => ({ key: f.key, label: `${f.label} (${counts[f.key]})` }))}
+            value={kindFilter}
+            onChange={setKindFilter}
+          />
+        </div>
+      )}
+      {shown.length === 0 ? (
         <p className="text-muted" style={{ margin: 0 }}>
-          No advisories yet. Add one, import a list, or sync Cisco PSIRT.
+          {advisoriesEmptyText({ searching, filter: kindFilter, anyListed: advisories.length > 0 })}
         </p>
       ) : (
-        advisories.map((adv) => (
+        shown.map((adv) => (
           <div key={adv.advisory_id} style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'flex-start' }}>
               <div style={{ minWidth: 0 }}>
@@ -860,6 +956,7 @@ function AdvisoriesCard({ advisories, canWrite, platformLabel, onAdd, onImport, 
                   {severityLabel(adv.severity)}
                   {adv.cvss != null ? ` ${adv.cvss}` : ''}
                 </SeverityBadge>
+                <FieldNoticeBadge item={adv} />
                 <KnownExploitedBadge item={adv} />
                 {adv.url ? (
                   <a href={adv.url} target="_blank" rel="noreferrer">
@@ -880,9 +977,10 @@ function AdvisoriesCard({ advisories, canWrite, platformLabel, onAdd, onImport, 
                   {' · '}
                   {sourceLabel(adv.source)}
                   {' · affects '}
-                  {adv.affected_versions.slice(0, 4).join(', ')}
-                  {adv.affected_versions.length > 4 ? ` +${adv.affected_versions.length - 4}` : ''}
+                  {affectedVersionsText(adv.affected_versions, 4)}
                 </div>
+                <CveLinks item={adv} max={4} search={search} />
+                <BugIdLinks ids={adv.bug_ids} max={4} search={search} />
               </div>
               {canWrite && (
                 <div style={{ display: 'flex', gap: '0.3rem', flexShrink: 0 }}>

@@ -46,6 +46,8 @@ export interface RemediationHost {
   /** Lines of its latest config backup the fix touches (secrets masked); null with no backup. */
   config_lines: string[] | null;
   config_captured_at: string | null;
+  /** With `commands_per_host`: what the fix pushes to this host; null when its config is not known here. */
+  commands: string[] | null;
 }
 
 export interface RemediationHostsResponse {
@@ -53,6 +55,8 @@ export interface RemediationHostsResponse {
   profile_name: string;
   rule: RemediationRule;
   can_edit_commands: boolean;
+  /** The fix is fitted to each host (its VTY blocks): see the host's `commands`. */
+  commands_per_host: boolean;
   hosts: RemediationHost[];
 }
 

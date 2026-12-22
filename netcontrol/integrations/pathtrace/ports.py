@@ -338,6 +338,25 @@ def combine(a: Ports, b: Ports) -> Ports:
     return Ports(a.asked, segments)
 
 
+def across(sets: list[Ports]) -> Ports:
+    """The ports let through when the traffic may take any one of several
+    equal-cost paths, one set per path: a port every path treats alike keeps
+    its status, one a path cannot decide is unknown, any other is partial."""
+    first = sets[0]
+    segments: dict[str, tuple[Segment, ...]] = {}
+    for protocol in first.segments:
+        rows = [each.segments.get(protocol, ()) for each in sets]
+        bounds = sorted({s[0] for row in rows for s in row} | {s[1] + 1 for row in rows for s in row})
+        found: list[Segment] = []
+        for low, nxt in zip(bounds, bounds[1:], strict=False):
+            statuses = {s[2] for row in rows for s in row if s[0] <= low <= s[1]}
+            if statuses:
+                status = statuses.pop() if len(statuses) == 1 else UNKNOWN if UNKNOWN in statuses else PARTIAL
+                found.append((low, nxt - 1, status))
+        segments[protocol] = _normalise(found)
+    return Ports(first.asked, segments)
+
+
 def status_of(ports: Ports, protocol: str, port: int | None = None) -> str:
     """The status of one port (ICMP, or ``None``: the first one asked about)."""
     segments = ports.segments[protocol]

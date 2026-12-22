@@ -35,13 +35,14 @@ _HELD_SQL = "CASE WHEN acknowledged = 1 THEN 1 ELSE 0 END"
 async def count_open_alerts_by_host() -> list[dict]:
     """``{"host_id", "severity", "held", "count"}`` rows: how many open
     alerts each host has of each severity, unacknowledged (``held`` 0) and
-    acknowledged but not cleared (``held`` 1)."""
+    acknowledged but not cleared (``held`` 1). Alerts with no host are
+    not counted."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             f"""SELECT host_id, severity, {_HELD_SQL} AS held, COUNT(*) AS count
                 FROM monitoring_alerts
-                WHERE {_OPEN_OR_HELD_SQL}
+                WHERE {_OPEN_OR_HELD_SQL} AND host_id IS NOT NULL
                 GROUP BY host_id, severity, {_HELD_SQL}"""  # nosec B608 - fixed clauses only
         )
         return [
@@ -70,7 +71,7 @@ async def list_open_interface_alerts(metrics: Iterable[str]) -> list[dict]:
         cursor = await db.execute(
             f"""SELECT host_id, dedup_key, severity, {_HELD_SQL} AS held
                 FROM monitoring_alerts
-                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks})""",  # nosec B608 - placeholders only
+                WHERE {_OPEN_OR_HELD_SQL} AND host_id IS NOT NULL AND metric IN ({marks})""",  # nosec B608 - placeholders only
             tuple(wanted),
         )
         return [

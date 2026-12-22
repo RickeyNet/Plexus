@@ -3,19 +3,24 @@
 Star re-exported by routes/database.py so the ``routes.database`` facade
 keeps its full public surface.
 
-Table: migrations 0119 and 0138 (``syslog_alert_rules``). The rule logic
+Table: migrations 0119, 0138 and 0207 (``syslog_alert_rules``). The rule logic
 (the built-in rules, matching, validation, the in-memory cache and the
 engine) lives in ``netcontrol.syslog_rules`` and ``netcontrol.trap_rules``;
 the API in ``netcontrol.routes.syslog_rules``. A row with an empty
 ``builtin_key`` is a custom rule of its ``source``: ``syslog``, or ``trap``
 (a custom SNMP trap rule, whose varbind conditions and instance are the
-JSON ``trap_match``); a row with one only overrides ``enabled`` and
-``severity`` of that built-in rule. The custom rule writers take the
+JSON ``trap_match``); a row with one only overrides ``enabled``,
+``severity`` and the scope and channels of that built-in rule. Both carry a
+scope (``host_id``, ``group_id``: None for any) and ``channel_ids`` (a
+list; stored as JSON text). The custom rule writers take the
 ``source`` they work on, so a syslog route never reaches a trap rule and
 the reverse. ``list_syslog_messages_since`` reads the stored syslog
 messages (``trap_syslog_events``), or the stored traps, for the restart
 restore and the activity analysis (``netcontrol.syslog_activity``);
-``get_stored_trap_event`` one stored trap (the trap rule test).
+``get_stored_trap_event`` one stored trap (the trap rule test);
+``get_event_with_host`` one stored message or trap and
+``list_event_rule_alerts`` the syslog, trap and security event alerts open
+in a span (the alert of each event, ``netcontrol.event_alerts``).
 
 Timestamps are UTC ``YYYY-MM-DD HH:MM:SS`` text.
 """
@@ -24,6 +29,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from typing import Any
 
 import routes.database as _dbcore
 from routes.db.custom_fields import _now
@@ -33,8 +39,10 @@ from routes.db.inventory import group_ids_condition
 __all__ = [
     "create_syslog_alert_rule",
     "delete_syslog_alert_rule",
+    "get_event_with_host",
     "get_stored_trap_event",
     "get_syslog_alert_rule",
+    "list_event_rule_alerts",
     "list_syslog_alert_rules",
     "list_syslog_messages_since",
     "set_syslog_builtin_override",
@@ -54,7 +62,12 @@ _CUSTOM_FIELDS = (
     "threshold_window_seconds",
     "auto_resolve_minutes",
     "trap_match",
+    "host_id",
+    "group_id",
+    "channel_ids",
 )
+# What a built-in rule's override row sets besides ``enabled`` and ``severity``.
+ROUTING_FIELDS = ("host_id", "group_id", "channel_ids")
 
 
 def _trap_match(raw: object) -> dict:
@@ -64,6 +77,19 @@ def _trap_match(raw: object) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _channel_ids(raw: object) -> list[str]:
+    """The stored ``channel_ids`` JSON as a list of ids ([] when empty or unreadable)."""
+    try:
+        value = json.loads(str(raw or "") or "[]")
+    except ValueError:
+        return []
+    return [str(c) for c in value if str(c).strip()] if isinstance(value, list) else []
+
+
+def _id(raw: Any) -> int | None:
+    return int(raw) if raw is not None else None
 
 
 def _rule(row: dict) -> dict:
@@ -81,6 +107,9 @@ def _rule(row: dict) -> dict:
         "auto_resolve_minutes": int(row["auto_resolve_minutes"] or 0),
         "source": row.get("source") or "syslog",
         "trap_match": _trap_match(row.get("trap_match")),
+        "host_id": _id(row.get("host_id")),
+        "group_id": _id(row.get("group_id")),
+        "channel_ids": _channel_ids(row.get("channel_ids")),
         "created_by": row["created_by"] or "",
         "created_at": row["created_at"] or "",
         "updated_at": row["updated_at"] or "",
@@ -93,6 +122,8 @@ def _written(values: dict) -> dict:
         out["enabled"] = 1 if out["enabled"] else 0
     if "trap_match" in out:
         out["trap_match"] = json.dumps(out["trap_match"] or {}, sort_keys=True)
+    if "channel_ids" in out:
+        out["channel_ids"] = json.dumps([str(c) for c in out["channel_ids"] or []])
     out["updated_at"] = _now()
     return out
 
@@ -154,12 +185,22 @@ async def delete_syslog_alert_rule(rule_id: int, *, source: str = "syslog") -> d
 
 
 async def set_syslog_builtin_override(
-    builtin_key: str, enabled: bool, severity: str, user: str = "", *, source: str = "syslog"
+    builtin_key: str,
+    enabled: bool,
+    severity: str,
+    user: str = "",
+    *,
+    source: str = "syslog",
+    routing: dict | None = None,
 ) -> dict:
     """Store the ``enabled`` / ``severity`` override of a built-in rule of
-    ``source`` (one row per built-in, created on its first change)."""
+    ``source`` (one row per built-in, created on its first change), and
+    ``routing``'s ``host_id``, ``group_id`` and ``channel_ids`` when given."""
     rows = await _select(_SELECT + " WHERE builtin_key = ?", (builtin_key,))
     values = {"enabled": 1 if enabled else 0, "severity": severity, "updated_at": _now()}
+    if routing is not None:
+        written = _written({k: routing[k] for k in ROUTING_FIELDS if k in routing})
+        values.update({k: written[k] for k in ROUTING_FIELDS if k in written})
     if rows:
         await _update("syslog_alert_rules", int(rows[0]["id"]), values, ValueError("The rule could not be saved."))
         rule_id = int(rows[0]["id"])
@@ -237,3 +278,58 @@ async def get_stored_trap_event(event_id: int) -> dict | None:
         (int(event_id),),
     )
     return rows[0] if rows else None
+
+
+async def get_event_with_host(event_id: int) -> dict | None:
+    """One stored syslog message or trap of ``trap_syslog_events`` (every
+    column) with its inventory host's ``hostname`` and ``ip_address`` (None
+    for an unknown source); None when no event has the id."""
+    rows = await _select(
+        """SELECT e.*, h.hostname, h.ip_address
+           FROM trap_syslog_events e
+           LEFT JOIN hosts h ON h.id = e.host_id
+           WHERE e.id = ?""",
+        (int(event_id),),
+    )
+    return rows[0] if rows else None
+
+
+async def list_event_rule_alerts(
+    alert_types: Iterable[str],
+    since: str,
+    until: str,
+    *,
+    host_ids: Iterable[int] | None = None,
+    dedup_keys: Iterable[str] | None = None,
+    limit: int = 2000,
+) -> list[dict]:
+    """The monitoring alerts of ``alert_types`` (``syslog`` and ``trap``
+    rule alerts, ``security_event`` alerts) that were open at some time
+    between ``since`` and ``until`` (stored timestamps,
+    ``YYYY-MM-DD HH:MM:SS``): raised at or before ``until`` and last seen
+    at or after ``since``; only those of ``host_ids`` and of ``dedup_keys``
+    when given (an empty one: none). Each: ``id``, ``host_id``,
+    ``alert_type``, ``metric``, ``dedup_key``, ``severity``,
+    ``acknowledged``, ``created_at``, ``last_seen_at``, ``cleared_at``."""
+    types = sorted({str(t) for t in alert_types})
+    clauses = [f"alert_type IN ({', '.join('?' for _ in types)})", "created_at <= ?", "last_seen_at >= ?"]
+    params: list = [*types, str(until), str(since)]
+    for column, values in (("host_id", host_ids), ("dedup_key", dedup_keys)):
+        if values is None:
+            continue
+        wanted = sorted({int(v) if column == "host_id" else str(v) for v in values})
+        if not wanted:
+            return []
+        clauses.append(f"{column} IN ({', '.join('?' for _ in wanted)})")
+        params.extend(wanted)
+    if not types:
+        return []
+    params.append(int(limit))
+    return await _select(
+        f"""SELECT id, host_id, alert_type, metric, dedup_key, severity, acknowledged,
+                   created_at, last_seen_at, cleared_at
+            FROM monitoring_alerts
+            WHERE {" AND ".join(clauses)}
+            ORDER BY id DESC LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+        tuple(params),
+    )

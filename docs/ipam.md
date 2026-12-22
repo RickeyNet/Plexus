@@ -17,7 +17,8 @@ a subnet are described in [Custom fields and tags](custom-fields-and-tags.md).
   Management**.
 - You need the `ipam` feature to see the page.
 - Every change on this page (defining subnets, reservations, allocations,
-  sources, DHCP servers, reconciliation) needs an admin.
+  utilization snapshots, sources, DHCP servers, reconciliation, reach
+  rules) needs an admin.
 - To add an external IPAM source you need its base URL and an API token or
   a user name and password. Supported systems are NetBox, phpIPAM and
   Infoblox.
@@ -34,10 +35,10 @@ badge per holder:
 |---|---|
 | **On-prem** | An inventory device with an interface address in the subnet: a VLAN interface (SVI) or a routed port of a router or switch, read from its backed-up configuration. |
 | **On-prem (inferred)** | Nothing. The /24 (IPv6: /64) is only guessed from inventory hosts that no subnet holds. Listed with **Include Inferred Subnets** only. |
-| **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one. |
-| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection, or the subnet of an appliance's Client VPN or AnyConnect VPN (a VPN pool), read from its Site-to-site VPN local networks (routed mode only; see [Meraki topology](meraki-topology.md#ipam)). |
+| **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one, with a row for each range it holds: every address prefix of an Azure VNet or subnet, every CIDR block of an AWS VPC, the primary and secondary ranges of a GCP subnet, and the IPv6 ranges of each. |
+| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection, the range a VLAN is advertised into the VPN as under VPN subnet translation (its **VPN NAT subnet**), or the subnet of an appliance's Client VPN or AnyConnect VPN (a VPN pool), read from its Site-to-site VPN local networks (routed mode only; see [Meraki topology](meraki-topology.md#ipam)). |
 | **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. An OPNsense firewall's pools are read from its `config.xml` (collected with **Config backup** on): the tunnel networks of its OpenVPN servers, the tunnel addresses of its WireGuard instances and its IPsec mobile pools. |
-| **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range the dynamic IP allocation policy hands remote users (a VPN pool). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
+| **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range Cato hands remote users (a VPN pool): a range of the dynamic IP allocation policy, or the account's default remote user range (entered in the source's settings; Cato's default `10.41.0.0/16` is assumed when it is empty, see [Cato topology](cato-topology.md#ipam)). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
 | **Appgate SDP** | A network range configured for a site (its network subnets and the networks of its Gateways' interfaces), or a network of an IP pool the clients get their tunnel address from (a VPN pool). |
 | **Plexus** | A subnet an admin defined in Plexus with **+ Define Subnet**. |
 | **NetBox**, **phpIPAM**, **Infoblox** | A prefix synced from that external IPAM system. |
@@ -50,8 +51,8 @@ Only configured address space is a subnet. A range that something only
 refers to is never one:
 
 - Of a cloud account only networks (a VPC, a VNet) and their subnets are
-  listed, not the destination of a route or a rule of a security group or
-  of a network ACL.
+  listed, each with every range it holds (IPv4 and IPv6), not the
+  destination of a route or a rule of a security group or of a network ACL.
 - Of a topology collection, static routes, the subnets behind a VPN peer
   and local networks that are only advertised into a VPN are not listed.
   They stay available to the Topology search and Path Mode.
@@ -77,10 +78,17 @@ is two rows.
 
 The controls at the top of the page:
 
-- **Inventory Group** lists only the subnets that hold hosts or device
-  interfaces of one group, and counts only that group's hosts in them.
-  Each subnet still names its other holders, so you see whether a cloud or
-  a site has the range too. **All Groups** lists every subnet.
+- **Source** picks what the list and the export cover:
+  - **All sources** lists every subnet.
+  - Under **Sources**, a holder such as **On-prem**, **AWS**, **Meraki**,
+    **Cato** or **NetBox** lists the subnets that holder has (each with its
+    number of subnets). Tick **Only there** for the subnets that source
+    holds alone, for example the ranges Meraki has that no other source
+    knows.
+  - Under **Inventory groups**, a group lists only the subnets that hold
+    hosts or device interfaces of that group, and counts only its hosts in
+    them. Each subnet still names its other holders, so you see whether a
+    cloud or a site has the range too.
 - **Include Cloud CIDRs** and **Include Topology Subnets** add or remove
   those sources.
 - **Include Inferred Subnets** (off by default) adds a guessed /24 or /64
@@ -89,22 +97,31 @@ The controls at the top of the page:
   [Custom fields and tags](custom-fields-and-tags.md).
 - **Refresh** reloads every panel on the page.
 
-**Used by**, above the subnet list, shows the subnets one source holds:
-choose **AWS**, **Meraki**, **On-prem** or any other holder in the list
-(each with its number of subnets). Tick **Only there** for the subnets that
-source holds alone, for example the ranges Meraki has that no other source
-knows.
+**Reach**, beside the search box, lists only the subnets a site or a cloud
+network holds with one reach: **Routed** (advertised into the site-to-site
+VPN, so the rest of the network routes to it), **Local** (kept at the
+site), **VPN NAT** or **Unknown**, each with its number of subnets. A range
+that is local at some sites and routed at another is in both lists. The
+choice is offered once a site or a cloud network holds a subnet of the
+source. See [Reach rules](#reach-rules).
 
 The search box above the subnet list narrows it as you type:
 
 - An address, such as `192.0.2.10` or `2001:db8::10`, finds every subnet
   that contains it.
-- A range, such as `192.0.2.0/23`, finds the subnets inside it and the ones
-  around it.
+- A range finds the subnets inside it and the ones around it. Write it as
+  a CIDR (`192.0.2.0/23`), as a first and last address (`192.0.2.10-192.0.2.50`,
+  or `192.0.2.10-50` within one /24), or as the leading octets of an IPv4
+  address (`192.0.2` for that /24, `198.51.` for that /16). So a part of a
+  large range, such as one /24 of a /16 VPN pool, finds the pool.
 - Other text is split into words, and each word must appear in the subnet,
   its VRF, VLANs (`vlan 10`), inventory groups, holders (`aws`, `meraki`,
-  `on-prem`), previewed host, cloud resource and site names, or tags. A
-  partial address such as `198.51.` matches as text.
+  `on-prem`), previewed host, cloud resource and site names, or tags.
+  Leading octets also match as text.
+
+When the search names a part of the subnet you then select, the drilldown
+opens with its address filter set to that part: see
+[Inspect a subnet](#inspect-a-subnet).
 
 Host names are searched only within each subnet's preview, so a host beyond
 the preview is not found. The device page links its subnet here, already
@@ -123,20 +140,27 @@ Plexus workbooks: a grey sheet, a header row that stays in view, a filter on
 every column and columns as wide as their text.
 
 - **Subnets** has one row per subnet and VRF, by address: the VLANs, **Used
-  by**, the description, IP version, prefix length, the total, usable,
-  allocated, reserved and available addresses, the percent used, the
+  by**, the description, IP version, prefix length, the total and usable
+  addresses, **Allocated**, **Seen**, **Unrecorded** and **In use** (see
+  [Addresses seen on the network](#addresses-seen-on-the-network)), the
+  reserved and available addresses, the percent used, the
   inventory groups and host count, every cloud resource and every topology
   site that holds the range (the page previews three), the IPAM sources with
-  their status and site, the external allocations, the overlaps, the tags,
+  their status and site, the external allocations, the overlaps, the
+  **Reach** of the sites and VPCs that hold the range ("local at 38, routed
+  at 2"; see [Overlapping ranges](#overlapping-ranges)), the tags,
   and one column per custom field. A cell lists 50 names at most and then
   says how many more there are.
-- **Summary** says when the export was made, what it covers and the counts
-  of the tiles.
+- **Summary** says when the export was made, what it covers, the counts
+  of the tiles (overlapping ranges, VPN conflicts, shadowed ranges, and the
+  shared local ranges and ranges inside cloud networks that are not
+  findings), the addresses seen in the
+  last 7 days and how many of them nothing records.
 
-The export covers the **Inventory Group**, **Include Cloud CIDRs** and
-**Include Topology Subnets** choices. The search box, **Used by** and
-**Filter** do not narrow it: filter the **Used by** column in Excel instead
-(a cell that says only `Meraki` is a subnet no other source holds).
+The export covers the **Source** (with **Only there**), **Include Cloud
+CIDRs**, **Include Topology Subnets** and **Include Inferred Subnets**
+choices, and the **Summary** sheet names them. The search box, **Reach**,
+**Filter** and the summary tiles do not narrow it.
 
 ## Define a subnet
 
@@ -153,6 +177,32 @@ shows with the **Plexus** badge. A VRF name that has no VRF record yet gets one.
 it is the VRF's namespace, or **Global** for no VRF. The same subnet may be
 defined once per namespace and VRF: defining it again in the same namespace
 and VRF is refused, in another VRF or namespace it is a second subnet.
+
+### Take the next free block of a range
+
+To let Plexus pick the subnet, choose **Next free block in a range** at the
+top of the dialog:
+
+1. Enter the **Parent range**, for example `198.51.100.0/22`, and the
+   **Prefix length** of the block you need (empty: the suggested length shown
+   in the box, a `/24` or IPv6 `/64` in a larger range).
+2. Pick the **VRF** and **Namespace**: the subnets IPAM knows in that VRF
+   and namespace take space in the range; those of another VRF or namespace
+   do not. The dialog shows the next free block and the few after it.
+3. Select **Add Next Free Subnet**. Plexus takes the first block still free
+   at that moment and defines it like a typed CIDR (same badge, source,
+   rules and checks). The dialog stays open and names the subnet it defined,
+   so you can take the next one.
+
+A subnet IPAM knows is any row the list can show: device interface subnets,
+host addresses with a stated prefix, Plexus and external IPAM prefixes,
+vendor topology subnets, and cloud VPCs, VNets and subnets. The parent
+range itself, and a larger subnet that holds it, is the space the blocks are
+carved from, not a block in the way. Blocks are aligned to their length: a
+free `/26` starts at `.0`, `.64`, `.128` or `.192`. Reservations and
+allocations do not matter: they lie inside subnets, and a block is free when
+no subnet overlaps it. Everyone with IPAM access sees the free blocks; only
+admins define them.
 
 ## Namespaces
 
@@ -177,30 +227,167 @@ it (a regional internet registry, or a private allocator such as
 RFC 1918) and the date it was added. Aggregates do not overlap. A RIR with
 aggregates cannot be deleted.
 
-The **Aggregates** tab lists each aggregate with how many prefixes are
-inside it and its **utilization**: the share of its addresses the IPAM
-prefixes (of every namespace and source) cover, overlapping prefixes counted
-once. A subnet's drill-down names the aggregate that holds it.
+The **Aggregates** tab lists each aggregate with how many subnets are
+inside it and its **utilization**: the share of its addresses the subnets
+IPAM knows cover (every source the subnet list has: interfaces, host
+prefixes, Plexus and external IPAM prefixes, topology and cloud subnets, of
+every VRF and namespace), overlapping subnets counted once. A subnet's
+drill-down names the aggregate that holds it.
+
+Select an aggregate to see its usage, the Plexus and external IPAM prefixes
+inside it, and **Next free subnet**: choose a **Prefix length** to see the
+first free blocks of that length. In an aggregate every subnet inside it
+takes space, of any VRF or namespace, so the free blocks are exactly the
+addresses its utilization does not count. An admin can enter a **VRF** and
+**Description** and select **Define next free /N** to define the first one
+as a Plexus subnet in one step. Reservations and allocations do not matter
+(see [Take the next free block of a range](#take-the-next-free-block-of-a-range)).
+
+## Reach rules
+
+The **reach** of a range a site holds says whether other sites get to it:
+
+| Reach | Meaning |
+|---|---|
+| **Routed** | The site advertises the range into the site-to-site VPN; other sites route to it. |
+| **Local** | The range stays at the site; no other site reaches it. |
+| **VPN NAT** | The site advertises the range into the VPN under a translated range (VPN subnet translation). Only the platform reports it. |
+| **Unknown** | Nothing says. |
+
+Branches built from one template reuse the same VLANs and subnets at every
+site. Those ranges overlap by design while each stays local; IPAM reads the
+reach of each side to tell them from a range that is really advertised from
+two places.
+
+The platform's own report wins: where it says whether a site advertises a
+range into the VPN (a Meraki network's site-to-site VPN settings), that is
+the range's reach, whatever a rule says. A **reach rule** fills in where the
+platform says nothing: firewall ranges, VPN address pools, and sites whose
+VPN settings were not collected.
+
+For a Meraki network the reach comes from its site-to-site VPN, hub or
+spoke alike: the local networks of its VPN settings, each in or out of the
+VPN, and the subnets its VPN status reports exported (see
+[Meraki topology](meraki-topology.md#ipam)):
+
+- A VLAN, a single LAN, a static route or a switch SVI takes the VPN
+  setting of the most specific of those local networks that holds it. The
+  SVI `192.0.2.64/26` of an L3 switch is routed when the appliance
+  advertises a static route for `192.0.2.0/24`; a VLAN left out of the VPN
+  stays local inside a larger network that is advertised.
+- A range none of them holds is local: the site does not advertise it. A
+  static route none of them holds keeps its own **In VPN** setting.
+- A network with site-to-site VPN off advertises nothing: every range it
+  holds is local. This is read at the next Topology collection.
+- A network with no local networks to read (its VPN settings were not
+  collected and its VPN status lists none) has no reach from the platform
+  (**Unknown** until a rule sets it).
+
+The subnet list shows the reach as a badge under the subnet: **Routed**,
+**Local** or **VPN NAT** for a range one site or cloud network holds (none
+while it is unknown), and the count of each reach for a range several
+hold. **Reach** above the list keeps the subnets of one reach (see
+[Filter the list](#filter-the-list)).
+
+A rule names a subnet, **Every site** or one site, and the reach (**Local**
+or **Routed**):
+
+- A rule covers its subnet and every range inside it, so one rule on the
+  template's larger range (`192.0.2.0/24`) covers every VLAN in it
+  (`192.0.2.0/26`, `192.0.2.64/26` ...).
+- A rule for every site is the template default; a rule naming a site is
+  that site's exception. Of the rules that cover a range, one naming the
+  site wins over one for every site, then the one with the most specific
+  subnet.
+- One rule per subnet and site.
+
+For example, `192.0.2.0/24` **Local** for every site and `192.0.2.64/26`
+**Routed** at Branch 7 make `192.0.2.64/26` routed at Branch 7 and every
+other range of the `/24` local at every site.
+
+The **Reach rules** tab lists the rules with their subnet, site, reach and
+note. An admin selects **Add reach rule** and enters:
+
+- **Subnet**: a network in CIDR form. Host bits are dropped
+  (`192.0.2.5/24` is saved as `192.0.2.0/24`); one address (a `/32` or
+  `/128`) is refused.
+- **Site**: **Every site**, or a site of the latest Topology collections
+  (Meraki networks, Cato sites, firewalls ...). The rule keeps the site's
+  name from when it was saved, and a site that leaves the collections keeps
+  its rules.
+- **Reach**: **Local** or **Routed**.
+- **Note** (optional).
+
+**Edit** changes a rule; **Delete** asks first, naming the rule. Seeing the
+rules needs the `ipam` feature; adding, changing and deleting them needs an
+admin. An account limited to selected inventory groups sees only the rules
+for every site: topology sites belong to no inventory group, and the subnet
+list leaves their subnets out for such an account too.
 
 ## Inspect a subnet
 
 Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
-shows that subnet:
+shows that subnet in the row's VRF. The list has the same range once per
+VRF, and each drill-down lists only the inventory hosts, local and external
+allocations, device interface addresses and ARP sightings of its VRF; a
+DHCP lease, a Meraki client and a cloud resource have no VRF and show only
+in the drill-down without a VRF (the global table). Reserved ranges have no VRF: a range reserved in the
+subnet holds its addresses in every VRF's drill-down.
 
-- The usable address count, and tiles for **Available**, **Allocated** and
-  **Reserved** addresses.
+- The VRF under the subnet ("VRF blue", or "No VRF"), the usable address
+  count, and tiles for **Available**, **In use** (with
+  the allocated count under it), **Seen** (with how many of them nothing
+  records), **Reserved** and **Utilized**: the in-use share of the usable
+  addresses.
 - **Tags and Custom Fields** for the subnet. Admins see an **Edit** button.
-- **Available Address Preview**: the first 20 free addresses.
+- **Available Address Preview**: the first 20 free addresses. An address
+  seen on the network is not free, nor one that next-IP allocation handed
+  out in this VRF and nobody has confirmed yet (until its hold expires).
 - **Reserved Ranges**: each range, its size and its reason.
 - **Allocations**: every address in use, from inventory hosts, local
-  allocations and external IPAM allocations. Each one shows a badge for its
-  source (`inventory`, `local` or `external`) and a **Reserved** badge when
-  it is inside a reserved range. A line "On ..." names the device interfaces
-  that carry the address.
+  allocations, external IPAM allocations and addresses seen on the network
+  that nothing records. Each one shows a badge for its source (`inventory`,
+  `local`, `external` or `seen`) and a **Reserved** badge when it is inside
+  a reserved range. A line "On ..." names the device interfaces that carry
+  the address. An address seen in the last 7 days has a line such as
+  "Seen 2h ago · MAC 00:00:5e:00:53:04 · On access-sw-01 Gi1/0/4 (VLAN 10)":
+  when it was last seen, "(DHCP lease)" when only a lease reported it,
+  "(Meraki client)" when only a Meraki collection's client list had it,
+  the cloud resource that holds it when a cloud discovery found one
+  ("Seen 2h ago (AWS instance web-01)", "(Azure VM app-01)", "(GCP
+  instance db-01)", "(AWS network interface eni-0abc)"), and, for users
+  who also have the `mac-tracking` feature, its MAC address and the switch
+  port that MAC was last learned on. When no inventory
+  switch learned the MAC, an address a Meraki client list had names the
+  Meraki device and port Meraki last saw the client on instead: "On
+  branch-ms-01 port 5 (VLAN 10)", or "On office-ap SSID Example-Guest" for
+  a wireless client. A cloud resource gives no port; its MAC is the cloud
+  interface's when nothing else saw the address. A row only seen on the
+  network is named by its DHCP lease, else by the name the Meraki client
+  reports, else by the cloud resource that holds it. An address a topology
+  collection reported names its holder instead, such as
+  "Seen 2h ago (Cato remote user alex@example.com)", "(Appgate SDP remote
+  user dana.reyes)", "(Cato known host)", "(Cato static host)" or
+  "(Cato static IP allocation alex@example.com)":
+  the row's name is the user's device, the line names the user. Each row has a **History**
+  button: see [Address history](#address-history). The filter box above
+  the list narrows it: an address, a CIDR, a first-last range
+  (`192.0.2.10-50`) or leading octets (`192.0.2`) keep the addresses inside
+  it, and other words match the address, names, group, description, source
+  and the "Seen" line, so a user's name finds the address they hold. The
+  heading counts the rows shown ("Allocations (12 of 340)").
 - **Interface addresses**: device interface addresses in the subnet that no
   allocation lists.
-- **External Prefix Context** and **Cloud Resources** when the subnet comes
-  from those sources.
+- **Utilization trend**: the subnet's use over time, from its utilization
+  snapshots. See [Utilization trend](#utilization-trend).
+- **Prefix records**: the prefix records of the subnet in this VRF, of
+  Plexus and of each external IPAM source, with their tenant.
+- **Cloud Resources**: the cloud networks and subnets that hold exactly
+  this range, such as "AWS VPC prod-core-vpc (Prod)": the provider, VPC,
+  VNet or subnet, its name and its account. Any range of one counts (a
+  secondary CIDR block, another address prefix, an IPv6 range), as in the
+  list. Not shown in a named VRF, nor to a user limited to inventory
+  groups.
 - The aggregate that holds the subnet and how much of it is used, under
   the address counts.
 
@@ -221,48 +408,279 @@ To delete a reservation, select its delete button and confirm.
 3. Select **Add Allocation**.
 
 The allocation is stored in the built-in source with the status `active`,
-and the address is added to the address history.
+in the drill-down's VRF, and the address is added to the address history
+of that VRF. An address can be allocated once per VRF: the same address in
+another VRF's drill-down is a second allocation, and adding it again in the
+same VRF is refused ("... is already allocated"). The address is stored in
+its canonical form, so `2001:DB8::0A` and `2001:db8::a` are one address.
+Allocations added before
+Plexus kept their VRF have none and are listed in the drill-down without a
+VRF.
+
+To remove a local allocation, select the **✕** button (**Remove local
+allocation**) on its row and confirm **Remove**. Only rows with the `local`
+badge have it: inventory hosts, external IPAM allocations and seen
+addresses are removed at their source. The address history records when
+the allocation ended.
+
+### Address history
+
+Select **History** on an address row. The dialog lists who held the
+address, newest first:
+
+- **Host name**: the inventory host or the allocation's hostname.
+- **Source**: **Inventory host** or **Local allocation** (with the admin
+  who added it).
+- **Status**: **Current** while the address is held, **Ended** after.
+- **From** and **Until**, and a **Note** such as "host removed".
+
+The history is read in the row's VRF: the VRF of the host or allocation,
+or the subnet's VRF for a seen address. Select a host name to list every
+address that host name has had, with its VRF; select an address there to
+open its history, and **← Back to ...** to return.
+
+To find who held the address at a moment, enter a date and time (your
+local time) in **Who held it at** and select **Look up**. The answer names
+the holder then, or says nobody held it.
+
+Plexus records history when an inventory host gets, changes or loses its
+address and when a local allocation is added or removed. Addresses from
+external IPAM sources, cloud and topology collections, and seen addresses
+have no history of their own.
+
+### Utilization trend
+
+The **Utilization trend** section draws the in-use percent of the subnet's
+utilization snapshots (in the subnet's VRF) as a line over time, from the
+second snapshot on: the used addresses (inventory hosts, allocations and
+addresses seen on the network, each once) of the usable ones, the figure
+the subnet list shows. Under it is the latest snapshot as text: when it was
+taken, the percent in use, and the used, reserved, pending and free counts
+of the usable addresses. It reads the latest 500 snapshots.
+
+The next line is the [forecast](#forecast): when the subnet reaches the
+critical threshold (for example "Reaches 90% in about 13 days"), "Not
+filling" when its use is flat, falling or no higher than a week ago, or
+that it needs two weeks of snapshots in the last 30 days. An open
+[fill alert](#fill-alerts) shows as a badge next
+to the heading, with its level, since when and why.
+
+Plexus takes snapshots on the schedule set under
+[Utilization snapshots and fill alerts](#utilization-snapshots-and-fill-alerts)
+(every 24 hours by default); the section says how often. Admins can also
+select **Take snapshot** to record the subnet's use now; the trend
+refreshes. Without a snapshot the section says "No snapshots yet."
 
 ## Read the subnet list
 
 | Column | Meaning |
 |---|---|
-| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps; click the overlaps badge to see them. |
-| **Capacity** | Available, allocated and reserved addresses, and the percent used with a bar: amber from 75%, red from 90%. |
+| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids, the number of overlap findings (**2 overlaps**), the reach of a range one site or VPC holds (**Routed**, **Local** or **VPN NAT**; none while it is unknown) and, for a range several sites or VPCs hold, their reach (**local at 38 · routed at 2**); click the overlaps badge or the reach counts to see them in [Overlapping ranges](#overlapping-ranges), or a VLAN badge to open that VLAN on the **VLANs** tab. |
+| **Capacity** | Addresses in use and available; then allocated, seen, unrecorded and reserved; and the percent used with a bar: amber from 75%, red from 90%. |
 | **Groups** | Inventory groups with hosts in the subnet. |
 | **Used by** | Who holds the subnet (see above). |
 | **Preview** | The gateways (device and interface, such as `core-sw-01 (Vlan10)`), a few host names, cloud resources, sites, external sources and free addresses. |
 
 In the list, **allocated** counts the distinct inventory host addresses in
-the subnet. Usable addresses leave out the network and broadcast addresses
-for prefixes shorter than /31. Available is usable minus allocated minus
-reserved. The drill-down also counts local and external allocations.
+the subnet, **seen** the addresses seen on the network and **unrecorded**
+those of them that nothing records (see below). **In use** is the
+inventory host addresses, the IPAM allocations and the seen addresses
+together, each address once; the percent used is its share of the usable
+addresses. Usable addresses leave out the network and broadcast addresses
+for prefixes shorter than /31. Available is usable minus reserved minus the
+in-use addresses outside the reserved ranges. The drill-down of a row
+counts in use, seen, unrecorded, reserved and available the same way, in
+the row's VRF, so its tiles match the row (a host or seen address of a
+more specific subnet aside: the list counts it in that subnet only). The
+allocated count under its **In use** tile is the inventory host and
+allocation addresses outside the reserved ranges.
 
-The tiles at the top of the page:
+### Addresses seen on the network
 
-| Tile | Meaning |
-|---|---|
-| **Tracked Hosts** | Inventory hosts with an address. |
-| **Total Subnets** | All subnet rows. |
-| **Cloud CIDRs**, **Topology Subnets**, **External Subnets**, **On-prem Subnets**, **Local Subnets** | Subnets from each source. |
-| **Duplicate IPs** (red) | Addresses used by hosts in more than one inventory group in the same VRF. |
-| **External Allocations** | Allocations synced from external sources. |
-| **Inventory / Cloud Overlaps** (yellow) | Cloud CIDRs that inventory hosts or a device interface are in too. |
-| **Overlapping Ranges** | Pairs of ranges two owners hold. Red when a pair is a VPN conflict. |
+An address is **seen** when, in the last 7 days, an inventory device's ARP
+table had it (or, for IPv6, its NDP table: OPNsense collections read both),
+a DHCP server reported a lease that holds it, Meraki last saw a client
+with it, or a cloud discovery found a cloud resource that holds it. A lease
+that is free,
+expired, released or a failover peer's backup holds nothing. The ARP tables
+come from MAC tracking collections (IPv4) and OPNsense collections (ARP and
+NDP), the leases from the [DHCP servers](#dhcp-servers) sync and from the
+OPNsense, Cato, Appgate SDP, Cisco FMC, Palo Alto Panorama and Meraki
+collections. A Cato collection's leases are the addresses it found in use:
+the connected remote users' VPN IPs inside a VPN pool, the SDP static IP
+allocations and each site's known and static hosts (see
+[Cato topology](cato-topology.md#addresses-in-use-in-ipam)). An Appgate
+SDP, Cisco FMC or Palo Alto Panorama collection's leases are the tunnel
+addresses of the connected remote access users, in a VPN pool or not
+(Appgate's tunnel IPs, the assigned addresses of FMC's remote access VPN
+sessions, GlobalProtect's virtual IPs); a Meraki collection's are the
+online clients whose address lies in a client VPN pool of their network.
+See the [Appgate](appgate-topology.md#addresses-in-use-in-ipam),
+[FMC](fmc-topology.md#addresses-in-use-in-ipam),
+[Panorama](panorama-topology.md#addresses-in-use-in-ipam) and
+[Meraki](meraki-topology.md#addresses-in-use-in-ipam) guides. The VPN
+clients of an OPNsense firewall are not seen yet: its collection stores no
+lease for them, and a tunnel client is in no ARP table. Plexus does not
+read the NDP tables of other devices yet, so their IPv6 neighbours are not
+seen.
+
+Meraki clients: every Meraki collection with the **Clients (MAC / IP)**
+option (on by default) stores the clients Meraki saw in each network (MAC,
+IPv4 address, global IPv6 address, VLAN, switchport or SSID, the client's
+name and the Meraki device it was last seen on; see
+[MAC addresses](meraki-topology.md#mac-addresses)). A client's addresses
+count as seen for 7 days after the time Meraki last saw it, whatever its
+status, so a Meraki VLAN's subnet counts the addresses its clients use even
+when no inventory device's ARP table holds them. A dual-stack client's IPv4
+and IPv6 addresses are two seen addresses, each in its own subnet, with the
+same name, MAC and device; a client with only an IPv6 address counts too.
+Its link-local address is not stored, and Meraki reports one IPv6 address
+per client, so its other ones (temporary privacy addresses, for example)
+are not seen. The same address in several Meraki
+networks or organizations (reused private ranges) is one seen address; the
+client Meraki saw last names it. An address an ARP or NDP table and a
+Meraki client both had, in any spelling (`2001:db8::10` and
+`2001:DB8:0:0:0:0:0:10`), is one seen address too.
+
+Cloud resources: every AWS, Azure and GCP account discovery stores the
+resources it found (see [Cloud Visibility](cloud-visibility.md)). The
+private addresses of the ones that hold an address count as seen for 7 days
+after the discovery that last found them, whatever their state (a stopped
+instance keeps its private address): an instance's or VM's addresses and
+those of each of its network interfaces, a network interface of its own,
+a NAT gateway, an Azure Firewall, a load balancer, a VPC or private
+endpoint, and the private endpoints of a managed service that reports
+an address (an EFS or FSx file system, an MSK or Redshift cluster, a
+Cloud SQL or Memorystore instance, an Azure application gateway, a GCP
+Private Service Connect endpoint...); a service that reports only a DNS
+name (RDS, ElastiCache, OpenSearch) adds none. So a
+cloud subnet's in-use count and its [fill alerts](#fill-alerts)
+follow the addresses its resources use. Never counted: a public address, a
+range (a GCP alias IP range), a subnet's gateway or the addresses the
+provider keeps for itself, an on-premises peer's address, and an IPv6
+link-local address. The same address in several accounts (reused private
+ranges) is one seen address; the resource discovered last names it. An
+address an ARP table and a cloud resource both had is one seen address,
+named by the resource, with the ARP table's MAC.
+
+A seen address counts in the most specific subnet that holds it, in the VRF
+of the ARP table that had it, as an inventory host does. A lease, a
+Meraki client and a cloud resource have no VRF and count in the global
+table, whether or not the list shows the cloud subnets. An address no
+subnet holds (an IPv6 link-local address, for example) is not counted.
+
+A seen address is **unrecorded** when no inventory host, device interface
+or IPAM allocation has it and no reserved range holds it: a device that is
+on the network but not in any record.
+
+Users limited to some inventory groups see the addresses their groups'
+devices saw, and no DHCP lease, Meraki client or cloud resource.
+
+The tiles at the top of the page. Click one to go to what it counts:
+
+| Tile | Meaning | Click |
+|---|---|---|
+| **Tracked Hosts** | Inventory hosts with an address. | Opens the Inventory page. |
+| **Total Subnets** | All subnet rows. | Lists every subnet. |
+| **Cloud CIDRs**, **Topology Subnets**, **External Subnets**, **On-prem Subnets**, **Local Subnets** | Subnets from each source. | Lists only that source's subnets. |
+| **Duplicate IPs** (red) | Addresses used by hosts in more than one inventory group in the same VRF. | Scrolls to **Duplicate IP Conflicts**. |
+| **External Allocations** | Allocations synced from external sources. | Lists the subnets that hold them. |
+| **Inventory / Cloud Overlaps** (yellow) | Cloud CIDRs that inventory hosts or a device interface are in too. | Lists those subnets. |
+| **Overlapping Ranges** | Overlap findings: VPN conflicts, shadowed ranges and overlaps. Ranges every site keeps local, and site ranges in a VPC or VNet that are no finding, are not counted. Red when one is a VPN conflict. | Scrolls to **Overlapping Ranges** with every finding. |
+
+A tile that narrows the list names the kind above it; **Show all** lists
+every subnet again. The search box and filters still apply.
 
 ### Overlapping ranges
 
-The **Overlapping Ranges** panel lists pairs of ranges held by two sites, or
-by a site and a VPC or VNet. Each pair says whether one range "is the same
-range as" or "contains" the other. A pair is marked **VPN conflict** (red)
-when both ranges are advertised into a VPN, so traffic for one goes to the
-wrong site. Other pairs are marked **Overlap** (yellow). The subnets of
-firewall interfaces are listed but not checked. The panel shows at most 500
-pairs.
+The **Overlapping Ranges** panel lists the ranges that two or more sites, or
+a site and a VPC or VNet, both hold, by the reach of each holder (see
+[Reach rules](#reach-rules)): **routed** when the site advertises the range
+into the site-to-site VPN, **local** when it keeps it at the site, **VPN
+NAT** when it keeps it local and advertises a translated range in its
+place, **unknown** when nothing says. A reach rule sets the reach where the
+platform reports none.
 
-Click a subnet's overlaps badge (**2 overlaps**) in the subnet list to jump
-to the panel with only that subnet's pairs listed. **Show all** lists every
-pair again.
+Branches built from one template hold the same ranges by design: the same
+VLAN 10 range at 40 sites is one entry, not a pair for every two sites.
+Each range several holders share is one row with its kind, the reach of
+its holders (**local at 38 · routed at 2**), a sentence saying what it
+means, and **Holders** to list each holder with its reach (a VPN NAT
+holder names its translated range). The kinds, the first that applies:
+
+| Kind | When | Means |
+|---|---|---|
+| **VPN conflict** (red) | Two or more holders advertise the range into the VPN. | Traffic for the range reaches only one of them. |
+| **Shadowed** (yellow) | One holder advertises it and others keep it local. | The sites that keep it local route it to themselves and can't reach the advertised range. |
+| **Overlap** (yellow) | The reach of a holder is unknown. | Plexus can't tell whether the reuse is safe; a reach rule settles it. |
+| **Shared local** (grey) | Every holder keeps it local (or translates it with VPN NAT). | Template reuse, not a finding. |
+
+After those rows come the ranges inside another holder's range (a
+site's `/26` inside another site's `/24`, or a VPC's `/16`: see below),
+each pair with the same kinds: both advertised is a **VPN conflict**, one
+advertised and one local is **Shadowed**, an unknown reach is an
+**Overlap**, and two local ranges are not listed. The panel lists at most
+500 such pairs, VPN conflicts first, then shadowed, then overlaps, so the
+cap never hides a conflict.
+
+**Cloud networks and their subnets.** The range of a VPC or VNet is
+address space; its subnets are what uses it. A site's range inside a VPC
+or VNet (each of its ranges: every address prefix of an Azure VNet, every
+CIDR block of an AWS VPC, IPv4 and IPv6) is compared with the subnets of
+that network (an AWS subnet's VPC, an Azure subnet's VNet). A GCP VPC
+network has no range of its own: its ranges are those of its subnets, each
+subnet's primary range, its secondary ranges and its IPv6 range, so a
+site's range is compared with a GCP network only where one of its subnets
+uses the addresses:
+
+| The site's range | Listed as |
+|---|---|
+| The site **sits in** the network: every LAN range it holds lies inside the network (its VPN pools and VPN NAT ranges aside), as for a Cato vSocket or Appgate site there, whose ranges are the network's subnets. | Not a finding: "198.51.100.0/26 at Site A sits in VNet hub · cloud subnet app". |
+| The site does not sit in it and the range overlaps a subnet of the network. | A finding of the kinds above, naming the subnet: "Uses the addresses of cloud subnet app (198.51.100.0/26) of VNet hub." |
+| No subnet of the network uses the range. | Not a finding: "... lies in the address space of VPC core; no subnet of it uses these addresses". |
+
+A site that sits in a network stands for it: the network is no holder of a
+range that site holds too (the network's whole range, say), and another
+site's range that overlaps one of that site's ranges is compared with the
+site's range only, not again with the network. Two sites are always
+compared with each other, even when both sit in one large network, and so
+are two networks, and a site's range that holds a whole network (for a GCP
+network: one that holds a whole subnet range). A GCP legacy network has a
+range and no subnets; a site's range inside it is a finding.
+
+Every range checked here is also a row of the subnet list, held by its
+network or subnet: the other address prefixes of a VNet or of an Azure
+subnet, the secondary CIDR blocks of a VPC, the secondary ranges of a GCP
+subnet (the pod and service ranges of a GKE cluster) and the IPv6 ranges.
+Each counts as used in aggregates, utilization snapshots and the next free
+subnet, so a suggested block never lies in one. A finding on a secondary
+range of a GCP subnet names the subnet with that range: "cloud subnet app
+(203.0.113.0/24)". The IPv6 blocks of an AWS VPC are read from the next
+discovery of the account on.
+
+The shared local ranges are listed last, under **Shared local ranges (N)**,
+closed: the expected reuse of a site template. After them, under **Ranges
+inside cloud networks (N)**, closed, come the site ranges in a VPC or VNet
+that are not findings. Only the other kinds count in the **Overlapping
+Ranges** tile and the overlaps badges.
+
+**VPN NAT.** A Meraki VLAN with a **VPN NAT subnet** keeps its own range
+local and advertises the translated range into the VPN. Two sites that
+translate the same VLAN range into different ranges do not conflict. The
+translated range is listed as a subnet of its own (held by **Meraki**,
+named "VPN NAT of VLAN 10 Data (192.0.2.0/26)"), counts as address space in
+use (aggregates, the next free subnet), and is a finding only where another
+holder's range overlaps it.
+
+Only owned ranges are checked: VLANs, single LANs, switch SVIs, network
+ranges, VPN address pools, translated VLAN ranges and cloud networks. The
+subnets of firewall interfaces are listed but not checked, and the same
+range listed twice by one site (its VLAN and the switch SVI) is one holder.
+
+Click a subnet's overlaps badge (**2 overlaps**) or reach badge in the
+subnet list to jump to the panel with only that subnet's findings, shared
+range and ranges inside cloud networks listed. **Show all** lists
+everything again.
 
 ### Duplicate IP conflicts
 
@@ -285,9 +703,9 @@ status, time and message, and its number of subnets and allocations.
 3. Select **Add Source**.
 4. Select **Sync Now** to pull the source's prefixes and allocations.
 
-When you edit a source, enter the token or password again. The field says
-"Leave blank to keep existing", but saving the dialog with it blank clears
-the stored secret today. A stored token or password stays with the address
+When you edit a source, leave **API Token / Password** blank to keep the
+stored one. With **Basic Auth**, a new username is saved only with its
+password: enter both. A stored token or password stays with the address
 it was entered for: an update (also through the API) that changes the
 **Base URL** to another host, port or scheme, or turns **Verify TLS** off,
 without sending the credentials again is refused (`400`, "... cannot be
@@ -296,12 +714,15 @@ The kebab menu on a source has **Reconcile**, **Edit** and **Delete**.
 
 **Scheduled auto-sync** syncs every enabled source on a schedule. Set the
 interval in minutes (5 to 1,440) and select **Save**. The default is on,
-every 30 minutes.
+every 30 minutes. The schedule is saved and survives a restart. A new
+interval applies at once, counted from the last scheduled sync: when that
+much time has already passed, the sync runs right away.
 
 **Push host updates** sends inventory changes to the source. When a host is
 added or edited, or a discovery sync adds or renames one, Plexus writes the
 address and host name to every enabled source with push on. A failed push
-does not stop the inventory change.
+does not stop the inventory change. A source with a **Sync Scope** gets only
+the addresses inside its range (see below).
 
 An OPNsense firewall collected as a Map source with **Config backup** on
 adds a source of provider `opnsense` named `<source name> (OPNsense)`: its
@@ -315,6 +736,44 @@ cannot commit into it. Its menu has **Disable** / **Enable** (a disabled
 source keeps what it holds) and **Delete**. See the OPNsense guide's
 "DNS names and DHCP reservations" section.
 
+### Sync Scope
+
+**Sync Scope** narrows what a sync pulls from a source; empty pulls
+everything. Write `key=value` pairs separated by commas, such as
+`site=site-a, within=192.0.2.0/24`. The dialog shows the keys of the chosen
+provider under the field (`sync_scope_keys` and `sync_scope_hint` of
+`GET /api/ipam/providers`). A value with no key is a site (NetBox), a
+section (phpIPAM) or a network view (Infoblox).
+
+| Provider | Key | Keeps |
+|---|---|---|
+| NetBox | `site=<slug>` | Prefixes of that site (NetBox filter `site`). |
+| NetBox | `tenant=<slug>` | Prefixes of that tenant (`tenant`). |
+| NetBox | `vrf=<name>` | Prefixes and IP addresses of the VRFs with exactly that name (looked up, then `vrf_id`). |
+| NetBox | `within=<cidr>` | Prefixes inside the range (`within_include`) and IP addresses inside it (`parent`). |
+| phpIPAM | `section=<name or id>` | Subnets of that section (`/sections/{id}/subnets/`); a name is matched ignoring case. |
+| phpIPAM | `within=<cidr>` | Subnets inside the range. phpIPAM cannot filter on it: Plexus checks it after the read. |
+| Infoblox | `network_view=<name>` | Networks and IPv4 addresses of that network view (WAPI `network_view`). |
+| Infoblox | `within=<cidr>` | Networks inside the range. WAPI cannot filter on it: Plexus checks it after the read. |
+
+- `within` may repeat (`within=192.0.2.0/24, within=2001:db8::/32`); every
+  other key is given once. A subnet equal to a range counts as inside it.
+  Plexus checks `within` after every read, whatever the provider returned.
+- With a scope, only allocations inside a kept subnet are stored. Without
+  one, every allocation is stored.
+- Saving a source checks its scope. An unknown or repeated key, an empty
+  value, a CIDR that does not parse, or a NetBox site or tenant that is no
+  slug is refused (`400`) with a message naming it, shown under the field.
+  Changing the provider checks the scope against the new provider's keys.
+- A name the provider does not know fails the sync with a message: "NetBox
+  has no VRF named ...", "phpIPAM has no section ...", or "... refused the
+  filter (HTTP 400)" for a site, tenant or network view it rejects.
+- Reconciliation and push keep to the source's range: an address outside
+  it is never reported **Missing in IPAM** and never pushed. The range is
+  the `within` ranges when the scope has only `within`; with a site,
+  tenant, VRF, section or network view, it is the subnets of the source's
+  last sync (an address cannot say which site it belongs to).
+
 ## Reconciliation
 
 Reconciliation compares inventory host addresses with the allocations of
@@ -322,7 +781,7 @@ one source, as of its last sync. Choose **Reconcile** in a source's menu.
 
 | Drift | Meaning |
 |---|---|
-| **Missing in IPAM** | An inventory host has the address; the source does not. |
+| **Missing in IPAM** | An inventory host has the address; the source does not. Only addresses inside a scoped source's range (see [Sync Scope](#sync-scope)). |
 | **Missing in Plexus** | The source has an active allocation; no inventory host has the address. |
 | **Hostname mismatch** | Both have the address with different names. Case is ignored. |
 | **Status mismatch** | An inventory host uses the address; the source marks it `deprecated`, `reserved`, `inactive` or `disabled`. |
@@ -346,16 +805,37 @@ The **DHCP Servers** panel pulls scope use and active leases.
    **Notes**, **Enabled** and **Verify TLS**.
 3. Select **Add Server**, then **Sync** on its row.
 
+When you edit a server, leave **Token / Password** blank to keep the stored
+one; a new **Username** is saved only with its password.
+
 The table shows each server's **Provider**, **Name**, **Status**,
 **Scopes**, **Leases** and **Last Sync**. Enabled servers also sync every 30
 minutes.
 
 An OPNsense firewall added as a Map source appears here on its own, as a
-server of provider `opnsense` named `<source name> (OPNsense)`: every
-collection of the source replaces its leases (ISC, Kea and Dnsmasq) and it
-has no scopes. It has no **Sync** button and cannot be added by hand;
-disable it to stop storing its leases. See
+server of provider **OPNsense** named `<source name> (OPNsense)`: every
+collection of the source replaces its leases (ISC, Kea and Dnsmasq) and its
+scopes (its DHCP ranges). See
 [OPNsense in the Topology Map](opnsense-topology.md#arp-ndp-and-dhcp-leases).
+A Cato account added as a Map source appears the same way, as a server of
+provider **Cato** named `<source name> (Cato)`: every collection replaces
+its leases (the addresses in use: remote users in a VPN pool, SDP static IP
+allocations, site known and static hosts) and its scopes (each site range
+with a DHCP range of its own, each VPN pool). See
+[Cato topology](cato-topology.md#addresses-in-use-in-ipam). So do an
+Appgate SDP collective, a Cisco FMC, a Palo Alto Panorama and a Meraki
+organization added as a Map source, as a server of provider **Appgate
+SDP**, **Cisco FMC**, **Palo Alto Panorama** or **Meraki** named
+`<source name> (<provider>)`: every collection that read who is connected
+replaces its leases (the connected remote access users' tunnel addresses;
+for Meraki, the online clients in a client VPN pool) and its scopes (each
+IPv4 VPN pool). See the
+[Appgate](appgate-topology.md#addresses-in-use-in-ipam),
+[FMC](fmc-topology.md#addresses-in-use-in-ipam),
+[Panorama](panorama-topology.md#addresses-in-use-in-ipam) and
+[Meraki](meraki-topology.md#addresses-in-use-in-ipam) guides. None of
+these servers has a **Sync** button or can be added by hand; disable one to stop storing its leases, and delete it here
+once its source is deleted (deleting the source keeps it).
 
 **Scope Utilization Alerts** lists scopes that are 80% used or more. A scope
 at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**
@@ -366,6 +846,90 @@ at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**
 leases with address, MAC, host name and scope. Unknown leases can be devices
 that discovery has not found.
 
+## Utilization snapshots and fill alerts
+
+Plexus records the use of every subnet on a schedule, forecasts when each
+one fills, and raises an alert when one is nearly full.
+
+The bar under **Scheduled auto-sync** in the **External IPAM Sources** panel
+holds the setting. Admins change it and select **Save**; everyone else sees
+it greyed out.
+
+- **Scheduled utilization snapshots**, **Every _n_ h**: a snapshot of every
+  subnet every 1 to 168 hours. The default is on, every 24 hours.
+- **Subnet fill alerts**, **Warning at** and **Critical at**: the in-use
+  percent that raises a warning (default 80%) and a critical alert (default
+  90%). The warning threshold must be below the critical one.
+- **Forecast warning within _n_ days**: also warn about a subnet the
+  forecast says reaches the critical threshold within that many days
+  (default 30, at most 365; 0 turns it off).
+
+The setting is saved and survives a restart. Plexus checks every 15 minutes
+whether a snapshot is due, counted from the last scheduled snapshot of any
+app process, so a restart does not start the interval again. A new interval
+applies at once: when that much time has already passed, the snapshot runs
+right away.
+
+A snapshot pass records each subnet IPAM lists (device interfaces, host
+addresses stated with a prefix, cloud networks, topology subnets and IPAM
+prefixes), once per VRF, and the /24 (IPv6: /64) guessed for each inventory
+host that none of them holds. Each row counts the subnet's usable
+addresses: **used** (inventory hosts, allocations and
+[seen addresses](#addresses-seen-on-the-network), each once), **reserved**,
+**pending** and **free**. The **in-use percent** is used of usable, as the
+subnet list shows it; `utilization_pct` also counts reserved and pending.
+Snapshots are kept for 365 days: with the default interval, one row per
+subnet and VRF a day.
+
+### Forecast
+
+The forecast projects when the in-use percent of a subnet reaches the
+critical threshold, from its snapshots of the last 30 days:
+
+- It takes the highest in-use percent of each day (UTC) with a snapshot.
+- It needs two weeks of history: snapshots on at least 3 days, the first
+  and the last 14 days or more apart. Before that the subnet has no
+  forecast. The count of a subnet can rise through its first week while
+  Plexus finds the addresses in use on it, which says nothing about its
+  growth.
+- The rate is the median of the rates between every two of those days.
+  One jump (a new source of seen addresses, a batch of new devices) or a
+  weekly rhythm (an office emptier at the weekend) does not change it.
+- A subnet no higher than a week before is not filling, whatever its rate
+  over the 30 days: it rose and stopped.
+
+A subnet that is not filling, or already at the threshold, has no date. The
+IPAM forecast report applies the same rule to `utilization_pct` and its own
+target, and lists a subnet with too little history as `insufficient_data`.
+
+### Fill alerts
+
+After each scheduled pass Plexus judges every subnet:
+
+- **Warning** at or above the warning threshold, or when the forecast
+  reaches the critical threshold within the forecast window.
+- **Critical** at or above the critical threshold.
+- A subnet has one alert per VRF (type and metric `ipam_subnet_full`). A
+  warning that reaches critical is the same alert, raised to critical, and
+  the notification channels hear of it again with an
+  [escalation notice](alert-notification-channels.md#routing). It never drops back to
+  warning; it resolves when the in-use percent is 5 points below the
+  warning threshold (75% by default) and no forecast warning holds.
+- The alert is raised on the subnet's gateway: the inventory device with an
+  interface address in the subnet (the one added first when several are).
+  A subnet with no such device alerts the notification channels only; it
+  has no row under **Monitoring > Alerts**.
+- Not judged: subnets with no usable address, /31 and /32 (IPv6 /127 and
+  /128), and subnets only guessed from host addresses.
+- An acknowledged alert stays acknowledged while the subnet stays full, and
+  is not raised again until it has resolved. An alert suppression of the
+  metric **IPAM Subnet Filling** (on the gateway, its group, or global)
+  keeps new alerts from being raised.
+- Turning the alerts or the snapshots off resolves the open alerts. A
+  subnet IPAM no longer lists resolves its alert at the next pass.
+- **Take snapshot** and `POST /api/ipam/utilization/snapshot` record
+  snapshots but raise or resolve no alert.
+
 ## Rules worth knowing
 
 - **A sync replaces the source's data.** Each sync deletes that source's
@@ -373,31 +937,52 @@ that discovery has not found.
 - **Deleting a source** asks first and removes its prefixes, allocations and
   reconciliation runs. The built-in source cannot be deleted.
 - **Deleting a DHCP server** removes its cached scopes and leases.
-- **The sync schedule is kept in memory.** After a restart it is on, every
-  30 minutes, again.
-- **Sync Scope** is stored with a source. The current adapters do not use it
-  to filter what they pull.
+- **A changed Sync Scope applies at the next sync.** Until then the source
+  keeps the subnets and allocations of its last sync, and push and
+  reconciliation use those subnets for a site, tenant, VRF, section or
+  network view scope.
 - **Tags and custom fields survive syncs.** They belong to the subnet and
   VRF, not to the source.
-- **Removing a local allocation** is possible through the API only.
-- **Address history and utilization snapshots** are in the API only (see
-  below). Snapshots are taken when the snapshot endpoint is called.
+- **Utilization snapshots are taken on a schedule.** Every 24 hours by
+  default (see [Utilization snapshots and fill alerts](#utilization-snapshots-and-fill-alerts)).
+  An admin can also select **Take snapshot** in the drill-down or call
+  `POST /api/ipam/utilization/snapshot` (every subnet when `subnet` is left
+  out), and an `ipam_utilization` report takes one for a subnet that has
+  none. With the schedule off, a trend has a point only where someone took
+  one.
+- **Address history starts when Plexus sees the change.** An inventory host
+  added, changed or removed, or a local allocation added or removed, adds a
+  line; nothing is recorded for earlier holders.
 
 ## Who can do what
 
 | Action | Needs |
 |---|---|
 | See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
-| Define subnets, add reservations and allocations | Admin |
+| See the MAC address and switch port (or Meraki device) of a seen address | The `ipam` and `mac-tracking` features |
+| See the next free blocks of a range or an aggregate | The `ipam` feature |
+| See an address's history and a subnet's utilization trend | The `ipam` feature |
+| Define subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
+| Take a utilization snapshot | Admin |
+| See the snapshot schedule and fill alert thresholds | The `ipam` feature |
+| Change the snapshot schedule and fill alert thresholds | Admin |
 | Add, edit, sync, reconcile or delete sources; change the schedule | Admin |
 | Resolve drifts, push to IPAM | Admin |
 | Add, edit, sync or delete DHCP servers | Admin |
 | Change a subnet's tags and custom fields | Admin |
 | See namespaces, RIRs and aggregates | The `ipam` feature |
 | Add, change or delete namespaces, RIRs and aggregates; move a prefix to another namespace | Admin |
+| See reach rules | The `ipam` feature |
+| Add, change or delete reach rules | Admin |
 
 Changes are written to the audit log under the `ipam` and `dhcp`
-categories; namespaces, RIRs and aggregates under `ipam_model`.
+categories (a change of the snapshot setting as `update_snapshot_config`
+under `ipam`); namespaces, RIRs and aggregates under `ipam_model`, a next
+free subnet defined as `next_prefix_define` under `ipam_model` (with the
+parent it came from), and reach rules as `reach_rule_create`,
+`reach_rule_update` and `reach_rule_delete` under `ipam_model`. Each reach
+rule's history is in the change log too (object type `ipam_reach_rule`,
+[change-log.md](change-log.md)).
 
 ## API
 
@@ -407,22 +992,32 @@ Plexus API. Examples use invented data. See
 
 ```
 GET    /api/ipam/overview[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=]
-GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=]
+GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=&used_by=&used_by_only=]
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
 POST   /api/ipam/prefixes
 POST   /api/ipam/subnets/{subnet}/reservations
 DELETE /api/ipam/reservations/{reservation_id}
-POST   /api/ipam/subnets/{subnet}/allocations
+POST   /api/ipam/subnets/{subnet}/allocations  {address, hostname?, description?, tenant_id?, vrf_name?}
 DELETE /api/ipam/allocations/{allocation_id}
+GET    /api/ipam/providers
 GET    /api/ipam/sources
 POST   /api/ipam/sources
+PUT    /api/ipam/sources/{source_id}
 POST   /api/ipam/sources/{source_id}/sync
+GET    /api/ipam/sync-config
+PUT    /api/ipam/sync-config               {enabled?, interval_seconds?}
 POST   /api/ipam/sources/{source_id}/reconcile
 GET    /api/ipam/reconciliation/diffs
 POST   /api/ipam/reconciliation/diffs/{diff_id}/resolve
 POST   /api/ipam/allocate
-GET    /api/ipam/history/{address}
+GET    /api/ipam/history/{address}[?vrf=&limit=]
+GET    /api/ipam/history/{address}/at?when=<ISO-8601 time>[&vrf=]
+GET    /api/ipam/history/host/{hostname}[?limit=]
+GET    /api/ipam/utilization[?subnet=&vrf=&since=&until=&limit=]
+POST   /api/ipam/utilization/snapshot[?subnet=&vrf=]
+GET    /api/ipam/snapshot-config
+PUT    /api/ipam/snapshot-config           {enabled?, interval_hours?, alerts_enabled?, warning_pct?, critical_pct?, forecast_days?}
 GET    /api/dhcp/servers
 GET    /api/dhcp/exhaustion
 GET    /api/dhcp/correlation
@@ -443,6 +1038,13 @@ GET    /api/ipam/aggregates/{id}
 GET    /api/ipam/aggregates/containing?subnet=<cidr>
 PUT    /api/ipam/aggregates/{id}            {prefix?, rir_id?, date_added?, tenant_id?, description?}
 DELETE /api/ipam/aggregates/{id}
+GET    /api/ipam/next-prefix?length=&(parent=<cidr>|aggregate_id=)[&vrf=&namespace_id=&count=]
+POST   /api/ipam/next-prefix                {length, parent | aggregate_id, vrf?, namespace_id?, description?, tenant_id?}
+GET    /api/ipam/reach-rules
+GET    /api/ipam/reach-rules/sites
+POST   /api/ipam/reach-rules                {subnet, reach, site_key?, site_label?, note?}
+PUT    /api/ipam/reach-rules/{rule_id}      {subnet, reach, site_key?, site_label?, note?}
+DELETE /api/ipam/reach-rules/{rule_id}
 ```
 
 Each subnet of the overview carries `used_by` (the names of the **Used by**
@@ -450,7 +1052,90 @@ column), `cloud_providers`, `topology_providers` and `external_providers`,
 the devices with an interface in it (`gateway_count`, `gateways_preview`)
 and `inferred` (true for a subnet only guessed from host addresses, listed
 with `include_inferred=true`). `summary.unplaced_host_count` counts the
-inventory hosts that no subnet holds.
+inventory hosts that no subnet holds. A subnet's `allocated_address_count`
+counts its inventory host addresses, `seen_address_count`,
+`unrecorded_address_count` and `in_use_address_count` the
+[seen addresses](#addresses-seen-on-the-network); `utilization_pct` and
+`available_address_count` follow the in-use count. A subnet with no VRF
+carries `reach_counts` (`routed`, `local`, `nat`, `unknown`: the holders of
+exactly that range) and `overlap_count` (the findings it is part of).
+`range_groups` lists each range several holders share, once (`subnet`,
+`kind`: `vpn_conflict`, `shadowed`, `overlap` or `shared_local`,
+`owner_count`, `reach_counts`, the first 200 `owners` and
+`owners_truncated`); `overlaps` lists the first 500 ranges inside another
+holder's range that are findings (`kind`, `vpn_conflict`, `a` holding `b`).
+Each holder has `owner`, `owner_key`, `in_vpn`, `reach`, `reach_source`
+(`discovered`, `rule` or empty), `nat_subnet` and `rule_disagrees` (a reach
+rule says otherwise than the platform). `summary.overlap_count` counts the
+findings, `vpn_overlap_count` and `shadowed_overlap_count` those kinds, and
+`shared_local_count` the shared local ranges. The drill-down
+(`/api/ipam/subnets/{subnet}`) reads one VRF, `vrf` (left out or empty: the
+global table), and answers it as `vrf_name`: the inventory hosts,
+allocations, device `interfaces`, ARP sightings and `prefixes` of that VRF,
+DHCP leases, Meraki clients and cloud resources only in the global table, and the subnet's reserved ranges
+(they have no VRF); its summary counts what the overview row of the same
+subnet and VRF counts. A scoped user reads the VRF's subnet only when their
+overview lists it. `cloud_resources` names the cloud networks and subnets
+that hold exactly the range (`provider`, `resource_type` `vpc`, `vnet` or
+`subnet`, `name`, `account_name`); it is empty in a named VRF, with
+`include_cloud=false` and for a scoped user. The drill-down's address rows carry `last_seen`,
+`seen_via` (`arp`, `dhcp`, `meraki`, `cloud`), `mac_address` (else the
+cloud interface's) and `location` (`host_id`,
+`hostname`, `port_name`, `vlan`; for a Meraki client's device `host_id` is
+null, `hostname` the device and `port_name` its switchport or "SSID <name>";
+MAC and location only when `mac_visible` is true), and
+`lease`, the holder the newest lease of the address names (null without a
+lease): `provider` and `server_name` of its DHCP server, `client_id` (the
+user of a remote access lease) and `source` (`remote_user`,
+`static_ip_allocation`, `known_host` or `static_host` for an address a
+topology collection reported; empty for a lease a DHCP server handed out),
+and `cloud`, the cloud resource that holds the address, the one discovered
+last (null without one): `provider` (`aws`, `azure`, `gcp`),
+`resource_type` (`instance`, `vm`, `network_interface`, `nat_gateway`,
+`load_balancer`...), `name` and `account_name`; a seen row without a lease
+or a Meraki client takes its `hostname` from it.
+`/api/ipam/address/{ip}` answers `seen` for the address (`cloud` too), with
+`dhcp_hostname` (its lease's) and `client_name` (its Meraki client's, for
+its IPv4 or its IPv6 address). Host and
+allocation rows also carry `vrf_name`, the VRF their address history is
+kept under (the drill-down's). A local allocation is added in `vrf_name`
+(empty or left out: the global table; 200 characters at most), its address
+history kept there; an address is allocated once per VRF. Utilization
+snapshots count seen addresses as used. The history routes read one VRF: `vrf` left out or empty is the
+history kept without a VRF, and `/api/ipam/utilization` with `vrf=` (empty)
+lists only the snapshots without one, while leaving `vrf` out lists every
+VRF's.
+The history routes take an address in any spelling (`2001:0DB8:0:0::1` and
+`2001:db8::1` are one history) and answer it in its canonical form. `when`,
+`since` and `until` are ISO 8601 times, with a `T` or a space, `Z` or an
+offset such as `+02:00` (none: UTC), compared as times; `since` and `until`
+keep a snapshot taken exactly then. A value that is no time answers `400`
+("Invalid when: give an ISO 8601 time such as 2026-07-09T10:00:00Z").
+Each snapshot also carries `in_use_pct` (used of usable). With `subnet`,
+`/api/ipam/utilization` adds the subnet's `forecast` and open fill `alert`
+in `vrf` (left out: the global table); each is `null` when there is none:
+
+```json
+{
+  "snapshots": [...], "count": 12,
+  "forecast": {
+    "basis": "in_use_pct", "target_pct": 90.0, "lookback_days": 30, "points": 12,
+    "current_pct": 71.43, "slope_pct_per_day": 1.25, "days_to_target": 14.9,
+    "projected_at": "2026-02-14T06:00:00+00:00", "reached": false
+  },
+  "alert": {"level": "warning", "reason": "forecast", "in_use_pct": 71.43, "days_to_target": 14.9, "since": "..."}
+}
+```
+
+`forecast` is `null` until the subnet has two weeks of snapshots.
+`days_to_target` and `projected_at` count from the newest snapshot and are
+`null` for a subnet that is not filling or already at the target
+(`reached`); `slope_pct_per_day` is the rate over the 30 days and can be
+above 0 for a subnet no higher than a week before. `reason` is `threshold`
+or `forecast`.
+`PUT /api/ipam/snapshot-config` answers `{"ok": true, "config": {...}}`
+with every field; a value out of its bounds gives `422`, a warning
+threshold not below the critical one `400`.
 With `group_id` the subnet list holds only the subnets with hosts or device
 interfaces of that group; the summary counts stay those of the whole address space. The export
 answers the same subnets as an `.xlsx` file and takes the same parameters,
@@ -483,7 +1168,12 @@ An aggregate:
 }
 ```
 
-A detail adds `prefixes` (`id`, `subnet`, `vrf`, `namespace_id`, `source`).
+`prefix_count`, `used_addresses` and `utilization_pct` count the distinct
+subnets IPAM knows inside the aggregate (see
+[Aggregates and RIRs](#aggregates-and-rirs)), not only IPAM prefixes.
+A detail adds `prefixes` (`id`, `subnet`, `vrf`, `namespace_id`, `source`):
+the Plexus and external IPAM prefixes inside it, so `prefix_count` may be
+larger than that list.
 `containing` answers `{"subnet": ..., "aggregate": {...} | null}` (the most
 specific aggregate that holds the subnet), and the subnet drill-down
 carries the same `aggregate`. A prefix with host bits set, a `date_added`
@@ -500,8 +1190,10 @@ For an account limited to selected inventory groups (object scope):
   have) or of no tenant; another gives `404`, and `containing` answers
   `null` for it. Its detail lists only the prefixes the account may read.
 - Counts and an aggregate's usage (`prefix_count`, `used_addresses`,
-  `utilization_pct`) are totals over every prefix, like the address space
-  they describe.
+  `utilization_pct`) are totals over every subnet, like the address space
+  they describe. So are the free blocks of `next-prefix`: a subnet of a
+  tenant the account cannot read still takes space. `next-prefix` with the
+  `aggregate_id` of an aggregate the account cannot read gives `404`.
 - The `aggregate` of a subnet's drill-down is reference data: it is shown
   whoever owns the aggregate, like the RIR.
 
@@ -520,9 +1212,85 @@ POST /api/ipam/allocate
 ```
 
 This holds the first free address as a pending allocation for
-`ttl_seconds` (60 to 86,400, default 900). Confirm it with
-`POST /api/ipam/allocate/{id}/commit` or give it back with
-`POST /api/ipam/allocate/{id}/release`. A full subnet gives `409`.
+`ttl_seconds` (60 to 86,400, default 900). An address is not free when an
+inventory host, an allocation, a reserved range or another pending
+allocation holds it, or when it was seen on the network in the last 7 days
+(see [Addresses seen on the network](#addresses-seen-on-the-network)). With
+a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
+not count, nor does a DHCP lease, a Meraki client or a cloud resource (they have no VRF); an allocation with no VRF
+counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`
+(the allocation it makes is in the same VRF, and so is its address history)
+or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet
+gives `409`, and so does a commit when the address was allocated in that VRF
+meanwhile (the pending allocation stays pending). `POST
+/api/ipam/subnets/{subnet}/allocations` gives `409` for an address already
+allocated in its VRF.
+
+Find the next free subnet (the `ipam` feature):
+
+```json
+GET /api/ipam/next-prefix?parent=198.51.100.0/24&length=26&count=2
+{
+  "parent": "198.51.100.0/24", "aggregate_id": null, "length": 26, "vrf": "", "namespace_id": 1,
+  "prefixes": ["198.51.100.64/26", "198.51.100.192/26"]
+}
+```
+
+`prefixes` holds the first `count` free blocks (1 to 32, default 1),
+lowest first, each aligned to its length; it is empty when none is left.
+With `parent`, the subnets IPAM knows strictly inside it in the same VRF
+and namespace take space (`namespace_id` empty: the VRF's namespace, else
+Global; the answer names the one used). With `aggregate_id` instead, every
+subnet inside the aggregate does, of any VRF or namespace, as its usage
+counts them. Give one of `parent` and `aggregate_id`. A parent that is no
+CIDR, both or neither, or a `length` not longer than the parent's or past
+the address (32 for IPv4, 128 for IPv6) gives `400` with the field in
+`fields`; an unknown aggregate `404`; the namespace rules of
+`POST /api/ipam/prefixes` apply (`400`, `422`).
+
+Define it (admin):
+
+```json
+POST /api/ipam/next-prefix
+{ "aggregate_id": 5, "length": 26, "vrf": "", "description": "Lab servers" }
+```
+
+The answer (`201`) carries the lookup and the new `prefix`, defined through
+the same path as `POST /api/ipam/prefixes` (its validation rules, tenant and
+namespace checks and errors). Finding and defining hold one lock, so two
+calls at once get two different blocks. No free block gives `409`.
+
+AI clients get the same lookup from the read-only MCP tool
+`ipam_next_prefix` (a token with the `ipam` category; see
+[AI access](ai-access.md#tool-reference)); defining the block stays with
+this route.
+
+A reach rule (see [Reach rules](#reach-rules)); writes are admin only:
+
+```json
+POST /api/ipam/reach-rules
+{ "subnet": "192.0.2.0/24", "site_key": "", "reach": "local", "note": "Branch template LANs" }
+
+{
+  "id": 3, "subnet": "192.0.2.0/24", "site_key": "", "site_label": "", "reach": "local",
+  "note": "Branch template LANs", "created_by": "admin", "updated_by": "admin",
+  "created_at": "2026-12-01 09:00:00", "updated_at": "2026-12-01 09:00:00"
+}
+```
+
+`site_key` is a site's key from `/api/ipam/reach-rules/sites`, or empty
+(left out) for every site; `site_label` is the name shown for it (left out:
+the site's current name). `reach` is `routed` or `local`. The subnet is
+saved in canonical form (host bits dropped). Create answers `201` with the
+rule, update (every field again) the rule, delete `{"ok": true}`. A subnet
+that is no CIDR or is one address (`/32`, `/128`), another `reach`, or a
+`site_key` or `site_label` over 200 characters or a `note` over 500 gives
+`422`; a subnet and site that have a rule already `409`; an unknown
+`rule_id` `404`. The list answers `{"rules": [...]}` by subnet then site;
+the sites `{"sites": [{"site_key", "label", "provider", "org_name"}]}`, each
+site of the latest Topology collections once, by name. An account limited
+to selected inventory groups gets only the rules for every site and no
+sites.
 
 Resolve a drift:
 

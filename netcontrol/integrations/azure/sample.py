@@ -3,8 +3,9 @@
 The records have the shape the Cloud Visibility Azure collector returns, so
 sample discovery exercises the same path to the Topology map as a live one:
 a hub VNet with a VPN gateway, an ExpressRoute gateway and an Azure
-Firewall, a production VNet peered to it that uses the hub's gateways and
-sends its internet traffic through the firewall, a VNet in another region,
+Firewall, a production VNet with two address spaces, peered to it, that
+uses the hub's gateways and sends its internet traffic through the
+firewall, a VNet in another region,
 a site-to-site VPN with one connection down, an ExpressRoute circuit, a NAT
 gateway, a virtual appliance that forwards traffic, the network security
 groups that decide what the database subnet accepts, and the services with
@@ -69,7 +70,8 @@ def _subnet(vnet: str, name: str, cidr: str, region: str = _EAST, **meta: Any) -
         subnet_name=name,
         vnet_id=vnet,
         vnet_name=vnet.rsplit(":", 1)[-1],
-        address_prefixes=[cidr],
+        # Every prefix of the subnet, its ``cidr`` first (``also``: the others).
+        address_prefixes=[cidr, *meta.pop("also", [])],
         # References are resource uids, as the collector stores them.
         route_table=f"azure:route_table:{meta.pop('route_table')}" if meta.get("route_table") else "",
         network_security_group=f"azure:nsg:{meta.pop('nsg')}" if meta.get("nsg") else "",
@@ -305,7 +307,7 @@ def _route(name: str, prefix: str, next_hop_type: str, next_hop_ip: str = "") ->
     return {"name": name, "prefix": prefix, "next_hop_type": next_hop_type, "next_hop_ip": next_hop_ip}
 
 
-def _peering(source: str, target: str, name: str, remote: str, **flags: bool) -> dict:
+def _peering(source: str, target: str, name: str, *remote: str, **flags: bool) -> dict:
     return _conn(
         f"vnet:{source}",
         f"vnet:{target}",
@@ -316,7 +318,7 @@ def _peering(source: str, target: str, name: str, remote: str, **flags: bool) ->
         allow_forwarded_traffic=flags.get("forwarded", True),
         allow_gateway_transit=flags.get("transit", False),
         use_remote_gateways=flags.get("remote_gateways", False),
-        remote_address_space=[remote],
+        remote_address_space=list(remote),
         peering_sync_level="FullyInSync",
     )
 
@@ -352,9 +354,11 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             _EAST,
             cidr="10.231.0.0/16",
             resource_group="rg-prod",
-            address_prefixes=["10.231.0.0/16"],
+            # Two address spaces, the batch subnet in the second, and an
+            # IPv6 one: batch is dual-stack.
+            address_prefixes=["10.231.0.0/16", "10.233.0.0/16", "2001:db8:231::/48"],
             dns_servers=["10.230.2.5"],
-            subnet_count=2,
+            subnet_count=3,
         ),
         _res(
             f"vnet:{WEST}",
@@ -374,6 +378,7 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         _subnet(HUB, "appgw", "10.230.4.0/24", used=2),
         _subnet(PROD, "app", "10.231.10.0/24", route_table=rt_prod, nsg=nsg_app, nat=nat_prod, used=1),
         _subnet(PROD, "db", "10.231.20.0/24", route_table=rt_prod, nsg=nsg_db, used=1),
+        _subnet(PROD, "batch", "10.233.0.0/24", nsg=nsg_app, also=["2001:db8:231:10::/64"]),
         _subnet(WEST, "AzureFirewallSubnet", "10.232.0.0/26", _WEST, used=1),
         _subnet(WEST, "web", "10.232.1.0/24", _WEST, used=1),
         _res(
@@ -560,7 +565,7 @@ def build_sample() -> tuple[list[dict], list[dict]]:
                 _rule("AllowSshFromMgmt", 110, "inbound", "allow", "tcp", "22", "10.230.2.0/24", "*"),
                 _rule("DenyVnetInBound", 200, "inbound", "deny", "all", "all", "VirtualNetwork", "*"),
             ],
-            [f"{PROD}/app"],
+            [f"{PROD}/app", f"{PROD}/batch"],
         ),
         _nsg(
             nsg_db,
@@ -581,10 +586,10 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         *_services(),
     ]
     connections = [
-        _peering(HUB, PROD, "hub-to-prod", "10.231.0.0/16", transit=True),
+        _peering(HUB, PROD, "hub-to-prod", "10.231.0.0/16", "10.233.0.0/16", transit=True),
         _peering(PROD, HUB, "prod-to-hub", "10.230.0.0/16", remote_gateways=True),
         _peering(PROD, WEST, "prod-to-west", "10.232.0.0/16"),
-        _peering(WEST, PROD, "west-to-prod", "10.231.0.0/16"),
+        _peering(WEST, PROD, "west-to-prod", "10.231.0.0/16", "10.233.0.0/16"),
         _peering(HUB, SHARED, "hub-to-shared", "10.250.0.0/16", transit=True),
         _conn(
             f"vnet:{HUB}",

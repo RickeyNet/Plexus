@@ -342,6 +342,7 @@ async def _host() -> tuple[int, int]:
 def _res(host_id: int, module_health: dict | None) -> dict:
     res = {
         "host_id": host_id,
+        "poll_status": "ok",
         "cpu_percent": None,
         "memory_percent": None,
         "if_down_count": 0,
@@ -417,10 +418,12 @@ async def test_a_user_rule_can_use_the_module_down_count():
     rule = {"id": rule_id, "name": "two cards", "metric": "module_down", "operator": ">=", "value": 2.0}
     # One built-in alert per module plus the rule's.
     assert await _evaluate(host_id, group_id, _status(m1=mh.DOWN, m2=mh.DOWN), [rule]) == 3
-    # The modules recover: their alerts resolve, the rule's alert is the
-    # rule's own and is not cleared by the module logic.
-    await _evaluate(host_id, group_id, _status(m1=mh.OK, m2=mh.OK), [rule])
-    assert [k for k, _m in await _open(host_id)] == [f"{host_id}:module_down:rule:{rule_id}"]
+    # One module recovers: its alert resolves; the other stays, and the
+    # rule's alert is the rule's own: the read count of one, below the
+    # rule's two, resolves it.
+    await _evaluate(host_id, group_id, _status(m1=mh.OK, m2=mh.DOWN), [rule])
+    keys = [k for k, _m in await _open(host_id)]
+    assert len(keys) == 1 and f"{host_id}:module_down:rule:" not in keys[0]
 
 
 async def test_the_count_is_a_metric_sample():

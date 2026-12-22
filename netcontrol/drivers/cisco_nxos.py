@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import (
     CiscoShowInventory,
     CiscoStyleTables,
@@ -20,6 +21,7 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     device_types = ("cisco_nxos", "cisco_nxos_ssh")
     vendor = "cisco"
     display_name = "Cisco NX-OS"
+    show_commands = show.CISCO_NXOS
 
     def route_table_commands(self) -> RouteTableCommands:
         # NX-OS spells the all-VRFs form ``vrf all`` (IOS: ``vrf *``).

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import Driver, DriverCapabilityError, NetflowConfig, RouteTableCommands, register_driver
 
 _CONFIG_HOST_NAME = re.compile(r'^\s*(?:set\s+system\s+)?host-name\s+"?([^";\s]+)"?\s*;?\s*$', re.MULTILINE)
@@ -32,6 +33,7 @@ class JuniperJunosDriver(Driver):
     device_types = ("juniper_junos",)
     vendor = "juniper"
     display_name = "Juniper Junos"
+    show_commands = show.JUNIPER_JUNOS
 
     def route_table_commands(self) -> RouteTableCommands:
         # ``show route`` prints every routing instance's table already.

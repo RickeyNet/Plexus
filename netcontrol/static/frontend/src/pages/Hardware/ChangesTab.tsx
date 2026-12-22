@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
 
 import { type EventQuery, useHardwareEvents } from '@/api/hardware';
 import { CardHeader, CatalogueBody } from '@/components/CatalogueParts';
@@ -19,6 +18,7 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
 
 import { EventBadge, EventSentence } from './parts';
+import { DeviceLink } from '@/components/DeviceLink';
 
 /**
  * The fleet's hardware changes, newest first. "All changes" (the default)
@@ -100,7 +100,7 @@ export function ChangesTab() {
             />
           }
         >
-          <DataTable compact aria-label="Hardware changes">
+          <DataTable compact className="table-nowrap-links" aria-label="Hardware changes">
             <thead>
               <tr>
                 <th>Time</th>
@@ -115,9 +115,7 @@ export function ChangesTab() {
                   <td style={{ whiteSpace: 'nowrap' }}>{formatBackendTimestamp(e.occurred_at)}</td>
                   <td>
                     {e.host_id !== null ? (
-                      <Link to={`/devices/${e.host_id}`} style={{ fontWeight: 600 }}>
-                        {e.hostname || `Host ${e.host_id}`}
-                      </Link>
+                      <DeviceLink hostId={e.host_id} name={e.hostname} style={{ fontWeight: 600 }} />
                     ) : (
                       e.hostname || '-'
                     )}

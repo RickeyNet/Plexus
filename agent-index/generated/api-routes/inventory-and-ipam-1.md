@@ -36,18 +36,24 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 ## netcontrol/routes/geolocation.py
 
 - `DELETE /api/geo/floors/{floor_id}/placements/{host_id}` → `delete_floor_placement_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `DELETE /api/geo/floors/{floor_id}/plans/{plan_id}` → `delete_floor_plan_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `DELETE /api/geo/floors/{floor_id}` → `delete_geo_floor_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `DELETE /api/geo/sites/{site_id}` → `delete_geo_site_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/floors/{floor_id}/image` → `get_floor_image_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/floors/{floor_id}/placements` → `get_floor_placements_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `GET /api/geo/floors/{floor_id}/plans/{plan_id}/image` → `get_floor_plan_image_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/floors/{floor_id}` → `get_geo_floor_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/overview` → `geo_overview_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `GET /api/geo/sites/{site_id}/flagged-hosts` → `get_geo_site_flagged_hosts_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/sites/{site_id}` → `get_geo_site_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `GET /api/geo/sites` → `list_geo_sites_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `POST /api/geo/floors/{floor_id}/image` → `upload_floor_image_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `POST /api/geo/floors/{floor_id}/plans/{plan_id}/image` → `upload_floor_plan_image_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `POST /api/geo/floors/{floor_id}/plans` → `create_floor_plan_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `POST /api/geo/sites/{site_id}/floors` → `create_geo_floor_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `POST /api/geo/sites` → `create_geo_site_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/floors/{floor_id}/placements/{host_id}` → `upsert_floor_placement_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+- `PUT /api/geo/floors/{floor_id}/plans/{plan_id}` → `update_floor_plan_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/floors/{floor_id}` → `update_geo_floor_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/sites/{site_id}` → `update_geo_site_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 

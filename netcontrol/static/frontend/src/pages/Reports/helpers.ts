@@ -1,3 +1,4 @@
+import { downloadBlob } from '@/lib/csv';
 import { parseFiniteNumber } from '@/lib/numberInput';
 
 export function formatDuration(seconds: number | null | undefined): string {
@@ -66,12 +67,15 @@ export function parseCircuitAmounts(text: CircuitAmountText):
   return { ok: true, values: { commit_rate_bps: commit, burst_limit_bps: burst, cost_per_mbps: cost } };
 }
 
-export type ReportType = 'availability' | 'compliance' | 'interface' | 'network_documentation';
+export type ReportType = 'availability' | 'compliance' | 'interface' | 'sla' | 'alert' | 'capacity' | 'network_documentation';
 
 export const REPORT_TYPES: { value: ReportType; label: string }[] = [
   { value: 'availability', label: 'Availability' },
   { value: 'compliance', label: 'Compliance' },
   { value: 'interface', label: 'Interface Utilization' },
+  { value: 'sla', label: 'SLA' },
+  { value: 'alert', label: 'Alerts' },
+  { value: 'capacity', label: 'Capacity' },
   { value: 'network_documentation', label: 'Network Documentation' },
 ];
 
@@ -163,14 +167,38 @@ export async function downloadReportExport(url: string, fallbackName = 'report.b
   }
   const blob = await res.blob();
   if (!blob || blob.size <= 0) throw new Error('Received an empty file.');
-  const filename = extractFilename(res.headers.get('content-disposition') || '', fallbackName);
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  downloadBlob(extractFilename(res.headers.get('content-disposition') || '', fallbackName), blob);
+}
+
+/** Schedule words the scheduler reads as "never runs by itself". */
+const SCHEDULE_OFF = new Set(['', 'off', 'none', 'disabled', 'manual']);
+
+export function isScheduleOn(schedule: string | null | undefined): boolean {
+  return !SCHEDULE_OFF.has((schedule ?? '').trim().toLowerCase());
+}
+
+export const SCHEDULE_PRESETS: { value: string; label: string }[] = [
+  { value: '@hourly', label: 'Every hour' },
+  { value: '@daily', label: 'Every day' },
+  { value: '@weekly', label: 'Every week' },
+  { value: '@monthly', label: 'Every month' },
+];
+
+/** Plain words for a schedule text (`@daily` -> "Every day", `6h` -> "Every 6h"). */
+export function scheduleLabel(schedule: string | null | undefined): string {
+  if (!isScheduleOn(schedule)) return 'Off';
+  const raw = (schedule ?? '').trim();
+  const preset = SCHEDULE_PRESETS.find((p) => p.value === raw.toLowerCase());
+  if (preset) return preset.label;
+  return `Every ${raw.replace(/^every\s+/i, '')}`;
+}
+
+/** The parameters of a saved report definition; {} when the text is not a JSON object. */
+export function parseDefinitionParams(text: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(text || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }

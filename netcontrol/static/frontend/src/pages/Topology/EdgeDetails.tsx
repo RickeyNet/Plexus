@@ -1,8 +1,13 @@
+import { Link } from 'react-router';
+
 import { type TopologyEdge, type TopologyNode } from '@/api/topology';
 import {
   type InterfaceInventoryRow,
   useHostInterfaceInventory,
 } from '@/api/host-details';
+import { DeviceLink } from '@/components/DeviceLink';
+import { devicePath } from '@/lib/devicePath';
+
 import { MAP_PANEL_MAX_WIDTH, abbreviateInterface, edgeProtocolLabel, edgeStatusTone, formatBps } from './helpers';
 
 interface Props {
@@ -78,15 +83,16 @@ export function EdgeDetails({ edge, fromNode, toNode, onClose }: Props) {
           flexWrap: 'wrap',
         }}
       >
-        <strong>{fromNode?.label || edge.from}</strong>
-        <span className="text-muted">
-          {abbreviateInterface(edge.source_interface) || '?'}
-        </span>
+        {/* Each inventory end opens its device page, each port its interface detail (rule 1). */}
+        <strong>
+          <DeviceLink hostId={fromHostId} name={fromNode?.label || String(edge.from)} />
+        </strong>
+        <EndPort hostId={fromHostId} name={edge.source_interface} />
         <span>↔</span>
-        <span className="text-muted">
-          {abbreviateInterface(edge.target_interface) || '?'}
-        </span>
-        <strong>{toNode?.label || edge.to}</strong>
+        <EndPort hostId={toHostId} name={edge.target_interface} />
+        <strong>
+          <DeviceLink hostId={toHostId} name={toNode?.label || String(edge.to)} />
+        </strong>
         <span className="badge badge-secondary" style={{ marginLeft: 'auto' }}>
           {protoLabel}
         </span>
@@ -377,4 +383,15 @@ function StateBadge({ value }: { value: string }) {
   else if (v === 'down' || v === 'shutdown' || v === 'suspended') cls = 'badge-danger';
   else if (v === 'testing' || v === 'unknown') cls = 'badge-warning';
   return <span className={`badge ${cls}`}>{value || '-'}</span>;
+}
+
+/** A link end's port: its interface detail on the device page when the end is in inventory. */
+function EndPort({ hostId, name }: { hostId: number | null; name: string | null | undefined }) {
+  const text = abbreviateInterface(name) || '?';
+  if (hostId == null || !name) return <span className="text-muted">{text}</span>;
+  return (
+    <Link className="text-muted" to={devicePath(hostId, 'interfaces', { if: name })} title={`Open interface ${name}`}>
+      {text}
+    </Link>
+  );
 }

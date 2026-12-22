@@ -4,7 +4,9 @@ The Network Tools page has four tools:
 
 - **MAC Tracking** finds where a device is connected. It searches the MAC
   address tables and ARP tables that Plexus collects from switches and
-  routers, and records when a MAC address moves to another port or VLAN.
+  routers, and records when a MAC address moves to another port or VLAN. It
+  can alert when a chosen address appears or moves, or when an address is
+  seen for the first time, and it lists the free ports of each switch.
 - **Traffic Analysis** shows who sends the most traffic, which services carry
   it, and how it changes over time. It reads the NetFlow, sFlow and IPFIX
   records that devices export to Plexus.
@@ -33,7 +35,8 @@ The Network Tools page has four tools:
 
 ## MAC Tracking
 
-The tab has three views: **Search**, **Moves** and **By Host**.
+The tab has six views: **Search**, **Moves**, **Watch List**, **New
+Addresses**, **Free Ports** and **By Host**.
 
 ### Collect the tables
 
@@ -46,9 +49,21 @@ returned partial data or none, open the diagnostics line to see why.
 Only one full collection runs at a time. Starting a second one while the
 first runs gives the error "A full MAC/ARP collection is already running".
 
-Scheduled topology discovery also collects MAC and ARP tables from each host
-it walks, so the tables fill in without **Collect Now** when that schedule is
-on.
+From a host that returned any entry, a collection also reads the ports (name,
+link, VLAN, speed) over SNMP, for [Free Ports](#free-ports).
+
+#### Collect on a schedule
+
+An admin turns the schedule on under **Settings > Discovery > MAC tracking**:
+**Collect MAC and ARP tables on a schedule** and **Interval (seconds)** (300
+to 86400, default 1800), then **Save Schedule**. It is off by default. With
+several Plexus servers on one database, one of them runs each collection, and
+a restart does not start an extra one.
+
+While the schedule is off, scheduled topology discovery collects the MAC and
+ARP tables of each host it walks, as before. While it is on, discovery leaves
+them alone, except for groups whose SNMP profile infers links from the MAC
+tables: those links need a fresh table.
 
 An OPNsense firewall added as a Map source adds its ARP and NDP tables with
 every collection of that source, as the ARP table of its inventory host
@@ -57,13 +72,22 @@ every collection of that source, as the ARP table of its inventory host
 **By Host** for the firewall. See
 [OPNsense in the Topology Map](opnsense-topology.md#arp-ndp-and-dhcp-leases).
 
+IPAM reads these tables too: an address in an ARP or NDP table in the last
+7 days counts as in use in its subnet, and the subnet drill-down shows the
+switch port its MAC address was last learned on. So do the IPv4 and IPv6
+addresses a Meraki client listed here had in the last 7 days (in the global
+table). See
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network).
+
 ### Search for a device
 
 1. Open **Search**.
 2. Type a MAC address, an IP address, a port name, or a Meraki client name
    in the search box. MAC addresses match in any format: with `:`, `-`, `.`
    or no separator. Part of a value also matches, for example the first 6
-   hex digits of a MAC address.
+   hex digits of a MAC address. A Meraki client's IPv6 address finds it
+   too, a whole one in any spelling; its row shows the client's IPv4
+   address.
 3. Select **Search**. Select **Clear** to go back to the full list.
 
 With no search, the list shows the most recently seen entries.
@@ -113,6 +137,95 @@ sets its starting point.
    acknowledged it.
 
 The tiles show the number of **Open**, **Acknowledged** and **Total** moves.
+
+### Watch an address
+
+**Watch List** raises an alert when a chosen MAC address appears or moves, for
+example a device that was stolen, or a printer that must stay where it is.
+
+1. Open **Watch List** and select **Watch address**.
+2. Enter the **MAC address** in any format and a **Name**.
+3. Choose **Alert when it appears**, **Alert when it moves to another port or
+   switch**, or both, and the **Alert severity**.
+4. Set **Counts as away after (hours)** (1 to 8760, default 24).
+5. Select **Save watch**.
+
+- An address **appears** when it is seen for the first time since you added
+  it, or again after it was away for at least that many hours. A switch
+  forgets an idle device within minutes, so a shorter silence is not an
+  alert. An address that is on the network when you add it starts from there,
+  with no alert.
+- It **moves** when it is learned on another port or another switch. A change
+  of VLAN on the same port is not a move.
+
+The list shows where each address was last seen and when. **Away** means the
+newest collection did not see it.
+
+Plexus compares the tables of all switches after a collection has finished,
+because a switch on the way also lists the address, on its uplink. A port
+counts as an uplink when it holds more than 20 addresses or when topology
+discovery found another switch on it. When an address is seen on uplinks only,
+the list says it is on **a link between switches**, and a known port is kept.
+A switch that was not read for two intervals (at least 2 hours; 24 hours when
+nothing runs on a schedule) no longer counts.
+
+Meraki clients are watched too, after each Meraki collection. A wireless
+client that roams between access points of one network has not moved.
+
+### New addresses
+
+**New Addresses** raises an alert when a MAC address is seen that Plexus has
+never seen before in the place you choose.
+
+1. Open **New Addresses** and select **Add rule**.
+2. Enter a **Name** and choose what to **Look at**: every switch and Meraki
+   network, some inventory groups, some devices, or every Meraki network.
+   **VLANs** narrows it, such as `10, 20-22`.
+3. **Learn without alerting for (hours)** (0 to 720, default 24) gives a new
+   rule time to see the devices that are not always on.
+4. **Skip private (random) addresses of phones and laptops** leaves out
+   addresses a device made up for itself. Phones change them, so on a guest
+   network each would be new again and again.
+5. Select **Save rule**.
+
+- Every address Plexus has ever seen there is known, also after its MAC
+  history was pruned. The first read of a new switch or Meraki network is its
+  starting point and raises nothing.
+- Each rule knows its own place: an address known in one group is new to a
+  rule that looks at another.
+- One collection raises at most 20 alerts per rule, and one more alert that
+  counts and names the rest.
+
+The alerts of both views are in **Monitoring > Alerts** (source **Watched and
+new addresses**) and go to your notification channels; a notification rule can
+pick them by the sources `watched_address` and `new_address`. They are about
+the address, not the switch, so the switch's health does not change. They do
+not clear by themselves: acknowledge or resolve them. A suppression or
+maintenance window that covers the switch holds them back, and they are not
+raised later. Deleting a watch or rule closes its open alerts.
+
+### Free ports
+
+**Free Ports** counts, for each switch, the ports you can use, and **Show
+ports** lists them. Choose how long a port must be unused under **Free when
+not used for** (7, 30, 90 or 180 days). **Export CSV** downloads the free
+ports of every switch.
+
+| Status | Meaning |
+|---|---|
+| **Free** | No link, and no link or MAC address seen for the chosen time. |
+| **In use** | The port has a link. |
+| **Used recently** | No link now, but used within the chosen time. |
+| **Not sure yet** | No use seen, but Plexus has read this port for less than the chosen time. |
+| **Unknown** | The switch did not say whether the port has a link. |
+
+A switch is listed once a collection has read its MAC table and its ports.
+Plexus starts to count when it first reads a port, so after an upgrade every
+unused port is **Not sure yet** until the chosen time has passed. It sees a
+port when it collects: a device that was connected only between two
+collections is missed, so a shorter interval gives a better answer. Only
+physical ports are listed, not VLAN interfaces, port channels or management
+ports. **Shut down** marks a port that is switched off in the configuration.
 
 ### Find hosts that return nothing
 
@@ -170,7 +283,7 @@ The **Exporters** table has these columns:
 |---|---|
 | **Exporter IP** | The source address of the flow packets. |
 | **Host** | The inventory host with that address, or `(unresolved)`. |
-| **Type** | The flow protocol and version, for example `netflow_v9` or `sflow_v5`. |
+| **Type** | The flow protocol and version, for example `netflow_v9`, `ipfix` or `sflow_v5`. |
 | **Packets** | Flow packets received from this exporter. |
 | **Sampling** | The sampling rate, shown as `1:N`, when the exporter reports one. |
 | **First Seen** / **Last Seen** | When packets from this exporter first and last arrived. |
@@ -184,7 +297,8 @@ to UDP 2055, or sFlow v5 to UDP 6343 (the default ports).
   a newer collection updates it or an admin calls the cleanup endpoint, which
   removes entries not seen for a number of days (default 30) on every host.
 - **Move events and MAC history are pruned** after 90 days by default. The
-  pruning runs every hour.
+  pruning runs every hour. What **New Addresses** knows is not pruned: it is
+  deleted with the switch or the Meraki organization.
 - **Search returns up to 5,000 rows** by default. The API allows up to
   50,000.
 - **The moves list shows up to 500 events** in the page. The API allows up
@@ -200,12 +314,16 @@ to UDP 2055, or sFlow v5 to UDP 6343 (the default ports).
 | Search, view moves and the by-host table | The `mac-tracking` feature |
 | Acknowledge moves | The `mac-tracking` feature |
 | Collect now | `mac-tracking` and `inventory.write` (a collection signs in to the switches) |
+| See the watch list, the new-address rules and the free ports | The `mac-tracking` feature. A user limited to some inventory groups sees the free ports of their switches, and no watch list or rules, since those cover every switch |
+| Change the watch list and the new-address rules | `mac-tracking` and `inventory.write`, and the whole inventory |
+| Set the collection schedule | Admin |
 | Call the cleanup endpoint | Admin, or the server API token |
 | See traffic views and exporters | The `traffic-analysis` feature |
 | Turn the flow collector on or off, change its ports and retention | Admin |
 
-Admins pass every feature check. Acknowledging moves is written to the audit
-log under the `mac-tracking` category.
+Admins pass every feature check. Acknowledging moves and changes to the
+schedule, the watch list and the rules are written to the audit log under the
+`mac-tracking` category.
 
 ## API
 
@@ -226,12 +344,22 @@ GET  /api/mac-tracking/moves?status=open|acknowledged&host_id=&limit=
 GET  /api/mac-tracking/moves/summary
 POST /api/mac-tracking/moves/{event_id}/acknowledge
 POST /api/mac-tracking/moves/acknowledge-all
+GET  /api/mac-tracking/watches
+POST /api/mac-tracking/watches
+PUT|DELETE /api/mac-tracking/watches/{id}
+GET  /api/mac-tracking/new-address-rules
+POST /api/mac-tracking/new-address-rules
+PUT|DELETE /api/mac-tracking/new-address-rules/{id}
+GET  /api/mac-tracking/free-ports?days=30&group_id=
+GET  /api/mac-tracking/free-ports/{host_id}?days=30
+GET  /api/mac-tracking/free-ports/export?days=30&group_id=&host_id=
+GET|PUT /api/admin/mac-tracking
 
 GET  /api/flows/top-talkers?hours=&direction=src|dst&host_id=&limit=
 GET  /api/flows/top-applications?hours=&host_id=&limit=
 GET  /api/flows/top-conversations?hours=&host_id=&limit=
 GET  /api/flows/timeline?hours=&bucket_minutes=&host_id=
-GET  /api/flows/overview?parts=&hours=&limit=&bucket_minutes=&host_id=
+GET  /api/flows/overview?parts=&hours=&limit=&bucket_minutes=&host_id=&if_name=&if_index=
 GET  /api/flows/status
 GET  /api/flows/exporters
 ```
@@ -268,6 +396,13 @@ A search result row (some fields left out):
 `{"event_ids": []}`. An empty list acknowledges every open move; a list of
 ids acknowledges only those. The answer is
 `{"ok": true, "acknowledged": <count>}`.
+
+A watch takes `{"mac_address", "name", "alert_appears", "alert_moves",
+"absent_hours", "severity"}` (`409` when the address is watched already). A
+rule takes `{"name", "enabled", "scope": "all|groups|hosts|meraki",
+"scope_ids", "vlans", "skip_randomized", "severity", "learn_hours"}`;
+`learn_hours` counts when it is created. At most 500 addresses can be watched
+and 50 rules kept. The schedule is `{"enabled", "interval_seconds"}`.
 
 The flow endpoints accept `hours` from 1 to 168 and `limit` from 1 to 100.
 `bucket_minutes` on the timeline is 1 to 60.

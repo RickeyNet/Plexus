@@ -42,6 +42,7 @@ async def search_mac_or_ip(_ctx: McpContext, args: dict[str, Any]) -> dict[str, 
         {
             "mac_address": client.get("mac_address"),
             "ip_address": client.get("ip_address") or None,
+            "ip6_address": client.get("ip6_address") or None,
             "device": client.get("device_name") or client.get("device_serial"),
             "network": client.get("network_name"),
             "organization": client.get("org_name"),

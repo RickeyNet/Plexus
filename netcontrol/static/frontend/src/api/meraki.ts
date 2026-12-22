@@ -69,6 +69,12 @@ export interface CatoBuildOptions {
   include_client_reports: boolean;
   include_link_metrics: boolean;
   inventory_enrich: boolean;
+  /**
+   * The account's Default IP Range for remote users (Access > IP Allocation
+   * Policy): IPv4 networks separated by commas, as the server stored them.
+   * Empty: Cato's default, 10.41.0.0/16, is assumed.
+   */
+  default_user_range: string;
 }
 
 /**
@@ -395,9 +401,13 @@ export interface MerakiSubnet {
   kind: string;
   site_id: string;
   site_name: string;
+  /** Account of a cloud subnet or host's network (VPC or VNet); '' when the snapshot does not say, absent for any other kind. */
+  account?: string;
   node_id: string;
   /** Whether the site advertises the subnet into the VPN; null when unknown. */
   in_vpn: boolean | null;
+  /** A VLAN's VPN NAT subnet: the range the VPN carries for it under VPN subnet translation; '' when none. */
+  vpn_nat_subnet?: string;
   /** DNS names a host answers to (an FSx or service endpoint), lower case. */
   dns_names?: string[];
 }
@@ -413,6 +423,8 @@ export interface TopologyDeepSearchHit {
 export interface TopologyExportPath {
   picks: PathPick[];
   traffic: TrafficFilter;
+  /** The user the flow is from, for the trace from each pick to a later one; empty or absent for none. */
+  sourceUser?: string;
 }
 
 /**
@@ -432,13 +444,15 @@ export function topologyExportUrl(
   if (groupId != null) params.set("group_id", String(groupId));
   if (download) params.set("download", "1");
   if (!engine) params.set("engine", "0");
-  // An internet application is not on the exported map: the file carries the
-  // picks that are, and the traces between them.
+  // An internet application, or an address in no collected subnet, is not on
+  // the exported map: the file carries the picks that are, and the traces
+  // between them.
   const picks = (path?.picks ?? []).flatMap(({ key, node, label, subnet, address }) =>
-    node === undefined ? [] : [{ key, node, label, subnet, address }],
+    node === undefined ? [] : [{ key, node, label, subnet, address: subnet && address }],
   );
   if (path && picks.length) {
-    params.set("path", JSON.stringify({ traffic: path.traffic, picks }));
+    const sourceUser = path.sourceUser?.trim();
+    params.set("path", JSON.stringify({ traffic: path.traffic, ...(sourceUser ? { source_user: sourceUser } : {}), picks }));
   }
   const query = params.toString();
   return `/api/topology/export.html${query ? `?${query}` : ""}`;
@@ -486,6 +500,10 @@ export interface PathTraceQuery {
   /** tcp / udp / icmp; empty asks about any traffic. */
   protocol: string;
   port?: number;
+  /** The user the flow is from (a name or an email, up to 128 characters): rules that name users or user groups are decided for that user. */
+  source_user?: string;
+  /** Trace with the route tables, backups and collections kept from this past time (ISO 8601). */
+  as_of?: string;
 }
 
 /** `unreachable`: no route carries the flow or the link it needs is down, rather than a rule denying it. */
@@ -513,6 +531,18 @@ export interface PathPorts {
   text: string;
 }
 
+/**
+ * A cloud filter rule that matches the traced source and destination but is
+ * not the one the item's text names. `applies`: how much of the traced
+ * protocol and ports it covers; `other_traffic` is none of it.
+ */
+export interface PathItemRule {
+  rule: string;
+  action: string;
+  applies: "all" | "part" | "other_traffic";
+  note?: string;
+}
+
 /** One policy, ACL, security group, NAT rule, route lookup or link a flow hits at a hop. */
 export interface PathItem {
   stage: PathItemStage;
@@ -524,6 +554,8 @@ export interface PathItem {
   rule?: number | null;
   /** The ports the rule set lets through, on the item that states its decision. */
   ports?: PathPorts;
+  /** The other rules that match both ends (AWS, Azure and GCP filter steps); absent when none. */
+  rules?: PathItemRule[];
 }
 
 /** One device (or the Internet) the flow passes, with what it applies, in order. */
@@ -545,6 +577,37 @@ export interface PathHop {
   items: PathItem[];
   /** Firewall log evidence of an OPNsense firewall with logs in the window; absent otherwise. */
   log_evidence?: PathLogEvidence;
+  /** The interfaces the flow crosses on an inventory device, with their latest rates; absent on other hops. */
+  interfaces?: PathInterface[];
+}
+
+/**
+ * The state of one interface of a hop, from its last two counter reads; a
+ * value they do not give is null, and `measured` is false when none is given.
+ */
+export interface PathInterface {
+  direction: "in" | "out";
+  name: string;
+  measured: boolean;
+  /** The busier direction, in percent of the interface's bandwidth. */
+  utilization_pct: number | null;
+  in_bps: number | null;
+  out_bps: number | null;
+  speed_mbps: number | null;
+  in_errors_per_sec: number | null;
+  out_errors_per_sec: number | null;
+  in_drops_per_sec: number | null;
+  out_drops_per_sec: number | null;
+  polled_at: string | null;
+}
+
+/** An equal-cost path other than the one a direction shows. */
+export interface PathAlternative {
+  /** The route it takes where the paths part: `core-sw1 via 10.0.2.2`. */
+  label: string;
+  verdict: PathVerdict;
+  summary: string;
+  hops: PathHop[];
 }
 
 /** The request or the replies of a traced flow. */
@@ -554,6 +617,8 @@ export interface PathDirection {
   hops: PathHop[];
   /** The ports every item of the direction lets through; null when it was not traced. */
   ports?: PathPorts | null;
+  /** The other equal-cost paths; absent when there is one path. */
+  paths?: PathAlternative[];
 }
 
 export interface PathAsymmetry {
@@ -566,6 +631,25 @@ export interface PathEnd {
   node: number | string | null;
   label: string;
   site: string;
+  /** Where it is plugged in; absent for a network, an internet address, or without the MAC tracking feature. */
+  access?: PathAccess;
+  /**
+   * The ports the collected service at the destination takes ("tcp/5439"), as
+   * the Traffic box takes them; only when any traffic was asked about and at
+   * least one is known.
+   */
+  service_ports?: string[];
+}
+
+/** The switch and port an address was last seen on; `text` says it, or why it is not known. */
+export interface PathAccess {
+  mac_address: string;
+  host_id: number | null;
+  hostname: string;
+  port_name: string;
+  vlan: number;
+  last_seen: string | null;
+  text: string;
 }
 
 /** The internet application or domain a trace ran to, as the server resolved it. */
@@ -575,6 +659,48 @@ export interface PathDestinationApp {
   /** The address the trace used; null when none was found (traced to an internet address not known). */
   address: string | null;
   categories: string[];
+}
+
+/** What a typed name or URL resolved to, and the collected cloud resources that own the traced address. */
+export interface PathLookup {
+  name: string;
+  addresses: string[];
+  canonical_name: string | null;
+  /** The address traced; null when the name could not be looked up. */
+  address: string | null;
+  /** Every collected resource holding the address; more than one can. */
+  owners: {
+    provider: string;
+    kind: string;
+    name: string;
+    network: string;
+    /** "subscription", "account" or "project". */
+    account_term: string;
+    account: string;
+    account_id: string;
+  }[];
+  /** When `owners` is empty: why nothing is named; may be empty. */
+  note: string;
+  /** The collected Azure DNS records that set the name; null when none were read. */
+  dns?: {
+    /** In the order followed: a CNAME's target comes after it. */
+    records: {
+      name: string;
+      record: string;
+      type: string;
+      values: string[];
+      /** An alias record: `values` name the Azure resource it points at. */
+      alias: boolean;
+      zone: string;
+      private: boolean;
+      subscription: string;
+      subscription_id: string;
+    }[];
+    /** Records that point elsewhere than the lookup did. */
+    warnings: string[];
+    /** Names no collected zone holds. */
+    notes: string[];
+  } | null;
 }
 
 /** A flow traced hop by hop across every device on the map (`GET /api/topology/path`). */
@@ -593,8 +719,16 @@ export interface PathTrace {
   request?: PathDirection;
   reply?: PathDirection;
   notes?: string[];
-  /** Only when the query asked for `destination_app`. */
+  /** Only when the query asked for `destination_app` and it is not a server's name (a collected service's, or a private address). */
   destination_app?: PathDestinationApp | null;
+  /** In place of `destination_app` for a server's name: the address it gave. */
+  destination_name?: { name: string; address: string } | null;
+  /** Only when a typed name or URL was looked up. */
+  lookup?: PathLookup;
+  /** The user the request was traced for, as asked; only when the query named one (`source_user`). */
+  source_user?: string;
+  /** The past time it was traced as of; only when the query named one. */
+  as_of?: string;
 }
 
 /** The query string of `GET /api/topology/path`. */
@@ -607,6 +741,8 @@ export function pathTraceSearch(query: PathTraceQuery): string {
     destination_node: query.destination_node,
     protocol: query.protocol,
     port: query.port,
+    source_user: query.source_user?.trim(),
+    as_of: query.as_of,
   };
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
@@ -711,6 +847,11 @@ export interface ReachabilityQuery {
   /** File downloads only: keep the rows of this verdict. */
   verdict?: PathVerdict;
   /**
+   * The user every request is traced as (a name or an email, up to 128
+   * characters), as for `GET /api/topology/path`; absent or empty for none.
+   */
+  source_user?: string;
+  /**
    * `1`: list the networks the source filters keep without tracing them
    * ("list" mode); only the source filters are read then.
    */
@@ -772,6 +913,8 @@ interface ReachabilityReportBase {
   /** The destination of a one-mode sweep; null in matrix mode. */
   destination: (Partial<PathEnd> & { address: string }) | null;
   traffic: string;
+  /** The user every request was traced as; only when the query named one (`source_user`). */
+  source_user?: string;
   generated_at: string;
   filters: Record<string, unknown>;
   /** The destination filters of a matrix sweep; null in one mode. */

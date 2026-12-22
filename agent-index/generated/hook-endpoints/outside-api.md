@@ -12,6 +12,10 @@ Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/`.
 
 - `SetBaselineModal`: `GET /api/config-drift/snapshots` → `netcontrol/routes/config_drift.py:list_config_snapshots`; `GET /api/config-drift/snapshots/{id}` → `netcontrol/routes/config_drift.py:get_config_snapshot`
 
+## netcontrol/static/frontend/src/pages/DeviceDetail/GraphTemplatesSection.tsx
+
+- `GraphTemplatesSection`: `GET /api/graph-templates/{id}` → `netcontrol/routes/graph_templates.py:get_graph_template_api`
+
 ## netcontrol/static/frontend/src/pages/Reports/GenerateReportTab.tsx
 
 - `ResultBlock`: `/api/reports/export/network_documentation.svg` (link) → `netcontrol/routes/reporting.py:export_network_documentation_svg`; `/api/reports/export/network_documentation.drawio` (link) → `netcontrol/routes/reporting.py:export_network_documentation_drawio`; `/api/reports/export/network_documentation.pdf` (link) → `netcontrol/routes/reporting.py:export_network_documentation_pdf`; `/api/reports/runs/{run_id}/csv` (link) → `netcontrol/routes/reporting.py:export_report_run_csv`
@@ -23,6 +27,10 @@ Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/`.
 ## netcontrol/static/frontend/src/pages/Reports/helpers.ts
 
 - `downloadReportExport`: `GET` unresolved: `url`
+
+## netcontrol/static/frontend/src/pages/Settings/NotificationsTab.tsx
+
+- `INBOUND_PATH`: `/api/notifications/inbound` (link) → no registered route
 
 ## netcontrol/static/frontend/src/pages/Settings/oidcSettings.ts
 

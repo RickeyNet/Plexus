@@ -6,6 +6,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -13,14 +14,16 @@ import { QueryError } from '@/components/QueryError';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { parseDetailId, PATH_TEST_PARAM } from '@/lib/serviceMonitoringPaths';
+import { useDetailParam } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { INACTIVE_OPACITY } from './helpers';
-import { PathTestDetailModal } from './PathTestDetailModal';
+import { PathTestDetailFromUrl } from './PathTestDetailModal';
 import { PathTestFormModal } from './PathTestFormModal';
-import { RUN_BUSY_LABEL } from './pathTests';
+import { pathTestReasonLine, RUN_BUSY_LABEL } from './pathTests';
 import { formatMs, sortByStatus } from './serviceMonitoring';
-import { AdminManagedNote, RowActions, StatusCell } from './ServiceMonitoringParts';
+import { AdminManagedNote, ReasonLine, RowActions, StatusCell } from './ServiceMonitoringParts';
 
 export function PathTestsTab() {
   // The server sends traffic to a path test's target, so creating, changing,
@@ -33,12 +36,12 @@ export function PathTestsTab() {
   const run = useRunPathTest();
   const running = usePendingKeys<number>();
   const deleting = usePendingKeys<number>();
-  const [detailId, setDetailId] = useState<number | null>(null);
+  // A path test's detail is `?path_test=<id>`, so it has a URL and Back closes it.
+  const detail = useDetailParam(PATH_TEST_PARAM, parseDetailId);
   const [editing, setEditing] = useState<PathTest | null>(null);
   const [creating, setCreating] = useState(false);
 
   const tests = useMemo(() => sortByStatus(query.data?.path_tests ?? []), [query.data]);
-  const detail = tests.find((t) => t.id === detailId) ?? null;
 
   function handleRun(t: PathTest) {
     return running.run(t.id, async () => {
@@ -96,18 +99,23 @@ export function PathTestsTab() {
           </thead>
           <tbody>
             {tests.map((t) => (
-              <tr key={t.id} className="row-clickable" {...clickableProps(() => setDetailId(t.id), { role: null })}>
+              <tr key={t.id} className="row-clickable" {...clickableProps(() => detail.open(t.id), { role: null })}>
                 <td style={{ opacity: t.enabled ? 1 : INACTIVE_OPACITY }}>
                   <strong>{t.name}</strong>
-                  {t.hostname && <div className="text-muted" style={{ fontSize: '0.8em' }}>{t.hostname}</div>}
+                  {t.host_id != null && (
+                    <div style={{ fontSize: '0.8em' }} onClick={(e) => e.stopPropagation()}>
+                      <DeviceLink hostId={t.host_id} name={t.hostname} />
+                    </div>
+                  )}
                 </td>
-                <td><code>{t.target}</code></td>
+                <td>
+                  <code>{t.target}</code>
+                  {t.poller_id != null && <div className="text-muted" style={{ fontSize: '0.8em' }}>From {t.poller_name ?? 'a remote poller'}</div>}
+                </td>
                 <td>{t.protocol === 'udp' ? `UDP ${t.port ?? ''}`.trim() : 'ICMP'}</td>
                 <td>
                   <StatusCell status={t.status} since={t.status_since} />
-                  {t.status === 'error' && t.last_error && (
-                    <div className="text-muted" style={{ fontSize: '0.8em' }}>{t.last_error}</div>
-                  )}
+                  <ReasonLine text={pathTestReasonLine(t)} />
                 </td>
                 <td>{t.last_hop_count ?? '-'}</td>
                 <td>{formatMs(t.last_rtt_ms)}</td>
@@ -116,9 +124,11 @@ export function PathTestsTab() {
                 <td>{t.enabled ? 'Yes' : 'No'}</td>
                 {isAdmin && (
                   <RowActions>
-                    <BusyButton className="btn btn-sm btn-secondary" busy={running.isPending(t.id)} busyLabel={RUN_BUSY_LABEL} onClick={() => void handleRun(t)}>
-                      Run now
-                    </BusyButton>
+                    {t.poller_id == null && (
+                      <BusyButton className="btn btn-sm btn-secondary" busy={running.isPending(t.id)} busyLabel={RUN_BUSY_LABEL} onClick={() => void handleRun(t)}>
+                        Run now
+                      </BusyButton>
+                    )}
                     <button className="btn btn-sm btn-secondary" onClick={() => setEditing(t)}>Edit</button>
                     <DeleteButton busy={deleting.isPending(t.id)} aria-label={`Delete path test ${t.name}`} onClick={() => void handleDelete(t)} />
                   </RowActions>
@@ -129,7 +139,7 @@ export function PathTestsTab() {
         </DataTable>
       )}
 
-      {detail && <PathTestDetailModal test={detail} onClose={() => setDetailId(null)} />}
+      <PathTestDetailFromUrl id={detail.value} tests={tests} ready={query.data != null} onClose={detail.close} />
       {(creating || editing) && (
         <PathTestFormModal
           key={editing?.id ?? 'new'}

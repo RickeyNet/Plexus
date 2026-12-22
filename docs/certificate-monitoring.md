@@ -2,7 +2,9 @@
 
 Plexus keeps an inventory of the TLS certificates your devices use and
 alerts before they expire. It has three sources, shown in one list under
-**Monitoring > Certificates** and on each device's **Certificates** tab:
+**Monitoring > Devices > Certificates** (`/monitoring/devices/certificates`;
+the old `/monitoring/certificates` still opens it) and on each device
+page's Hardware tab, under **Certificates**:
 
 - **Checked certificates.** On a schedule, Plexus makes a TLS handshake to
   the management address of every inventory host on a list of ports (443 by
@@ -19,7 +21,7 @@ alerts before they expire. It has three sources, shown in one list under
 
 | What | Where | Who |
 |------|-------|-----|
-| The list, the detail of a certificate | Monitoring > Certificates, a device's Certificates tab | `monitoring` |
+| The list, the detail of a certificate | Monitoring > Devices > Certificates, a device page's Hardware tab | `monitoring` |
 | Check now, manual entries (add, edit, delete) | Same places | `monitoring.write` |
 | Ports, schedule, thresholds, findings that alert, per group and per device overrides | Settings > Monitoring > Certificates | admin |
 
@@ -122,11 +124,20 @@ tier. Manual entries are evaluated every hour.
 Certificates are sorted by days left, expired first. The filters are
 **Expiring** (within the warning window, not yet expired), **Expired**,
 **Self-signed** and **Weak**; the search matches the host, port, name,
-common name, issuer and location. A click on a row opens its detail: every
-field, the chain the device sent, the certificates it replaced (the last 10)
-and, for a checked one, the host's last and next check.
+common name, issuer and location; both live in the URL (`?filter=`, `?q=`).
+A row names its device (a link to the device page) and, under the days
+left, why it is flagged. A click on a row opens its detail, at its own URL
+(`?cert=<key>`, such as `?cert=scan:12`, on the list or the device page):
+why it is flagged (the expiry against today, a certificate no longer
+served, not trusted, a name that does not match, weak findings, and who
+alerts on its expiry when another source does), its device page, its
+alerts (the Alerts list kept to this certificate's expiry, weak key and
+replaced alerts by its key, `?subject_kind=certificate&subject_ref=<key>`,
+not a search for its name), every field, the chain the device sent, the certificates it
+replaced (the last 10) and, for a checked one, the host's last and next
+check. Back closes it.
 
-**Check now** on a device's Certificates tab checks that device at once
+**Check now** under Certificates on a device page's Hardware tab checks that device at once
 (the same rules: an opted-out host or one whose address awaits
 confirmation is not contacted) and moves its next check one interval on.
 

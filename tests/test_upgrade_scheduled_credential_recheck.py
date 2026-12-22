@@ -293,7 +293,9 @@ def test_phase_scheduled_through_the_api_is_refused_when_the_owner_was_disabled(
         deadline = time.monotonic() + 30.0
         while True:
             campaign, operation = asyncio.run(_state(env.cid))
-            if operation["status"] != "scheduled" or time.monotonic() > deadline:
+            # The operation is marked before its campaign: wait for both.
+            settled = operation["status"] != "scheduled" and campaign["status"] != "scheduled_activate"
+            if settled or time.monotonic() > deadline:
                 break
             time.sleep(0.05)
         assert runs == []

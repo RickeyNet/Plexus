@@ -10,6 +10,21 @@ Path tests are on the Monitoring page. Reading them needs the `monitoring`
 feature; creating, changing, deleting and running one is for admins only
 (see [Permissions](#permissions)).
 
+Each row of **Monitoring > Services > Path tests** says why the test is
+flagged under its status: the error of the last run, or, when the target
+did not answer, the farthest hop that did (`hop 4 (192.0.2.9, core-sw-1) of
+6 tried`), or a round trip above its warning. The test's inventory device
+links to its device page. A click on the row opens the test's detail, which
+has its own URL (`/monitoring/services/path-tests?path_test=<id>`, Back
+closes it): the same reason, the last hop that answered with a link to its
+device, the test's device, a link to its alerts in the Alerts list (those
+about this test by its id, `?subject_kind=path_test&subject_ref=<id>`), the
+hops and the run history. Two links there open the topology map (they need
+the `topology` feature): **Show on map** draws the hops of the run shown
+([A path test run on the map](path-trace.md#a-path-test-run-on-the-map)), and
+**Trace path** traces the same way over the collected routes and firewall
+rules ([The URL of a trace](path-trace.md#the-url-of-a-trace)).
+
 ## What a run does
 
 A run sends probes with a growing TTL (1, 2, 3 ...) towards the target. Each
@@ -69,9 +84,14 @@ once on a server; a test whose interval is due waits for a free slot.
 
 ## Where it runs from, and what the server needs
 
-The probes leave **from the Plexus server**, so a test shows the path from
-the server to the target, not the path between two of your devices. There is
-no device-sourced traceroute.
+The probes leave **from the Plexus server**, or from a **remote poller**
+when the test names one (`poller_id`, **Run from** in the form): the poller
+traces from its site and sends the hops, and this server stores, compares
+and alerts on them as on its own runs ([Probes and path tests from a
+poller](remote-pollers.md#probes-and-path-tests-from-a-poller)). A test shows
+the path from there to the target, not the path between two of your devices.
+There is no device-sourced traceroute. A poller needs Linux too (the agent's
+image is the Plexus image).
 
 The traceroute needs **Linux**. Plexus runs as a normal user with no extra
 capabilities, so it uses the kernel's unprivileged ways:
@@ -102,7 +122,9 @@ addresses are always refused, link-local, multicast and reserved addresses
 are refused, and with `APP_SSRF_BLOCK_PRIVATE=true` private addresses too.
 The probes go to the first address the check returned, so a second DNS
 answer cannot move a run to another address. A run whose target is refused
-ends as `error`.
+ends as `error`. A test a remote poller runs is checked by the poller's
+check at every run, not when it is saved here (its target may be a name only
+the site's DNS knows).
 
 ## How a path change is detected
 
@@ -152,10 +174,14 @@ Where the alert goes depends on the test's inventory host (`host_id`):
   channels when it is opened, resolves by itself when the condition clears,
   and honours the alert suppressions of that host, its group or the metric.
   An operator acknowledgement holds the alert until it resolves.
-- **With no host**: the alert goes straight to the notification channels.
-  There is no alert row (monitoring alerts need a host), so it is not listed
-  on the Alerts tab and nothing is resolved; only a global suppression of
-  the metric holds it back.
+- **With no host**: a monitoring alert with no host, about the test. It is
+  listed on the Alerts tab under the test's name (to administrators and
+  other users not limited to inventory groups, who are the ones that see
+  the test), goes to the notification channels and resolves by itself like
+  one on a host; only a global suppression of the metric holds it back.
+
+Either way, when the alert resolves the channels get a recovery notice
+([Alert notification channels](alert-notification-channels.md#routing)).
 
 Disabling or deleting a test resolves its open alerts.
 
@@ -203,11 +229,14 @@ that host. Every change is written to the audit log (category
 | `alert_on_change` | default `true` |
 | `latency_warn_ms` | a number above 0, or `null` (no latency alert) |
 | `failures_to_alert` | 1 to 10, default 2 |
+| `poller_id` | a remote poller that runs the test from its site, or `null` (default): this Plexus server. Changing it starts the stored path over |
 
 At most 200 path tests. The schedule checks every 15 seconds for tests whose
 interval has passed and runs them while monitoring is enabled (the global
 monitoring switch). When several Plexus processes share the database, each
-test is claimed by one of them per run.
+test is claimed by one of them per run. A test that names a remote poller
+is left to that poller, or while it is offline to its failover (this server,
+its backup poller, or nobody).
 
 ## API
 
@@ -217,13 +246,16 @@ test is claimed by one of them per run.
 | `POST /api/monitoring/path-tests` | admin | Create (the fields above); 201 with the test |
 | `PUT /api/monitoring/path-tests/{id}` | admin | Change any of the fields |
 | `DELETE /api/monitoring/path-tests/{id}` | admin | Delete the test and its runs; resolves its alerts |
-| `POST /api/monitoring/path-tests/{id}/run` | admin | Run now (stored, alerts evaluated); returns the test after the run; `409` for a disabled test |
+| `POST /api/monitoring/path-tests/{id}/run` | admin | Run now (stored, alerts evaluated); returns the test after the run; `409` for a disabled test, and for one a remote poller runs (it runs at its interval) |
 | `GET /api/monitoring/path-tests/{id}/runs?hours=24&changes_only=false` | monitoring | The runs of the last `hours` (1 to 720), newest first, at most 500; `changes_only=true`: only the runs that confirmed a new path |
+| `GET /api/monitoring/path-tests/{id}/runs/{run_id}` | monitoring | One run of the test; `404` for an unknown run or one of another test |
 
 A test in the responses carries its settings, `hostname`, `status`,
 `status_since`, `last_run_at`, `last_rtt_ms` (the destination's round trip
 time), `last_hop_count`, `last_error`, `last_changed_at`, `hops` (of the
-newest run), `created_by`, `created_at` and `updated_at`. A run carries `id`,
+newest run), `poller_id` and `poller_name`, `trace_source` (in the list only:
+the address the test runs from, `""` when not known), `created_by`, `created_at` and
+`updated_at`. A run carries `id`,
 `started_at`, `status`, `hop_count`, `rtt_ms`, `changed`, `path_hash` (an id
 of the run's path, `*` standing for a hop that did not answer) and `hops`.
 
@@ -233,11 +265,10 @@ target 400, an unknown inventory host 400, a name in use 409, an unknown test
 
 ## Limits
 
-- Runs only from the Plexus server; no traceroute from a device.
+- Runs from the Plexus server or a remote poller; no traceroute from a device.
 - No detection of asymmetric routing (the return path is not seen).
 - No alert on the latency or loss of a single hop, only on the destination's
   round trip time.
-- The path is not drawn on the topology map.
-- Alerts of a test with no inventory host are not listed on the Alerts tab
-  and are not resolved (see [Alerts](#alerts)).
+- On the topology map, the way between two hops is the map's shortest way, not
+  a measured one.
 - No continuous (MTR-style) runs and no reverse DNS names for the hops.

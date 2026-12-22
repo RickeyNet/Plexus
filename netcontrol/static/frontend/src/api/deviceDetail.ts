@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
+import type { AvailabilityTransition, HealthReason, HostHealth } from './monitoring';
+import { usePreviousPeriod } from '@/lib/compare';
+import { rangeQuery } from '@/lib/timeRangeMap';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -10,6 +13,8 @@ export interface MetricPoint {
   timestamp?: string;
   val_avg?: number;
   value?: number;
+  /** The sample's labels (JSON text): one series per label set, "{}" for the host's own value. */
+  labels_json?: string;
 }
 
 export interface MetricQueryResult {
@@ -36,6 +41,12 @@ export interface InterfaceTimeSeriesResult {
   latest?: InterfaceTimeSeriesEntry[];
   /** Bucket width of `data` in seconds; 0 for raw samples. */
   bucket_seconds?: number;
+  /** Where `data` comes from: the samples (`detail`) or the `hourly` / `daily` tier (90d, 365d). */
+  tier?: 'detail' | 'hourly' | 'daily';
+  /** Each interface's 95th percentile of the in and out rate over the range (bit/s). */
+  p95?: { if_index: number; in_rate_bps: number | null; out_rate_bps: number | null; samples: number }[];
+  /** What `p95` is the percentile of: the samples, or the tier's hourly or daily averages. */
+  p95_basis?: 'samples' | 'hourly' | 'daily';
 }
 
 export interface PollIfDetail {
@@ -48,6 +59,14 @@ export interface PollIfDetail {
   /** A port-channel's members bundled now, and its members known (LACP). */
   lacp_active_members?: number;
   lacp_members?: number;
+  /** The interface description (ifAlias) and type number (ifType). */
+  alias?: string;
+  if_type?: number | null;
+  /** An operator's bandwidth in and out (Mbit/s), used for utilization over the speed. */
+  in_bandwidth_mbps?: number;
+  out_bandwidth_mbps?: number;
+  /** 32: the device has no 64-bit octet counters; the 32-bit ones are read. */
+  counter_bits?: number;
 }
 
 export interface MonitoringPoll {
@@ -260,20 +279,21 @@ export function useMetricQuery(
   hostId: number | null,
   range: string,
   enabled = true,
+  compare = false,
 ) {
-  return useQuery<MetricQueryResult>({
-    queryKey: ['metrics', metric, hostId, range],
-    queryFn: ({ signal }) => {
-      const p = new URLSearchParams({
-        metric,
-        host: String(hostId ?? '*'),
-        range,
-        step: 'auto',
-      });
-      return apiRequest(`/metrics/query?${p}`, { signal });
-    },
-    enabled: hostId != null && enabled,
+  const queryKey = ['metrics', metric, hostId, range];
+  const readWindow = (window: Record<string, string>, signal: AbortSignal) => {
+    const p = new URLSearchParams({ metric, host: String(hostId ?? '*'), ...window, step: 'auto' });
+    return apiRequest<MetricQueryResult>(`/metrics/query?${p}`, { signal });
+  };
+  const on = hostId != null && enabled;
+  const current = useQuery<MetricQueryResult>({
+    queryKey,
+    queryFn: ({ signal }) => readWindow(rangeQuery(range), signal),
+    enabled: on,
   });
+  const previous = usePreviousPeriod(queryKey, range, on && compare, readWindow);
+  return { ...current, previous: compare ? previous : undefined };
 }
 
 export function useVendorStatus(hostId: number | null, enabled = true) {
@@ -284,16 +304,69 @@ export function useVendorStatus(hostId: number | null, enabled = true) {
   });
 }
 
+/** What state the host is in and why (`netcontrol/host_health.py`); 404 for a host the caller cannot read. */
+export function useHostHealth(hostId: number | null) {
+  return useQuery<HostHealth>({
+    queryKey: ['device-health', hostId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/health`, { signal }),
+    enabled: hostId != null,
+    retry: false,
+  });
+}
+
+/** One change inside the window, as the server sends it. */
+export interface HealthHistoryChange {
+  at: string;
+  old_state: string;
+  new_state: string;
+  reason: HealthReason | null;
+}
+
+export interface HealthHistory {
+  host_id: number;
+  start: string;
+  end: string;
+  /** The host is polled now. */
+  polled: boolean;
+  /** How far the line may be drawn: the end while polled, else its newest poll (null: never). */
+  tracked_until: string | null;
+  /** The state the window opens with (the newest change before it); null: none stored. */
+  state_at_start: string | null;
+  reason_at_start: HealthReason | null;
+  changes: HealthHistoryChange[];
+}
+
+/**
+ * The host's stored health changes over the last `hours` and the state the
+ * window opens with (`netcontrol/health_history.py`); 404 for a host the
+ * caller cannot read.
+ */
+export function useHostHealthHistory(hostId: number | null, hours: number, enabled = true) {
+  return useQuery<HealthHistory>({
+    queryKey: ['device-health-history', hostId, hours],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/health-history?hours=${hours}`, { signal }),
+    enabled: hostId != null && enabled,
+    retry: false,
+  });
+}
+
 export function useInterfaceTimeSeries(
   hostId: number | null,
   range: string,
   enabled = true,
+  compare = false,
 ) {
-  return useQuery<InterfaceTimeSeriesResult>({
-    queryKey: ['interface-timeseries', hostId, range],
-    queryFn: ({ signal }) => apiRequest(`/metrics/interfaces/${hostId}?range=${range}`, { signal }),
-    enabled: hostId != null && enabled,
+  const queryKey = ['interface-timeseries', hostId, range];
+  const readWindow = (window: Record<string, string>, signal: AbortSignal) =>
+    apiRequest<InterfaceTimeSeriesResult>(`/metrics/interfaces/${hostId}?${new URLSearchParams(window)}`, { signal });
+  const on = hostId != null && enabled;
+  const current = useQuery<InterfaceTimeSeriesResult>({
+    queryKey,
+    queryFn: ({ signal }) => readWindow(rangeQuery(range), signal),
+    enabled: on,
   });
+  const previous = usePreviousPeriod(queryKey, range, on && compare, readWindow);
+  return { ...current, previous: compare ? previous : undefined };
 }
 
 export function useMonitoringAlerts(hostId: number | null, limit = 50, enabled = true) {
@@ -362,6 +435,15 @@ export function useSyslogEvents(hostId: number | null, limit = 100, enabled = tr
       );
       return Array.isArray(data) ? { events: data } : data;
     },
+    enabled: hostId != null && enabled,
+  });
+}
+
+/** The host's and its interfaces' up / down changes, newest first (the device page Timeline). */
+export function useHostTransitions(hostId: number | null, limit = 100, enabled = true) {
+  return useQuery<{ transitions: AvailabilityTransition[] }>({
+    queryKey: ['host-availability-transitions', hostId, limit],
+    queryFn: ({ signal }) => apiRequest(`/availability/transitions?host_id=${hostId}&limit=${limit}`, { signal }),
     enabled: hostId != null && enabled,
   });
 }

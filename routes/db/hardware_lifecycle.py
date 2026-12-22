@@ -351,9 +351,9 @@ async def support_contracts_by_host(host_ids: Iterable[int] | None = None) -> di
 
 async def lifecycle_hosts(host_id: int | None = None) -> list[dict]:
     """The devices the lifecycle status is reported for (every inventory
-    host, or one): id, hostname, ip_address, serial_number, model and their
+    host, or one): id, hostname, ip_address, group_id, serial_number, model and their
     device type, manufacturer and lifecycle status names, by name."""
-    sql = """SELECT h.id, h.hostname, h.ip_address, h.serial_number, h.model, h.device_type_id,
+    sql = """SELECT h.id, h.hostname, h.ip_address, h.group_id, h.serial_number, h.model, h.device_type_id,
                     dt.model AS device_type_model, dt.part_number AS device_type_part_number,
                     mf.name AS manufacturer_name, hs.name AS lifecycle_status_name
              FROM hosts h

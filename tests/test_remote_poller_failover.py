@@ -31,6 +31,7 @@ import routes.database as db
 from netcontrol import remote_pollers as rp
 from netcontrol.remote_poller_protocol import RESULTS_PATH, WORK_PATH
 
+import pg_raw
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
 from test_remote_pollers import _sample
 
@@ -202,8 +203,10 @@ def sweep(monkeypatch):
     monkeypatch.setattr(monitoring, "_poll_host_monitoring", collect)
 
     async def run() -> tuple[list[int], dict]:
-        # A fresh schedule: every host is due at this pass.
+        # A fresh schedule: every host is due at this pass (an interval
+        # later, so no poll claim of the last pass holds either).
         monkeypatch.setattr(monitoring.poll_schedule, "SCHEDULE", monitoring.poll_schedule.PollSchedule())
+        await pg_raw.execute("DELETE FROM monitoring_poll_claims")
         polled.clear()
         result = await monitoring._run_monitoring_poll_once()
         return sorted(polled), result

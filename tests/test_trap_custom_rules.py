@@ -97,6 +97,9 @@ def test_a_rule_is_cleaned_to_its_stored_form():
         "match_type": "trap",
         "pattern": f"linkDown, {EXAMPLE}.2.*",
         "clear_pattern": "linkUp",
+        "host_id": None,
+        "group_id": None,
+        "channel_ids": [],
         "trap_match": {
             "conditions": [{"object": "ifDescr", "op": "contains", "value": "Gi"}],
             "clear_conditions": [{"object": f"{IF}.7", "op": "equals", "value": "up"}],
@@ -322,6 +325,17 @@ async def test_a_custom_threshold_rule_counts_like_the_builtin_ones(engine):  # 
     assert await _open(host_id) == {}
     await _receive("192.0.2.81", disk())
     assert len(await _open(host_id)) == 1
+    await _purge()
+
+
+async def test_a_custom_rule_scoped_to_a_host_raises_only_for_it(engine):  # noqa: F811
+    host_id = await _host("trap-s1", "192.0.2.83", "linux")
+    other_id = await _host("trap-s2", "192.0.2.84", "linux")
+    rule_id = await _custom(host_id=other_id)
+    await _receive("192.0.2.83", disk())
+    assert await _open(host_id) == {}
+    await _receive("192.0.2.84", disk())
+    assert list(await _open(other_id)) == [f"trap:custom_{rule_id}:{other_id}:"]
     await _purge()
 
 
@@ -679,3 +693,21 @@ async def test_the_migration_adds_the_source_columns():
     row = await db.set_syslog_builtin_override("trap_fan", True, "warning", source="trap")
     assert (row["source"], row["trap_match"]) == ("trap", {})
     assert (await db.set_syslog_builtin_override("fan", True, "warning"))["source"] == "syslog"
+
+
+def test_a_builtin_trap_rule_takes_a_scope_and_channels(admin, monkeypatch):  # noqa: F811
+    from netcontrol.routes import notification_channels as nc
+
+    monkeypatch.setattr(
+        state,
+        "NOTIFICATION_CHANNELS",
+        [nc.sanitize_channel({"id": "noc", "type": "webhook", "webhook_url": "https://example.com/h"})],
+    )
+    key = tr.TRAP_RULES[0].key
+    resp = admin.patch(f"{PREFIX}/builtin/{key}", json={"group_id": 5, "channel_ids": ["noc"]})
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["group_id"], resp.json()["channel_ids"]) == (5, ["noc"])
+    import asyncio
+
+    assert asyncio.run(sr.rule_channel_ids(f"trap_{key}")) == ["noc"]
+    admin.patch(f"{PREFIX}/builtin/{key}", json={"group_id": None, "channel_ids": []})

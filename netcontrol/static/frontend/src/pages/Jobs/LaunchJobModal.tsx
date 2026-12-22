@@ -18,7 +18,7 @@ import {
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
 
-import { countTargetHosts, filterTargetGroups } from './helpers';
+import { HostTargetPicker } from './HostTargetPicker';
 import { JobInputsForm } from './JobInputsForm';
 import {
   buildInputsPayload,
@@ -57,7 +57,6 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   const [hostIds, setHostIds] = useState<Set<number>>(new Set());
   // A dynamic group replaces the host selection; '' is none.
   const [dynamicGroupId, setDynamicGroupId] = useState('');
-  const [targetQuery, setTargetQuery] = useState('');
   const [inputValues, setInputValues] = useState<InputValues>({});
   const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
   const [playbookError, setPlaybookError] = useState<string | null>(null);
@@ -80,8 +79,6 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
 
   const groups = groupsQuery.data;
   const dynamicGroup = (dynamicGroupsQ.data ?? []).find((g) => String(g.id) === dynamicGroupId) ?? null;
-  const shownGroups = useMemo(() => filterTargetGroups(groups ?? [], targetQuery), [groups, targetQuery]);
-  const totalHosts = useMemo(() => countTargetHosts(groups ?? []), [groups]);
 
   // Seed defaults whenever the user picks a different playbook so the form
   // shows the schema's defaults instead of stale state from a prior selection.
@@ -95,7 +92,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   function reset() {
     setPlaybookId(''); setCredentialId(''); setTemplateId('');
     setPriority('2'); setDependsOn('');
-    setAdHocIps(''); setHostIds(new Set()); setTargetQuery(''); setDynamicGroupId('');
+    setAdHocIps(''); setHostIds(new Set()); setDynamicGroupId('');
     setInputValues({}); setInputErrors({});
     setPlaybookError(null); setTargetsError(null); setLaunchError(null);
   }
@@ -119,24 +116,6 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       const next = { ...prev };
       if (msg) next[name] = msg;
       else delete next[name];
-      return next;
-    });
-  }
-
-  function toggleGroup(groupHostIds: number[], checked: boolean) {
-    setTargetsError(null);
-    setHostIds((prev) => {
-      const next = new Set(prev);
-      groupHostIds.forEach((id) => { if (checked) next.add(id); else next.delete(id); });
-      return next;
-    });
-  }
-
-  function toggleHost(id: number, checked: boolean) {
-    setTargetsError(null);
-    setHostIds((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(id); else next.delete(id);
       return next;
     });
   }
@@ -320,74 +299,15 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
               )}
             </div>
           )}
-          {!dynamicGroup && (groups ?? []).length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-              <input
-                type="search"
-                className="form-input"
-                placeholder="Search hosts or groups…"
-                aria-label="Search targets"
-                value={targetQuery}
-                onChange={(e) => setTargetQuery(e.target.value)}
-                // Enter in this box would otherwise submit the launch form.
-                onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
-                style={{ flex: '1 1 200px', width: 'auto' }}
-              />
-              <span className="text-muted" aria-live="polite" style={{ fontSize: '0.85rem', whiteSpace: 'nowrap' }}>
-                {hostIds.size} of {totalHosts} selected
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                disabled={hostIds.size === 0}
-                onClick={() => setHostIds(new Set())}
-              >
-                Clear
-              </button>
-            </div>
+          {!dynamicGroup && (
+            <HostTargetPicker
+              groups={groups}
+              selected={hostIds}
+              onChange={(next) => { setHostIds(next); setTargetsError(null); }}
+              labelledBy={`${formId}-targets`}
+              loadError={groupsQuery.isError ? 'Inventory could not be loaded. Enter ad-hoc IPs below.' : undefined}
+            />
           )}
-          <div role="group" hidden={!!dynamicGroup} aria-labelledby={`${formId}-targets`} style={{ background: 'var(--bg-secondary)', padding: '1rem', borderRadius: 6, maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border)' }}>
-            {(groups ?? []).length === 0 ? (
-              <div className="empty-state">
-                {groupsQuery.isError ? 'Inventory could not be loaded. Enter ad-hoc IPs below.' : 'No inventory groups available'}
-              </div>
-            ) : shownGroups.length === 0 ? (
-              <div className="empty-state">No hosts or groups match the search</div>
-            ) : shownGroups.map((group) => {
-              const hosts = group.hosts ?? [];
-              const groupHostIds = hosts.map((h) => h.id);
-              const allChecked = hosts.length > 0 && groupHostIds.every((id) => hostIds.has(id));
-              return (
-                <div key={group.id} style={{ marginBottom: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', fontWeight: 600 }}>
-                    <input
-                      type="checkbox"
-                      checked={allChecked}
-                      onChange={(e) => toggleGroup(groupHostIds, e.target.checked)}
-                      style={{ marginRight: '0.5rem' }}
-                    />
-                    {group.name}
-                    <span className="text-muted" style={{ fontWeight: 400, marginLeft: '0.5rem' }}>({hosts.length} hosts)</span>
-                  </label>
-                  <div style={{ marginLeft: '1.5rem', marginTop: '0.25rem' }}>
-                    {hosts.map((h) => (
-                      <label key={h.id} style={{ display: 'flex', alignItems: 'center', padding: '0.15rem 0', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={hostIds.has(h.id)}
-                          onChange={(e) => toggleHost(h.id, e.target.checked)}
-                          style={{ marginRight: '0.5rem' }}
-                        />
-                        <span>{h.hostname}</span>
-                        <span className="text-muted" style={{ marginLeft: '0.5rem', fontSize: '0.85rem' }}>{h.ip_address}</span>
-                        <span className="text-muted" style={{ marginLeft: '0.5rem', fontSize: '0.75rem' }}>({h.device_type || 'cisco_ios'})</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
 
         <div className="form-group">

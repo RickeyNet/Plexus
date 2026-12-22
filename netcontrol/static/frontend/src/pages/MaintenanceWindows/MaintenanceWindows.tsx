@@ -4,7 +4,7 @@ import { useInventoryGroupsFull } from '@/api/inventory';
 import {
   type MaintenanceWindow,
   type WindowPolicy,
-  type WindowRecurrence,
+  RECURRENCE_LABEL,
   formatWeekdayMask,
   useDeleteMaintenanceWindow,
   useMaintenanceWindows,
@@ -25,12 +25,6 @@ const POLICY_LABEL: Record<WindowPolicy, string> = {
   allow_changes: 'Allow inside',
   block_outside_window: 'Block outside',
   warn_outside_window: 'Warn outside',
-};
-
-const RECURRENCE_LABEL: Record<WindowRecurrence, string> = {
-  none: 'One-shot',
-  daily: 'Daily',
-  weekly: 'Weekly',
 };
 
 function policyTone(policy: WindowPolicy): Tone {
@@ -144,6 +138,13 @@ export function MaintenanceWindows() {
                   <Badge tone={policyTone(w.policy)} size="sm">
                     {POLICY_LABEL[w.policy] || w.policy}
                   </Badge>
+                  {(!!w.silence_alerts || !!w.exclude_from_sla) && (
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.85em' }}>
+                      {[w.silence_alerts ? 'Silences alerts' : '', w.exclude_from_sla ? 'Out of SLA' : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  )}
                 </td>
                 <td>
                   {!w.enabled ? (

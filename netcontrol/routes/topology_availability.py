@@ -96,6 +96,16 @@ def dedup_key(t: dict) -> str:
     return f"topo:{t['provider']}:{t['org_ref']}:{t['entity_type']}:{t['entity_id']}"
 
 
+# The subject of an alert about a tracked entity (``db.ALERT_SUBJECT_KINDS``).
+ENTITY_SUBJECT_KIND = "entity"
+
+
+def entity_subject_ref(t: dict) -> str:
+    """``<provider>:<org_ref>:<entity_type>:<entity_id>``: the subject ref of
+    an alert about entity ``t``, the key its detail view opens by."""
+    return f"{t['provider']}:{t['org_ref']}:{t['entity_type']}:{t['entity_id']}"
+
+
 def failover_dedup_key(t: dict, role: str) -> str:
     """The dedup key of a failover alert of entity ``t`` into ``role``: one
     per direction, so a failover is raised again once the last one into the
@@ -240,17 +250,32 @@ async def deliver_alert(
     threshold: float | None = None,
     cooldown_minutes: int = 0,
     hold_acknowledged: bool = False,
+    subject_kind: str = "",
+    subject_ref: str = "",
+    subject_name: str = "",
+    escalate: bool = False,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
     channels. Returns how: ``monitoring`` or ``notification``.
 
+    With ``subject_kind`` (``db.ALERT_SUBJECT_KINDS``: a probe, a path test,
+    a vendor feed entry, a service, an integration entity), ``subject_ref``
+    and ``subject_name`` (default ``name``) the alert is always a monitoring
+    alert: on the host when there is one, else with no host. It is listed
+    under Alerts, resolved through ``resolve_monitoring_alerts`` by its
+    dedup key, and its resolution sends a recovery notice.
+
     ``cooldown_minutes`` and ``hold_acknowledged`` are passed to
-    ``create_monitoring_alert`` for an alert on a host (a source that
-    resolves its alerts when the condition clears: synthetic probes)."""
-    if host_id and await db.get_host(int(host_id)):
-        await db.create_monitoring_alert(
-            host_id=int(host_id),
+    ``create_monitoring_alert`` (a source that resolves its alerts when the
+    condition clears: synthetic probes). ``escalate``: when the key's alert
+    is already open at a lower severity (a warning that is now critical),
+    it is raised to ``severity`` with its ``escalated`` notice
+    (``db.escalate_alert``) instead of only counting on it."""
+    host = await db.get_host(int(host_id)) if host_id else None
+    if host or subject_kind:
+        alert_id = await db.create_monitoring_alert(
+            host_id=int(host["id"]) if host else None,
             poll_id=None,
             alert_type=alert_type,
             metric=metric,
@@ -262,7 +287,14 @@ async def deliver_alert(
             hostname=name,
             cooldown_minutes=cooldown_minutes,
             hold_acknowledged=hold_acknowledged,
+            subject_kind=subject_kind,
+            subject_ref=str(subject_ref or "") if subject_kind else "",
+            subject_name=str(subject_name or name or "") if subject_kind else "",
         )
+        if escalate and severity == "critical":
+            existing = await db.get_monitoring_alert(alert_id)
+            if existing and existing.get("severity") == "warning" and not existing.get("acknowledged"):
+                await db.escalate_alert(alert_id, "critical", message=message, value=value)
         return "monitoring"
     event = {
         "alert_id": dedup_key,
@@ -359,17 +391,19 @@ async def _raise_expiry(t: dict) -> str:
     )
 
 
-async def _resolve_expiry(t: dict) -> int:
+async def _resolve_expiry(t: dict, *, notify: bool = False) -> int:
     """After a certificate changed tier: acknowledge its open expiry alerts
     of every other tier as ``auto-resolved``, so one certificate has at most
     one open expiry alert (a worse tier replaces the older alert; a renewal
-    clears the alerts of the worse tiers). Never raises."""
+    clears the alerts of the worse tiers). ``notify``: a renewal, whose
+    resolve sends the recovery notice; a worse tier sends none (its own
+    alert is the news). Never raises."""
     resolved = 0
     for tier in CERTIFICATE_TIER_SEVERITY:
         if tier == t["new_tier"]:
             continue
         try:
-            resolved += await db.resolve_monitoring_alerts(expiry_dedup_key(t, tier), "auto-resolved")
+            resolved += await db.resolve_monitoring_alerts(expiry_dedup_key(t, tier), "auto-resolved", notify=notify)
         except Exception as exc:  # noqa: BLE001 - best effort
             LOGGER.warning("topology availability: clearing %s failed: %s", dedup_key(t), type(exc).__name__)
     return resolved
@@ -575,7 +609,10 @@ async def record_snapshot_states(
             )
     for change in expiries:
         LOGGER.info(
-            "topology availability: %s certificate %s (was %s)", dedup_key(change), change["new_tier"], change["old_tier"]
+            "topology availability: %s certificate %s (was %s)",
+            dedup_key(change),
+            change["new_tier"],
+            change["old_tier"],
         )
         if index and index.match(change):
             muted += 1
@@ -589,7 +626,7 @@ async def record_snapshot_states(
                 "topology availability: expiry alert for %s failed: %s", dedup_key(change), type(exc).__name__
             )
     for change in renewed:
-        await _resolve_expiry(change)
+        await _resolve_expiry(change, notify=True)
     for t in result["recoveries"]:
         LOGGER.info("topology availability: %s recovered (%s -> up)", dedup_key(t), t["old_state"])
     if result["transitions"]:
@@ -622,8 +659,10 @@ async def mute_entities(mute: dict) -> int:
     every entity of its source the mutes now cover (the tracker's ``topo:``
     alerts, the security event alerts of a muted device's source and, for
     Meraki, the open Meraki alerts of those devices and networks; the open
-    vendor feed alerts of the entities and sites they cover). Returns how
-    many monitoring alerts were acknowledged."""
+    vendor feed alerts of the entities and sites they cover). Only the
+    mute's ``provider`` and ``org_ref`` are read, so after several mutes of
+    one source a single call covers them all. Returns how many monitoring
+    alerts were acknowledged."""
     provider, org_ref = str(mute["provider"]), int(mute["org_ref"])
     index = await db.load_topology_mute_index(provider, org_ref)
     acknowledged = 0
@@ -632,7 +671,7 @@ async def mute_entities(mute: dict) -> int:
         if index.match(row):
             device_muted = device_muted or row.get("entity_type") == "device"
             for key in alert_keys(row):
-                acknowledged += await db.resolve_monitoring_alerts(key, MUTED_BY)
+                acknowledged += await db.resolve_monitoring_alerts(key, MUTED_BY, notify=False)
     if device_muted:
         # The security event (IDS) alerts of the source's device.
         from netcontrol.routes.security_events import mute_source_alerts
@@ -647,7 +686,7 @@ async def mute_entities(mute: dict) -> int:
                 if not meraki_alerts._muted(alert, index):
                     continue
                 key = str(alert["alert_key"])
-                acknowledged += await db.resolve_monitoring_alerts(meraki_alerts.dedup_key(key), MUTED_BY)
+                acknowledged += await db.resolve_monitoring_alerts(meraki_alerts.dedup_key(key), MUTED_BY, notify=False)
                 await db.set_meraki_alert_raised(key, str(alert.get("severity") or ""), MUTED_BY, alert.get("host_id"))
     # Imported here: vendor_alerts imports this module.
     from netcontrol.routes import vendor_alerts
@@ -669,7 +708,7 @@ async def finish_removal(rows: list[dict]) -> int:
         keys = alert_keys(row)[0 if row.get("alert_state") else 1 :]
         try:
             for key in keys:
-                await db.resolve_monitoring_alerts(key, "auto-resolved")
+                await db.resolve_monitoring_alerts(key, "auto-resolved", notify=False)
         except Exception as exc:  # noqa: BLE001 - best effort
             LOGGER.warning("topology availability: clearing %s failed: %s", dedup_key(row), type(exc).__name__)
     if rows:

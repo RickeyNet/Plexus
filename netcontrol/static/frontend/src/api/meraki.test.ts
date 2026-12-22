@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PathPick } from '@/pages/Topology/paths';
 
-import { reachabilityFileUrl, reachabilitySearch, topologyExportUrl, type MerakiSubnet } from './meraki';
+import { pathTraceSearch, reachabilityFileUrl, reachabilitySearch, topologyExportUrl, type MerakiSubnet } from './meraki';
 
 const subnet: MerakiSubnet = {
   org_ref: 1,
@@ -49,9 +49,29 @@ describe('topologyExportUrl', () => {
     });
   });
 
+  it('carries the user the flow is from only when one is named', () => {
+    const asked = topologyExportUrl(null, false, { picks, traffic: { protocol: '' }, sourceUser: ' alice@example.com ' });
+    expect(JSON.parse(query(asked).get('path') ?? '')).toMatchObject({ source_user: 'alice@example.com' });
+    for (const sourceUser of [undefined, '', '   ']) {
+      const plain = topologyExportUrl(null, false, { picks, traffic: { protocol: '' }, sourceUser });
+      expect(JSON.parse(query(plain).get('path') ?? '')).not.toHaveProperty('source_user');
+    }
+  });
+
   it('leaves the path out without picks', () => {
     expect(query(topologyExportUrl(null, true, { picks: [], traffic: { protocol: '' } })).has('path')).toBe(false);
     expect(query(topologyExportUrl(null, true, null)).has('path')).toBe(false);
+  });
+});
+
+describe('pathTraceSearch', () => {
+  it('sends the user the flow is from only when one is named', () => {
+    const ends = { source: '192.0.2.10', destination: '198.51.100.20', protocol: 'tcp', port: 443 };
+    const asked = new URLSearchParams(pathTraceSearch({ ...ends, source_user: ' example\\alice ' }));
+    expect(asked.get('source_user')).toBe('example\\alice');
+    expect(asked.get('port')).toBe('443');
+    expect(new URLSearchParams(pathTraceSearch(ends)).has('source_user')).toBe(false);
+    expect(new URLSearchParams(pathTraceSearch({ ...ends, source_user: '  ' })).has('source_user')).toBe(false);
   });
 });
 
@@ -86,5 +106,16 @@ describe('reachabilitySearch', () => {
     expect(shown.get('format')).toBe('csv');
     expect(shown.get('verdict')).toBe('blocked');
     expect(query(reachabilityFileUrl(sweep, 'xlsx', null)).has('verdict')).toBe(false);
+  });
+
+  it('sends the user the sweep is traced as only when one is named, in the downloads too', () => {
+    const sweep = { destination: '10.0.10.20', protocol: 'tcp', port: 445 };
+    const asked = { ...sweep, source_user: ' alice@example.com ' };
+    expect(new URLSearchParams(reachabilitySearch(asked)).get('source_user')).toBe('alice@example.com');
+    expect(query(reachabilityFileUrl(asked, 'csv')).get('source_user')).toBe('alice@example.com');
+    for (const source_user of [undefined, '', '   ']) {
+      expect(new URLSearchParams(reachabilitySearch({ ...sweep, source_user })).has('source_user')).toBe(false);
+      expect(query(reachabilityFileUrl({ ...sweep, source_user }, 'csv')).has('source_user')).toBe(false);
+    }
   });
 });

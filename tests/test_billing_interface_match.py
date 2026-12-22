@@ -66,6 +66,11 @@ def _if_details(k: int) -> list[dict]:
                 "speed_mbps": 10_000,
                 "in_octets": in_step * k,
                 "out_octets": out_step * k,
+                # A poll reads every counter; one it did not read is None.
+                "in_errors": 0,
+                "out_errors": 0,
+                "in_discards": 0,
+                "out_discards": 0,
             }
         )
     return details

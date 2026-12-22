@@ -1,5 +1,4 @@
 import { useDeferredValue, useState } from 'react';
-import { Link } from 'react-router';
 
 import {
   type Circuit,
@@ -35,6 +34,7 @@ import { DetailSection, SplitLayout } from '@/pages/Ipam/NetworkObjectParts';
 import { CircuitModal } from './CircuitModal';
 import { useCanWriteCircuits, useConfirmDelete } from './hooks';
 import { CircuitStatusBadge, DetailRow } from './parts';
+import { DeviceLink } from '@/components/DeviceLink';
 
 const RIGHT = { textAlign: 'right' } as const;
 
@@ -268,10 +268,10 @@ export function CircuitDetailPanel({ id }: { id: number | null }) {
                 <DetailRow label={t.site_id ? 'Site' : 'Provider network'}>{t.site_name ?? t.provider_network_name}</DetailRow>
                 <DetailRow label="Device">
                   {t.host_id ? (
-                    <Link to={`/devices/${t.host_id}`}>
+                    <DeviceLink hostId={t.host_id}>
                       {t.hostname}
                       {t.interface_name ? ` ${t.interface_name}` : ''}
-                    </Link>
+                    </DeviceLink>
                   ) : (
                     <Dash />
                   )}

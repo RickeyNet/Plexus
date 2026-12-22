@@ -82,6 +82,7 @@ Topology, path tests, MAC tracking, firewall objects and rules, wireless. Built-
 ## netcontrol/routes/path_tests.py
 
 - `DELETE /api/monitoring/path-tests/{test_id}` → `delete_path_test` (admin_router) · deps: `require_admin`
+- `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` → `get_path_test_run` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/path-tests/{test_id}/runs` → `list_path_test_runs` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/path-tests` → `list_path_tests` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/path-tests/{test_id}/run` → `run_path_test_now` (admin_router) · deps: `require_admin`
@@ -123,5 +124,6 @@ Topology, path tests, MAC tracking, firewall objects and rules, wireless. Built-
 
 - `DELETE /api/monitoring/wireless/access-points/{ap_id}` → `wireless_ap_forget` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/wireless/access-points/{ap_id}/history` → `wireless_ap_history` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/wireless/clients` → `wireless_clients` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/wireless/hosts/{host_id}/access-points` → `wireless_host_access_points` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/wireless` → `wireless_overview` · deps: `require_auth`, `require_feature_method('monitoring')`

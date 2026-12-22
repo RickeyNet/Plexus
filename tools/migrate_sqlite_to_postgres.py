@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Migrate Plexus data from SQLite to PostgreSQL.
 
+Status: leftover - only legacy SQLite installs need it; the SQLite engine was removed and Plexus runs on PostgreSQL.
+
 Usage:
   python tools/migrate_sqlite_to_postgres.py \
     --sqlite-path netcontrol.db \

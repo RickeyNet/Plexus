@@ -252,5 +252,85 @@ def test_feature_lookup_rejects_missing_backend_symbol(builder, monkeypatch):
         )
 
 
+def test_status_line_is_read_and_kept_out_of_the_summary(builder):
+    """A ``Status:`` line anywhere in a module docstring or leading comment; none means live."""
+    first = '"""Status: unwired - nothing imports it.\n\nThe example widget package.\n"""\n'
+    assert builder.py_summary("pkg/a.py", first) == ("The example widget package.", ("unwired", "nothing imports it."))
+    middle = '"""Import the example widgets\nStatus: leftover - kept for the old import path.\n\nMore.\n"""\n'
+    assert builder.py_summary("pkg/b.py", middle) == (
+        "Import the example widgets",
+        ("leftover", "kept for the old import path."),
+    )
+    only = '"""Status: unwired - a stub."""\n\n\ndef make_widget():\n    pass\n'
+    assert builder.py_summary("pkg/c.py", only) == ("defines make_widget", ("unwired", "a stub."))
+    assert builder.py_summary("pkg/d.py", '"""The live example module."""\n') == ("The live example module.", None)
+
+    lines = "// Status: leftover - kept so old example links work.\n// Redirects the old example page.\n\nexport const a = 1;\n"
+    assert builder.ts_summary("src/a.tsx", lines) == (
+        "Redirects the old example page.",
+        ("leftover", "kept so old example links work."),
+    )
+    # The leading JSDoc is also the export's: its status line is not the summary.
+    jsdoc = "/**\n * Status: unwired - no route renders it.\n */\nexport function DraftPanel() {}\n"
+    assert builder.ts_summary("src/b.tsx", jsdoc) == ("exports DraftPanel", ("unwired", "no route renders it."))
+    live = "// The live example helpers for widgets.\n\nexport const b = 1;\n"
+    assert builder.ts_summary("src/c.ts", live) == ("The live example helpers for widgets.", None)
+
+
+def test_file_maps_mark_the_status_after_the_size_flag(builder, monkeypatch):
+    sources = {
+        "pkg/live.py": '"""The live example module."""\n',
+        "pkg/old.py": '"""Status: leftover - serves only the legacy example import.\n\nImport widgets the old way.\n"""\n'
+        + "x = 1\n" * 1600,
+    }
+    monkeypatch.setattr(builder, "read", sources.__getitem__)
+    assert builder.file_catalogue(sorted(sources), builder.py_summary) == [
+        (
+            "pkg/",
+            [
+                "- `live.py`: The live example module.",
+                "- `old.py` **[large: ~1k lines]** **[leftover]**: Import widgets the old way.",
+            ],
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "line", ["Status: stale - a typo", "Status: unwired", "Status: Leftover - capitalised", "Status: unwired-no gap"]
+)
+def test_an_unknown_status_fails_naming_the_file(builder, line):
+    with pytest.raises(ValueError, match=rf"^pkg/bad\.py: bad status line '{line}'; write 'Status: leftover - <why>'"):
+        builder.py_summary("pkg/bad.py", f'"""The example module.\n\n{line}\n"""\n')
+    with pytest.raises(ValueError, match=r"^src/bad\.ts: bad status line"):
+        builder.ts_summary("src/bad.ts", f"// The example helpers for widgets.\n// {line}\n\nexport const c = 1;\n")
+    twice = '"""Status: unwired - a stub.\nStatus: leftover - an old path.\n"""\n'
+    with pytest.raises(ValueError, match=r"^pkg/twice\.py: more than one status line"):
+        builder.py_summary("pkg/twice.py", twice)
+
+
+def test_status_map_lists_tagged_files_by_status_with_the_reason(builder, monkeypatch):
+    sources = {
+        "pkg/shim.py": '"""Re-export the example helpers.\n\nStatus: leftover - kept for the old import path.\n"""\n',
+        "pkg/live.py": '"""The live example module; a Status: word mid-line is not a status line."""\n',
+        "src/Old.tsx": "// Status: leftover - redirects old example links.\n// The old example page.\n\nexport const d = 1;\n",
+        "src/Stub.ts": "// Status: unwired - nothing imports it yet.\n\nexport const stub = 1;\n",
+    }
+    monkeypatch.setattr(builder, "read", sources.__getitem__)
+    text = builder.status_map(sources)
+    head, body = text.split("\n## ", 1)
+    assert head.startswith("# File status\n")
+    assert "A file without one is live." in head
+    assert "- **leftover**: still present and working, no longer the main path" in head
+    assert "- **unwired**: named or filed but not wired in" in head
+    assert body == (
+        "leftover\n\n"
+        "- `pkg/shim.py`: kept for the old import path.\n"
+        "- `src/Old.tsx`: redirects old example links.\n\n"
+        "## unwired\n\n"
+        "- `src/Stub.ts`: nothing imports it yet.\n"
+    )
+    assert builder.status_map(["pkg/live.py"]).endswith("## leftover\n\nNone.\n\n## unwired\n\nNone.\n")
+
+
 if __name__ == "__main__":
     print(json.dumps(_runtime_routes(), ensure_ascii=True))

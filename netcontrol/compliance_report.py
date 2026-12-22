@@ -37,6 +37,7 @@ from datetime import datetime
 from typing import Any
 
 from netcontrol import xlsx
+from netcontrol.compliance_checks import CHECKS, RULE_TYPE as CONFIG_CHECK
 from netcontrol.compliance_guidance import rules_with_guidance
 from netcontrol.csv_cells import csv_text_cell
 
@@ -45,6 +46,7 @@ from netcontrol.csv_cells import csv_text_cell
 RESULT_FAIL = "Fail"
 RESULT_UNREADABLE = "Could not read"
 RESULT_PASS = "Pass"
+RESULT_NOT_APPLICABLE = "Not applicable"
 
 SUMMARY_COLUMNS = ("Metric", "Value")
 
@@ -127,6 +129,9 @@ RULE_TYPE_LABELS = {
     "must_contain": "Must contain",
     "must_not_contain": "Must not contain",
     "regex_match": "Must match regex",
+    "regex_not_match": "Must not match regex",
+    "section_match": "Every section must match regex",
+    CONFIG_CHECK: "Config check",
 }
 
 PROFILE_COLUMNS = (
@@ -187,12 +192,32 @@ FINDING_COLUMNS = (
 CSV_COLUMNS = ("Profile", *FINDING_COLUMNS)
 
 
-def requirement(rule_type: str, pattern: str) -> str:
-    """What a rule asks of the config: ``Must contain: ntp server``."""
-    if not pattern:
+def requirement(rule: dict[str, Any]) -> str:
+    """What a rule asks of the config: ``Must contain: ntp server``; of some
+    sections, where it names them; in words, where it names a check."""
+    rule_type = str(rule.get("type") or "must_contain")
+    asked = str(rule.get("pattern") or "")
+    if rule_type == CONFIG_CHECK:
+        check = CHECKS.get(str(rule.get("check") or ""))
+        asked = check.description if check else f"unknown check {rule.get('check')}"
+    if not asked:
         return ""
-    label = RULE_TYPE_LABELS.get(rule_type or "must_contain", rule_type)
-    return f"{label}: {pattern}"
+    label, section = RULE_TYPE_LABELS.get(rule_type, rule_type), _sections_checked(rule)
+    return f"{label} ({section}): {asked}" if section else f"{label}: {asked}"
+
+
+def _sections_checked(rule: dict[str, Any]) -> str:
+    """The sections a ``section_match`` rule is about, and the global command
+    that sets them all; "" for another rule."""
+    section = str(rule.get("section") or "")
+    default_if = rule.get("default_if")
+    parts = [
+        ("with", rule.get("section_if")),
+        ("without", rule.get("section_unless")),
+        ("or globally", default_if),
+        ("unless one has", rule.get("default_unless") if default_if else None),
+    ]
+    return "; ".join([section, *(f"{word} {regex}" for word, regex in parts if regex)]) if section else ""
 
 
 def _host_label(result: dict[str, Any]) -> str:
@@ -247,7 +272,7 @@ def build_report(
     reason in ``error``). ``profiles`` are the compliance profiles (their
     rules give each finding its fix guidance and severity). ``include_passed``
     lists passing rules on the profile tabs too (the counts always include
-    them); ``group_label`` names the group filter in the summary."""
+    them), and rules that do not apply to a host (never counted); ``group_label`` names the group filter in the summary."""
     profile_list = list(profiles)
     guidance = _guidance_by_profile(profile_list)
     severities = {p.get("id"): str(p.get("severity") or "") for p in profile_list}
@@ -290,15 +315,16 @@ def build_report(
         for finding in [] if is_error else parse_findings(result.get("findings")):
             name = str(finding.get("name") or "")
             outcome = RESULT_PASS if finding.get("passed") is True else RESULT_FAIL
-            host_tally.add(outcome, host_key, name)
-            tally.add(outcome, host_key, name)
-            overall.add(outcome, host_key, name)
+            if finding.get("not_applicable"):
+                # Listed with the passing rules, never counted.
+                outcome = RESULT_NOT_APPLICABLE
+            else:
+                host_tally.add(outcome, host_key, name)
+                tally.add(outcome, host_key, name)
+                overall.add(outcome, host_key, name)
             rule = rules.get(name) or {}
             commands = [str(c) for c in rule.get("remediation") or finding.get("remediation") or []]
-            rule_requirement = requirement(
-                str(rule.get("type") or finding.get("type") or ""),
-                str(rule.get("pattern") or finding.get("pattern") or ""),
-            )
+            rule_requirement = requirement(rule or finding)
             detail = str(finding.get("detail") or "")
             if outcome == RESULT_FAIL:
                 item = plan.setdefault(
@@ -315,7 +341,7 @@ def build_report(
                 item.hosts.setdefault(host_key, _host_label(result))
                 if group:
                     item.groups.add(group)
-            if outcome == RESULT_PASS and not include_passed:
+            if outcome != RESULT_FAIL and not include_passed:
                 continue
             finding_rows.setdefault(profile, []).append(
                 [

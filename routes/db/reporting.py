@@ -21,7 +21,13 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
-from routes.db.metrics import _interface_parts_params, _interface_parts_sql, _interface_rollup_window
+from routes.db.metrics import (
+    _interface_parts_params,
+    _interface_parts_sql,
+    _interface_rollup_window,
+    host_state_history,
+    host_uptime_from_history,
+)
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
@@ -29,9 +35,11 @@ __all__ = [
     "get_report_definition",
     "list_report_definitions",
     "delete_report_definition",
+    "update_report_definition",
     "update_report_definition_last_run",
     "create_report_run",
     "complete_report_run",
+    "set_report_run_delivery",
     "create_report_artifact",
     "get_report_artifacts",
     "get_report_artifact",
@@ -39,6 +47,8 @@ __all__ = [
     "get_report_runs",
     "get_report_run",
     "generate_availability_report_data",
+    "generate_sla_report_data",
+    "generate_alert_report_data",
     "generate_compliance_report_data",
     "generate_interface_report_data",
     "generate_network_documentation_report_data",
@@ -100,6 +110,31 @@ async def delete_report_definition(report_id: int) -> bool:
         await db.close()
 
 
+async def update_report_definition(
+    report_id: int,
+    name: str,
+    parameters_json: str,
+    schedule: str,
+) -> dict | None:
+    """Replace a definition's name, parameters and schedule; ``None`` when
+    it does not exist. ``last_run_at`` is kept."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """UPDATE report_definitions
+               SET name = ?, parameters_json = ?, schedule = ?,
+                   updated_at = datetime('now')
+               WHERE id = ?""",
+            (name, parameters_json, schedule, report_id),
+        )
+        await db.commit()
+        if cursor.rowcount <= 0:
+            return None
+    finally:
+        await db.close()
+    return await get_report_definition(report_id)
+
+
 async def update_report_definition_last_run(report_id: int) -> None:
     """Mark a report definition as having just run."""
     db = await _dbcore.get_db()
@@ -152,6 +187,20 @@ async def complete_report_run(
                    completed_at = datetime('now')
                WHERE id = ?""",
             (result_json, row_count, status, run_id),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def set_report_run_delivery(run_id: int, status: str, channel: str, error: str = "") -> None:
+    """Keep how a run's delivery went: ``sent`` or ``failed``, the channel's
+    name and (failed) the reason."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            "UPDATE report_runs SET delivery_status = ?, delivery_channel = ?, delivery_error = ? WHERE id = ?",
+            (status, channel[:200], error[:500], run_id),
         )
         await db.commit()
     finally:
@@ -288,7 +337,11 @@ async def generate_availability_report_data(
     group_id: int | None = None,
     days: int = 30,
 ) -> list[dict]:
-    """Generate availability report rows for CSV export."""
+    """Generate availability report rows for CSV export. ``uptime_pct`` is
+    the host's time-weighted uptime over the last ``days``
+    (``routes.db.metrics.get_host_uptime``, the SLA and Availability
+    figure; ``None`` with no known state), ``unknown_seconds`` the time left
+    out."""
     db = await _dbcore.get_db(read_only=True)
     try:
         # In the order of the statement's placeholders: the outage subquery,
@@ -324,16 +377,153 @@ async def generate_availability_report_data(
             tuple(params),
         )
         rows = rows_to_list(await cursor.fetchall())
+        end_at = datetime.now(UTC).replace(tzinfo=None)
+        window_end = end_at.strftime("%Y-%m-%d %H:%M:%S")
+        window_start = (end_at - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        before, inside, excluded = await host_state_history(db, window_start, window_end, [r["host_id"] for r in rows])
         for r in rows:
-            total = r["total_polls"] or 1
-            ok = r["ok_polls"] or 0
-            r["uptime_pct"] = round(ok / total * 100, 3)
+            uptime = host_uptime_from_history(
+                int(r["host_id"]), before, inside, window_start, window_end, excluded=excluded
+            )
+            r["uptime_pct"] = uptime["uptime_pct"]
+            r["unknown_seconds"] = uptime["unknown_seconds"]
+            r["maintenance_seconds"] = uptime["maintenance_seconds"]
             for k in ("avg_latency_ms", "max_latency_ms", "avg_packet_loss_pct", "avg_cpu", "avg_memory"):
                 if r.get(k) is not None:
                     r[k] = round(r[k], 2)
         return rows
     finally:
         await db.close()
+
+
+async def generate_sla_report_data(
+    group_id: int | None = None,
+    host_id: int | None = None,
+    days: int = 30,
+    now: datetime | None = None,
+) -> list[dict]:
+    """SLA report rows, one per polled host with data in the window
+    ``[now - days, now)``: the SLA figures of ``get_sla_summary`` (uptime,
+    latency, jitter, packet loss) with the worst result of the host's SLA
+    targets from their latest stored evaluation (``sla_target_status``: made
+    over each target's own ``window_days``, not over the report's ``days``)
+    and the window the figures cover (``window_start``, ``window_end``, UTC). ``group_id`` and ``host_id``
+    narrow the hosts."""
+    end_at = (now or datetime.now(UTC)).astimezone(UTC)
+    summary = await _dbcore.get_sla_summary(group_id=group_id, days=days, now=end_at)
+    window_end = end_at.strftime("%Y-%m-%d %H:%M:%S")
+    window_start = (end_at - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = []
+    for h in summary["hosts"]:
+        if host_id is not None and int(h["host_id"]) != int(host_id):
+            continue
+        rows.append(
+            {
+                "host_id": h["host_id"],
+                "hostname": h["hostname"],
+                "ip_address": h["ip_address"],
+                "group_id": h["group_id"],
+                "window_start": window_start,
+                "window_end": window_end,
+                "uptime_pct": h["uptime_pct"],
+                "down_seconds": h["down_seconds"],
+                "unknown_seconds": h["unknown_seconds"],
+                "avg_latency_ms": h["avg_latency_ms"],
+                "jitter_ms": h["jitter_ms"],
+                "avg_packet_loss_pct": h["avg_packet_loss_pct"],
+                "total_polls": h["total_polls"],
+                "sla_target_status": h["sla_status"] or "",
+            }
+        )
+    return rows
+
+
+# Most sources an alert report lists (the ones with the most alerts).
+ALERT_REPORT_MAX_SOURCES = 50
+
+# When an alert ended: its clear time, an operator's resolve, or, for an
+# alert no source clears (``auto_clear`` 0), the acknowledgement that closed
+# it. NULL: it is still going on (a held acknowledgement is not an end).
+_ALERT_REPORT_ENDED_SQL = (
+    "CASE WHEN a.cleared_at IS NOT NULL THEN a.cleared_at "
+    "WHEN a.resolved_at IS NOT NULL THEN a.resolved_at "
+    "WHEN a.acknowledged = 1 AND a.auto_clear = 0 THEN a.acknowledged_at END"
+)
+
+
+async def generate_alert_report_data(
+    group_id: int | None = None,
+    host_id: int | None = None,
+    days: int = 30,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Alert report rows, one per source (a host, or the probe, path test,
+    service or other subject an alert is about) with alerts created in the
+    window ``[now - days, now)``, the ``ALERT_REPORT_MAX_SOURCES`` with the most
+    alerts first. ``alert_count`` counts them, ``resolved_count`` those that
+    have ended and ``unresolved_count`` the rest; ``avg_mttr_minutes`` is the
+    mean time from creation to the end of the ended ones (empty when none
+    ended) and ``oldest_unresolved_at`` the creation of the oldest alert
+    still going on. ``group_id`` and ``host_id`` narrow to host alerts; with
+    neither, alerts of no host are included."""
+    end_at = (now or datetime.now(UTC)).astimezone(UTC)
+    window_start = (end_at - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    window_end = end_at.strftime("%Y-%m-%d %H:%M:%S")
+    upper = (end_at.replace(microsecond=0) + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
+    clauses = ["a.created_at >= ?", "a.created_at < ?"]
+    params: list = [window_start, upper]
+    if host_id is not None:
+        clauses.append("a.host_id = ?")
+        params.append(int(host_id))
+    if group_id is not None:
+        clauses.append("h.group_id = ?")
+        params.append(int(group_id))
+    ended = _ALERT_REPORT_ENDED_SQL
+    mttr = _dbcore._minutes_between_expr(ended, "a.created_at")
+    params.append(ALERT_REPORT_MAX_SOURCES)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT CASE WHEN a.host_id IS NOT NULL THEN 'host' ELSE a.subject_kind END AS source_type,
+                       CASE WHEN a.host_id IS NOT NULL THEN CAST(a.host_id AS TEXT) ELSE a.subject_ref END AS source_ref,
+                       MAX(CASE WHEN a.host_id IS NOT NULL THEN h.hostname ELSE a.subject_name END) AS source_name,
+                       MAX(h.group_id) AS group_id,
+                       COUNT(*) AS alert_count,
+                       COUNT(CASE WHEN ({ended}) IS NOT NULL THEN 1 END) AS resolved_count,
+                       COUNT(CASE WHEN ({ended}) IS NULL THEN 1 END) AS unresolved_count,
+                       AVG(CASE WHEN ({ended}) IS NOT NULL THEN {mttr} END) AS avg_mttr_minutes,
+                       MIN(CASE WHEN ({ended}) IS NULL THEN a.created_at END) AS oldest_unresolved_at
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE {" AND ".join(clauses)}
+                GROUP BY 1, 2
+                ORDER BY alert_count DESC, source_type, source_ref
+                LIMIT ?""",  # nosec B608 - fixed clauses and constants, values bound
+            tuple(params),
+        )
+        found = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    rows = []
+    for r in found:
+        mean = r["avg_mttr_minutes"]
+        rows.append(
+            {
+                "source_type": r["source_type"],
+                "host_id": int(r["source_ref"]) if r["source_type"] == "host" else None,
+                "source_ref": r["source_ref"],
+                "source_name": r["source_name"] or "",
+                "group_id": r["group_id"],
+                "window_start": window_start,
+                "window_end": window_end,
+                "alert_count": r["alert_count"],
+                "resolved_count": r["resolved_count"],
+                "unresolved_count": r["unresolved_count"],
+                "avg_mttr_minutes": round(float(mean), 1) if mean is not None else "",
+                "oldest_unresolved_at": str(r["oldest_unresolved_at"] or "")[:19],
+            }
+        )
+    return rows
 
 
 async def generate_compliance_report_data(

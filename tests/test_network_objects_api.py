@@ -235,10 +235,10 @@ def test_store_device_config_fills_bindings_and_ipam_answers(admin):
     assert [(i["hostname"], i["interface"]) for i in address["interfaces"]] == [("edge-r1", "Vlan10")]
     assert _ok(admin.get("/api/ipam/address/192.0.2.2?vrf=BLUE"))["interfaces"][0]["vrf_name"] == "BLUE"
     assert _ok(admin.get("/api/ipam/address/192.0.2.2?vrf=RED"))["interfaces"] == []
-    # Every VRF when no vrf is given; only that VRF when it is.
-    subnet = _ok(admin.get("/api/ipam/subnets/192.0.2.0/24"))
+    # The drill-down reads one VRF: the global table when no vrf is given.
+    assert _ok(admin.get("/api/ipam/subnets/192.0.2.0/24"))["interfaces"] == []
+    subnet = _ok(admin.get("/api/ipam/subnets/192.0.2.0/24?vrf=BLUE"))
     assert [i["address"] for i in subnet["interfaces"]] == ["192.0.2.2", "192.0.2.1"]
-    assert len(_ok(admin.get("/api/ipam/subnets/192.0.2.0/24?vrf=BLUE"))["interfaces"]) == 2
     assert _ok(admin.get("/api/ipam/subnets/192.0.2.0/24?vrf=RED"))["interfaces"] == []
 
     # A configuration of a platform that is not read leaves the rows alone.

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import random
 import re
@@ -28,35 +29,50 @@ from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
+    alert_guidance,
+    alert_rule_conditions,
+    cert_inventory,
+    cpu_memory,
     custom_oids,
     device_restart,
     dhcp_pools,
+    escalation_policies,
     ha_health,
     hardware_components,
     health_checks,
     health_memory,
     host_reachability,
+    incidents,
+    interface_choices,
     interface_rules,
     ipsec_health,
     layer2_health,
+    measured_values,
     monitored_hosts,
     monitoring_mode,
     monitoring_repoll,
     neighbor_alerts,
     poll_schedule,
+    poll_staleness,
+    poller_health,
     qos_health,
     remote_pollers,
+    rest_pollers,
     route_monitor,
+    schedule_wake,
     snmp_health,
+    status_poll,
     wireless_health,
 )
 from netcontrol.client_cache import fingerprint
+from netcontrol.csv_cells import csv_document
 from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
 from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
+from netcontrol.maintenance_schedule import RECURRENCES, suppression_matches
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
     name_hosts_in_group,
@@ -67,6 +83,7 @@ from netcontrol.object_scope import (
     HOST_NOT_FOUND,
     READ_ONLY_DETAIL,
     ScopeModel,
+    can_access,
     filter_rows,
     group_filter,
     readable_host_ids,
@@ -76,10 +93,15 @@ from netcontrol.object_scope import (
     require_new_row,
     require_object_host,
     require_row,
+    scope_exempt,
     scoped,
 )
 from netcontrol.payload_cache import PayloadCache
-from netcontrol.routes import opnsense_health as opnsense_health_poll, topology_availability as topology_tracking
+from netcontrol.routes import (
+    entity_root_cause,
+    opnsense_health as opnsense_health_poll,
+    topology_availability as topology_tracking,
+)
 from netcontrol.routes.config_visibility import mask_config_rows
 from netcontrol.routes.icmp import ICMP_AVAILABLE, ping_host
 from netcontrol.routes.maintenance_windows import _parse_iso
@@ -88,11 +110,14 @@ from netcontrol.routes.metrics_engine import (
     InterfaceRates,
     _parse_db_time,
     compute_interface_rates,
+    db_time_text,
     emit_metric_samples_from_poll,
+    poll_read_time,
     run_retention_cleanup as metrics_retention_cleanup,
     store_interface_error_metrics_from_poll,
     store_interface_ts_from_poll,
 )
+from netcontrol.routes.notification_channels import SUPPORTED_SEVERITIES
 from netcontrol.routes.route_capture import (  # re-exported: tests and callers import them from here
     _is_route_table as _is_route_table,
     _parse_route_summary_count as _parse_route_summary_count,
@@ -101,7 +126,16 @@ from netcontrol.routes.route_capture import (  # re-exported: tests and callers 
     read_full_route_tables,
     store_route_snapshot,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user, fan_out
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    _get_session,
+    _session_user,
+    caller_is_admin,
+    fan_out,
+    time_param,
+    time_window,
+)
 from netcontrol.routes.snmp import (
     PYSMNP_AVAILABLE,
     SNMP_TIMEOUT_ERROR,
@@ -130,11 +164,6 @@ MONITORING_RULE = register_model(
     )
 )
 
-# Monotonic timestamp of the last retention cleanup. Retention is a set of
-# full-table DELETE scans, so we throttle it (see retention_interval_seconds)
-# rather than running it on every poll cycle.
-_last_retention_cleanup = 0.0
-
 
 def _exc_text(exc: BaseException) -> str:
     """str(exc), falling back to the type name — TimeoutError and friends
@@ -148,8 +177,11 @@ async def _track_availability_from_poll(
     *,
     hostname: str | None = None,
     ip_address: str | None = None,
+    at: str | None = None,
 ) -> None:
-    """Record host/interface up-down transitions using batched DB writes."""
+    """Record host/interface up-down transitions using batched DB writes.
+    ``at``: the transitions' time as stored text (the poll's read time, for a
+    result stored later than it was read); now when not given."""
     host_id = res["host_id"]
     transitions: list[tuple] = []
 
@@ -176,7 +208,7 @@ async def _track_availability_from_poll(
     if not transitions:
         return
 
-    await db.record_availability_transitions_batch(transitions)
+    await db.record_availability_transitions_batch(transitions, transition_at=at)
     for _host_id, entity_type, entity_id, old_state, new_state, _poll_id in transitions:
         if entity_type == "host":
             LOGGER.info(
@@ -217,6 +249,16 @@ _INTERVAL_SOURCE_KEY = "poll_interval_source"
 # the database (hardware components, custom OIDs, the OPNsense API) are
 # skipped. Central never sets it.
 _REMOTE_OID_MAP_KEY = "remote_oid_map"
+
+# The rows of each interface column a poll reads: a big chassis is read
+# whole up to here, and a table cut at it is said in the poll's poll_error
+# (if_walk_cut_text) on a poll that still counts as answered.
+IF_WALK_MAX_ROWS = 10_000
+
+
+def if_walk_cut_text(rows: int) -> str:
+    """The ``poll_error`` of a poll whose interface table was cut at ``rows``."""
+    return f"Interface table cut at {rows} rows: the interfaces past it are not in this poll"
 
 
 def _cli_poll_due(host_id: int, now: float, poll_interval: float | None = None) -> bool:
@@ -263,10 +305,11 @@ def _cli_poll_reset(host_ids: Iterable[int]) -> None:
         _CLI_POLL_STATE.pop(host_id, None)
 
 
-# Exponential backoff for hosts whose polls raise or time out. Such hosts
-# produce no poll row or availability transition anyway, but each attempt
+# Exponential backoff for hosts whose polls raise or time out. Each attempt
 # holds a semaphore slot and an executor thread for the full per-host timeout;
-# without backoff a dead host burns that every cycle. host_id ->
+# without backoff a dead host burns that every cycle. A skipped poll is stored
+# as a failed poll (_backoff_skip_text), as the failed attempts are, so down
+# detection and SLA see one row per interval. host_id ->
 # [consecutive_failures, cycles_to_skip]. Manual polls (force=True) bypass the
 # skip; any successful poll clears the entry.
 _POLL_BACKOFF: dict[int, list[int]] = {}
@@ -291,6 +334,13 @@ def _poll_backoff_record(host_id: int, *, ok: bool) -> None:
     _POLL_BACKOFF[host_id] = [failures, skip]
 
 
+def _backoff_skip_text(host_id: int) -> str:
+    """The ``poll_error`` of a poll the backoff skipped."""
+    failures, left = _POLL_BACKOFF.get(host_id, [0, 0])
+    retry = "at its next interval" if left <= 0 else f"in {left + 1} intervals"
+    return f"Not polled: its last {failures} polls failed; it is tried again {retry}"
+
+
 def _ping_decides_down(host: dict, result: dict, *, cli_answered: bool) -> bool:
     """Whether a ping with no reply fails this poll (the
     ``icmp_down_detection`` setting): the host gave no other sign of life.
@@ -313,13 +363,30 @@ def _ping_decides_down(host: dict, result: dict, *, cli_answered: bool) -> bool:
     return not snmp_answered and not result.get("opnsense_health")
 
 
-async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
-    """Poll a single host for CPU, memory, interfaces, VPN, and routes via SNMP + SSH."""
-    import netmiko
-    from routes.crypto import decrypt
+def poll_failure_text(err: BaseException) -> str:
+    """The ``poll_error`` stored for a poll that timed out or raised: the
+    timeout as such, else the error's type only (its text, which may hold
+    device output, stays in the server log)."""
+    if isinstance(err, TimeoutError):
+        return f"Poll timed out ({_exc_text(err)})"
+    return f"Poll failed ({type(err).__name__}); see the server log"
 
-    result = {
-        "host_id": host["id"],
+
+def failed_poll_result(host_id: int, error: str) -> dict:
+    """The result stored for a poll that did not happen: one that timed out
+    or raised, or one the failure backoff skipped. A failed poll that read
+    nothing: it counts towards ``host_down_after_polls`` and SLA like a
+    poll that got no answer, and raises or resolves no value alert."""
+    result = _blank_poll_result(host_id)
+    result["poll_status"] = "error"
+    result["poll_error"] = str(error)[:500]
+    return result
+
+
+def _blank_poll_result(host_id: int) -> dict:
+    """A poll result with nothing read yet (status ``ok``)."""
+    return {
+        "host_id": host_id,
         "cpu_percent": None,
         "memory_percent": None,
         "memory_used_mb": None,
@@ -350,6 +417,14 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
         "icmp_alive": None,
         "icmp_rtt_ms": None,
     }
+
+
+async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
+    """Poll a single host for CPU, memory, interfaces, VPN, and routes via SNMP + SSH."""
+    import netmiko
+    from routes.crypto import decrypt
+
+    result = _blank_poll_result(host["id"])
 
     poll_start = time.monotonic()
 
@@ -464,123 +539,105 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             async def _empty_walk():
                 return {}
 
+            # A scalar given with its .0 instance (Fortinet's) is walked from
+            # its object OID: a walk of x.0 itself returns nothing.
+            cpu_old_oid = cpu_memory.walk_oid(cpu_old_oid)
+            cpu_oid, mem_used_oid, mem_free_oid, mem_total_oid = (
+                cpu_memory.walk_oid(oid) for oid in (cpu_oid, mem_used_oid, mem_free_oid, mem_total_oid)
+            )
+            # Which rows are processors or RAM, and the RAM row's unit.
+            extra_oids = cpu_memory.extra_walks(oid_map)
+
+            # The interface columns: a big chassis is read whole up to
+            # IF_WALK_MAX_ROWS, and a table cut there is said in the poll.
+            # The alias and type, the CRC errors and the broadcast and
+            # multicast packets follow (interface_choices.EXTRA_COLUMNS).
+            if_columns = (
+                if_oper_status_oid,
+                if_admin_status_oid,
+                if_name_oid,
+                if_descr_oid,
+                if_high_speed_oid,
+                if_hc_in_oid,
+                if_hc_out_oid,
+                if_in_errors_oid,
+                if_out_errors_oid,
+                if_in_discards_oid,
+                if_out_discards_oid,
+                *interface_choices.EXTRA_COLUMNS.values(),
+            )
             walk_targets = [
                 _walk(cpu_oid) if cpu_oid else _empty_walk(),
                 _walk(cpu_old_oid),
                 _walk(mem_used_oid) if mem_used_oid else _empty_walk(),
                 _walk(mem_free_oid) if mem_free_oid else _empty_walk(),
-                _walk(if_oper_status_oid),
-                _walk(if_admin_status_oid),
-                _walk(if_name_oid),
-                _walk(if_descr_oid),
-                _walk(if_high_speed_oid),
-                _walk(if_hc_in_oid),
-                _walk(if_hc_out_oid),
+                _walk(mem_total_oid) if mem_total_oid else _empty_walk(),
                 _walk(uptime_oid),
-                _walk(if_in_errors_oid),
-                _walk(if_out_errors_oid),
-                _walk(if_in_discards_oid),
-                _walk(if_out_discards_oid),
+                *(_walk(oid) for oid in extra_oids),
             ]
-            # Also walk mem_total if the vendor provides a total OID
-            if mem_total_oid:
-                walk_targets.append(_walk(mem_total_oid))
-
-            walk_results = await asyncio.gather(*walk_targets)
+            walk_results, if_walks = await asyncio.gather(
+                asyncio.gather(*walk_targets),
+                asyncio.gather(*(_walk_table(oid, IF_WALK_MAX_ROWS) for oid in if_columns)),
+            )
+            # When the counters were read: the interface rates are measured
+            # read to read, not to when the result is processed.
+            result["read_at"] = datetime.now(UTC).isoformat()
 
             cpu_vals = walk_results[0]
             cpu_old_vals = walk_results[1]
             mem_used_vals = walk_results[2]
             mem_free_vals = walk_results[3]
-            if_oper = walk_results[4]
-            if_admin = walk_results[5]
-            if_names = walk_results[6]
-            if_descrs = walk_results[7]
-            if_speeds = walk_results[8]
-            hc_in = walk_results[9]
-            hc_out = walk_results[10]
-            uptime_vals = walk_results[11]
-            if_in_errs = walk_results[12]
-            if_out_errs = walk_results[13]
-            if_in_disc = walk_results[14]
-            if_out_disc = walk_results[15]
-            mem_total_vals = walk_results[16] if len(walk_results) > 16 else {}
+            mem_total_vals = walk_results[4]
+            uptime_vals = walk_results[5]
+            extra_vals = dict(zip(extra_oids, walk_results[6:], strict=True))
+            if_rows = [rows for rows, _complete in if_walks]
+            (
+                if_oper,
+                if_admin,
+                if_names,
+                if_descrs,
+                if_speeds,
+                hc_in,
+                hc_out,
+                if_in_errs,
+                if_out_errs,
+                if_in_disc,
+                if_out_disc,
+            ) = if_rows[:11]
+            extra_columns = {
+                key: by_last_index(rows)
+                for key, rows in zip(interface_choices.EXTRA_COLUMNS, if_rows[11:], strict=True)
+            }
+            if any(len(rows) >= IF_WALK_MAX_ROWS for rows, _complete in if_walks):
+                result["poll_error"] = if_walk_cut_text(IF_WALK_MAX_ROWS)
+                LOGGER.warning(
+                    "monitoring: interface table of %s cut at %d rows",
+                    host["ip_address"],
+                    IF_WALK_MAX_ROWS,
+                )
 
-            # CPU
-            if cpu_vals:
-                cpu_val = next(iter(cpu_vals.values()), None)
-                if cpu_val is not None:
-                    try:
-                        result["cpu_percent"] = float(int(cpu_val))
-                    except (ValueError, TypeError) as exc:
-                        LOGGER.warning(
-                            "monitoring: bad CPU value from %s (oid %s): %s",
-                            host["ip_address"],
-                            cpu_oid,
-                            redact_value(str(exc)),
-                        )
-            elif cpu_old_vals:
-                cpu_val = next(iter(cpu_old_vals.values()), None)
-                if cpu_val is not None:
-                    try:
-                        result["cpu_percent"] = float(int(cpu_val))
-                    except (ValueError, TypeError) as exc:
-                        LOGGER.warning(
-                            "monitoring: bad CPU value from %s (oid %s): %s",
-                            host["ip_address"],
-                            cpu_old_oid,
-                            redact_value(str(exc)),
-                        )
+            # CPU: the mean of the processor rows, each row kept.
+            cpu_percent, per_cpu = cpu_memory.read_cpu(cpu_oid, cpu_vals, extra_vals)
+            if cpu_percent is None:
+                cpu_percent, per_cpu = cpu_memory.read_cpu(cpu_old_oid, cpu_old_vals, extra_vals)
+            if cpu_percent is not None:
+                result["cpu_percent"] = cpu_percent
+                result[cpu_memory.PER_CPU_KEY] = per_cpu
+            elif cpu_vals or cpu_old_vals:
+                LOGGER.warning(
+                    "monitoring: no processor row in the CPU walk of %s (oid %s)", host["ip_address"], cpu_oid
+                )
 
-            # Memory - supports two patterns:
-            #   Cisco:  used + free OIDs (bytes) → compute total
-            #   HOST-RESOURCES / Fortinet:  used + total OIDs (allocation units or %)
-            if mem_used_vals and mem_free_vals:
-                try:
-                    used = int(next(iter(mem_used_vals.values())))
-                    free = int(next(iter(mem_free_vals.values())))
-                    total = used + free
-                    if total > 0:
-                        result["memory_used_mb"] = round(used / 1048576, 1)
-                        result["memory_total_mb"] = round(total / 1048576, 1)
-                        result["memory_percent"] = round(used / total * 100, 1)
-                except (ValueError, TypeError, StopIteration) as exc:
-                    LOGGER.warning(
-                        "monitoring: bad memory values from %s (oids %s/%s): %s",
-                        host["ip_address"],
-                        mem_used_oid,
-                        mem_free_oid,
-                        redact_value(str(exc)),
-                    )
-            elif mem_used_vals and mem_total_vals:
-                try:
-                    used = int(next(iter(mem_used_vals.values())))
-                    total = int(next(iter(mem_total_vals.values())))
-                    if total > 0:
-                        result["memory_used_mb"] = round(used / 1048576, 1)
-                        result["memory_total_mb"] = round(total / 1048576, 1)
-                        result["memory_percent"] = round(used / total * 100, 1)
-                except (ValueError, TypeError, StopIteration) as exc:
-                    LOGGER.warning(
-                        "monitoring: bad memory values from %s (oids %s/%s): %s",
-                        host["ip_address"],
-                        mem_used_oid,
-                        mem_total_oid,
-                        redact_value(str(exc)),
-                    )
+            # Memory: the RAM row (netcontrol/cpu_memory.py for each vendor's shape).
+            memory = cpu_memory.read_memory(oid_map, mem_used_vals, mem_free_vals, mem_total_vals, extra_vals)
+            if memory:
+                result.update(memory)
             elif mem_used_vals:
-                # Fortinet fgSysMemUsage returns usage as a percentage directly
-                try:
-                    pct = float(int(next(iter(mem_used_vals.values()))))
-                    if 0 <= pct <= 100:
-                        result["memory_percent"] = pct
-                except (ValueError, TypeError, StopIteration) as exc:
-                    LOGGER.warning(
-                        "monitoring: bad memory usage value from %s (oid %s): %s",
-                        host["ip_address"],
-                        mem_used_oid,
-                        redact_value(str(exc)),
-                    )
+                LOGGER.warning(
+                    "monitoring: no memory row in the walks of %s (oid %s)",
+                    host["ip_address"],
+                    mem_used_oid,
+                )
 
             # Uptime
             if uptime_vals:
@@ -609,11 +666,28 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 "ifOutErrors": by_last_index(if_out_errs),
                 "ifInDiscards": by_last_index(if_in_disc),
                 "ifOutDiscards": by_last_index(if_out_disc),
+                **extra_columns,
             }
+            # A device without the 64-bit octet counters (or without
+            # ifHighSpeed) on some interface: its 32-bit ifInOctets /
+            # ifOutOctets and ifSpeed, walked only then.
+            oper_indexes = set(by_last_index(if_oper))
+            if oper_indexes and not oper_indexes <= (
+                set(columns["ifHCInOctets"]) & set(columns["ifHCOutOctets"]) & set(columns["ifHighSpeed"])
+            ):
+                fallback = await asyncio.gather(
+                    *(_walk_table(oid, IF_WALK_MAX_ROWS) for oid in interface_choices.FALLBACK_COLUMNS.values())
+                )
+                for key, (rows, _complete) in zip(interface_choices.FALLBACK_COLUMNS, fallback, strict=True):
+                    columns[key] = by_last_index(rows)
 
-            def _column_int(column: str, idx: str) -> int:
+            def _column_value(column: str, idx: str) -> int | None:
+                """The column's value for ``idx``; None when the walk did not
+                return it or it is not a number. A counter left None gives no
+                rate and leaves the stored counter (never a 0, which would
+                make the next poll's delta the whole counter)."""
                 if idx not in columns[column]:
-                    return 0
+                    return None
                 try:
                     return int(columns[column][idx])
                 except (ValueError, TypeError) as exc:
@@ -624,7 +698,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         idx,
                         str(exc),
                     )
-                    return 0
+                    return None
 
             if_details = []
             for oid, val in if_oper.items():
@@ -637,9 +711,17 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 admin = int(admin_val) if admin_val else 0
 
                 iface_name = name_map.get(idx, f"ifIndex-{idx}")
-                speed_mbps = _column_int("ifHighSpeed", idx)
-                in_octets = _column_int("ifHCInOctets", idx)
-                out_octets = _column_int("ifHCOutOctets", idx)
+                speed_mbps = _column_value("ifHighSpeed", idx) or 0
+                if not speed_mbps and idx in columns.get("ifSpeed", {}):
+                    # ifSpeed is in bits per second.
+                    speed_mbps = (_column_value("ifSpeed", idx) or 0) // 1_000_000
+                in_octets = _column_value("ifHCInOctets", idx)
+                out_octets = _column_value("ifHCOutOctets", idx)
+                counter_width = 64
+                if (in_octets is None or out_octets is None) and idx in columns.get("ifInOctets", {}):
+                    in_octets = _column_value("ifInOctets", idx)
+                    out_octets = _column_value("ifOutOctets", idx) if idx in columns.get("ifOutOctets", {}) else None
+                    counter_width = 32
 
                 status_str = "up" if oper == 1 else ("admin_down" if admin == 2 else "down")
                 if status_str == "up":
@@ -657,10 +739,14 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         "speed_mbps": speed_mbps,
                         "in_octets": in_octets,
                         "out_octets": out_octets,
-                        "in_errors": _column_int("ifInErrors", idx),
-                        "out_errors": _column_int("ifOutErrors", idx),
-                        "in_discards": _column_int("ifInDiscards", idx),
-                        "out_discards": _column_int("ifOutDiscards", idx),
+                        "in_errors": _column_value("ifInErrors", idx),
+                        "out_errors": _column_value("ifOutErrors", idx),
+                        "in_discards": _column_value("ifInDiscards", idx),
+                        "out_discards": _column_value("ifOutDiscards", idx),
+                        **interface_choices.extra_fields(
+                            {key: columns[key].get(idx) for key in interface_choices.EXTRA_COLUMNS},
+                            counter_width,
+                        ),
                     }
                 )
 
@@ -696,6 +782,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     await health_memory.flush(host["id"])
                 # Port-channel member counts on the interface rows.
                 layer2_health.annotate_interfaces(if_details, result.get(layer2_health.AGGREGATES_KEY))
+                # IP SLA round trip, jitter, loss and MOS per operation, and
+                # temperature, voltage and current sensor readings
+                # (netcontrol/measured_values.py): series and rule metrics.
+                result.update(await measured_values.read_in_poll(host["id"], device_type, _get, _walk_table))
             # The reads below keep their state in the database: not by a
             # remote poller (_REMOTE_OID_MAP_KEY).
             if (uptime_vals or if_oper) and remote_oid_map is None:
@@ -715,14 +805,18 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     result[qos_health.RESULT_KEY] = qos
                     # Its counters and drop streaks survive a restart.
                     await health_memory.flush(host["id"])
-                # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
-                # instances of the profiles that apply to the host, by device
-                # type or the vendor of its OID set; never fails the poll.
-                custom_metrics = await custom_oids.read_for_host(
-                    host["id"], device_type, str(oid_map.get("vendor") or ""), _get
+
+            # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
+            # scalars and walks of the tables of the profiles that apply to
+            # the host (by assignment, device type or the vendor of its OID
+            # set), or of the entries a remote poller's work gave it; never
+            # fails the poll.
+            if uptime_vals or if_oper:
+                result.update(
+                    await custom_oids.read_for_host(
+                        host, device_type, str(oid_map.get("vendor") or ""), _get, _walk_table
+                    )
                 )
-                if custom_metrics:
-                    result["custom_metrics"] = custom_metrics
 
             # An APC UPS: its battery, output and identity (PowerNet-MIB).
             if device_type == apc_snmp.STATUS_KIND:
@@ -931,6 +1025,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     # not by a remote poller (central holds the API key) ──
     if remote_oid_map is None:
         await opnsense_health_poll.add_to_poll(host, result)
+        # REST pollers (netcontrol/rest_pollers.py): JSON endpoint values as
+        # custom metrics, after the custom OIDs; central only (the secret
+        # stays here); never fails the poll.
+        await rest_pollers.add_to_poll(host, result)
 
     # ── ICMP results: real RTT + loss override the wall-clock placeholder ──
     icmp_result = None
@@ -1022,6 +1120,8 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         return layer2_health.metric_value(res, metric)
     if metric in qos_health.METRICS:
         return qos_health.metric_value(res, metric)
+    if metric in measured_values.METRICS:
+        return measured_values.metric_value(res, metric)
     if metric in dhcp_pools.METRICS:
         return dhcp_pools.metric_value(res, metric)
     if metric in apc_snmp.UPS_METRICS:
@@ -1034,6 +1134,35 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         # A custom OID profile's value (none when this poll did not read it).
         return (res.get("custom_metrics") or {}).get(metric)
     return metric_map.get(metric)
+
+
+# The poll's own whole-host values (``_metric_value_from_poll``'s map).
+_POLL_METRICS: tuple[str, ...] = ("cpu", "memory", "interface_down", "vpn_down", "route_count", "if_up", "uptime")
+
+
+def _is_rule_metric(metric: str) -> bool:
+    """Whether an alert rule on ``metric`` can ever fire: a value the poll
+    reads (``_metric_value_from_poll``), a per-interface metric or a custom
+    OID profile's metric. A misspelled metric is none of them."""
+    return (
+        metric in _POLL_METRICS
+        or any(
+            metric in names
+            for names in (
+                health_checks.METRICS,
+                wireless_health.METRICS,
+                layer2_health.METRICS,
+                qos_health.METRICS,
+                measured_values.METRICS,
+                dhcp_pools.METRICS,
+                apc_snmp.UPS_METRICS,
+                synology_snmp.METRICS,
+                opnsense_health.FIREWALL_METRICS,
+            )
+        )
+        or interface_rules.is_interface_metric(metric)
+        or custom_oids.is_custom_metric(metric)
+    )
 
 
 def _metric_read_from_poll(res: dict, metric: str) -> float | None:
@@ -1054,45 +1183,17 @@ def _metric_read_from_poll(res: dict, metric: str) -> float | None:
     return _metric_value_from_poll(res, metric)
 
 
-def _check_threshold(value: float | None, operator: str, threshold: float) -> bool:
-    """Evaluate a threshold condition."""
-    if value is None:
-        return False
-    ops = {
-        ">=": value >= threshold,
-        ">": value > threshold,
-        "<=": value <= threshold,
-        "<": value < threshold,
-        "==": value == threshold,
-        "!=": value != threshold,
-    }
-    return ops.get(operator, False)
+# Evaluate a threshold condition (one compare for the poll, interface rules
+# and the rule Test).
+_check_threshold = alert_rule_conditions.check_threshold
 
 
-def _suppression_active_local(
-    rows: list[dict],
-    host_id: int,
-    metric: str,
-    group_id: int | None,
-) -> bool:
-    """In-memory equivalent of db.is_alert_suppressed against a preloaded set of
-    active suppression rows (see db.get_active_alert_suppressions). Mirrors the
-    SQL match: a global (host+group NULL) row with empty or matching metric, a
-    host-scoped row, or a group-scoped row, in each case matching when the row's
-    metric is '' (all metrics) or equals this metric."""
-    for r in rows:
-        r_metric = r.get("metric") or ""
-        if r_metric and r_metric != metric:
-            continue
-        r_host = r.get("host_id")
-        r_group = r.get("group_id")
-        if r_host is None and r_group is None:
-            return True  # global suppression (metric already matched above)
-        if r_host is not None and r_host == host_id:
-            return True
-        if group_id is not None and r_group is not None and r_group == group_id:
-            return True
-    return False
+# In-memory equivalent of db.is_alert_suppressed against a preloaded set of
+# active suppression rows (db.get_active_alert_suppressions: suppressions,
+# repeating ones in an occurrence, and maintenance windows that silence
+# alerts): a global row, the host's own or its group's, whose metric is ''
+# (all metrics) or this one.
+_suppression_active_local = suppression_matches
 
 
 # The same match for readers outside the poll (the topology status overlay).
@@ -1118,10 +1219,13 @@ ROUTE_CHURN_ALERT_TYPE = route_monitor.CHURN_ALERT_TYPE
 _default_cooldown_minutes = state.default_cooldown_minutes
 
 
-# (host id, rule id) -> polls in a row at which the rule's condition held,
-# for the rule's ``consecutive``. In memory: after a restart a rule waits
-# for that many polls again before it fires.
-_RULE_STREAKS: dict[tuple[int, int], int] = {}
+# (host id, rule id) -> the rule's state between polls
+# (``alert_rule_conditions.HoldState``): polls in a row at which its
+# condition held, for ``consecutive`` (in memory: after a restart a rule
+# waits for that many polls again), since when it held, for
+# ``duration_minutes`` (also kept in ``alert_rule_holds``, read back after a
+# restart), and the previous read of a rate-of-change rule (in memory).
+_RULE_STREAKS: dict[tuple[int, int], alert_rule_conditions.HoldState] = {}
 
 # The same for a rule on a per-interface metric: (host id, rule id) ->
 # interface name -> polls in a row at which the condition held.
@@ -1130,6 +1234,37 @@ _INTERFACE_RULE_STREAKS: dict[tuple[int, int], dict[str, int]] = {}
 
 def _rule_alert_key(host_id: int, metric: str, rule_id: int) -> str:
     return interface_rules.rule_alert_key(host_id, metric, rule_id)
+
+
+def _rule_threshold(rule: dict, level: str) -> float | None:
+    """The level a rule's alert crossed: its critical level at critical,
+    else its value (none for a no-data rule)."""
+    if alert_rule_conditions.rule_type(rule) == alert_rule_conditions.RULE_TYPE_NO_DATA:
+        return None
+    if level == alert_rule_conditions.LEVEL_CRITICAL and rule.get("critical_value") is not None:
+        return float(rule["critical_value"])
+    return float(rule.get("value") or 0)
+
+
+def _rule_alert_message(
+    rule: dict, value: float | None, level: str, others: dict[str, float | None] | None = None
+) -> str:
+    """The text of a whole-host rule's alert; a compound rule's names the
+    values its other conditions read."""
+    kind = alert_rule_conditions.rule_type(rule)
+    name, metric, operator = rule.get("name"), rule.get("metric"), rule.get("operator")
+    if kind == alert_rule_conditions.RULE_TYPE_NO_DATA:
+        return f"Rule '{name}': no {metric} value read"
+    threshold = _rule_threshold(rule, level)
+    if kind == alert_rule_conditions.RULE_TYPE_RATE:
+        text = f"Rule '{name}': {metric} changing {value} per minute {operator} {threshold}"
+    else:
+        text = f"Rule '{name}': {metric} = {value} {operator} {threshold}"
+    if others:
+        read = ", ".join(f"{m} = {v}" for m, v in others.items() if v is not None)
+        if read:
+            text += f"; with {read}"
+    return text
 
 
 # The critical interfaces of every host (netcontrol/interface_rules.py),
@@ -1169,6 +1304,45 @@ async def critical_interface_sets() -> dict[int, interface_rules.CriticalSet]:
     """The critical interfaces of every host (cached), for readers outside
     the poll (the topology status overlay)."""
     return await _critical_sets()
+
+
+def interface_down_alert_scope() -> str:
+    """The ``interface_down_alert_scope`` setting: ``all`` or ``critical``."""
+    return str(
+        state.MONITORING_CONFIG.get(
+            "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
+        )
+    )
+
+
+async def annotate_interface_down_scope(polls: list[dict]) -> str:
+    """Add ``if_down_alert_count`` to each poll row and return the scope
+    setting: the down interfaces the setting counts as a problem. With
+    ``all`` that is ``if_down_count``; with ``critical`` only the down
+    interfaces that are critical (flagged, or a neighbor link in the
+    automatic mode), so the unused ports of a switch are not counted. The
+    interface tables are read only for the hosts that have critical
+    interfaces and a down one."""
+    scope = interface_down_alert_scope()
+    if scope != interface_rules.SCOPE_CRITICAL:
+        for row in polls:
+            row["if_down_alert_count"] = row.get("if_down_count")
+        return scope
+    critical = await _critical_sets() if polls else {}
+    candidates = [
+        int(row["host_id"])
+        for row in polls
+        if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0 and int(row["host_id"]) in critical
+    ]
+    counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    for row in polls:
+        host_id = row.get("host_id")
+        if row.get("if_down_count") is None or host_id is None:
+            # No interface counts (a host monitored through its source).
+            row["if_down_alert_count"] = None
+        else:
+            row["if_down_alert_count"] = counts.get(int(host_id), 0)
+    return scope
 
 
 def _interface_table_read(res: dict) -> bool:
@@ -1341,10 +1515,7 @@ async def _evaluate_alerts_for_poll(
     # The per-host count of down interfaces; with interface_down_alert_scope
     # "critical" it is not raised (each critical interface raises its own,
     # below) and an open one resolves at the next poll that read the table.
-    count_scope = state.MONITORING_CONFIG.get(
-        "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
-    )
-    if res["if_down_count"] > 0 and count_scope != interface_rules.SCOPE_CRITICAL:
+    if res["if_down_count"] > 0 and interface_down_alert_scope() != interface_rules.SCOPE_CRITICAL:
         down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
         if down_names:
             built_in_checks.append(
@@ -1480,15 +1651,27 @@ async def _evaluate_alerts_for_poll(
 
     # ── User-defined rule checks ──
     applicable: set[int] = set()
+    read_at = poll_read_time(res)
+    # Since when each rule with a duration has held on this host, as stored
+    # (read once per poll, only when an enabled rule has a duration).
+    holds: dict[int, str] | None = None
+    if any(int(r.get("duration_minutes") or 0) > 0 for r in rules):
+        holds = await db.get_alert_rule_holds(host_id)
     for rule in rules:
         # Scope check: rule applies to this host?
         if rule.get("host_id") and rule["host_id"] != host_id:
             continue
         if rule.get("group_id") and rule["group_id"] != group_id:
             continue
+        # A site, tag or device type scope: the hosts it covers this cycle.
+        scope_hosts = rule.get("scope_host_ids")
+        if scope_hosts is not None and host_id not in scope_hosts:
+            continue
         rule_id = int(rule["id"])
         applicable.add(rule_id)
         if interface_rules.is_interface_metric(rule["metric"]):
+            if not alert_rule_conditions.schedule_active(rule, read_at):
+                continue  # paused outside its schedule; its alerts stay as they are
             # One alert per interface the rule selects.
             alerts_created += await _evaluate_interface_rule(
                 res, rule, poll_id, hostname, critical, _suppressed, _active_keys
@@ -1497,39 +1680,53 @@ async def _evaluate_alerts_for_poll(
         dedup_key = _rule_alert_key(host_id, rule["metric"], rule_id)
         streak_key = (host_id, rule_id)
 
-        metric_val = _metric_value_from_poll(res, rule["metric"])
-        if metric_val is None:
-            continue
-
-        triggered = _check_threshold(metric_val, rule.get("operator", ">="), rule["value"])
-        if not triggered:
-            # Resolved only by a value the poll read (not a 0 it lacked).
-            if _metric_read_from_poll(res, rule["metric"]) is not None:
-                _RULE_STREAKS.pop(streak_key, None)
-                await _resolve_if_active(dedup_key)
-            continue
-
-        # ``consecutive``: the condition held at that many polls in a row.
-        streak = _RULE_STREAKS.get(streak_key, 0) + 1
-        _RULE_STREAKS[streak_key] = streak
-        if streak < max(1, int(rule.get("consecutive") or 1)):
+        # Only a value the poll read fires or resolves the rule: not the 0
+        # of a value it lacked (a failed poll, no CLI read of the routes or
+        # tunnels, no interface table), so ``route_count < 10`` stays quiet.
+        # A no-data rule fires on exactly that.
+        metric_val = _metric_read_from_poll(res, rule["metric"])
+        rule_state = _RULE_STREAKS.get(streak_key) or alert_rule_conditions.HoldState()
+        duration = int(rule.get("duration_minutes") or 0)
+        if duration > 0 and holds is not None:
+            # The stored start wins (a restart, or another server polled the
+            # host since): the duration is not counted again.
+            rule_state.since = _parse_db_time(holds.get(rule_id))
+        compound = alert_rule_conditions.rule_conditions(rule)
+        others = (
+            {m: _metric_read_from_poll(res, m) for m in alert_rule_conditions.condition_metrics(compound)}
+            if compound is not None
+            else None
+        )
+        step = alert_rule_conditions.step(rule, rule_state, metric_val, read_at, others)
+        if rule_state.streak or rule_state.previous is not None:
+            _RULE_STREAKS[streak_key] = rule_state
+        else:
+            _RULE_STREAKS.pop(streak_key, None)
+        if duration > 0 and step.held_since_changed:
+            await db.set_alert_rule_hold(
+                host_id, rule_id, db_time_text(rule_state.since) if rule_state.since is not None else None
+            )
+        if step.resolve:
+            await _resolve_if_active(dedup_key)
+        if not step.fire:
             continue
 
         # Check suppression
         if await _suppressed(rule["metric"]):
             continue
 
-        msg = f"Rule '{rule['name']}': {rule['metric']} = {metric_val} {rule['operator']} {rule['value']}"
-
-        await db.create_monitoring_alert(
+        level = step.level or str(rule.get("severity") or "warning")
+        msg = _rule_alert_message(rule, step.value, level, others)
+        was_open = dedup_key in await _active_keys()
+        alert_id = await db.create_monitoring_alert(
             host_id=host_id,
             poll_id=poll_id,
-            alert_type=rule.get("rule_type", "threshold"),
+            alert_type=alert_rule_conditions.rule_type(rule),
             metric=rule["metric"],
             message=msg,
-            severity=rule.get("severity", "warning"),
-            value=metric_val,
-            threshold=rule["value"],
+            severity=level,
+            value=step.value,
+            threshold=_rule_threshold(rule, level),
             rule_id=rule_id,
             dedup_key=dedup_key,
             channel_ids=rule.get("channel_ids", "") or "",
@@ -1537,6 +1734,12 @@ async def _evaluate_alerts_for_poll(
             cooldown_minutes=max(0, int(rule.get("cooldown_minutes") or 0)),
             hold_acknowledged=True,
         )
+        if was_open and level == alert_rule_conditions.LEVEL_CRITICAL and level != rule.get("severity"):
+            # An open alert of the rule's own level that crossed the critical
+            # level: raised to critical, with its escalated notice.
+            current = await db.get_monitoring_alert(alert_id)
+            if current is not None and current.get("severity") != level:
+                await db.escalate_alert(alert_id, level, message=msg, value=step.value)
         alerts_created += 1
 
     # The streaks of rules no longer applying to the host are dropped, and
@@ -1545,6 +1748,8 @@ async def _evaluate_alerts_for_poll(
     # raised (another metric, or between whole-host and per-interface).
     for streak_key in [k for k in _RULE_STREAKS if k[0] == host_id and k[1] not in applicable]:
         del _RULE_STREAKS[streak_key]
+    for stale_rule in sorted(set(holds or {}) - applicable):
+        await db.set_alert_rule_hold(host_id, stale_rule, None)
     for if_streak_key in [k for k in _INTERFACE_RULE_STREAKS if k[0] == host_id and k[1] not in applicable]:
         del _INTERFACE_RULE_STREAKS[if_streak_key]
     if res.get("poll_status") == "ok":
@@ -1559,7 +1764,7 @@ async def _evaluate_alerts_for_poll(
                 or parsed.metric != metric_now
                 or parsed.per_interface != interface_rules.is_interface_metric(metric_now)
             ):
-                await db.resolve_monitoring_alerts(key, db.RULE_REMOVED_RESOLVED_BY)
+                await db.resolve_monitoring_alerts(key, db.RULE_REMOVED_RESOLVED_BY, notify=False)
 
     return alerts_created
 
@@ -1569,7 +1774,9 @@ async def _run_alert_escalation() -> int:
 
     An alert of a rule with ``escalate_after_minutes`` > 0 escalates after
     the rule's wait to the rule's ``escalate_to``; every other alert after
-    the global wait to critical."""
+    the global wait to critical. Each escalation sends the alert's
+    ``escalated`` notice to its channels (``db.escalate_alert``). Returns
+    how many alerts this pass escalated."""
     if not state.MONITORING_CONFIG.get("escalation_enabled", True):
         return 0
     escalate_after = int(state.MONITORING_CONFIG.get("escalation_after_minutes", 30))
@@ -1595,7 +1802,8 @@ async def _run_alert_escalation() -> int:
             created = _parse_db_time(str(alert.get("created_at") or ""))
             if created is None or now - created < timedelta(minutes=wait):
                 continue
-        await db.escalate_alert(alert["id"], target)
+        if not await db.escalate_alert(alert["id"], target):
+            continue  # another pass escalated it first: its notice is sent
         escalated += 1
         LOGGER.info(
             "monitoring: escalated alert %d (%s on %s) to %s",
@@ -1662,58 +1870,107 @@ async def _build_poll_targets() -> list[tuple[dict, dict | None, dict]]:
     return targets
 
 
-async def _run_retention_cleanup_throttled() -> None:
-    """Aged-row cleanup (polls/alerts/snapshots/suppressions/metrics).
+def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple[str, Callable[[], Awaitable[object]]]]:
+    """The aged-row deletes of one retention pass, each named by what it
+    prunes. Raw rows go at ``retention_days``, the SLA record (rollups,
+    availability transitions, status periods) at ``sla_retention_days``."""
+    days, sla_days = retention_days, sla_retention_days
+    return [
+        ("monitoring_polls", lambda: db.delete_old_monitoring_polls(days)),
+        ("poll_sweeps", lambda: db.delete_old_poll_sweeps(days)),
+        ("monitoring_alerts", lambda: db.delete_old_monitoring_alerts(days)),
+        ("monitoring_incidents", lambda: db.delete_old_incidents(days)),
+        ("route_snapshots", lambda: db.delete_old_route_snapshots(days)),
+        ("route_changes", lambda: db.purge_route_changes(days)),
+        ("alert_suppressions", db.delete_expired_suppressions),
+        ("sla_metrics", lambda: db.delete_old_sla_metrics(sla_days)),
+        # Transitions are the availability record the SLA reports compute
+        # from, so they live as long as the SLA rollups, not the raw polls.
+        ("availability_transitions", lambda: db.delete_old_availability_transitions(sla_days)),
+        ("host_health_transitions", lambda: db.delete_old_host_health_transitions(sla_days)),
+        # IPAM has no retention pass of its own; its history and subnet
+        # utilization snapshots are pruned here at the functions' default
+        # (closed history rows and snapshots older than 365 days).
+        ("ip_history", db.prune_ip_history),
+        ("subnet_utilization", db.prune_subnet_utilization),
+        ("metric_samples", metrics_retention_cleanup),
+        # Topology entities' transitions are their SLA record, as the hosts'.
+        ("topology_availability", lambda: db.purge_topology_availability(days, sla_days)),
+        ("topology_entity_metrics", lambda: db.purge_topology_entity_metrics(days, sla_days)),
+        # Synthetic probe checks go with the raw polls; their daily rollups
+        # and the service status periods with the SLA rollups.
+        ("synthetic_probe_data", lambda: db.purge_synthetic_probe_data(days, sla_days)),
+        ("service_history", lambda: db.purge_service_history(sla_days)),
+        ("meraki_alerts", lambda: db.purge_meraki_alerts(days)),
+        ("vendor_alerts", lambda: db.purge_vendor_alerts(days)),
+        ("security_events", lambda: db.purge_security_events(days)),
+        ("path_test_runs", lambda: db.purge_path_test_runs(days)),
+        ("saved_path_runs", lambda: db.purge_saved_path_runs(days)),
+        # Wireless AP samples with the raw polls, AP state changes with the SLA rollups.
+        ("wireless_data", lambda: db.purge_wireless_data(days, sla_days)),
+        ("dhcp_pool_samples", lambda: db.purge_dhcp_pool_samples(days)),
+        ("tls_certificates", lambda: db.purge_tls_certificates(sla_days)),
+    ]
 
-    These are full-table DELETE scans, so run at most once per
-    retention_interval_seconds no matter who triggers a poll (scheduled
-    cycle or manual stream)."""
-    global _last_retention_cleanup
-    retention_interval = float(
+
+async def run_retention_cleanup() -> list[str]:
+    """One retention pass: every aged-row delete of ``_retention_steps``.
+    A delete that fails is logged and the others still run; returns the
+    names of the ones that failed."""
+    config, defaults = state.MONITORING_CONFIG, state.MONITORING_DEFAULTS
+    retention_days = int(config.get("retention_days", defaults["retention_days"]))
+    sla_retention_days = int(config.get("sla_retention_days", defaults["sla_retention_days"]))
+    failed: list[str] = []
+    for name, step in _retention_steps(retention_days, sla_retention_days):
+        try:
+            await step()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            failed.append(name)
+            LOGGER.warning("monitoring: retention cleanup of %s failed: %s", name, redact_value(_exc_text(exc)))
+    return failed
+
+
+LOOP_RETENTION = "monitoring_retention"
+# The retention loop's first pass after start: about the first sweep's time.
+RETENTION_FIRST_PASS_SECONDS = 300.0
+_RETENTION_WAKE = schedule_wake.ScheduleWake()
+
+
+def _retention_interval_seconds() -> float:
+    """Seconds between retention passes (``retention_interval_seconds``)."""
+    return float(
         state.MONITORING_CONFIG.get(
             "retention_interval_seconds", state.MONITORING_DEFAULTS["retention_interval_seconds"]
         )
     )
-    now_mono = time.monotonic()
-    if now_mono - _last_retention_cleanup < retention_interval:
-        return
-    _last_retention_cleanup = now_mono
-    retention_days = state.MONITORING_CONFIG.get("retention_days", 30)
+
+
+async def _claimed_retention_pass() -> list[str]:
+    """A retention pass, run by one of the app processes that share the
+    database per interval (``claim_scheduled_run``); the others skip it."""
+    if not await db.claim_scheduled_run(LOOP_RETENTION, schedule_wake.claim_gap(_retention_interval_seconds())):
+        return []
+    return await run_retention_cleanup()
+
+
+async def _monitoring_retention_loop() -> None:
+    """Retention in its own loop, apart from the poll sweep: a pass
+    ``RETENTION_FIRST_PASS_SECONDS`` after start (when the first sweep ran
+    it before), then every ``retention_interval_seconds``, with or without
+    polling on, so a slow delete never holds up a sweep. The claim is kept
+    in the database, so a restart does not repeat a recent pass."""
+    await asyncio.sleep(RETENTION_FIRST_PASS_SECONDS)
     try:
-        await db.delete_old_monitoring_polls(retention_days)
-        await db.delete_old_monitoring_alerts(retention_days)
-        await db.delete_old_route_snapshots(retention_days)
-        await db.purge_route_changes(retention_days)
-        await db.delete_expired_suppressions()
-        sla_retention_days = int(
-            state.MONITORING_CONFIG.get("sla_retention_days", state.MONITORING_DEFAULTS["sla_retention_days"])
-        )
-        await db.delete_old_sla_metrics(sla_retention_days)
-        # Transitions are the availability record the SLA reports compute
-        # from, so they live as long as the SLA rollups, not the raw polls.
-        await db.delete_old_availability_transitions(sla_retention_days)
-        # IPAM has no retention pass of its own; its history and subnet
-        # utilization snapshots are pruned here at the functions' default
-        # (closed history rows and snapshots older than 365 days).
-        await db.prune_ip_history()
-        await db.prune_subnet_utilization()
-        await metrics_retention_cleanup()
-        await db.purge_topology_availability(retention_days)
-        await db.purge_topology_entity_metrics(retention_days, sla_retention_days)
-        # Synthetic probe checks go with the raw polls; their daily rollups
-        # and the service status periods with the SLA rollups.
-        await db.purge_synthetic_probe_data(retention_days, sla_retention_days)
-        await db.purge_service_history(sla_retention_days)
-        await db.purge_meraki_alerts(retention_days)
-        await db.purge_vendor_alerts(retention_days)
-        await db.purge_security_events(retention_days)
-        await db.purge_path_test_runs(retention_days)
-        # Wireless AP samples with the raw polls, AP state changes with the SLA rollups.
-        await db.purge_wireless_data(retention_days, sla_retention_days)
-        await db.purge_dhcp_pool_samples(retention_days)
-        await db.purge_tls_certificates(sla_retention_days)
+        await poller_health.timed_pass(LOOP_RETENTION, _claimed_retention_pass)
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:
-        LOGGER.warning("monitoring: retention cleanup failed: %s", redact_value(_exc_text(exc)))
+        LOGGER.warning("monitoring: retention pass failed: %s", redact_value(_exc_text(exc)))
+    await schedule_wake.run_on_schedule(
+        _RETENTION_WAKE, _retention_interval_seconds, lambda: True, _claimed_retention_pass, name=LOOP_RETENTION
+    )
 
 
 # How many of a host's last polls are searched for one with an uptime (the
@@ -1754,6 +2011,9 @@ async def _resolve_expired_poll_events() -> int:
 # One evaluation at a time: the scheduled sweep and a manual one may end
 # together, and two evaluations could each raise the same new alert.
 _HOST_REACHABILITY_LOCK = asyncio.Lock()
+# When the last evaluation started (time.monotonic(); 0: none yet in this
+# process), read by evaluate_host_reachability_if_due.
+_HOST_REACHABILITY_LAST = [0.0]
 # How many host names a host down alert lists before "and N more".
 _HOST_NAMES_IN_MESSAGE = 10
 
@@ -1850,6 +2110,7 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
     alert an operator acknowledged is held while the host stays down and
     cleared when it answers (``create_monitoring_alert``)."""
     async with _HOST_REACHABILITY_LOCK:
+        _HOST_REACHABILITY_LAST[0] = time.monotonic()
         down, classes = await _current_host_reachability()
         # Open, or acknowledged and held until the host answers: the held
         # ones are resolved (cleared) too, so the next outage alerts again.
@@ -1899,28 +2160,47 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 notify=cls.root_cause,
                 cooldown_minutes=cooldown,
                 hold_acknowledged=True,
+                # Its incident: the root cause's (netcontrol.incidents).
+                root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
             )
             raised += 1
         for key, alert in open_by_key.items():
             if not key or key in keep:
                 continue
             still_down = alert.get("host_id") is not None and int(alert["host_id"]) in down
+            # Still down behind a new root cause: not a recovery, no notice.
             await db.resolve_monitoring_alerts(
-                key, "auto-resolved (root cause changed)" if still_down else "auto-resolved (host answers again)"
+                key,
+                "auto-resolved (root cause changed)" if still_down else "auto-resolved (host answers again)",
+                notify=not still_down,
             )
         return raised
 
 
-async def annotate_host_reachability(polls: list[dict], scope: dict) -> None:
+async def evaluate_host_reachability_if_due(suppressions: list[dict] | None = None) -> int:
+    """``_evaluate_host_reachability`` unless an evaluation started less
+    than one global poll interval ago (the scheduled sweep runs one every
+    interval): a remote poller's batches, which arrive whenever its hosts
+    are due, add at most one evaluation per interval instead of one over
+    the whole fleet per batch. Returns how many alerts were raised."""
+    interval = float(state.MONITORING_CONFIG.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"]))
+    last = _HOST_REACHABILITY_LAST[0]
+    if last and time.monotonic() - last < interval:
+        return 0
+    return await _evaluate_host_reachability(suppressions)
+
+
+async def annotate_host_reachability(polls: list[dict], scope: dict, *, own_group: bool = False) -> None:
     """Add to each poll row what the Devices tab shows: ``reachability``
     (``down``, ``unreachable`` or ``""``), ``down_since`` and
     ``unreachable_behind`` (the names of the root causes; for a scoped
-    caller only those of hosts in its groups)."""
+    caller only those of hosts in its groups; with ``own_group`` only those
+    in the row's own ``group_id``, for a text every reader of it may see)."""
     if not polls:
         return
     down, classes = await _current_host_reachability()
-    readable = scope.get("group_ids")
     for row in polls:
+        readable = {row.get("group_id")} if own_group else scope.get("group_ids")
         host_id = row.get("host_id")
         info = down.get(int(host_id)) if host_id is not None else None
         cls = classes.get(int(host_id)) if host_id is not None else None
@@ -1959,6 +2239,9 @@ async def _process_poll_result(
     res: dict,
     alert_rules_cache: list,
     suppressions: list[dict] | None = None,
+    *,
+    backfill: bool = False,
+    evaluate: bool = True,
 ) -> int:
     """Persist one poll result and run availability/alerting/metrics/baseline/
     churn for the host. Returns the number of alerts created.
@@ -1966,8 +2249,22 @@ async def _process_poll_result(
     Invoked per-host as each poll completes (see ``_run_monitoring_poll_once``)
     so this DB and alert work overlaps with the network polls still in flight,
     rather than running as a serial tail after every device has been polled.
+
+    ``backfill``: a result read earlier than it is stored (a remote poller's
+    buffered results, stored oldest first): the poll row, its availability
+    transitions and its metric samples are stored under the result's read
+    time (``poll_read_time``), not now. ``evaluate`` False stores the reading
+    only (poll row, availability, rates, metric samples): no alert, baseline,
+    vendor state, DHCP / QoS state or route history, for a result an
+    hour-old condition must not alert on because a newer one follows.
     """
     alerts_created = 0
+    stored_at = db_time_text(poll_read_time(res)) if backfill else None
+
+    # The interfaces not monitored (the skip rules, an operator's choice)
+    # leave the result here, before anything stores or alerts on them; the
+    # bandwidth overrides go on the rows kept (netcontrol/interface_choices.py).
+    await interface_choices.apply_to_result(res)
 
     # A restart told from the uptime, against the host's last stored poll
     # (read before this one is stored); a restart may follow a module swap,
@@ -2006,11 +2303,12 @@ async def _process_poll_result(
         icmp_alive=res.get("icmp_alive"),
         icmp_rtt_ms=res.get("icmp_rtt_ms"),
         details_digest=poll_details_digest(res["if_details"], vpn_details, route_snapshot),
+        polled_at=stored_at,
     )
 
     # ── Vendor state: an APC UPS's or a Synology NAS's newest state and identity ──
     for result_key, kind, identity in _VENDOR_STATES:
-        if res.get(result_key):
+        if evaluate and res.get(result_key):
             try:
                 await _store_vendor_status(h, kind, res[result_key], *identity(res[result_key]))
             except Exception as exc:
@@ -2028,6 +2326,7 @@ async def _process_poll_result(
             poll_id,
             hostname=h.get("hostname"),
             ip_address=h.get("ip_address"),
+            at=stored_at,
         )
     except Exception as exc:
         LOGGER.debug("availability: tracking error for host %s: %s", res["host_id"], str(exc))
@@ -2036,35 +2335,53 @@ async def _process_poll_result(
     # by the per-interface alert rules and stored by the metrics engine ──
     if_rates: InterfaceRates | None = None
     try:
-        if_rates = await compute_interface_rates(res["host_id"], res.get("if_details", []))
+        if_rates = await compute_interface_rates(res["host_id"], res.get("if_details", []), read_at=poll_read_time(res))
     except Exception as exc:
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
 
-    # ── DHCP pools the CLI read: stored with their levels for the alerts ──
-    await dhcp_pools.record_poll(h, res)
-    # ── The newest QoS read, for the device page and the fleet view ──
-    await qos_health.record_poll(h, res)
+    if evaluate:
+        # ── DHCP pools the CLI read: stored with their levels for the alerts ──
+        await dhcp_pools.record_poll(h, res)
+        # ── The newest QoS read, for the device page and the fleet view ──
+        await qos_health.record_poll(h, res)
+        # ── The latest custom OID values, for the device page ──
+        try:
+            await custom_oids.store_latest(int(res["host_id"]), res, db_time_text(poll_read_time(res)))
+        except Exception as exc:
+            LOGGER.warning(
+                "custom OIDs: latest values of host %s not stored: %s", res["host_id"], redact_value(str(exc))
+            )
 
-    # ── Alerting Engine: evaluate built-in thresholds + user rules ──
-    alerts_created += await _evaluate_alerts_for_poll(
-        res, poll_id, h.get("group_id"), alert_rules_cache, hostname=h.get("hostname", ""), suppressions=suppressions
-    )
+        # ── Alerting Engine: evaluate built-in thresholds + user rules ──
+        alerts_created += await _evaluate_alerts_for_poll(
+            res,
+            poll_id,
+            h.get("group_id"),
+            alert_rules_cache,
+            hostname=h.get("hostname", ""),
+            suppressions=suppressions,
+        )
 
     # ── Metrics Engine: emit flexible metric samples + interface TS ──
     try:
-        await emit_metric_samples_from_poll(res)
+        await emit_metric_samples_from_poll(res, sampled_at=stored_at)
         if if_rates is not None:
-            await store_interface_ts_from_poll(res["host_id"], res.get("if_details", []), if_rates)
-            await store_interface_error_metrics_from_poll(res["host_id"], res.get("if_details", []), if_rates)
+            await store_interface_ts_from_poll(res["host_id"], res.get("if_details", []), if_rates, backfill=backfill)
+            await store_interface_error_metrics_from_poll(
+                res["host_id"], res.get("if_details", []), if_rates, backfill=backfill
+            )
     except Exception as exc:
         LOGGER.debug("metrics: emission error for host %s: %s", res["host_id"], redact_value(str(exc)))
+
+    if not evaluate:
+        return alerts_created
 
     # ── Baseline Deviation Alerting ──
     try:
         from netcontrol.routes.baseline_alerting import evaluate_baseline_alerts_for_poll
 
-        baseline_alerts = await evaluate_baseline_alerts_for_poll(res, poll_id)
+        baseline_alerts = await evaluate_baseline_alerts_for_poll(res, poll_id, h, suppressions)
         alerts_created += baseline_alerts
     except Exception as exc:
         LOGGER.debug("baseline: evaluation error for host %s: %s", res["host_id"], redact_value(str(exc)))
@@ -2129,6 +2446,72 @@ async def _store_vendor_status(h: dict, kind: str, status: dict, model: str, ver
 _HOST_POLLS_RUNNING: dict[int, asyncio.Future] = {}
 
 
+def _poll_settings() -> tuple[int, float]:
+    """The sweep's fan-out and one device's poll ceiling, from Settings >
+    Monitoring (``poll_concurrency``, ``per_host_timeout_seconds``; bounded
+    by ``state._sanitize_monitoring_config``)."""
+    config, defaults = state.MONITORING_CONFIG, state.MONITORING_DEFAULTS
+    concurrency = max(1, int(config.get("poll_concurrency", defaults["poll_concurrency"])))
+    timeout = float(config.get("per_host_timeout_seconds", defaults["per_host_timeout_seconds"]))
+    return concurrency, timeout
+
+
+# The most workers that store a sweep's results at once. Each holds one
+# database connection while it stores a host (``_process_poll_result``), so
+# the cap keeps the pool (``APP_DB_POOL_MAX``) free for the polls and the UI.
+RESULT_WORKERS_MAX = 8
+
+
+def _result_worker_count(concurrency: int) -> int:
+    """How many workers store the results of a sweep polling ``concurrency``
+    devices at once: as many, up to ``RESULT_WORKERS_MAX``."""
+    return max(1, min(RESULT_WORKERS_MAX, int(concurrency)))
+
+
+class _HostStoreOrder:
+    """Stores a host's poll results one at a time, in the order the polls
+    finished, whichever sweep holds them (the scheduled one and a manual one
+    can overlap; ``_HOST_POLLS_RUNNING`` already keeps two polls of one
+    device from overlapping, so the finish order is the poll order).
+
+    ``ticket(host_id)`` is taken when a sweep gets the result; ``turn``
+    waits for the host's earlier tickets and is released on leaving, also
+    when the store failed or the sweep was cancelled (``release``)."""
+
+    def __init__(self) -> None:
+        self._tail: dict[int, asyncio.Future] = {}
+
+    def ticket(self, host_id: int) -> tuple[asyncio.Future | None, asyncio.Future]:
+        loop = asyncio.get_running_loop()
+        before = self._tail.get(host_id)
+        # A future of another event loop is one a closed loop left behind.
+        if before is not None and (before.done() or before.get_loop() is not loop):
+            before = None
+        mine: asyncio.Future = loop.create_future()
+        self._tail[host_id] = mine
+        return before, mine
+
+    def release(self, host_id: int, ticket: tuple[asyncio.Future | None, asyncio.Future]) -> None:
+        mine = ticket[1]
+        if not mine.done():
+            mine.set_result(None)
+        if self._tail.get(host_id) is mine:
+            del self._tail[host_id]
+
+    @contextlib.asynccontextmanager
+    async def turn(self, host_id: int, ticket: tuple[asyncio.Future | None, asyncio.Future]):
+        try:
+            if ticket[0] is not None:
+                # Shielded: cancelling this store must not cancel the other.
+                await asyncio.shield(ticket[0])
+            yield
+        finally:
+            self.release(host_id, ticket)
+
+
+_HOST_STORE_ORDER = _HostStoreOrder()
+
+
 async def _poll_target(
     host: dict, cred: dict | None, snmp_cfg: dict, sem: asyncio.Semaphore, poll_timeout: float
 ) -> tuple[dict, dict | None, Exception | None, bool]:
@@ -2157,7 +2540,10 @@ async def _poll_target(
         outcome: tuple[dict | None, Exception | None] | None = None
         try:
             try:
-                outcome = (await asyncio.wait_for(_poll_host_monitoring(host, cred, snmp_cfg), timeout=poll_timeout), None)
+                outcome = (
+                    await asyncio.wait_for(_poll_host_monitoring(host, cred, snmp_cfg), timeout=poll_timeout),
+                    None,
+                )
             except TimeoutError:
                 # Bare TimeoutError stringifies to ''; say what happened.
                 outcome = (None, TimeoutError(f"poll exceeded {poll_timeout:.0f}s"))
@@ -2202,12 +2588,15 @@ async def _due_poll_targets(
 _SWEEP_INTERVALS: dict[int, float] = {}
 
 
-async def _poll_sleep_seconds() -> float:
-    """The scheduled loop's sleep before its next sweep (before jitter).
+async def _poll_sleep_seconds(elapsed: float = 0.0) -> float:
+    """The scheduled loop's sleep before its next sweep (before jitter),
+    ``elapsed`` seconds after the start of the last sweep.
 
-    With no interval override, or with monitoring off: the global interval,
-    counted from the end of the sweep, as before overrides existed. With an
-    override in use: until the first host of the last sweep is due
+    With no interval override, or with monitoring off: the global interval
+    counted from the start of the last sweep, so a sweep that takes a minute
+    does not push every later one a minute back (0 when the sweep took the
+    whole interval or more: the next starts at once). With an override in
+    use: until the first host of the last sweep is due
     (``poll_schedule.sleep_before_sweep``), so a host on 120 seconds beside
     hosts on 90 is polled every 120 seconds and not at every second sweep,
     and the hosts on the global interval keep theirs."""
@@ -2219,26 +2608,164 @@ async def _poll_sleep_seconds() -> float:
     except Exception as exc:
         LOGGER.warning("monitoring: reading the poll interval overrides failed: %s", redact_value(_exc_text(exc)))
         overrides = []
-    shortest = poll_schedule.wake_interval(global_interval, overrides, floor)
+    shortest = max(0.0, poll_schedule.wake_interval(global_interval, overrides, floor) - max(0.0, elapsed))
     if not overrides or not config.get("enabled"):
-        return float(shortest)
+        return shortest
     to_next_due = poll_schedule.seconds_to_next_due(_SWEEP_INTERVALS, poll_schedule.SCHEDULE.last_polled, time.time())
     return poll_schedule.sleep_before_sweep(shortest, to_next_due)
+
+
+def _late_targets(targets: list[tuple[dict, dict | None, dict]], now: float) -> int:
+    """How many of the due ``targets`` were last polled more than two of
+    their effective intervals before ``now`` (never polled: not late)."""
+    global_interval = float(
+        state.MONITORING_CONFIG.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
+    )
+    last_polled = poll_schedule.SCHEDULE.last_polled
+    late = 0
+    for h, _cred, _cfg in targets:
+        last = last_polled.get(int(h["id"]))
+        interval = float(h.get(_EFFECTIVE_INTERVAL_KEY) or global_interval)
+        if last is not None and now - last > 2 * interval:
+            late += 1
+    return late
+
+
+async def _store_failed_poll(h: dict, error: str, alert_rules_cache: list, suppressions: list[dict] | None) -> int:
+    """Store a poll that did not happen (timed out, raised, or skipped by
+    the backoff) as a failed poll of ``h``: its row, its availability
+    change, its alerts. Returns the alerts created."""
+    try:
+        return await _process_poll_result(
+            h, failed_poll_result(int(h["id"]), error), alert_rules_cache, suppressions=suppressions
+        )
+    except Exception as exc:  # one host's persistence must not abort the cycle
+        LOGGER.warning(
+            "monitoring: storing a failed poll of %s failed: %s", h.get("hostname", "?"), redact_value(_exc_text(exc))
+        )
+        return 0
+
+
+async def _evaluate_not_polled(central: list[dict], suppressions: list[dict]) -> int:
+    """The ``not_polled`` alerts (``netcontrol.poll_staleness``) of the
+    hosts this server polls (``central``: every target of the sweep, due
+    or not, without the remote pollers' hosts)."""
+    global_interval = float(
+        state.MONITORING_CONFIG.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
+    )
+    intervals = {int(h["id"]): float(h.get(_EFFECTIVE_INTERVAL_KEY) or global_interval) for h in central}
+    last = {
+        host_id: (_parse_db_time(at), status) for host_id, (at, status) in (await db.get_last_poll_states()).items()
+    }
+    return await poll_staleness.evaluate(central, intervals, last, suppressions, _suppression_active_local, time.time())
+
+
+# A host's poll claim holds its effective interval less this margin (never
+# under half of it), so the server that polls it keeps it from sweep to sweep.
+POLL_CLAIM_MARGIN_SECONDS = 10.0
+
+
+def _host_interval(h: dict) -> float:
+    """``h``'s effective poll interval (its override, or the global one)."""
+    global_interval = float(
+        state.MONITORING_CONFIG.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
+    )
+    return float(h.get(_EFFECTIVE_INTERVAL_KEY) or global_interval)
+
+
+async def _claim_poll_targets(
+    targets: list[tuple[dict, dict | None, dict]], now: float, *, force: bool
+) -> tuple[list[tuple[dict, dict | None, dict]], int]:
+    """The ``targets`` this server polls now, and how many another app
+    server sharing the database claimed (``db.claim_poll_hosts``): each
+    host's claim holds its interval less ``POLL_CLAIM_MARGIN_SECONDS``. A
+    manual poll (``force``) claims every host it polls. When the claim
+    cannot be read the server polls them all, as a single server does."""
+    if not targets:
+        return targets, 0
+    gaps = {
+        int(h["id"]): float(schedule_wake.claim_gap(_host_interval(h), POLL_CLAIM_MARGIN_SECONDS))
+        for h, _c, _s in targets
+    }
+    try:
+        claimed = await db.claim_poll_hosts(gaps, now, force=force)
+    except Exception as exc:
+        LOGGER.warning("monitoring: claiming the hosts to poll failed: %s", redact_value(_exc_text(exc)))
+        return targets, 0
+    kept = [t for t in targets if int(t[0]["id"]) in claimed]
+    return kept, len(targets) - len(kept)
+
+
+def _runs_fleet_checks(*, force: bool, central: list[dict], due: int, claimed_elsewhere: int) -> bool:
+    """Whether this sweep runs the fleet checks (``_run_fleet_checks``): a
+    manual or partial one always; a scheduled one unless another app server
+    sharing the database claimed every host due (a standby leaves them to
+    the server that polls). A single server always runs them, as does one
+    with no hosts of its own (the remote pollers are still checked)."""
+    if force or not central:
+        return True
+    return due > 0 or claimed_elsewhere == 0
+
+
+async def _record_host_health(host_ids: frozenset[int] | None) -> None:
+    """Keep the health state changes of these hosts (None: every polled
+    host; ``netcontrol.health_history``), after the checks they come from."""
+    from netcontrol import health_history
+
+    try:
+        await health_history.record(host_ids)
+    except Exception as exc:
+        LOGGER.warning("monitoring: recording host health failed: %s", redact_value(_exc_text(exc)))
+
+
+async def _run_fleet_checks(central: list[dict], suppressions_cache: list[dict], *, full: bool) -> int:
+    """The checks over the whole fleet after a sweep; returns the alerts
+    created. ``full``: the sweep covered every host, so the not polled
+    check runs too."""
+    alerts_created = 0
+    # Host down / unreachable: over the whole fleet, also after a partial
+    # sweep (one host coming back changes the class of those behind it).
+    try:
+        alerts_created += await _evaluate_host_reachability(suppressions_cache)
+    except Exception as exc:
+        LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
+    # Hosts this server polls whose newest poll is too old (netcontrol.poll_staleness).
+    if full:
+        try:
+            alerts_created += await _evaluate_not_polled(central, suppressions_cache)
+        except Exception as exc:
+            LOGGER.warning("monitoring: not polled check failed: %s", redact_value(_exc_text(exc)))
+    # Remote pollers that stopped checking in (netcontrol.remote_pollers).
+    try:
+        alerts_created += await remote_pollers.evaluate_offline(suppressions_cache, _suppression_active_local)
+    except Exception as exc:
+        LOGGER.warning("monitoring: remote poller offline check failed: %s", redact_value(_exc_text(exc)))
+
+    try:
+        await _resolve_expired_poll_events()
+    except Exception as exc:
+        LOGGER.warning("monitoring: resolving expired poll events failed: %s", redact_value(_exc_text(exc)))
+    return alerts_created
 
 
 async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[int] | None = None) -> dict:
     """Run one monitoring poll cycle across all groups with SNMP enabled
     (``host_ids``: only those hosts, for a caller limited by object scope)."""
     if not force and not state.MONITORING_CONFIG.get("enabled"):
+        # Polling is off: no host is overdue (netcontrol.poll_staleness).
+        try:
+            await poll_staleness.resolve_all()
+        except Exception as exc:
+            LOGGER.warning("monitoring: resolving not polled alerts failed: %s", redact_value(_exc_text(exc)))
         return {"enabled": False, "hosts_polled": 0, "alerts_created": 0, "errors": 0}
 
     hosts_polled = 0
     alerts_created = 0
     errors = 0
+    # The sweep's own figures (netcontrol.poller_health): stored at its end.
+    sweep_started = time.monotonic()
 
-    max_concurrency = max(
-        1, int(state.MONITORING_CONFIG.get("poll_concurrency", state.MONITORING_DEFAULTS["poll_concurrency"]))
-    )
+    max_concurrency, poll_timeout = _poll_settings()
     sem = asyncio.Semaphore(max_concurrency)
 
     # Pre-load user-defined alert rules + active suppressions once for this
@@ -2246,8 +2773,6 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     # is_alert_suppressed() query per firing check per host.
     alert_rules_cache = await db.get_alert_rules(enabled_only=True)
     suppressions_cache = await db.get_active_alert_suppressions()
-
-    poll_timeout = float(state.MONITORING_CONFIG.get("per_host_timeout_seconds", 90))
 
     # One flat work list across every group, polled as a single concurrent
     # batch (a per-group gather would let one slow host in an early group
@@ -2275,13 +2800,26 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     # poll says how many and why (netcontrol.monitored_hosts).
     not_polled = await monitored_hosts.not_polled_summary(host_ids) if force else {"source": 0, "off": 0, "message": ""}
     not_due = 0
+    # Every host this server polls, due or not (the not polled check).
+    central = [t[0] for t in candidates]
     if not force:
         candidates, not_due = await _due_poll_targets(candidates, sweep_at, prune=host_ids is None)
+    # Of the app servers that share the database, one polls each host per
+    # interval: due hosts another server claimed are not due here.
+    candidates, claimed_elsewhere = await _claim_poll_targets(candidates, sweep_at, force=force)
+    not_due += claimed_elsewhere
+    # Due hosts whose last poll is more than two of their intervals old:
+    # the sweep reaches them a whole interval late (or later).
+    late = _late_targets(candidates, sweep_at) if not force else 0
+    # Hosts the backoff skips this time: each stores a failed poll, so a
+    # failing host keeps one row per interval for down detection and SLA.
+    skipped: list[dict] = []
     for h, cred, snmp_cfg in candidates:
         # The backoff counts the host's own polls: it is asked only when the
         # host is due, and a skipped poll waits a whole interval again.
         if not force and _poll_backoff_should_skip(h["id"]):
             backed_off += 1
+            skipped.append(h)
             continue
         targets.append((h, cred, snmp_cfg))
     # Polled now, or skipped by the backoff: next due one interval later. A
@@ -2292,58 +2830,99 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
         # A manual poll (or a re-poll after a trap) reads the CLI part too.
         _cli_poll_reset(int(h["id"]) for h, _cred, _cfg in targets)
 
-    tasks = [asyncio.create_task(_poll_target(h, c, s, sem, poll_timeout)) for h, c, s in targets]
+    # Each result is stored as its poll completes, by one of several workers
+    # (``_result_worker_count``), so storing (rows, alerts, metrics,
+    # baselines, route churn) overlaps the polls still in flight and does not
+    # become a serial tail of the sweep. A host always goes to the same
+    # worker, and ``_HOST_STORE_ORDER`` keeps its results in poll order
+    # across sweeps. Counters are only changed between awaits.
+    counts = {"polled": 0, "alerts": 0, "errors": 0}
+    worker_count = _result_worker_count(max_concurrency)
+    queues: list[asyncio.Queue] = [asyncio.Queue() for _ in range(worker_count)]
+    tickets: list[tuple[int, tuple[asyncio.Future | None, asyncio.Future]]] = []
 
-    # Process each host as its poll completes rather than after the whole
-    # batch finishes, so the per-host DB writes + alert/metric/baseline/churn
-    # work overlaps with the network polls still in flight instead of running
-    # as a serial tail once every device has been polled.
-    for coro in asyncio.as_completed(tasks):
-        try:
-            h, res, err, joined = await coro
-        except Exception as exc:  # task crashed without host context
-            errors += 1
-            LOGGER.warning("monitoring: poll task crashed: %s", redact_value(_exc_text(exc)))
-            continue
+    def _queue_for_store(h: dict, item: tuple) -> None:
+        host_id = int(h["id"])
+        ticket = _HOST_STORE_ORDER.ticket(host_id)
+        tickets.append((host_id, ticket))
+        queues[host_id % worker_count].put_nowait((h, ticket, item))
 
-        if err is not None:
-            errors += 1
-            if not joined:
-                _poll_backoff_record(h["id"], ok=False)
-                LOGGER.warning(
-                    "monitoring: poll exception for %s: %s", h.get("hostname", "?"), redact_value(_exc_text(err))
-                )
-            continue
-
-        hosts_polled += 1
-        if joined:
-            # Polled by another sweep, which stores the result.
-            continue
-        _poll_backoff_record(h["id"], ok=True)
-        try:
-            alerts_created += await _process_poll_result(h, res, alert_rules_cache, suppressions=suppressions_cache)
-        except Exception as exc:  # one host's persistence must not abort the cycle
-            LOGGER.warning(
-                "monitoring: post-process error for %s: %s", h.get("hostname", "?"), redact_value(_exc_text(exc))
+    async def _store(h: dict, item: tuple) -> None:
+        kind = item[0]
+        if kind == "skipped":
+            # Skipped by the backoff: stored as a failed poll.
+            created = await _store_failed_poll(
+                h, _backoff_skip_text(int(h["id"])), alert_rules_cache, suppressions_cache
             )
+        elif kind == "failed":
+            # The poll did not happen: stored as a failed poll.
+            created = await _store_failed_poll(h, poll_failure_text(item[1]), alert_rules_cache, suppressions_cache)
+        else:
+            try:
+                created = await _process_poll_result(h, item[1], alert_rules_cache, suppressions=suppressions_cache)
+            except Exception as exc:  # one host's persistence must not abort the cycle
+                LOGGER.warning(
+                    "monitoring: post-process error for %s: %s", h.get("hostname", "?"), redact_value(_exc_text(exc))
+                )
+                created = 0
+        counts["alerts"] += created
 
-    # Host down / unreachable: over the whole fleet, also after a partial
-    # sweep (one host coming back changes the class of those behind it).
-    try:
-        alerts_created += await _evaluate_host_reachability(suppressions_cache)
-    except Exception as exc:
-        LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
-    # Remote pollers that stopped checking in (netcontrol.remote_pollers).
-    try:
-        alerts_created += await remote_pollers.evaluate_offline(suppressions_cache, _suppression_active_local)
-    except Exception as exc:
-        LOGGER.warning("monitoring: remote poller offline check failed: %s", redact_value(_exc_text(exc)))
+    async def _result_worker(queue: asyncio.Queue) -> None:
+        while (entry := await queue.get()) is not None:
+            h, ticket, item = entry
+            try:
+                async with _HOST_STORE_ORDER.turn(int(h["id"]), ticket):
+                    await _store(h, item)
+            except Exception as exc:  # pragma: no cover - _store catches per host
+                LOGGER.warning("monitoring: storing a poll failed: %s", redact_value(_exc_text(exc)))
 
+    workers = [asyncio.create_task(_result_worker(q)) for q in queues]
+    tasks = [asyncio.create_task(_poll_target(h, c, s, sem, poll_timeout)) for h, c, s in targets]
     try:
-        await _resolve_expired_poll_events()
-    except Exception as exc:
-        LOGGER.warning("monitoring: resolving expired poll events failed: %s", redact_value(_exc_text(exc)))
-    await _run_retention_cleanup_throttled()
+        # Backoff skips first: known before any poll returns.
+        for h in skipped:
+            _queue_for_store(h, ("skipped",))
+        for coro in asyncio.as_completed(tasks):
+            try:
+                h, res, err, joined = await coro
+            except Exception as exc:  # task crashed without host context
+                counts["errors"] += 1
+                LOGGER.warning("monitoring: poll task crashed: %s", redact_value(_exc_text(exc)))
+                continue
+            if err is not None:
+                counts["errors"] += 1
+                if not joined:
+                    _poll_backoff_record(h["id"], ok=False)
+                    LOGGER.warning(
+                        "monitoring: poll exception for %s: %s", h.get("hostname", "?"), redact_value(_exc_text(err))
+                    )
+                    _queue_for_store(h, ("failed", err))
+                continue
+            counts["polled"] += 1
+            if joined:
+                # Polled by another sweep, which stores the result.
+                continue
+            _poll_backoff_record(h["id"], ok=True)
+            _queue_for_store(h, ("ok", res))
+        for queue in queues:
+            queue.put_nowait(None)
+        await asyncio.gather(*workers)
+    finally:
+        # Cancelled mid-sweep: stop the polls and workers, and free the
+        # store order for results never stored.
+        for task in (*tasks, *workers):
+            if not task.done():
+                task.cancel()
+        for host_id, ticket in tickets:
+            _HOST_STORE_ORDER.release(host_id, ticket)
+    hosts_polled, alerts_created, errors = counts["polled"], counts["alerts"], counts["errors"]
+
+    fleet_checks = _runs_fleet_checks(
+        force=force or host_ids is not None, central=central, due=len(candidates), claimed_elsewhere=claimed_elsewhere
+    )
+    if fleet_checks:
+        alerts_created += await _run_fleet_checks(central, suppressions_cache, full=host_ids is None)
+        await _record_host_health(host_ids)
 
     LOGGER.info(
         "monitoring: poll complete - %d hosts, %d alerts, %d errors, %d backed off, %d not due",
@@ -2353,6 +2932,21 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
         backed_off,
         not_due,
     )
+    await poller_health.record_sweep(
+        time.monotonic() - sweep_started,
+        force,
+        {
+            "targets": len(central),
+            "due": len(candidates),
+            "polled": hosts_polled,
+            "failed": errors,
+            "backed_off": backed_off,
+            "late": late,
+            "not_due": not_due,
+            "remote": remote.count,
+            "alerts_created": alerts_created,
+        },
+    )
     return {
         "enabled": True,
         "hosts_polled": hosts_polled,
@@ -2361,6 +2955,8 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
         "backed_off": backed_off,
         # Hosts a scheduled sweep left for later: not due on their interval.
         "not_due": not_due,
+        # Due hosts another app server sharing the database polls this time.
+        "claimed_elsewhere": claimed_elsewhere,
         # Hosts left out because their address awaits an admin's confirmation.
         "awaiting_confirmation": len(awaiting),
         "skipped_reason": ADDRESS_AWAITING_CONFIRMATION if awaiting else "",
@@ -2407,16 +3003,21 @@ async def poll_host_now(host_id: int) -> dict:
 async def _monitoring_poll_loop() -> None:
     """Infinite loop that polls device health at configurable intervals:
     it sleeps the global interval when no group or host has an override,
-    else until the first host is due (``_poll_sleep_seconds``), and each
-    sweep polls the hosts due."""
+    else until the first host is due (``_poll_sleep_seconds``), both timed
+    from the start of the last sweep, and each sweep polls the hosts due."""
+    last_started: float | None = None
     while True:
         try:
-            interval = await _poll_sleep_seconds()
+            elapsed = 0.0 if last_started is None else time.monotonic() - last_started
+            interval = await _poll_sleep_seconds(elapsed)
+            poller_health.note_poll_sleep(interval)
             # Small positive jitter so poll ticks don't stay phase-locked with
             # the other background loops (escalation, drift, federation, FDM)
             # that all start at the same instant on app startup.
             await asyncio.sleep(interval + random.uniform(0, max(1.0, interval * 0.05)))
-            await _run_monitoring_poll_once()
+            last_started = time.monotonic()
+            # Its heartbeat: the poll loop behind alert (netcontrol.poller_health).
+            await poller_health.timed_pass(poller_health.LOOP_POLL, _run_monitoring_poll_once)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -2424,14 +3025,30 @@ async def _monitoring_poll_loop() -> None:
             await asyncio.sleep(state.MONITORING_DEFAULTS["interval_seconds"])
 
 
+LOOP_BASELINE = "baseline_computation"
+BASELINE_INTERVAL_SECONDS = 6 * 3600
+LOOP_ESCALATION = "alert_escalation"
+LOOP_SLA = "sla_rollup"
+
+
+async def _claimed_baseline_pass() -> bool:
+    """A baseline pass, run by one of the app servers that share the
+    database per interval (``claim_scheduled_run``). Returns whether this
+    server ran it."""
+    from netcontrol.routes.baseline_alerting import run_baseline_computation_cycle
+
+    if not await db.claim_scheduled_run(LOOP_BASELINE, schedule_wake.claim_gap(BASELINE_INTERVAL_SECONDS)):
+        return False
+    await run_baseline_computation_cycle()
+    return True
+
+
 async def _baseline_computation_loop() -> None:
     """Background loop that recomputes metric baselines every 6 hours."""
     while True:
         try:
-            await asyncio.sleep(6 * 3600)  # Every 6 hours
-            from netcontrol.routes.baseline_alerting import run_baseline_computation_cycle
-
-            await run_baseline_computation_cycle()
+            await asyncio.sleep(BASELINE_INTERVAL_SECONDS)
+            await poller_health.timed_pass(LOOP_BASELINE, _claimed_baseline_pass)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -2439,13 +3056,48 @@ async def _baseline_computation_loop() -> None:
             await asyncio.sleep(3600)
 
 
+def _escalation_interval_seconds() -> int:
+    """Seconds between escalation passes (``escalation_check_interval``)."""
+    return int(state.MONITORING_CONFIG.get("escalation_check_interval", 60))
+
+
+async def _claimed_escalation_pass() -> int:
+    """An escalation pass, run by one of the app servers that share the
+    database per interval (``claim_scheduled_run``); the others escalate
+    nothing. Each alert escalates once besides (``db.escalate_alert``)."""
+    if not await db.claim_scheduled_run(LOOP_ESCALATION, schedule_wake.claim_gap(_escalation_interval_seconds(), 5)):
+        return 0
+    # Acknowledgements that ran out: their alerts are open again, so this
+    # pass escalates them and their escalation policies resume.
+    try:
+        reopened = await db.expire_alert_acknowledgements()
+    except Exception as exc:  # noqa: BLE001 - the next pass tries again
+        LOGGER.warning("acknowledgement expiry pass failed: %s", type(exc).__name__)
+        reopened = 0
+    if reopened:
+        LOGGER.info("monitoring: %d alert acknowledgements expired; the alerts are open again", reopened)
+    escalated = await _run_alert_escalation()
+    # Escalation policies: the steps and repeats of open, unacknowledged
+    # alerts (netcontrol.escalation_policies), whether or not severity
+    # escalation is on.
+    try:
+        steps = await escalation_policies.run_policy_pass()
+    except Exception as exc:  # noqa: BLE001 - the next pass tries again
+        LOGGER.warning("escalation policy pass failed: %s", type(exc).__name__)
+        steps = 0
+    if steps:
+        LOGGER.info("monitoring: escalation policies sent %d steps", steps)
+    # Incidents whose alerts are all resolved are resolved too.
+    await incidents.close_finished()
+    return escalated + steps
+
+
 async def _alert_escalation_loop() -> None:
     """Background loop that checks for alerts needing escalation."""
     while True:
         try:
-            interval = int(state.MONITORING_CONFIG.get("escalation_check_interval", 60))
-            await asyncio.sleep(interval)
-            escalated = await _run_alert_escalation()
+            await asyncio.sleep(_escalation_interval_seconds())
+            escalated = await poller_health.timed_pass(LOOP_ESCALATION, _claimed_escalation_pass)
             if escalated > 0:
                 LOGGER.info("monitoring: escalation cycle - %d alerts escalated", escalated)
         except asyncio.CancelledError:
@@ -2500,6 +3152,10 @@ def _sla_alert_message(target: dict, status: str, value: float, window_days: int
     )
 
 
+# Who resolved an SLA alert whose target is met again (host and topology targets).
+SLA_MET_RESOLVED_BY = "auto-resolved (target met)"
+
+
 def _sla_alert_key(target_id: int, host_id: int) -> str:
     """The dedup key of the SLA alert of one (target, host)."""
     return f"sla:{target_id}:{host_id}"
@@ -2508,7 +3164,11 @@ def _sla_alert_key(target_id: int, host_id: int) -> str:
 async def _raise_sla_alert(target: dict, host: dict, status: str, value: float, window_days: int) -> int:
     """Open (or bump) the SLA alert of one (target, host). Severity is
     ``warning`` for warn and ``critical`` for breach; an open warning alert
-    that turns into a breach is escalated to critical."""
+    that turns into a breach is escalated to critical, which sends its
+    ``escalated`` notice (``db.escalate_alert``). An alert an operator
+    acknowledged is held while the target stays missed (``hold_acknowledged``):
+    the next passes count on it instead of opening a new alert each cycle,
+    until ``met`` clears it."""
     severity = "critical" if status == "breach" else "warning"
     threshold = target["warning_value"] if status == "breach" else target["target_value"]
     alert_id = await db.create_monitoring_alert(
@@ -2522,6 +3182,7 @@ async def _raise_sla_alert(target: dict, host: dict, status: str, value: float, 
         threshold=threshold,
         dedup_key=_sla_alert_key(target["id"], host["host_id"]),
         hostname=host.get("hostname") or "",
+        hold_acknowledged=True,
     )
     if severity == "critical":
         existing = await db.get_monitoring_alert(alert_id)
@@ -2607,7 +3268,7 @@ async def evaluate_sla_targets(now: datetime | None = None) -> dict:
     if met_keys:
         open_sla_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type="sla_breach", include_held=True))
         for key in sorted(met_keys & open_sla_keys):
-            await db.resolve_monitoring_alerts(key, "auto-resolved (target met)")
+            await db.resolve_monitoring_alerts(key, SLA_MET_RESOLVED_BY)
 
     counts = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}
     for res in results:
@@ -2634,7 +3295,16 @@ async def run_sla_cycle(now: datetime | None = None) -> dict:
         topology = await evaluate_topology_sla_targets(await db.get_sla_targets(), now)
     except Exception as exc:
         LOGGER.warning("sla: topology targets not evaluated: %s", redact_value(_exc_text(exc)))
-        topology = {"targets": 0, "evaluated": 0, "met": 0, "warn": 0, "breach": 0, "no_data": 0, "alerts": 0}
+        topology = {
+            "targets": 0,
+            "evaluated": 0,
+            "met": 0,
+            "warn": 0,
+            "breach": 0,
+            "no_data": 0,
+            "alerts": 0,
+            "resolved": 0,
+        }
     LOGGER.info(
         "sla: rollup %d hourly / %d daily rows; %d evaluations (%d met, %d warn, %d breach, %d no data), %d alerts",
         rollups["hourly_rows"],
@@ -2659,6 +3329,24 @@ async def run_sla_cycle(now: datetime | None = None) -> dict:
     return {"rollups": rollups, "evaluation": evaluation, "topology_evaluation": topology}
 
 
+def _sla_interval_seconds() -> int:
+    """Seconds between SLA passes (``sla_rollup_interval_seconds``)."""
+    return int(
+        state.MONITORING_CONFIG.get(
+            "sla_rollup_interval_seconds", state.MONITORING_DEFAULTS["sla_rollup_interval_seconds"]
+        )
+    )
+
+
+async def _claimed_sla_pass() -> dict | None:
+    """An SLA pass (``run_sla_cycle``), run by one of the app servers that
+    share the database per interval (``claim_scheduled_run``); None on the
+    others. ``POST /api/sla/evaluate`` runs the pass without the claim."""
+    if not await db.claim_scheduled_run(LOOP_SLA, schedule_wake.claim_gap(_sla_interval_seconds())):
+        return None
+    return await run_sla_cycle()
+
+
 async def _sla_rollup_loop() -> None:
     """Background loop: SLA rollups + target evaluation every
     ``sla_rollup_interval_seconds`` while monitoring is enabled."""
@@ -2666,14 +3354,10 @@ async def _sla_rollup_loop() -> None:
     while True:
         try:
             await asyncio.sleep(delay)
-            interval = int(
-                state.MONITORING_CONFIG.get(
-                    "sla_rollup_interval_seconds", state.MONITORING_DEFAULTS["sla_rollup_interval_seconds"]
-                )
-            )
+            interval = _sla_interval_seconds()
             delay = interval + random.uniform(0, max(1.0, interval * 0.05))
             if state.MONITORING_CONFIG.get("enabled"):
-                await run_sla_cycle()
+                await poller_health.timed_pass(LOOP_SLA, _claimed_sla_pass)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -2684,18 +3368,43 @@ async def _sla_rollup_loop() -> None:
 # ── Scope helpers ─────────────────────────────────────────────────────────────
 
 _ALERT_NOT_FOUND = "Alert not found"
+# The alert list's lifecycle state filter (``db.ALERT_STATE_FILTERS``; '' for any).
+_ALERT_STATE_PATTERN = rf"^({'|'.join(db.ALERT_STATE_FILTERS)})?$"
 _TARGET_NOT_FOUND = "Target not found"
+# What the alert list's subject filter takes (``_alert_subject_filter``):
+# the subject kinds of ``db.ALERT_SUBJECT_KINDS``, an access point, a certificate.
+_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate'))})?$"
+# A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
+# an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
+_CERT_ID_KEY_RE = re.compile(r"^(?:(?:scan|manual):)?(\d{1,18})$")
+_CERT_OPNSENSE_KEY_RE = re.compile(r"^opnsense:(-?\d{1,10}):(.+)$")
 _ENTITY_NOT_FOUND = "No such tracked entity"
 _MUTE_NOT_FOUND = "Mute not found"
 
 
 async def _require_alert(request: Request, alert_id: int, *, write: bool = False) -> None:
-    """For a scoped caller: 404 unless the alert exists and its host is
-    readable, 403 on ``write`` unless writable. Nothing is read for an
-    unrestricted caller."""
+    """For a scoped caller: 404 unless the alert exists and is readable
+    (``_require_alert_row``), 403 on ``write`` unless writable. Nothing is
+    read for an unrestricted caller."""
     if (await request_scope(request)).unrestricted:
         return
-    alert = await db.get_monitoring_alert(alert_id)
+    await _require_alert_row(request, await db.get_monitoring_alert(alert_id), write=write)
+
+
+async def _require_alert_row(request: Request, alert: dict | None, *, write: bool = False) -> None:
+    """404 unless ``alert`` is readable to the caller: its host is, or for
+    an alert about a service with no host, the service is (every member on
+    a readable host; ``services.require_alert_service``). Any other alert
+    with no host is for unrestricted callers only. 403 on ``write`` unless
+    writable the same way."""
+    if alert and alert.get("host_id") is None and alert.get("subject_kind") == "service":
+        # Imported here: services imports this module.
+        from netcontrol.routes.services import require_alert_service
+
+        await require_alert_service(
+            request, str(alert.get("subject_ref") or ""), not_found=_ALERT_NOT_FOUND, write=write
+        )
+        return
     await require_object_host(request, alert.get("host_id") if alert else None, write=write, not_found=_ALERT_NOT_FOUND)
 
 
@@ -2785,6 +3494,8 @@ async def monitoring_polls(
     with_total: bool = Query(default=False),
     all_hosts: bool = Query(default=False),
     monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
 ):
     # include_details appends the large per-poll blobs (if_details, vpn_details,
     # route_snapshot). Bound that path so a wide ?limit can't serialize thousands
@@ -2796,21 +3507,182 @@ async def monitoring_polls(
     # of matching hosts, counted under the same scope and search.
     # ``all_hosts``: every inventory host once, also those never polled (a
     # ``source`` or ``off`` host); ``monitored_by`` keeps one kind
-    # (netcontrol.monitoring_mode.MONITORED_BY).
+    # (netcontrol.monitoring_mode.MONITORED_BY); ``down`` the hosts whose
+    # latest poll has a down interface (``if_down``) or VPN tunnel
+    # (``vpn_down``). ``problems``: only the hosts whose health state is not
+    # ``ok`` (netcontrol.host_health). Filter before paging so ``total``
+    # counts the flagged hosts. Only the page needs poll columns, never
+    # the detail blobs (``include_details`` is ignored).
     scope = await group_filter(request)
-    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, **scope}
-    polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
-    # Down / unreachable behind (the host_down and host_unreachable alerts).
-    await annotate_host_reachability(polls, scope)
+    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
+    polls, flagged_total = await _poll_page(
+        request, scope, filters, group_id, limit, offset, problems=problems, include_details=include_details
+    )
+    if not with_total:
+        return polls
+    total = flagged_total if problems else await db.count_latest_monitoring_polls(group_id, **filters)
+    return {"polls": polls, "total": total}
+
+
+async def _flagged_hosts(
+    request: Request, scope: dict, filters: dict, group_id: int | None
+) -> tuple[dict, dict]:
+    """The hosts whose health state is not ok (by host id, in list order) and
+    their health. Reads and scores every matching host, so callers that page
+    through the result compute it once."""
+    from netcontrol import host_health
+
+    readable = await readable_host_ids(request)
+    hosts = await db.get_latest_monitoring_polls(group_id, None, health_only=True, **filters)
+    await annotate_host_reachability(hosts, scope)
+    health = await host_health.health_for_hosts(hosts, readable, problems_only=True)
+    flagged = {row["host_id"]: row for row in hosts if row["host_id"] in health}
+    return flagged, health
+
+
+async def _poll_page(
+    request: Request,
+    scope: dict,
+    filters: dict,
+    group_id: int | None,
+    limit: int,
+    offset: int,
+    *,
+    problems: bool,
+    include_details: bool = False,
+    flagged_state: tuple[dict, dict] | None = None,
+) -> tuple[list[dict], int]:
+    """One page of the latest poll per host, annotated as the Devices list
+    shows it, and with ``problems`` the number of flagged hosts (every page).
+    ``flagged_state`` (from ``_flagged_hosts``) spares a repeat export page
+    from scoring every host again."""
+    from netcontrol import host_health
+
+    flagged: dict = {}
+    if problems:
+        flagged, health = flagged_state or await _flagged_hosts(request, scope, filters, group_id)
+        page_ids = list(flagged)[offset : offset + limit]
+        polls = await db.get_latest_monitoring_polls(group_id, limit, host_ids=page_ids, **filters) if page_ids else []
+        for poll in polls:
+            host_id = poll["host_id"]
+            host = flagged[host_id]
+            for key in ("reachability", "down_since", "unreachable_behind"):
+                poll[key] = host[key]
+            poll["health"] = host_health.summary(health[host_id])
+    else:
+        readable = await readable_host_ids(request)
+        polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
+        # Down / unreachable behind (the host_down and host_unreachable alerts).
+        await annotate_host_reachability(polls, scope)
+        # The state, top reason and open alert count of each host
+        # (netcontrol.host_health): a fixed number of reads for the whole page.
+        await host_health.annotate_rows(polls, readable)
     _annotate_poll_intervals(polls)
     # The remote poller of each host it polls, and whether it checks in.
     await remote_pollers.annotate_polls(polls)
     # The monitoring mode of each host, and a source host's entity state.
     await monitored_hosts.annotate_polls(polls)
-    if not with_total:
-        return polls
-    total = await db.count_latest_monitoring_polls(group_id, **filters)
-    return {"polls": polls, "total": total}
+    return polls, len(flagged)
+
+
+# The Devices list as a CSV: one column per thing the list shows.
+_POLL_CSV_COLUMNS = (
+    "Hostname",
+    "IP address",
+    "Device type",
+    "Monitored by",
+    "Health",
+    "Top reason",
+    "Open alerts",
+    "Poll status",
+    "CPU %",
+    "Memory %",
+    "Interfaces up",
+    "Interfaces down",
+    "Interfaces admin down",
+    "VPN tunnels up",
+    "VPN tunnels down",
+    "Routes",
+    "Uptime seconds",
+    "Last polled",
+    "Reachability",
+    "Down since",
+)
+_POLL_EXPORT_PAGE = 500
+
+
+def _poll_csv_row(poll: dict) -> list[Any]:
+    health = poll.get("health") or {}
+    reason = health.get("top_reason") or {}
+    reason_text = reason.get("message") or reason.get("metric") or reason.get("kind") or ""
+    cells = [
+        poll.get("hostname"),
+        poll.get("ip_address"),
+        poll.get("device_type"),
+        poll.get("monitored_by"),
+        health.get("state"),
+        reason_text,
+        health.get("alerts_open"),
+        poll.get("poll_status"),
+        poll.get("cpu_percent"),
+        poll.get("memory_percent"),
+        poll.get("if_up_count"),
+        poll.get("if_down_count"),
+        poll.get("if_admin_down"),
+        poll.get("vpn_tunnels_up"),
+        poll.get("vpn_tunnels_down"),
+        poll.get("route_count"),
+        poll.get("uptime_seconds"),
+        poll.get("polled_at"),
+        poll.get("reachability"),
+        poll.get("down_since"),
+    ]
+    return cells
+
+
+def _poll_csv_text(polls: list[dict]) -> str:
+    return csv_document(_POLL_CSV_COLUMNS, (_poll_csv_row(poll) for poll in polls))
+
+
+@router.get("/api/monitoring/polls/export")
+@scoped("list")
+async def monitoring_polls_export(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    all_hosts: bool = Query(default=False),
+    monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
+):
+    """The Devices list as a CSV file: every host the caller may read that
+    matches the same search and filters as ``GET /api/monitoring/polls``,
+    all pages, in the list's order, with the columns the list shows."""
+    scope = await group_filter(request)
+    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
+    rows: list[dict] = []
+    # Score the hosts once; each page then only fetches its own rows.
+    flagged_state = await _flagged_hosts(request, scope, filters, group_id) if problems else None
+    while True:
+        page, _total = await _poll_page(
+            request,
+            scope,
+            filters,
+            group_id,
+            _POLL_EXPORT_PAGE,
+            len(rows),
+            problems=problems,
+            flagged_state=flagged_state,
+        )
+        rows.extend(page)
+        if len(page) < _POLL_EXPORT_PAGE:
+            break
+    csv_text = await asyncio.to_thread(_poll_csv_text, rows)
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=devices.csv"},
+    )
 
 
 @router.get("/api/monitoring/polls/{host_id}/history")
@@ -2829,6 +3701,22 @@ async def monitoring_poll_history(
     return await db.get_monitoring_poll_history(host_id, limit, include_details)
 
 
+@router.get("/api/monitoring/hosts/{host_id}/alert-marks")
+@scoped("host")
+async def monitoring_host_alert_marks(
+    request: Request,
+    host_id: int,
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+):
+    """The alerts of one host raised or cleared from ``start`` to ``end``
+    (ISO 8601; both kept; no offset: UTC; 400 for anything else), for the
+    marks on the device charts. Other hosts' alerts never appear."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    since, until = time_window(start, end)
+    return {"alerts": await db.get_host_alert_marks(host_id, since, until)}
+
+
 @router.get("/api/monitoring/alerts")
 @scoped("list")
 async def monitoring_alerts(
@@ -2842,33 +3730,492 @@ async def monitoring_alerts(
     source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
     offset: int = Query(default=0, ge=0),
     with_total: bool = Query(default=False),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
 ):
+    # ``subject_kind`` with ``subject_ref`` keeps the alerts about that one
+    # thing, exactly (``_alert_subject_filter``), never by its name;
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
-    # an integration raised (meraki, cato, aws, azure, topology); with_total
-    # wraps the page with the number of matching alerts (same scope and filters).
+    # an integration raised (meraki, cato, aws, azure, topology); ``rule_id``
+    # those one alert rule raised; ``state`` those open, acknowledged,
+    # resolved or unresolved (open or acknowledged); ``owner`` those that
+    # user owns ('' or ``unowned``: nobody); with_total wraps the page with the number of
+    # matching alerts (same scope and filters).
     scope = await group_filter(request)
+    if unowned:
+        owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
     alerts = await db.get_monitoring_alerts(
-        host_id, acknowledged, severity, limit, search=q, metric=metric, source=source, offset=offset, **scope
+        host_id,
+        acknowledged,
+        severity,
+        limit,
+        search=q,
+        metric=metric,
+        source=source,
+        offset=offset,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        **subject,
+        **scope,
     )
+    _annotate_alert_rows(alerts)
     if not with_total:
         return alerts
     total = await db.count_monitoring_alerts(
-        host_id, acknowledged, severity, search=q, metric=metric, source=source, **scope
+        host_id,
+        acknowledged,
+        severity,
+        search=q,
+        metric=metric,
+        source=source,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        **subject,
+        **scope,
     )
     return {"alerts": alerts, "total": total}
 
 
+# The alert list as a CSV: one column per thing the list shows.
+_ALERT_CSV_COLUMNS = (
+    "Alert ID",
+    "Created",
+    "Last seen",
+    "Severity",
+    "State",
+    "Hostname",
+    "IP address",
+    "About",
+    "Alert type",
+    "Metric",
+    "Message",
+    "Value",
+    "Threshold",
+    "Times seen",
+    "Owner",
+    "Rule",
+    "Acknowledged by",
+    "Acknowledged at",
+    "Resolved by",
+    "Resolved at",
+)
+_ALERT_EXPORT_PAGE = 1000
+# The newest alerts one export holds, as the event export does.
+ALERT_EXPORT_MAX_ROWS = 50_000
+
+
+def _alert_csv_row(alert: dict) -> list[Any]:
+    return [
+        alert.get("id"),
+        alert.get("created_at"),
+        alert.get("last_seen_at"),
+        alert.get("severity"),
+        alert.get("state"),
+        alert.get("hostname"),
+        alert.get("ip_address"),
+        alert.get("subject_name"),
+        alert.get("alert_type"),
+        alert.get("metric"),
+        alert.get("message"),
+        alert.get("value"),
+        alert.get("threshold"),
+        alert.get("occurrence_count"),
+        alert.get("owner"),
+        alert.get("rule_name"),
+        alert.get("acknowledged_by"),
+        alert.get("acknowledged_at"),
+        alert.get("resolved_by"),
+        alert.get("resolved_at"),
+    ]
+
+
+@router.get("/api/monitoring/alerts/export")
+@scoped("list")
+async def monitoring_alerts_export(
+    request: Request,
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+):
+    """The alert list as a CSV file: every alert the caller may read that
+    matches the same filters as ``GET /api/monitoring/alerts``, all pages,
+    newest first, at most ``ALERT_EXPORT_MAX_ROWS`` (the newest), with the
+    columns the list shows."""
+    scope = await group_filter(request)
+    if unowned:
+        owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
+    # The window is fixed by the newest id on the first page, so an alert
+    # raised during the export does not shift the later pages and repeat a
+    # row; each page becomes CSV cells at once, so only cells are kept.
+    cells: list[list[Any]] = []
+    max_id: int | None = None
+    while len(cells) < ALERT_EXPORT_MAX_ROWS:
+        size = min(_ALERT_EXPORT_PAGE, ALERT_EXPORT_MAX_ROWS - len(cells))
+        page = await db.get_monitoring_alerts(
+            host_id,
+            acknowledged,
+            severity,
+            size,
+            search=q,
+            metric=metric,
+            source=source,
+            offset=len(cells),
+            max_id=max_id,
+            rule_id=rule_id,
+            state=state,
+            owner=owner,
+            **subject,
+            **scope,
+        )
+        if max_id is None and page:
+            max_id = max(int(a["id"]) for a in page)
+        cells.extend(_alert_csv_row(a) for a in page)
+        if len(page) < size:
+            break
+    csv_text = await asyncio.to_thread(csv_document, _ALERT_CSV_COLUMNS, cells)
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=alerts.csv"},
+    )
+
+
+async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
+    """The alert list filter of one subject, as ``db.get_monitoring_alerts``
+    keywords: a probe, path test, service, feed entry or integration entity
+    by its subject (``subject_kind``, ``subject_ref``); an access point
+    (``ap``, its id) by its alerts' keys (``wireless_health.ap_alert_keys``);
+    a certificate (``certificate``, its key or id) by its alerts' key
+    (``tlscert:<id>``), an OPNsense one as the entity it is. A subject that
+    is not found matches nothing. The object scope of the list still
+    applies; the lookup itself returns nothing to the caller."""
+    if not kind:
+        return {}
+    ref = ref.strip()
+    if not ref:
+        raise HTTPException(status_code=400, detail="subject_ref is required with subject_kind")
+    if kind == "ap":
+        row = await db.get_wireless_ap(int(ref)) if ref.isdigit() and len(ref) <= 18 else None
+        return {"dedup_keys": wireless_health.ap_alert_keys(row) if row else []}
+    if kind == "certificate":
+        if found := _CERT_ID_KEY_RE.match(ref):
+            return {"dedup_key": cert_inventory.alert_key_prefix(int(found.group(1)))}
+        if found := _CERT_OPNSENSE_KEY_RE.match(ref):
+            return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
+        return {"dedup_keys": []}
+    return {"subject_kind": kind, "subject_ref": ref}
+
+
+def _annotate_alert_rows(alerts: list[dict]) -> None:
+    """Add to each alert row of a list the facts of its reason line
+    (``reason``, ``netcontrol.host_health``) and its "what to check" entry
+    by key (``guidance_key``, ``GET /api/monitoring/alert-guidance``)."""
+    from netcontrol import host_health
+
+    for alert in alerts:
+        alert["reason"] = host_health.alert_reason(alert)
+        alert["guidance_key"] = alert_guidance.guidance_key(alert.get("alert_type") or "", alert.get("metric") or "")
+
+
+_INCIDENT_NOT_FOUND = "Incident not found"
+# The most alerts the incident page lists.
+_INCIDENT_ALERTS_MAX = 1000
+
+
+@router.get("/api/monitoring/incidents")
+@scoped("list")
+async def monitoring_incidents(
+    request: Request,
+    state: str = Query(default="", pattern=r"^(open|resolved)?$"),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """Incidents (``netcontrol.incidents``: the alerts of one event grouped
+    by root cause, site and time window), newest first, one page:
+    ``{"incidents": [...], "total": <matching>, "open": <open incidents>,
+    "all": <incidents of every state>}``.
+    ``state`` keeps the open or the resolved ones. A scoped caller sees an
+    incident when it may read one of its alerts' hosts, and its counts of
+    those alerts only."""
+    scope = await group_filter(request)
+    rows = await db.list_incidents(state, limit=limit, offset=offset, **scope)
+    total = await db.count_incidents(state, **scope)
+    open_count = total if state == "open" else await db.count_incidents("open", **scope)
+    every = total if not state else await db.count_incidents("", **scope)
+    return {"incidents": rows, "total": total, "open": open_count, "all": every}
+
+
+@router.get("/api/monitoring/incidents/{incident_id}")
+@scoped("incident")
+async def monitoring_incident_detail(incident_id: int, request: Request):
+    """One incident with its alerts, newest first (those the caller may
+    read, at most ``_INCIDENT_ALERTS_MAX``): the incident page. An incident
+    none of whose alerts the caller may read is a 404, as an unknown one."""
+    scope = await group_filter(request)
+    incident = await db.get_incident(incident_id, **scope)
+    if not incident:
+        raise HTTPException(status_code=404, detail=_INCIDENT_NOT_FOUND)
+    alerts = await db.get_monitoring_alerts(limit=_INCIDENT_ALERTS_MAX, incident_id=incident_id, **scope)
+    _annotate_alert_rows(alerts)
+    return {"incident": incident, "alerts": alerts}
+
+
+@router.get("/api/monitoring/alert-guidance")
+@scope_exempt("a fixed catalog of what each alert type means; no host or inventory group data")
+async def monitoring_alert_guidance():
+    """What each alert type and built-in rule means, its likely causes and
+    what to check next (``netcontrol.alert_guidance``), by the key each
+    alert of ``GET /api/monitoring/alerts`` carries (``guidance_key``)."""
+    return {"entries": alert_guidance.catalog()}
+
+
+@router.get("/api/monitoring/alert-counts/by-rule")
+@scoped("list")
+async def monitoring_open_alerts_by_rule(request: Request):
+    """The unacknowledged alerts each rule raised, for Configure > Rules:
+    ``{by_rule: {<alert rule id>: n}, by_metric: {<metric>: n}}`` (the
+    syslog and trap rules' alerts by their metric). The object scope of the
+    alert list applies."""
+    return await db.count_open_alerts_by_rule(**await group_filter(request))
+
+
+class AlertAckBody(BaseModel):
+    """An acknowledgement: ``expires_minutes`` > 0 makes it run out after
+    that long (the alert opens again); ``note`` is kept on the alert."""
+
+    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
+    note: str = Field(default="", max_length=db.MAX_ALERT_NOTE_LENGTH)
+
+
+class AlertResolveBody(BaseModel):
+    """An operator's resolve; ``note`` is kept on the alert."""
+
+    note: str = Field(default="", max_length=db.MAX_ALERT_NOTE_LENGTH)
+
+
+class AlertOwnerBody(BaseModel):
+    """The alert's owner: a username, or '' for none."""
+
+    owner: str = Field(default="", max_length=150)
+
+
+class AlertNoteBody(BaseModel):
+    """A note an operator keeps on an alert."""
+
+    body: str = Field(min_length=1, max_length=db.MAX_ALERT_NOTE_LENGTH)
+
+
+async def _writable_alert(request: Request, alert_id: int) -> dict:
+    """The alert, when it exists and the caller may change it: 404 (unknown
+    or unreadable), 403 (readable only)."""
+    alert = await db.get_monitoring_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _require_alert_row(request, alert, write=True)
+    return alert
+
+
+async def _keep_note(alert_id: int, user: str, note: str) -> None:
+    if note.strip():
+        await db.add_alert_note(alert_id, user, note.strip())
+
+
 @router.post("/api/monitoring/alerts/{alert_id}/acknowledge")
 @scoped("alert")
-async def acknowledge_alert(alert_id: int, request: Request):
+async def acknowledge_alert(alert_id: int, request: Request, body: AlertAckBody | None = None):
+    """Acknowledge an open (or acknowledged) alert; a resolved one stays
+    resolved (``acknowledged`` false). With ``expires_minutes`` the
+    acknowledgement runs out and the alert opens again."""
+    body = body or AlertAckBody()
     await _require_alert(request, alert_id, write=True)
-    session = _get_session(request)
-    user = session["user"] if session else ""
-    await db.acknowledge_monitoring_alert(alert_id, user)
+    user = _session_user(request)
+    done = await db.acknowledge_monitoring_alert(alert_id, user, expires_minutes=body.expires_minutes)
+    if done:
+        await _keep_note(alert_id, user, body.note)
     await _audit(
-        "monitoring", "alert.acknowledged", user=user, detail=f"alert_id={alert_id}", correlation_id=_corr_id(request)
+        "monitoring",
+        "alert.acknowledged",
+        user=user,
+        detail=f"alert_id={alert_id} expires_minutes={body.expires_minutes or 0}",
+        correlation_id=_corr_id(request),
     )
-    return {"ok": True}
+    return {"ok": True, "acknowledged": done}
+
+
+@router.post("/api/monitoring/alerts/{alert_id}/resolve")
+@scoped("alert")
+async def resolve_alert(alert_id: int, request: Request, body: AlertResolveBody | None = None):
+    """An operator resolves an open or acknowledged alert: the next
+    occurrence of its condition is a new alert. No recovery notice."""
+    body = body or AlertResolveBody()
+    await _writable_alert(request, alert_id)
+    user = _session_user(request)
+    count = await db.resolve_alerts_by_operator([alert_id], user)
+    if count:
+        await _keep_note(alert_id, user, body.note)
+    await _audit(
+        "monitoring", "alert.resolved", user=user, detail=f"alert_id={alert_id}", correlation_id=_corr_id(request)
+    )
+    return {"ok": True, "resolved": bool(count)}
+
+
+@router.put("/api/monitoring/alerts/{alert_id}/owner")
+@scoped("alert")
+async def set_alert_owner_endpoint(alert_id: int, body: AlertOwnerBody, request: Request):
+    """Make a user (by username; '' for none) the alert's owner."""
+    await _writable_alert(request, alert_id)
+    owner = body.owner.strip()
+    if owner and not await db.get_user_by_username(owner):
+        raise HTTPException(status_code=400, detail="owner must be the username of a Plexus user")
+    await db.set_alert_owner(alert_id, owner)
+    user = _session_user(request)
+    await _audit(
+        "monitoring",
+        "alert.owner_set",
+        user=user,
+        detail=f"alert_id={alert_id} owner={owner or '-'}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "owner": owner}
+
+
+@router.get("/api/monitoring/alerts/{alert_id}/notes")
+@scoped("alert")
+async def list_alert_notes_endpoint(alert_id: int, request: Request):
+    """The notes kept on an alert, oldest first."""
+    alert = await db.get_monitoring_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _require_alert_row(request, alert)
+    return await db.list_alert_notes(alert_id)
+
+
+@router.post("/api/monitoring/alerts/{alert_id}/notes")
+@scoped("alert")
+async def add_alert_note_endpoint(alert_id: int, body: AlertNoteBody, request: Request):
+    """Keep a note on an alert, under the caller's name."""
+    await _writable_alert(request, alert_id)
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="note must not be empty")
+    user = _session_user(request)
+    note = await db.add_alert_note(alert_id, user, text)
+    if note is None:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _audit(
+        "monitoring", "alert.note_added", user=user, detail=f"alert_id={alert_id}", correlation_id=_corr_id(request)
+    )
+    return note
+
+
+# The fields of the rule that raised an alert the alert detail page shows.
+_ALERT_RULE_FIELDS = (
+    "id",
+    "name",
+    "metric",
+    "rule_type",
+    "operator",
+    "value",
+    "severity",
+    "critical_value",
+    "reset_value",
+    "duration_minutes",
+    "conditions",
+)
+
+
+async def _alert_rule_summary(request: Request, rule_id: Any) -> dict | None:
+    """The rule that raised an alert, when it still exists and the caller
+    may read it (the check of ``get_alert_rule_endpoint``); else None."""
+    if not rule_id:
+        return None
+    rule = await db.get_alert_rule(int(rule_id))
+    if rule is None or not await can_access(request, MONITORING_RULE.name, rule):
+        return None
+    return {key: rule.get(key) for key in _ALERT_RULE_FIELDS}
+
+
+def _alert_interface_name(alert: dict) -> str | None:
+    """The interface a per-interface alert of ``alert``'s own host is about
+    (``interface_rules.interface_of_alert``), else None."""
+    port = interface_rules.interface_of_alert(str(alert.get("dedup_key") or ""))
+    if port is None or alert.get("host_id") is None or port[0] != int(alert["host_id"]):
+        return None
+    return port[1]
+
+
+async def _alert_interface_index(alert: dict, if_name: str | None) -> int | None:
+    """The SNMP index of the interface ``if_name`` of ``alert``'s host, from
+    its last poll (``interface_stats``); None with no name or no such row
+    (the interface is gone or renamed)."""
+    if if_name is None or alert.get("host_id") is None:
+        return None
+    for row in await db.get_interface_stats_for_host(int(alert["host_id"])):
+        if row.get("if_name") == if_name:
+            return int(row["if_index"])
+    return None
+
+
+@router.get("/api/monitoring/alerts/{alert_id}")
+@scoped("alert")
+async def get_alert_detail(alert_id: int, request: Request):
+    """One alert with its host (``monitored_hosts.host_context``), the
+    rule that raised it (None when it has none or the caller cannot read
+    it) and the notices its notification channels were sent
+    (``notifications``, oldest first; a delivery ``error`` for admins
+    only), operators' notes (``notes``, oldest first), the escalation policy steps it reached (``escalation_steps``,
+    oldest first; ``netcontrol.escalation_policies``) and what to check
+    (``guidance``, ``netcontrol.alert_guidance``), the incident it is
+    grouped into (``incident``, ``netcontrol.incidents``; None) and the
+    interface a per-interface alert is about (``interface``, its name from
+    the dedup key; None for any other): the alert detail page. An alert of
+    a host the caller cannot read is a 404, as an unknown one."""
+    alert = await db.get_monitoring_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _require_alert_row(request, alert)
+    host_id = alert.get("host_id")
+    if_name = _alert_interface_name(alert)
+    notifications = await db.list_alert_notifications(alert_id)
+    if not await caller_is_admin(request):
+        # A failed delivery's error names the channel's endpoint, which only
+        # admins read (the notification channel routes are admin-only).
+        for notice in notifications:
+            notice["error"] = ""
+    return {
+        "alert": alert,
+        "host": await monitored_hosts.host_context(int(host_id)) if host_id is not None else None,
+        "rule": await _alert_rule_summary(request, alert.get("rule_id")),
+        "notifications": notifications,
+        "escalation_steps": await db.list_alert_escalation_steps(alert_id),
+        "notes": await db.list_alert_notes(alert_id),
+        "guidance": alert_guidance.alert_guidance(alert),
+        "interface": if_name,
+        "interface_index": await _alert_interface_index(alert, if_name),
+        # The incident it is grouped into (netcontrol.incidents), or None.
+        "incident": (
+            await db.get_incident(int(alert["incident_id"]), **await group_filter(request))
+            if alert.get("incident_id") is not None
+            else None
+        ),
+    }
 
 
 @router.get("/api/monitoring/alerts/{alert_id}/correlation")
@@ -2878,7 +4225,7 @@ async def get_alert_correlation(alert_id: int, request: Request):
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
-    await require_object_host(request, alert.get("host_id"), not_found=_ALERT_NOT_FOUND)
+    await _require_alert_row(request, alert)
 
     alert_time = alert.get("created_at", "")
     host_id = alert.get("host_id")
@@ -2918,6 +4265,99 @@ async def monitoring_route_snapshots(request: Request, host_id: int, limit: int 
     return await db.get_route_snapshots(host_id, limit)
 
 
+@router.get("/api/monitoring/hosts/{host_id}/health")
+@scoped("host")
+async def monitoring_host_health(request: Request, host_id: int):
+    """What state the host is in and why (``netcontrol.host_health``): its
+    state, every open reason worst first, its open alert counts, the
+    suppressions and maintenance windows that cover it. A host the caller
+    cannot read is a 404, as an unknown one."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    host = await db.get_host(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail=HOST_NOT_FOUND)
+    from netcontrol import host_health
+
+    return await host_health.host_health(host, await group_filter(request), await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/hosts/{host_id}/health-history")
+@scoped("host")
+async def monitoring_host_health_history(request: Request, host_id: int, hours: int = Query(default=24, ge=1, le=720)):
+    """The host's health line over the last ``hours``: the state the window
+    opens with, each change inside it with its top reason, and how far the
+    line is tracked (``netcontrol.health_history``). A ``service`` reason the
+    caller may not read is blanked. A host the caller cannot read is a 404,
+    as an unknown one."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    if not await db.get_host(host_id):
+        raise HTTPException(status_code=404, detail=HOST_NOT_FOUND)
+    from netcontrol import health_history
+
+    return await health_history.history(host_id, hours, await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/health-rollup")
+@scoped("host")
+async def monitoring_health_rollup(
+    request: Request,
+    by: Literal["group", "site", "device_type"] = Query(default="group"),
+    hours: int = Query(default=24, ge=1, le=720),
+):
+    """The stored health of the polled hosts over the last ``hours`` rolled up
+    by inventory group, site or device type: hosts per state now and the share of host time
+    in each state, the bucket's trend and its devices that are not ``ok``,
+    worst bucket first (``netcontrol.health_history.rollup``). Only hosts the
+    caller can read are counted or listed."""
+    from netcontrol import health_history
+
+    return await health_history.rollup(by, hours, await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/health-trend")
+@scoped("host")
+async def monitoring_health_trend(request: Request, hours: int = Query(default=24, ge=1, le=720)):
+    """The network health figure (share of polled hosts healthy now) and its
+    trend over the last ``hours`` (``netcontrol.health_history.trend``). Only
+    hosts the caller can read are counted."""
+    from netcontrol import health_history
+
+    return await health_history.trend(hours, await readable_host_ids(request))
+
+
+@router.get("/api/monitoring/hosts/{host_id}/neighbors")
+@scoped("host")
+async def monitoring_host_neighbors(request: Request, host_id: int):
+    """The CDP / LLDP neighbors of a device (``netcontrol.device_neighbors``),
+    one row per neighbor port; a neighbor in an inventory group the caller may
+    not read is left out. A host the caller cannot read is a 404."""
+    await _require_critical_host(request, host_id)
+    from netcontrol import device_neighbors
+
+    links = await db.get_topology_links_for_host(host_id)
+    ends = {
+        int(v)
+        for link in links
+        for v in (link.get("source_host_id"), link.get("target_host_id"))
+        if v is not None and int(v) != host_id
+    }
+    readable = await readable_host_ids(request)
+    if readable is not None:
+        ends &= readable
+    names = {int(h["id"]): h for h in await db.get_hosts_by_ids(sorted(ends))}
+    hidden: list[dict] = []
+    if readable is not None and any(
+        link.get("source_host_id") is None or link.get("target_host_id") is None for link in links
+    ):
+        # A link that never resolved to a host: match its announced name and
+        # address against the hosts the caller may not read.
+        hidden = [h for h in await db.get_all_hosts(thin=True) if int(h["id"]) not in readable]
+    return {
+        "host_id": host_id,
+        "neighbors": device_neighbors.neighbor_rows(host_id, links, names, readable, hidden),
+    }
+
+
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")
 @scoped("host")
 async def monitoring_vendor_status(request: Request, host_id: int):
@@ -2949,6 +4389,44 @@ async def monitoring_poll_now(request: Request):
         correlation_id=_corr_id(request),
     )
     return result
+
+
+@router.post("/api/monitoring/hosts/{host_id}/poll-now")
+@scoped("host")
+async def monitoring_poll_host_now(host_id: int, request: Request):
+    """Poll one device now, outside its schedule (the device page's Poll now).
+    Needs write access to the device's inventory group; a poll of that device
+    already running is joined, not repeated (``_HOST_POLLS_RUNNING``). It does
+    not take the fleet poll lock, so a fleet sweep does not refuse it. The
+    answer is the sweep's, with ``message`` saying why the device was left
+    out when it was not polled."""
+    await _require_critical_host(request, host_id, write=True)
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    result = await _run_monitoring_poll_once(force=True, host_ids=frozenset({int(host_id)}))
+    message = ""
+    if not result.get("hosts_polled"):
+        if result.get("errors"):
+            message = "The poll of this device failed or timed out. The Plexus application log shows the cause."
+        else:
+            message = (
+                result.get("remote_message")
+                or result.get("not_polled_message")
+                or (
+                    "This device's address awaits confirmation, so it was not polled."
+                    if result.get("skipped_reason")
+                    else ""
+                )
+                or "This device was not polled: it has no SNMP or ping monitoring set up."
+            )
+    await _audit(
+        "monitoring",
+        "poll.manual_host",
+        user=user,
+        detail=f"host_id={host_id} polled={result.get('hosts_polled', 0)} alerts={result.get('alerts_created', 0)}",
+        correlation_id=_corr_id(request),
+    )
+    return {**result, "host_id": int(host_id), "message": message}
 
 
 @router.post("/api/monitoring/poll-now/stream")
@@ -3006,12 +4484,9 @@ async def monitoring_poll_now_stream(request: Request):
         alerts_created = 0
         errors = 0
         completed = 0
-        max_concurrency = max(
-            1, int(state.MONITORING_CONFIG.get("poll_concurrency", state.MONITORING_DEFAULTS["poll_concurrency"]))
-        )
+        max_concurrency, poll_timeout = _poll_settings()
         sem = asyncio.Semaphore(max_concurrency)
 
-        poll_timeout = float(state.MONITORING_CONFIG.get("per_host_timeout_seconds", 90))
         _cli_poll_reset(int(h["id"]) for h, _cred, _cfg in all_hosts)
         # A manual poll resets each host's due time (netcontrol.poll_schedule).
         poll_schedule.SCHEDULE.mark((int(h["id"]) for h, _cred, _cfg in all_hosts), time.time())
@@ -3039,6 +4514,12 @@ async def monitoring_poll_now_stream(request: Request):
                     if not joined:
                         _poll_backoff_record(h["id"], ok=False)
                         LOGGER.warning("monitoring: poll failed for %s: %s", hostname, redact_value(_exc_text(err)))
+                        # Stored as a failed poll, as by the scheduled cycle,
+                        # after the host's results other sweeps hold.
+                        async with _HOST_STORE_ORDER.turn(int(h["id"]), _HOST_STORE_ORDER.ticket(int(h["id"]))):
+                            alerts_created += await _store_failed_poll(
+                                h, poll_failure_text(err), alert_rules_cache, suppressions_cache
+                            )
                     detail = (
                         "Timed out - device unresponsive." if isinstance(err, TimeoutError) else "Poll failed for host."
                     )
@@ -3054,9 +4535,10 @@ async def monitoring_poll_now_stream(request: Request):
                 if not joined:
                     _poll_backoff_record(h["id"], ok=True)
                     try:
-                        host_alerts = await _process_poll_result(
-                            h, res, alert_rules_cache, suppressions=suppressions_cache
-                        )
+                        async with _HOST_STORE_ORDER.turn(int(h["id"]), _HOST_STORE_ORDER.ticket(int(h["id"]))):
+                            host_alerts = await _process_poll_result(
+                                h, res, alert_rules_cache, suppressions=suppressions_cache
+                            )
                     except Exception as exc:  # one host's persistence must not kill the stream
                         LOGGER.warning(
                             "monitoring: post-process error for %s: %s", hostname, redact_value(_exc_text(exc))
@@ -3071,8 +4553,7 @@ async def monitoring_poll_now_stream(request: Request):
             alerts_created += await _evaluate_host_reachability(suppressions_cache)
         except Exception as exc:
             LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
-
-        await _run_retention_cleanup_throttled()
+        await _record_host_health(allowed_hosts)
 
         await _audit("monitoring", "poll.manual", user=user, detail=f"hosts={hosts_polled} alerts={alerts_created}")
 
@@ -3107,6 +4588,28 @@ def _check_poll_interval_settings(body: dict) -> None:
         )
 
 
+def _check_interface_skip_settings(body: dict) -> None:
+    """400 naming the field when the interface skip rules are not a list of
+    type numbers and a valid pattern (the sanitizer would drop them)."""
+    if not isinstance(body, dict):
+        return
+    if interface_choices.SKIP_TYPES_KEY in body:
+        try:
+            interface_choices.validate_skip_types(body[interface_choices.SKIP_TYPES_KEY])
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="interface_skip_types must be a list of interface type numbers (1 to 1000)"
+            ) from None
+    if interface_choices.SKIP_PATTERN_KEY in body:
+        try:
+            interface_choices.validate_skip_pattern(body[interface_choices.SKIP_PATTERN_KEY])
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="interface_skip_name_pattern must be a valid regular expression of at most 256 characters",
+            ) from None
+
+
 @admin_router.get("/api/admin/monitoring")
 async def admin_get_monitoring_config():
     return state.MONITORING_CONFIG
@@ -3115,10 +4618,13 @@ async def admin_get_monitoring_config():
 @admin_router.put("/api/admin/monitoring")
 async def admin_update_monitoring_config(body: dict, request: Request):
     _check_poll_interval_settings(body)
+    _check_interface_skip_settings(body)
     state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
     # critical_links_auto changes which interfaces are critical.
     clear_critical_interface_cache()
+    # A changed status poll interval is read at once.
+    status_poll.WAKE.wake()
     session = _get_session(request)
     await _audit(
         "monitoring",
@@ -3185,17 +4691,62 @@ def _normalize_channel_ids(raw) -> str:
     return json.dumps([str(x).strip() for x in raw if str(x).strip()])
 
 
+async def _rule_policy_id(raw: Any) -> int | None:
+    """A rule's ``escalation_policy_id``: None (the default policy) for
+    an empty value, else a policy that exists (400 naming the field)."""
+    if raw in (None, "", 0):
+        return None
+    try:
+        policy_id = int(raw)
+    except TypeError, ValueError:
+        raise HTTPException(status_code=400, detail="escalation_policy_id must be a policy id") from None
+    if isinstance(raw, bool) or await db.get_escalation_policy(policy_id) is None:
+        raise HTTPException(status_code=400, detail="escalation_policy_id: no such escalation policy")
+    return policy_id
+
+
 _ALERT_RULE_OPERATORS = {">", ">=", "<", "<=", "==", "!="}
+# A rule's type (the alert type of its alerts) and the severities of its
+# alerts and of their escalation.
+_ALERT_RULE_TYPES = alert_rule_conditions.RULE_TYPES
+_ALERT_RULE_SEVERITIES = SUPPORTED_SEVERITIES
 
 
 # A rule's whole-number settings and their bounds: polls in a row before it
-# fires, the cooldown (0: a new alert every time) and its own escalation
-# wait (0: the global one).
+# fires, the cooldown (0: a new alert every time), its own escalation wait
+# (0: the global one) and the minutes its condition must hold (0: none).
 _ALERT_RULE_INT_BOUNDS: dict[str, tuple[int, int]] = {
     "consecutive": (1, 100),
     "cooldown_minutes": (0, 1440),
     "escalate_after_minutes": (0, 1440),
+    "duration_minutes": (0, 10080),
 }
+# A rule's active schedule (alert_rule_conditions.normalize_schedule).
+_ALERT_RULE_SCHEDULE_FIELDS = ("schedule_days", "schedule_start", "schedule_end", "schedule_time_zone")
+# A device type of a rule's scope: a driver key (hosts.device_type).
+_DEVICE_TYPE_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+# A rule's optional levels (None: not set): its critical and reset levels.
+_ALERT_RULE_LEVELS = ("critical_value", "reset_value")
+# The fields that change when a rule's condition holds: a change to any of
+# them starts its duration again.
+_ALERT_RULE_CONDITION_FIELDS = (
+    "metric",
+    "rule_type",
+    "operator",
+    "value",
+    "severity",
+    "critical_value",
+    "reset_value",
+    "duration_minutes",
+    "host_id",
+    "group_id",
+    "enabled",
+    "conditions",
+    "site_id",
+    "tag_id",
+    "device_type",
+    *_ALERT_RULE_SCHEDULE_FIELDS,
+)
 
 
 def _validate_alert_rule_fields(body: dict) -> dict:
@@ -3208,6 +4759,10 @@ def _validate_alert_rule_fields(body: dict) -> dict:
         for key in _ALERT_RULE_INT_BOUNDS:
             if key in body:
                 out[key] = int(body[key])
+        for key in _ALERT_RULE_LEVELS:
+            if key in body:
+                raw = body[key]
+                out[key] = None if raw is None or raw == "" else float(raw)
     except ValueError, TypeError:
         raise HTTPException(status_code=400, detail="Numeric fields must be valid numbers")
     for key, (low, high) in _ALERT_RULE_INT_BOUNDS.items():
@@ -3227,11 +4782,98 @@ def _validate_alert_rule_fields(body: dict) -> dict:
                 status_code=400,
                 detail=f"A custom metric is {CUSTOM_METRIC_PREFIX} and the metric_name of an OID profile entry",
             )
+        # A metric no poll reads would never fire.
+        if not _is_rule_metric(out["metric"]):
+            raise HTTPException(status_code=400, detail=f"metric '{out['metric']}' is not a metric the poll reads")
+    for key, allowed in (
+        ("rule_type", _ALERT_RULE_TYPES),
+        ("severity", _ALERT_RULE_SEVERITIES),
+        ("escalate_to", _ALERT_RULE_SEVERITIES),
+    ):
+        if key in body:
+            if body[key] not in allowed:
+                raise HTTPException(status_code=400, detail=f"{key} must be one of: {', '.join(allowed)}")
+            out[key] = body[key]
     if "operator" in body:
         if body["operator"] not in _ALERT_RULE_OPERATORS:
             raise HTTPException(status_code=400, detail=f"Operator must be one of {_ALERT_RULE_OPERATORS}")
         out["operator"] = body["operator"]
+    if "conditions" in body:
+        try:
+            out["conditions"] = alert_rule_conditions.normalize_conditions(body["conditions"], _is_whole_host_metric)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    for key in ("site_id", "tag_id"):
+        if key in body:
+            raw = body[key]
+            try:
+                out[key] = None if raw is None or raw == "" or raw == 0 else int(raw)
+            except ValueError, TypeError:
+                raise HTTPException(status_code=400, detail=f"{key} must be a whole number") from None
+    if "device_type" in body:
+        device_type = str(body["device_type"] or "").strip()
+        if device_type and not _DEVICE_TYPE_RE.match(device_type):
+            raise HTTPException(status_code=400, detail="device_type must be a device type key such as cisco_ios")
+        out["device_type"] = device_type
     return out
+
+
+def _is_whole_host_metric(metric: str) -> bool:
+    """A metric a compound condition may compare: a whole-host rule metric."""
+    return _is_rule_metric(metric) and not interface_rules.is_interface_metric(metric)
+
+
+def _schedule_fields(body: dict, current: dict | None = None) -> dict:
+    """The validated active schedule of a rule (HTTP 400 for a bad one).
+    ``current``: the stored rule of an update, whose values stand for those
+    not in ``body``; an update that names none of them returns nothing."""
+    keys = _ALERT_RULE_SCHEDULE_FIELDS
+    if current is not None and not any(k in body for k in keys):
+        return {}
+    merged = {k: body.get(k, (current or {}).get(k)) for k in keys}
+    try:
+        return alert_rule_conditions.normalize_schedule(
+            merged["schedule_days"], merged["schedule_start"], merged["schedule_end"], merged["schedule_time_zone"]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+async def _check_scope_refs(fields: dict) -> None:
+    """HTTP 400 for a site or tag of a rule's scope that does not exist."""
+    if fields.get("site_id") and not await db.get_geo_site(int(fields["site_id"])):
+        raise HTTPException(status_code=400, detail="Site not found")
+    if fields.get("tag_id") and not await db.get_tag(int(fields["tag_id"])):
+        raise HTTPException(status_code=400, detail="Tag not found")
+
+
+def _rule_storage(fields: dict) -> dict:
+    """Validated rule fields as stored: compound conditions as JSON text."""
+    if "conditions" not in fields:
+        return fields
+    conditions = fields["conditions"]
+    return {**fields, "conditions": json.dumps(conditions, separators=(",", ":")) if conditions else ""}
+
+
+def _check_rule_conditions(rule: dict) -> None:
+    """HTTP 400 for a rule (its fields after the change) whose levels or
+    compound conditions do not fit together, or a per-interface rule with a
+    condition only a whole-host rule has (another type, a second or reset
+    level, a duration, compound conditions)."""
+    fault = alert_rule_conditions.validate_levels(rule) or alert_rule_conditions.validate_compound(rule)
+    if fault is None and interface_rules.is_interface_metric(str(rule.get("metric") or "")):
+        if (
+            alert_rule_conditions.rule_type(rule) != alert_rule_conditions.RULE_TYPE_THRESHOLD
+            or any(rule.get(key) is not None for key in _ALERT_RULE_LEVELS)
+            or int(rule.get("duration_minutes") or 0) > 0
+            or alert_rule_conditions.rule_conditions(rule) is not None
+        ):
+            fault = (
+                "A rule on a per-interface metric is a threshold with no critical, reset level,"
+                " duration or compound conditions"
+            )
+    if fault is not None:
+        raise HTTPException(status_code=400, detail=fault)
 
 
 _INTERFACE_RULE_FIELDS = ("interface_scope", "interface_match")
@@ -3281,26 +4923,49 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
             "consecutive": 1,
             "cooldown_minutes": 15,
             "escalate_after_minutes": 0,
+            "duration_minutes": 0,
+            "critical_value": None,
+            "reset_value": None,
+            "rule_type": "threshold",
+            "severity": "warning",
+            "escalate_to": "critical",
+            "conditions": None,
+            "site_id": None,
+            "tag_id": None,
+            "device_type": "",
             **body,
         }
     )
+    _check_rule_conditions(fields)
+    await _check_scope_refs(fields)
     interface_fields = _interface_rule_fields(body, fields["metric"])
+    schedule = _schedule_fields(body)
+    stored = _rule_storage(fields)
     rule_id = await db.create_alert_rule(
         name=fields["name"],
         metric=fields["metric"],
-        rule_type=body.get("rule_type", "threshold"),
+        rule_type=fields["rule_type"],
         operator=fields["operator"],
         value=fields["value"],
-        severity=body.get("severity", "warning"),
+        severity=fields["severity"],
         consecutive=fields["consecutive"],
         cooldown_minutes=fields["cooldown_minutes"],
         escalate_after_minutes=fields["escalate_after_minutes"],
-        escalate_to=body.get("escalate_to", "critical"),
+        escalate_to=fields["escalate_to"],
+        critical_value=fields["critical_value"],
+        reset_value=fields["reset_value"],
+        duration_minutes=fields["duration_minutes"],
         host_id=body.get("host_id"),
         group_id=body.get("group_id"),
         description=body.get("description", ""),
         created_by=user,
         channel_ids=_normalize_channel_ids(body.get("channel_ids")),
+        escalation_policy_id=await _rule_policy_id(body.get("escalation_policy_id")),
+        conditions=stored["conditions"],
+        site_id=stored["site_id"],
+        tag_id=stored["tag_id"],
+        device_type=stored["device_type"],
+        **schedule,
         **interface_fields,
     )
     await _audit(
@@ -3311,6 +4976,162 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
         correlation_id=_corr_id(request),
     )
     return {"id": rule_id}
+
+
+# The stored sample (``metric_samples.metric_name``) of a rule metric whose
+# sample is named otherwise; every other metric is stored under its own name.
+_RULE_SAMPLE_NAMES: dict[str, str] = {
+    "cpu": "cpu_percent",
+    "memory": "memory_percent",
+    "interface_down": "if_down_count",
+    "vpn_down": "vpn_tunnels_down",
+    "if_up": "if_up_count",
+    "uptime": "uptime_seconds",
+}
+# The rule Test: how far back (raw samples are kept 48 hours), how many hosts
+# and samples at most.
+RULE_TEST_MAX_HOURS = 48
+RULE_TEST_MAX_HOSTS = 200
+RULE_TEST_MAX_SAMPLES = 200_000
+
+
+async def _rule_test_samples(
+    metric: str, host_ids: list[int], start: datetime
+) -> tuple[dict[int, list[tuple[datetime, float]]], bool]:
+    """The whole-host samples of ``metric`` since ``start`` for the rule
+    Test: host -> (read time, value) oldest first, and whether the cap cut
+    them."""
+    if not host_ids:
+        return {}, False
+    rows = await db.query_metric_samples(
+        _RULE_SAMPLE_NAMES.get(metric, metric), host_ids, start=db_time_text(start), limit=RULE_TEST_MAX_SAMPLES
+    )
+    by_host: dict[int, list[tuple[datetime, float]]] = {}
+    for row in reversed(rows):  # oldest first
+        if str(row.get("labels_json") or "{}") != "{}":
+            continue  # a per-item series (a CPU, a disk), not the whole-host value
+        at = _parse_db_time(str(row.get("sampled_at") or ""))
+        if at is not None and row.get("value") is not None:
+            by_host.setdefault(int(row["host_id"]), []).append((at, float(row["value"])))
+    return by_host, len(rows) >= RULE_TEST_MAX_SAMPLES
+
+
+def _firing_payload(firing: alert_rule_conditions.Firing) -> dict:
+    return {
+        "started_at": db_time_text(firing.started_at),
+        "ended_at": db_time_text(firing.ended_at) if firing.ended_at is not None else None,
+        "severity": firing.severity,
+        "peak": firing.peak,
+        "polls": firing.polls,
+    }
+
+
+@router.post("/api/monitoring/rules/test")
+@scoped("create")
+async def test_alert_rule_endpoint(body: dict, request: Request):
+    """When a rule (the fields of a new or changed rule, as for a create)
+    would have fired over the stored history: its hosts' samples of the
+    last ``hours`` (1 to 48), replayed with the rule's levels, reset,
+    ``consecutive`` and duration. Cooldown, suppressions and
+    acknowledgements are not replayed. Nothing is stored or raised."""
+    await require_new_row(
+        request, MONITORING_RULE.name, {"host_id": body.get("host_id"), "group_id": body.get("group_id")}
+    )
+    try:
+        hours = int(body.get("hours") or 24)
+    except ValueError, TypeError:
+        raise HTTPException(status_code=400, detail="hours must be a whole number") from None
+    if not 1 <= hours <= RULE_TEST_MAX_HOURS:
+        raise HTTPException(status_code=400, detail=f"hours must be 1 to {RULE_TEST_MAX_HOURS}")
+    fields = _validate_alert_rule_fields(
+        {
+            "name": "test",
+            "operator": ">=",
+            "value": 0,
+            "consecutive": 1,
+            "duration_minutes": 0,
+            "critical_value": None,
+            "reset_value": None,
+            "rule_type": "threshold",
+            "severity": "warning",
+            "conditions": None,
+            "site_id": None,
+            "tag_id": None,
+            "device_type": "",
+            **{k: v for k, v in body.items() if k != "hours"},
+            "metric": body.get("metric") or "",
+        }
+    )
+    _check_rule_conditions(fields)
+    fields.update(_schedule_fields(body))
+    metric = fields["metric"]
+    if interface_rules.is_interface_metric(metric):
+        raise HTTPException(status_code=400, detail="The test covers whole-host metrics only")
+    host_id, group_id = body.get("host_id"), body.get("group_id")
+    # A site, tag or device type narrows the hosts further.
+    narrowed = await db.alert_rule_scope_hosts(fields["site_id"], fields["tag_id"], fields["device_type"])
+    if host_id:
+        host_ids_in: list[int] | None = [int(host_id)] if narrowed is None or int(host_id) in narrowed else []
+    else:
+        host_ids_in = sorted(narrowed) if narrowed is not None else None
+    hosts = await db.get_all_hosts(
+        group_ids=[int(group_id)] if group_id and not host_id else None,
+        host_ids=host_ids_in,
+        thin=True,
+        limit=RULE_TEST_MAX_HOSTS + 1,
+    )
+    truncated = len(hosts) > RULE_TEST_MAX_HOSTS
+    hosts = hosts[:RULE_TEST_MAX_HOSTS]
+    end = datetime.now(UTC)
+    start = end - timedelta(hours=hours)
+    host_ids = [int(h["id"]) for h in hosts]
+    by_host, samples_truncated = await _rule_test_samples(metric, host_ids, start)
+    # The other metrics of compound conditions: host -> metric -> samples.
+    other_metrics = alert_rule_conditions.condition_metrics(alert_rule_conditions.rule_conditions(fields))
+    others_by_host: dict[int, dict[str, list[tuple[datetime, float]]]] = {}
+    for other in other_metrics:
+        other_samples, cut = await _rule_test_samples(other, host_ids, start)
+        samples_truncated = samples_truncated or cut
+        for hid, series in other_samples.items():
+            others_by_host.setdefault(hid, {})[other] = series
+    interval = int(state.MONITORING_CONFIG.get("interval_seconds") or state.MONITORING_DEFAULTS["interval_seconds"])
+    # A condition's value counts for a poll when read within one and a half intervals before it.
+    max_age = timedelta(seconds=interval * 1.5)
+    out_hosts = []
+    for host in hosts:
+        samples = by_host.get(int(host["id"]), [])
+        if fields["rule_type"] == alert_rule_conditions.RULE_TYPE_NO_DATA:
+            points: list[tuple[datetime, float | None]] = alert_rule_conditions.fill_gaps(samples, interval, start, end)
+        else:
+            points = list(samples)
+        others_at = None
+        if other_metrics:
+            series = {m: others_by_host.get(int(host["id"]), {}).get(m, []) for m in other_metrics}
+
+            def others_at(at: datetime, series=series) -> dict[str, float | None]:
+                return alert_rule_conditions.values_at(series, at, max_age)
+
+        result = alert_rule_conditions.replay(fields, points, others_at)
+        out_hosts.append(
+            {
+                "host_id": int(host["id"]),
+                "hostname": host.get("hostname") or "",
+                "samples": len(samples),
+                "firings": [_firing_payload(f) for f in result.firings],
+            }
+        )
+    out_hosts.sort(key=lambda h: (-len(h["firings"]), str(h["hostname"])))
+    return {
+        "metric": metric,
+        "hours": hours,
+        "start": db_time_text(start),
+        "end": db_time_text(end),
+        "hosts": out_hosts,
+        "hosts_truncated": truncated,
+        "samples_truncated": samples_truncated,
+        "firing_hosts": sum(1 for h in out_hosts if h["firings"]),
+        "firings": sum(len(h["firings"]) for h in out_hosts),
+    }
 
 
 @router.get("/api/monitoring/rules/{rule_id}")
@@ -3327,9 +5148,21 @@ async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request)
     rule = await require_rule_change(request, await db.get_alert_rule(rule_id), body, not_found="Rule not found")
     if "channel_ids" in body:
         body["channel_ids"] = _normalize_channel_ids(body.get("channel_ids"))
+    if "escalation_policy_id" in body:
+        body["escalation_policy_id"] = await _rule_policy_id(body.get("escalation_policy_id"))
     fields = _validate_alert_rule_fields(body)
+    _check_rule_conditions({**rule, **fields})
+    await _check_scope_refs(fields)
     interface_fields = _interface_rule_fields(body, fields.get("metric", str(rule.get("metric") or "")), rule)
-    await db.update_alert_rule(rule_id, **{**body, **fields, **interface_fields})
+    schedule = _schedule_fields(body, rule)
+    await db.update_alert_rule(rule_id, **{**body, **_rule_storage(fields), **interface_fields, **schedule})
+    changed = {**body, **fields, **schedule}
+    if any(key in changed and changed[key] != rule.get(key) for key in _ALERT_RULE_CONDITION_FIELDS):
+        # A new condition or scope: the duration counts from the next poll.
+        await db.clear_alert_rule_holds(rule_id)
+        for key in [k for k in _RULE_STREAKS if k[1] == rule_id]:
+            _RULE_STREAKS[key].since = None
+            _RULE_STREAKS[key].streak = 0
     if "enabled" in body and not body["enabled"]:
         # A disabled rule's alerts resolve now, not at the hosts' next polls.
         await db.resolve_rule_alerts(rule_id)
@@ -3415,6 +5248,74 @@ async def put_critical_interfaces(host_id: int, request: Request, body: Any = Bo
     return await _critical_interfaces_payload(host_id)
 
 
+# ── Interface polling choices (netcontrol/interface_choices.py) ───────────────
+
+
+async def _interface_choices_payload(host_id: int) -> dict:
+    """The host's interfaces from its newest poll and those its polls leave
+    out, each with its monitored choice and bandwidth override."""
+    newest = await db.get_monitoring_poll_history(host_id, limit=1, include_details=True)
+    polled: list[dict] = []
+    if newest:
+        try:
+            value = json.loads(newest[0].get("if_details") or "[]")
+            polled = value if isinstance(value, list) else []
+        except TypeError, ValueError:
+            polled = []
+    return await interface_choices.host_interfaces(host_id, polled)
+
+
+@router.get("/api/monitoring/hosts/{host_id}/interfaces")
+@scoped("host")
+async def get_interface_choices(host_id: int, request: Request):
+    await _require_critical_host(request, host_id)
+    return await _interface_choices_payload(host_id)
+
+
+class InterfaceChoiceBody(BaseModel):
+    if_name: str = Field(min_length=1, max_length=interface_rules.MAX_MATCH_LENGTH)
+    # True / False: always / never monitored; None: the skip rules decide.
+    monitored: bool | None = None
+    in_bandwidth_mbps: float | None = None
+    out_bandwidth_mbps: float | None = None
+
+
+@router.put("/api/monitoring/hosts/{host_id}/interfaces")
+@scoped("host")
+async def put_interface_choice(host_id: int, body: InterfaceChoiceBody, request: Request):
+    """Set one interface's monitored choice and bandwidth in and out (Mbit/s;
+    null: its speed). Applies from the host's next poll."""
+    await _require_critical_host(request, host_id, write=True)
+    try:
+        in_bw = interface_choices.validate_bandwidth(body.in_bandwidth_mbps, "in_bandwidth_mbps")
+        out_bw = interface_choices.validate_bandwidth(body.out_bandwidth_mbps, "out_bandwidth_mbps")
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"A bandwidth must be above 0 and at most {interface_choices.MAX_BANDWIDTH_MBPS:.0f} Mbit/s",
+        ) from None
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    name = body.if_name.strip()
+    await db.set_interface_setting(
+        host_id,
+        name,
+        monitored=body.monitored,
+        in_bandwidth_mbps=in_bw,
+        out_bandwidth_mbps=out_bw,
+        updated_by=user,
+    )
+    interface_choices.clear_settings_cache()
+    await _audit(
+        "monitoring",
+        "interface_choice.updated",
+        user=user,
+        detail=f"host_id={host_id} monitored={body.monitored} in_mbps={in_bw} out_mbps={out_bw}",
+        correlation_id=_corr_id(request),
+    )
+    return await _interface_choices_payload(host_id)
+
+
 # ── IPsec peers tracked by the SNMP tunnel read (netcontrol/ipsec_health.py) ─
 
 
@@ -3446,7 +5347,7 @@ async def forget_ipsec_peer(host_id: int, peer: str, request: Request):
         raise HTTPException(status_code=400, detail="The peer must be an IPv4 or IPv6 address")
     await health_memory.flush(host_id)
     resolved = await db.resolve_monitoring_alerts(
-        ipsec_health.alert_key(host_id, peer), f"{db.AUTO_RESOLVED} (peer no longer tracked)"
+        ipsec_health.alert_key(host_id, peer), f"{db.AUTO_RESOLVED} (peer no longer tracked)", notify=False
     )
     await _audit(
         "monitoring",
@@ -3480,6 +5381,18 @@ async def create_alert_suppression_endpoint(body: dict, request: Request):
     # A window that ends at or before its start never suppresses anything.
     # Without starts_at the window starts now, and an already-ended window is
     # still accepted (it is listed as expired).
+    recurrence = str(body.get("recurrence") or "none")
+    if recurrence not in RECURRENCES:
+        raise HTTPException(status_code=400, detail=f"recurrence must be one of: {', '.join(RECURRENCES)}")
+    try:
+        weekday_mask = int(body.get("weekday_mask") or 0)
+    except TypeError, ValueError:
+        raise HTTPException(status_code=400, detail="weekday_mask must be a number")
+    if recurrence == "weekly" and not (weekday_mask & 0x7F):
+        raise HTTPException(status_code=400, detail="weekly recurrence requires weekday_mask != 0")
+    # A repeating suppression repeats its first occurrence starts_at..ends_at.
+    if recurrence != "none" and not body.get("starts_at"):
+        raise HTTPException(status_code=400, detail="starts_at is required for a repeating suppression")
     if body.get("starts_at"):
         try:
             window_ok = _parse_iso(str(body["ends_at"])) > _parse_iso(str(body["starts_at"]))
@@ -3496,12 +5409,16 @@ async def create_alert_suppression_endpoint(body: dict, request: Request):
         reason=body.get("reason", ""),
         starts_at=body.get("starts_at", ""),
         created_by=user,
+        recurrence=recurrence,
+        weekday_mask=weekday_mask,
     )
     await _audit(
         "monitoring",
         "suppression.created",
         user=user,
-        detail=f"suppression_id={sup_id} name='{body.get('name', '')}' ends_at={body['ends_at']}",
+        detail=(
+            f"suppression_id={sup_id} name='{body.get('name', '')}' ends_at={body['ends_at']} recurrence={recurrence}"
+        ),
         correlation_id=_corr_id(request),
     )
     return {"id": sup_id}
@@ -3539,14 +5456,108 @@ async def bulk_acknowledge_alerts_endpoint(body: dict, request: Request):
         raise HTTPException(status_code=400, detail="alert_ids required")
     if not isinstance(alert_ids, list) or len(alert_ids) > 1000:
         raise HTTPException(status_code=400, detail="alert_ids must be a list of at most 1000 IDs")
+    expires = _expiry_minutes(body.get("expires_minutes"))
     session = _get_session(request)
     user = session["user"] if session else ""
-    count = await db.bulk_acknowledge_alerts(alert_ids, user, host_ids=await readable_host_ids(request, write=True))
+    count = await db.bulk_acknowledge_alerts(
+        alert_ids, user, host_ids=await readable_host_ids(request, write=True), expires_minutes=expires
+    )
     await _audit(
         "monitoring",
         "alerts.bulk_acknowledged",
         user=user,
+        detail=f"count={count} ids={alert_ids[:10]} expires_minutes={expires or 0}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "acknowledged": count}
+
+
+def _expiry_minutes(value: Any) -> int | None:
+    """An acknowledgement's ``expires_minutes`` from a request body: None or
+    a whole number from 0 to ``db.MAX_ACK_EXPIRY_MINUTES``; 400 otherwise."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= db.MAX_ACK_EXPIRY_MINUTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"expires_minutes must be a whole number from 0 to {db.MAX_ACK_EXPIRY_MINUTES}",
+        )
+    return value
+
+
+@router.post("/api/monitoring/alerts/bulk-resolve")
+@scoped("hosts")
+async def bulk_resolve_alerts_endpoint(body: dict, request: Request):
+    """Resolve many open or acknowledged alerts as the caller; a caller
+    limited by object scope resolves only the alerts of hosts it may change
+    (the others are skipped and not counted)."""
+    alert_ids = body.get("alert_ids", [])
+    if not alert_ids:
+        raise HTTPException(status_code=400, detail="alert_ids required")
+    if (
+        not isinstance(alert_ids, list)
+        or len(alert_ids) > 1000
+        or not all(isinstance(i, int) and not isinstance(i, bool) for i in alert_ids)
+    ):
+        raise HTTPException(status_code=400, detail="alert_ids must be a list of at most 1000 IDs")
+    user = _session_user(request)
+    count = await db.resolve_alerts_by_operator(alert_ids, user, host_ids=await readable_host_ids(request, write=True))
+    await _audit(
+        "monitoring",
+        "alerts.bulk_resolved",
+        user=user,
         detail=f"count={count} ids={alert_ids[:10]}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "resolved": count}
+
+
+class AlertMatchFilter(BaseModel):
+    """The filters of the alert list (``GET /api/monitoring/alerts``) an
+    acknowledge-matching request applies; every one optional."""
+
+    host_id: int | None = None
+    severity: str | None = Field(default=None, max_length=32)
+    q: str = Field(default="", max_length=200)
+    metric: str | None = Field(default=None, max_length=200)
+    source: str = Field(default="", max_length=32, pattern=r"^[a-z0-9_-]*$")
+    rule_id: int | None = Field(default=None, ge=1)
+    owner: str | None = Field(default=None, max_length=150)
+    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
+    subject_kind: str = Field(default="", pattern=_ALERT_SUBJECT_PATTERN)
+    subject_ref: str = Field(default="", max_length=db.SUBJECT_REF_MAX)
+
+
+@router.post("/api/monitoring/alerts/acknowledge-matching")
+@scoped("hosts")
+async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: Request):
+    """Acknowledge every unacknowledged alert the list's filters match, on
+    every page (``bulk-acknowledge`` takes the ids of one page). A caller
+    limited by object scope acknowledges only the alerts of hosts it may
+    change; the others are skipped and not counted. No filter: every open
+    alert the caller may change (the UI confirms first)."""
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    filters = body.model_dump()
+    count = await db.acknowledge_matching_alerts(
+        user,
+        host_id=body.host_id,
+        severity=body.severity or None,
+        search=body.q,
+        metric=body.metric or None,
+        source=body.source,
+        rule_id=body.rule_id,
+        owner=body.owner,
+        expires_minutes=body.expires_minutes,
+        **await _alert_subject_filter(body.subject_kind, body.subject_ref),
+        **await group_filter(request, write=True),
+    )
+    used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))
+    await _audit(
+        "monitoring",
+        "alerts.matching_acknowledged",
+        user=user,
+        detail=f"count={count} filters: {used or 'none'}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "acknowledged": count}
@@ -3568,6 +5579,64 @@ async def sla_summary(
     days: int = Query(default=30, ge=1, le=365),
 ):
     return await db.get_sla_summary(group_id, days, **await group_filter(request))
+
+
+# The SLA list as a CSV: one column per thing the list shows.
+_SLA_CSV_COLUMNS = (
+    "Hostname",
+    "IP address",
+    "Period (days)",
+    "Uptime (%)",
+    "Unknown time (seconds)",
+    "Down time (seconds)",
+    "Average latency (ms)",
+    "Jitter (ms)",
+    "Average packet loss (%)",
+    "SLA status",
+)
+_SLA_STATUS_LABELS = {"met": "Met", "warn": "At risk", "breach": "Missed", "no_data": "No data"}
+
+
+def _sla_csv_row(host: dict, days: int) -> list[Any]:
+    return [
+        host.get("hostname"),
+        host.get("ip_address"),
+        days,
+        host.get("uptime_pct"),
+        host.get("unknown_seconds"),
+        host.get("down_seconds"),
+        host.get("avg_latency_ms"),
+        host.get("jitter_ms"),
+        host.get("avg_packet_loss_pct"),
+        _SLA_STATUS_LABELS.get(host.get("sla_status") or "", "No targets"),
+    ]
+
+
+@router.get("/api/sla/summary/export")
+@scoped("list")
+async def sla_summary_export(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+    q: str = Query(default="", max_length=200),
+):
+    """The SLA list as a CSV file: the devices of ``GET /api/sla/summary``
+    (same ``group_id`` and ``days``) the caller may read, narrowed to those
+    whose name or address holds ``q`` (the list's search), in the list's
+    order, with the columns the list shows."""
+    summary = await db.get_sla_summary(group_id, days, **await group_filter(request))
+    needle = q.strip().lower()
+    hosts = [
+        h
+        for h in summary["hosts"]
+        if not needle or needle in (h.get("hostname") or "").lower() or needle in (h.get("ip_address") or "").lower()
+    ]
+    csv_text = await asyncio.to_thread(csv_document, _SLA_CSV_COLUMNS, [_sla_csv_row(h, days) for h in hosts])
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=sla.csv"},
+    )
 
 
 @router.get("/api/sla/compliance")
@@ -3791,6 +5860,58 @@ async def availability_summary_api(
     return await db.get_availability_summary(group_id, days, **await group_filter(request))
 
 
+# The Availability list as a CSV: one column per thing the list shows.
+_AVAILABILITY_CSV_COLUMNS = (
+    "Hostname",
+    "IP address",
+    "Period (days)",
+    "State",
+    "Uptime (%)",
+    "Unknown time (seconds)",
+    "Down time (seconds)",
+    "Outages",
+    "Last outage started",
+    "Last outage ended",
+)
+
+
+def _availability_csv_row(host: dict, days: int) -> list[Any]:
+    last = host.get("last_outage") or {}
+    return [
+        host.get("hostname"),
+        host.get("ip_address"),
+        days,
+        host.get("current_state"),
+        host.get("uptime_pct"),
+        host.get("unknown_seconds"),
+        host.get("down_seconds"),
+        host.get("outage_count"),
+        last.get("down_at"),
+        last.get("up_at"),
+    ]
+
+
+@router.get("/api/availability/summary/export")
+@scoped("list")
+async def availability_summary_export(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+):
+    """The Availability list as a CSV file: the devices of
+    ``GET /api/availability/summary`` (same ``group_id`` and ``days``) the
+    caller may read, in the list's order, with the columns the list shows."""
+    summary = await db.get_availability_summary(group_id, days, **await group_filter(request))
+    csv_text = await asyncio.to_thread(
+        csv_document, _AVAILABILITY_CSV_COLUMNS, [_availability_csv_row(h, days) for h in summary["hosts"]]
+    )
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=availability.csv"},
+    )
+
+
 @router.get("/api/availability/transitions")
 @scoped("list")
 async def availability_transitions_api(
@@ -3803,12 +5924,14 @@ async def availability_transitions_api(
     days: int | None = Query(default=None, ge=1, le=365),
     limit: int = Query(default=500, ge=1, le=10000),
 ):
+    """Host and interface state changes, newest first. ``start`` and ``end``
+    are ISO 8601 times (both kept; no offset: UTC); 400 for anything else."""
     return {
         "transitions": await db.get_availability_transitions(
             host_id=host_id,
             entity_type=entity_type,
-            start=start,
-            end=end,
+            start=time_param(start, "start") if start else None,
+            end=time_param(end, "end") if end else None,
             limit=limit,
             group_id=group_id,
             days=days,
@@ -3855,25 +5978,120 @@ async def topology_availability_summary_api(
     ``null`` when none: OPNsense tunnels and OpenVPN servers today) and
     ``sla_status``, the worst latest status of the SLA targets that apply
     to it (``null`` when none)."""
-    summary = await db.get_topology_availability_summary(
-        provider, org_ref, entity_type, days, host_ids=await readable_host_ids(request)
-    )
+    host_ids = await readable_host_ids(request)
+    summary = await db.get_topology_availability_summary(provider, org_ref, entity_type, days, host_ids=host_ids)
+    await _add_topology_entity_facts(summary["entities"], days, provider, org_ref, entity_type)
+    # The root causes it is behind: only those the caller reads are named.
+    await entity_root_cause.scope_behind(summary["entities"], host_ids)
+    return summary
+
+
+_SLA_STATUS_RANK = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}
+
+
+async def _add_topology_entity_facts(
+    entities: list[dict],
+    days: int,
+    provider: str | None,
+    org_ref: int | None,
+    entity_type: str | None,
+    entity_id: str | None = None,
+) -> list[dict]:
+    """Add to each entity of the availability summary the window means of
+    what its vendor measures and ``sla_status``, the worst latest status of
+    the SLA targets that apply to it. Returns the SLA rows read."""
     metrics = await db.get_topology_entity_metric_values(
-        days, provider=provider, org_ref=org_ref, entity_type=entity_type
+        days, provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
+    )
+    sla_rows = await db.get_topology_sla_compliance(
+        provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
     )
     statuses: dict[tuple, list[str]] = {}
-    for row in await db.get_topology_sla_compliance(provider=provider, org_ref=org_ref, entity_type=entity_type):
-        key = (row["provider"], int(row["org_ref"]), row["entity_type"], row["entity_id"])
-        statuses.setdefault(key, []).append(row["status"])
-    rank = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}
-    for entity in summary["entities"]:
-        key = (entity["provider"], int(entity["org_ref"]), entity["entity_type"], entity["entity_id"])
+    for row in sla_rows:
+        statuses.setdefault(_topology_key(row), []).append(row["status"])
+    for entity in entities:
+        key = _topology_key(entity)
         values = metrics["entities"].get(key) or {}
         for field in ("avg_latency_ms", "jitter_ms", "avg_packet_loss_pct", "avg_in_bps", "avg_out_bps"):
             entity[field] = values.get(field)
         found = statuses.get(key)
-        entity["sla_status"] = max(found, key=lambda s: rank.get(s, 0)) if found else None
-    return summary
+        entity["sla_status"] = max(found, key=lambda s: _SLA_STATUS_RANK.get(s, 0)) if found else None
+    return sla_rows
+
+
+# Related alerts one entity's detail lists (newest first).
+_ENTITY_ALERTS_LIMIT = 50
+
+
+@router.get("/api/availability/topology/entity")
+@scoped("entity")
+async def topology_availability_entity_api(
+    request: Request,
+    provider: str = Query(pattern=_TOPOLOGY_PROVIDER_RE),
+    org_ref: int = Query(),
+    entity_type: str = Query(pattern=_TOPOLOGY_ENTITY_RE),
+    entity_id: str = Query(min_length=1, max_length=500),
+    days: int = Query(default=7, ge=1, le=365),
+):
+    """One tracked entity of an integration, for its detail view: its row
+    of the availability summary (state, the vendor's ``raw_status``,
+    ``behind``: the root causes it is down behind, the mute, the uptime and
+    measurements of the period, ``sla_status``), ``sla``: the latest
+    evaluation of each SLA target that applies to it, ``host``: the
+    inventory device it is matched to (``{id, hostname, ip_address}`` or
+    null), and ``alerts``: its state, failover, expiry and SLA alerts and
+    the vendor feed alerts about it (``subject_kind`` ``entity``), newest
+    first. 404 when unknown or out of the caller's scope. Its outages and
+    state changes are the outages and transitions lists with ``entity_id``."""
+    host_ids = await readable_host_ids(request)
+    summary = await db.get_topology_availability_summary(
+        provider, org_ref, entity_type, days, host_ids=host_ids, entity_id=entity_id
+    )
+    entity = next(iter(summary["entities"]), None)
+    if entity is None:
+        raise HTTPException(status_code=404, detail=_ENTITY_NOT_FOUND)
+    sla = await _add_topology_entity_facts([entity], days, provider, org_ref, entity_type, entity_id)
+    await entity_root_cause.scope_behind([entity], host_ids)
+    host = await db.get_host(int(entity["host_id"])) if entity.get("host_id") else None
+    alerts = await db.get_monitoring_alerts(
+        limit=_ENTITY_ALERTS_LIMIT,
+        subject_kind="entity",
+        subject_ref=topology_tracking.entity_subject_ref(entity),
+        **await group_filter(request),
+    )
+    return {
+        "period_days": summary["period_days"],
+        "window_start": summary["window_start"],
+        "window_end": summary["window_end"],
+        "entity": entity,
+        "sla": [
+            {
+                k: row.get(k)
+                for k in (
+                    "target_id",
+                    "target_name",
+                    "metric",
+                    "value",
+                    "target_value",
+                    "warning_value",
+                    "status",
+                    "sample_count",
+                    "window_days",
+                    "window_start",
+                    "window_end",
+                    "evaluated_at",
+                    "status_since",
+                )
+            }
+            for row in sla
+        ],
+        "host": (
+            {"id": int(host["id"]), "hostname": host.get("hostname") or "", "ip_address": host.get("ip_address") or ""}
+            if host
+            else None
+        ),
+        "alerts": alerts,
+    }
 
 
 @router.get("/api/availability/topology/metrics")
@@ -3932,7 +6150,11 @@ async def topology_availability_outages_api(
     entity_id: str | None = Query(default=None, max_length=500),
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=200, ge=1, le=10000),
+    include_muted: bool = Query(default=True),
 ):
+    """The down intervals of the tracked entities, newest first. Each says
+    whether a mute covers its entity now (``muted``); ``include_muted``
+    false leaves those out before ``limit`` is applied."""
     return {
         "outages": await db.get_topology_outages(
             provider=provider,
@@ -3942,12 +6164,15 @@ async def topology_availability_outages_api(
             days=days,
             limit=limit,
             host_ids=await readable_host_ids(request),
+            include_muted=include_muted,
         )
     }
 
 
 # Mutes of topology entities: same gate as acknowledging an alert.
 _MUTE_REASON_MAX = 500
+# Most targets or ids one bulk mute or unmute takes.
+_MUTE_BULK_MAX = 500
 _TOPOLOGY_ENTITY_OR_EMPTY_RE = _TOPOLOGY_ENTITY_RE.replace("^(", "^(|", 1)
 
 
@@ -3961,26 +6186,102 @@ class TopologyMuteCreate(BaseModel):
     reason: str = ""
 
 
+class TopologyMuteEntity(BaseModel):
+    provider: str = Field(pattern=_TOPOLOGY_PROVIDER_RE)
+    org_ref: int
+    entity_type: str = Field(pattern=_TOPOLOGY_ENTITY_RE)
+    entity_id: str = Field(min_length=1, max_length=500)
+
+
+class TopologyMuteBulkCreate(BaseModel):
+    reason: str = ""
+    entities: list[TopologyMuteEntity] = Field(min_length=1, max_length=_MUTE_BULK_MAX)
+
+
+class TopologyMuteBulkDelete(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=_MUTE_BULK_MAX)
+
+
 def _mute_audit_detail(mute: dict) -> str:
     # The reason is free text: kept out of the audit detail.
     target = mute["entity_id"] or mute["site"]
     return f"{mute['provider']}:{mute['org_ref']} {mute['scope']} {mute['entity_type']}:{target}"
 
 
-async def _require_mute_entity(request: Request, mute: dict, *, not_found: str) -> None:
-    """For a scoped caller: a mute of one entity matched to an inventory
-    host it may read (else 404 ``not_found``) and change (else 403); a site
-    mute covers entities beyond any inventory group and is refused."""
+async def _audit_mutes(request: Request, action: str, mutes: list[dict]) -> None:
+    """One ``monitoring`` audit row per mute."""
+    for mute in mutes:
+        await _audit(
+            "monitoring",
+            action,
+            user=_session_user(request),
+            detail=_mute_audit_detail(mute),
+            correlation_id=_corr_id(request),
+        )
+
+
+def _mute_reason(reason: str) -> str:
+    """The trimmed reason of a mute; 400 unless 1 to 500 characters."""
+    reason = reason.strip()
+    if not 1 <= len(reason) <= _MUTE_REASON_MAX:
+        raise HTTPException(status_code=400, detail=f"A reason of 1 to {_MUTE_REASON_MAX} characters is required")
+    return reason
+
+
+async def _require_mutes(request: Request, mutes: list[dict], *, not_found: str | None) -> list[dict]:
+    """The ``mutes`` (stored or about to be) the caller may change, checked
+    against its object scope once for all of them. An unrestricted caller
+    may change every mute; a scoped caller only a mute of one entity
+    matched to an inventory host it may change. With ``not_found``, a site
+    mute (it covers entities beyond any inventory group) is a 403 and a
+    mute of an entity the caller may not read a 404 ``not_found``. With
+    ``not_found`` None, a mute it may not read (a site mute too) is left
+    out of the result as if it did not exist. Either way, a mute it may
+    read but not change is a 403 for the whole call."""
     keys = await _topology_keys(request)
     if keys is None:
-        return
-    if mute.get("scope") != "entity":
+        return list(mutes)
+    if not_found is not None and any(m.get("scope") != "entity" for m in mutes):
         await refuse_scoped(request)
-    key = _topology_key(mute)
-    if key not in keys:
+    visible = [m for m in mutes if m.get("scope") == "entity" and _topology_key(m) in keys]
+    if not_found is not None and len(visible) < len(mutes):
         raise HTTPException(status_code=404, detail=not_found)
-    if key not in (await _topology_keys(request, write=True) or set()):
-        raise HTTPException(status_code=403, detail=READ_ONLY_DETAIL)
+    if visible:
+        writable = await _topology_keys(request, write=True) or set()
+        if any(_topology_key(m) not in writable for m in visible):
+            raise HTTPException(status_code=403, detail=READ_ONLY_DETAIL)
+    return visible
+
+
+async def _require_tracked(targets: list[dict]) -> None:
+    """404 unless every target names a tracked entity. The states are read
+    once per source (just the one row when a source has one target)."""
+    wanted: dict[tuple[str, int], set[tuple[str, int, str, str]]] = {}
+    for target in targets:
+        key = _topology_key(target)
+        wanted.setdefault(key[:2], set()).add(key)
+    for (provider, org_ref), keys in wanted.items():
+        if len(keys) == 1:
+            ((_provider, _org_ref, entity_type, entity_id),) = keys
+            rows = (
+                await db.list_topology_entity_states(provider, org_ref, entity_type, entity_id=entity_id)
+                if entity_type and entity_id
+                else []
+            )
+        else:
+            rows = await db.list_topology_entity_states(provider, org_ref)
+        if not keys <= {_topology_key(r) for r in rows}:
+            raise HTTPException(status_code=404, detail=_ENTITY_NOT_FOUND)
+
+
+async def _acknowledge_muted(mutes: list[dict]) -> int:
+    """Acknowledge as ``muted`` the open alerts the new ``mutes`` cover.
+    ``mute_entities`` covers every mute of a mute's source, so it runs once
+    per source."""
+    acknowledged = 0
+    for mute in {(m["provider"], int(m["org_ref"])): m for m in mutes}.values():
+        acknowledged += await topology_tracking.mute_entities(mute)
+    return acknowledged
 
 
 @router.get("/api/availability/topology/mutes")
@@ -3997,18 +6298,10 @@ async def list_topology_mutes_api(request: Request):
 async def create_topology_mute_api(body: TopologyMuteCreate, request: Request):
     """Mute one tracked entity, or every entity at one site, of one source.
     Its open alerts are acknowledged as ``muted``."""
-    await _require_mute_entity(request, body.model_dump(), not_found=_ENTITY_NOT_FOUND)
-    reason = body.reason.strip()
-    if not 1 <= len(reason) <= _MUTE_REASON_MAX:
-        raise HTTPException(status_code=400, detail=f"A reason of 1 to {_MUTE_REASON_MAX} characters is required")
+    await _require_mutes(request, [body.model_dump()], not_found=_ENTITY_NOT_FOUND)
+    reason = _mute_reason(body.reason)
     if body.scope == "entity":
-        found = bool(body.entity_type and body.entity_id) and bool(
-            await db.list_topology_entity_states(
-                body.provider, body.org_ref, body.entity_type, entity_id=body.entity_id
-            )
-        )
-        if not found:
-            raise HTTPException(status_code=404, detail="No such tracked entity")
+        await _require_tracked([body.model_dump()])
     else:
         site = body.site.strip()
         rows = await db.list_topology_entity_states(body.provider, body.org_ref) if site else []
@@ -4024,37 +6317,61 @@ async def create_topology_mute_api(body: TopologyMuteCreate, request: Request):
         reason=reason,
         created_by=_session_user(request),
     )
-    acknowledged = await topology_tracking.mute_entities(mute)
-    await _audit(
-        "monitoring",
-        "topology.muted",
-        user=_session_user(request),
-        detail=_mute_audit_detail(mute),
-        correlation_id=_corr_id(request),
-    )
+    acknowledged = await _acknowledge_muted([mute])
+    await _audit_mutes(request, "topology.muted", [mute])
     return {"mute": mute, "acknowledged": acknowledged}
+
+
+@router.post("/api/availability/topology/mutes/bulk", status_code=201)
+@scoped("entity")
+async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: Request):
+    """Mute several tracked entities at once, all or none: nothing is
+    stored unless every entity is tracked and, for a scoped caller, one it
+    may change. An entity named twice is muted once. An entity already
+    muted is skipped, so a repeated request keeps the existing mutes (id,
+    reason, author) and audits nothing new; each returned mute says
+    ``created``. Open alerts are acknowledged as ``muted`` once per source."""
+    targets: dict[tuple[str, int, str, str], dict] = {}
+    for entity in body.entities:
+        target = {**entity.model_dump(), "scope": "entity"}
+        targets.setdefault(_topology_key(target), target)
+    wanted = list(targets.values())
+    await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
+    reason = _mute_reason(body.reason)
+    await _require_tracked(wanted)
+    mutes = await db.create_topology_mutes(
+        wanted, reason=reason, created_by=_session_user(request), keep_existing=True
+    )
+    acknowledged = await _acknowledge_muted(mutes)
+    await _audit_mutes(request, "topology.muted", [m for m in mutes if m["created"]])
+    return {"mutes": mutes, "acknowledged": acknowledged}
+
+
+@router.post("/api/availability/topology/mutes/bulk-delete")
+@scoped("entity")
+async def bulk_delete_topology_mutes_api(body: TopologyMuteBulkDelete, request: Request):
+    """Unmute several mutes (entity or site scope) at once. An id that is
+    gone, or a mute the caller may not see, is skipped; one it may see but
+    not change refuses the whole request (403, nothing deleted). Nothing is
+    raised retroactively."""
+    mutes = await _require_mutes(request, await db.list_topology_mutes(ids=body.ids), not_found=None)
+    deleted = set(await db.delete_topology_mutes([m["id"] for m in mutes]))
+    gone = [m for m in mutes if m["id"] in deleted]
+    await _audit_mutes(request, "topology.unmuted", gone)
+    return {"ok": True, "deleted": len(gone)}
 
 
 @router.delete("/api/availability/topology/mutes/{mute_id}")
 @scoped("entity")
 async def delete_topology_mute_api(mute_id: int, request: Request):
     """Unmute. Nothing is raised retroactively: an alert swallowed while
-    muted counts as raised."""
+    muted counts as raised. A mute the caller may not see is not found."""
     mute = await db.get_topology_mute(mute_id)
-    if mute is not None and (await request_scope(request)).restricted:
-        if mute.get("scope") != "entity":
-            mute = None
-        else:
-            await _require_mute_entity(request, mute, not_found=_MUTE_NOT_FOUND)
+    if mute is not None and not await _require_mutes(request, [mute], not_found=None):
+        mute = None
     if mute is None or not await db.delete_topology_mute(mute_id):
         raise HTTPException(status_code=404, detail=_MUTE_NOT_FOUND)
-    await _audit(
-        "monitoring",
-        "topology.unmuted",
-        user=_session_user(request),
-        detail=_mute_audit_detail(mute),
-        correlation_id=_corr_id(request),
-    )
+    await _audit_mutes(request, "topology.unmuted", [mute])
     return {"ok": True}
 
 

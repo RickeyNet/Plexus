@@ -31,10 +31,12 @@ from netcontrol.integrations.aws.normalize import (
     FSX_TYPE,
     LOAD_BALANCER_TYPE,
     MSK_TYPE,
+    NETWORK_INTERFACES_TYPE,
     OPENSEARCH_TYPE,
     RDS_CLUSTER_TYPE,
     RDS_INSTANCE_TYPE,
     RDS_PROXY_TYPE,
+    REDSHIFT_ENDPOINT_TYPE,
     REDSHIFT_TYPE,
     REDSHIFT_WORKGROUP_TYPE,
     VPC_ENDPOINT_TYPE,
@@ -552,6 +554,78 @@ def network_interfaces_by_description(enis: list[dict]) -> dict[str, list[dict]]
         if isinstance(eni, dict) and _t(eni.get("NetworkInterfaceId")):
             found.setdefault(_t(eni.get("Description")), []).append(_interface(eni))
     return found
+
+
+def network_interfaces_matching(enis: list[dict], filter_name: str, values: Any) -> list[dict]:
+    """The ``DescribeNetworkInterfaces`` items of ``enis`` that the EC2 filter
+    ``filter_name`` (``network-interface-id`` or ``description``) with
+    ``values`` would answer: what the per-service lookups ask for, served
+    from the one unfiltered read of the region."""
+    key = {"network-interface-id": "NetworkInterfaceId", "description": "Description"}.get(filter_name)
+    wanted = {_t(v) for v in values or [] if _t(v)}
+    if key is None:
+        raise ValueError(f"unsupported network interface filter {filter_name!r}")
+    return [eni for eni in enis if isinstance(eni, dict) and _t(eni.get(key)) in wanted]
+
+
+# What a description of one interface keeps: AWS allows 255 characters.
+_DESCRIPTION_MAX = 120
+
+
+def _interface_addresses(eni: dict) -> list[str]:
+    """Every private IPv4 and IPv6 address of an ENI, each once."""
+    found: list[str] = []
+    for value in (
+        eni.get("PrivateIpAddress"),
+        *[(item or {}).get("PrivateIpAddress") for item in eni.get("PrivateIpAddresses") or []],
+        *[(item or {}).get("Ipv6Address") for item in eni.get("Ipv6Addresses") or []],
+    ):
+        if _t(value) and _t(value) not in found:
+            found.append(_t(value))
+    return found
+
+
+def vpc_network_interfaces_resources(enis: list[dict], region: str) -> list[dict]:
+    """One compact record per VPC (``NETWORK_INTERFACES_TYPE``) of the private
+    addresses of every network interface ``DescribeNetworkInterfaces``
+    listed, whatever made it (an instance, a load balancer, a Redshift
+    cluster, a Lambda function...): in AWS every private address in use is
+    an interface's, so the trace can tell which VPC a server named only by
+    DNS is in without the permissions of its service
+    (``Reachability.interfaces_at``).
+
+    Each interface keeps its ``id``, addresses (``ips``) and, when AWS
+    gives them, ``subnet_id``, ``description``, ``type`` (``InterfaceType``)
+    and ``requester`` (``RequesterId`` of an interface a service manages).
+    Nothing else: an account can have thousands. Not a map entity: the
+    normaliser draws and indexes nothing from it."""
+    by_vpc: dict[str, list[dict]] = {}
+    for eni in enis:
+        if not isinstance(eni, dict):
+            continue
+        eni_id, vpc_id, ips = _t(eni.get("NetworkInterfaceId")), _t(eni.get("VpcId")), _interface_addresses(eni)
+        if not eni_id or not vpc_id or not ips:
+            continue
+        record: dict[str, Any] = {"id": eni_id, "ips": ips}
+        for key, value in (
+            ("subnet_id", _t(eni.get("SubnetId"))),
+            ("description", _t(eni.get("Description"))[:_DESCRIPTION_MAX]),
+            ("type", _t(eni.get("InterfaceType"))),
+            ("requester", _t(eni.get("RequesterId")) if eni.get("RequesterManaged") else ""),
+        ):
+            if value:
+                record[key] = value
+        by_vpc.setdefault(vpc_id, []).append(record)
+    return [
+        _resource(
+            f"aws:{NETWORK_INTERFACES_TYPE}:{vpc_id}",
+            NETWORK_INTERFACES_TYPE,
+            name=f"Network interfaces of {vpc_id}",
+            region=region,
+            metadata={"vpc_id": vpc_id, "network_interfaces": sorted(found, key=lambda i: i["id"])},
+        )
+        for vpc_id, found in sorted(by_vpc.items())
+    ]
 
 
 # ── Services with DNS endpoints (RDS, load balancers, VPC endpoints, EFS,
@@ -1157,7 +1231,10 @@ def _vpc_endpoint_addresses(vpc_endpoints: Any, keys: tuple[str, str, str, str])
 def redshift_cluster_resource(cluster: dict, region: str) -> dict | None:
     """A provisioned Redshift cluster with its endpoint, its managed VPC
     endpoints and the private addresses of its nodes. The master user name,
-    the master password secret and the KMS key are not read."""
+    the master password secret and the KMS key are not read.
+
+    The cluster's DNS name leads to the leader (or only) node, so that node's
+    private address is the ``Cluster`` endpoint's and has no row of its own."""
     identifier = _t(cluster.get("ClusterIdentifier"))
     status = _t(cluster.get("ClusterStatus"))
     if not identifier or _gone(status):
@@ -1167,6 +1244,9 @@ def redshift_cluster_resource(cluster: dict, region: str) -> dict | None:
         own.get("VpcEndpoints"), ("VpcEndpointId", "VpcId", "NetworkInterfaces", "PrivateIpAddress")
     )
     nodes = [n for n in cluster.get("ClusterNodes") or [] if isinstance(n, dict)]
+    leader = next((n for n in nodes if _t(n.get("NodeRole")).upper() == "LEADER"), None)
+    if leader is None and len(nodes) == 1:
+        leader = nodes[0]
     version = _t(cluster.get("ClusterVersion"))
     revision = _t(cluster.get("ClusterRevisionNumber"))
     return service_resource(
@@ -1181,13 +1261,14 @@ def redshift_cluster_resource(cluster: dict, region: str) -> dict | None:
         vpc_id=_t(cluster.get("VpcId")),
         security_group_ids=_ids(cluster.get("VpcSecurityGroups"), "VpcSecurityGroupId"),
         endpoints=[
-            endpoint("Cluster", own.get("Address"), own.get("Port")),
+            endpoint("Cluster", own.get("Address"), own.get("Port"), [(leader or {}).get("PrivateIPAddress")]),
             *managed,
             *[
                 endpoint(
                     f"{_t(n.get('NodeRole')).capitalize() or 'Cluster'} node", "", None, [n.get("PrivateIPAddress")]
                 )
                 for n in nodes
+                if n is not leader
             ],
         ],
         public_ips=_addresses(*[n.get("PublicIPAddress") for n in nodes]),
@@ -1227,6 +1308,80 @@ def redshift_workgroup_resource(workgroup: dict, region: str) -> dict | None:
         namespace=_t(workgroup.get("namespaceName")),
         base_capacity=workgroup.get("baseCapacity"),
         publicly_accessible=bool(workgroup.get("publiclyAccessible")),
+    )
+
+
+def _redshift_endpoint(
+    resource_id: str, name: str, region: str, status: str, vpc_endpoint: dict, *, own: dict | None, **fields: Any
+) -> dict:
+    """The record of one Redshift-managed VPC endpoint, in the VPC it was
+    created in, which need not be its cluster's or workgroup's."""
+    return service_resource(
+        REDSHIFT_ENDPOINT_TYPE,
+        resource_id,
+        name=name,
+        region=region,
+        status=status,
+        engine="Redshift",
+        endpoints=[own],
+        vpc_endpoint_id=_t(vpc_endpoint.get("VpcEndpointId") or vpc_endpoint.get("vpcEndpointId")),
+        **fields,
+    )
+
+
+def redshift_endpoint_resource(item: dict, region: str) -> dict | None:
+    """A Redshift-managed VPC endpoint of a provisioned cluster
+    (``redshift:DescribeEndpointAccess``). It has no ARN: its VPC endpoint ID
+    identifies it."""
+    name = _t(item.get("EndpointName"))
+    status = _t(item.get("EndpointStatus"))
+    if not name or _gone(status):
+        return None
+    vpce = item.get("VpcEndpoint") or {}
+    interfaces = [ni for ni in vpce.get("NetworkInterfaces") or [] if isinstance(ni, dict)]
+    addresses = [[ni.get("PrivateIpAddress"), ni.get("Ipv6Address")] for ni in interfaces]
+    return _redshift_endpoint(
+        _t(vpce.get("VpcEndpointId")) or f"{region}/{name}",
+        name,
+        region,
+        status,
+        vpce,
+        own=endpoint("Endpoint", item.get("Address"), item.get("Port"), addresses),
+        kind="Redshift-managed VPC endpoint",
+        vpc_id=_t(vpce.get("VpcId")),
+        subnet_ids=_ids(interfaces, "SubnetId"),
+        security_group_ids=_ids(item.get("VpcSecurityGroups"), "VpcSecurityGroupId"),
+        network_interface_ids=_ids(interfaces, "NetworkInterfaceId"),
+        target_name=_t(item.get("ClusterIdentifier")),
+        target_type="Redshift cluster",
+        subnet_group=_t(item.get("SubnetGroupName")),
+    )
+
+
+def redshift_serverless_endpoint_resource(item: dict, region: str) -> dict | None:
+    """A Redshift-managed VPC endpoint of a Serverless workgroup
+    (``redshift-serverless:ListEndpointAccess``)."""
+    name = _t(item.get("endpointName"))
+    status = _t(item.get("endpointStatus"))
+    if not name or _gone(status):
+        return None
+    vpce = item.get("vpcEndpoint") or {}
+    interfaces = [ni for ni in vpce.get("networkInterfaces") or [] if isinstance(ni, dict)]
+    addresses = [[ni.get("privateIpAddress"), ni.get("ipv6Address")] for ni in interfaces]
+    return _redshift_endpoint(
+        _t(item.get("endpointArn")) or _t(vpce.get("vpcEndpointId")) or f"{region}/{name}",
+        name,
+        region,
+        status,
+        vpce,
+        own=endpoint("Endpoint", item.get("address"), item.get("port"), addresses),
+        kind="Redshift Serverless-managed VPC endpoint",
+        vpc_id=_t(vpce.get("vpcId")),
+        subnet_ids=_ids(item.get("subnetIds")) or _ids(interfaces, "subnetId"),
+        security_group_ids=_ids(item.get("vpcSecurityGroups"), "vpcSecurityGroupId"),
+        network_interface_ids=_ids(interfaces, "networkInterfaceId"),
+        target_name=_t(item.get("workgroupName")),
+        target_type="Redshift Serverless workgroup",
     )
 
 

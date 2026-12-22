@@ -158,6 +158,7 @@ describe('findingOutcome', () => {
   it('maps pass, fail and unreadable', () => {
     expect(findingOutcome({ passed: true })).toEqual({ label: 'PASS', tone: 'success' });
     expect(findingOutcome({ passed: false })).toEqual({ label: 'FAIL', tone: 'danger' });
+    expect(findingOutcome({ passed: true, not_applicable: true })).toEqual({ label: 'N/A', tone: 'neutral' });
     expect(findingOutcome({ passed: null, unreadable: true })).toEqual({ label: 'UNREADABLE', tone: 'warning' });
   });
 });

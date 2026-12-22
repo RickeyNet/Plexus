@@ -2,8 +2,9 @@ import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
-import { useMonitoringPollHistory } from '@/api/deviceDetail';
+import { useHostHealth, useMonitoringPollHistory } from '@/api/deviceDetail';
 import { addressAwaitingConfirmation, type InventoryHost } from '@/api/inventory';
+import { Badge } from '@/components/Badge';
 import { ChangelogPanel } from '@/components/ChangelogPanel';
 import { DefinitionList } from '@/components/DefinitionList';
 import { QueryError } from '@/components/QueryError';
@@ -12,6 +13,9 @@ import { TagChip, TagChips } from '@/components/TagChips';
 import { WidenToggle } from '@/components/WidenToggle';
 import { valueText } from '@/lib/customData';
 import { hostModelText } from '@/lib/deviceModel';
+import { devicePath } from '@/lib/devicePath';
+import { deviceMapPath } from '@/lib/mapPath';
+import { healthState, reasonLine, reasonLink } from '@/lib/healthReason';
 import { canUseFeature } from '@/lib/tabGating';
 import { DETAIL_STACK_STYLE } from '@/lib/wideDetail';
 import { DeviceDcim } from '@/pages/Dcim/DeviceDcim';
@@ -31,6 +35,7 @@ import { OpnsenseRulesTab } from '@/pages/Topology/OpnsenseRulesTab';
 import { HostClusters } from '@/pages/Virtualization/HostClusters';
 
 import { AwaitingConfirmationBadge, ConfirmAddressButton } from './AddressConfirmation';
+import { DeviceLink } from '@/components/DeviceLink';
 
 type TabKey = 'config' | 'rules' | 'interfaces' | 'vlans' | 'mac' | 'errors' | 'audit' | 'changelog';
 
@@ -94,12 +99,12 @@ export function HostPanel({ host, groupName, canWrite, wide, onToggleWide, onEdi
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
         {canMonitor && (
-          <Link className="btn btn-sm btn-secondary" to={`/devices/${host.id}`}>
+          <DeviceLink className="btn btn-sm btn-secondary" hostId={host.id}>
             Open device page
-          </Link>
+          </DeviceLink>
         )}
         {canMap && (
-          <Link className="btn btn-sm btn-secondary" to={`/topology?host=${host.id}`} title="Open the Topology map zoomed in on this device">
+          <Link className="btn btn-sm btn-secondary" to={deviceMapPath(host.id)} title="Open the Topology map zoomed in on this device">
             Show on map
           </Link>
         )}
@@ -109,6 +114,7 @@ export function HostPanel({ host, groupName, canWrite, wide, onToggleWide, onEdi
         {addressAwaitingConfirmation(host) && <ConfirmAddressButton hostIds={[host.id]} />}
       </div>
 
+      {canMonitor && <HostHealthLine hostId={host.id} />}
       {canMonitor && <HostPoll hostId={host.id} />}
 
       <HostRecord host={host} />
@@ -132,6 +138,46 @@ export function HostPanel({ host, groupName, canWrite, wide, onToggleWide, onEdi
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * The host's monitoring state: its badge opens the device page, whose health
+ * header lists every reason; the worst reason is one line and a link to what
+ * is behind it (the alert, interface, certificate...). Nothing while it
+ * loads or when the health cannot be read (the device page says why).
+ */
+function HostHealthLine({ hostId }: { hostId: number }) {
+  const q = useHostHealth(hostId);
+  if (!q.data) return null;
+  const state = healthState(q.data.state);
+  const top = q.data.reasons[0];
+  const link = top ? reasonLink(top, hostId) : null;
+  const more = q.data.reasons.length - 1;
+  return (
+    <section aria-label="Monitoring state" style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+      <Link to={devicePath(hostId)} title="Open the device page: every reason it is flagged" aria-label={`Health ${state.label}: open the device page`}>
+        <Badge tone={state.tone} solid={q.data.state === 'down' || q.data.state === 'critical'}>
+          {state.label}
+        </Badge>
+      </Link>
+      {top ? (
+        <span style={{ fontSize: '0.82rem' }}>
+          {reasonLine(top)}
+          {link && (
+            <>
+              {' '}
+              <Link to={link.to}>{link.label}</Link>
+            </>
+          )}
+          {more > 0 && <span className="text-muted"> (and {more} more on the device page)</span>}
+        </span>
+      ) : (
+        <span className="text-muted" style={{ fontSize: '0.82rem' }}>
+          Nothing open
+        </span>
+      )}
+    </section>
   );
 }
 

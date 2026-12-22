@@ -13,6 +13,10 @@ Resolutions are applied via :func:`resolve_diff` and may push back to the
 external IPAM source (``accept_plexus``), update the cached IPAM allocation
 locally to reflect Plexus state (``accept_ipam``), or simply close the diff
 without action (``manual_override`` / ``ignored``).
+
+A source with a Sync Scope covers only part of the address space
+(``ipam_push.source_ranges``): a host outside it is not "missing in IPAM",
+and ``accept_plexus`` never pushes an address outside it.
 """
 
 from __future__ import annotations
@@ -22,11 +26,14 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.ipam_scope import holds
+from netcontrol.prefix_index import Network, PrefixIndex
 from netcontrol.routes.ipam_adapters import (
     IpamAdapterError,
     is_collection_fed,
     push_allocation_to_provider,
 )
+from netcontrol.routes.ipam_push import source_ranges
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.ipam.reconcile")
@@ -78,8 +85,12 @@ def _hostname(value: Any) -> str:
 def compute_drifts(
     plexus_hosts: list[dict],
     ipam_allocations: list[dict],
+    ranges: PrefixIndex[Network] | None = None,
 ) -> list[dict]:
     """Compute the set of drifts between Plexus hosts and IPAM allocations.
+
+    ``ranges``: the addresses a scoped source covers (``None``: all); a host
+    outside them is not reported missing in IPAM.
 
     Returns a list of dicts shaped like::
 
@@ -126,6 +137,8 @@ def compute_drifts(
     for address, plexus_state in plexus_index.items():
         ipam_state = ipam_index.get(address)
         if ipam_state is None:
+            if not holds(ranges, address):
+                continue
             drifts.append(
                 {
                     "address": address,
@@ -201,6 +214,8 @@ async def run_reconciliation(
         # Its allocations mirror the firewall's configuration: nothing in
         # Plexus can be pushed to it, and its clients are no inventory hosts.
         raise ValueError("Cannot reconcile an IPAM source fed by an OPNsense collection")
+    # A stored scope that does not parse raises its ValueError here.
+    ranges = await source_ranges(source)
 
     run = await db.create_reconciliation_run(source_id, triggered_by=triggered_by)
     if not run:
@@ -210,7 +225,7 @@ async def run_reconciliation(
     try:
         plexus_hosts = await db.get_all_hosts()
         ipam_allocations = await db.list_ipam_allocations_for_source(source_id)
-        drifts = compute_drifts(plexus_hosts, ipam_allocations)
+        drifts = compute_drifts(plexus_hosts, ipam_allocations, ranges)
 
         for drift in drifts:
             await db.insert_reconciliation_diff(
@@ -295,6 +310,9 @@ async def resolve_diff(
 
         if drift_type == DRIFT_MISSING_IN_PLEXUS:
             raise ValueError("accept_plexus is not valid for missing_in_plexus -- Plexus has no record to push")
+
+        if not holds(await source_ranges(source), address):
+            raise ValueError(f"{address} is outside this source's Sync Scope: not pushed")
 
         hostname = plexus_state.get("hostname") or ""
         try:

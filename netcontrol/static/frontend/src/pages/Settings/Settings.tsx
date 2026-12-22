@@ -35,6 +35,7 @@ const ExportTemplatesTab = lazy(() => import('./ExportTemplatesTab').then((m) =>
 const FeaturesTab = lazy(() => import('./FeaturesTab').then((m) => ({ default: m.FeaturesTab })));
 const GitSourcesTab = lazy(() => import('./GitSourcesTab').then((m) => ({ default: m.GitSourcesTab })));
 const HostMonitorSection = lazy(() => import('./HostMonitorSection').then((m) => ({ default: m.HostMonitorSection })));
+const SystemHealthSection = lazy(() => import('./SystemHealthSection').then((m) => ({ default: m.SystemHealthSection })));
 const LabImagesTab = lazy(() => import('./LabImagesTab').then((m) => ({ default: m.LabImagesTab })));
 const ListenerSourcesTab = lazy(() =>
   import('./ListenerSourcesTab').then((m) => ({ default: m.ListenerSourcesTab })),
@@ -455,6 +456,7 @@ export function Settings() {
                 <div className="stack">
                   <SystemTab />
                   {/* Outside SystemTab so an updater error does not hide these. */}
+                  <SystemHealthSection />
                   <HostMonitorSection />
                   <SectionCard title="Data retention">
                     <div className="stack">

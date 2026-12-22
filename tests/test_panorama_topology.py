@@ -17,7 +17,10 @@ Covers the pipeline with no network access:
                        remote user directory), the Panorama node
   * subnets / merge  - the subnet index, the merge into the Topology graph,
                        the VM-Series joined to its AWS instance
-  * forwarding       - interfaces, routes, IPsec, the security policy, NAT
+  * forwarding       - interfaces, routes, IPsec, the security policy, NAT,
+                       GlobalProtect pools on their tunnel interface
+  * user traces      - source-user decided for the user a trace is from;
+                       traces from and to a GlobalProtect pool (its zone)
   * HTTP API         - CRUD (the secret stays write-only), sample, build job,
                        validation, and Path Mode traces through the sample
 """
@@ -65,7 +68,8 @@ from netcontrol.integrations.panorama.collector import (
     template_device_xpath,
 )
 from netcontrol.integrations.panorama.normalize import PANORAMA_NODE_ID, PANORAMA_SITE_ID, _gp_time, build_snapshot
-from netcontrol.integrations.panorama.sample import AWS_VM, BRANCH, HQ_1, HQ_2, PARTNER_PEER, build_sample_raw
+from netcontrol.integrations.panorama.sample import AWS_VM, BRANCH, HQ_1, HQ_2, PARTNER_PEER, _rule, build_sample_raw
+from netcontrol.integrations.pathtrace.engine import Tracer
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, SECTION_TITLE, apply_user_directory
 from netcontrol.integrations.software.versions import snapshot_devices
 
@@ -961,6 +965,10 @@ def test_forwarding_block_of_the_hq_firewall(snapshot):
     assert next(r for r in rules if r["name"] == "Legacy-FTP")["enabled"] is False
     bad = next(r for r in rules if r["name"] == "Block-Known-Bad")
     assert bad["action"] == "deny" and bad["dst"] == ["192.0.2.66/32", "192.0.2.192/27"] and bad["unresolved"] == []
+    # source-user: unresolved without a user asked about, an identity criterion beside the addresses with one.
+    gp = next(r for r in rules if r["name"] == "GP-Users-to-HQ")
+    assert gp["src"] == ["10.252.0.0/22"] and gp["unresolved"] == ["user corp\\vpn-users"]
+    assert [(c["kind"], c["text"]) for c in gp["src_users"]] == [("user_or_group", "user corp\\vpn-users")]
     assert [r["name"] for r in rules[-6:]] == ["intrazone-default"] * 5 + ["interzone-default"]
     assert rules[-1]["action"] == "deny" and rules[-2]["action"] == "allow" and rules[-2]["src_zones"] == ["vpn"]
     assert "Local firewall rules" in block["not_collected"]
@@ -1012,6 +1020,222 @@ def test_forwarding_tells_apart_zones_named_alike_in_two_vsys():
     assert zones["ethernet1/1"] == "untrust"
     rule = next(r for r in block["policies"][0]["rules"] if r["name"] == "Branch-Allow-HQ-In")
     assert rule["dst_zones"] == ["vsys1/trust", "vsys2/trust"]
+
+
+def test_forwarding_connects_each_globalprotect_pool_to_its_tunnel_interface(snapshot):
+    block = _node(snapshot, f"d:{HQ_1}")["forwarding"]
+    tunnel = next(i for i in block["interfaces"] if i["name"] == "tunnel.10")
+    assert (tunnel["kind"], tunnel["zone"], tunnel["cidr"]) == ("tunnel", "gp-vpn", "")
+    [pool] = [r for r in block["routes"] if r["prefix"] == "10.252.0.0/22"]
+    assert (pool["kind"], pool["interface"], pool["vrf"]) == ("connected", "tunnel.10", tunnel["vrf"])
+    assert pool["source"] == "GlobalProtect pool 10.252.0.0/22 of GP-HQ-Gateway"
+    assert _node(snapshot, f"d:{HQ_2}")["forwarding"]["routes"] == block["routes"]
+    # The subnet list (and IPAM) is unchanged: the pool is HQ's pool, the branch only routes to it.
+    held = sorted((s["kind"], s["node_id"]) for s in subnet_index(snapshot) if s["cidr"] == "10.252.0.0/22")
+    assert held == [("pool", f"d:{HQ_1}"), ("static", f"d:{BRANCH}")]
+
+    # A gateway configured on the template's network only (its tunnel-interface) gets the same route.
+    raw = build_sample_raw()
+    template = raw["template_config"]["HQ-Network"]
+    [gateway] = template["vsys"][0].pop("global-protect")["global-protect-gateway"]
+    template["global-protect-gateway"][0]["remote-user-tunnel-configs"] = gateway["remote-user-tunnel-configs"]
+    routes = _node(build_snapshot(raw), f"d:{HQ_1}")["forwarding"]["routes"]
+    assert [(r["kind"], r["interface"], r["source"]) for r in routes if r["prefix"] == "10.252.0.0/22"] == [
+        ("connected", "tunnel.10", "GlobalProtect pool 10.252.0.0/22 of GP-HQ-Gateway-N")
+    ]
+
+
+# ── Path trace from a user ───────────────────────────────────────────────────
+
+
+def _ssh_rule(*users: str, source: tuple[str, ...] = ("HQ-LAN",)) -> dict:
+    """An HQ rule that allows the trust LAN into the DMZ for the ``source-user`` entries ``users``."""
+    return _rule(
+        "Admins-SSH",
+        "allow",
+        src_zones=["trust"],
+        dst_zones=["dmz"],
+        source=list(source),
+        destination=["HQ-DMZ"],
+        source_user=list(users),
+    )
+
+
+def _user_tracer(*rules: dict, raw: dict | None = None) -> Tracer:
+    """The sample (or ``raw``) with ``rules`` first among the Corporate pre-rules, on the map as Path Mode sees it."""
+    raw = raw or build_sample_raw()
+    raw["security_rules"]["Corporate"]["pre"][:0] = list(rules)
+    snapshot = build_snapshot(raw)
+    nodes: dict = {}
+    edges: list = []
+    merge_meraki_into_graph(nodes, edges, [(9, snapshot)], host_node=lambda _id: None, resolve_external=lambda *_: None)
+    subnets = [{"org_ref": 9, **s} for s in subnet_index(snapshot)]
+    return Tracer({"nodes": list(nodes.values()), "edges": edges}, {9: snapshot}, {}, {}, subnets)
+
+
+def _ssh(tracer: Tracer, user: str | None = None) -> tuple[str, str, str]:
+    """``(verdict, status, text)`` of HQ's security policy for SSH from the trust LAN to the mail server
+    (denied by the interzone default rule in the sample)."""
+    result = tracer.trace("10.130.10.5", "10.130.50.25", protocol="tcp", port=22, source_user=user)
+    [hop] = result["request"]["hops"]
+    [item] = [i for i in hop["items"] if i["where"] == "Security policy"]
+    return result["verdict"], item["status"], item["text"]
+
+
+def test_trace_decides_source_user_for_the_user_asked_about():
+    tracer = _user_tracer(_ssh_rule("example\\alice"))
+    # Asked about no user: the rule is unknown, as it always was.
+    verdict, status, text = _ssh(tracer)
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("also matches on user example\\alice, which Plexus cannot evaluate.")
+
+    # That user, in any case, with the domain or without it: the rule allows it.
+    for user, named in (("example\\alice", "example\\alice"), ("Alice", "alice"), ("EXAMPLE\\Alice", "example\\alice")):
+        verdict, status, text = _ssh(tracer, user)
+        assert (verdict, status) == ("allowed", "ok") and text.startswith("Rule 2 Admins-SSH")
+        assert text.endswith(f": allows it. It matches user {named} on user example\\alice.")
+
+    # Anyone else may be in it, were it a group: unknown, never no.
+    for user in ("bob", "corp\\alice"):
+        verdict, status, text = _ssh(tracer, user)
+        assert (verdict, status) == ("unknown", "unknown")
+        assert text.endswith(
+            f"may match user {user}: it names user example\\alice, which may be a group whose members are not collected."
+        )
+
+
+def test_trace_source_user_keywords_and_directory_groups():
+    known = _user_tracer(_ssh_rule("known-user"))
+    assert _ssh(known)[0] == "unknown"
+    verdict, _status, text = _ssh(known, "bob")
+    assert verdict == "allowed" and text.endswith("It matches user bob on user known-user.")
+
+    # unknown and pre-logon are traffic with no user, never a named user's: the rule does not match.
+    nobody = _user_tracer(_ssh_rule("unknown", "pre-logon"))
+    assert _ssh(nobody)[2].endswith("also matches on user unknown, user pre-logon, which Plexus cannot evaluate.")
+    verdict, status, text = _ssh(nobody, "bob")
+    assert (verdict, status) == ("blocked", "blocked") and "interzone-default" in text
+    # Beside a name, the name decides.
+    assert _ssh(_user_tracer(_ssh_rule("unknown", "example\\alice")), "alice")[0] == "allowed"
+
+    group = _user_tracer(_ssh_rule("cn=SSH Admins,ou=Groups,dc=example,dc=com"))
+    verdict, _status, text = _ssh(group, "bob")
+    assert verdict == "unknown" and text.endswith(
+        "it names user cn=SSH Admins,ou=Groups,dc=example,dc=com, a group whose members are not collected."
+    )
+
+
+def test_trace_source_user_is_a_condition_beside_the_source_addresses():
+    # The rule is for the branch networks: alice from HQ's LAN does not match it.
+    tracer = _user_tracer(_ssh_rule("example\\alice", source=("Branch-Networks",)))
+    for user in (None, "alice"):
+        verdict, status, text = _ssh(tracer, user)
+        assert (verdict, status) == ("blocked", "blocked") and "interzone-default" in text
+
+
+# ── Path trace from a GlobalProtect client ───────────────────────────────────
+
+
+def _gp_trace(tracer: Tracer, user: str | None = None, **ends) -> dict:
+    """HTTPS from the GlobalProtect client address 10.252.0.10 to a host on HQ's LAN."""
+    return tracer.trace("10.252.0.10", "10.130.10.5", protocol="tcp", port=443, source_user=user, **ends)
+
+
+def _policy(hop: dict) -> dict:
+    [found] = [i for i in hop["items"] if i["where"] == "Security policy"]
+    return found
+
+
+def test_trace_from_a_globalprotect_pool_enters_on_the_gateway_tunnel_interface():
+    tracer = _user_tracer()
+    hq = f"meraki:9:d:{HQ_1}"
+    # The branch has a static route to the pool too: the address starts at HQ, whose gateway hands it out.
+    result = _gp_trace(tracer)
+    assert result["source"]["node"] == hq
+    [hop] = result["request"]["hops"]
+    assert (hop["in"], hop["out"]) == ("tunnel.10", "ethernet1/2")
+    # From the zone gp-vpn, GP-Users-to-HQ matches; asked about no user, its source-user is unknown.
+    policy = _policy(hop)
+    assert result["verdict"] == "unknown" and policy["status"] == "unknown"
+    assert policy["text"].startswith("Rule 8 GP-Users-to-HQ") and "zones from gp-vpn to trust, dmz" in policy["text"]
+    assert policy["text"].endswith("also matches on user corp\\vpn-users, which Plexus cannot evaluate.")
+    # The replies leave by the tunnel interface, not by the default route.
+    [back] = result["reply"]["hops"]
+    assert (back["in"], back["out"], result["reply"]["verdict"]) == ("ethernet1/2", "tunnel.10", "allowed")
+    route = next(i for i in back["items"] if i["stage"] == "route")
+    assert route["where"] == "GlobalProtect pool 10.252.0.0/22 of GP-HQ-Gateway"
+    assert route["text"] == "10.252.0.0/22 is connected: delivered on tunnel.10."
+
+    # The rule's user, with the domain or without it: allowed.
+    for user, named in (("corp\\vpn-users", "corp\\vpn-users"), ("VPN-Users", "vpn-users")):
+        result = _gp_trace(tracer, user)
+        policy = _policy(result["request"]["hops"][0])
+        assert (result["verdict"], policy["status"]) == ("allowed", "ok")
+        assert policy["text"].endswith(f": allows it. It matches user {named} on user corp\\vpn-users.")
+    # Anyone else may be in corp\vpn-users, which may be a group: unknown, never denied.
+    result = _gp_trace(tracer, "alice")
+    assert result["verdict"] == "unknown" and _policy(result["request"]["hops"][0])["text"].endswith(
+        "may match user alice: it names user corp\\vpn-users, which may be a group whose members are not collected."
+    )
+
+    # The HA peer shares the block: picked there, the flow enters on its tunnel.10 too.
+    result = _gp_trace(tracer, "vpn-users", source_node=f"meraki:9:d:{HQ_2}")
+    assert result["verdict"] == "allowed" and result["request"]["hops"][0]["in"] == "tunnel.10"
+
+    # HQ's LAN to a client: out of tunnel.10 into gp-vpn, where no rule allows it.
+    result = tracer.trace("10.130.10.5", "10.252.0.10", protocol="tcp", port=443)
+    [hop] = result["request"]["hops"]
+    assert result["destination"]["node"] == hq and hop["out"] == "tunnel.10"
+    assert result["verdict"] == "blocked" and "interzone-default" in _policy(hop)["text"]
+
+
+def test_trace_from_a_branch_to_a_globalprotect_client_ends_on_the_gateway_tunnel():
+    tracer = _user_tracer(
+        _rule(
+            "Branch-to-GP-Users",
+            "allow",
+            src_zones=["trust", "vpn"],
+            dst_zones=["vpn", "gp-vpn"],
+            source=["Branch-Networks"],
+            destination=["GP-Pool"],
+        )
+    )
+    result = tracer.trace("10.131.10.5", "10.252.0.11", protocol="tcp", port=443)
+    assert result["verdict"] == "allowed", result["summary"]
+    branch, hq = result["request"]["hops"]
+    assert (branch["label"], hq["label"], hq["out"]) == ("branch-fw-01", "hq-fw-01", "tunnel.10")
+    assert next(i for i in branch["items"] if i["stage"] == "route")["where"] == "Static route 10.252.0.0/22"
+    # The replies start on tunnel.10 and go back over the tunnel to the branch.
+    back = result["reply"]["hops"]
+    assert [(h["label"], h["in"]) for h in back][0] == ("hq-fw-01", "tunnel.10")
+    assert [h["label"] for h in back] == ["hq-fw-01", "branch-fw-01"]
+
+
+def test_trace_from_a_globalprotect_pool_of_a_gateway_in_a_second_vsys():
+    # The gateway and tunnel.10 move to vsys2, which has a zone gp-vpn as vsys1 does.
+    raw = build_sample_raw()
+    for index in (0, 1):
+        raw["devices"][index]["vsys"] = [{"@name": "vsys1"}, {"@name": "vsys2"}]
+    vsys = raw["template_config"]["HQ-Network"]["vsys"]
+    first = vsys[0]
+    first["zone"] = [z for z in first["zone"] if z["@name"] != "gp-vpn"] + [{"@name": "gp-vpn", "network": {}}]
+    first["import"]["network"]["interface"].remove("tunnel.10")
+    vsys.append(
+        {
+            "@name": "vsys2",
+            "zone": [{"@name": "gp-vpn", "network": {"layer3": ["tunnel.10"]}}],
+            "import": {"network": {"interface": ["tunnel.10"]}},
+            "global-protect": first.pop("global-protect"),
+        }
+    )
+    for serial in (HQ_1, HQ_2):
+        next(r for r in raw["state"][serial]["interfaces"]["ifnet"] if r["name"] == "tunnel.10").update(vsys="2")
+    block = _node(build_snapshot(copy.deepcopy(raw)), f"d:{HQ_1}")["forwarding"]
+    assert next(i for i in block["interfaces"] if i["name"] == "tunnel.10")["zone"] == "vsys2/gp-vpn"
+    result = _gp_trace(_user_tracer(raw=raw), "vpn-users")
+    [hop] = result["request"]["hops"]
+    assert result["verdict"] == "allowed" and hop["in"] == "tunnel.10"
+    assert "zones from vsys1/gp-vpn, vsys2/gp-vpn to trust, dmz" in _policy(hop)["text"]
 
 
 # ── HTTP API ─────────────────────────────────────────────────────────────────
@@ -1239,3 +1463,10 @@ def test_api_traces_flows_through_the_panorama_sample(api):
     # The same flow on 443 is allowed by Allow-Trust-DMZ-HTTPS.
     https = api.get("/api/topology/path?source=10.130.10.0/24&destination=10.130.50.25&protocol=tcp&port=443").json()
     assert https["verdict"] == "allowed", https["summary"]
+
+    # A GlobalProtect client of the vpn-users: in on tunnel.10 (gp-vpn), allowed by GP-Users-to-HQ.
+    gp = api.get(
+        "/api/topology/path?source=10.252.0.10&destination=10.130.10.5&protocol=tcp&port=443&source_user=vpn-users"
+    ).json()
+    assert gp["verdict"] == "allowed", gp["summary"]
+    assert [(h["label"], h["in"]) for h in gp["request"]["hops"]] == [(hq, "tunnel.10")]

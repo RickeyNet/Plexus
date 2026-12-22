@@ -33,6 +33,7 @@ from netcontrol.dynamic_groups import resolve_hosts
 from netcontrol.object_scope import ObjectScope, filter_rows, sql_condition
 from netcontrol.routes.custom_fields import object_custom_data_bulk
 from netcontrol.routes.inventory import _visible_tree
+from netcontrol.routes.ipam_model import aggregates_with_usage
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
@@ -90,12 +91,13 @@ _TABLES: dict[str, Callable[[], Awaitable[list[dict]]]] = {
     "hardware_notice_match": db.hardware_notice_matches,
     "support_contract": db.list_support_contracts,
     # Migration 0110: IPAM namespaces, route targets, VLAN groups, RIRs and
-    # aggregates (with their usage), and device type component templates.
+    # aggregates (with their usage over every subnet IPAM knows, as the REST
+    # list), and device type component templates.
     "namespace": lambda: db.list_dcim_records("namespace"),
     "route_target": lambda: db.list_dcim_records("route_target"),
     "vlan_group": lambda: db.list_dcim_records("vlan_group"),
     "rir": lambda: db.list_dcim_records("rir"),
-    "aggregate": db.list_aggregates_with_usage,
+    "aggregate": aggregates_with_usage,
     "component_template": lambda: db.list_dcim_records("component_template"),
 }
 

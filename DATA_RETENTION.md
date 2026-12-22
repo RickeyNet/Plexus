@@ -13,20 +13,28 @@ or the corresponding API endpoint without a restart.
 | Data class                       | Default retention | Configurable via                                              |
 |----------------------------------|-------------------|---------------------------------------------------------------|
 | Job history (completed jobs)     | 30 days           | `Settings > Authentication Provider > Job History Retention`  |
+| Command runs and their output (`command_runs`, `command_run_hosts`, `command_run_outputs`) | 30 days | The job history setting above, counted from the start of the run; pruned with the jobs. Output is stored as the device printed it and masked on reading. A run made for an alert (`alert_id`) is deleted with the alert instead |
+| State captures (`state_captures`, `state_capture_hosts`) | 30 days | The job history setting above, for those taken on demand. Those of a deployment are kept as long as the deployment and deleted with it |
 | **Raw flow records**             | **48 hours**      | `Settings > NetFlow > Retention (hours)` / `retention_hours`  |
-| Flow summaries (no longer written; older rows drain) | 30 days | `Settings > NetFlow > Summary retention (days)` / `summary_retention_days` |
-| Config backups                   | 90 days           | `Settings > Config Backup`                                    |
+| Hourly flow summaries (the flow views past the raw records) | 90 days | `Settings > NetFlow > Summary retention (days)` / `summary_retention_days`; old `flow_summaries` rows drain at the same age |
+| Config backups                   | 90 days           | `Settings > Config Backup`. A backup is stored when the configuration changed; the newest successful one older than that stays, as the one in force when the kept period starts |
 | Monitoring poll history          | 30 days           | `Settings > Monitoring`. A poll's interface, VPN and route details are stored only on the newest poll and where they changed (`docs/monitoring.md`, "Rules worth knowing") |
-| Monitoring alerts                | 90 days           | `Settings > Monitoring`                                       |
+| Monitoring alerts                | 90 days           | `Settings > Monitoring`. Resolved alerts are aged by when they closed; open and held ones are kept. An alert's notes, notices, escalation steps and show command output are removed with it |
+| Running state check results (`running_check_results`) | Newest only | One row per check and device, replaced at each run; deleted with the check or the device. The output of the device is not stored |
 | Interface error/discard events   | 90 days           | `Settings > Monitoring`                                       |
-| Interface time-series counters   | 35 days           | Fixed; a few days longer than a 31-day billing period (`docs/reports.md`, "How the figures are computed") |
+| Interface time-series counters (`interface_ts`) and their 30-minute rollups | 35 days | `Settings > Monitoring > Interface history > Per-poll samples (days)` (`interface_detail_retention_days`, 7 to 365); the default is a few days longer than a 31-day billing period (`docs/reports.md`, "How the figures are computed"). Day partitions past it are dropped whole |
+| Interface hourly history (`interface_ts_tiers`, tier `hourly`) | 60 days | `Settings > Monitoring > Interface history > Hourly history (days)` (`interface_hourly_retention_days`, 7 to 1095). Average, peak and 95th percentile per interface and hour; deleted with their host |
+| Interface daily history (`interface_ts_tiers`, tier `daily`) | 400 days | `Settings > Monitoring > Interface history > Daily history (days)` (`interface_daily_retention_days`, 30 to 3650). As the hourly history, per UTC day |
 | SLA / latency probe metrics      | 90 days           | `Settings > Monitoring`                                       |
 | Route snapshots                  | 30 days           | `Settings > Monitoring`                                       |
 | Route changes (`route_changes`)  | 30 days           | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per prefix added, withdrawn or changed between two route table reads of a host (VRF, prefix, protocol, next hops, distance and metric before and after; at most 5000 per read); deleted with their host. The current table is the host's newest route snapshot. Watched prefixes (`route_watches`) stay until removed and go with their host or group. See `docs/monitoring.md#route-table-monitoring` |
 | DHCP pool samples (`dhcp_pool_samples`) | 30 days | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per read of a pool: its size and used addresses; deleted with their pool. The pool's current state (`dhcp_pools`) stays while its source reports it and goes with its inventory host or IPAM DHCP server. See `docs/monitoring.md#dhcp-pool-utilization` |
 | Wireless AP samples (`wireless_ap_samples`) | 30 days | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per read of an access point: its client count and radios (band, channel, utilization, clients). The AP's state changes (`wireless_ap_transitions`, its uptime and outages) are kept for `sla_retention_days` (400 days), and an AP no read has listed for `retention_days` (`wireless_aps`) is deleted with its history; all go with their controller host. See `docs/monitoring.md#wireless-access-points` |
 | QoS class reads (`qos_snapshots`) | The newest read only | None. One row per host: its QoS classes with their rates at the last read (no history: the per-class history is metric samples and rollups, kept like every sample); replaced at each read, deleted when the host has no service policy, QoS monitoring is switched off, or the host is deleted. See `docs/monitoring.md#qos-policy-monitoring` |
+| Monitoring sweeps (`poll_sweeps`) | 30 days | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per sweep: its duration and host counts (due, polled, failed, backed off, late, remote). Each background loop's last pass (`loop_heartbeats`, one row per loop) is overwritten, never aged. See `docs/monitoring.md#system-health-is-plexus-itself-keeping-up` |
 | Path test runs (`path_test_runs`) | 30 days          | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per run with its hops (addresses, round trip times, loss, the inventory host of each address); deleted with their test. A test's settings, status and newest hops stay until it is deleted. See `docs/path-tests.md#retention` |
+| Saved path runs (`saved_path_runs`) | 30 days        | `Settings > Monitoring` (`retention_days`), after the run's result was last seen; pruned by the monitoring retention pass. One row per result that differs from the run before, and per run as of a past date, with its hops (devices, addresses, the rules and routes hit). The expected and the newest run of each path stay; all go with their path. See `docs/path-trace.md#saved-paths` |
+| Route tables (`route_snapshots`) | 30 days           | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per change of a host's table; the newest row older than that stays, as the table in force when the kept period starts |
 | Certificate replacements (`tls_certificate_changes`) | 400 days, at most 10 per certificate | `Settings > Monitoring` (`sla_retention_days`); pruned by the monitoring retention pass, and the oldest beyond 10 of a certificate when a new replacement is recorded. Old and new fingerprint, end date and issuer of a certificate replaced on a port; deleted with their certificate. See `docs/certificate-monitoring.md#retention` |
 | Certificates no longer served (`tls_certificates`, status `missing`) | 30 days after last seen | Fixed; pruned by the monitoring retention pass. The certificate inventory itself is current state (one row per checked port and per manual entry, public certificate fields only, never a key) and goes with its inventory host |
 | Linux agent reports (`server_agents`) | Latest health and latest posture per enrolled host | Replaced on each accepted report; deleted on revocation or inventory host deletion. Agent metric samples and alerts use normal monitoring retention. See `docs/linux-server-monitoring.md`. |
@@ -34,11 +42,14 @@ or the corresponding API endpoint without a restart.
 | Synthetic probe daily rollups (`synthetic_probe_daily`) | 400 days | `Settings > Monitoring` (`sla_retention_days`, 30 to 3650); pruned by the monitoring retention pass. Per probe and UTC day: checks, up checks, latency and loss sums |
 | Service status periods (`service_status_history`) | 400 days | `Settings > Monitoring` (`sla_retention_days`); pruned by the monitoring retention pass. The open period of each service is kept; deleted with their service |
 | Meraki alerts (resolved)         | 30 days           | `Settings > Monitoring` (`retention_days`); open alerts are kept |
-| SNMP trap / syslog events        | 30 days           | `Settings > Monitoring`                                       |
+| SNMP trap / syslog events        | 30 days           | `Settings > Monitoring > Syslog and trap retention (days)` (`event_retention_days`, 1 to 3650); pruned by the metrics retention pass. Each user's saved searches of Monitoring > Events (`event_saved_searches`: a name and the filters, no event content) stay until deleted and go with their user. See `docs/monitoring.md#events` |
 | Availability transitions (`availability_transitions`) | 400 days | `Settings > Monitoring` (`sla_retention_days`, the SLA rollup retention, 30 to 3650); pruned by the monitoring retention pass. The newest transition of each host/entity is kept however old: it holds the current state |
+| Host health changes (`host_health_transitions`) | 400 days | `Settings > Monitoring` (`sla_retention_days`); pruned by the monitoring retention pass. One row per change of a polled host's health state, with its top reason then (message, metric, value). The newest change older than the limit is kept per host: it holds the state the kept time starts with. Deleted with the host. See `docs/monitoring.md#health-reasons` |
 | Source status reads (`source_status_reads`) | The last read only | None. One row per topology source: when its last status read ran and last worked, its error, the warnings of refused calls and how many entities it read and changed; no vendor data (the states go to the availability tracker). Deleted with its source (`docs/monitoring.md`, "Source status reads") |
 | IP history (IPAM, closed rows)   | 365 days          | Fixed; pruned by the monitoring retention pass (`routes.database.prune_ip_history`). Open rows (current assignments) are kept |
-| Subnet utilization snapshots (`ipam_subnet_utilization`) | 365 days | Fixed; pruned by the monitoring retention pass (`routes.database.prune_subnet_utilization`), next to the closed IP history rows |
+| Subnet utilization snapshots (`ipam_subnet_utilization`) | 365 days | Fixed; pruned by the monitoring retention pass (`routes.database.prune_subnet_utilization`), next to the closed IP history rows. Taken on a schedule (default every 24 hours: one row per subnet and VRF a day; `PUT /api/ipam/snapshot-config` `interval_hours`, 1 to 168) and when an admin asks |
+| Discovery crawl finds (`discovery_crawl_finds`) | 30 days unseen, while to review | None. One row per address the CDP / LLDP crawl found outside the inventory (name, platform, the device and interface it was seen from). A find still to review is deleted when no crawl has seen it for 30 days or the inventory gains its address; added and dismissed finds stay until deleted with the database. See `docs/discovery.md#crawl-from-seed-devices` |
+| Subnet fill alert levels (`ipam_subnet_alerts`) | While the alert is open | None. One row per IPAM subnet and VRF in a fill alert: its level, why, in-use percent and forecast days at the last snapshot pass; deleted when the alert resolves. See `docs/ipam.md#fill-alerts` |
 | **Cloud flow records**           | **48 hours**      | Shares `flow_records` + NetFlow `retention_hours`; pruned by the cloud flow sync loop even when the NetFlow collector is disabled |
 | **Cloud traffic metrics**        | **7 days (168h)** | `PUT /api/cloud/traffic-sync/config` `retention_hours`; pruned by the cloud traffic sync loop |
 | Webhook delivery log (`webhook_deliveries`) | 30 days | `APP_WEBHOOK_DELIVERY_RETENTION_DAYS` (env, minimum 1); pruned hourly by the webhook dispatcher. Deleting a webhook deletes its log. See `docs/webhooks.md` |
@@ -47,6 +58,7 @@ or the corresponding API endpoint without a restart.
 | SNMP trap receiver engine and SNMPv3 replay record (`snmp_local_engine`, `snmpv3_replay_state`) | Engine: one row, kept. Replay record: the 4096 most recently seen sender engines | None. The engine ID and boots counter must survive restarts (SNMPv3 informs). The replay record (per source address and sender engine ID: boots, engine time, when seen; no message content) is written at most once a minute and at shutdown, and older rows are deleted beyond the newest 4096. See `docs/snmp-traps.md` |
 | Polled health check memory (`health_memory`) | While remembered: neighbors seen healthy 24 hours, HA units seen OK and cluster sizes 7 days after last seen; rows pending the two-poll rule and HA roles until they change; BGP peers seen established until the host is deleted; the last QoS read's counters and drop counts, and spanning tree change counters and storm counts, while the poll keeps them, and ignored and deleted at the first load after a start when older than three poll intervals | None. Per host: peers, neighbors and HA units seen working (name, when last seen), rows not healthy at the last poll, HA roles, QoS class counters (interface policy and class path, byte and packet counts) and spanning tree change counts; no device output. Written when it changes (last seen at most once an hour), expired rows deleted when the poll forgets them or at the first load after a start; deleted with the host. See `docs/monitoring.md#bgp-peers-and-ospf-neighbors` |
 | Critical interface flags (`critical_interfaces`) | As long as the host | None. Per host: the interface names an operator flagged as critical, who flagged them and when; no device output. A flag removed through the API is deleted at once; all are deleted with the host. See `docs/monitoring.md#critical-interfaces-and-per-interface-rules` |
+| Known MAC addresses (`mac_known_addresses`) | Kept; not pruned automatically | None. One row per MAC address, switch (or Meraki network) and VLAN with the time it was first seen: how the new-address rules know an address. Deleted with the inventory host or the Meraki organization. Watched addresses (`mac_watches`) and new-address rules (`mac_new_rules`) stay until removed; the first read and last use of each switch port (`switch_port_use`, one row per port) go with their host. See `docs/network-tools.md#new-addresses` |
 | Hardware components and their history (`hardware_components`, `hardware_component_events`, `hardware_collection_state`) | Kept; not pruned automatically | None. A host's components (present, missing and removed) and its collection state are deleted with the host; its history events are kept after the host is deleted (host link cleared, hostname kept) so a serial can still be traced. See `docs/hardware-inventory.md` |
 
 Minimums are enforced at the API layer (e.g. job history can't go below
@@ -55,27 +67,33 @@ keep more rows.
 
 ## NetFlow / sFlow / IPFIX
 
-The flow collector writes two tables:
+The flow collector writes these tables:
 
 - **`flow_records`** - one row per decoded flow record (NetFlow v5/v9,
   IPFIX, or sFlow sample). High write volume. Default retention is
   **48 hours**.
+- **`flow_hourly`** - per exporter and hour, the 50 busiest groups of
+  each flow view (talkers, applications, conversations, DSCP, AS,
+  interfaces, total). Kept **90 days** (`summary_retention_days`).
+- **`flow_applications`** (names exporters sent), **`flow_app_definitions`**
+  and **`flow_alert_rules`** - small; kept until removed.
 - **`flow_summaries`** - hourly global top-50 lists an older release
-  wrote. Nothing writes or reads them now: they had no host dimension (so
-  the object scope could not apply), no interfaces or timeline, and a top
-  50 per hour does not add up to the top N of a longer window. The table
-  stays; old rows are deleted at `summary_retention_days` (**30 days**).
+  wrote. Nothing writes or reads them now; old rows are deleted at
+  `summary_retention_days`.
 
 The upkeep loop runs hourly while the collector is enabled. Each cycle it:
 
 1. Re-reads the exporter cache.
-2. Deletes `flow_records` older than `retention_hours`.
-3. Deletes `flow_summaries` written more than `summary_retention_days`
-   ago.
+2. Writes the `flow_hourly` rows of the hours that ended since the last
+   cycle (back to `retention_hours`).
+3. Deletes `flow_records` older than `retention_hours`.
+4. Deletes `flow_hourly` and `flow_summaries` rows older than
+   `summary_retention_days`.
 
-The flow views (Traffic Analysis, a device's Flow tab, the cloud flow tab)
-aggregate `flow_records` directly, one pass per view, so they cover at most
-`retention_hours`.
+The flow views (Traffic Analysis, a device's Flow tab) aggregate
+`flow_records` directly, one pass per view, for a window within
+`retention_hours`, and `flow_hourly` past it (see
+`docs/flow-collector.md#retention`).
 
 If you need longer raw-flow retention (e.g. for security forensics) you
 can bump `retention_hours` - flow record rows are small but volume scales
@@ -114,7 +132,8 @@ fast to range-scan:
 
 - **`metric_samples`** (every poll's metric values, kept **48 hours**) and
   **`interface_ts`** (per-poll interface counters and rates, kept
-  **35 days**) store `sampled_at` as `TIMESTAMPTZ` (8 bytes in the row and
+  **35 days** by default, the `interface_detail_retention_days` setting)
+  store `sampled_at` as `TIMESTAMPTZ` (8 bytes in the row and
   in each of their time indexes, instead of about 29 as text). The
   application reads and writes it as the same UTC text as before
   (`2026-01-02 03:04:05.123456+00`).
@@ -132,6 +151,18 @@ migration 0177".
 Retention deletes on these tables run in chunks through the time index
 (`idx_metric_samples_sampled_at`, `idx_interface_ts_sampled_at`,
 `idx_flow_received`).
+
+**`interface_ts` is partitioned by day** (migration 0200): one partition
+per UTC day (`interface_ts_pYYYYMMDD`), created from the first day of the
+retention to three days ahead, and `interface_ts_default` for a row no day
+partition holds. Its key is `(id, sampled_at)`. Retention drops each day
+partition that ended before the cutoff; only the day that holds the cutoff
+and the default partition are deleted row by row. Creating or dropping a
+partition waits at most two seconds for the table lock and is retried on
+the next pass otherwise. The upgrade to migration 0200 swaps the table the
+way migration 0144 did (below): the old one is renamed
+`interface_ts_pre0144` and its rows move into the partitioned table in the
+background, so the startup takes moments whatever the table size.
 
 **Upgrading from a release before migration 0144.** The migration does not
 rewrite the tables at startup: it renames each one to `<table>_pre0144`
@@ -172,6 +203,17 @@ background, newest first, in two-hour steps for up to ten seconds a minute
 restart and does not roll up a bucket older than the 0144 swap while that
 history is still moving.
 
+**Interface tiers.** `interface_ts_tiers` (migration 0200) holds one row
+per tier (`hourly`, `daily`), host, interface and bucket: the sample count
+and, for the in rate, the out rate and utilization, the count of samples
+that had it, its average, maximum and 95th percentile
+(`percentile_cont(0.95)` of the samples). `interface_ts_tier_coverage`
+records how far each tier is written. The metrics engine writes a bucket
+about five minutes after it closes, from the raw samples; after an upgrade
+it starts at the oldest kept samples once the history move has finished and
+works forward for up to ten seconds a minute. Each tier is pruned in the
+metrics retention pass by its setting; deleting a host deletes its rows.
+
 ## Cloud visibility data
 
 Cloud flow-log pulls (AWS CloudWatch Logs, Azure NSG blobs, GCP Cloud
@@ -203,7 +245,11 @@ Minimum retention: **30 days**. The Settings UI clamps anything lower to
 
 These follow the same shape: a background cleanup task runs periodically
 and deletes rows older than the retention window. Defaults are listed in
-the table above. All are tunable from the Settings UI under the relevant
+the table above. The monitoring retention pass is its own background job
+(`monitoring_retention`, apart from the poll sweep): five minutes after
+start, then every `retention_interval_seconds` (an hour), one app process
+per interval when several share the database; each table is pruned on its
+own, so one failed delete does not stop the others. All are tunable from the Settings UI under the relevant
 section (Monitoring, Config Backup, etc.).
 
 ## Encryption-at-rest considerations

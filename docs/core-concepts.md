@@ -34,13 +34,29 @@ HTTP 400).
   delete its sub-groups or move them to another parent first.
 
 #### Host details panel
-Click a host's row on the Inventory page (not its checkbox or buttons) to
-open its details beside the groups. The panel stays in view while the
-groups scroll, and holds:
+With Monitoring access, select a host's name on the Inventory page to open
+its device **Overview** directly. Select elsewhere on the row (not a checkbox,
+button or link), or focus the row and press Enter, to open the inventory details
+beside the groups. The panel stays in view while the groups scroll, and holds:
 
 - **Open device page**, **Show on map** and **Edit**. **Show on map** opens
   the Topology map zoomed in on the device with its details pane open
   (`/topology?host=<id>`); a device the map's filters leave out is reported.
+  The map keeps its inventory group, layout, overlays and the device whose
+  details are open in the address (`?group=`, `?layout=`, `?overlay=util,stp,status`,
+  `?host=`), so a reload or a copied link opens the same view; `/topology?host=<id>&neighbors=1`
+  (the device page's **Show on map**) also lights the device and the devices linked to it on
+  the drawn map and dims the rest (**Clear** removes it; a device with no drawn link says so,
+  and one the account cannot see or the filters leave out is reported, nothing is lit); a group you may
+  not see, or a value the map does not know, opens the default. **Save view**
+  keeps the current group, layout and overlays under a name for your account only
+  (pick it from **Saved views** to apply it, delete it with the bin button; up to 50, the
+  same name replaces one); nobody else sees or changes your views. Dragged node
+  positions stay one shared layout under every view.
+- Its monitoring state (**OK**, **Warning**, **Critical**, **Down**,
+  **Unreachable**), for users with monitoring: the badge opens the device
+  page, whose health header lists every reason it is flagged, and the worst
+  reason is one line with a link to its alert, interface or certificate.
 - The device's newest poll (liveness, CPU, memory, interfaces, uptime).
 - Its inventory record: platform, model, serial, software, site, tenant,
   VRF, VLAN, role, lifecycle status, tags and custom fields.

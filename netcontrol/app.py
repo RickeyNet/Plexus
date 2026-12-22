@@ -41,22 +41,43 @@ import asyncpg
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
 
-from netcontrol import authz_cache, idle_accounts, ldap_recheck, listener_sources, password_hashing, syslog_tls
+from netcontrol import (
+    authz_cache,
+    host_health,
+    idle_accounts,
+    incidents,
+    ldap_recheck,
+    listener_sources,
+    password_hashing,
+    poller_health,
+    status_poll,
+    syslog_tls,
+)
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
 from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_pools
+from netcontrol.discovery_crawl import LOOP_NAME as discovery_crawl_loop_name, discovery_crawl_loop
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
+from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
-from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
-from netcontrol.object_scope import request_scope
+from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
+from netcontrol.object_scope import readable_host_ids, request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
-from netcontrol.routes import notification_channels, object_changes, siem_forwarder, webhooks
+from netcontrol.routes import (
+    alert_commands,
+    global_search,
+    notification_channels,
+    object_changes,
+    running_checks,
+    siem_forwarder,
+    webhooks,
+)
 from netcontrol.routes.admin import (
     AdminAccessGroupCreateRequest,
     AdminAccessGroupUpdateRequest,
@@ -82,6 +103,7 @@ from netcontrol.routes.admin_updates import (
     read_update_notice,
     router as admin_updates_router,
 )
+from netcontrol.routes.alert_inbound import WEBHOOK_PATHS as ALERT_INBOUND_PATHS, router as alert_inbound_router
 from netcontrol.routes.ansible_inventory import (
     router as ansible_inventory_router,
 )
@@ -134,6 +156,7 @@ from netcontrol.routes.cloud_visibility import (
     persist_cloud_traffic_sync_status,
     router as cloud_visibility_router,
 )
+from netcontrol.routes.command_runs import router as command_runs_router
 from netcontrol.routes.compliance import (
     ComplianceAssignmentCreate,
     ComplianceAssignmentUpdate,
@@ -195,7 +218,19 @@ from netcontrol.routes.device_model import (
 from netcontrol.routes.dhcp import router as dhcp_router, sync_dhcp_server
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
+from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
+from netcontrol.routes.endpoint_tracking import (
+    LOOP_NAME as mac_tracking_loop_name,
+    admin_router as endpoint_tracking_admin_router,
+    mac_tracking_loop,
+    router as endpoint_tracking_router,
+)
+from netcontrol.routes.escalation_policies import (
+    admin_router as escalation_policies_admin_router,
+    router as escalation_policies_router,
+)
+from netcontrol.routes.event_viewer import router as event_viewer_router
 from netcontrol.routes.export_templates import (
     admin_router as export_templates_admin_router,
     router as export_templates_router,
@@ -214,6 +249,7 @@ from netcontrol.routes.flow_collector import (
     start_flow_collector,
     stop_flow_collector,
 )
+from netcontrol.routes.geo_aps import router as geo_aps_router
 from netcontrol.routes.geolocation import router as geolocation_router
 from netcontrol.routes.git_sources import git_sources_loop, router as git_sources_router
 from netcontrol.routes.graph_export import router as graph_export_router
@@ -254,7 +290,7 @@ from netcontrol.routes.inventory import (
     router as inventory_router,
 )
 from netcontrol.routes.inventory_collection import router as inventory_collection_router
-from netcontrol.routes.ipam import router as ipam_router
+from netcontrol.routes.ipam import SYNC_WAKE as ipam_sync_wake, router as ipam_router
 from netcontrol.routes.ipam_adapters import IpamAdapterError, collect_ipam_snapshot
 from netcontrol.routes.ipam_model import admin_router as ipam_model_admin_router, router as ipam_model_router
 from netcontrol.routes.jobs import (
@@ -301,20 +337,27 @@ from netcontrol.routes.metrics_engine import (
     flush_v3_state,
     router as metrics_engine_router,
     stop_receivers,
+    stop_telemetry_receiver,
 )
 from netcontrol.routes.monitoring import (
+    LOOP_BASELINE,
+    LOOP_ESCALATION,
+    LOOP_RETENTION,
+    LOOP_SLA,
     _alert_escalation_loop,
     _baseline_computation_loop,
     _check_threshold,
     _evaluate_alerts_for_poll,
     _metric_value_from_poll,
     _monitoring_poll_loop,
+    _monitoring_retention_loop,
     _poll_host_monitoring,
     _run_alert_escalation,
     _run_monitoring_poll_once,
     _sla_rollup_loop,
     admin_router as monitoring_admin_router,
     annotate_host_reachability,
+    annotate_interface_down_scope,
     router as monitoring_router,
 )
 from netcontrol.routes.network_objects import (
@@ -360,6 +403,7 @@ from netcontrol.routes.reporting import (
     oid_profiles_router,
     router as reporting_router,
 )
+from netcontrol.routes.rest_pollers import admin_router as rest_pollers_admin_router, router as rest_pollers_router
 from netcontrol.routes.risk_analysis import (
     _CRITICAL_PATTERNS,
     RiskAnalysisRequest,
@@ -371,6 +415,7 @@ from netcontrol.routes.risk_analysis import (
 )
 from netcontrol.routes.route_monitoring import router as route_monitoring_router
 from netcontrol.routes.routing import router as routing_router
+from netcontrol.routes.saved_paths import router as saved_paths_router, saved_path_loop
 from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
 from netcontrol.routes.secrets_providers import router as secrets_providers_router
@@ -398,6 +443,7 @@ from netcontrol.routes.snmp import (
 )
 from netcontrol.routes.software import _software_refresh_loop, router as software_router
 from netcontrol.routes.source_import import router as source_import_router
+from netcontrol.routes.state_captures import router as state_captures_router
 from netcontrol.routes.sync import admin_router as sync_admin_router, router as sync_router
 from netcontrol.routes.synthetic_probes import (
     admin_router as synthetic_probes_admin_router,
@@ -422,6 +468,7 @@ from netcontrol.routes.topology import (
     router as topology_router,
 )
 from netcontrol.routes.topology_availability import dashboard_topology_summary
+from netcontrol.routes.topology_views import router as topology_views_router
 from netcontrol.routes.upgrades import (
     init_upgrades,
     rehydrate_scheduled_upgrades,
@@ -440,7 +487,13 @@ from netcontrol.routes.virtualization import (
 )
 from netcontrol.routes.wireless import router as wireless_router
 from netcontrol.sample_history import sample_history_move_loop
-from netcontrol.scoped_dashboard import critical_open_alert_count, dashboard_for_caller, scoped_dashboard_data
+from netcontrol.schedule_wake import run_on_schedule
+from netcontrol.scoped_dashboard import (
+    critical_open_alert_count,
+    dashboard_for_caller,
+    scoped_dashboard_data,
+    split_unpolled,
+)
 from netcontrol.sso import safe_next
 from netcontrol.sync.runner import sync_jobs_loop
 
@@ -1013,6 +1066,9 @@ WEBHOOK_PATHS = frozenset({MERAKI_WEBHOOK_PATH}) | CHATOPS_WEBHOOK_PATHS
 # The remote poller API (netcontrol/routes/remote_pollers.py) is handled the
 # same way: each route authenticates a poller token itself, never a session.
 WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH}
+# PagerDuty, ServiceNow and Jira acknowledge / resolve alerts: each message is
+# signed with a notification channel's inbound secret.
+WEBHOOK_PATHS |= ALERT_INBOUND_PATHS
 # Webhook deliveries per rate-limit window per source IP. Meraki bursts when
 # many devices alert at once, so this is above the anonymous write limit.
 WEBHOOK_RATE_LIMIT_MAX = 600
@@ -1293,6 +1349,12 @@ async def _cleanup_expired_jobs() -> int:
     if deleted:
         LOGGER.info("Deleted %s expired job(s) older than %s day(s)", deleted, retention_days)
         increment_metric("jobs.retention.deleted")
+    runs = await db.delete_expired_command_runs(retention_days)
+    if runs:
+        LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
+    captures = await db.delete_expired_state_captures(retention_days)
+    if captures:
+        LOGGER.info("Deleted %s expired state capture(s) older than %s day(s)", captures, retention_days)
     return deleted
 
 
@@ -1359,6 +1421,7 @@ async def _load_persisted_security_settings():
     group_snmp_assignments = await db.get_auth_setting("group_snmp_assignments")
     topology_discovery = await db.get_auth_setting("topology_discovery")
     topology_stp_discovery = await db.get_auth_setting("topology_stp_discovery")
+    mac_tracking = await db.get_auth_setting("mac_tracking")
     state.LOGIN_RULES = _sanitize_login_rules(login_rules)
     state.AUTH_CONFIG = _sanitize_auth_config(state._stored_auth_config(auth_config))
     state.DISCOVERY_SYNC_CONFIG = _sanitize_discovery_sync_config(discovery_sync)
@@ -1368,6 +1431,7 @@ async def _load_persisted_security_settings():
     state.GROUP_SNMP_ASSIGNMENTS = _sanitize_group_snmp_assignments(group_snmp_assignments)
     state.TOPOLOGY_DISCOVERY_CONFIG = _sanitize_topology_discovery_config(topology_discovery)
     state.STP_DISCOVERY_CONFIG = _sanitize_stp_discovery_config(topology_stp_discovery)
+    state.MAC_TRACKING_CONFIG = state._sanitize_mac_tracking_config(mac_tracking)
     config_drift_check = await db.get_auth_setting("config_drift_check")
     state.CONFIG_DRIFT_CHECK_CONFIG = _sanitize_config_drift_check_config(config_drift_check)
     compliance_check = await db.get_auth_setting("compliance_check")
@@ -1393,9 +1457,11 @@ async def _load_persisted_security_settings():
         state.NOTIFICATION_DEFAULT_CHANNEL_IDS = [
             str(c).strip() for c in (notify_raw.get("default_channel_ids") or []) if str(c).strip() in valid_ids
         ]
+        state.NOTIFICATION_ROUTES = notification_channels.sanitize_routes(notify_raw.get("routes"), valid_ids)
     else:
         state.NOTIFICATION_CHANNELS = []
         state.NOTIFICATION_DEFAULT_CHANNEL_IDS = []
+        state.NOTIFICATION_ROUTES = []
     cloud_flow_sync = await db.get_auth_setting("cloud_flow_sync")
     state.CLOUD_FLOW_SYNC_CONFIG = _sanitize_cloud_flow_sync_config(cloud_flow_sync)
     cloud_flow_sync_status = await db.get_auth_setting("cloud_flow_sync_status")
@@ -1408,6 +1474,12 @@ async def _load_persisted_security_settings():
     state.CLOUD_DISCOVERY_SYNC_CONFIG = state._sanitize_cloud_discovery_sync_config(cloud_discovery_sync)
     source_collection_sync = await db.get_auth_setting("source_collection_sync")
     state.SOURCE_COLLECTION_SYNC_CONFIG = state._sanitize_source_collection_sync_config(source_collection_sync)
+    ipam_sync = await db.get_auth_setting("ipam_sync")
+    state.IPAM_SYNC_CONFIG = state._sanitize_ipam_sync_config(ipam_sync)
+    ipam_snapshot = await db.get_auth_setting("ipam_snapshot")
+    state.IPAM_SNAPSHOT_CONFIG = state._sanitize_ipam_snapshot_config(ipam_snapshot)
+    discovery_crawl = await db.get_auth_setting("discovery_crawl")
+    state.DISCOVERY_CRAWL_CONFIG = state._sanitize_discovery_crawl_config(discovery_crawl)
     meraki_alerts_config = await db.get_auth_setting("meraki_alerts")
     state.MERAKI_ALERTS_CONFIG = state._sanitize_meraki_alerts_config(meraki_alerts_config)
     await load_meraki_alert_status()
@@ -1515,56 +1587,69 @@ async def require_admin(request: Request, response: Response = None):
 
 
 async def _ipam_sync_loop() -> None:
-    """Periodically sync all enabled external IPAM sources."""
-    while True:
-        cfg = state.IPAM_SYNC_CONFIG
-        interval = max(state.IPAM_SYNC_MIN_INTERVAL, int(cfg.get("interval_seconds", 1800)))
-        await asyncio.sleep(interval)
-        if not cfg.get("enabled"):
+    """Sync all enabled external IPAM sources every ``interval_seconds`` of
+    ``state.IPAM_SYNC_CONFIG``. A schedule change (``wake_ipam_sync``) wakes
+    the wait, which is then measured again from the last pass: a shorter
+    interval that has already passed runs at once (``run_on_schedule``)."""
+    await run_on_schedule(
+        ipam_sync_wake,
+        lambda: max(state.IPAM_SYNC_MIN_INTERVAL, int(state.IPAM_SYNC_CONFIG.get("interval_seconds", 1800))),
+        lambda: bool(state.IPAM_SYNC_CONFIG.get("enabled")),
+        lambda: _ipam_sync_pass(),
+        name=_IPAM_SYNC_LOOP_NAME,
+    )
+
+
+# The IPAM sync loop's heartbeat name (System health, ``poller_health``).
+_IPAM_SYNC_LOOP_NAME = "IPAM sync"
+
+
+async def _ipam_sync_pass() -> None:
+    """One scheduled sync of every enabled external IPAM source; a failing
+    source is recorded and the others still sync."""
+    try:
+        sources = await db.list_ipam_sources(enabled_only=True)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGGER.warning("IPAM sync loop: failed to list sources: %s", type(exc).__name__)
+        return
+    for source in sources:
+        source_id = source.get("id")
+        # An OPNsense collection fills its own source: never synced here.
+        if not source_id or is_collection_fed(source.get("provider")):
             continue
         try:
-            sources = await db.list_ipam_sources(enabled_only=True)
+            auth_config = await db.get_ipam_source_auth_config(source_id)
+            snapshot = await collect_ipam_snapshot(source, auth_config)
+            await db.replace_ipam_source_snapshot(
+                source_id,
+                prefixes=snapshot.get("prefixes") or [],
+                allocations=snapshot.get("allocations") or [],
+                sync_status="success",
+                sync_message=(
+                    f"Scheduled sync: {int(snapshot.get('summary', {}).get('prefix_count', 0))} subnets, "
+                    f"{int(snapshot.get('summary', {}).get('allocation_count', 0))} allocations"
+                ),
+            )
+            LOGGER.info(
+                "IPAM scheduled sync: source_id=%s provider=%s success",
+                source_id,
+                source.get("provider", ""),
+            )
         except asyncio.CancelledError:
             raise
+        except IpamAdapterError as exc:
+            LOGGER.warning("IPAM scheduled sync: source_id=%s adapter error: %s", source_id, exc)
+            await _record_sync_status(
+                db.set_ipam_source_sync_status(source_id, status="error", message=str(exc)), "IPAM scheduled sync"
+            )
         except Exception as exc:
-            LOGGER.warning("IPAM sync loop: failed to list sources: %s", type(exc).__name__)
-            continue
-        for source in sources:
-            source_id = source.get("id")
-            # An OPNsense collection fills its own source: never synced here.
-            if not source_id or is_collection_fed(source.get("provider")):
-                continue
-            try:
-                auth_config = await db.get_ipam_source_auth_config(source_id)
-                snapshot = await collect_ipam_snapshot(source, auth_config)
-                await db.replace_ipam_source_snapshot(
-                    source_id,
-                    prefixes=snapshot.get("prefixes") or [],
-                    allocations=snapshot.get("allocations") or [],
-                    sync_status="success",
-                    sync_message=(
-                        f"Scheduled sync: {int(snapshot.get('summary', {}).get('prefix_count', 0))} subnets, "
-                        f"{int(snapshot.get('summary', {}).get('allocation_count', 0))} allocations"
-                    ),
-                )
-                LOGGER.info(
-                    "IPAM scheduled sync: source_id=%s provider=%s success",
-                    source_id,
-                    source.get("provider", ""),
-                )
-            except asyncio.CancelledError:
-                raise
-            except IpamAdapterError as exc:
-                LOGGER.warning("IPAM scheduled sync: source_id=%s adapter error: %s", source_id, exc)
-                await _record_sync_status(
-                    db.set_ipam_source_sync_status(source_id, status="error", message=str(exc)), "IPAM scheduled sync"
-                )
-            except Exception as exc:
-                LOGGER.warning("IPAM scheduled sync: source_id=%s error: %s", source_id, type(exc).__name__)
-                await _record_sync_status(
-                    db.set_ipam_source_sync_status(source_id, status="error", message="Scheduled sync failed"),
-                    "IPAM scheduled sync",
-                )
+            LOGGER.warning("IPAM scheduled sync: source_id=%s error: %s", source_id, type(exc).__name__)
+            await _record_sync_status(
+                db.set_ipam_source_sync_status(source_id, status="error", message="Scheduled sync failed"),
+                "IPAM scheduled sync",
+            )
 
 
 async def _dhcp_sync_loop() -> None:
@@ -1585,7 +1670,8 @@ async def _dhcp_sync_loop() -> None:
         for server in servers:
             server_id = server.get("id")
             if not server_id or is_collection_fed(server.get("provider")):
-                # An OPNsense firewall's leases arrive with its topology collection.
+                # An OPNsense firewall's or Cato account's leases arrive with
+                # its topology collection.
                 continue
             try:
                 auth_config = await db.get_dhcp_server_auth_config(server_id)
@@ -1914,6 +2000,15 @@ async def _start_jittered(loop_fn) -> None:
 _mcp_app, _run_mcp = build_mcp_app()
 
 
+async def _on_alert_raised(alert: dict) -> None:
+    """What a new alert starts on its device; one that fails stops no other."""
+    for hook in (alert_commands.on_alert_raised, running_checks.on_alert_raised):
+        try:
+            await hook(alert)
+        except Exception as exc:  # noqa: BLE001 - the alert itself is stored already
+            LOGGER.warning("alert %s: %s failed: %s", alert.get("alert_id"), hook.__module__, type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize DB and seed on startup."""
@@ -2030,11 +2125,16 @@ async def lifespan(app: FastAPI):
             _stp_discovery_loop,
             _config_drift_check_loop,
             _mac_move_retention_loop,
+            mac_tracking_loop,
             _config_backup_loop,
             _compliance_check_loop,
             _monitoring_poll_loop,
+            status_poll.status_poll_loop,
+            _monitoring_retention_loop,
             path_test_loop,
+            saved_path_loop,
             probe_scheduler_loop,
+            running_checks.running_check_loop,
             certificate_scan_loop,
             server_agent_loop,
             service_evaluation_loop,
@@ -2042,6 +2142,7 @@ async def lifespan(app: FastAPI):
             _alert_escalation_loop,
             _baseline_computation_loop,
             _sla_rollup_loop,
+            poller_health.poller_watchdog_loop,
             _downsampling_loop,
             _rate_limit_cleanup_loop,
             _report_scheduler_loop,
@@ -2057,6 +2158,8 @@ async def lifespan(app: FastAPI):
             _idle_accounts_loop,
             federation_sync_loop,
             _ipam_sync_loop,
+            ipam_snapshot_loop,
+            discovery_crawl_loop,
             _dhcp_sync_loop,
             _software_refresh_loop,
             lab_runtime_ttl_loop,
@@ -2074,6 +2177,27 @@ async def lifespan(app: FastAPI):
     ]
     for task in background_tasks:
         task.add_done_callback(_on_background_loop_done)
+    # Settings > System > System health lists them: running, or died and why,
+    # each with the heartbeat its loop reports its passes under.
+    poller_health.register_tasks(
+        background_tasks,
+        reports_as={
+            loop.__name__: heartbeat
+            for loop, heartbeat in (
+                (_monitoring_poll_loop, poller_health.LOOP_POLL),
+                (poller_health.poller_watchdog_loop, poller_health.LOOP_WATCHDOG),
+                (_monitoring_retention_loop, LOOP_RETENTION),
+                (_baseline_computation_loop, LOOP_BASELINE),
+                (_alert_escalation_loop, LOOP_ESCALATION),
+                (_sla_rollup_loop, LOOP_SLA),
+                (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
+                (ipam_snapshot_loop, ipam_snapshot_loop_name),
+                (discovery_crawl_loop, discovery_crawl_loop_name),
+                (mac_tracking_loop, mac_tracking_loop_name),
+                (status_poll.status_poll_loop, status_poll.LOOP_NAME),
+            )
+        },
+    )
 
     # SIEM forwarder: start the per-sink dispatcher tasks and register the
     # hook that fans audit events out to them. Done before the rest of the
@@ -2085,12 +2209,19 @@ async def lifespan(app: FastAPI):
         LOGGER.warning("siem_forwarder: startup failed: %s", type(exc).__name__)
 
     # Notification channels: start the per-channel dispatcher tasks and
-    # register the hook that fans newly created monitoring alerts out to them.
+    # register the hooks that fan newly created monitoring alerts, and the
+    # recovery of those with a subject, out to them.
     try:
         await notification_channels.start_dispatcher(
-            state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS
+            state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS, state.NOTIFICATION_ROUTES
         )
         db.set_alert_created_hook(notification_channels.on_alert_created)
+        db.set_alert_resolved_hook(notification_channels.on_alert_resolved)
+        # One incident for one event: each new alert is grouped before its notice.
+        db.set_alert_grouping_hook(incidents.group_new_alert)
+        # The show commands of a new alert, when the setting is on, and the
+        # running state checks that name it.
+        db.set_alert_raised_hook(_on_alert_raised)
     except Exception as exc:
         LOGGER.warning("notification_channels: startup failed: %s", type(exc).__name__)
 
@@ -2197,12 +2328,19 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             LOGGER.warning("event receivers: shutdown failed: %s", type(exc).__name__)
         try:
+            await stop_telemetry_receiver()
+        except Exception as exc:
+            LOGGER.warning("telemetry receiver: shutdown failed: %s", type(exc).__name__)
+        try:
             db.set_audit_event_hook(None)
             await siem_forwarder.stop_dispatcher()
         except Exception as exc:
             LOGGER.warning("siem_forwarder: shutdown failed: %s", type(exc).__name__)
         try:
             db.set_alert_created_hook(None)
+            db.set_alert_resolved_hook(None)
+            db.set_alert_grouping_hook(None)
+            db.set_alert_raised_hook(None)
             await notification_channels.stop_dispatcher()
         except Exception as exc:
             LOGGER.warning("notification_channels: shutdown failed: %s", type(exc).__name__)
@@ -2775,17 +2913,24 @@ async def _build_dashboard() -> JsonPayload:
         db.get_all_jobs(limit=5),
         db.get_all_groups(),
         db.get_monitoring_summary(),
-        # The whole polled fleet: the dashboard's health figures cover every host.
-        db.get_latest_monitoring_polls(limit=None),
+        # The whole fleet: the dashboard's health figures cover every polled
+        # host; a host never polled is split off below (``unpolled_devices``).
+        db.get_latest_monitoring_polls(limit=None, all_hosts=True),
         db.get_monitoring_alerts(acknowledged=False, limit=50),
         critical_open_alert_count(),
         dashboard_topology_summary(),
     )
+    latest_polls, unpolled = split_unpolled(latest_polls)
+    unpolled_devices = await unpolled_dashboard_rows(unpolled)
     # Down since when, and behind which down host (the Availability panel).
     await annotate_host_reachability(latest_polls, {})
+    # Each host's state, top reason and open alert count.
+    await host_health.annotate_rows(latest_polls, None)
     # Monitoring modes: an ``off`` host is not counted, a ``source`` host's
     # state is its topology entity's (netcontrol.monitored_hosts).
     latest_polls = await apply_monitoring_modes(latest_polls)
+    # The down interfaces the alert scope setting counts, per host.
+    monitoring["interface_down_alert_scope"] = await annotate_interface_down_scope(latest_polls)
     return JsonPayload(
         {
             "stats": stats,
@@ -2793,6 +2938,7 @@ async def _build_dashboard() -> JsonPayload:
             "groups": groups,
             "monitoring": monitoring,
             "device_health": latest_polls,
+            "unpolled_devices": unpolled_devices,
             "open_alerts": alerts,
             # Every critical open alert; ``open_alerts`` lists the newest 50.
             "critical_open_alerts": critical_alerts,
@@ -2810,7 +2956,10 @@ async def dashboard(request: Request) -> dict:
         data = await scoped_dashboard_data(scope, username)
         # Names only the down hosts of the caller's own groups.
         await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
+        await host_health.annotate_rows(data["device_health"], await readable_host_ids(scope))
         data["device_health"] = await apply_monitoring_modes(data["device_health"], group_ids=scope.read_groups)
+        data["unpolled_devices"] = await unpolled_dashboard_rows(data.pop("_unpolled"), group_ids=scope.read_groups)
+        data["monitoring"]["interface_down_alert_scope"] = await annotate_interface_down_scope(data["device_health"])
     else:
         cached = await _dashboard_cache.get_or_build(_DASHBOARD_KEY, _build_dashboard)
         if await caller_features(request) is None:
@@ -2844,6 +2993,21 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
+# Command runner: reading runs needs jobs, starting one jobs.write.
+app.include_router(
+    command_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# An alert's show commands: reading them needs monitoring and jobs, running
+# them jobs.write.
+app.include_router(
+    alert_commands.router,
+    dependencies=[
+        Depends(require_auth),
+        Depends(require_feature("monitoring")),
+        Depends(require_feature_method("jobs")),
+    ],
+)
 # Inventory + admin
 app.include_router(
     inventory_router,
@@ -2870,6 +3034,7 @@ app.include_router(remote_poller_api_router)
 app.include_router(server_agents_admin_router, dependencies=[Depends(require_admin)])
 # Vendor security feeds of the server-side Linux package CVE check (docs/os-cve-feeds.md).
 app.include_router(os_cve_feeds_router, dependencies=[Depends(require_admin)])
+app.include_router(discovery_crawl_router, dependencies=[Depends(require_admin)])
 app.include_router(server_agent_ingest_router)
 # Hardware components with serials and their history (docs/hardware-inventory.md):
 # read with inventory, the on-demand SNMP read with inventory.write.
@@ -2984,6 +3149,8 @@ app.include_router(virtualization_admin_router, dependencies=[Depends(require_ad
 # its REST routes (checked per type in the router), scoped callers see only
 # the hosts, groups and backups of their inventory groups.
 app.include_router(object_changes.router, dependencies=[Depends(require_auth)])
+# Header search: each result kind checks its own feature and the caller's object scope.
+app.include_router(global_search.router, dependencies=[Depends(require_auth)])
 app.include_router(
     network_objects_host_router,
     dependencies=[Depends(require_auth), Depends(require_feature("reports"))],
@@ -3001,6 +3168,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("inventory"))],
 )
 # Topology + admin
+# A user's own saved map views: read access to topology is enough to keep them.
+app.include_router(
+    topology_views_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("topology"))],
+)
 app.include_router(
     topology_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
@@ -3013,6 +3185,12 @@ app.include_router(
 # management is additionally admin-gated inside the router)
 app.include_router(
     meraki_topology_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
+)
+# Saved paths (docs/path-trace.md#saved-paths): reads follow topology access,
+# saving, running and accepting one needs topology.write.
+app.include_router(
+    saved_paths_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("topology"))],
 )
 # Path, reachability and summarize history: personal, so reading the map is enough to keep one
@@ -3109,6 +3287,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("deployments"))],
 )
 app.include_router(deployments_ws_router)  # WebSocket - handles its own auth
+# State captures: reading needs deployments, taking one deployments.write.
+app.include_router(
+    state_captures_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("deployments"))],
+)
 # Maintenance windows (gating layer for deployments) -- shares the
 # deployments feature key for reads, but mutations require deployments.write
 # (or admin). A window can suppress the deployment time-gate, so opening or
@@ -3133,6 +3316,14 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(path_tests_admin_router, dependencies=[Depends(require_admin)])
+# Escalation policies and on-call rotations (docs/alert-notification-channels.md):
+# reads follow monitoring access (a rule's policy picker); changes are admin
+# only, as the notification channels they name are.
+app.include_router(
+    escalation_policies_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(escalation_policies_admin_router, dependencies=[Depends(require_admin)])
 # QoS class statistics (docs/monitoring.md#qos-policy-monitoring): reads only,
 # following monitoring access and the host's object scope.
 app.include_router(
@@ -3223,6 +3414,10 @@ app.include_router(
 # platform's request signature (404 until a bot is set up); bots, user
 # mappings, job presets and the command log are admin-only.
 app.include_router(chatops_inbound_router)
+# Inbound acknowledge / resolve from PagerDuty, ServiceNow and Jira
+# (docs/alert-notification-channels.md): no session; each message is signed
+# with a notification channel's inbound secret (404 until one has one).
+app.include_router(alert_inbound_router)
 app.include_router(chatops_admin_router, dependencies=[Depends(require_admin)])
 # AI access (MCP): endpoint settings and token management, admin-only. The
 # /mcp endpoint itself is mounted separately and authenticates by MCP token.
@@ -3256,6 +3451,12 @@ app.include_router(
     metrics_engine_admin_router,
     dependencies=[Depends(require_admin)],
 )
+# Event viewer volume chart and saved searches: a user's own saved searches,
+# so read access to monitoring is enough to keep them.
+app.include_router(
+    event_viewer_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("monitoring"))],
+)
 # Dashboards & Annotations
 app.include_router(
     dashboards_router,
@@ -3280,6 +3481,14 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(oid_profiles_admin_router, dependencies=[Depends(require_admin)])
+# REST pollers (netcontrol/rest_pollers.py): read with monitoring, the secret
+# masked; creating, changing, deleting and testing one is admin-only (the
+# poll sends the stored secret to its URL).
+app.include_router(
+    rest_pollers_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(rest_pollers_admin_router, dependencies=[Depends(require_admin)])
 # Audit Report Engine: read with reports; starting a run and changing a
 # schedule or an override need reports.write.
 app.include_router(
@@ -3301,6 +3510,16 @@ app.include_router(
     mac_tracking_router,
     dependencies=[Depends(require_auth), Depends(require_feature("mac-tracking"))],
 )
+# The watch list, new-address rules and free ports (docs/network-tools.md): a change also needs
+# inventory.write; the collection schedule is an administrator's.
+app.include_router(
+    endpoint_tracking_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("mac-tracking"))],
+)
+app.include_router(
+    endpoint_tracking_admin_router,
+    dependencies=[Depends(require_admin)],
+)
 # NetFlow / sFlow / IPFIX
 app.include_router(
     flow_collector_router,
@@ -3313,6 +3532,12 @@ app.include_router(
 # Baseline Deviation Alerting
 app.include_router(
     baseline_alerting_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Checks of running state: a check that signs in to devices also needs
+# jobs.write (checked in the handlers).
+app.include_router(
+    running_checks.router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 # Graph Export (PNG/SVG/embed URLs)
@@ -3354,6 +3579,12 @@ app.include_router(
 # Geolocation and Floor Plan Mapping
 app.include_router(
     geolocation_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("floor-plan"))],
+)
+# AP planner: Wi-Fi APs on floor plans and the Meraki floor plan import (whose
+# routes also need the topology feature, checked in the handlers)
+app.include_router(
+    geo_aps_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("floor-plan"))],
 )
 # Multi-Instance Federation

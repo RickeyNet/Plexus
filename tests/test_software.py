@@ -6,8 +6,9 @@ Covers, with no network access:
   * psirt      - token login, version query, not-found, relogin, retry
   * HTTP API   - the tracked set from inventory hosts and the sample
                  topologies, version history, advisories (CRUD, import,
-                 validation), alerts (open, acknowledge, resolve),
-                 notifications, settings (write-only secret), PSIRT sync job
+                 validation), Cisco field notices and bug IDs, the overview
+                 search, alerts (open, acknowledge, resolve), notifications,
+                 settings (write-only secret), PSIRT sync job
 """
 
 from __future__ import annotations
@@ -31,12 +32,16 @@ from netcontrol.integrations.software.psirt import OS_TYPES, PsirtApiError, Psir
 from netcontrol.integrations.software.versions import (
     PLATFORMS,
     advisory_applies,
+    advisory_matches_search,
     canonical_version,
     classify_host,
     compare_versions,
     extract_version,
     find_advisory_matches,
     newest_version,
+    normalize_bug_id,
+    normalize_bug_ids,
+    normalize_field_notice_id,
     severity_at_least,
     snapshot_devices,
     validate_version_spec,
@@ -44,6 +49,8 @@ from netcontrol.integrations.software.versions import (
     version_spread,
     version_tokens,
 )
+
+from mcp_helpers import user_client
 
 # ── versions ─────────────────────────────────────────────────────────────────
 
@@ -92,6 +99,11 @@ def test_versions_compare_by_parts_not_as_text():
         ("18.107.2", "wired-18-107-2", True),
         ("", "17.9.4a", False),
         ("17.9.4a", "", False),
+        # "*" alone: every version (a hardware field notice), but never a device without one.
+        ("17.9.4a", "*", True),
+        ("15.2(7)E8", " * ", True),
+        ("", "*", False),
+        ("17.9.4a", "*, !=17.9.4a", False),
     ],
 )
 def test_version_matches_the_specification_grammar(version, spec, expected):
@@ -101,9 +113,44 @@ def test_version_matches_the_specification_grammar(version, spec, expected):
 def test_validate_version_spec_reports_what_is_wrong():
     assert validate_version_spec("<17.6.5, 17.3.*") == ""
     assert validate_version_spec("17.3..17.6") == ""
+    assert validate_version_spec("*") == "" and validate_version_spec("*, !=17.9.4a") == ""
     assert "empty" in validate_version_spec("  ")
     assert "not a version" in validate_version_spec("<abc")
+    assert "not a version" in validate_version_spec(">=*")
     assert "no bounds" in validate_version_spec("..")
+
+
+def test_bug_ids_and_field_notice_numbers_are_normalised():
+    assert normalize_bug_id("CSCwf67316") == "CSCwf67316"
+    assert normalize_bug_id(" cscWF67316 ") == "CSCwf67316"
+    for bad in ("", None, "CSCwf6731", "CSCwf673160", "CSC1f67316", "XYZwf67316", "CSC wf67316", "CSCwf67316x"):
+        assert normalize_bug_id(bad) == "", bad
+    assert normalize_bug_ids(["CSCwf67316", "cscwf67316", " ", "CSCxx12345", "nope"]) == (
+        ["CSCwf67316", "CSCxx12345"],
+        ["nope"],
+    )
+    for text in ("FN74035", "fn-74035", "FN 74035", "FN - 74035", "74035", " fn74035 "):
+        assert normalize_field_notice_id(text) == "FN74035", text
+    assert normalize_field_notice_id("FN1234") == "FN1234" and normalize_field_notice_id("123456") == "FN123456"
+    for bad in ("", None, "FN", "FN123", "FN1234567", "FN74035a", "FNX74035", "FN--74035", "cisco-sa-test"):
+        assert normalize_field_notice_id(bad) == "", bad
+
+
+def test_advisory_matches_search_names_the_id_title_cves_and_bug_ids():
+    entry = {
+        "advisory_id": "FN74035",
+        "title": "Power supply may fail",
+        "cves": ["CVE-2026-0001"],
+        "bug_ids": ["CSCwf67316"],
+    }
+    for term in ("", "  ", "fn74035", "power SUPPLY", "cve-2026-0001", "cscwf67316", "CSCwf673"):
+        assert advisory_matches_search(entry, term), term
+    # A field notice number is found however it is spelled.
+    for term in ("FN 74035", "fn-74035", "FN - 74035", "74035", "FN 7403"):
+        assert advisory_matches_search(entry, term), term
+    assert not advisory_matches_search(entry, "FN 74036")
+    assert not advisory_matches_search(entry, "CSCxx00000")
+    assert not advisory_matches_search({"advisory_id": "x"}, "y")
 
 
 def test_classify_host_tells_ios_xe_from_ios_and_knows_the_drivers():
@@ -226,6 +273,8 @@ class _FakePsirt:
         self.reject_login = False
         self.expire_first_token = False
         self.rate_limit_once = False
+        # version -> the advisories Cisco answers for it (any OS type).
+        self.answers: dict[str, list[dict]] = {"17.9.4a": [_ADVISORY]}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "id.cisco.com":
@@ -244,8 +293,8 @@ class _FakePsirt:
         os_type = request.url.path.rsplit("/", 1)[-1]
         version = request.url.params.get("version", "")
         self.queries.append((os_type, version))
-        if version == "17.9.4a":
-            return httpx.Response(200, json={"advisories": [_ADVISORY]})
+        if version in self.answers:
+            return httpx.Response(200, json={"advisories": self.answers[version]})
         return httpx.Response(404, json={"errorCode": "NOT_FOUND", "errorMessage": "No data found"})
 
 
@@ -730,6 +779,198 @@ def test_api_import_replaces_advisories_by_id(api):
     assert advisories["imp-1"]["affected_versions"] == ["99.*"] and len(advisories) == 2
 
 
+def test_api_field_notices_alert_on_the_model_they_name(api, monkeypatch):
+    """A Cisco field notice is a catalogue entry like an advisory: its FN
+    number is its ID, ``*`` covers every version of the model it names, and
+    its alert is notified as a field notice with its bug IDs."""
+    _seed_hosts()
+    sent: list[dict] = []
+
+    async def _capture(event: dict) -> None:
+        sent.append(event)
+
+    monkeypatch.setattr(software_routes.notification_channels, "on_alert_created", _capture)
+    api.get("/api/software/overview")
+
+    notice = {
+        "advisory_id": "FN 74035",
+        "kind": "field-notice",
+        "title": "C9300 power supply may fail",
+        "severity": "high",
+        "product_match": "C9300",
+        "affected_versions": ["*"],
+        "bug_ids": ["cscWF67316", "CSCwf67316", " "],
+        "url": "https://example.com/fn74035",
+    }
+    bad = api.post("/api/software/advisories", json={**notice, "advisory_id": "FN-12a"})
+    assert bad.status_code == 400 and "field notice number such as FN74035" in bad.json()["error"]["message"]
+    bad = api.post("/api/software/advisories", json={**notice, "bug_ids": ["CSCwf67316", "CSC123"]})
+    assert bad.status_code == 400
+    assert bad.json()["error"]["message"] == "Bug ID 'CSC123' is not a Cisco bug ID such as CSCwf67316"
+    bad = api.post("/api/software/advisories", json={**notice, "product_match": " "})
+    assert bad.status_code == 400 and "needs a platform or a model" in bad.json()["error"]["message"]
+
+    created = api.post("/api/software/advisories", json=notice)
+    assert created.status_code == 201, created.text
+    stored = created.json()["advisory"]
+    assert stored["advisory_id"] == "FN74035" and stored["kind"] == "field-notice"
+    assert stored["bug_ids"] == ["CSCwf67316"] and stored["affected_versions"] == ["*"]
+    # The C9300 matches whatever it runs; the C3750E does not.
+    assert created.json()["alerts"]["open"] == 1
+    assert api.post("/api/software/advisories", json={**notice, "advisory_id": "fn74035"}).status_code == 409
+
+    (event,) = sent
+    assert "core-1 (C9300-48T) runs Cisco IOS XE 17.9.4a, affected by field notice FN74035: " in event["message"]
+    assert "C9300 power supply may fail [high]" in event["message"]
+    assert "bug IDs CSCwf67316" in event["message"]
+    assert event["alert_type"] == "software_vulnerability"
+    assert event["dedup_key"] == "software:host:9001:FN74035"
+
+    (alert,) = api.get("/api/software/alerts").json()["alerts"]
+    assert alert["device_name"] == "core-1" and alert["kind"] == "field-notice"
+    assert alert["bug_ids"] == ["CSCwf67316"]
+
+    # An edit without kind or bug IDs (an older client) keeps them.
+    edited = api.put(
+        "/api/software/advisories/FN74035",
+        json={"advisory_id": "74035", "title": "renamed", "product_match": "C9300", "affected_versions": ["*"]},
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["advisory"]["kind"] == "field-notice"
+    assert edited.json()["advisory"]["bug_ids"] == ["CSCwf67316"]
+
+    imported = api.post(
+        "/api/software/advisories/import",
+        json={
+            "advisories": [
+                {
+                    "advisory_id": "fn-74036",
+                    "kind": "field-notice",
+                    "product_match": "C3750",
+                    "affected_versions": ["15.2(4)*"],
+                    "bug_ids": ["CSCwh12345"],
+                }
+            ]
+        },
+    )
+    assert imported.status_code == 200 and imported.json()["alerts"]["open"] == 2
+
+    summary = api.get("/api/software/overview").json()["summary"]
+    assert summary["advisories"] == 2 and summary["field_notices"] == 2
+    listed = api.get("/api/software/advisories?kind=field-notice").json()["advisories"]
+    assert sorted(a["advisory_id"] for a in listed) == ["FN74035", "FN74036"]
+    assert api.get("/api/software/advisories?kind=advisory").json()["advisories"] == []
+    assert api.get("/api/software/advisories?kind=bogus").status_code == 400
+    searched = api.get("/api/software/advisories?search=cscwh12345").json()["advisories"]
+    assert [a["advisory_id"] for a in searched] == ["FN74036"]
+    # The search finds a notice, its device and its alert however the number is spelled.
+    for term in ("FN 74035", "fn-74035", "74035"):
+        found = api.get("/api/software/overview", params={"search": term}).json()
+        assert [a["advisory_id"] for a in found["advisories"]] == ["FN74035"], term
+        assert [d["name"] for d in found["devices"]] == ["core-1"], term
+        assert [a["advisory_id"] for a in found["alerts"]] == ["FN74035"], term
+
+
+def test_overview_search_finds_devices_alerts_and_advisories_by_bug_id(api):
+    _seed_hosts()
+    api.get("/api/software/overview")
+    for body in (
+        {
+            "advisory_id": "cisco-sa-xe-2",
+            "platform": "ios-xe",
+            "affected_versions": ["<17.12.1"],
+            "cves": ["CVE-2026-0002"],
+            "bug_ids": ["CSCwf67316"],
+        },
+        {
+            "advisory_id": "cisco-sa-ios-2",
+            "platform": "ios",
+            "affected_versions": ["15.2(4)E10"],
+            "bug_ids": ["CSCwh11111"],
+        },
+        {"advisory_id": "unrelated-1", "title": "Nothing runs this", "affected_versions": ["99.*"]},
+    ):
+        assert api.post("/api/software/advisories", json=body).status_code == 201
+
+    def names(payload: dict, key: str, field: str) -> list[str]:
+        return sorted(row[field] for row in payload[key])
+
+    # No search: every advisory and open alert, as before.
+    full = api.get("/api/software/overview").json()
+    assert full["advisories_total"] == 3 and len(full["advisories"]) == 3 and len(full["alerts"]) == 2
+    assert full["summary"]["field_notices"] == 0
+    assert names(api.get("/api/software/overview?platform=ios").json(), "alerts", "advisory_id") == [
+        "cisco-sa-ios-2",
+        "cisco-sa-xe-2",
+    ]
+
+    found = api.get("/api/software/overview?search=cscwf67316").json()
+    assert names(found, "devices", "name") == ["core-1"]
+    assert names(found, "alerts", "advisory_id") == ["cisco-sa-xe-2"]
+    assert found["alerts"][0]["bug_ids"] == ["CSCwf67316"] and found["alerts"][0]["kind"] == "advisory"
+    assert names(found, "advisories", "advisory_id") == ["cisco-sa-xe-2"]
+    assert found["advisories_total"] == 3 and found["summary"]["advisories"] == 3
+
+    assert names(api.get("/api/software/overview?search=CVE-2026-0002").json(), "devices", "name") == ["core-1"]
+    by_id = api.get("/api/software/overview?search=cisco-sa-ios-2").json()
+    assert names(by_id, "devices", "name") == ["edge-1"] and names(by_id, "alerts", "device_name") == ["edge-1"]
+    # A device name still works; the advisories shown are the ones it has an alert for.
+    by_name = api.get("/api/software/overview?search=edge").json()
+    assert names(by_name, "devices", "name") == ["edge-1"]
+    assert names(by_name, "advisories", "advisory_id") == ["cisco-sa-ios-2"]
+    # An advisory no device has an alert for is found by its title alone.
+    nothing = api.get("/api/software/overview?search=nothing runs").json()
+    assert nothing["devices"] == [] and nothing["alerts"] == []
+    assert names(nothing, "advisories", "advisory_id") == ["unrelated-1"]
+
+    # The plain device list (the MCP tool's host filter) never matches advisories.
+    async def _listed(**kwargs) -> list[str]:
+        return [d["name"] for d in await db_module.list_software_versions(search="CSCwf67316", **kwargs)]
+
+    assert asyncio.run(_listed()) == []
+    assert asyncio.run(_listed(match_advisories=True)) == ["core-1"]
+
+
+def test_overview_search_by_bug_id_shows_only_the_devices_of_the_caller_s_scope(api):
+    _seed_hosts()
+
+    async def _seed_branch() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute("INSERT INTO inventory_groups (id, name) VALUES (908, 'Branch')")
+            await db.execute(
+                "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type, model, software_version) "
+                "VALUES (9004, 908, 'branch-sw-01', '192.0.2.14', 'cisco_ios', 'C9300-24T', '17.9.4a')"
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_seed_branch())
+    api.get("/api/software/overview")
+    created = api.post(
+        "/api/software/advisories",
+        json={
+            "advisory_id": "cisco-sa-xe-2",
+            "platform": "ios-xe",
+            "affected_versions": ["17.9.*"],
+            "bug_ids": ["CSCwf67316"],
+        },
+    )
+    assert created.status_code == 201 and created.json()["alerts"]["open"] == 2
+    every = api.get("/api/software/overview?search=CSCwf67316").json()
+    assert sorted(d["name"] for d in every["devices"]) == ["branch-sw-01", "core-1"]
+
+    reader = user_client(api, "software-core-reader", features=["software"], read_groups=[907])
+    found = reader.get("/api/software/overview?search=CSCwf67316")
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert [d["name"] for d in body["devices"]] == ["core-1"]
+    assert [a["device_name"] for a in body["alerts"]] == ["core-1"]
+    assert [a["advisory_id"] for a in body["advisories"]] == ["cisco-sa-xe-2"]
+    assert "branch-sw-01" not in found.text and "host:9004" not in found.text
+
+
 def test_api_settings_keep_the_psirt_secret_write_only(api):
     settings = api.get("/api/software/settings").json()["settings"]
     assert settings["refresh_interval_seconds"] == 6 * 3600 and settings["notify_min_severity"] == "high"
@@ -822,6 +1063,7 @@ def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypa
     assert advisory["advisory_id"] == "cisco-sa-iosxe-test-AbCd" and advisory["source"] == "cisco-psirt"
     assert advisory["platform"] == "ios-xe" and advisory["affected_versions"] == ["17.9.4a"]
     assert advisory["severity"] == "high" and advisory["cvss"] == 8.6 and advisory["fixed_versions"] == ["17.12.1"]
+    assert advisory["kind"] == "advisory" and advisory["bug_ids"] == ["CSCxx12345"]
 
     overview = api.get("/api/software/overview").json()
     assert overview["alerts"][0]["device_name"] == "core-1"
@@ -832,6 +1074,19 @@ def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypa
     job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
     assert job["status"] == "completed" and job["result"]["alerts"]["new"] == 0
     assert len(api.get("/api/software/advisories").json()["advisories"]) == 1
+
+    # Cisco answers the same advisory for another platform's version: the
+    # versions and bug IDs add up (Cisco's spelling, each once, invalid ones
+    # dropped), and the advisory matches on version alone from then on.
+    fake.answers["15.2(4)E10"] = [{**_ADVISORY, "bugIDs": ["cscyy67890", "not-a-bug", "CSCxx12345"]}]
+    job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
+    assert job["status"] == "completed" and job["result"]["alerts"]["new"] == 1
+    (advisory,) = api.get("/api/software/advisories").json()["advisories"]
+    assert advisory["bug_ids"] == ["CSCxx12345", "CSCyy67890"]
+    assert advisory["affected_versions"] == ["17.9.4a", "15.2(4)E10"] and advisory["platform"] == ""
+    assert advisory["kind"] == "advisory"
+    found = api.get("/api/software/overview?search=cscyy67890").json()
+    assert sorted(d["name"] for d in found["devices"]) == ["core-1", "edge-1"]
 
     # Bad credentials: the sync fails and says so.
     api.put("/api/software/settings", json={"psirt_client_secret": "wrong"})

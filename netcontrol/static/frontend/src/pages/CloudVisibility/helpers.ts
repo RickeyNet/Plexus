@@ -1,8 +1,8 @@
 import type { CloudConnection, CloudDiscoverResult, CloudPolicyRule, CloudProvider, CloudPullResult } from '@/api/cloud';
-import { capitalize, cloudProviderTerms } from '@/lib/cloudProviderTerms';
+import { cloudProviderTerms, topologyLabel, topologyResourceTypeLabel } from '@/lib/cloudProviderTerms';
 import { formatCount } from '@/lib/formatCount';
 
-export { formatCount };
+export { formatCount, topologyLabel, topologyResourceTypeLabel };
 
 export function providerLabel(provider?: string | null): string {
   return cloudProviderTerms(provider).label;
@@ -135,16 +135,6 @@ export function formatMetricValue(value: unknown): string {
   return numeric.toFixed(2);
 }
 
-export function topologyLabel(value: unknown): string {
-  const normalized = String(value ?? '').trim();
-  if (!normalized) return '';
-  return normalized
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
 const CONNECTION_LABELS: Record<string, string> = {
   route_next_hop: 'Next hop',
   transit_gateway_attachment: 'Transit Gateway',
@@ -186,69 +176,6 @@ export function topologyConnectionLabel(
   if (n === 'vpn_tunnel') return pk === 'gcp' ? 'HA VPN tunnel' : 'VPN tunnel';
   if (n === 'vpn_gateway_attachment') return pk === 'gcp' ? 'HA VPN gateway' : 'Virtual private gateway';
   return CONNECTION_LABELS[n] ?? topologyLabel(n || connectionType || 'link');
-}
-
-const RESOURCE_TYPE_LABELS: Record<string, string> = {
-  vnet: 'VNet',
-  subnet: 'Subnet',
-  vm: 'Virtual machine',
-  route_table: 'Route table',
-  route_entry: 'Route entry',
-  transit_gateway: 'Transit Gateway',
-  transit_gateway_route_table: 'Transit Gateway route table',
-  direct_connect: 'Direct Connect',
-  direct_connect_gateway: 'Direct Connect gateway',
-  internet_gateway: 'Internet gateway',
-  nat_gateway: 'NAT gateway',
-  vpn_gateway: 'Virtual private gateway',
-  vpn_connection: 'Site-to-site VPN',
-  customer_gateway: 'Customer gateway',
-  expressroute: 'ExpressRoute',
-  virtual_network_gateway: 'Virtual network gateway',
-  local_network_gateway: 'Local network gateway',
-  azure_firewall: 'Azure Firewall',
-  cloud_router: 'Cloud Router',
-  ha_vpn_gateway: 'HA VPN gateway',
-  vpn_tunnel: 'VPN tunnel',
-  security_group: 'Security group',
-  network_acl: 'Network ACL',
-  network_security_group: 'Network security group',
-  firewall_rule: 'Firewall rule',
-  firewall_policy: 'Firewall policy',
-  public_ip: 'Public IP',
-  network_interface: 'Network interface',
-  fsx_file_system: 'FSx file system',
-  fsx_storage_virtual_machine: 'FSx storage virtual machine',
-  rds_db_instance: 'RDS DB instance',
-  rds_db_cluster: 'RDS DB cluster',
-  rds_db_proxy: 'RDS proxy',
-  load_balancer: 'Load balancer',
-  vpc_endpoint: 'VPC endpoint',
-  efs_file_system: 'EFS file system',
-  elasticache_replication_group: 'ElastiCache replication group',
-  elasticache_cache_cluster: 'ElastiCache cluster',
-  elasticache_serverless_cache: 'ElastiCache serverless cache',
-  opensearch_domain: 'OpenSearch domain',
-  msk_cluster: 'MSK cluster',
-  redshift_cluster: 'Redshift cluster',
-  redshift_serverless_workgroup: 'Redshift Serverless workgroup',
-  psc_endpoint: 'Private Service Connect endpoint',
-  service_attachment: 'Service attachment',
-  collection_warning: 'Collection warning',
-};
-
-/** A resource type as the provider names it. */
-export function topologyResourceTypeLabel(t: string | undefined, provider?: string | null): string {
-  const n = String(t ?? '').toLowerCase();
-  const pk = String(provider ?? '').toLowerCase();
-  if (n === 'vpc') return pk === 'gcp' ? 'VPC network' : 'VPC';
-  if (n === 'instance') {
-    if (pk === 'aws' || pk === 'azure' || pk === 'gcp') return capitalize(cloudProviderTerms(pk).compute);
-    return 'Instance';
-  }
-  if (n === 'interconnect_attachment') return pk === 'gcp' ? 'Interconnect attachment' : 'Interconnect';
-  if (n === 'internet_gateway' && pk === 'gcp') return 'Default internet gateway';
-  return RESOURCE_TYPE_LABELS[n] ?? topologyLabel(n || t || 'resource');
 }
 
 /** A provider's connections by source and by target resource uid ('' for a missing uid). */

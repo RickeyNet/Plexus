@@ -179,6 +179,14 @@ def _short(rid: str) -> str:
     return rid.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
 
 
+def _prefixes(resource: dict) -> list[str]:
+    """Every address prefix of a VNet or subnet, each once, in the order
+    Azure lists them (``address_prefixes``; its ``cidr`` is the first). One
+    discovered before the prefixes were kept has its ``cidr`` only."""
+    listed = [_text(p) for p in resource["meta"].get("address_prefixes") or []]
+    return list(dict.fromkeys(p for p in listed or [_text(resource.get("cidr"))] if p))
+
+
 def _group(rid: str) -> str:
     parts = rid.split(":")
     return parts[1] if len(parts) == 3 else ""
@@ -266,6 +274,11 @@ class _Builder:
     def _of_type(self, resource_type: str) -> list[dict]:
         found = [r for r in self.resources.values() if r.get("resource_type") == resource_type]
         return sorted(found, key=lambda r: (_text(r.get("name")).lower(), r["rid"]))
+
+    def resource_count(self) -> int:
+        """The resources the map is built from: it draws no public IP, their
+        owners carry the addresses."""
+        return sum(r.get("resource_type") != "public_ip" for r in self.resources.values())
 
     def _vnet_uid(self, resource: dict) -> str:
         """The VNet a resource belongs to (``""`` when it belongs to none)."""
@@ -355,7 +368,7 @@ class _Builder:
             account = self._account(vnet)
             meta = vnet["meta"]
             owned = by_vnet.get(uid, {})
-            prefixes = [_text(p) for p in meta.get("address_prefixes") or []] or [_text(vnet.get("cidr"))]
+            prefixes = _prefixes(vnet)
             node = self._node(
                 uid,
                 f"vnet:{vnet['rid']}",
@@ -363,7 +376,7 @@ class _Builder:
                 name,
                 site_id,
                 _status(vnet.get("status")),
-                model=f"Azure VNet {', '.join(p for p in prefixes if p)}".strip(),
+                model=f"Azure VNet {', '.join(prefixes)}".strip(),
                 site_sections=True,
             )
             _add(
@@ -426,9 +439,11 @@ class _Builder:
                 ),
             )
             # A subnet is named with its range wherever a machine, interface,
-            # gateway or route table refers to it: "app (10.231.10.0/24)".
+            # gateway or route table refers to it: "app (10.231.10.0/24)",
+            # with every prefix of one that has several.
             subnet_names = {
-                s["rid"]: subnet_label(_text(s.get("name")) or _short(s["rid"]), s.get("cidr")) for s in subnets
+                s["rid"]: subnet_label(_text(s.get("name")) or _short(s["rid"]), ", ".join(_prefixes(s)))
+                for s in subnets
             }
             _add(
                 sections,
@@ -554,18 +569,23 @@ class _Builder:
                     default = next_hop_name(route)
             if not default:
                 default = "NAT gateway" if _text(meta.get("nat_gateway")) else "Internet (system route)"
-            rows.append(
-                [
-                    subnet.get("cidr"),
-                    subnet.get("name") or _short(subnet["rid"]),
-                    (table.get("name") or _short(table["rid"])) if table else "",
-                    default,
-                    group_names.get(_rid(_text(meta.get("network_security_group"))), ""),
-                    nats.get(_rid(_text(meta.get("nat_gateway"))), ""),
-                    meta.get("delegations"),
-                    meta.get("ip_configuration_count"),
-                ]
-            )
+            # A row per address prefix (a dual-stack subnet has an IPv4 and an
+            # IPv6 one), so the subnet index (``meraki.subnets``), which reads
+            # the first cell of each row, places every prefix on the VNet. The
+            # addresses in use are counted per subnet: on its first row only.
+            for position, prefix in enumerate(_prefixes(subnet) or [""]):
+                rows.append(
+                    [
+                        prefix,
+                        subnet.get("name") or _short(subnet["rid"]),
+                        (table.get("name") or _short(table["rid"])) if table else "",
+                        default,
+                        group_names.get(_rid(_text(meta.get("network_security_group"))), ""),
+                        nats.get(_rid(_text(meta.get("nat_gateway"))), ""),
+                        meta.get("delegations"),
+                        "" if position else meta.get("ip_configuration_count"),
+                    ]
+                )
         return rows
 
     def _vm_nodes(self, vms: list[dict], vnet_node: dict, site_id: str, subnet_names: dict[str, str]) -> list[dict]:
@@ -1206,7 +1226,7 @@ def build_snapshot(
         },
         "collection": {
             "sources": ["Azure API (Cloud Visibility discovery)"],
-            "stats": {"accounts": len(accounts), "resources": len(builder.resources)},
+            "stats": {"accounts": len(accounts), "resources": builder.resource_count()},
             "errors": builder.errors,
             "options": {},
         },

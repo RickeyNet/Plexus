@@ -13,12 +13,14 @@ findings (``routes.db.cato_egress``) and alerts on the warnings:
     a monitoring alert on that host (``create_monitoring_alert``, alert
     type ``cato_egress``, deduplicated by finding while unacknowledged), and
     the alert-created hook hands it to the notification channels;
-  - any other (most: ``monitoring_alerts`` rows need a host) goes straight
-    to the notification channels, like the topology availability alerts.
+  - any other gets the same alert with no host, about the finding
+    (subject ``entity``, ref its dedup key ``<check>:<finding key>``): listed under
+    Alerts for unrestricted callers, with its notices on its timeline.
 
 A warning alerts once while it stays open. When its condition clears (the
 finding is no longer reported, or is only informational now) its
-monitoring alert is acknowledged as ``auto-resolved``. Informational
+monitoring alert is acknowledged as ``auto-resolved``, with a recovery
+notice. Informational
 findings (data not collected, a rule that cannot be resolved) are listed,
 never alerted. Best-effort: a failure is logged and never fails the
 collection that triggered the run.
@@ -39,7 +41,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 import routes.database as db
@@ -47,7 +48,6 @@ from fastapi import APIRouter, Query, Request
 
 from netcontrol.integrations.cato import egress_check
 from netcontrol.object_scope import refuse_scoped, request_scope, scoped
-from netcontrol.routes import notification_channels
 from netcontrol.routes.shared import _audit, _get_session
 from netcontrol.telemetry import configure_logging
 
@@ -106,44 +106,32 @@ async def _host_of(finding: dict) -> dict | None:
     return None
 
 
+# The subject of a finding's alert with no inventory host (``db.ALERT_SUBJECT_KINDS``).
+SUBJECT_KIND = "entity"
+
+
 async def _raise_alert(finding: dict, spec: CheckSpec = EGRESS) -> str:
-    """Raise the alert of one warning finding. Returns how: ``monitoring``
-    or ``notification``."""
+    """Raise the alert of one warning finding: on its inventory host when
+    an address matches one, else with no host, about the finding. Returns
+    ``monitoring`` (always a monitoring alert)."""
     key = dedup_key(str(finding["key"]), spec)
     message = f"{spec.title} ({finding.get('cato_org_name') or ''}): {finding['message']}"
     host = await _host_of(finding)
     name = str(finding.get("resource_name") or finding.get("public_ip") or "")
-    if host:
-        await db.create_monitoring_alert(
-            host_id=int(host["id"]),
-            poll_id=None,
-            alert_type=spec.alert_type,
-            metric=spec.metric,
-            message=message,
-            severity="warning",
-            dedup_key=key,
-            hostname=str(host.get("hostname") or name),
-        )
-        return "monitoring"
-    await notification_channels.on_alert_created(
-        {
-            "alert_id": key,
-            "host_id": None,
-            "hostname": name,
-            "poll_id": None,
-            "rule_id": None,
-            "alert_type": spec.alert_type,
-            "metric": spec.metric,
-            "message": message,
-            "severity": "warning",
-            "value": None,
-            "threshold": None,
-            "dedup_key": key,
-            "channel_ids": "",
-            "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
+    await db.create_monitoring_alert(
+        host_id=int(host["id"]) if host else None,
+        poll_id=None,
+        alert_type=spec.alert_type,
+        metric=spec.metric,
+        message=message,
+        severity="warning",
+        dedup_key=key,
+        hostname=str(host.get("hostname") or name) if host else name,
+        subject_kind="" if host else SUBJECT_KIND,
+        subject_ref="" if host else key,
+        subject_name="" if host else (name or spec.title),
     )
-    return "notification"
+    return "monitoring"
 
 
 async def _inputs() -> tuple[list[tuple[int, dict]], list[tuple[str, Any]], set[str]]:
@@ -218,13 +206,53 @@ async def list_findings(
     request: Request, spec: CheckSpec, labels: dict[str, str], include_resolved: bool, limit: int
 ) -> dict[str, Any]:
     """The body of a check's findings endpoint: its rows with their
-    ``kind_label`` (none for a caller limited to selected inventory groups)."""
+    ``kind_label`` and ``entity_key`` (the tracked entity of the cloud
+    resource, '' for none; none for a caller limited to selected inventory
+    groups)."""
     if (await request_scope(request)).restricted:
         return {"findings": []}
     findings = await db.list_cato_egress_findings(include_resolved=include_resolved, limit=limit, check=spec.name)
+    keys = await _resource_entity_keys(findings)
     for finding in findings:
         finding["kind_label"] = labels.get(str(finding.get("kind")), str(finding.get("kind")))
+        finding["entity_key"] = keys.get(
+            (str(finding.get("provider") or ""), str(finding.get("resource_id") or "")), ""
+        )
     return {"findings": findings}
+
+
+def _resource_of(entity_id: str, resource_ids: set[str]) -> str:
+    """The cloud resource id a tracked device entity stands for: its id, or
+    the part after a kind prefix (``vgw:<id>``, ``x:<kind>:<id>``); '' when
+    it is none of ``resource_ids``."""
+    if entity_id in resource_ids:
+        return entity_id
+    for i, ch in enumerate(entity_id):
+        if ch == ":" and entity_id[i + 1 :] in resource_ids:
+            return entity_id[i + 1 :]
+    return ""
+
+
+async def _resource_entity_keys(findings: list[dict]) -> dict[tuple[str, str], str]:
+    """The tracked entity (its key, ``topology_availability.entity_subject_ref``)
+    of each cloud resource the findings name, by ``(provider, resource id)``:
+    the cloud device entity of that provider whose id is the resource's.
+    A resource no entity or more than one (two accounts) stands for is left
+    out, and its finding names it as text."""
+    from netcontrol.routes.topology_availability import entity_subject_ref
+
+    wanted: dict[str, set[str]] = {}
+    for finding in findings:
+        provider, rid = str(finding.get("provider") or ""), str(finding.get("resource_id") or "")
+        if provider and rid:
+            wanted.setdefault(provider, set()).add(rid)
+    found: dict[tuple[str, str], list[str]] = {}
+    for provider, rids in wanted.items():
+        for entity in await db.list_topology_entity_states(provider, entity_type="device"):
+            rid = _resource_of(str(entity.get("entity_id") or ""), rids)
+            if rid:
+                found.setdefault((provider, rid), []).append(entity_subject_ref(entity))
+    return {key: keys[0] for key, keys in found.items() if len(keys) == 1}
 
 
 async def run_api(request: Request, spec: CheckSpec, run: Callable[[str], Awaitable[dict[str, Any]]]) -> dict:

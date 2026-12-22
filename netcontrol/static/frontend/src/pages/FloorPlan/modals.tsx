@@ -1,4 +1,4 @@
-import { useId, useState, useRef } from 'react';
+import { useId, useState } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { Callout } from '@/components/Callout';
@@ -18,6 +18,8 @@ import { idToSelect, selectToId } from '@/lib/deviceModel';
 import { siteStatusLabel, timeZoneOptions, treeOptions } from '@/lib/organization';
 import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { canUseFeature } from '@/lib/tabGating';
+
+import { PLAN_IMAGE_ACCEPT, planImageProblem } from './plans';
 
 // ── Add / Edit Site ─────────────────────────────────────────────────────────
 
@@ -260,9 +262,12 @@ export function AddSiteModal({ onClose }: { onClose: () => void }) {
 export function AddFloorModal({
   siteId,
   onClose,
+  onCreated,
 }: {
   siteId: number;
   onClose: () => void;
+  /** Called with the new floor before the dialog closes (the AP Planner selects it). */
+  onCreated?: (floor: GeoFloor) => void;
 }) {
   const [name, setName] = useState('');
   const [floorNumber, setFloorNumber] = useState('0');
@@ -295,10 +300,11 @@ export function AddFloorModal({
             return;
           }
           try {
-            await create.mutateAsync({
+            const floor = await create.mutateAsync({
               name: name.trim(),
               floor_number: parseInt(floorNumber, 10) || 0,
             });
+            onCreated?.(floor);
             onClose();
           } catch (e) {
             setErr(e instanceof Error ? e.message : String(e));
@@ -410,6 +416,11 @@ export function EditFloorModal({
 
 // ── Upload Image ────────────────────────────────────────────────────────────
 
+/**
+ * The floor's main plan image (the AP Planner's "Upload floor image"):
+ * replaces it, or adds the floor's first plan. The Floor Plans page uploads
+ * plans with UploadFloorPlansModal instead.
+ */
 export function UploadImageModal({
   floorId,
   onClose,
@@ -417,30 +428,63 @@ export function UploadImageModal({
   floorId: number;
   onClose: () => void;
 }) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [err, setErr] = useState<string | null>(null);
   const upload = useUploadFloorImage();
+  return (
+    <ImageFileModal
+      title="Upload Floor Plan Image"
+      intro="Upload a JPEG, PNG, GIF, WebP, or SVG image of the floor plan. Max 20 MB."
+      primaryLabel="Upload"
+      busy={upload.isPending}
+      upload={(file) => upload.mutateAsync({ floorId, file })}
+      onClose={onClose}
+    />
+  );
+}
+
+/**
+ * A dialog that sends one image file: the main plan upload above and a plan's
+ * Replace Image. Upload stays off until a file is chosen; a failure shows the
+ * server's message and keeps the dialog open.
+ */
+export function ImageFileModal({
+  title,
+  intro,
+  primaryLabel,
+  busy,
+  upload,
+  onClose,
+}: {
+  title: string;
+  intro: string;
+  primaryLabel: string;
+  busy: boolean;
+  upload: (file: File) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const [file, setFile] = useState<File | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
   return (
     <Modal
       isOpen
       onClose={onClose}
-      title="Upload Floor Plan Image"
+      title={title}
       size="small"
       footer={
         <ModalActions
           onClose={onClose}
-          primaryLabel="Upload"
-          primaryDisabled={upload.isPending}
+          primaryLabel={primaryLabel}
+          primaryDisabled={!file || busy}
+          primaryBusy={busy}
+          primaryBusyLabel="Uploading…"
           onPrimary={async () => {
-            setErr(null);
-            const file = fileRef.current?.files?.[0];
-            if (!file) {
-              setErr('Please select an image file');
-              return;
-            }
+            if (!file) return;
+            const problem = planImageProblem(file);
+            setErr(problem);
+            if (problem) return;
             try {
-              await upload.mutateAsync({ floorId, file });
+              await upload(file);
               onClose();
             } catch (e) {
               setErr(e instanceof Error ? e.message : String(e));
@@ -450,15 +494,19 @@ export function UploadImageModal({
       }
     >
       <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-        Upload a JPEG, PNG, GIF, WebP, or SVG image of the floor plan. Max 20 MB.
+        {intro}
       </p>
-      <FieldRow label="Image file" htmlFor="geo-image-file">
+      <FieldRow label="Image file" htmlFor={`${id}-file`}>
         <input
-          id="geo-image-file"
-          ref={fileRef}
+          id={`${id}-file`}
           type="file"
           className="form-input"
-          accept="image/jpeg,image/png,image/gif,image/webp,image/svg+xml"
+          accept={PLAN_IMAGE_ACCEPT}
+          disabled={busy}
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null);
+            setErr(null);
+          }}
         />
       </FieldRow>
       {err && <ErrorBox message={err} />}
@@ -468,7 +516,7 @@ export function UploadImageModal({
 
 // ── Shared building blocks ──────────────────────────────────────────────────
 
-function FieldRow({
+export function FieldRow({
   label,
   htmlFor,
   children,
@@ -485,6 +533,6 @@ function FieldRow({
   );
 }
 
-function ErrorBox({ message }: { message: string }) {
+export function ErrorBox({ message }: { message: string }) {
   return <Callout tone="danger">{message}</Callout>;
 }

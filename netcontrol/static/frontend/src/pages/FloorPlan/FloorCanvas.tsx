@@ -3,21 +3,27 @@ import { CSSProperties, useEffect, useRef, useState } from 'react';
 import {
   FloorPlacement,
   GeoFloor,
-  floorImageUrl,
+  GeoFloorPlan,
+  floorPlanImageUrl,
   useUpsertFloorPlacement,
 } from '@/api/floorPlan';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { pointToPct } from '@/lib/floorImage';
 
 import { statusColor } from './statusColor';
 
 interface Props {
   floor: GeoFloor;
+  /** The open plan; null when the floor has none. */
+  plan: GeoFloorPlan | null;
+  /** That plan's pins. */
   placements: FloorPlacement[];
   placeMode: boolean;
 }
 
 /**
- * Renders the floor-plan image with positioned device pins overlaid on top.
+ * Renders one plan of a floor (its image) with that plan's device pins
+ * overlaid on top. Pins are saved on that plan.
  *
  * Pin coordinates are normalized 0..1 against the *displayed* image
  * dimensions, so percentage-based CSS positioning survives any scaling the
@@ -32,23 +38,10 @@ interface Props {
  *
  * Outside placeMode the layer is non-interactive (pointer-events: none).
  */
-export function FloorCanvas({ floor, placements, placeMode }: Props) {
+export function FloorCanvas({ floor, plan, placements, placeMode }: Props) {
   const { alert } = useDialogs();
   const imgRef = useRef<HTMLImageElement | null>(null);
-  // Cache-bust the image URL when the floor changes so a fresh upload is
-  // visible without forcing the browser to disregard cache for unrelated
-  // requests. Regenerated in an effect (Date.now() is impure and can't run
-  // during render); the identity guard keeps the mount-time key so the image
-  // isn't fetched twice on first render.
-  const [cacheKey, setCacheKey] = useState(() => Date.now());
-  const floorIdentityRef = useRef<string | null>(null);
-  useEffect(() => {
-    const identity = `${floor.id}:${floor.image_filename ?? ''}`;
-    if (floorIdentityRef.current !== null && floorIdentityRef.current !== identity) {
-      setCacheKey(Date.now());
-    }
-    floorIdentityRef.current = identity;
-  }, [floor.id, floor.image_filename]);
+  const planId = plan?.id ?? null;
   const upsert = useUpsertFloorPlacement();
   const [draggedHostId, setDraggedHostId] = useState<number | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -60,16 +53,14 @@ export function FloorCanvas({ floor, placements, placeMode }: Props) {
   // Drag of an existing pin: track on document so the cursor can leave the
   // pin element without breaking the gesture.
   useEffect(() => {
-    if (draggedHostId === null) return;
+    if (draggedHostId === null || planId === null) return;
 
     const onMove = (e: MouseEvent) => {
       const img = imgRef.current;
       if (!img) return;
-      const rect = img.getBoundingClientRect();
-      const x = clamp01((e.clientX - rect.left) / rect.width);
-      const y = clamp01((e.clientY - rect.top) / rect.height);
-      dragPosRef.current = { x, y };
-      setDragPos({ x, y });
+      const pos = pointToPct(e.clientX, e.clientY, img.getBoundingClientRect());
+      dragPosRef.current = pos;
+      setDragPos(pos);
     };
 
     const onUp = async () => {
@@ -82,6 +73,7 @@ export function FloorCanvas({ floor, placements, placeMode }: Props) {
         try {
           await upsert.mutateAsync({
             floorId: floor.id,
+            planId,
             hostId,
             x_pct: finalPos.x,
             y_pct: finalPos.y,
@@ -104,18 +96,19 @@ export function FloorCanvas({ floor, placements, placeMode }: Props) {
       document.removeEventListener('mouseup', onUp);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draggedHostId, floor.id]);
+  }, [draggedHostId, floor.id, planId]);
 
-  if (!floor.image_filename) {
-    return <EmptyCanvas message='No floor plan image. Use "Upload Floor Plan" to add one.' />;
+  if (!plan) {
+    return <EmptyCanvas message='No floor plan image. Use "Upload Floor Plans" to add one or more.' />;
   }
 
   return (
     <div style={{ position: 'relative', width: 'fit-content' }}>
       <img
         ref={imgRef}
-        src={floorImageUrl(floor.id, cacheKey)}
-        alt="Floor plan"
+        // The file name changes with the image, so a replaced image shows at once.
+        src={floorPlanImageUrl(floor.id, plan.id, plan.image_filename)}
+        alt={`Floor plan ${plan.name}`}
         draggable={false}
         style={{
           display: 'block',
@@ -142,12 +135,11 @@ export function FloorCanvas({ floor, placements, placeMode }: Props) {
           if (!hostId || Number.isNaN(hostId)) return;
           const img = imgRef.current;
           if (!img) return;
-          const rect = img.getBoundingClientRect();
-          const x = clamp01((e.clientX - rect.left) / rect.width);
-          const y = clamp01((e.clientY - rect.top) / rect.height);
+          const { x, y } = pointToPct(e.clientX, e.clientY, img.getBoundingClientRect());
           try {
             await upsert.mutateAsync({
               floorId: floor.id,
+              planId: plan.id,
               hostId,
               x_pct: x,
               y_pct: y,
@@ -269,8 +261,4 @@ function EmptyCanvas({ message }: { message: string }) {
       <p style={{ margin: 0 }}>{message}</p>
     </div>
   );
-}
-
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
 }

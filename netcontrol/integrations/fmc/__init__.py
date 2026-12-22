@@ -16,5 +16,7 @@ access VPN side (AnyConnect / Secure Client headends and their users):
   ``client``     - paced REST client for the FMC API (token auth, GET only)
   ``collector``  - reads every resource above, best-effort past the device list
   ``normalize``  - turns the raw payloads into a positioned node/edge snapshot
+  ``address_use`` - the VPN sessions' assigned addresses and the address pools they
+                   fill, as an IPAM DHCP server's leases and scopes (the lease feed)
   ``sample``     - demo FMC for previewing the map without credentials
 """

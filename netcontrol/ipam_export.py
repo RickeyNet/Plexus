@@ -5,8 +5,13 @@ with every name listed, each with who holds it, its tags and custom fields)
 and the IPAM prefix records into one row per subnet and VRF, by address:
 **Used by** names every holder of the range (On-prem, AWS, Meraki...), so a
 filter on that column finds the subnets of one source or of one alone.
-``summary_rows``
-turns the overview's counts into Metric / Value rows. ``subnets_workbook``
+**Allocated** counts the inventory host addresses, **Seen** the addresses
+seen live (ARP, NDP, DHCP leases, Meraki clients, cloud resources), **Unrecorded** those of them nothing
+records, and **In use** the union, on which **Utilization %** is based.
+**Overlaps** counts the overlap findings a subnet is part of, **Reach**
+says how the sites and VPCs that hold it reach it ("local at 38, routed
+at 2").
+``summary_rows`` turns the overview's counts into Metric / Value rows. ``subnets_workbook``
 lays both out as tabs, **Subnets** then **Summary**, in the layout of every
 Plexus workbook (``netcontrol.xlsx``).
 """
@@ -18,6 +23,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from netcontrol import xlsx
+from netcontrol.ipam_reach import reach_split_text
 
 # Names (cloud resources, sites, descriptions...) listed in one cell; the
 # cell then says how many more there are.
@@ -37,6 +43,9 @@ SUBNET_COLUMNS = (
     "Total addresses",
     "Usable addresses",
     "Allocated",
+    "Seen",
+    "Unrecorded",
+    "In use",
     "Reserved",
     "Available",
     "Utilization %",
@@ -52,6 +61,7 @@ SUBNET_COLUMNS = (
     "Site",
     "External allocations",
     "Overlaps",
+    "Reach",
     "Tags",
 )
 SUMMARY_COLUMNS = ("Metric", "Value")
@@ -126,6 +136,9 @@ def subnet_rows(
                 _count(subnet.get("total_addresses")),
                 _count(subnet.get("total_count")),
                 _count(subnet.get("allocated_address_count")),
+                _count(subnet.get("seen_address_count")),
+                _count(subnet.get("unrecorded_address_count")),
+                _count(subnet.get("in_use_address_count")),
                 _count(subnet.get("reserved_address_count")),
                 _count(subnet.get("available_address_count")),
                 subnet.get("utilization_pct") or 0,
@@ -141,6 +154,7 @@ def subnet_rows(
                 _names(r.get("site") for r in held),
                 int(subnet.get("external_allocation_count") or 0),
                 int(subnet.get("overlap_count") or 0),
+                reach_split_text(subnet.get("reach_counts") or {}),
                 _names(t.get("name") for t in subnet.get("tags") or [] if isinstance(t, dict)),
                 *(_field_text(fields.get(f.get("key"))) for f in custom_fields),
             ]
@@ -154,13 +168,15 @@ def summary_rows(
     generated_at: str,
     exported: int,
     group: str = "",
+    source: str = "",
     include_cloud: bool = True,
     include_topology: bool = True,
     include_inferred: bool = False,
 ) -> list[list[Any]]:
     """The Summary tab: when and of what the export was made, then the
     overview's counts. ``group`` names the inventory group the inventory
-    hosts were limited to (empty: every group); ``include_inferred`` says
+    hosts were limited to (empty: every group), ``source`` the holder the
+    subnets were limited to (empty: every source); ``include_inferred`` says
     whether the subnets guessed for hosts that no subnet holds are listed."""
 
     def count(key: str) -> int:
@@ -169,6 +185,7 @@ def summary_rows(
     return [
         ["Generated (UTC)", generated_at],
         ["Inventory group", group or "All groups"],
+        ["Source", source or "All sources"],
         ["Cloud CIDRs", "Included" if include_cloud else "Left out"],
         ["Topology subnets", "Included" if include_topology else "Left out"],
         ["Inferred subnets", "Included" if include_inferred else "Left out"],
@@ -181,11 +198,16 @@ def summary_rows(
         ["Local subnets", count("local_subnets")],
         ["External subnets", count("external_subnets")],
         ["External allocations", count("external_allocation_count")],
+        [f"Addresses seen (last {count('seen_window_days')} days)", count("seen_address_count")],
+        ["Seen, not recorded", count("unrecorded_address_count")],
         ["VRFs", count("vrf_count")],
         ["Duplicate IPs", count("duplicate_ip_count")],
         ["Inventory / cloud overlaps", count("exact_source_overlap_count")],
         ["Overlapping ranges", count("overlap_count")],
         ["Overlapping ranges both in a VPN", count("vpn_overlap_count")],
+        ["Ranges advertised at one site, local at another", count("shadowed_overlap_count")],
+        ["Shared local ranges (not findings)", count("shared_local_count")],
+        ["Ranges inside cloud networks (not findings)", count("cloud_range_count")],
     ]
 
 
@@ -196,6 +218,7 @@ def subnets_workbook(
     *,
     generated_at: str,
     group: str = "",
+    source: str = "",
     include_cloud: bool = True,
     include_topology: bool = True,
     include_inferred: bool = False,
@@ -208,6 +231,7 @@ def subnets_workbook(
         generated_at=generated_at,
         exported=len(rows),
         group=group,
+        source=source,
         include_cloud=include_cloud,
         include_topology=include_topology,
         include_inferred=include_inferred,

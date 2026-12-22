@@ -15,6 +15,9 @@ Migration 0173 adds two columns for application checks (type ``app``):
 ``app_json`` (what the application reported at the last check that read
 it; ``""`` for nothing). A probe dict has ``app`` (the parsed facts or
 ``None``) and ``credential_enc``.
+
+Migration 0215 adds ``poller_id``: the remote poller that runs the probe
+(``NULL``: central; read with the poller's name as ``poller_name``).
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ _SETTING_COLUMNS = (
     "failures_to_alert",
     "severity",
     "latency_warn_ms",
+    "poller_id",
 )
 # The state columns a check writes (``netcontrol.synthetic_probes.evaluate_check``).
 PROBE_STATE_COLUMNS = (
@@ -76,8 +80,9 @@ PROBE_STATE_COLUMNS = (
 )
 _BOOL_COLUMNS = ("enabled", "alert_down", "alert_latency", "alert_cert")
 
-_SELECT = """SELECT p.*, h.hostname AS hostname, h.group_id AS host_group_id
-             FROM synthetic_probes p LEFT JOIN hosts h ON h.id = p.host_id"""
+_SELECT = """SELECT p.*, h.hostname AS hostname, h.group_id AS host_group_id, rp.name AS poller_name
+             FROM synthetic_probes p LEFT JOIN hosts h ON h.id = p.host_id
+             LEFT JOIN remote_pollers rp ON rp.id = p.poller_id"""
 
 
 def _probe(row: dict | None) -> dict | None:
@@ -225,25 +230,29 @@ async def delete_synthetic_probe(probe_id: int) -> bool:
         await db.close()
 
 
-async def claim_due_synthetic_probes(limit: int = 500) -> list[dict]:
+async def claim_due_synthetic_probes(limit: int = 500, exclude_poller_ids: Iterable[int] = ()) -> list[dict]:
     """The enabled probes due for a check (never claimed, or claimed at
     least ``interval_seconds`` ago), each claimed now in one statement: two
-    app processes that ask together never get the same probe."""
+    app processes that ask together never get the same probe.
+    ``exclude_poller_ids``: the remote pollers whose probes central does
+    not run now (``remote_pollers.check_runner``)."""
+    skip = sorted({int(p) for p in exclude_poller_ids})
+    skip_sql = f" AND (poller_id IS NULL OR poller_id NOT IN ({', '.join('?' for _ in skip)}))" if skip else ""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """UPDATE synthetic_probes SET claimed_at = NOW()
+            f"""UPDATE synthetic_probes SET claimed_at = NOW()
                WHERE id IN (
                    SELECT id FROM synthetic_probes
                    WHERE enabled = 1
                      AND (claimed_at IS NULL
-                          OR claimed_at <= NOW() - make_interval(secs => interval_seconds))
+                          OR claimed_at <= NOW() - make_interval(secs => interval_seconds)){skip_sql}
                    ORDER BY claimed_at NULLS FIRST, id
                    LIMIT ?
                    FOR UPDATE SKIP LOCKED
                )
-               RETURNING id""",
-            (max(1, int(limit)),),
+               RETURNING id""",  # nosec B608 - placeholders only
+            (*skip, max(1, int(limit))),
         )
         ids = [int(r["id"]) for r in rows_to_list(await cursor.fetchall())]
         await db.commit()

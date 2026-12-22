@@ -10,7 +10,9 @@ import {
   memberCounts,
   memberLabel,
   newMemberRow,
+  serviceCauses,
   serviceCounts,
+  serviceReasonLine,
   serviceFormBody,
   serviceFormFrom,
   validateServiceForm,
@@ -160,5 +162,38 @@ describe('service form', () => {
     });
     const many = Array.from({ length: 201 }, () => ({ ...newMemberRow('host'), host_id: 1 }));
     expect(validateServiceForm(validForm({ members: many })).members).toBe('At most 200 members');
+  });
+});
+
+describe('serviceCauses and serviceReasonLine', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z');
+
+  it('names each required member down and each redundancy group all down, whole groups first', () => {
+    const s = service({
+      status: 'down',
+      status_since: '2026-11-30T10:00:00Z',
+      members: [
+        member({ id: 1, group_name: 'lan', state: 'down' }),
+        member({ id: 2, group_name: 'lan', hostname: 'edge-rtr-2' }),
+        member({ id: 3, group_name: 'wan', member_type: 'interface', if_name: 'Gi0/1', state: 'down', detail: 'oper down' }),
+        member({ id: 4, member_type: 'probe', host_id: null, hostname: null, probe_id: 4, probe_name: 'Portal', state: 'down', detail: 'HTTP 503' }),
+      ],
+    });
+    const causes = serviceCauses(s);
+    expect(causes.map((c) => c.text)).toEqual([
+      'Required member Portal down (HTTP 503)',
+      'Redundancy group wan: its only member down (edge-rtr-1 Gi0/1)',
+      'Redundancy group lan: 1 of 2 members down (edge-rtr-1)',
+    ]);
+    expect(causes[0].members.map((m) => m.id)).toEqual([4]);
+    expect(serviceReasonLine(s, now)).toMatch(/^Down since 2h[^:]*: Required member Portal down \(HTTP 503\); Redundancy group wan/);
+  });
+
+  it('says nothing for a service that is up, and why one is unknown', () => {
+    expect(serviceCauses(service({ status: 'up' }))).toEqual([]);
+    expect(serviceReasonLine(service({ status: 'up' }), now)).toBe('');
+    expect(serviceReasonLine(service({ status: 'unknown', status_since: null, members: [] }), now)).toBe('Unknown: The service has no members');
+    const unknown = service({ status: 'unknown', status_since: null, members: [member({ state: 'unknown' })] });
+    expect(serviceReasonLine(unknown, now)).toBe('Unknown: No state known for edge-rtr-1');
   });
 });

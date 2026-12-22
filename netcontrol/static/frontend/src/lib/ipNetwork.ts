@@ -13,7 +13,8 @@ export interface IpNetwork {
 const V4_BITS = 32;
 const V6_BITS = 128;
 
-function bitsOf(version: 4 | 6): number {
+/** The bits of an address of `version`: the longest prefix length (32 or 128). */
+export function bitsOf(version: 4 | 6): number {
   return version === 4 ? V4_BITS : V6_BITS;
 }
 
@@ -93,6 +94,52 @@ export function networkContains(outer: IpNetwork, inner: IpNetwork): boolean {
 /** Whether the two ranges share any address: one contains the other. */
 export function networksOverlap(a: IpNetwork, b: IpNetwork): boolean {
   return networkContains(a, b) || networkContains(b, a);
+}
+
+/** A run of addresses of one IP version, first to last inclusive. */
+export interface IpRange {
+  version: 4 | 6;
+  first: bigint;
+  last: bigint;
+}
+
+/** The first and last address of a network (an address is a run of one). */
+export function networkRange(net: IpNetwork): IpRange {
+  const host = BigInt(bitsOf(net.version) - net.len);
+  const first = (net.addr >> host) << host;
+  return { version: net.version, first, last: first + (1n << host) - 1n };
+}
+
+/** Whether the two runs share any address. */
+export function rangesOverlap(a: IpRange, b: IpRange): boolean {
+  return a.version === b.version && a.first <= b.last && b.first <= a.last;
+}
+
+/**
+ * The addresses a search box entry names; null for other text. It takes an
+ * address or network ("192.0.2.10", "192.0.2.0/25"), a first-last run
+ * ("192.0.2.10-192.0.2.50", or "192.0.2.10-50" for the same /24) and the
+ * leading octets of an IPv4 address ("192.0.2", "192.0."), which name the
+ * /24, /16 or /8 they begin. A bare number names nothing.
+ */
+export function parseIpSearch(text: string | null | undefined): IpRange | null {
+  const trimmed = (text ?? '').trim();
+  const whole = parseIpNetwork(trimmed);
+  if (whole) return networkRange(whole);
+  const dash = trimmed.split(/\s*-\s*/);
+  if (dash.length === 2) {
+    const first = parseIpNetwork(dash[0]);
+    if (!first || first.len !== bitsOf(first.version)) return null;
+    // "192.0.2.10-50": the last octet alone.
+    const tail = first.version === 4 && /^\d{1,3}$/.test(dash[1]) ? dash[0].replace(/\d+$/, dash[1]) : dash[1];
+    const last = parseIpNetwork(tail);
+    if (!last || last.version !== first.version || last.len !== first.len || last.addr < first.addr) return null;
+    return { version: first.version, first: first.addr, last: last.addr };
+  }
+  const octets = /^(\d{1,3}(?:\.\d{1,3}){0,2})\.?$/.exec(trimmed)?.[1].split('.');
+  if (!octets || !trimmed.includes('.') || octets.some((o) => Number(o) > 255)) return null;
+  const padded = [...octets, '0', '0', '0'].slice(0, 4).join('.');
+  return parseIpSearch(`${padded}/${octets.length * 8}`);
 }
 
 /**

@@ -35,6 +35,7 @@ import {
   SWEEP_PROVIDERS,
   sweepProviders,
   sweepSources,
+  sweepUserError,
   vlanTextError,
 } from "./sweep";
 
@@ -305,6 +306,59 @@ describe("buildReachabilityQuery", () => {
         to_providers: "meraki",
       },
     });
+  });
+});
+
+describe("user name", () => {
+  const one = { ...emptyForm(), destination: "10.0.10.20", traffic: "tcp/445" };
+
+  it("sends the user, trimmed, with one destination or many", () => {
+    expect(buildReachabilityQuery({ ...one, sourceUser: " alice@example.com " })).toMatchObject({
+      query: { destination: "10.0.10.20", source_user: "alice@example.com" },
+    });
+    const matrix = buildReachabilityQuery({
+      ...cloudsToMerakiForm(),
+      sourceUser: "example\\alice",
+    });
+    expect(matrix).toMatchObject({ query: { to_providers: "meraki", source_user: "example\\alice" } });
+  });
+
+  it("leaves the user out when none is typed", () => {
+    // A new form has no user at all, so a sweep without one keeps its history key.
+    expect(emptyForm()).not.toHaveProperty("sourceUser");
+    for (const sourceUser of [undefined, "", "   "]) {
+      const built = buildReachabilityQuery({ ...one, sourceUser });
+      expect(built).toHaveProperty("query");
+      expect("query" in built ? built.query : {}).not.toHaveProperty("source_user");
+    }
+  });
+
+  it("refuses a user the server would refuse, naming the box", () => {
+    expect(sweepUserError(one)).toBeNull();
+    expect(sweepUserError({ sourceUser: "x".repeat(128) })).toBeNull();
+    const tooLong = { ...one, sourceUser: "x".repeat(129) };
+    expect(sweepUserError(tooLong)).toBe("User name: Enter at most 128 characters.");
+    expect(buildReachabilityQuery(tooLong)).toEqual({ error: "User name: Enter at most 128 characters." });
+    const control = { ...one, sourceUser: "lee\u0007park" };
+    expect(buildReachabilityQuery(control)).toEqual({
+      error: "User name: Enter a user name or email without control characters.",
+    });
+  });
+
+  it("is never sent to list the networks", () => {
+    const built = buildListQuery({ ...emptyForm(), sourceUser: "alice@example.com" });
+    expect(built).toHaveProperty("query");
+    expect("query" in built ? built.query : {}).not.toHaveProperty("source_user");
+  });
+
+  it("traces a row again as the sweep's user", () => {
+    const report = { mode: "one", destination: { address: "10.0.10.20" }, traffic: "tcp/445" } as ReachabilityReport;
+    const query = { destination: "10.0.10.20", protocol: "tcp", port: 445 };
+    expect(rowTraceQuery(ROWS[1], report, { ...query, source_user: "alice@example.com" })).toMatchObject({
+      source: "10.10.30.0/24",
+      source_user: "alice@example.com",
+    });
+    expect(rowTraceQuery(ROWS[1], report, query)).not.toHaveProperty("source_user");
   });
 });
 

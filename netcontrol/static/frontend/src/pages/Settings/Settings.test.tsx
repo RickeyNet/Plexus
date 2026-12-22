@@ -28,6 +28,7 @@ vi.mock('./DeviceCredentialsSections', () => (
 vi.mock('./FeaturesTab', () => (state.loaded.add('features'), { FeaturesTab: () => 'features-tab-body' }));
 vi.mock('./SystemTab', () => (state.loaded.add('system'), { SystemTab: () => 'system-tab-body' }));
 vi.mock('./HostMonitorSection', () => (state.loaded.add('host-monitor'), { HostMonitorSection: () => 'host-monitor-body' }));
+vi.mock('./SystemHealthSection', () => (state.loaded.add('system-health'), { SystemHealthSection: () => 'system-health-body' }));
 vi.mock('./JobRetentionSection', () => (
   state.loaded.add('retention'),
   { JobRetentionSection: () => 'job-retention-body', ChangeLogRetentionSection: () => 'change-log-body' }
@@ -64,6 +65,7 @@ describe('Settings tabs', () => {
 
     const system = await renderAt('/settings/system');
     expect(system).toContain('system-tab-body');
+    expect(system).toContain('system-health-body');
     expect(system).toContain('host-monitor-body');
     expect(system).toContain('job-retention-body');
     expect(system).toContain('change-log-body');

@@ -1,10 +1,11 @@
 import type { ButtonHTMLAttributes } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
 import type { InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, MonitoringPoll } from '@/api/deviceDetail';
-import type { CriticalInterfaces } from '@/api/monitoring';
+import type { CriticalInterfaces, InterfaceChoices } from '@/api/monitoring';
 
 import { LINK_CRITICAL_REASON } from './criticalInterfaces';
 import { InterfaceTab } from './InterfaceTab';
@@ -15,16 +16,66 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; bu
 // a test can click it, and pending keys run the task at once.
 const state = vi.hoisted(() => ({
   critical: null as unknown,
+  choices: null as unknown,
   criticalError: null as unknown,
   role: 'admin',
   featureAccess: [] as string[],
   hostWritable: true,
   pendingKey: null as string | null,
   buttons: [] as ButtonProps[],
+  chartProps: [] as Array<Record<string, unknown>>,
   mutateAsync: vi.fn(),
   alert: vi.fn(),
+  // Kept state for the tests that type or sort: useState reads these slots by call order.
+  slots: null as null | unknown[],
+  slotAt: 0,
+  searchInput: null as null | { onChange: (e: { target: { value: string } }) => void },
+  headers: [] as Array<{ column: string; onSort: (column: string) => void }>,
 }));
 
+// With `slots` set, useState keeps its value between renders (the server render has no
+// state of its own), so a typed query or a header click shows up in the next render.
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react')>();
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      if (!state.slots) return actual.useState(initial);
+      const at = state.slotAt++;
+      if (!(at in state.slots)) state.slots[at] = typeof initial === 'function' ? (initial as () => unknown)() : initial;
+      const set = (next: unknown) => {
+        const slots = state.slots!;
+        slots[at] = typeof next === 'function' ? (next as (v: unknown) => unknown)(slots[at]) : next;
+      };
+      return [state.slots[at], set];
+    },
+  };
+});
+// The search box is a plain input and the headers are components: their handlers are taken as the elements are built.
+vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react/jsx-dev-runtime')>();
+  return {
+    ...actual,
+    jsxDEV: (type: unknown, props: Record<string, unknown>, ...rest: unknown[]) => {
+      if (type === 'input' && props['aria-label'] === 'Search interfaces') state.searchInput = props as never;
+      if (typeof props.sortKey === 'string' && typeof props.onSort === 'function') {
+        state.headers.push({ column: props.sortKey, onSort: props.onSort as (column: string) => void });
+      }
+      return (actual.jsxDEV as (...a: unknown[]) => unknown)(type, props, ...rest);
+    },
+  };
+});
+
+// The alert marks need a time range and a query client, which these server renders have none of.
+vi.mock('./HostChart', async () => {
+  const { TimeSeriesChart } = await import('@/lib/echart');
+  return {
+    HostChart: ({ hostId: _hostId, ...props }: { hostId?: number | null } & Record<string, unknown>) => {
+      state.chartProps.push(props);
+      return <TimeSeriesChart series={[]} {...props} />;
+    },
+  };
+});
 vi.mock('@/components/BusyButton', () => ({
   BusyButton: (props: ButtonProps) => {
     state.buttons.push(props);
@@ -62,6 +113,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     refetch: () => {},
   }),
   useSetCriticalInterfaces: () => ({ isPending: false, mutateAsync: state.mutateAsync }),
+  useInterfaceChoices: () => ({ data: state.choices ?? undefined, isError: false }),
+  useSetInterfaceChoice: () => ({ isPending: false, isError: false, mutate: vi.fn() }),
 }));
 
 // Invented rows in the shape GET /api/metrics/interfaces/{id}?range=30d returns:
@@ -134,12 +187,18 @@ const click = (label: string) => (button(label).onClick as () => void)();
 
 beforeEach(() => {
   state.critical = CRITICAL;
+  state.choices = null;
   state.criticalError = null;
   state.role = 'admin';
   state.featureAccess = [];
   state.hostWritable = true;
   state.pendingKey = null;
   state.buttons = [];
+  state.chartProps = [];
+  state.slots = null;
+  state.slotAt = 0;
+  state.searchInput = null;
+  state.headers = [];
   state.mutateAsync.mockReset();
   state.mutateAsync.mockResolvedValue(CRITICAL);
   state.alert.mockReset();
@@ -158,6 +217,42 @@ describe('InterfaceTab', () => {
     const charts = html.slice(html.indexOf('Traffic Charts'));
     expect(charts.indexOf('Gi1/0/2')).toBeGreaterThan(-1);
     expect(charts.indexOf('Gi1/0/2')).toBeLessThan(charts.indexOf('Gi1/0/1'));
+  });
+
+  // 90d, 365d and custom dates in the past: the server sends no newest samples.
+  it.each([
+    ['90d', 21600, '6-hour'],
+    ['365d', 86400, '24-hour'],
+    ['past dates', 300, '5-minute'],
+  ])('shows the last average of the range, labelled, when `latest` is empty (%s)', (_range, bucket_seconds, label) => {
+    const data = [
+      point({ sampled_at: '2026-01-01 00:00:00', in_rate_bps: 1000 }),
+      point({ sampled_at: '2026-01-02 00:00:00', in_rate_bps: 3_000_000, out_rate_bps: 7000, utilization_pct: 12.5 }),
+      point({ if_index: 99, if_name: 'Gi9/0/99', in_rate_bps: 8_000_000 }),
+    ];
+    const html = renderToStaticMarkup(<InterfaceTab ifData={{ bucket_seconds, data, latest: [] }} latestPoll={POLL} />);
+    expect(html).toContain('3.00 Mbps');
+    expect(html).toContain('7.0 Kbps');
+    expect(html).toContain('12.5%');
+    expect(html).toContain('Top Interfaces by Utilization');
+    expect(html).toContain(`last ${label} average in this time range, not current rates`);
+    // Removed since: charted, but not listed as an interface of the device.
+    expect(html).toContain('5 Interfaces');
+
+    const unpolled = render({ bucket_seconds, data, latest: [] });
+    expect(unpolled).toContain('2 Interfaces');
+    expect(unpolled).toContain('3.00 Mbps');
+  });
+
+  it('names each traffic chart download after its interface', () => {
+    render(BUCKETED);
+    const names = state.chartProps.map((p) => p.downloadName);
+    expect(names).toContain('Traffic Gi1/0/1');
+    expect(names).toContain('Traffic Gi1/0/2');
+  });
+
+  it('does not label the newest samples as averages', () => {
+    expect(render(BUCKETED)).not.toContain('not current rates');
   });
 
   it('falls back to the last ordered row per interface without `latest`', () => {
@@ -183,6 +278,39 @@ describe('InterfaceTab', () => {
 
   it('has no critical column without a host', () => {
     expect(render(BUCKETED)).not.toContain('<th>Critical</th>');
+  });
+});
+
+describe('InterfaceTab trend', () => {
+  it('draws a trend for an interface with history and a dash for one without, from the samples already loaded', () => {
+    const html = render({
+      bucket_seconds: 0,
+      data: [
+        point({ if_index: 1, sampled_at: '2026-01-01 00:00:00', in_rate_bps: 1000 }),
+        point({ if_index: 1, sampled_at: '2026-01-01 01:00:00', in_rate_bps: 2000 }),
+        point({ if_index: 2, if_name: 'Gi1/0/2', sampled_at: '2026-01-01 00:00:00', in_rate_bps: 5 }),
+      ],
+      latest: BUCKETED.latest,
+    });
+    expect(html).toContain('<th>Trend</th>');
+    expect(html.match(/aria-label="Traffic trend:/g)).toHaveLength(1);
+    expect(html).toContain('No traffic history in this range');
+  });
+});
+
+describe('InterfaceTab compare with previous', () => {
+  const window = { start: new Date('2026-01-03T00:00:00Z'), end: new Date('2026-01-04T00:00:00Z'), shiftMs: 86_400_000 };
+
+  it('says under each traffic chart whether that interface has samples in the period before', () => {
+    const data = [point({ if_index: 1, if_name: 'Gi1/0/1' }), point({ if_index: 2, if_name: 'Gi1/0/2' })];
+    const previous = { error: null, data: { ...window, result: { data: [point({ if_index: 1, if_name: 'Gi1/0/1' })] } } };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <InterfaceTab ifData={{ data }} previous={previous} latestPoll={null} />
+      </MemoryRouter>,
+    );
+    expect(html.match(/Dashed: the period before, /g)).toHaveLength(1);
+    expect(html.match(/No samples in the period before, /g)).toHaveLength(1);
   });
 });
 
@@ -279,5 +407,126 @@ describe('InterfaceTab critical interfaces', () => {
     const html = renderDevice();
     expect(html).toContain('Failed to load critical interfaces');
     expect(html).not.toContain('<th>Critical</th>');
+  });
+});
+
+describe('InterfaceTab row detail links', () => {
+  it('makes each name a link to its detail and marks the open one', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <InterfaceTab ifData={{ data: [] }} latestPoll={POLL} hostId={7} linkFor={(n) => `/x?if=${n}`} selected="Gi1/0/1" />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('title="Open the detail of Gi1/0/1" href="/x?if=Gi1/0/1" data-discover="true"><strong>Gi1/0/1</strong></a>');
+    expect(html).toContain('href="/x?if=Po1"');
+    expect(html).toMatch(/<tr aria-current="true"[^>]*><td><a [^>]*href="\/x\?if=Gi1\/0\/1"/);
+  });
+
+  it('shows plain names without links', () => {
+    expect(renderDevice()).not.toContain('Open the detail of');
+  });
+});
+
+describe('InterfaceTab polling choices', () => {
+  const CHOICES: InterfaceChoices = {
+    host_id: 7,
+    type_names: { '6': 'ethernetCsmacd', '24': 'softwareLoopback' },
+    interfaces: [
+      {
+        if_index: 1,
+        name: 'Gi1/0/1',
+        alias: 'uplink to core',
+        if_type: 6,
+        if_type_name: 'ethernetCsmacd',
+        status: 'up',
+        speed_mbps: 1000,
+        monitored: true,
+        skip_reason: '',
+        setting_monitored: null,
+        in_bandwidth_mbps: 100,
+        out_bandwidth_mbps: null,
+      },
+      {
+        if_index: 9,
+        name: 'Loopback0',
+        alias: '',
+        if_type: 24,
+        if_type_name: 'softwareLoopback',
+        status: 'up',
+        speed_mbps: 0,
+        monitored: false,
+        skip_reason: 'type',
+        setting_monitored: null,
+        in_bandwidth_mbps: null,
+        out_bandwidth_mbps: null,
+      },
+    ],
+  };
+
+  it('shows each interface alias in its own column and the type under its name', () => {
+    state.choices = CHOICES;
+    const poll: MonitoringPoll = {
+      if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000, alias: 'uplink to core', if_type: 6 }],
+    };
+    const html = renderToStaticMarkup(<InterfaceTab ifData={{ data: [] }} latestPoll={poll} hostId={7} />);
+    expect(html).toContain('ethernetCsmacd (6)');
+    expect(html).toContain('<td>uplink to core</td>');
+    expect(html).toContain('aria-label="Search interfaces"');
+    expect(html).toContain('aria-sort="ascending"');
+  });
+
+  it('lists the interfaces left out with their choice and bandwidth', () => {
+    state.choices = CHOICES;
+    const html = renderDevice();
+    expect(html).toContain('Polling choices');
+    expect(html).toContain('2 interfaces, 1 left out');
+    expect(html).toContain('Left out by type rule');
+    expect(html).toContain('softwareLoopback (24)');
+    expect(html).toContain('value="100"');
+  });
+});
+
+describe('InterfaceTab search and sort in the rendered tab', () => {
+  // Which of the two access ports comes first in the physical table.
+  const firstPort = (html: string) => {
+    const table = html.slice(html.indexOf('<table'));
+    return table.indexOf('Gi1/0/1') < table.indexOf('Gi1/0/2') ? 'Gi1/0/1' : 'Gi1/0/2';
+  };
+  const renderKept = () => {
+    state.slotAt = 0;
+    state.buttons = [];
+    state.headers = [];
+    return renderDevice();
+  };
+
+  it('narrows the tables to what is typed in the search box and says when nothing matches', () => {
+    state.slots = [];
+    const first = renderKept();
+    expect(first).toContain('Gi1/0/2');
+    state.searchInput!.onChange({ target: { value: 'Te1/1' } });
+    const narrowed = renderKept();
+    expect(narrowed).toContain('Te1/1/1');
+    expect(narrowed).not.toContain('Gi1/0/2');
+    expect(narrowed).toContain('value="Te1/1"');
+    state.searchInput!.onChange({ target: { value: 'zzz' } });
+    expect(renderKept()).toContain('No interface matches &quot;zzz&quot;.');
+  });
+
+  it('reorders the rows when a column header is clicked, and flips on the second click', () => {
+    state.slots = [];
+    const first = renderKept();
+    expect(first).toContain('aria-sort="ascending"');
+    expect(firstPort(first)).toBe('Gi1/0/1');
+    // Name is already the sort key, so a second click on it reverses the order.
+    const clickHeader = (column: string) => state.headers.find((h) => h.column === column)!.onSort(column);
+    clickHeader('name');
+    const nameDesc = renderKept();
+    expect(nameDesc).toContain('aria-sort="descending"');
+    expect(firstPort(nameDesc)).toBe('Gi1/0/2');
+    // A different column: it becomes the sorted one, ascending first.
+    clickHeader('status');
+    const byStatus = renderKept();
+    expect(byStatus).toMatch(/<th aria-sort="ascending"[^>]*><button[^>]*>Status/);
+    expect(byStatus).toMatch(/<th aria-sort="none"[^>]*><button[^>]*>Name/);
   });
 });

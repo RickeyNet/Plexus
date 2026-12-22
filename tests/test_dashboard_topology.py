@@ -381,3 +381,30 @@ def test_dashboard_jobs_and_groups_follow_features(client):
     # The cache was not changed by the per-user filter.
     cached = _cached_dashboard()["recent_jobs"]
     assert {job["launched_by"] for job in cached} >= {"admin", "jobs-user"}
+
+
+def test_dashboard_lists_a_host_never_polled_apart_from_device_health(client):
+    """A host with no poll is in ``unpolled_devices`` (identity only), not in
+    ``device_health``, whose figures keep covering the polled hosts."""
+    test_client, csrf = client
+
+    async def _seed_hosts() -> tuple[int, int]:
+        group_id = await db_module.create_group("Never polled group")
+        polled = await db_module.add_host(group_id, "polled-a", "192.0.2.11")
+        fresh = await db_module.add_host(group_id, "fresh-b", "192.0.2.12")
+        await db_module.create_monitoring_poll(polled, poll_status="ok")
+        return polled, fresh
+
+    polled, fresh = asyncio.run(_seed_hosts())
+    app_module._dashboard_cache.clear()
+    body = test_client.get("/api/dashboard").json()
+    # The seeded estate has hosts with no poll too: they are listed, not polled.
+    assert polled in [r["host_id"] for r in body["device_health"]]
+    assert fresh not in [r["host_id"] for r in body["device_health"]]
+    unpolled = {r["host_id"]: r for r in body["unpolled_devices"]}
+    assert polled not in unpolled
+    assert (unpolled[fresh]["hostname"], unpolled[fresh]["ip_address"]) == ("fresh-b", "192.0.2.12")
+    assert set(unpolled).isdisjoint(r["host_id"] for r in body["device_health"])
+    # The feature gate drops the key with the rest of the monitoring data.
+    _login_user(test_client, csrf, "dash-only", ["dashboard"])
+    assert "unpolled_devices" not in test_client.get("/api/dashboard").json()

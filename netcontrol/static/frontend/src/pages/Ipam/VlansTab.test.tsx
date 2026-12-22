@@ -102,6 +102,21 @@ describe('VlansTab', () => {
     }
     expect(html.match(/Name differs/g)).toHaveLength(1);
   });
+
+  it('opens the VLAN a subnet badge links to', () => {
+    state.vlans = query({ data: [USERS, { ...USERS, id: 5, vid: 20, name: 'Voice' }] });
+    const html = renderToStaticMarkup(<VlansTab vid="20" />);
+    expect(html.match(/row-selected/g)).toHaveLength(1);
+    expect(html).toMatch(/row-selected[^>]*>(<[^>]*>)*20</);
+    expect(html).not.toContain('Select a VLAN');
+  });
+
+  it('says when no record has the linked VLAN ID', () => {
+    state.vlans = query({ data: [USERS] });
+    const html = renderToStaticMarkup(<VlansTab vid="99" />);
+    expect(html).toContain('no VLAN record has ID 99');
+    expect(html).not.toContain('row-selected');
+  });
 });
 
 describe('VlanDetailPanel', () => {

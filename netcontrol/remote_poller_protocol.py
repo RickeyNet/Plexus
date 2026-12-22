@@ -10,7 +10,15 @@ and reads no database.
   type, the hosts a manual poll asked for.
 * ``POST /api/poller/v1/results``: ``{"agent": {...}, "results": [{"host_id",
   "polled_at", "result"}]}``. Every request is a check-in; a POST with no
-  result is the heartbeat.
+  result is the heartbeat. It may also carry what the agent ran or
+  received besides the poll: ``probe_results`` (``probe_id``,
+  ``checked_at``, ``result``), ``path_runs`` (``test_id``, ``started_at``,
+  ``hops``, ``reached``, ``error``), ``events`` (relayed syslog messages and
+  SNMP traps: ``kind``, ``source``, ``data`` in base64)
+  and ``flows`` (decoded flow exports: ``exporter``, ``flow_type``,
+  ``sampling_rate``, ``packets``, ``records``); ``clean_probe_result``,
+  ``clean_trace``, ``clean_event`` and ``clean_flow_record`` check them.
+* The work answer also lists the poller's ``probes`` and ``path_tests``.
 
 Results come from a machine outside central and are untrusted:
 ``clean_result`` rebuilds each one in the exact shape the central poll
@@ -22,11 +30,23 @@ counted.
 
 from __future__ import annotations
 
+import base64
+import ipaddress
 import math
+import time
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
-from netcontrol import ha_health, health_checks, ipsec_health, layer2_health
+from netcontrol import (
+    cpu_memory,
+    custom_oids,
+    ha_health,
+    health_checks,
+    ipsec_health,
+    layer2_health,
+    measured_values,
+)
 from netcontrol.integrations.synology.snmp import RESULT_KEY as _SYNOLOGY_KEY
 
 PROTOCOL_VERSION = 1
@@ -48,6 +68,10 @@ MAX_RESULTS_PER_BATCH = 200
 MAX_RESULTS_BODY_BYTES = 8 * 1024 * 1024
 # Hosts one poll-now list holds.
 MAX_POLL_NOW_HOSTS = 1000
+# The most results of one host an agent keeps while central is unreachable
+# (``--buffer-per-host``); central stores every one of them that is not
+# older than this many poll intervals of the host.
+MAX_BUFFER_PER_HOST = 20
 
 # Bounds of a result.
 MAX_INTERFACES = 4096
@@ -214,7 +238,9 @@ def _interface(raw: Any) -> dict[str, Any]:
         "speed_mbps": _int(raw, "speed_mbps", 0, 10**9),
     }
     for key in _IF_COUNTERS:
-        row[key] = _int(raw, key, 0, MAX_COUNTER)
+        # None: the poller's walk did not return the counter (no rate, the
+        # stored counter is kept); never read as 0.
+        row[key] = _int(raw, key, 0, MAX_COUNTER, nullable=True)
     for key in _IF_EXTRA:
         if key in raw:
             row[key] = _int(raw, key, 0, 10_000)
@@ -230,14 +256,38 @@ def _vpn_row(raw: Any) -> dict[str, str]:
     return {key: _text(raw.get(key), MAX_TEXT) for key in _VPN_TEXT_FIELDS if key in raw}
 
 
+def read_time(value: Any, now: float | None = None) -> str | None:
+    """A result's ``read_at`` (when its counters were read: ISO 8601 text, or
+    epoch seconds) as aware ISO text; None when it is missing, not a time,
+    or more than ``MAX_CLOCK_AHEAD_SECONDS`` ahead of central's clock."""
+    if isinstance(value, bool):
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            parsed = datetime.fromtimestamp(float(value), UTC)
+        elif isinstance(value, str) and len(value) <= 64:
+            parsed = datetime.fromisoformat(value)
+        else:
+            return None
+    except ValueError, OverflowError, OSError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    if parsed.timestamp() > (time.time() if now is None else now) + MAX_CLOCK_AHEAD_SECONDS:
+        return None
+    return parsed.astimezone(UTC).isoformat()
+
+
 def extra_result_keys() -> frozenset[str]:
     """The health entries a result may carry besides the core fields: the
     state of every SNMP health check (``health_checks``), the HA role
-    changes, the layer 2 lists, the IPsec state, an APC UPS state and a
-    Synology NAS state."""
+    changes, the layer 2 lists, the IPsec state, an APC UPS state, a
+    Synology NAS state and each processor row's CPU percent."""
     keys = {check.result_key for check in (*health_checks.CHECKS, *health_checks.STATE_ONLY_CHECKS)}
     keys.update(layer2_health.TABLE_LISTS)
-    keys.update({ha_health.ROLE_CHANGES_KEY, ipsec_health.RESULT_KEY, "ups", _SYNOLOGY_KEY})
+    keys.update({ha_health.ROLE_CHANGES_KEY, ipsec_health.RESULT_KEY, "ups", _SYNOLOGY_KEY, cpu_memory.PER_CPU_KEY})
+    # IP SLA operation statistics and sensor readings (``measured_values``).
+    keys.update(measured_values.RESULT_KEYS)
     return frozenset(keys)
 
 
@@ -284,8 +334,10 @@ def _bounded(value: Any, depth: int, budget: _Budget) -> Any:
 
 
 # The core fields of a poll result and how each is checked. route_snapshot,
-# restart, if_rates, custom_metrics and DHCP pools are never taken from a
-# poller: the CLI part does not run there, and central computes the rest.
+# restart, if_rates and DHCP pools are never taken from a poller: the CLI
+# part does not run there, and central computes the rest. The custom OID
+# values a poller read (custom_metrics, custom_values) are rebuilt by
+# custom_oids.clean_remote.
 _CORE_KEYS = frozenset(
     {
         "host_id",
@@ -307,6 +359,7 @@ _CORE_KEYS = frozenset(
         "routes_read",
         "poll_status",
         "poll_error",
+        "read_at",
         "response_time_ms",
         "packet_loss_pct",
         "icmp_alive",
@@ -314,6 +367,9 @@ _CORE_KEYS = frozenset(
         "vpn_source",
     }
 )
+
+
+_CUSTOM_KEYS = frozenset({"custom_metrics", "custom_values"})
 
 
 def clean_result(host_id: int, raw: Any, extra_keys: frozenset[str] | None = None) -> tuple[dict[str, Any], int]:
@@ -359,10 +415,17 @@ def clean_result(host_id: int, raw: Any, extra_keys: frozenset[str] | None = Non
     }
     if raw.get("vpn_source") is not None:
         result["vpn_source"] = _text(raw.get("vpn_source"), 32)
+    read_at = read_time(raw.get("read_at"))
+    if read_at is not None:
+        result["read_at"] = read_at
+    try:
+        result.update(custom_oids.clean_remote(raw.get("custom_metrics"), raw.get("custom_values")))
+    except ValueError as exc:
+        raise InvalidResult(str(exc)) from None
     budget = _Budget(MAX_EXTRA_NODES)
     dropped = 0
     for key, value in raw.items():
-        if key in _CORE_KEYS:
+        if key in _CORE_KEYS or key in _CUSTOM_KEYS:
             continue
         if key not in allowed or value is None:
             dropped += 1
@@ -397,3 +460,156 @@ def clean_version(raw: str | None) -> str:
     """The agent version header, printable and bounded."""
     text = "".join(ch for ch in (raw or "") if ch.isprintable())
     return text.strip()[:MAX_VERSION]
+
+
+# ── Probes, path tests, relayed syslog / traps / flows ───────────────────────
+
+# Per results POST, besides the poll results.
+MAX_CHECK_RESULTS_PER_BATCH = 500
+MAX_EVENTS_PER_BATCH = 2000
+MAX_FLOW_RECORDS_PER_BATCH = 20_000
+# One relayed datagram (a UDP datagram is at most 65,507 bytes).
+MAX_EVENT_BYTES = 65_507
+MAX_PATH_HOPS = 64
+MAX_PROBE_DETAIL = 200
+MAX_LATENCY_MS = 600_000.0
+# The kinds of a relayed datagram and of a relayed flow export.
+EVENT_KINDS = frozenset({"syslog", "trap"})
+FLOW_TYPES = frozenset({"netflow_v5", "netflow_v9", "ipfix", "sflow"})
+PROBE_STATUSES = frozenset({"up", "down"})
+
+
+def _address(value: Any) -> str | None:
+    """An IP address in its canonical text (an IPv4-mapped IPv6 one as its
+    IPv4 address); None for anything else."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        parsed = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    return str(parsed)
+
+
+def _when(value: Any, now: float | None = None) -> datetime | None:
+    """An epoch or ISO time as an aware datetime (``read_time``'s rules)."""
+    text = read_time(value, now)
+    return datetime.fromisoformat(text) if text else None
+
+
+def clean_probe_result(raw: Any, *, app: bool = False) -> dict[str, Any]:
+    """A synthetic probe check result of a poller in the shape
+    ``synthetic_probes.run_check`` returns. ``app``: an application probe,
+    whose ``app`` facts are kept bounded."""
+    if not isinstance(raw, dict):
+        raise InvalidResult("a probe result must be an object")
+    status = raw.get("status")
+    if status not in PROBE_STATUSES:
+        raise InvalidResult("a probe result status must be up or down")
+    cert = raw.get("cert_expires_at")
+    result: dict[str, Any] = {
+        "status": status,
+        "latency_ms": _float(raw, "latency_ms", 0, MAX_LATENCY_MS),
+        "packet_loss_pct": _float(raw, "packet_loss_pct", 0, 100),
+        "detail": " ".join(_text(raw.get("detail"), MAX_PROBE_DETAIL).split()),
+        # A certificate's expiry may be far ahead: only its form is checked.
+        "cert_expires_at": _when(cert, now=float("inf")) if cert is not None else None,
+    }
+    if app:
+        facts = raw.get("app")
+        result["app"] = _bounded(facts, MAX_EXTRA_DEPTH, _Budget(5000)) if isinstance(facts, dict) else None
+    return result
+
+
+def clean_trace(raw: Any) -> tuple[list[dict[str, Any]], bool, str]:
+    """``(hops, reached, error)`` of a poller's traceroute, each hop
+    ``{ttl, address, rtt_ms, loss_pct}`` as ``path_tests.trace`` gives it."""
+    if not isinstance(raw, dict):
+        raise InvalidResult("a path test run must be an object")
+    hops_raw = raw.get("hops")
+    if not isinstance(hops_raw, list) or len(hops_raw) > MAX_PATH_HOPS:
+        raise InvalidResult(f"hops must be a list of at most {MAX_PATH_HOPS} hops")
+    hops: list[dict[str, Any]] = []
+    for hop in hops_raw:
+        if not isinstance(hop, dict):
+            raise InvalidResult("hops holds an entry that is not an object")
+        address = hop.get("address")
+        if address is not None and _address(address) is None:
+            raise InvalidResult("a hop address must be an IP address or null")
+        hops.append(
+            {
+                "ttl": _int(hop, "ttl", 1, 255),
+                "address": _address(address) if address is not None else None,
+                "rtt_ms": _float(hop, "rtt_ms", 0, MAX_LATENCY_MS),
+                "loss_pct": _float(hop, "loss_pct", 0, 100, nullable=False),
+            }
+        )
+    reached = _bool(raw, "reached")
+    return hops, bool(reached), _text(raw.get("error"), MAX_ERROR)
+
+
+def clean_event(raw: Any) -> tuple[str, str, bytes]:
+    """``(kind, source address, datagram)`` of a relayed syslog message or
+    SNMP trap (``data``: the datagram in base64)."""
+    if not isinstance(raw, dict):
+        raise InvalidResult("an event must be an object")
+    kind = raw.get("kind")
+    if kind not in EVENT_KINDS:
+        raise InvalidResult("an event kind must be syslog or trap")
+    source = _address(raw.get("source"))
+    if source is None:
+        raise InvalidResult("an event source must be an IP address")
+    data = raw.get("data")
+    if not isinstance(data, str) or len(data) > (MAX_EVENT_BYTES * 4) // 3 + 4:
+        raise InvalidResult("an event's data must be base64 text of at most one datagram")
+    try:
+        datagram = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise InvalidResult("an event's data is not base64") from None
+    if not datagram:
+        raise InvalidResult("an event's data is empty")
+    return str(kind), source, datagram
+
+
+_FLOW_INT_FIELDS: dict[str, int] = {
+    "src_port": 65535,
+    "dst_port": 65535,
+    "protocol": 255,
+    "bytes": MAX_COUNTER,
+    "packets": MAX_COUNTER,
+    "src_as": 2**32 - 1,
+    "dst_as": 2**32 - 1,
+    "input_if": 2**32 - 1,
+    "output_if": 2**32 - 1,
+    "tos": 255,
+    "tcp_flags": 65535,
+}
+
+
+def clean_flow_record(raw: Any, exporter: str, flow_type: str) -> dict[str, Any]:
+    """One flow record of a relayed export, in the shape the flow collector's
+    parsers give it (``flow_collector.parse_netflow_v5`` and the others),
+    with the export's exporter and type."""
+    if not isinstance(raw, dict):
+        raise InvalidResult("a flow record must be an object")
+    record: dict[str, Any] = {"exporter_ip": exporter, "flow_type": flow_type}
+    for key in ("src_ip", "dst_ip"):
+        value = raw.get(key)
+        if value in (None, ""):
+            record[key] = ""
+            continue
+        address = _address(value)
+        if address is None:
+            raise InvalidResult(f"{key} must be an IP address")
+        record[key] = address
+    for key, high in _FLOW_INT_FIELDS.items():
+        record[key] = _int(raw, key, 0, high)
+    for key in ("start_time", "end_time"):
+        when = _when(raw.get(key))
+        if when is None:
+            raise InvalidResult(f"{key} must be a time")
+        record[key] = when.isoformat()
+    record["application_id"] = _text(raw.get("application_id"), MAX_NAME)
+    return record

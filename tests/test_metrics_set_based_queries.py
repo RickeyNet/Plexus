@@ -80,9 +80,9 @@ async def test_availability_summary_matches_per_host_walk(count_queries):
     dark = await db_module.add_host(gid, "avail-c.example.com", "192.0.2.12")
     elsewhere = await db_module.add_host(other_gid, "avail-d.example.com", "192.0.2.13")
 
-    # Down before the window, back up inside it, then one full-day outage.
-    # The walk does not count the time from the window start to the first
-    # in-window transition, so only the one day is down time.
+    # Down before the window, back up inside it, then one full-day outage:
+    # down from the window start to its first transition (20 days, the state
+    # the window opens with) and the one day.
     await _transition(flappy, "down", now - timedelta(days=40))
     await _transition(flappy, "up", now - timedelta(days=10))
     await _transition(flappy, "down", now - timedelta(days=5))
@@ -92,9 +92,11 @@ async def test_availability_summary_matches_per_host_walk(count_queries):
     await _transition(elsewhere, "down", now - timedelta(days=2))
 
     count_queries.clear()
-    summary = await db_module.get_availability_summary(gid, 30)
-    # Two statements whatever the host count (was 1 + 3 per host).
-    assert len(count_queries) == 2
+    summary = await db_module.get_availability_summary(gid, 30, now=now.replace(tzinfo=UTC))
+    # Four statements whatever the host count (was 1 + 3 per host): the
+    # hosts, the state each opens the window with, the changes inside it,
+    # the maintenance windows left out of SLA (none: no host query).
+    assert len(count_queries) == 4
 
     assert summary["period_days"] == 30
     assert summary["host_count"] == 3
@@ -105,13 +107,23 @@ async def test_availability_summary_matches_per_host_walk(count_queries):
         "avail-c.example.com",
     ]
 
-    assert by_id[quiet]["uptime_pct"] == 100.0
+    # The state is the newest up / down change the polls recorded, not the
+    # inventory status; a host with none keeps the inventory's.
+    assert by_id[flappy]["current_state"] == "up"
+    assert by_id[dark]["current_state"] == "down"
+    assert by_id[quiet]["current_state"] == "unknown"
+    assert summary["currently_down"] == 1
+
+    # No state ever recorded: the whole window is unknown, no uptime.
+    assert by_id[quiet]["uptime_pct"] is None
+    assert by_id[quiet]["unknown_seconds"] == 30 * 86400
     assert by_id[quiet]["down_seconds"] == 0
     assert by_id[quiet]["outage_count"] == 0
     assert by_id[quiet]["last_outage"] is None
 
-    assert by_id[flappy]["down_seconds"] == 86400
-    assert by_id[flappy]["uptime_pct"] == round((1 - 86400 / (30 * 86400)) * 100, 3)
+    assert by_id[flappy]["down_seconds"] == 21 * 86400
+    assert by_id[flappy]["unknown_seconds"] == 0
+    assert by_id[flappy]["uptime_pct"] == 30.0
     assert by_id[flappy]["outage_count"] == 1
     assert by_id[flappy]["last_outage"] == {
         "down_at": _ts(now - timedelta(days=5)),
@@ -132,16 +144,23 @@ async def test_availability_summary_matches_per_host_walk(count_queries):
         "uptime_pct",
         "outage_count",
         "down_seconds",
+        "unknown_seconds",
+        "maintenance_seconds",
         "last_outage",
     }
     assert summary["total_outages"] == 1
-    assert summary["avg_uptime_pct"] == round((100.0 + by_id[flappy]["uptime_pct"] + 0.0) / 3, 3)
+    # The average is over the hosts with a known uptime.
+    assert summary["avg_uptime_pct"] == 15.0
+    # The SLA side reads the same figure for the same host and window.
+    sla = await db_module.get_host_uptime(_ts(now - timedelta(days=30)), _ts(now), [flappy])
+    assert sla[flappy]["uptime_pct"] == by_id[flappy]["uptime_pct"]
 
     # Object scope and an ongoing outage measured to now.
     scoped = await db_module.get_availability_summary(None, 30, group_ids=[other_gid])
     assert [h["host_id"] for h in scoped["hosts"]] == [elsewhere]
     ongoing = scoped["hosts"][0]
     assert 2 * 86400 <= ongoing["down_seconds"] <= 2 * 86400 + 120
+    assert ongoing["uptime_pct"] == 0.0
     assert ongoing["last_outage"] == {"down_at": _ts(now - timedelta(days=2)), "up_at": None}
 
     # More hosts, same statement count.
@@ -150,7 +169,8 @@ async def test_availability_summary_matches_per_host_walk(count_queries):
     count_queries.clear()
     bigger = await db_module.get_availability_summary(gid, 30)
     assert bigger["host_count"] == 8
-    assert len(count_queries) == 2
+    # Hosts, their state history, and the maintenance windows left out of SLA.
+    assert len(count_queries) == 4
 
 
 async def test_availability_summary_without_hosts():
@@ -159,7 +179,7 @@ async def test_availability_summary_without_hosts():
     assert summary == {
         "period_days": 7,
         "host_count": 0,
-        "avg_uptime_pct": 0.0,
+        "avg_uptime_pct": None,
         "total_outages": 0,
         "currently_down": 0,
         "hosts": [],

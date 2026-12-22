@@ -144,6 +144,29 @@ def test_pragma_allows_with_reason_only():
     assert not check_rules.allowed(lines, 5, "exc-in-response")
 
 
+# ── device-link ──────────────────────────────────────────────────────────────
+
+
+def test_device_link_hand_built_paths_are_reported():
+    path = "netcontrol/static/frontend/src/pages/Sample.tsx"
+    code = _src(
+        """
+        <Link to={`/devices/${h.id}`}>{h.hostname}</Link>
+        navigate('/devices/' + id);
+        apiRequest(`/lab/devices/${deviceId}`);
+        <DeviceLink hostId={h.id} name={h.hostname} />
+        """
+    )
+    assert _rules(check_rules.check_device_link(path, code)) == [(1, "device-link"), (2, "device-link")]
+
+
+def test_device_link_helper_and_ts_pragma_are_allowed():
+    code = "return `/devices/${id}`;"
+    assert check_rules.check_device_link(check_rules.DEVICE_PATH_TS, code) == []
+    lines = ["// rules: allow device-link -- an API path, not the page", code]
+    assert check_rules.allowed(lines, 2, "device-link")
+
+
 # ── ws-accept-before-auth ────────────────────────────────────────────────────
 
 

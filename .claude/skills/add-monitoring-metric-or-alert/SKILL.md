@@ -10,8 +10,10 @@ description: Use when adding a Plexus monitored metric (a value read during a po
 - `agent-index/backend/monitoring.md`: "Data flow", "Retention: raw vs rollups",
   "Reuse, don't rewrite", "Gotchas" (`agent-index/generated/sections/backend-monitoring.md`).
 - SLA and availability: [inventory and topology SLA workflows](../../../agent-index/backend/monitoring.md#inventory-and-topology-sla-workflows) and the Vendor Monitoring Parity Standard in `AGENTS.md`.
-- Code: `netcontrol/routes/monitoring.py` (outline it), `netcontrol/routes/metrics_engine.py`,
-  `netcontrol/remote_poller_protocol.py`.
+- Code: `netcontrol/routes/monitoring.py` and `netcontrol/routes/metrics_engine.py`
+  (outline both), `netcontrol/remote_poller_protocol.py`.
+- Folder rules: `netcontrol/routes/CLAUDE.md`, `tests/CLAUDE.md`,
+  `netcontrol/static/frontend/CLAUDE.md`.
 
 ## A metric
 
@@ -22,11 +24,13 @@ description: Use when adding a Plexus monitored metric (a value read during a po
    `remote_poller_protocol.extra_result_keys()` (or `_CORE_KEYS`), or the central
    server silently drops it.
 3. Time series: add rows in `metrics_engine.emit_metric_samples_from_poll`
-   (`(host_id, name, labels_json, value)`). New `monitoring_polls` columns need a
+   (`(host_id, name, labels_json, value)`) and the name to `_DOWNSAMPLE_METRICS`
+   there, or history ends at 48 hours. New `monitoring_polls` columns need a
    migration (the `add-db-table-or-query` skill).
 4. Alert rules: return it from `_metric_value_from_poll` (delegate to the
    module's `metric_value`/`METRICS`); `_metric_read_from_poll` returns `None`
-   when 0 means "not read". Add it to the frontend rule metric lists
+   when 0 means "not read" (rules fire on it); a new `METRICS` set goes in
+   `_is_rule_metric`. Add it to the frontend rule metric lists
    (`src/pages/Monitoring/RulesTab.tsx`, `SuppressionsTab.tsx`).
 5. Tests: `tests/test_monitoring*.py` and the health module's tests (grep
    `agent-index/generated/test-files/`).

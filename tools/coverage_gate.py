@@ -91,6 +91,20 @@ DEFAULT_RULES = {
     "netcontrol/path_tests.py": 70.0,
     "netcontrol/routes/path_tests.py": 85.0,
     "routes/db/path_tests.py": 90.0,
+    # Saved and past paths: what counts as a change, the runs, the alert, the
+    # API and the data a past trace reads. Measured by
+    # tests/test_saved_paths.py; do not lower them to land a change.
+    "netcontrol/trace_compare.py": 90.0,
+    "netcontrol/routes/saved_paths.py": 85.0,
+    "netcontrol/routes/past_paths.py": 85.0,
+    "routes/db/saved_paths.py": 90.0,
+    # Endpoint tracking: where an address is, the watch list, the new-address
+    # rules, free ports, the schedule and the API. Measured by
+    # tests/test_endpoint_tracking.py; do not lower them to land a change.
+    "netcontrol/endpoint_tracking.py": 90.0,
+    "netcontrol/endpoint_watch.py": 90.0,
+    "netcontrol/routes/endpoint_tracking.py": 85.0,
+    "routes/db/endpoint_tracking.py": 90.0,
     # The YAML loader for text someone else wrote (bulk import, config
     # contexts from Git): it refuses anchors with aliases. Measured by
     # tests/test_yaml_safe.py (100%); do not lower it to land a change.
@@ -317,6 +331,10 @@ DEFAULT_RULES = {
     # Source allowlist and per-source rate limit of the trap, syslog and
     # flow listeners. Measured by tests/test_listener_sources.py.
     "netcontrol/listener_sources.py": 90.0,
+    # Streaming telemetry receiver: protobuf decode, IOS XE sample mapping,
+    # storage and the gRPC dial-out listener. Measured by
+    # tests/test_telemetry_receiver.py (87%); do not lower it to land a change.
+    "netcontrol/telemetry_receiver.py": 85.0,
     # NVD / CISA KEV enrichment of software advisories: the parsing, rules
     # and client, and the runs. Measured by tests/test_cve_enrichment.py
     # (98%, 90%); do not lower them to land a change.
@@ -366,6 +384,12 @@ DEFAULT_RULES = {
     "netcontrol/integrations/os_cves/versions.py": 95.0,
     "netcontrol/routes/os_cve_feeds.py": 88.0,
     "routes/db/os_cves.py": 92.0,
+    # The CDP / LLDP discovery crawl: hops, ranges, device limit, the review
+    # list and its admin API over a fake network (tests/test_discovery_crawl.py:
+    # 89%, 95%, 86%).
+    "netcontrol/discovery_crawl.py": 85.0,
+    "netcontrol/routes/discovery_crawl.py": 90.0,
+    "routes/db/discovery_crawl.py": 82.0,
 }
 
 

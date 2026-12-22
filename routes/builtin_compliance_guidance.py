@@ -51,14 +51,15 @@ _SNMPV3_GROUP = {
 }
 _VTY_SSH_ONLY = {
     "remediation_description": (
-        "Sets 'transport input ssh' on VTY lines 0-4 and 5-15, so only SSH may open remote CLI sessions."
+        "Sets 'transport input ssh' on every VTY line the device's configuration lists, those above 15 "
+        "included, so only SSH may open remote CLI sessions."
     ),
     "remediation_impact": (
         "New Telnet sessions are refused at once (sessions already open stay until they end). If SSH "
         "does not work on this device (no RSA key, no 'ip domain-name', no working login method) you "
-        "lose remote CLI access and need the console. On a device with only VTY lines 0-4 the "
-        "'line vty 5 15' line creates lines 5-15 or is rejected, depending on the platform. Check that "
-        "an SSH login works, and that Plexus reaches the device over SSH, before applying."
+        "lose remote CLI access and need the console. Lines closed with 'transport input none' stay "
+        "closed. Check that an SSH login works, and that Plexus reaches the device over SSH, before "
+        "applying."
     ),
     "remediation_risk": "high",
 }
@@ -113,10 +114,14 @@ REMEDIATION_GUIDANCE: dict[str, dict] = {
         "remediation_risk": "low",
     },
     "VTY timeout set": {
-        "remediation_description": "Logs idle SSH/Telnet sessions out after 10 minutes on VTY lines 0-15.",
+        "remediation_description": (
+            "Logs idle SSH/Telnet sessions out after 10 minutes on every VTY line the device's "
+            "configuration lists, those above 15 included."
+        ),
         "remediation_impact": (
             "Idle remote sessions (for example one left open with 'terminal monitor') are closed after "
-            "10 minutes; sessions with activity are not. No effect on traffic."
+            "10 minutes; sessions with activity are not. Lines with a shorter timeout keep it. No effect "
+            "on traffic."
         ),
         "remediation_risk": "low",
     },
@@ -185,10 +190,11 @@ REMEDIATION_GUIDANCE: dict[str, dict] = {
         "remediation_description": "Turns off the HTTPS server (TCP 443).",
         "remediation_impact": (
             "The web UI over HTTPS, RESTCONF, and controllers that manage the device over HTTPS (for "
-            "example Catalyst Center) lose access at once. The rule passes when either line exists, so "
-            "this only runs where neither is configured. No effect on SSH or forwarded traffic."
+            "example Catalyst Center) lose access at once. To keep HTTPS, edit the command to "
+            "'ip http access-class ipv4 <acl>' so only your management addresses reach it. No effect "
+            "on SSH or forwarded traffic."
         ),
-        "remediation_risk": "medium",
+        "remediation_risk": "high",
     },
     # ── CIS IOS Hardening - Control Plane ────────────────────────────────
     "NTP authentication enabled": {
@@ -279,10 +285,9 @@ REMEDIATION_GUIDANCE: dict[str, dict] = {
     "No IP directed broadcast": {
         "remediation_description": "Stops the device turning directed broadcasts into link-layer broadcasts.",
         "remediation_impact": (
-            "'no ip directed-broadcast' is an interface command: entered at global level IOS rejects "
-            "it. Edit the commands to name each layer-3 interface (for example 'interface "
-            "Vlan10' then 'no ip directed-broadcast'). It has been the default since IOS 12.0; tools "
-            "that rely on directed broadcasts (Wake-on-LAN across subnets) stop working."
+            "An interface command: replace the example with each interface the finding's config lines "
+            "show 'ip directed-broadcast' on (repeat both commands per interface). It is the default "
+            "since IOS 12.0; tools that rely on directed broadcasts (Wake-on-LAN across subnets) stop working."
         ),
         "remediation_risk": "low",
         "remediation_needs_edit": True,
@@ -290,12 +295,11 @@ REMEDIATION_GUIDANCE: dict[str, dict] = {
     "No IP proxy ARP (global or interface)": {
         "remediation_description": "Stops the device answering ARP requests on behalf of other networks.",
         "remediation_impact": (
-            "'no ip proxy-arp' is an interface command (the global form is 'ip arp proxy disable'): "
-            "edit the commands to name the interfaces. Hosts with a wrong subnet mask or no default "
+            "'ip arp proxy disable' turns proxy ARP off on every interface; to keep it on some, edit "
+            "the commands to 'no ip proxy-arp' on the others. Hosts with a wrong subnet mask or no default "
             "gateway, which only worked through proxy ARP, lose reach to other subnets at once."
         ),
         "remediation_risk": "medium",
-        "remediation_needs_edit": True,
     },
     "uRPF configured on untrusted interfaces": {
         "remediation_description": (
@@ -303,7 +307,7 @@ REMEDIATION_GUIDANCE: dict[str, dict] = {
             "is reachable back through the interface they came in on."
         ),
         "remediation_impact": (
-            "An interface command: edit the commands to name the untrusted (edge or internet) "
+            "An interface command: replace the example with the untrusted (edge or internet) "
             "interfaces. Strict mode drops legitimate traffic wherever routing is asymmetric "
             "(multihomed links, redundant paths, HSRP pairs); use 'reachable-via any' (loose) there. "
             "Never apply it to core or transit links."

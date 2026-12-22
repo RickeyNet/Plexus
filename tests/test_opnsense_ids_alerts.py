@@ -504,6 +504,40 @@ async def test_the_list_filters_and_the_object_scope(notifications):
     assert len(page["events"]) == 1 and page["total"] == 4
 
 
+async def test_an_event_names_the_alert_it_counted_on(notifications):
+    """Monitoring > Events > Security: an alerting event of an inventory
+    firewall links to its open alert; an info event, and every event of a
+    firewall off the inventory, has none."""
+    from netcontrol.event_alerts import attach_security_alerts
+
+    host = await _host("linked")
+    now = datetime.now(UTC).replace(microsecond=0)
+    await security.record_events("opnsense", 8210, _events(now), host=host, source_name="Edge", now=now)
+    await security.record_events("opnsense", 8211, _events(now), host=None, source_name="Branch", now=now)
+    alerts = {a["dedup_key"]: a for a in await db.get_monitoring_alerts(host_id=host["id"], acknowledged=False)}
+    rows = await attach_security_alerts((await db.list_security_events(org_ref=8210))["events"])
+    trojan = next(e for e in rows if e["signature_id"] == TROJAN)
+    assert trojan["in_inventory"] is True
+    assert trojan["alert"] == {
+        "id": alerts[f"security:opnsense:8210:ids_alert:{TROJAN}"]["id"],
+        "rule_key": "ids_alert",
+        "rule_name": "IDS alert per signature",
+        "rule_source": "security_event",
+        "severity": "critical",
+        "acknowledged": False,
+    }
+    assert all(e["alert"] is None for e in rows if e["severity"] not in ("critical", "warning"))
+    # The key is the source's: a caller who does not read the host the alert
+    # is on (another device of the source raised it) gets no alert.
+    events = (await db.list_security_events(org_ref=8210))["events"]
+    hidden = await attach_security_alerts(events, frozenset({int(host["id"]) + 1}))
+    assert all(e["alert"] is None for e in hidden)
+    shown = await attach_security_alerts(events, frozenset({int(host["id"])}))
+    assert next(e for e in shown if e["signature_id"] == TROJAN)["alert"] == trojan["alert"]
+    off = await attach_security_alerts((await db.list_security_events(org_ref=8211))["events"])
+    assert off and all((e["in_inventory"], e["alert"]) == (False, None) for e in off)
+
+
 # ── The paths that read them ─────────────────────────────────────────────────
 
 

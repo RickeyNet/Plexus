@@ -44,6 +44,7 @@ user routes what its entitlements cover to the Gateway that grants them.
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -140,6 +141,50 @@ def _list(value: Any) -> list:
 
 def _dicts(value: Any) -> list[dict]:
     return [v for v in _list(value) if isinstance(v, dict)]
+
+
+def gateway_entries(detail: dict | None) -> dict[str, dict]:
+    """A session's access details (``/session-info/{dn}`` ``data``): one
+    entry per Gateway it has a tunnel to, by Gateway name."""
+    return {_text(name): _dict(entry) for name, entry in _dict((detail or {}).get("data")).items() if _text(name)}
+
+
+def system_claim(entries: Iterable[dict], key: str) -> str:
+    """The first value of the system claim ``key`` among a session's Gateway
+    entries (``gateway_entries``), ``""`` when none has it. Appgate's "claims
+    in detail": ``tunIPv4`` and ``tunIPv6`` are "the IP address allocated to
+    the user from one of [the] IP pools", ``clientSrcIP`` "the IP of the
+    client as seen by the" collective, ``connectTime`` when the Client
+    connected to that Gateway."""
+    for entry in entries:
+        value = _text(_dict(entry.get("systemClaims")).get(key))
+        if value:
+            return value
+    return ""
+
+
+def session_identity(session: dict, detail: dict | None) -> dict[str, str]:
+    """Who a session is and on which device: ``username``, ``provider`` (the
+    identity provider), ``hostname`` and ``device`` (its ID), from the
+    session, else from its access details."""
+    found = detail or {}
+    return {
+        "username": _text(session.get("username")) or _text(found.get("username")),
+        "provider": _text(session.get("providerName")) or _text(found.get("providerName")),
+        "hostname": _text(session.get("hostname")),
+        "device": _text(session.get("deviceId")) or _text(found.get("deviceId")),
+    }
+
+
+def user_identity(username: str, provider: str, fallback: str = "") -> dict[str, str]:
+    """How the user directory names a user: the user name, as the email when
+    it is one, and the identity provider with the user name as the ID (the
+    same user signs in through one provider from every device)."""
+    return {
+        "name": username,
+        "email": username if "@" in username else "",
+        "user_id": f"{provider}/{username}" if provider and username else username or fallback,
+    }
 
 
 def appliance_status(raw: Any) -> str:
@@ -743,12 +788,10 @@ class _Builder:
         for index, session in enumerate(sessions):
             dn = _text(session.get("distinguishedName"))
             detail = _dict(details.get(dn)) if dn in details else None
-            entries = {
-                _text(name): _dict(entry) for name, entry in _dict((detail or {}).get("data")).items() if _text(name)
-            }
+            entries = gateway_entries(detail)
             claims = [_dict(e.get("systemClaims")) for e in entries.values()]
-            username = _text(session.get("username")) or _text((detail or {}).get("username"))
-            hostname = _text(session.get("hostname"))
+            who = session_identity(session, detail)
+            username, hostname = who["username"], who["hostname"]
             label = username or hostname or dn or f"user {index + 1}"
             if username and counts.get(username.lower(), 0) > 1 and hostname:
                 label = f"{username} ({hostname})"
@@ -766,16 +809,16 @@ class _Builder:
                     "dn": dn,
                     "detail": detail,
                     "registered": registered,
-                    "device": _text(session.get("deviceId")) or _text((detail or {}).get("deviceId")),
+                    "device": who["device"],
                     "username": username,
                     "label": label,
-                    "provider": _text(session.get("providerName")) or _text((detail or {}).get("providerName")),
+                    "provider": who["provider"],
                     "hostname": hostname,
                     "entries": entries,
                     "gateways": gateways,
                     "unknown_gateways": unknown,
-                    "tun_ip": next((_text(c.get("tunIPv4")) for c in claims if _text(c.get("tunIPv4"))), ""),
-                    "public_ip": next((_text(c.get("clientSrcIP")) for c in claims if _text(c.get("clientSrcIP"))), ""),
+                    "tun_ip": system_claim(entries.values(), "tunIPv4"),
+                    "public_ip": system_claim(entries.values(), "clientSrcIP"),
                     "connected": min(
                         (_text(c.get("connectTime")) for c in claims if _text(c.get("connectTime"))), default=""
                     ),
@@ -984,17 +1027,6 @@ class _Builder:
 
     # ── The user directory ─────────────────────────────────────────────────
 
-    @staticmethod
-    def _identity(username: str, provider: str, fallback: str = "") -> dict[str, str]:
-        """How the directory names a user: the user name, as the email when
-        it is one, and the identity provider with the user name as the ID
-        (the same user signs in through one provider from every device)."""
-        return {
-            "name": username,
-            "email": username if "@" in username else "",
-            "user_id": f"{provider}/{username}" if provider and username else username or fallback,
-        }
-
     def build_directory(self) -> None:
         """Every user the collective knows (see ``remote_users``): the users
         connected now, then those with a device on-boarded who are not, each
@@ -1010,7 +1042,7 @@ class _Builder:
             session = record["session"]
             connected = not record["registered"]
             entry = directory_entry(
-                **self._identity(record["username"], record["provider"], record["dn"]),
+                **user_identity(record["username"], record["provider"], record["dn"]),
                 connected=connected,
                 source="session" if connected else "registry",
                 address=record["tun_ip"] if connected else "",
@@ -1027,7 +1059,7 @@ class _Builder:
         # The newest device of a user first, so it is the one listed.
         for device in sorted(self.onboarded, key=lambda d: _text(d.get("lastSeenAt")), reverse=True):
             entry = directory_entry(
-                **self._identity(
+                **user_identity(
                     _text(device.get("username")),
                     _text(device.get("providerName")),
                     _text(device.get("distinguishedName")),

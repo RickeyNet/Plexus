@@ -12,7 +12,7 @@ description: Use when adding a Plexus built-in syslog alert rule or trigger for 
 - Parity: `netcontrol/integrations/CLAUDE.md`; rows in
   `docs/vendor-monitoring-coverage.md` "Device syslog (inventory hosts)",
   "SNMP traps (inventory hosts)" and their rule pack tables.
-- Code: `netcontrol/syslog_rules.py` (outline it), `syslog_vendor_formats.py`,
+- Code: `netcontrol/syslog_rules.py`, `syslog_vendor_formats.py`,
   `trap_rules.py`, `netcontrol/snmp_traps/`, `netcontrol/routes/metrics_engine.py`.
 - Generic alert plumbing: the `add-monitoring-metric-or-alert` skill.
 
@@ -42,7 +42,7 @@ description: Use when adding a Plexus built-in syslog alert rule or trigger for 
    `src/pages/Settings/EventReceiversTab.tsx`, `SyslogTlsSection.tsx`; rules: `src/pages/Monitoring/SyslogRulesTab.tsx`,
    `TrapRulesSection.tsx`, `SyslogActivitySection.tsx`. A new rule word may
    need a `related_rule` hint in `syslog_activity.py`.
-7. Tests: add invented samples per vendor form to `SAMPLES` in
+7. Tests: invented samples per vendor form in `SAMPLES` of
    `tests/test_syslog_vendor_rules.py` plus a near miss (host fw1,
    192.0.2.0/24); Cisco/Junos go in `tests/test_syslog_rules.py`, traps in
    `tests/test_snmp_traps.py` built from the MIB. Say no form was checked on a
@@ -50,4 +50,4 @@ description: Use when adding a Plexus built-in syslog alert rule or trigger for 
 8. Docs: `docs/syslog-rules.md` or `docs/snmp-traps.md`, the coverage row,
    `CHANGELOG.md`.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

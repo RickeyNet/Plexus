@@ -10,6 +10,7 @@ import {
   latencyPoints,
   probeFormBody,
   probeFormFrom,
+  probeReasonLine,
   probeTargetText,
   validateProbeForm,
   visibleOptionFields,
@@ -189,5 +190,22 @@ describe('application probes', () => {
     expect(validateProbeForm({ ...ha, credential: 'two words' }).credential).toContain('no spaces');
     expect(validateProbeForm({ ...ha, app: 'jellyfin' })).toEqual({});
     expect(validateProbeForm({ ...ha, app: 'jellyfin', target: 'https://ha.example.com/?a=1' }).target).toContain('base URL');
+  });
+});
+
+describe('probeReasonLine', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z');
+
+  it('says since when a probe is down, its last error and the failures against the alert count', () => {
+    const p = probe({ status: 'down', status_since: '2026-11-30T11:30:00Z', last_detail: 'HTTP 503', consecutive_failures: 1, failures_to_alert: 3 });
+    expect(probeReasonLine(p, now)).toBe('Down since 30m ago: HTTP 503 · 1 failed check in a row (alerts at 3)');
+    expect(probeReasonLine(probe({ status: 'down', status_since: null, last_detail: '' }), now)).toBe('Down: the last check failed');
+  });
+
+  it('flags high latency and a certificate expiring, and is empty for a healthy probe', () => {
+    expect(probeReasonLine(probe({ last_latency_ms: 310, latency_warn_ms: 200 }), now)).toBe('Latency 310.0 ms above the 200.0 ms warning');
+    expect(probeReasonLine(probe({ cert_expires_at: '2026-12-02T00:00:00Z' }), now)).toMatch(/^Certificate expires /);
+    expect(probeReasonLine(probe({ cert_expires_at: '2026-11-01T00:00:00Z' }), now)).toMatch(/^Certificate expired /);
+    expect(probeReasonLine(probe({ last_latency_ms: 20, latency_warn_ms: 200 }), now)).toBe('');
   });
 });

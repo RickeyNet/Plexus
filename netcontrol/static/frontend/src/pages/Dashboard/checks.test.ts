@@ -41,7 +41,7 @@ describe('checkTiles', () => {
       '/monitoring/services',
       '/monitoring/services/probes',
       '/monitoring/services/path-tests',
-      '/monitoring/sla',
+      '/monitoring/availability/sla',
       '/software',
     ]);
     for (const t of tiles) expect(t.link).toBe(CHECK_LINKS[t.key]);

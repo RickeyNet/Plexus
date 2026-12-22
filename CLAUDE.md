@@ -14,6 +14,8 @@ Shared rules for all agents: `AGENTS.md`. Details: `agent-index/agent-workflow.m
   rules; read matching files even when not auto-loaded.
 - **Verify** with `python tools/verify.py --strict`: targeted checks, an index
   rebuild, and the docs that name changed files. Read CI for other gates.
+  When other sessions share the tree, pass your own paths
+  (`verify.py --strict <path>...`): the default tests everyone's work.
 - **Keep it true.** After adding, renaming or removing a file, route or table,
   or editing a guide, rebuild the index (`verify.py` does it). A change that makes a guide, folder
   rule or skill wrong fixes it in the same change. A user's correction on a repo

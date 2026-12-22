@@ -13,16 +13,18 @@ Covers the whole pipeline with no network access:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import netcontrol.app as app_module
 import pytest
 import routes.database as db_module
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient, pacer_for_org, validate_base_url
-from netcontrol.integrations.meraki.clients import client_records
+from netcontrol.integrations.meraki.clients import client_records, search_entry
 from netcontrol.integrations.meraki.collector import collect_organization, sanitize_options, scrub_secrets
 from netcontrol.integrations.meraki.enrich import enrich_snapshot, load_inventory_index, show_commands_for
 from netcontrol.integrations.meraki.forwarding import UPLINK_NAT_MODE, appliance_block, meraki_addresses
@@ -39,6 +41,8 @@ from netcontrol.integrations.meraki.unified import (
     node_details,
     search_index,
 )
+
+import pg_raw
 
 # ── Client ───────────────────────────────────────────────────────────────────
 
@@ -399,6 +403,72 @@ def test_client_records_normalize_and_deduplicate():
     assert client_records({}) == []
 
 
+def _one_client(**client) -> dict:
+    """The record ``client_records`` makes of one client of network N1."""
+    (record,) = client_records({"networks_detail": {"N1": {"clients": [{"mac": "aa:bb:cc:00:00:03", **client}]}}})
+    return record
+
+
+def test_client_records_keep_the_global_ipv6_address_only():
+    # Meraki's ip6, in canonical text; ip6Local (link-local) is never stored.
+    dual = _one_client(ip="192.0.2.15", ip6="2001:DB8:0:0:0:0:0:15", ip6Local="fe80::aabb:ccff:fe00:3")
+    assert (dual["ip_address"], dual["ip6_address"]) == ("192.0.2.15", "2001:db8::15")
+    assert search_entry(dual)["ip6_address"] == "2001:db8::15"
+    only_v6 = _one_client(ip=None, ip6="2001:db8::16")
+    assert (only_v6["ip_address"], only_v6["ip6_address"]) == ("", "2001:db8::16")
+    # No global IPv6 address: none stored.
+    for not_global in (None, "", "fe80::1", "fe80::1%eth0", "::", "192.0.2.15", "not an address"):
+        assert _one_client(ip6=not_global, ip6Local="fe80::2")["ip6_address"] == "", not_global
+    assert search_entry({})["ip6_address"] == ""
+
+
+@pytest.mark.asyncio
+async def test_stored_clients_keep_their_ipv6_address_and_are_found_by_it():
+    await db_module.init_db()
+    org = await db_module.create_meraki_org("Example Dual Stack", org_id="example-dual-stack")
+
+    async def collect(last_seen: str, **client) -> dict:
+        seen = {"mac": "aa:bb:cc:00:00:04", "description": "cam-04", "lastSeen": last_seen, **client}
+        assert await db_module.upsert_meraki_clients(
+            org["id"], client_records({"networks_detail": {"N1": {"clients": [seen]}}})
+        )
+        (row,) = await db_module.search_meraki_clients("cam-04")
+        return row
+
+    row = await collect("2026-01-01T00:00:00Z", ip="192.0.2.40", ip6="2001:db8::40")
+    assert (row["ip_address"], row["ip6_address"]) == ("192.0.2.40", "2001:db8::40")
+    # A collection that saw no IPv6 address keeps the stored one, as for IPv4.
+    row = await collect("2026-01-02T00:00:00Z", ip="192.0.2.41", ip6=None)
+    assert (row["ip_address"], row["ip6_address"]) == ("192.0.2.41", "2001:db8::40")
+    # A new one replaces it.
+    row = await collect("2026-01-03T00:00:00Z", ip6="2001:db8::41")
+    assert (row["ip_address"], row["ip6_address"]) == ("192.0.2.41", "2001:db8::41")
+    # Found by its IPv6 address, in any spelling, or by a part of it.
+    for query in ("2001:db8::41", "2001:DB8:0:0:0:0:0:41", "db8::4"):
+        assert [r["mac_address"] for r in await db_module.search_meraki_clients(query)] == ["aa:bb:cc:00:00:04"]
+    assert await db_module.search_meraki_clients("2001:db8::40") == []
+
+
+@pytest.mark.asyncio
+async def test_migration_0188_is_idempotent():
+    import importlib
+
+    migration = importlib.import_module("routes.migrations.0188_meraki_client_ip6")
+    await db_module.init_db()
+    conn = await db_module.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)
+        cursor = await conn.execute(
+            """SELECT column_name FROM information_schema.columns
+               WHERE table_name = 'meraki_clients' AND column_name = 'ip6_address'"""
+        )
+        assert len(await cursor.fetchall()) == 1
+    finally:
+        await conn.close()
+    assert migration.VERSION == 188
+
+
 def test_empty_organization_builds_an_empty_snapshot():
     snap = build_snapshot({"organization": {"id": "1", "name": "Empty"}, "networks": [], "devices": []})
     assert snap["nodes"] == [] and snap["edges"] == [] and snap["sites"] == []
@@ -605,6 +675,267 @@ def test_subnet_index_lists_the_local_networks_a_site_advertises_into_the_vpn():
     assert [e["cidr"] for e in subnets_containing(index, "10.70.1.5")] == ["10.70.0.0/16"]
     assert [e["cidr"] for e in subnets_containing(index, " 10.9.10.0/25 ")] == ["10.9.10.0/24"]
     assert subnets_containing(index, "10.1.1.1") == [] and subnets_containing(index, "guest") == []
+
+
+def _vpn_reach_snapshot() -> dict:
+    """Three sites whose ranges take their reach from the VPN settings: a
+    campus whose MX advertises a static route to its L3 switch, a branch
+    whose site-to-site VPN is off, and a site whose VPN settings were not
+    collected."""
+
+    def table(title: str, columns: list[str], rows: list[list[str]]) -> dict:
+        return {"title": title, "kind": "table", "columns": columns, "rows": rows}
+
+    def vlans(*rows: list[str]) -> dict:
+        return table("VLANs", ["VLAN", "Name", "Subnet"], list(rows))
+
+    def routes(*rows: list[str]) -> dict:
+        return table("Static routes", ["Name", "Subnet", "Gateway IP", "Enabled", "In VPN"], list(rows))
+
+    def svis(*rows: list[str]) -> dict:
+        return table("Layer 3 interfaces (SVIs)", ["Name", "VLAN", "Subnet"], list(rows))
+
+    def local_subnets(*rows: list[str]) -> dict:
+        return table("VPN local subnets", ["Subnet", "In VPN", "Name"], list(rows))
+
+    return {
+        "sites": [
+            {
+                "id": "N1",
+                "name": "Campus",
+                "sections": [
+                    {"title": "Site-to-site VPN", "kind": "kv", "rows": [["Mode", "spoke"]]},
+                    vlans(["10", "Data", "198.51.100.128/26"], ["30", "Lab", "198.51.100.192/26"]),
+                    routes(
+                        ["Core", "198.51.100.0/24", "198.51.100.130", "Yes", "Yes"],
+                        ["Partner", "203.0.113.0/26", "198.51.100.131", "Yes", "Yes"],
+                        ["Legacy", "203.0.113.64/26", "198.51.100.132", "Yes", "No"],
+                    ),
+                    local_subnets(
+                        ["198.51.100.0/24", "Yes", "Core"],
+                        ["198.51.100.128/26", "Yes", "Data"],
+                        ["198.51.100.192/26", "No", "Lab"],
+                    ),
+                ],
+            },
+            {
+                "id": "N2",
+                "name": "Branch",
+                "sections": [
+                    {"title": "Site-to-site VPN", "kind": "kv", "rows": [["Mode", "none"]]},
+                    vlans(["10", "Data", "192.0.2.0/26"]),
+                    {"title": "Single LAN", "kind": "kv", "rows": [["Subnet", "192.0.2.64/26"]]},
+                    routes(["Lab", "192.0.2.128/26", "192.0.2.1", "Yes", "Yes"]),
+                    local_subnets(["192.0.2.0/26", "Yes", "Data"], ["2001:db8:2::/64", "Yes", "Data v6"]),
+                ],
+            },
+            {
+                "id": "N3",
+                "name": "Older",
+                "sections": [
+                    vlans(["10", "Data", "203.0.113.128/26"]),
+                    routes(["Lab", "203.0.113.192/26", "203.0.113.129", "Yes", "Yes"]),
+                ],
+            },
+        ],
+        "nodes": [
+            {"id": "mx-1", "kind": "appliance", "site": "N1", "label": "campus-mx"},
+            {
+                "id": "sw-1",
+                "kind": "switch",
+                "site": "N1",
+                "label": "campus-core",
+                "sections": [svis(["Servers", "100", "198.51.100.0/26"], ["Printers", "110", "198.51.100.64/26"])],
+            },
+            {
+                "id": "sw-9",
+                "kind": "switch",
+                "site": "N1",
+                "label": "campus-annex",
+                "sections": [svis(["Annex", "120", "192.0.2.192/26"])],
+            },
+            {"id": "mx-2", "kind": "appliance", "site": "N2", "label": "branch-mx"},
+            {
+                "id": "sw-2",
+                "kind": "switch",
+                "site": "N2",
+                "label": "branch-sw",
+                "sections": [svis(["Voice", "20", "198.51.100.0/27"])],
+            },
+            {"id": "mx-3", "kind": "appliance", "site": "N3", "label": "older-mx"},
+            {
+                "id": "sw-3",
+                "kind": "switch",
+                "site": "N3",
+                "label": "older-sw",
+                "sections": [svis(["Voice", "20", "198.51.100.32/27"])],
+            },
+        ],
+    }
+
+
+def test_subnet_index_detects_which_ranges_a_meraki_site_routes_into_the_vpn():
+    index = {(e["site_id"], e["cidr"], e["kind"]): e["in_vpn"] for e in subnet_index(_vpn_reach_snapshot())}
+    assert index == {
+        # The MX advertises its static route to the L3 switch: the switch's
+        # SVIs inside it are routed. A VLAN excluded from the VPN by a row of
+        # its own stays local under the advertised network.
+        ("N1", "198.51.100.0/24", "static"): True,
+        ("N1", "198.51.100.0/26", "svi"): True,
+        ("N1", "198.51.100.64/26", "svi"): True,
+        ("N1", "198.51.100.128/26", "vlan"): True,
+        ("N1", "198.51.100.192/26", "vlan"): False,
+        # An SVI no VPN local subnet holds is not advertised: local.
+        ("N1", "192.0.2.192/26", "svi"): False,
+        # A static route no VPN local subnet holds keeps its own column.
+        ("N1", "203.0.113.0/26", "static"): True,
+        ("N1", "203.0.113.64/26", "static"): False,
+        # Site-to-site VPN off: every range of the site is local, whatever
+        # its own settings say.
+        ("N2", "192.0.2.0/26", "vlan"): False,
+        ("N2", "192.0.2.64/26", "lan"): False,
+        ("N2", "192.0.2.128/26", "static"): False,
+        ("N2", "198.51.100.0/27", "svi"): False,
+        ("N2", "2001:db8:2::/64", "vpn"): False,
+        # VPN settings not collected: not known, a static route as it says.
+        ("N3", "203.0.113.128/26", "vlan"): None,
+        ("N3", "198.51.100.32/27", "svi"): None,
+        ("N3", "203.0.113.192/26", "static"): True,
+    }
+
+
+def test_subnet_index_reads_a_site_whose_site_to_site_vpn_is_off():
+    raw = build_sample_raw(branches=2)
+    # The first branch has its site-to-site VPN turned off (it is no longer
+    # in the VPN statuses); the second one's VPN settings failed to load.
+    off, failed = "N_1002", "N_1003"
+    raw["networks_detail"][off]["site_to_site_vpn"] = {"mode": "none", "hubs": [], "subnets": []}
+    raw["networks_detail"][failed]["site_to_site_vpn"] = None
+    raw["org"]["vpn_statuses"] = [s for s in raw["org"]["vpn_statuses"] if s["networkId"] not in (off, failed)]
+    snap = build_snapshot(raw)
+    sites = {s["id"]: s for s in snap["sites"]}
+    # The settings were read and say the VPN is off; the failed fetch says nothing.
+    assert _section(sites[off], "Site-to-site VPN")["rows"] == [["Mode", "none"]]
+    titles = {s["title"] for s in sites[failed]["sections"]}
+    assert "Site-to-site VPN" not in titles and "VPN local subnets" not in titles
+    assert "Site-to-site VPN firewall rules" not in {s["title"] for s in sites[off]["sections"]}
+    reach: dict[str, set] = {}
+    for entry in subnet_index(snap):
+        reach.setdefault(entry["site_id"], set()).add((entry["kind"], entry["in_vpn"]))
+    assert reach[off] == {("vlan", False), ("static", False)}
+    assert reach[failed] == {("vlan", None), ("static", False)}
+    # A hub's switch SVI that no VPN local subnet holds is local, its VLANs as listed.
+    hub = {(e["kind"], e["cidr"]): e["in_vpn"] for e in subnet_index(snap) if e["site_id"] == "N_1000"}
+    assert hub[("svi", "10.0.100.0/24")] is False
+    assert (hub[("vlan", "10.0.10.0/24")], hub[("vlan", "10.0.30.0/24")]) == (True, False)
+
+
+def _vpn_nat_snapshot() -> dict:
+    """A branch whose Data VLAN is advertised into the VPN under VPN subnet
+    translation (and whose Guest VLAN would be, were it in the VPN), and a
+    site of an older snapshot whose VLANs table has no VPN NAT column."""
+    columns = ["VLAN", "Name", "Subnet", "Appliance IP", "DHCP", "DNS", "Group policy", "VPN NAT subnet"]
+    return {
+        "sites": [
+            {
+                "id": "N1",
+                "name": "Branch",
+                "sections": [
+                    {
+                        "title": "VLANs",
+                        "kind": "table",
+                        "columns": columns,
+                        "rows": [
+                            ["10", "Data", "198.51.100.0/26", "198.51.100.1", "", "", "", "203.0.113.70/26"],
+                            ["20", "Voice", "198.51.100.64/26", "198.51.100.65", "", "", "", ""],
+                            ["30", "Guest", "198.51.100.128/26", "198.51.100.129", "", "", "", "203.0.113.128/26"],
+                        ],
+                    },
+                    {
+                        "title": "VPN local subnets",
+                        "kind": "table",
+                        "columns": ["Subnet", "In VPN", "Name"],
+                        "rows": [
+                            ["198.51.100.0/26", "Yes", "Data"],
+                            ["198.51.100.64/26", "Yes", "Voice"],
+                            ["198.51.100.128/26", "No", "Guest"],
+                        ],
+                    },
+                ],
+            },
+            {
+                "id": "N2",
+                "name": "Older",
+                "sections": [
+                    {
+                        "title": "VLANs",
+                        "kind": "table",
+                        "columns": ["VLAN", "Name", "Subnet"],
+                        "rows": [["10", "Data", "192.0.2.0/26"]],
+                    }
+                ],
+            },
+        ],
+        "nodes": [
+            {"id": "mx-1", "kind": "appliance", "site": "N1", "label": "branch-mx"},
+            {"id": "mx-2", "kind": "appliance", "site": "N2", "label": "older-mx"},
+        ],
+    }
+
+
+def test_subnet_index_gives_a_vlan_its_vpn_nat_subnet():
+    index = subnet_index(_vpn_nat_snapshot())
+    assert [(e["cidr"], e["kind"], e["in_vpn"], e["vpn_nat_subnet"]) for e in index] == [
+        # The older snapshot has no column: no translation.
+        ("192.0.2.0/26", "vlan", None, ""),
+        ("198.51.100.0/26", "vlan", True, "203.0.113.64/26"),
+        ("198.51.100.64/26", "vlan", True, ""),
+        ("198.51.100.128/26", "vlan", False, "203.0.113.128/26"),
+    ]
+    # The translated range has no entry: Path Mode reads it from the appliance.
+    assert not any(e["cidr"].startswith("203.0.113.") for e in index)
+    # The snapshot's own VLANs table carries the column.
+    raw = build_sample_raw(branches=1)
+    raw["networks_detail"]["N_1002"]["vlans"][0]["vpnNatSubnet"] = "203.0.113.0/24"
+    snap = build_snapshot(raw)
+    translated = [e["vpn_nat_subnet"] for e in subnet_index(snap) if e["kind"] == "vlan" and e["vpn_nat_subnet"]]
+    assert translated == ["203.0.113.0/24"]
+
+
+async def test_ipam_lists_the_range_a_vlan_is_translated_into_the_vpn_as(monkeypatch):
+    import netcontrol.routes.meraki_topology as routes_module
+
+    index = subnet_index(_vpn_nat_snapshot())
+
+    async def entries():
+        return [(5, {"snapshot": {"provider": "meraki", "org": {"name": "Example Org"}}, "subnets": index})]
+
+    monkeypatch.setattr(routes_module, "_latest_entries", entries)
+    rows = await routes_module.ipam_subnets()
+    assert "vpn_nat" in routes_module.IPAM_SUBNET_KINDS
+    # Every VLAN is listed; the Data VLAN, translated into the VPN, also as
+    # the range the VPN carries for it. The Guest VLAN is not in the VPN.
+    assert [(r["cidr"], r["kind"]) for r in rows] == [
+        ("192.0.2.0/26", "vlan"),
+        ("198.51.100.0/26", "vlan"),
+        ("203.0.113.64/26", "vpn_nat"),
+        ("198.51.100.64/26", "vlan"),
+        ("198.51.100.128/26", "vlan"),
+    ]
+    assert rows[2] == {
+        "org_ref": 5,
+        "org_name": "Example Org",
+        "provider": "meraki",
+        "cidr": "203.0.113.64/26",
+        "name": "VPN NAT of VLAN 10 Data (198.51.100.0/26)",
+        "kind": "vpn_nat",
+        "site_id": "N1",
+        "site_name": "Branch",
+        "node_id": "mx-1",
+        "in_vpn": True,
+        "nat_of": "198.51.100.0/26",
+    }
+    assert rows[1]["vpn_nat_subnet"] == "203.0.113.64/26"
 
 
 def test_vpn_local_subnets_merge_the_settings_with_what_the_status_exports():
@@ -1207,7 +1538,12 @@ def test_api_meraki_clients_join_mac_tracking(api):
     hit = hits[0]
     assert hit["source"] == "meraki" and hit["host_id"] is None and hit["org_ref"] == org_ref
     assert hit["mac_address"] == "3c:22:fb:01:01:02" and hit["vlan"] == 20 and hit["port_name"] == "2"
-    assert hit["hostname"] and hit["entry_type"] == "wired" and hit["last_seen"] == "2026-01-01 00:00:00"
+    assert hit["hostname"] and hit["entry_type"] == "wired"
+    # The demo build stamps its clients with the time of the build, so they
+    # are fresh: IPAM counts their addresses as seen.
+    seen_at = datetime.strptime(hit["last_seen"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    assert timedelta(0) <= datetime.now(UTC) - seen_at < timedelta(minutes=5)
+    assert api.get(f"/api/ipam/address/{hit['ip_address']}").json()["seen"]["seen_via"] == ["meraki"]
     on_map = {
         (n["meraki"]["org_ref"], n["meraki"]["node_id"])
         for n in api.get("/api/topology").json()["nodes"]
@@ -1216,6 +1552,12 @@ def test_api_meraki_clients_join_mac_tracking(api):
     assert (hit["org_ref"], hit["node_id"]) in on_map
     # IP and client name match too; wireless clients carry their SSID.
     assert any(h["mac_address"] == hit["mac_address"] for h in _mac_search(api, hit["ip_address"]))
+    # A laptop is dual stack: any spelling of its IPv6 address finds it. The
+    # phone has none, and no link-local address is kept.
+    (laptop,) = _mac_search(api, "2001:DB8:1:10:0:0:0:61")
+    assert (laptop["mac_address"], laptop["ip_address"]) == ("3c:22:fb:01:01:01", "10.1.10.61")
+    assert (laptop["ip6_address"], hit["ip6_address"]) == ("2001:db8:1:10::61", "")
+    assert _mac_search(api, "fe80::3e22") == []
     guest = _mac_search(api, "GUEST-1-1")
     assert [(g["ssid"], g["entry_type"]) for g in guest] == [("Guest", "wireless")]
     assert _mac_search(api, "zz-no-such-client") == []
@@ -1224,7 +1566,10 @@ def test_api_meraki_clients_join_mac_tracking(api):
     assert api.post("/api/sources/sample").json()["clients_tracked"] == tracked
     assert api.get("/api/mac-tracking/stats").json()["meraki_clients"] == tracked
 
-    # Clients outlive their snapshot but not their organization.
+    # Clients outlive their snapshot but not their organization: the cleanup
+    # keeps the fresh ones and removes those not seen for its days.
+    assert api.post("/api/mac-tracking/cleanup", params={"days": 1}).json()["removed"] == 0
+    _age_meraki_clients(3)
     assert api.post("/api/mac-tracking/cleanup", params={"days": 1}).json()["removed"] == tracked
     assert api.post("/api/sources/sample").json()["clients_tracked"] == tracked
     assert api.delete(f"/api/sources/{org_ref}").status_code == 200
@@ -1233,6 +1578,25 @@ def test_api_meraki_clients_join_mac_tracking(api):
 
 def _mac_search(api, query: str) -> list[dict]:
     return api.get("/api/mac-tracking/search", params={"query": query}).json()
+
+
+def _age_meraki_clients(days: int) -> None:
+    """Move the ``last_seen`` of every stored Meraki client ``days`` days back."""
+    stamp = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    asyncio.run(pg_raw.execute("UPDATE meraki_clients SET last_seen = $1", stamp))
+
+
+def test_sample_clients_are_last_seen_at_the_build_time():
+    def last_seen(raw: dict) -> set[str]:
+        return {c["lastSeen"] for detail in raw["networks_detail"].values() for c in detail.get("clients") or []}
+
+    # Without a time the payload is the same on every call.
+    assert last_seen(build_sample_raw()) == {"2026-01-01T00:00:00Z"}
+    assert build_sample_raw() == build_sample_raw()
+    built_at = datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone(timedelta(hours=2)))
+    raw = build_sample_raw(now=built_at)
+    assert last_seen(raw) == {"2026-03-04T03:06:07Z"}
+    assert {record["last_seen"] for record in client_records(raw)} == {"2026-03-04 03:06:07"}
 
 
 def test_api_meraki_neighbor_collapses_into_inventory_host(api):

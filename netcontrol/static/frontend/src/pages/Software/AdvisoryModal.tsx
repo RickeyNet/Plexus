@@ -4,24 +4,30 @@ import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import {
+  type AdvisoryKind,
   type SoftwareAdvisory,
   type SoftwarePlatformInfo,
   useSaveSoftwareAdvisory,
 } from '@/api/software';
 
-import { parseVersionList, severitySourceLabel } from './helpers';
+import { bugIdsError, parseBugIds, parseVersionList, severitySourceLabel } from './helpers';
 
 interface Props {
   advisory: SoftwareAdvisory | null;
+  /** The kind a new entry starts as; an edited entry keeps its own. */
+  defaultKind?: AdvisoryKind;
   platforms: SoftwarePlatformInfo[];
   severities: string[];
   onClose: () => void;
 }
 
-export function AdvisoryModal({ advisory, platforms, severities, onClose }: Props) {
+export function AdvisoryModal({ advisory, defaultKind = 'advisory', platforms, severities, onClose }: Props) {
   const save = useSaveSoftwareAdvisory();
   const isEdit = advisory != null;
 
+  const [kind, setKind] = useState<AdvisoryKind>(advisory?.kind ?? defaultKind);
+  const fieldNotice = kind === 'field-notice';
+  const noun = fieldNotice ? 'Field Notice' : 'Advisory';
   const [advisoryId, setAdvisoryId] = useState(advisory?.advisory_id ?? '');
   const [title, setTitle] = useState(advisory?.title ?? '');
   const [severity, setSeverity] = useState(advisory?.severity ?? 'high');
@@ -35,11 +41,12 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
   const [affected, setAffected] = useState((advisory?.affected_versions ?? []).join('\n'));
   const [fixed, setFixed] = useState((advisory?.fixed_versions ?? []).join('\n'));
   const [cves, setCves] = useState((advisory?.cves ?? []).join('\n'));
+  const [bugIds, setBugIds] = useState((advisory?.bug_ids ?? []).join(', '));
   const [url, setUrl] = useState(advisory?.url ?? '');
   const [published, setPublished] = useState(advisory?.published ?? '');
   const [summary, setSummary] = useState(advisory?.summary ?? '');
   const [enabled, setEnabled] = useState(advisory?.enabled ?? true);
-  const [errors, setErrors] = useState<{ advisoryId?: string; affected?: string; cvss?: string }>({});
+  const [errors, setErrors] = useState<{ advisoryId?: string; affected?: string; cvss?: string; bugIds?: string }>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const formId = useId();
 
@@ -49,7 +56,7 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
     setSaveError(null);
     const affected_versions = parseVersionList(affected);
     if (!advisoryId.trim()) {
-      setErrors({ advisoryId: 'An advisory ID is required.' });
+      setErrors({ advisoryId: fieldNotice ? 'A field notice number is required.' : 'An advisory ID is required.' });
       return;
     }
     if (affected_versions.length === 0) {
@@ -57,8 +64,13 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
       return;
     }
     const cvssNumber = cvss.trim() === '' ? null : Number(cvss);
-    if (cvssNumber != null && (!Number.isFinite(cvssNumber) || cvssNumber < 0 || cvssNumber > 10)) {
+    if (!fieldNotice && cvssNumber != null && (!Number.isFinite(cvssNumber) || cvssNumber < 0 || cvssNumber > 10)) {
       setErrors({ cvss: 'CVSS must be a number between 0 and 10.' });
+      return;
+    }
+    const bugs = parseBugIds(bugIds);
+    if (bugs.invalid.length > 0) {
+      setErrors({ bugIds: bugIdsError(bugs.invalid) });
       return;
     }
     try {
@@ -66,14 +78,17 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
         existing: isEdit,
         payload: {
           advisory_id: advisoryId.trim(),
+          kind,
           title: title.trim(),
           severity,
-          cvss: cvssNumber,
+          // A field notice has no CVSS score or CVEs of its own: a new one sends none, an edited one keeps what it has.
+          cvss: fieldNotice ? (advisory?.cvss ?? null) : cvssNumber,
           platform,
           product_match: productMatch.trim(),
           affected_versions,
           fixed_versions: parseVersionList(fixed),
-          cves: parseVersionList(cves.replace(/,/g, '\n')),
+          cves: fieldNotice ? (advisory?.cves ?? []) : parseVersionList(cves.replace(/,/g, '\n')),
+          bug_ids: bugs.ids,
           url: url.trim(),
           published: published.trim(),
           summary: summary.trim(),
@@ -97,7 +112,7 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
     <Modal
       isOpen
       onClose={onClose}
-      title={isEdit ? `Edit ${advisory.advisory_id}` : 'Add Advisory'}
+      title={isEdit ? `Edit ${advisory.advisory_id}` : `Add ${noun}`}
       size="medium"
       footer={
         <>
@@ -105,16 +120,33 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
             Cancel
           </button>
           <button type="submit" form={formId} className="btn btn-primary" disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : isEdit ? 'Save Advisory' : 'Add Advisory'}
+            {save.isPending ? 'Saving…' : isEdit ? `Save ${noun}` : `Add ${noun}`}
           </button>
         </>
       }
     >
       <form id={formId} onSubmit={submit}>
         {saveError && <Callout tone="danger">{saveError}</Callout>}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0 1rem' }}>
           <div className="form-group">
-            <label className="form-label" htmlFor={`${formId}-advisory-id`}>Advisory ID</label>
+            <label className="form-label" htmlFor={`${formId}-kind`}>Kind</label>
+            <select
+              id={`${formId}-kind`}
+              className="form-select"
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as AdvisoryKind);
+                setErrors((prev) => ({ ...prev, advisoryId: undefined, cvss: undefined }));
+              }}
+            >
+              <option value="advisory">Security advisory</option>
+              <option value="field-notice">Field notice</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${formId}-advisory-id`}>
+              {fieldNotice ? 'Field notice number' : 'Advisory ID'}
+            </label>
             <input
               id={`${formId}-advisory-id`}
               className="form-input"
@@ -126,13 +158,18 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
               disabled={isEdit}
               required
               maxLength={120}
-              placeholder="cisco-sa-… or CVE-…"
+              placeholder={fieldNotice ? 'FN74035' : 'cisco-sa-… or CVE-…'}
               aria-invalid={!!errors.advisoryId}
             />
             <FieldError>{errors.advisoryId}</FieldError>
+            {fieldNotice && !isEdit && (
+              <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '0.25rem' }}>
+                FN74035 or 74035; it is stored as FN74035.
+              </div>
+            )}
           </div>
           <div className="form-group">
-            <label className="form-label" htmlFor={`${formId}-severity`}>Severity</label>
+            <label className="form-label" htmlFor={`${formId}-severity`}>{fieldNotice ? 'Impact rating' : 'Severity'}</label>
             <select
               id={`${formId}-severity`}
               className="form-select"
@@ -150,13 +187,15 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
               ))}
             </select>
             <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '0.25rem' }}>
-              {severityTouched
-                ? 'Set by you: CVE enrichment keeps it.'
-                : isEdit
-                  ? severitySourceLabel(advisory.severity_source, advisory.cvss_source)
-                  : 'Left as is, CVE enrichment may set it from the CVSS score.'}
+              {fieldNotice
+                ? "Cisco's rating of the notice's impact."
+                : severityTouched
+                  ? 'Set by you: CVE enrichment keeps it.'
+                  : isEdit
+                    ? severitySourceLabel(advisory.severity_source, advisory.cvss_source)
+                    : 'Left as is, CVE enrichment may set it from the CVSS score.'}
             </div>
-            {isEdit && (adminSeverity || severityTouched) && (
+            {!fieldNotice && isEdit && (adminSeverity || severityTouched) && (
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85em', marginTop: '0.3rem' }}>
                 <input
                   type="checkbox"
@@ -179,10 +218,10 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             maxLength={300}
-            placeholder="What the advisory is about"
+            placeholder={fieldNotice ? 'What the field notice is about' : 'What the advisory is about'}
           />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0 1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: fieldNotice ? '1fr 1fr' : '1fr 1fr 1fr', gap: '0 1rem' }}>
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-platform`}>
               Platform <span className="text-muted">(blank = any)</span>
@@ -209,24 +248,26 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
               placeholder="e.g. C9300"
             />
           </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${formId}-cvss`}>
-              CVSS <span className="text-muted">(optional)</span>
-            </label>
-            <input
-              id={`${formId}-cvss`}
-              className="form-input"
-              value={cvss}
-              onChange={(e) => {
-                setCvss(e.target.value);
-                setErrors((prev) => ({ ...prev, cvss: undefined }));
-              }}
-              inputMode="decimal"
-              placeholder="9.8"
-              aria-invalid={!!errors.cvss}
-            />
-            <FieldError>{errors.cvss}</FieldError>
-          </div>
+          {!fieldNotice && (
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${formId}-cvss`}>
+                CVSS <span className="text-muted">(optional)</span>
+              </label>
+              <input
+                id={`${formId}-cvss`}
+                className="form-input"
+                value={cvss}
+                onChange={(e) => {
+                  setCvss(e.target.value);
+                  setErrors((prev) => ({ ...prev, cvss: undefined }));
+                }}
+                inputMode="decimal"
+                placeholder="9.8"
+                aria-invalid={!!errors.cvss}
+              />
+              <FieldError>{errors.cvss}</FieldError>
+            </div>
+          )}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 1rem' }}>
           <div className="form-group">
@@ -248,7 +289,8 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
             <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '0.25rem' }}>
               Exact version, prefix with <code>*</code>, comparison (<code>&lt;</code>, <code>&lt;=</code>,{' '}
               <code>&gt;</code>, <code>&gt;=</code>, <code>!=</code>) or range <code>a..b</code>. Comma joins
-              constraints that must all hold; each line is checked on its own.
+              constraints that must all hold; each line is checked on its own. <code>*</code> alone is every
+              version: with Model contains, for a hardware field notice.
             </div>
           </div>
           <div className="form-group">
@@ -266,17 +308,39 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
           </div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 1rem' }}>
+          {!fieldNotice && (
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${formId}-cves`}>
+                CVEs <span className="text-muted">(optional)</span>
+              </label>
+              <input
+                id={`${formId}-cves`}
+                className="form-input"
+                value={cves}
+                onChange={(e) => setCves(e.target.value)}
+                placeholder="CVE-2026-0001, CVE-2026-0002"
+              />
+            </div>
+          )}
           <div className="form-group">
-            <label className="form-label" htmlFor={`${formId}-cves`}>
-              CVEs <span className="text-muted">(optional)</span>
+            <label className="form-label" htmlFor={`${formId}-bug-ids`}>
+              Bug IDs <span className="text-muted">(optional)</span>
             </label>
             <input
-              id={`${formId}-cves`}
+              id={`${formId}-bug-ids`}
               className="form-input"
-              value={cves}
-              onChange={(e) => setCves(e.target.value)}
-              placeholder="CVE-2026-0001, CVE-2026-0002"
+              value={bugIds}
+              onChange={(e) => {
+                setBugIds(e.target.value);
+                setErrors((prev) => ({ ...prev, bugIds: undefined }));
+              }}
+              placeholder="CSCwf67316, CSCwh12345"
+              aria-invalid={!!errors.bugIds}
             />
+            <FieldError>{errors.bugIds}</FieldError>
+            <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '0.25rem' }}>
+              Cisco bug IDs, separated by commas or spaces. Searching the page for one finds this entry.
+            </div>
           </div>
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-published`}>
@@ -302,7 +366,11 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             maxLength={500}
-            placeholder="https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/…"
+            placeholder={
+              fieldNotice
+                ? 'https://www.cisco.com/c/en/us/support/docs/field-notices/…'
+                : 'https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/…'
+            }
           />
         </div>
         <div className="form-group">
@@ -320,7 +388,7 @@ export function AdvisoryModal({ advisory, platforms, severities, onClose }: Prop
         </div>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
-          (devices are checked against this advisory)
+          (devices are checked against this {fieldNotice ? 'field notice' : 'advisory'})
         </label>
       </form>
     </Modal>

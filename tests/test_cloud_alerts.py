@@ -19,6 +19,7 @@ import netcontrol.routes.topology_availability as tracking
 import netcontrol.routes.vendor_alerts as feeds
 import pytest
 import routes.database as db_module
+import routes.db.monitoring as db_monitoring
 from netcontrol.integrations import cloud_alerts
 from netcontrol.integrations.aws import alerts as aws, sample as aws_sample
 from netcontrol.integrations.azure import alerts as azure, sample as azure_sample
@@ -45,6 +46,9 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    # An alert no host matched is a monitoring alert with no host (MC-07): its
+    # notification goes through the alert-created hook.
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _capture)
     return events
 
 
@@ -299,7 +303,9 @@ async def test_a_complete_region_resolves_what_it_no_longer_reports(monkeypatch,
     assert {r["org_name"] for r in stored.values()} == {"Example AWS"}
     assert len(notifications) == 2 and "Example AWS" in notifications[0]["message"]
     # The shared list searches an AWS feed like the others and names its account.
-    found = await feeds.list_vendor_alerts_api(provider="aws", include_resolved=False, org_ref=None, limit=500, q="API-ERR")
+    found = await feeds.list_vendor_alerts_api(
+        provider="aws", include_resolved=False, org_ref=None, limit=500, q="API-ERR"
+    )
     assert [a["alert_key"] for a in found["alerts"]] == [f"aws:{account['id']}:cloudwatch:{R2}:api-errors"]
     assert found["total"] == 1
     assert found["sources"] == [{"provider": "aws", "org_ref": AWS_ORG_REF, "org_name": "Example AWS", "count": 2}]

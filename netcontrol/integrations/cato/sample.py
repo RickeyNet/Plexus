@@ -1230,7 +1230,10 @@ def build_sample_raw() -> dict[str, Any]:
         **_objects(),
         "errors": [],
         "stats": {"requests": 0, "retries": 0, "rate_limited": 0},
-        "options": dict(DEFAULT_OPTIONS),
+        # The demo account's Default IP Range (Access > IP Allocation
+        # Policy), as an administrator enters it in the source's settings:
+        # the connected users' VPN IPs are in it.
+        "options": {**DEFAULT_OPTIONS, "default_user_range": "10.88.0.0/16"},
     }
 
 
@@ -1289,7 +1292,9 @@ def site_connected(at: str = "2026-11-20T08:20:00Z", **fields: Any) -> dict:
 
 def link_disconnected(at: str = EVENT_TIME, **fields: Any) -> dict:
     """One WAN link of Branch-Madison went down."""
-    return feed_event("Disconnected", at=at, socket_interface="WAN 02", link_type="Cato", ISP_name="Example Cable", **fields)
+    return feed_event(
+        "Disconnected", at=at, socket_interface="WAN 02", link_type="Cato", ISP_name="Example Cable", **fields
+    )
 
 
 def ips_event(at: str = EVENT_TIME, **fields: Any) -> dict:

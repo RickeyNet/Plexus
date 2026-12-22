@@ -1,8 +1,9 @@
-// Pure helpers of Monitoring -> Configure -> Syslog Rules, kept apart from
+// Pure helpers of Monitoring -> Configure -> Rules (syslog and trap kinds), kept apart from
 // the component so they can be unit tested (component files may only export
 // components). Also used by the Suppressions tab for the syslog metrics.
 
 import type {
+  RuleRouting,
   RuleSettingsBody,
   SyslogActivity,
   SyslogMatchType,
@@ -139,8 +140,36 @@ export function recollectLabel(reason: string | undefined): string {
   return why ? `From an OPNsense firewall: collects its topology source in 5 s (${why})` : '';
 }
 
+/** A rule's scope and channels as form fields (`RuleRoutingFields`): ids as text, '' for any. */
+export interface RuleRoutingForm {
+  host_id: string;
+  group_id: string;
+  channel_ids: string[];
+}
+
+export const EMPTY_RULE_ROUTING: RuleRoutingForm = { host_id: '', group_id: '', channel_ids: [] };
+
+/** The scope and channels of a stored rule (built-in or custom). */
+export function routingFormFromRule(rule: Pick<SyslogRule, 'host_id' | 'group_id' | 'channel_ids'>): RuleRoutingForm {
+  return {
+    host_id: rule.host_id != null ? String(rule.host_id) : '',
+    group_id: rule.host_id == null && rule.group_id != null ? String(rule.group_id) : '',
+    channel_ids: [...(rule.channel_ids ?? [])],
+  };
+}
+
+/** The API fields of the scope: one device overrides a group (as alert rules do). */
+export function routingBodyFromForm(form: RuleRoutingForm): RuleRouting {
+  const host = form.host_id ? Number(form.host_id) : null;
+  return {
+    host_id: host,
+    group_id: host == null && form.group_id ? Number(form.group_id) : null,
+    channel_ids: form.channel_ids,
+  };
+}
+
 /** The form fields every custom rule (syslog or trap) has (`RuleSettingsFields`). */
-export interface RuleSettingsForm {
+export interface RuleSettingsForm extends RuleRoutingForm {
   name: string;
   enabled: boolean;
   severity: SyslogSeverity;
@@ -156,6 +185,7 @@ export interface SyslogRuleForm extends RuleSettingsForm {
 }
 
 const EMPTY_RULE_SETTINGS: RuleSettingsForm = {
+  ...EMPTY_RULE_ROUTING,
   name: '',
   enabled: true,
   severity: 'warning',
@@ -181,6 +211,7 @@ function asMatchType(value: string): SyslogMatchType {
 
 function settingsFormFromRule(rule: SyslogRule): RuleSettingsForm {
   return {
+    ...routingFormFromRule(rule),
     name: rule.name,
     enabled: rule.enabled,
     severity: asSeverity(rule.severity),
@@ -207,6 +238,7 @@ function wholeNumber(value: string, fallback: number): number {
 
 function settingsBodyFromForm(form: RuleSettingsForm): RuleSettingsBody {
   return {
+    ...routingBodyFromForm(form),
     name: form.name.trim(),
     enabled: form.enabled,
     severity: form.severity,
@@ -226,7 +258,7 @@ export function bodyFromForm(form: SyslogRuleForm): SyslogRuleBody {
   };
 }
 
-// --- Custom SNMP trap rules (Monitoring -> Configure -> Syslog Rules, trap section) ---
+// --- Custom SNMP trap rules (Monitoring -> Configure -> Rules, Kind Trap rules) ---
 
 export const TRAP_CONDITION_OPS: { value: TrapConditionOp; label: string }[] = [
   { value: 'equals', label: 'equals' },

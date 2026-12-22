@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
+import type { StateChecks } from './stateCaptures';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -101,6 +102,8 @@ export interface DeploymentCreatePayload {
   template_id?: number | null;
   risk_analysis_id?: number | null;
   host_ids?: number[];
+  /** The server's defaults when left out. */
+  state_checks?: StateChecks;
 }
 
 export interface DeploymentDriftEvent {
@@ -178,6 +181,8 @@ export interface AlertCorrelation {
 export interface CorrelatedAlert {
   id: number;
   host_id: number;
+  /** The alert's device name (null when the host is gone). */
+  hostname?: string | null;
   metric: string;
   message: string;
   dedup_key: string;

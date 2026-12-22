@@ -55,7 +55,11 @@ Two checks do:
 - `tools/upgrade_check.py` does what an update does: the code of an
   earlier commit makes a database, the working tree starts on it twice,
   and the result must have every table and column of a database the
-  working tree makes from nothing. CI runs it against the newest commit
+  working tree makes from nothing. The database holds the built-in
+  compliance profiles of the earlier commit, and after the start their rules
+  must be those of the working tree: a built-in rule changed without a
+  migration that rewrites it fails the check, because an installed profile
+  would keep the old rule. CI runs it against the newest commit
   whose CI run passed, the build the edge channel installs. A failed run
   publishes nothing, so that commit stays the starting point until the
   update works again.

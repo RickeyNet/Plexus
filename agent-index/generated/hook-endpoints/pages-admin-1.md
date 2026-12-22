@@ -2,7 +2,7 @@
 
 # Hook endpoints: pages-admin
 
-Modules imported mostly by `pages-admin` files (part 1 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/adminUpdates.ts
 
@@ -29,38 +29,14 @@ Modules imported mostly by `pages-admin` files (part 1 of 4). Each exported `src
 - `useDeleteChatJobPreset`: `DELETE /api/admin/chatops/presets/{id}` → `netcontrol/routes/chatops.py:chatops_delete_preset` · used by `pages/Settings/ChatOpsPresets.tsx`
 - `useChatCommandLog`: `GET /api/admin/chatops/log` → `netcontrol/routes/chatops.py:chatops_command_log` · used by `pages/Settings/ChatOpsLog.tsx`
 
-## netcontrol/static/frontend/src/api/client.ts
+## netcontrol/static/frontend/src/api/discoveryCrawl.ts
 
-- Request helpers (the URL comes from the caller): `apiRequest`
-- `isSessionExpired`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
-- `refreshCsrfToken`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
-
-## netcontrol/static/frontend/src/api/customData.ts
-
-- Request helpers (the URL comes from the caller): `detailRequest`
-- `useTags`: `GET /api/tags` → `netcontrol/routes/custom_fields.py:list_tags` · used by `components/CustomDataFilter.tsx`, `components/TagPicker.tsx`, `pages/Settings/CustomDataTab.tsx`
-- `useCustomFields`: `GET /api/custom-fields` → `netcontrol/routes/custom_fields.py:list_fields` · used by `components/CustomDataFilter.tsx`, `components/CustomFieldsForm.tsx`, `components/ObjectDataPanel.tsx` (+3)
-- `useObjectData`: `GET /api/hosts/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_host_data`; `GET /api/inventory/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_group_data`; `GET /api/ipam/prefix-custom-data` → `netcontrol/routes/custom_fields.py:get_prefix_data`; `GET /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_object_custom_data` · used by `lib/useCustomDataDraft.ts`, `pages/Ipam/SubnetDrilldown.tsx`
-- `useSaveObjectData`: `PUT /api/hosts/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_host_data`; `PUT /api/inventory/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_group_data`; `PUT /api/ipam/prefix-custom-data` → `netcontrol/routes/custom_fields.py:put_prefix_data`; `PUT /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_object_custom_data` · used by `components/ObjectDataPanel.tsx`, `lib/useCustomDataDraft.ts`, `pages/Inventory/GroupModal.tsx` (+2)
-- `useBulkTagHosts`: `POST /api/hosts/bulk-tags` → `netcontrol/routes/custom_fields.py:bulk_tag_hosts` · used by `pages/Inventory/BulkTagModal.tsx`
-- `useCreateTag`: `POST /api/tags` → `netcontrol/routes/custom_fields.py:create_tag` · used by `components/TagPicker.tsx`, `pages/Settings/TagModal.tsx`
-- `useUpdateTag`: `PUT /api/tags/{id}` → `netcontrol/routes/custom_fields.py:update_tag` · used by `pages/Settings/TagModal.tsx`
-- `useDeleteTag`: `DELETE /api/tags/{id}` → `netcontrol/routes/custom_fields.py:delete_tag` · used by `pages/Settings/CustomDataTab.tsx`
-- `useCreateCustomField`: `POST /api/custom-fields` → `netcontrol/routes/custom_fields.py:create_field` · used by `pages/Settings/CustomFieldModal.tsx`
-- `useUpdateCustomField`: `PUT /api/custom-fields/{id}` → `netcontrol/routes/custom_fields.py:update_field` · used by `pages/Settings/CustomFieldModal.tsx`
-- `useDeleteCustomField`: `DELETE /api/custom-fields/{id}` → `netcontrol/routes/custom_fields.py:delete_field` · used by `pages/Settings/CustomDataTab.tsx`
-- `useObjectTypes`: `GET /api/custom-object-types` → `netcontrol/routes/custom_fields.py:list_object_types` · used by `components/ObjectDataPanel.tsx`
-- `useFullObjectData`: `GET /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_object_custom_data` · used by `components/ObjectDataPanel.tsx`
-- `useObjectLookup`: `GET /api/objects/{type}/lookup` → `netcontrol/routes/custom_fields.py:lookup_objects` · used by `components/ObjectDataPanel.tsx`
-- `useAddObjectLink`: `POST /api/objects/{type}/{id}/relationships` → `netcontrol/routes/custom_fields.py:add_object_link` · used by `components/ObjectDataPanel.tsx`
-- `useDeleteObjectLink`: `DELETE /api/objects/{type}/{id}/relationships/{linkId}` → `netcontrol/routes/custom_fields.py:delete_object_link` · used by `components/ObjectDataPanel.tsx`
-- `useComputedFields`: `GET /api/computed-fields` → `netcontrol/routes/custom_fields.py:list_computed` · used by `components/ObjectDataPanel.tsx`, `pages/Settings/ComputedRelationshipSections.tsx`
-- `useSaveComputedField`: `POST /api/computed-fields` → `netcontrol/routes/custom_fields.py:create_computed`; `PUT /api/computed-fields/{id}` → `netcontrol/routes/custom_fields.py:update_computed` · used by `pages/Settings/ComputedRelationshipSections.tsx`
-- `useDeleteComputedField`: `DELETE /api/computed-fields/{id}` → `netcontrol/routes/custom_fields.py:delete_computed` · used by `pages/Settings/ComputedRelationshipSections.tsx`
-- `usePreviewComputedField`: `POST /api/computed-fields/preview` → `netcontrol/routes/custom_fields.py:preview_computed`
-- `useRelationships`: `GET /api/relationships` → `netcontrol/routes/custom_fields.py:list_relationship_definitions` · used by `pages/Settings/ComputedRelationshipSections.tsx`
-- `useSaveRelationship`: `POST /api/relationships` → `netcontrol/routes/custom_fields.py:create_relationship`; `PUT /api/relationships/{id}` → `netcontrol/routes/custom_fields.py:update_relationship` · used by `pages/Settings/ComputedRelationshipSections.tsx`
-- `useDeleteRelationship`: `DELETE /api/relationships/{id}` → `netcontrol/routes/custom_fields.py:delete_relationship` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useDiscoveryCrawl`: `GET /api/admin/discovery-crawl` → `netcontrol/routes/discovery_crawl.py:get_crawl` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useUpdateDiscoveryCrawl`: `PUT /api/admin/discovery-crawl` → `netcontrol/routes/discovery_crawl.py:update_crawl` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useRunDiscoveryCrawl`: `POST /api/admin/discovery-crawl/run-now` → `netcontrol/routes/discovery_crawl.py:run_crawl_now` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useCrawlFinds`: `GET /api/admin/discovery-crawl/finds` → `netcontrol/routes/discovery_crawl.py:list_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useAddCrawlFinds`: `POST /api/admin/discovery-crawl/finds/add` → `netcontrol/routes/discovery_crawl.py:add_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
+- `useSetCrawlFindsStatus`: `POST /api/admin/discovery-crawl/finds/{action}` → `netcontrol/routes/discovery_crawl.py:add_finds` or `netcontrol/routes/discovery_crawl.py:dismiss_finds` or `netcontrol/routes/discovery_crawl.py:restore_finds` · used by `pages/Settings/DiscoveryCrawlSection.tsx`
 
 ## netcontrol/static/frontend/src/api/exportTemplates.ts
 
@@ -117,3 +93,24 @@ Modules imported mostly by `pages-admin` files (part 1 of 4). Each exported `src
 - `useOsCveFeeds`: `GET /api/admin/os-cve-feeds` → `netcontrol/routes/os_cve_feeds.py:feed_status` · used by `pages/Settings/OsCveFeedStatus.tsx`
 - `useSetOsCveFeedsEnabled`: `PUT /api/admin/os-cve-feeds/settings` → `netcontrol/routes/os_cve_feeds.py:update_settings` · used by `pages/Settings/OsCveFeedStatus.tsx`
 - `useSyncOsCveFeeds`: `POST /api/admin/os-cve-feeds/sync` → `netcontrol/routes/os_cve_feeds.py:sync_now` · used by `pages/Settings/OsCveFeedStatus.tsx`
+
+## netcontrol/static/frontend/src/api/plugins.ts
+
+- `usePluginManifest`: `GET /api/plugins` → `netcontrol/routes/plugins.py:list_plugins` · used by `components/useVisibleNav.ts`, `pages/Plugins/PluginPage.tsx`, `pages/Settings/PluginsTab.tsx`
+- `usePluginTable`: `GET /api/plugins/{plugin}/{source}` → no registered route · used by `pages/Plugins/PluginPage.tsx`
+- `submitPluginForm`: `? /api/plugins/{plugin}/{submit}` → no registered route · used by `pages/Plugins/PluginPage.tsx`
+
+## netcontrol/static/frontend/src/api/secretsProviders.ts
+
+- `useSecretsProviders`: `GET /api/secrets-providers` → `netcontrol/routes/secrets_providers.py:list_providers` · used by `pages/Settings/SecretsProvidersTab.tsx`
+- `useReferenceProviders`: `GET /api/credentials/secrets-providers` → `netcontrol/routes/credentials.py:list_reference_providers` · used by `pages/Settings/AuthTab.tsx`, `pages/Settings/CredentialsList.tsx`, `pages/Settings/SecretVariablesList.tsx`
+- `useCreateSecretsProvider`: `POST /api/secrets-providers` → `netcontrol/routes/secrets_providers.py:create_provider` · used by `pages/Settings/SecretsProviderModal.tsx`
+- `useUpdateSecretsProvider`: `PUT /api/secrets-providers/{id}` → `netcontrol/routes/secrets_providers.py:update_provider` · used by `pages/Settings/SecretsProviderModal.tsx`
+- `useDeleteSecretsProvider`: `DELETE /api/secrets-providers/{id}` → `netcontrol/routes/secrets_providers.py:delete_provider` · used by `pages/Settings/SecretsProvidersTab.tsx`
+- `useTestSecretsProvider`: `POST /api/secrets-providers/{id}/test` → `netcontrol/routes/secrets_providers.py:test_reference` · used by `pages/Settings/SecretsProvidersTab.tsx`
+
+## netcontrol/static/frontend/src/api/serverAgents.ts
+
+- `useServerAgents`: `GET /api/admin/server-agents` → `netcontrol/routes/server_agents.py:list_agents` · used by `pages/Settings/ServerAgentsSection.tsx`
+- `useServerAgent`: `GET /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:agent_detail` · used by `pages/Settings/ServerAgentsSection.tsx`
+- `useChangeServerAgent`: `DELETE /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:revoke_agent`; `POST /api/admin/server-agents/{hostId}/token` → `netcontrol/routes/server_agents.py:rotate_agent`; `POST /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:enroll_agent` · used by `pages/Settings/ServerAgentsSection.tsx`

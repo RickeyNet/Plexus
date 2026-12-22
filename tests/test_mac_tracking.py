@@ -177,6 +177,7 @@ async def test_full_collection_aggregates_per_host_diagnostics(mac_db, monkeypat
         return {"macs_found": 5, "arps_found": 2, "errors": []}
 
     monkeypatch.setattr(mac_tracking, "collect_mac_arp_tables", fake_collect)
+    monkeypatch.setattr(mac_tracking, "collect_interface_inventory", fake_collect)
 
     launched = await mac_tracking.trigger_mac_collection(host_id=None)
     assert launched["status"] == "running"
@@ -227,6 +228,7 @@ async def test_collection_job_endpoint_roundtrip(mac_db, monkeypatch):
         return {"macs_found": 1, "arps_found": 0, "errors": []}
 
     monkeypatch.setattr(mac_tracking, "collect_mac_arp_tables", fake_collect)
+    monkeypatch.setattr(mac_tracking, "collect_interface_inventory", fake_collect)
 
     launched = await mac_tracking.trigger_mac_collection(host_id=None)
     job = await mac_tracking.get_mac_collection_job(launched["job_id"])

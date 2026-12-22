@@ -6,7 +6,7 @@
  * group's mode unless it has its own. Pure, so it is unit tested
  * (monitoringMode.test.ts).
  */
-import type { MonitoredBy, MonitoringMode, MonitoringPoll } from '@/api/monitoring';
+import type { MonitoredBy, MonitoringMode, MonitoringPoll, MonitoringSource } from '@/api/monitoring';
 import type { Tone } from '@/lib/severity';
 
 export const MONITORING_MODES: MonitoringMode[] = ['full', 'ping', 'source', 'off'];
@@ -105,7 +105,12 @@ export function monitoredByLabel(row: MonitoredRow): string {
 /** The badge of a `source` host's entity state; null for other hosts. */
 export function sourceStateBadge(row: Pick<MonitoringPoll, 'monitored_by' | 'source'>): { tone: Tone; label: string } | null {
   if (row.monitored_by !== 'source' || !row.source) return null;
-  switch (row.source.state) {
+  return sourceDeviceBadge(row.source);
+}
+
+/** The badge of a linked topology source device's stored state, whatever the host's mode. */
+export function sourceDeviceBadge(source: MonitoringSource): { tone: Tone; label: string } {
+  switch (source.state) {
     case 'up':
       return { tone: 'success', label: 'Up (source)' };
     case 'degraded':
@@ -113,7 +118,7 @@ export function sourceStateBadge(row: Pick<MonitoringPoll, 'monitored_by' | 'sou
     case 'down':
       return { tone: 'danger', label: 'Down (source)' };
     default:
-      return { tone: 'neutral', label: row.source.missing ? 'Not in last collection' : 'Unknown (source)' };
+      return { tone: 'neutral', label: source.missing ? 'Not in last collection' : 'Unknown (source)' };
   }
 }
 

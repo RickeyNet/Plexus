@@ -555,6 +555,55 @@ async def test_entity_of_an_inventory_host_raises_a_monitoring_alert(notificatio
     assert alerts[0]["alert_type"] == "topology_availability" and alerts[0]["severity"] == "critical"
     assert alerts[0]["dedup_key"] == f"topo:meraki:13:device:{node['id']}"
     assert notifications == []  # the monitoring alert's own hook notifies
+    # The entity's detail finds its alerts by its dedup key (and the keys under it), not a key it prefixes.
+    found = await db_module.get_monitoring_alerts(dedup_key=f"topo:meraki:13:device:{node['id']}")
+    assert [a["id"] for a in found] == [alerts[0]["id"]]
+    assert await db_module.get_monitoring_alerts(dedup_key=f"topo:meraki:13:device:{node['id'][:-1]}") == []
+
+
+async def test_summary_says_what_a_down_entity_is_behind(notifications):
+    base = SNAPSHOTS["cato"]()
+    await tracking.record_snapshot_states("cato", 14, base, now=T0)
+    site = next(s["id"] for s in base["sites"] if not s["id"].startswith("__"))
+    await db_module.set_topology_entities_behind(
+        "cato", 14, {("site", site): {"keys": ["host:1"], "names": ["core-sw-1"], "hosts": [1]}}
+    )
+    summary = await db_module.get_topology_availability_summary("cato", 14, "site", 1, now=T1, entity_id=site)
+    assert [e["entity_id"] for e in summary["entities"]] == [site]
+    assert summary["entities"][0]["behind"] == {"keys": ["host:1"], "names": ["core-sw-1"], "hosts": [1]}
+    others = await db_module.get_topology_availability_summary("cato", 14, "site", 1, now=T1)
+    assert all(e["behind"] is None for e in others["entities"] if e["entity_id"] != site)
+
+
+async def test_a_scoped_caller_is_told_only_the_root_causes_it_reads(notifications):
+    """An entity's ``behind`` names an inventory host or an entity of
+    another group only to a caller who reads it; the rest are counted."""
+    from netcontrol.routes.entity_root_cause import scope_behind
+
+    base = SNAPSHOTS["cato"]()
+    await tracking.record_snapshot_states("cato", 15, base, now=T0)
+    site, other = [s["id"] for s in base["sites"] if not s["id"].startswith("__")][:2]
+    mine = await db_module.add_host(await db_module.create_group("behind-mine"), "core-mine", "192.0.2.61")
+    theirs = await db_module.add_host(await db_module.create_group("behind-theirs"), "core-theirs", "192.0.2.62")
+    stored = {
+        "keys": [f"host:{mine}", f"host:{theirs}", f"site:{other}"],
+        "names": ["core-mine", "core-theirs", "Other site"],
+        "hosts": [mine, theirs],
+    }
+    await db_module.set_topology_entities_behind("cato", 15, {("site", site): stored})
+
+    async def behind(readable):
+        found = await db_module.get_topology_availability_summary("cato", 15, "site", 1, now=T1, entity_id=site)
+        await scope_behind(found["entities"], readable)
+        return found["entities"][0]["behind"]
+
+    assert await behind(None) == stored
+    assert await behind(frozenset({mine})) == {
+        "keys": [f"host:{mine}"],
+        "names": ["core-mine", "2 others outside your groups"],
+        "hosts": [mine],
+    }
+    assert (await behind(frozenset()))["names"] == ["3 others outside your groups"]
 
 
 async def test_tracking_never_raises(monkeypatch):
@@ -627,6 +676,8 @@ async def test_summary_marks_muted_and_excludes_it_from_totals():
         "reason": "not installed",
         "created_by": "admin",
         "created_at": mute["created_at"],
+        "through_device": False,
+        "device_name": "",
     }
     assert by_id["gw-2"]["muted"] is False and by_id["gw-2"]["mute"] is None
     assert summary["down"] == 0 and summary["up"] == 1 and summary["muted"] == 1
@@ -640,6 +691,77 @@ async def test_summary_marks_muted_and_excludes_it_from_totals():
     summary = await db_module.get_topology_availability_summary("appgate", 40, days=4, now=T1)
     gw = next(e for e in summary["entities"] if e["entity_id"] == "gw-1")
     assert gw["mute"]["id"] == site_mute["id"] and gw["mute"]["scope"] == "site" and gw["mute"]["site"] == "Branch-12"
+    assert gw["mute"]["through_device"] is False
+
+
+async def test_summary_says_when_a_mute_comes_through_the_device():
+    db = await db_module.get_db()
+    try:
+        await db.execute("INSERT INTO inventory_groups (id, name) VALUES (947, 'Branches')")
+        await db.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type) "
+            "VALUES (9471, 947, 'hub-mx.example.com', '192.0.2.47', 'meraki')"
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    device = {"entity_type": "device", "entity_id": "d:Q2XX-AAAA-0001", "name": "Branch MX", "state": "down"}
+    tunnel = {
+        "entity_type": "tunnel",
+        "entity_id": "vpn:d:Q2XX-AAAA-0002>d:Q2XX-AAAA-0001",
+        "name": "Hub MX - Branch MX",
+        "state": "down",
+        "host_id": 9471,
+        "meta": {"kind": "vpn", "a": "d:Q2XX-AAAA-0002", "b": "d:Q2XX-AAAA-0001"},
+    }
+    await db_module.apply_topology_entity_states("meraki", 47, [device, tunnel], now=T0)
+    mute = await db_module.create_topology_mute(
+        "meraki", 47, "entity", entity_type="device", entity_id=device["entity_id"], reason="r", created_by="a"
+    )
+
+    async def mutes(**filters) -> dict[str, dict]:
+        summary = await db_module.get_topology_availability_summary("meraki", 47, days=4, now=T1, **filters)
+        return {e["entity_type"]: e["mute"] for e in summary["entities"]}
+
+    # The tunnel is muted by its device's mute: unmuting it there unmutes the device.
+    both = await mutes()
+    assert both["tunnel"]["id"] == both["device"]["id"] == mute["id"]
+    assert (both["tunnel"]["through_device"], both["tunnel"]["device_name"]) == (True, "Branch MX")
+    assert (both["device"]["through_device"], both["device"]["device_name"]) == (False, "")
+    # The device is named when the type filter leaves it out of the list too.
+    assert (await mutes(entity_type="tunnel"))["tunnel"]["device_name"] == "Branch MX"
+    # An account that may not see the device is not told its name.
+    scoped = await mutes(host_ids=[9471])
+    assert list(scoped) == ["tunnel"]
+    assert (scoped["tunnel"]["through_device"], scoped["tunnel"]["device_name"]) == (True, "")
+
+
+async def test_outages_say_muted_and_can_leave_them_out_before_the_limit():
+    def gateway(n: int, state: str, site: str) -> dict:
+        return {"entity_type": "device", "entity_id": f"gw-{n}", "name": f"Gateway {n}", "state": state, "site": site}
+
+    sites = {1: "Branch-12", 2: "Branch-14", 3: "Hub"}
+    # gw-3 is down from the start; gw-1 and gw-2 go down a day later.
+    await db_module.apply_topology_entity_states(
+        "appgate", 41, [gateway(n, "down" if n == 3 else "up", sites[n]) for n in sites], now=T0
+    )
+    await db_module.apply_topology_entity_states("appgate", 41, [gateway(n, "down", sites[n]) for n in sites], now=T1)
+    await db_module.create_topology_mute(
+        "appgate", 41, "entity", entity_type="device", entity_id="gw-1", reason="r", created_by="a"
+    )
+    await db_module.create_topology_mute("appgate", 41, "site", site="Branch-14", reason="r", created_by="a")
+    every = await db_module.get_topology_outages("appgate", 41, days=4, now=T2)
+    assert {o["entity_id"]: (o["started_at"], o["muted"]) for o in every} == {
+        "gw-1": (T1, True),
+        "gw-2": (T1, True),
+        "gw-3": (T0, False),
+    }
+    # The muted outages are the newest: they fill a limit of two...
+    newest = await db_module.get_topology_outages("appgate", 41, days=4, limit=2, now=T2)
+    assert {o["entity_id"] for o in newest} == {"gw-1", "gw-2"}
+    # ...unless they are left out first.
+    left = await db_module.get_topology_outages("appgate", 41, days=4, limit=2, now=T2, include_muted=False)
+    assert [(o["entity_id"], o["muted"]) for o in left] == [("gw-3", False)]
 
 
 # ── Removal ──────────────────────────────────────────────────────────────────
@@ -797,10 +919,10 @@ async def test_purge_drops_old_transitions_and_stale_entities():
 
 
 async def test_monitoring_retention_cleanup_purges_topology_availability(monkeypatch):
-    calls: list[int] = []
+    calls: list[tuple[int, int]] = []
 
-    async def _purge(days: int) -> int:
-        calls.append(days)
+    async def _purge(days: int, sla_days: int) -> int:
+        calls.append((days, sla_days))
         return 0
 
     async def _noop(*_args, **_kwargs):
@@ -815,11 +937,11 @@ async def test_monitoring_retention_cleanup_purges_topology_availability(monkeyp
         monkeypatch.setattr(db_module, name, _noop)
     monkeypatch.setattr(monitoring_routes, "metrics_retention_cleanup", _noop)
     monkeypatch.setattr(db_module, "purge_topology_availability", _purge)
-    monkeypatch.setattr(monitoring_routes, "_last_retention_cleanup", 0.0)
-    monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_interval_seconds", 0)
     monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_days", 21)
-    await monitoring_routes._run_retention_cleanup_throttled()
-    assert calls == [21]
+    monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "sla_retention_days", 400)
+    await monitoring_routes.run_retention_cleanup()
+    # The transitions are the entities' SLA record: kept as long as a host's.
+    assert calls == [(21, 400)]
 
 
 # ── HTTP API ─────────────────────────────────────────────────────────────────
@@ -887,7 +1009,66 @@ def test_api_validates_parameters(api):
     assert client.get("/api/availability/topology/summary?entity_type=service").status_code == 200
     assert client.get("/api/availability/topology/summary?days=0").status_code == 422
     assert client.get("/api/availability/topology/outages?limit=0").status_code == 422
+    assert client.get("/api/availability/topology/outages?include_muted=maybe").status_code == 422
     assert client.get("/api/availability/topology/transitions?days=366").status_code == 422
+    assert client.get("/api/availability/topology/entity?provider=cato&org_ref=1").status_code == 422
+
+
+def test_api_entity_detail_of_every_sample_provider(api, monkeypatch):
+    client, headers = api
+    # One entity's detail reads that entity's measurements, not its whole type's.
+    metric_reads: list[dict] = []
+    read_metrics = db_module.get_topology_entity_metric_values
+
+    async def _metrics(days, **kwargs):
+        metric_reads.append(kwargs)
+        return await read_metrics(days, **kwargs)
+
+    monkeypatch.setattr(db_module, "get_topology_entity_metric_values", _metrics)
+    for provider in ("meraki", "cato", "aws"):
+        assert client.post(f"/api/sources/sample?provider={provider}", headers=headers).status_code == 201
+        listed = client.get(f"/api/availability/topology/summary?provider={provider}").json()["entities"]
+        down = next((e for e in listed if e["current_state"] == "down"), listed[0])
+        key = {k: down[k] for k in ("provider", "org_ref", "entity_type", "entity_id")}
+        resp = client.get("/api/availability/topology/entity", params={**key, "days": 7})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        entity = body["entity"]
+        assert {k: entity[k] for k in key} == key
+        assert entity["raw_status"] == down["raw_status"] and entity["current_state"] == down["current_state"]
+        assert "behind" in entity and "sla_status" in entity and "avg_latency_ms" in entity
+        assert body["sla"] == [] and body["alerts"] == [] and body["period_days"] == 7
+        assert body["host"] is None or isinstance(body["host"]["id"], int)
+        assert metric_reads[-1]["entity_id"] == key["entity_id"]
+        missing = client.get("/api/availability/topology/entity", params={**key, "entity_id": "no-such-entity"})
+        assert missing.status_code == 404
+
+
+def test_api_outages_mark_muted_entities_and_can_leave_them_out(api):
+    client, headers = api
+    assert client.post("/api/sources/sample?provider=cato", headers=headers).status_code == 201
+    url = "/api/availability/topology/outages?provider=cato"
+    outages = client.get(url).json()["outages"]
+    assert len(outages) >= 2 and not any(o["muted"] for o in outages)
+    first = outages[0]
+    target = {k: first[k] for k in ("provider", "org_ref", "entity_type", "entity_id")}
+    resp = client.post(
+        "/api/availability/topology/mutes/bulk", json={"reason": "expected down", "entities": [target]}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    marked = client.get(url).json()["outages"]
+    key = (first["entity_type"], first["entity_id"])
+    assert {o["muted"] for o in marked if (o["entity_type"], o["entity_id"]) == key} == {True}
+    unmuted = [o for o in marked if not o["muted"]]
+    assert unmuted and len(unmuted) < len(marked)
+
+    # An ongoing outage's duration grows with the clock, so two requests a
+    # second apart differ in it; compare everything else.
+    def _steady(rows):
+        return [{k: v for k, v in o.items() if k != "duration_seconds"} for o in rows]
+
+    assert _steady(client.get(f"{url}&include_muted=false").json()["outages"]) == _steady(unmuted)
+    assert _steady(client.get(f"{url}&include_muted=false&limit=1").json()["outages"]) == _steady(unmuted[:1])
 
 
 # ── Metrics and SLA targets of topology entities ─────────────────────────────
@@ -925,8 +1106,17 @@ async def test_reported_metrics_are_stored_and_outlive_the_raw_retention(notific
     assert history["summary"]["avg_latency_ms"] == 4.2 and history["summary"]["latency_samples"] == 2
 
 
-async def test_topology_sla_targets_are_evaluated_and_alert_once(notifications):
+async def test_topology_sla_targets_are_evaluated_and_alert_once(notifications, monkeypatch):
     from datetime import UTC, datetime
+
+    import routes.db.monitoring as db_monitoring
+
+    async def _created(event: dict) -> None:
+        notifications.append(event)
+
+    # An entity with no inventory host gets an alert row about the entity:
+    # its notice comes through the alert-created hook.
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _created)
 
     snapshot = SNAPSHOTS["opnsense"]()
     await tracking.record_snapshot_states("opnsense", 32, snapshot, now=T0)
@@ -963,6 +1153,11 @@ async def test_topology_sla_targets_are_evaluated_and_alert_once(notifications):
             f"sla:topo:{uptime}:opnsense:32:uplink:{_GW.format(name='WAN2_GW')}",
         }
         assert all(e["severity"] == "critical" and e["host_id"] is None for e in alerts)
+        assert {e["subject_kind"] for e in alerts} == {"entity"}
+        rows_open = await db_module.get_monitoring_alerts(acknowledged=False, metric="sla_latency")
+        assert [(r["subject_kind"], r["subject_ref"]) for r in rows_open if ":opnsense:32:" in r["dedup_key"]] == [
+            ("entity", f"opnsense:32:uplink:{_GW.format(name='WAN_GW6')}")
+        ]
         assert "Gateway latency" in next(e["message"] for e in alerts if str(latency) in e["dedup_key"])
 
         # Unchanged status: no second alert; the history has one row per entity.
@@ -1031,6 +1226,15 @@ def test_api_topology_sla_targets_metrics_and_compliance(api):
         found = metrics.json()
         assert found["samples"][-1]["latency_ms"] == 182.5 and found["daily"] and found["summary"]["jitter_ms"] == 40.1
         assert client.get("/api/availability/topology/metrics?provider=opnsense").status_code == 422
+
+        detail = client.get(
+            "/api/availability/topology/entity",
+            params={"provider": "opnsense", "org_ref": org_ref, "entity_type": "uplink", "entity_id": gw6["entity_id"]},
+        ).json()
+        missed = next(r for r in detail["sla"] if r["target_id"] == target_id)
+        assert missed["status"] == "breach" and missed["value"] == 182.5 and missed["target_value"] == 50
+        assert missed["metric"] == "latency" and missed["window_days"] == 7
+        assert detail["entity"]["sla_status"] == "breach"
     finally:
         assert client.delete(f"/api/sla/targets/{target_id}", headers=headers).status_code == 200
         # The demo firewall's subnets must not reach other test files' maps.

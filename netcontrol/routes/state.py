@@ -9,6 +9,7 @@ reference ``state.CONFIG_X`` without circular-import issues.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
 
@@ -127,6 +128,16 @@ TOPOLOGY_DISCOVERY_MIN_INTERVAL = 300
 TOPOLOGY_DISCOVERY_MAX_INTERVAL = 86400
 
 
+# ── MAC tracking collection defaults ─────────────────────────────────────────
+
+MAC_TRACKING_DEFAULTS = {
+    "enabled": False,
+    "interval_seconds": 1800,
+}
+MAC_TRACKING_MIN_INTERVAL = 300
+MAC_TRACKING_MAX_INTERVAL = 86400
+
+
 # ── STP discovery defaults ───────────────────────────────────────────────────
 
 STP_DISCOVERY_DEFAULTS = {
@@ -221,6 +232,15 @@ def device_op_semaphore() -> asyncio.Semaphore:
 # The values of the interface_down_alert_scope setting (see below).
 INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical")
 
+# Interface history tiers (netcontrol/interface_history.py): the per-poll
+# samples (detail; outlast the longest billing period, 31 days, by a few
+# days), their hourly and their daily rollups, each with a 95th percentile.
+# Raising one costs disk: see docs/monitoring.md.
+INTERFACE_RETENTION_DEFAULTS: dict[str, int] = {
+    "interface_detail_retention_days": 35,
+    "interface_hourly_retention_days": 60,
+    "interface_daily_retention_days": 400,
+}
 MONITORING_DEFAULTS = {
     # On from a new install: with nothing else set up a poll is one ping of
     # each inventory host (SNMP needs a profile, SSH a service credential).
@@ -260,6 +280,16 @@ MONITORING_DEFAULTS = {
     # of a host whose SNMP did not answer (the SSH session is then its only
     # liveness signal).
     "cli_poll_interval_seconds": 900,
+    # Seconds between status polls (netcontrol/status_poll.py): a ping and
+    # the interface oper status of every host the central server polls; a
+    # change re-polls the host at once, so a host down is seen within
+    # host_down_after_polls status polls. 0 turns it off; 10 to 3600.
+    "status_poll_interval_seconds": 60,
+    # Interfaces left out of the poll (netcontrol/interface_choices.py):
+    # their ifType numbers, and a regular expression matched against the
+    # name or alias. A per-interface choice overrides both.
+    "interface_skip_types": [],
+    "interface_skip_name_pattern": "",
     # Seconds between status-only reads of each topology source (Meraki,
     # Cato, AWS, Azure; netcontrol.routes.source_status): the state of its
     # devices, links and tunnels between two full collections. 0 turns
@@ -269,16 +299,37 @@ MONITORING_DEFAULTS = {
     "escalation_after_minutes": 30,
     "escalation_check_interval": 60,
     "default_cooldown_minutes": 15,
+    # One incident for one event (netcontrol/incidents.py): the alerts of a
+    # down root cause and of the hosts behind it, and the alerts of one site
+    # raised within incident_window_minutes (1 to 240) of each other, are
+    # grouped into one incident with one notice.
+    "incidents_enabled": True,
+    "incident_window_minutes": 10,
+    # Run an alert's show commands when it is raised and keep the output with
+    # it (netcontrol/routes/alert_commands.py), for alerts of at least this
+    # severity. Off: they run only when a user asks on the alert page.
+    "alert_commands_on_raise": False,
+    "alert_commands_min_severity": "critical",
     # A host is reported down (the host_down / host_unreachable alerts) once
     # this many of its last polls in a row failed.
     "host_down_after_polls": 2,
+    # A host the central server polls whose newest stored poll is older
+    # than this many of its own poll intervals raises one not_polled alert
+    # (netcontrol/poll_staleness.py); 2 to 50.
+    "not_polled_after_intervals": 3,
     # A remote poller (netcontrol/remote_pollers.py) with hosts that has not
     # checked in for this many global poll intervals (at least 5 minutes)
     # raises a poller_offline alert.
     "poller_offline_after_intervals": 3,
+    # The poll loop of this server (netcontrol/poller_health.py) that has not
+    # finished a scheduled sweep in this many poll intervals raises one
+    # poller_behind alert (a monitoring alert about Plexus itself); 2 to 20.
+    "poll_behind_after_intervals": 3,
     # The built-in per-host interface_down alert (a count of the down
     # interfaces): "all" raises it for any down interface, "critical" does
-    # not raise it (each critical interface raises its own alert).
+    # not raise it (each critical interface raises its own alert). The
+    # Dashboard's interfaces down count follows it
+    # (monitoring.annotate_interface_down_scope).
     "interface_down_alert_scope": "all",
     # Every interface with a CDP / LLDP neighbor that is an inventory host
     # counts as critical, besides the ones an operator flagged.
@@ -339,6 +390,9 @@ MONITORING_DEFAULTS = {
     # thread-pool worker for its blocking SSH session, so the IO executor is
     # sized to match this at startup (see netcontrol/app.py).
     "poll_concurrency": 16,
+    # The ceiling of one device's poll (ping, SNMP and the SSH part): past it
+    # the poll is stored as failed and its concurrency slot is freed.
+    "per_host_timeout_seconds": 90,
     # Retention cleanup (DELETE of aged polls/alerts/snapshots) is a full-table
     # scan; run it at most this often rather than every poll cycle.
     "retention_interval_seconds": 3600,
@@ -347,9 +401,29 @@ MONITORING_DEFAULTS = {
     # rollups are kept (longer than the 365-day SLA window the API accepts).
     "sla_rollup_interval_seconds": 3600,
     "sla_retention_days": 400,
+    # Received syslog messages and SNMP traps (Monitoring > Events,
+    # trap_syslog_events): kept this many days (EVENT_RETENTION_BOUNDS).
+    "event_retention_days": 30,
+    **INTERFACE_RETENTION_DEFAULTS,
 }
+# Bounds of event_retention_days: (lowest, highest) days.
+EVENT_RETENTION_BOUNDS = (1, 3650)
+# Bounds of the interface history settings: name -> (lowest, highest) days.
+INTERFACE_RETENTION_BOUNDS = {
+    "interface_detail_retention_days": (7, 365),
+    "interface_hourly_retention_days": (7, 1095),
+    "interface_daily_retention_days": (30, 3650),
+}
+# The severities of a monitoring alert, mildest first.
+ALERT_SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
 MONITORING_MIN_INTERVAL = 60
 MONITORING_MAX_INTERVAL = 86400
+# Bounds of the poll fan-out and of one device's poll (also a remote
+# poller's: netcontrol.remote_poller_protocol).
+POLL_CONCURRENCY_MIN = 1
+POLL_CONCURRENCY_MAX = 256
+PER_HOST_TIMEOUT_MIN = 5
+PER_HOST_TIMEOUT_MAX = 3600
 
 
 # ── Cisco FDM (Firepower Device Manager) REST-API polling ───────────────────
@@ -687,7 +761,9 @@ _FEATURE_CATALOG = [
     },
     {"key": "upgrades", "label": "Software Upgrades", "gateable": True, "writable": True, "visible_in_nav": True},
     {"key": "deployments", "label": "Deployments", "gateable": True, "writable": True, "visible_in_nav": True},
-    {"key": "federation", "label": "Federation", "gateable": True, "writable": True, "visible_in_nav": True},
+    # Every federation route is admin only (docs/federation.md), so there is no
+    # federation.write to grant.
+    {"key": "federation", "label": "Federation", "gateable": True, "writable": False, "visible_in_nav": True},
     {"key": "floor-plan", "label": "Floor Plans", "gateable": True, "writable": True, "visible_in_nav": True},
     {"key": "lab", "label": "Lab / Digital Twin", "gateable": True, "writable": True, "visible_in_nav": True},
     # Regions, sites and tenants (docs/locations-and-tenancy.md): read with
@@ -860,6 +936,7 @@ SNMP_DISCOVERY_PROFILES: dict[int, dict] = {}
 SNMP_PROFILES: dict[str, dict] = {}
 GROUP_SNMP_ASSIGNMENTS: dict[int, str] = {}
 TOPOLOGY_DISCOVERY_CONFIG = dict(TOPOLOGY_DISCOVERY_DEFAULTS)
+MAC_TRACKING_CONFIG = dict(MAC_TRACKING_DEFAULTS)
 STP_DISCOVERY_CONFIG = dict(STP_DISCOVERY_DEFAULTS)
 CONFIG_DRIFT_CHECK_CONFIG = dict(CONFIG_DRIFT_CHECK_DEFAULTS)
 MAC_MOVE_RETENTION_CONFIG = dict(MAC_MOVE_RETENTION_DEFAULTS)
@@ -876,6 +953,9 @@ SIEM_SINKS: list = []
 # are the channels used for alerts not tied to a user rule.
 NOTIFICATION_CHANNELS: list = []
 NOTIFICATION_DEFAULT_CHANNEL_IDS: list[str] = []
+# Notification routing rules (notification_channels.RouteRule, in order):
+# an alert that matches one also goes to its channels.
+NOTIFICATION_ROUTES: list = []
 FEATURE_VISIBILITY_HIDDEN: list[str] = list(DEFAULT_HIDDEN_FEATURES)
 
 CLOUD_FLOW_SYNC_DEFAULTS = {
@@ -977,6 +1057,47 @@ IPAM_SYNC_MAX_INTERVAL = 86400  # 24 hours
 
 IPAM_SYNC_CONFIG: dict = dict(IPAM_SYNC_DEFAULTS)
 
+# Utilization snapshots of every subnet and the subnet fill alerts
+# (netcontrol/ipam_snapshots.py; auth setting "ipam_snapshot").
+IPAM_SNAPSHOT_DEFAULTS = {
+    "enabled": True,
+    "interval_hours": 24,
+    "alerts_enabled": True,
+    "warning_pct": 80,
+    "critical_pct": 90,
+    # Also a warning when the forecast reaches critical_pct within this many
+    # days; 0: no forecast alert.
+    "forecast_days": 30,
+}
+
+IPAM_SNAPSHOT_MIN_HOURS = 1
+IPAM_SNAPSHOT_MAX_HOURS = 168  # a week
+IPAM_SNAPSHOT_MAX_FORECAST_DAYS = 365
+
+IPAM_SNAPSHOT_CONFIG: dict = dict(IPAM_SNAPSHOT_DEFAULTS)
+
+# The CDP / LLDP discovery crawl (netcontrol/discovery_crawl.py; auth setting
+# "discovery_crawl"): from the seed devices out to max_hops neighbors, inside
+# address_ranges only, its finds listed for review before they are added.
+DISCOVERY_CRAWL_DEFAULTS: dict = {
+    "enabled": False,
+    "interval_hours": 24,
+    "seed_host_ids": [],
+    "seed_group_ids": [],
+    "max_hops": 2,
+    "address_ranges": [],
+    "max_devices": 200,
+}
+
+DISCOVERY_CRAWL_MIN_HOURS = 1
+DISCOVERY_CRAWL_MAX_HOURS = 168  # a week
+DISCOVERY_CRAWL_MAX_HOPS = 6
+DISCOVERY_CRAWL_MAX_DEVICES = 2000
+DISCOVERY_CRAWL_MAX_RANGES = 64
+DISCOVERY_CRAWL_MAX_SEEDS = 500
+
+DISCOVERY_CRAWL_CONFIG: dict = dict(DISCOVERY_CRAWL_DEFAULTS)
+
 DHCP_SYNC_DEFAULTS = {
     "enabled": True,
     "interval_seconds": 1800,  # 30 minutes
@@ -999,7 +1120,7 @@ FLOW_COLLECTOR_DEFAULTS = {
     "netflow_port": 2055,
     "sflow_port": 6343,  # set to 0 to disable the sFlow listener
     "retention_hours": 48,
-    "summary_retention_days": 30,
+    "summary_retention_days": 90,
     "aggregation_interval_seconds": 3600,
 }
 
@@ -1096,6 +1217,10 @@ EVENT_RECEIVER_DEFAULTS = {
     # re-poll and config-change triggers follow repoll_trigger and
     # config_change_trigger.
     "trap_alerts": True,
+    # Streaming telemetry dialed out by devices over gRPC
+    # (netcontrol.telemetry_receiver); its samples go to the poll's tables.
+    "telemetry_enabled": False,
+    "telemetry_port": 57500,
 }
 
 _EVENT_RECEIVER_BOOL_KEYS = (
@@ -1112,8 +1237,9 @@ _EVENT_RECEIVER_BOOL_KEYS = (
     "syslog_tls_match_client_cert",
     "syslog_udp_actions",
     "trap_alerts",
+    "telemetry_enabled",
 )
-_EVENT_RECEIVER_PORT_KEYS = ("syslog_port", "trap_port", "syslog_tcp_port", "syslog_tls_port")
+_EVENT_RECEIVER_PORT_KEYS = ("syslog_port", "trap_port", "syslog_tcp_port", "syslog_tls_port", "telemetry_port")
 
 
 def _sanitize_event_receiver_config(data: dict | None) -> dict:
@@ -1145,14 +1271,111 @@ def _sanitize_dhcp_sync_config(data: dict | None) -> dict:
 
 
 def _sanitize_ipam_sync_config(data: dict | None) -> dict:
+    """The IPAM sync schedule (auth setting ``ipam_sync``): on/off and an
+    interval clamped to its bounds; a value that is no number keeps the
+    default."""
     cfg = dict(IPAM_SYNC_DEFAULTS)
     if isinstance(data, dict):
         cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
-        cfg["interval_seconds"] = int(data.get("interval_seconds", cfg["interval_seconds"]))
-        cfg["interval_seconds"] = max(
-            IPAM_SYNC_MIN_INTERVAL,
-            min(IPAM_SYNC_MAX_INTERVAL, cfg["interval_seconds"]),
-        )
+        try:
+            interval = int(data.get("interval_seconds", cfg["interval_seconds"]))
+        except TypeError, ValueError:
+            interval = int(cfg["interval_seconds"])
+        cfg["interval_seconds"] = max(IPAM_SYNC_MIN_INTERVAL, min(IPAM_SYNC_MAX_INTERVAL, interval))
+    return cfg
+
+
+def _sanitize_ipam_snapshot_config(data: dict | None) -> dict:
+    """The IPAM snapshot schedule and subnet fill alerts (auth setting
+    ``ipam_snapshot``): each number clamped to its bounds (the warning
+    threshold below the critical one); a value that is no number keeps the
+    default."""
+    cfg = dict(IPAM_SNAPSHOT_DEFAULTS)
+    if not isinstance(data, dict):
+        return cfg
+
+    def number(key: str, low: int, high: int) -> int:
+        try:
+            value = int(data.get(key, cfg[key]))
+        except TypeError, ValueError:
+            value = int(cfg[key])
+        return max(low, min(high, value))
+
+    cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+    cfg["alerts_enabled"] = bool(data.get("alerts_enabled", cfg["alerts_enabled"]))
+    cfg["interval_hours"] = number("interval_hours", IPAM_SNAPSHOT_MIN_HOURS, IPAM_SNAPSHOT_MAX_HOURS)
+    cfg["critical_pct"] = number("critical_pct", 2, 100)
+    cfg["warning_pct"] = number("warning_pct", 1, cfg["critical_pct"] - 1)
+    cfg["forecast_days"] = number("forecast_days", 0, IPAM_SNAPSHOT_MAX_FORECAST_DAYS)
+    return cfg
+
+
+def _crawl_ranges(value: object) -> list[str]:
+    """The address ranges of a discovery crawl setting, each a network in
+    its own form (``192.0.2.7/24`` is ``192.0.2.0/24``), in order, once;
+    ``ValueError`` names an entry that is no address or network."""
+    items = value.replace(",", "\n").split() if isinstance(value, str) else list(value or [])
+    ranges: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        if not text:
+            continue
+        try:
+            network = str(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            raise ValueError(f"{text} is not an address or network") from None
+        if network not in ranges:
+            ranges.append(network)
+    if len(ranges) > DISCOVERY_CRAWL_MAX_RANGES:
+        raise ValueError(f"At most {DISCOVERY_CRAWL_MAX_RANGES} address ranges")
+    return ranges
+
+
+def _crawl_ids(value: object) -> list[int]:
+    ids: list[int] = []
+    for item in value if isinstance(value, list) else []:
+        try:
+            n = int(item)
+        except TypeError, ValueError:
+            continue
+        if n > 0 and n not in ids:
+            ids.append(n)
+    return ids[:DISCOVERY_CRAWL_MAX_SEEDS]
+
+
+def _sanitize_discovery_crawl_config(data: dict | None, *, strict: bool = False) -> dict:
+    """The discovery crawl setting (auth setting ``discovery_crawl``): each
+    number clamped to its bounds, seeds as lists of ids. A range that is no
+    network is dropped, or with ``strict`` (an admin's save) refused with
+    ``ValueError``."""
+    cfg = dict(DISCOVERY_CRAWL_DEFAULTS)
+    if not isinstance(data, dict):
+        return {**cfg, "seed_host_ids": [], "seed_group_ids": [], "address_ranges": []}
+
+    def number(key: str, low: int, high: int) -> int:
+        try:
+            value = int(data.get(key, cfg[key]))
+        except TypeError, ValueError:
+            value = int(cfg[key])
+        return max(low, min(high, value))
+
+    cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+    cfg["interval_hours"] = number("interval_hours", DISCOVERY_CRAWL_MIN_HOURS, DISCOVERY_CRAWL_MAX_HOURS)
+    cfg["max_hops"] = number("max_hops", 1, DISCOVERY_CRAWL_MAX_HOPS)
+    cfg["max_devices"] = number("max_devices", 1, DISCOVERY_CRAWL_MAX_DEVICES)
+    cfg["seed_host_ids"] = _crawl_ids(data.get("seed_host_ids"))
+    cfg["seed_group_ids"] = _crawl_ids(data.get("seed_group_ids"))
+    raw_ranges = data.get("address_ranges")
+    if strict:
+        cfg["address_ranges"] = _crawl_ranges(raw_ranges)
+    else:
+        kept = []
+        for item in raw_ranges if isinstance(raw_ranges, list) else []:
+            try:
+                kept.extend(_crawl_ranges([item]))
+            except ValueError:
+                continue
+        cfg["address_ranges"] = list(dict.fromkeys(kept))[:DISCOVERY_CRAWL_MAX_RANGES]
     return cfg
 
 
@@ -1549,6 +1772,18 @@ def _sanitize_topology_discovery_config(data: dict | None) -> dict:
     return cfg
 
 
+def _sanitize_mac_tracking_config(data: dict | None) -> dict:
+    cfg = {
+        "enabled": bool(MAC_TRACKING_DEFAULTS["enabled"]),
+        "interval_seconds": int(MAC_TRACKING_DEFAULTS["interval_seconds"]),
+    }
+    if isinstance(data, dict):
+        cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+        interval = int(data.get("interval_seconds", cfg["interval_seconds"]))
+        cfg["interval_seconds"] = max(MAC_TRACKING_MIN_INTERVAL, min(MAC_TRACKING_MAX_INTERVAL, interval))
+    return cfg
+
+
 def _sanitize_stp_discovery_config(data: dict | None) -> dict:
     cfg = {
         "enabled": bool(STP_DISCOVERY_DEFAULTS["enabled"]),
@@ -1642,6 +1877,35 @@ def default_cooldown_minutes() -> int:
     return max(0, int(value or 0))
 
 
+def _clean_skip_types(value: object) -> list[int]:
+    """Stored ``interface_skip_types``: the ifType numbers (1 to 1000) of a
+    list, sorted; anything else dropped (the API refuses it first)."""
+    if not isinstance(value, list):
+        return []
+    types: set[int] = set()
+    for item in value:
+        try:
+            number = int(item)
+        except TypeError, ValueError:
+            continue
+        if not isinstance(item, bool) and 1 <= number <= 1000:
+            types.add(number)
+    return sorted(types)
+
+
+def _clean_skip_pattern(value: object) -> str:
+    """Stored ``interface_skip_name_pattern``: a valid regular expression of
+    at most 256 characters, else '' (the API refuses it first)."""
+    text = str(value or "").strip()
+    if len(text) > 256:
+        return ""
+    try:
+        re.compile(text)
+    except re.error:
+        return ""
+    return text
+
+
 def _sanitize_monitoring_config(data: dict | None) -> dict:
     cfg = dict(MONITORING_DEFAULTS)
     if isinstance(data, dict):
@@ -1683,6 +1947,12 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             cfg["interval_seconds"],
             min(MONITORING_MAX_INTERVAL, int(data.get("cli_poll_interval_seconds", cfg["cli_poll_interval_seconds"]))),
         )
+        status_interval = int(data.get("status_poll_interval_seconds", cfg["status_poll_interval_seconds"]) or 0)
+        cfg["status_poll_interval_seconds"] = 0 if status_interval <= 0 else max(10, min(3600, status_interval))
+        cfg["interface_skip_types"] = _clean_skip_types(data.get("interface_skip_types", cfg["interface_skip_types"]))
+        cfg["interface_skip_name_pattern"] = _clean_skip_pattern(
+            data.get("interface_skip_name_pattern", cfg["interface_skip_name_pattern"])
+        )
         cfg["source_status_interval_seconds"] = clean_source_status_interval(
             data.get("source_status_interval_seconds", cfg["source_status_interval_seconds"]),
             cfg["min_interval_seconds"],
@@ -1697,11 +1967,33 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["default_cooldown_minutes"] = max(
             0, min(1440, int(data.get("default_cooldown_minutes", cfg["default_cooldown_minutes"])))
         )
+        cfg["incidents_enabled"] = bool(data.get("incidents_enabled", cfg["incidents_enabled"]))
+        cfg["incident_window_minutes"] = max(
+            1, min(240, int(data.get("incident_window_minutes", cfg["incident_window_minutes"])))
+        )
+        cfg["alert_commands_on_raise"] = bool(data.get("alert_commands_on_raise", cfg["alert_commands_on_raise"]))
+        severity = str(data.get("alert_commands_min_severity") or "").strip().lower()
+        if severity in ALERT_SEVERITY_RANK:
+            cfg["alert_commands_min_severity"] = severity
         cfg["host_down_after_polls"] = max(
             1, min(10, int(data.get("host_down_after_polls", cfg["host_down_after_polls"])))
         )
+        cfg["not_polled_after_intervals"] = max(
+            2, min(50, int(data.get("not_polled_after_intervals", cfg["not_polled_after_intervals"])))
+        )
         cfg["poller_offline_after_intervals"] = max(
             2, min(20, int(data.get("poller_offline_after_intervals", cfg["poller_offline_after_intervals"])))
+        )
+        cfg["poll_behind_after_intervals"] = max(
+            2, min(20, int(data.get("poll_behind_after_intervals", cfg["poll_behind_after_intervals"])))
+        )
+        cfg["poll_concurrency"] = max(
+            POLL_CONCURRENCY_MIN,
+            min(POLL_CONCURRENCY_MAX, int(data.get("poll_concurrency", cfg["poll_concurrency"]))),
+        )
+        cfg["per_host_timeout_seconds"] = max(
+            PER_HOST_TIMEOUT_MIN,
+            min(PER_HOST_TIMEOUT_MAX, int(data.get("per_host_timeout_seconds", cfg["per_host_timeout_seconds"]))),
         )
         down_scope = (
             str(data.get("interface_down_alert_scope", cfg["interface_down_alert_scope"]) or "").strip().lower()
@@ -1762,6 +2054,12 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             300, min(86400, int(data.get("sla_rollup_interval_seconds", cfg["sla_rollup_interval_seconds"])))
         )
         cfg["sla_retention_days"] = max(30, min(3650, int(data.get("sla_retention_days", cfg["sla_retention_days"]))))
+        lowest, highest = EVENT_RETENTION_BOUNDS
+        cfg["event_retention_days"] = max(
+            lowest, min(highest, int(data.get("event_retention_days", cfg["event_retention_days"])))
+        )
+        for key, (lowest, highest) in INTERFACE_RETENTION_BOUNDS.items():
+            cfg[key] = max(lowest, min(highest, int(data.get(key, cfg[key]))))
     return cfg
 
 

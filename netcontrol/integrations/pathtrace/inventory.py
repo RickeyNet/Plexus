@@ -133,6 +133,7 @@ def _rules(entries: list, *, src_zones: list[str] | None = None, dst_zones: list
             unresolved=entry.unresolved,
             established=entry.established,
             app_names=entry.app_names,
+            src_users=entry.src_users,
             src_zones=src_zones if src_zones is not None else (entry.src_zones or None),
             dst_zones=dst_zones if dst_zones is not None else (entry.dst_zones or None),
         )
@@ -185,6 +186,51 @@ def _acl_policies(config: RunningConfig, names: dict[str, str]) -> list[dict[str
             )
     policies.extend(_policy(policy) for policy in config.policies)
     return policies
+
+
+def _policy_routes(config: RunningConfig, names: dict[str, str]) -> list[dict[str, Any]]:
+    """The route-maps that policy-route what the interfaces take in, as
+    ``pathtrace.policy_routes`` reads them."""
+
+    def named(name: str) -> str:
+        return names.get(interface_key(name), name)
+
+    found: list[dict[str, Any]] = []
+    for conf in config.interfaces:
+        entries = config.route_maps.get(conf.policy_map) if conf.policy_map else None
+        if not entries:
+            continue
+        found.append(
+            {
+                "interface": _zone(conf, names),
+                "map": conf.policy_map,
+                "entries": [
+                    {
+                        "sequence": e.sequence,
+                        "action": e.action,
+                        "match": [
+                            {
+                                "name": acl,
+                                "rules": _rules(config.access_lists[acl]) if config.access_lists.get(acl) else None,
+                            }
+                            for acl in e.access_lists
+                        ],
+                        "unresolved": e.unresolved,
+                        "next_hops": e.next_hops,
+                        "default_next_hops": e.default_next_hops,
+                        "interface": named(e.interface) if e.interface else "",
+                        "default_interface": named(e.default_interface) if e.default_interface else "",
+                        "vrf": None if e.vrf is None else vrf_name(e.vrf),
+                        "recursive": e.recursive,
+                        "load_share": e.load_share,
+                        "tracks": e.tracks,
+                        "set_unresolved": e.set_unresolved,
+                    }
+                    for e in entries
+                ],
+            }
+        )
+    return found
 
 
 def _policy(policy: ConfigPolicy) -> dict[str, Any]:
@@ -330,22 +376,29 @@ def forwarding_for_host(
                 continue
             iface = names.get(interface_key(static.interface), static.interface) if static.interface else ""
             source = f"Static route {static.name}".strip()
-            routes.append(
-                route_entry(
-                    static.prefix,
-                    "static",
-                    next_hop=static.next_hop,
-                    iface=iface,
-                    vrf=vrf,
-                    metric=static.distance,
-                    source=source,
-                )
+            entry = route_entry(
+                static.prefix,
+                "static",
+                next_hop=static.next_hop,
+                iface=iface,
+                vrf=vrf,
+                metric=static.distance,
+                source=source,
+                priority=static.priority,
             )
+            # A route out of an interface that is shut down is not installed:
+            # the backup route takes over.
+            out = configured.get(interface_key(static.interface)) if static.interface else None
+            entry["enabled"] = out is None or not out.shutdown
+            routes.append(entry)
         if route_capture is None:
             # The configuration names the routing protocols whose routes are missing.
             missing = [f"Routes learned by {protocol}" for protocol in config.routing]
         block["policies"] = _acl_policies(config, names)
         block["nat"] = list(config.nat)
+        policy_routes = _policy_routes(config, names)
+        if policy_routes:
+            block["policy_routes"] = policy_routes
     block["routes"] = routes
 
     # The host's own addresses: on the interface whose network holds them

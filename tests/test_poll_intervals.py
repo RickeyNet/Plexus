@@ -20,6 +20,8 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import UTC, datetime
 
 import netcontrol.routes.monitoring as monitoring
@@ -198,6 +200,10 @@ def sweep(monkeypatch):
     async def last_times():
         return dict(stored)
 
+    async def claim_all(gaps, now, *, force=False):
+        # A fleet of hosts not in the database: this server claims them all.
+        return set(gaps)
+
     monkeypatch.setattr(poll_schedule, "SCHEDULE", PollSchedule())
     monkeypatch.setattr(monitoring, "_HOST_POLLS_RUNNING", {})
     monkeypatch.setattr(monitoring, "_POLL_BACKOFF", {})
@@ -207,10 +213,10 @@ def sweep(monkeypatch):
     monkeypatch.setattr(monitoring, "_process_poll_result", store)
     monkeypatch.setattr(monitoring, "_evaluate_host_reachability", zero)
     monkeypatch.setattr(monitoring, "_resolve_expired_poll_events", nothing)
-    monkeypatch.setattr(monitoring, "_run_retention_cleanup_throttled", nothing)
     monkeypatch.setattr(monitoring.db, "get_alert_rules", empty)
     monkeypatch.setattr(monitoring.db, "get_active_alert_suppressions", empty)
     monkeypatch.setattr(monitoring.db, "get_last_poll_times", last_times)
+    monkeypatch.setattr(monitoring.db, "claim_poll_hosts", claim_all)
     monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
     monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 300)
     monkeypatch.setitem(state.MONITORING_CONFIG, "min_interval_seconds", 60)
@@ -469,3 +475,163 @@ def test_the_monitoring_settings_refuse_an_interval_under_the_floor(api, monkeyp
     ok = api.put("/api/admin/monitoring", json={**config, "min_interval_seconds": 30, "interval_seconds": 45})
     assert ok.status_code == 200, ok.text
     assert (ok.json()["min_interval_seconds"], ok.json()["interval_seconds"]) == (30, 45)
+    # The fan-out and one device's poll ceiling are settings too (MP-27).
+    saved = api.put("/api/admin/monitoring", json={**config, "poll_concurrency": 48, "per_host_timeout_seconds": 120})
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["poll_concurrency"], saved.json()["per_host_timeout_seconds"]) == (48, 120)
+    assert monitoring._poll_settings() == (48, 120.0)
+
+
+# ── The poller keeps its interval (MP-27) ────────────────────────────────────
+
+
+def test_concurrency_and_the_per_host_timeout_are_bounded_settings():
+    sanitize = state._sanitize_monitoring_config
+    assert (sanitize({})["poll_concurrency"], sanitize({})["per_host_timeout_seconds"]) == (16, 90)
+    assert sanitize({"poll_concurrency": 0})["poll_concurrency"] == state.POLL_CONCURRENCY_MIN
+    assert sanitize({"poll_concurrency": 10_000})["poll_concurrency"] == state.POLL_CONCURRENCY_MAX
+    assert sanitize({"per_host_timeout_seconds": 1})["per_host_timeout_seconds"] == state.PER_HOST_TIMEOUT_MIN
+    assert sanitize({"per_host_timeout_seconds": 10**6})["per_host_timeout_seconds"] == state.PER_HOST_TIMEOUT_MAX
+    # The same bounds a remote poller applies to the settings it is sent.
+    from netcontrol import remote_poller_protocol
+
+    assert remote_poller_protocol._NUMBER_SETTINGS["poll_concurrency"] == (
+        state.POLL_CONCURRENCY_MIN,
+        state.POLL_CONCURRENCY_MAX,
+    )
+    assert remote_poller_protocol._NUMBER_SETTINGS["per_host_timeout_seconds"] == (
+        state.PER_HOST_TIMEOUT_MIN,
+        state.PER_HOST_TIMEOUT_MAX,
+    )
+
+
+async def test_the_next_sweep_is_timed_from_the_start_of_the_last(monkeypatch):
+    async def overrides():
+        return []
+
+    monkeypatch.setattr(monitoring.db, "get_poll_interval_overrides", overrides)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 300)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "min_interval_seconds", 60)
+    assert await monitoring._poll_sleep_seconds() == 300
+    # A sweep that took 60 seconds leaves 240 to wait, not 300.
+    assert await monitoring._poll_sleep_seconds(60.0) == 240
+    # A sweep longer than the interval: the next one starts at once.
+    assert await monitoring._poll_sleep_seconds(400.0) == 0
+
+
+async def test_the_loop_passes_the_time_since_the_last_sweep_started(monkeypatch):
+    import types
+
+    import netcontrol.poller_health as poller_health
+
+    asked: list[float] = []
+
+    async def sleep_seconds(elapsed: float = 0.0) -> float:
+        asked.append(elapsed)
+        if len(asked) == 3:
+            raise asyncio.CancelledError
+        return 0.0
+
+    async def timed_pass(_name, _run):
+        await asyncio.sleep(0.3)  # the sweep itself
+
+    monkeypatch.setattr(monitoring, "_poll_sleep_seconds", sleep_seconds)
+    monkeypatch.setattr(monitoring, "random", types.SimpleNamespace(uniform=lambda _a, _b: 0.0))
+    monkeypatch.setattr(poller_health, "timed_pass", timed_pass)
+    with pytest.raises(asyncio.CancelledError):
+        await monitoring._monitoring_poll_loop()
+    assert asked[0] == 0.0
+    # Measured from the start of the sweep, so the sweep's own time counts.
+    assert asked[1] >= 0.29 and asked[2] >= 0.29
+
+
+async def test_a_hosts_results_are_stored_in_poll_order():
+    order = monitoring._HostStoreOrder()
+    stored: list[str] = []
+    first = order.ticket(7)
+    second = order.ticket(7)
+    other = order.ticket(8)
+
+    async def store(name: str, ticket, host_id: int, delay: float) -> None:
+        async with order.turn(host_id, ticket):
+            await asyncio.sleep(delay)
+            stored.append(name)
+
+    # The second result of host 7 reaches its worker first, yet waits.
+    await asyncio.gather(store("7b", second, 7, 0), store("8", other, 8, 0), store("7a", first, 7, 0.05))
+    assert stored.index("7a") < stored.index("7b")
+    assert stored[0] == "8"  # another host does not wait
+    assert order._tail == {}
+    # A ticket released without a store (a cancelled sweep) frees the next.
+    dropped, after = order.ticket(9), order.ticket(9)
+    order.release(9, dropped)
+    async with order.turn(9, after):
+        pass
+
+
+def test_the_result_workers_follow_the_concurrency():
+    assert monitoring._result_worker_count(1) == 1
+    assert monitoring._result_worker_count(4) == 4
+    assert monitoring._result_worker_count(256) == monitoring.RESULT_WORKERS_MAX
+
+
+# 2,000 simulated hosts, each poll POLL_SECONDS of network wait and each
+# store STORE_SECONDS of database wait, on a SCALE_INTERVAL interval.
+FLEET_SIZE = 2000
+POLL_SECONDS = 0.05
+STORE_SECONDS = 0.01
+SCALE_CONCURRENCY = 64
+SCALE_INTERVAL = 10.0
+
+
+async def test_a_2000_host_sweep_stays_inside_its_interval(sweep, monkeypatch):
+    sweep.fleet.extend(
+        {
+            "id": host_id,
+            "hostname": f"sim{host_id}",
+            "ip_address": f"198.51.100.{host_id % 250}",
+            "poll_interval_seconds": None,
+            "group_interval": None,
+        }
+        for host_id in range(1, FLEET_SIZE + 1)
+    )
+    storing: set[int] = set()
+    peak = {"stores": 0}
+    stored: list[int] = []
+
+    async def poll(h, cred, snmp_cfg):
+        await asyncio.sleep(POLL_SECONDS)
+        return {"poll_status": "ok"}
+
+    async def store(h, res, rules, suppressions=None):
+        host_id = int(h["id"])
+        assert host_id not in storing  # one store of a host at a time
+        storing.add(host_id)
+        peak["stores"] = max(peak["stores"], len(storing))
+        await asyncio.sleep(STORE_SECONDS)
+        storing.discard(host_id)
+        stored.append(host_id)
+        return 0
+
+    async def zero(*_args, **_kwargs):
+        return 0
+
+    monkeypatch.setattr(monitoring, "_poll_host_monitoring", poll)
+    monkeypatch.setattr(monitoring, "_process_poll_result", store)
+    monkeypatch.setattr(monitoring, "_evaluate_not_polled", zero)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "poll_concurrency", SCALE_CONCURRENCY)
+
+    started = time.monotonic()
+    await sweep.run()
+    took = time.monotonic() - started
+
+    assert sweep.result["hosts_polled"] == FLEET_SIZE
+    assert sorted(stored) == list(range(1, FLEET_SIZE + 1))
+    assert peak["stores"] > 1  # stored by several workers
+    serial_store = FLEET_SIZE * STORE_SECONDS
+    print(
+        f"\n2,000-host sweep: {took:.2f} s (interval {SCALE_INTERVAL:.0f} s, polls alone "
+        f"{FLEET_SIZE * POLL_SECONDS / SCALE_CONCURRENCY:.2f} s, stores one at a time {serial_store:.0f} s, "
+        f"{peak['stores']} stores at once)"
+    )
+    assert took < SCALE_INTERVAL

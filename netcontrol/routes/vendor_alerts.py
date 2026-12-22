@@ -22,9 +22,11 @@ feed from a cursor; everything else is shared:
     warning or critical alert once, server-side: on the inventory host the
     entity matches (by Socket / device serial, else the host the topology
     availability tracker matched to the entity or to a device of its site)
-    as a monitoring alert (alert type ``vendor_alert``), otherwise straight
-    to the notification channels (``topology_availability.deliver_alert``).
-    It is cleared (acknowledged ``auto-resolved``) when its row resolves: a
+    as a monitoring alert (alert type ``vendor_alert``), otherwise as a
+    monitoring alert with no host (``topology_availability.deliver_alert``);
+    either way its subject is the feed entry (``subject_kind``
+    ``vendor_alert``, ``subject_ref`` ``<provider>:<alert key>``), and
+    clearing it sends a recovery notice. It is cleared (acknowledged ``auto-resolved``) when its row resolves: a
     recovery event, a one-shot event's open TTL (``open_ttl_hours``) or the
     condition clearing in the tracker (:func:`resolve_cleared`).
   - **No double notification with the availability tracker.** An alert
@@ -86,7 +88,8 @@ is no longer polled (an account removed, disabled or opted out) are
 resolved at the next cycle (:func:`resolve_orphaned`).
 
 Object scope: a caller limited to selected inventory groups lists only the
-alerts raised on an inventory host it may read.
+alerts raised on an inventory host it may read (a monitoring alert with no
+host is for unrestricted callers only).
 """
 
 from __future__ import annotations
@@ -109,7 +112,7 @@ from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session
-from netcontrol.routes.topology_availability import PROVIDER_LABELS, _mute_index, deliver_alert
+from netcontrol.routes.topology_availability import PROVIDER_LABELS, _mute_index, deliver_alert, entity_subject_ref
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -328,6 +331,15 @@ def _entity(row: dict) -> dict:
     }
 
 
+def entity_key(row: dict) -> str:
+    """The key of the tracked entity a feed entry is about
+    (``<provider>:<org_ref>:<entity_type>:<entity_id>``, its detail view
+    ``?entity=``), or '' when the provider does not name one."""
+    if not row.get("entity_type") or not row.get("entity_id"):
+        return ""
+    return entity_subject_ref(_entity(row))
+
+
 def muted(row: dict, index: db.TopologyMuteIndex | None) -> dict | None:
     """The topology mute covering an alert row: a mute of its entity, or of
     its site."""
@@ -370,7 +382,11 @@ def host_id_for(row: dict, index: InventoryIndex | None, tracked: list[dict]) ->
                 return int(t["host_id"])
     site = str(row.get("site") or "")
     devices = sorted(
-        (t for t in tracked if t.get("entity_type") == "device" and t.get("host_id") and site and t.get("site") == site),
+        (
+            t
+            for t in tracked
+            if t.get("entity_type") == "device" and t.get("host_id") and site and t.get("site") == site
+        ),
         key=lambda t: str(t.get("entity_id") or ""),
     )
     return int(devices[0]["host_id"]) if devices else None
@@ -415,6 +431,9 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
         message=message_of(row),
         severity=str(row.get("severity") or "warning"),
         dedup_key=dedup_key(str(row["alert_key"])),
+        subject_kind="vendor_alert",
+        subject_ref=f"{row.get('provider')}:{row['alert_key']}",
+        subject_name=name,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
@@ -560,8 +579,10 @@ async def mute_covered(provider: str, org_ref: int, index: db.TopologyMuteIndex)
             if not muted(row, index):
                 continue
             key = str(row["alert_key"])
-            acknowledged += await db.resolve_monitoring_alerts(dedup_key(key), MUTED_BY)
-            await db.set_vendor_alert_raised(provider, key, str(row.get("severity") or ""), MUTED_BY, row.get("host_id"))
+            acknowledged += await db.resolve_monitoring_alerts(dedup_key(key), MUTED_BY, notify=False)
+            await db.set_vendor_alert_raised(
+                provider, key, str(row.get("severity") or ""), MUTED_BY, row.get("host_id")
+            )
     return acknowledged
 
 
@@ -753,7 +774,9 @@ async def run_poll_cycle(provider: str, trigger: str = "scheduled", *, force: bo
         results = [await poll_source(feed, s, force=force) for s in sources]
         polled = [r for r in results if not r.get("skipped")]
         failed = [r for r in polled if not r["ok"]]
-        summary = {name: sum(int(r.get(name) or 0) for r in polled) for name in ("new", "resolved", "alerted", "security")}
+        summary = {
+            name: sum(int(r.get(name) or 0) for r in polled) for name in ("new", "resolved", "alerted", "security")
+        }
         summary["resolved"] += orphaned
         if summary["new"] or summary["resolved"] or summary["security"]:
             LOGGER.info(
@@ -873,7 +896,8 @@ async def list_vendor_alerts_api(
     muted entity or site. ``q`` searches the name, message, entity, site,
     source and event type; ``total`` is how many match before ``limit``;
     ``sources`` the sources with alerts (any ``org_ref``, ``q`` or
-    ``severity`` aside)."""
+    ``severity`` aside). ``entity_key`` names the tracked entity an
+    alert is about ('' for none), for its detail view."""
     host_ids = await readable_host_ids(request)
     rows = await db.list_vendor_alerts(
         provider=provider,
@@ -903,6 +927,7 @@ async def list_vendor_alerts_api(
         if name not in indexes:
             indexes[name] = await _mute_index(name, org_ref)
         row["muted"] = bool(muted(row, indexes[name]))
+        row["entity_key"] = entity_key(row)
     sources = await db.list_vendor_alert_sources(
         provider=provider, include_resolved=include_resolved, host_ids=host_ids
     )
@@ -956,4 +981,3 @@ async def poll_vendor_alerts_now_api(provider: str, request: Request):
         correlation_id=_corr_id(request),
     )
     return result
-

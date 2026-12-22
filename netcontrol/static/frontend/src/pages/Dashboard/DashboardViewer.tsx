@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import {
+  exportDashboard,
   type DashboardPanel,
   type DashboardVariable,
   useCustomDashboard,
+  useCustomDashboards,
   useDeleteCustomDashboard,
   useDeletePanel,
 } from '@/api/dashboard';
@@ -12,11 +15,16 @@ import { groupLabel, type InventoryGroupFull, useInventoryGroups } from '@/api/i
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { PageHeader } from '@/components/PageHeader';
+import { downloadText } from '@/lib/csv';
 import { useTimeRange } from '@/lib/timeRange-context';
 
+import { dashboardFileName } from './dashboardFile';
 import { DashboardSwitcher } from './DashboardSwitcher';
+import { dashboardVariableValues, sharingNote } from './helpers';
 import { Panel } from './Panel';
 import { PanelModal } from './PanelModal';
+import { ShareDashboardModal } from './ShareDashboardModal';
+import { rotationLabel, useDashboardWall, WALL_ROTATIONS } from './wall';
 
 function parseVariables(json: string | undefined): DashboardVariable[] {
   if (!json) return [];
@@ -28,6 +36,42 @@ function parseVariables(json: string | undefined): DashboardVariable[] {
   }
 }
 
+interface WallFrameProps {
+  title: string;
+  wall: ReturnType<typeof useDashboardWall>;
+  children: ReactNode;
+}
+
+// The wall covers the whole window, sidebar and top bar included. The page sits
+// in a stacking context of its own (.main-content), so it is drawn through a
+// portal on <body>, as Modal and Menu are.
+function WallFrame({ title, wall, children }: WallFrameProps) {
+  return createPortal(
+    <div className="dashboard-wall" role="region" aria-label={`${title} wall`}>
+      <div className="dashboard-wall-bar">
+        <h1 className="dashboard-wall-title">{title}</h1>
+        <select
+          className="form-select"
+          aria-label="Rotate dashboards"
+          value={wall.seconds}
+          onChange={(e) => wall.setSeconds(Number(e.target.value))}
+        >
+          {WALL_ROTATIONS.map((sec) => (
+            <option key={sec} value={sec}>
+              {rotationLabel(sec)}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="btn btn-secondary" onClick={wall.exit}>
+          Exit wall
+        </button>
+      </div>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 export function DashboardViewer() {
   const { confirm, alert } = useDialogs();
   const { range } = useTimeRange();
@@ -37,24 +81,42 @@ export function DashboardViewer() {
   const navigate = useNavigate();
 
   const dashQuery = useCustomDashboard(dashboardId);
+  const listQuery = useCustomDashboards();
+  const wall = useDashboardWall({
+    ids: (listQuery.data ?? []).map((d) => d.id),
+    current: dashboardId,
+    goTo: (next) => void navigate(`/dashboards/${next}`),
+  });
   const deleteDashboard = useDeleteCustomDashboard();
   const deletePanel = useDeletePanel(dashboardId ?? 0);
 
-  const [editing, setEditing] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [showShare, setShowShare] = useState(false);
   const [showAddPanel, setShowAddPanel] = useState(false);
   const [editPanel, setEditPanel] = useState<DashboardPanel | null>(null);
-  const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+  // The values picked in the variables bar; an unpicked variable takes its default.
+  const [picked, setPicked] = useState<Record<string, string>>({});
 
   const variables = useMemo(
     () => parseVariables(dashQuery.data?.variables_json),
     [dashQuery.data?.variables_json],
   );
+  const variableValues = useMemo(() => dashboardVariableValues(variables, picked), [variables, picked]);
   // A host variable needs the full listing; a group variable alone only the
   // groups-only one; no variable, neither.
   const needsHosts = variables.some((v) => v.type === 'host');
   const groupsQuery = useInventoryGroups(needsHosts, needsHosts || variables.some((v) => v.type === 'group'));
 
+  // Loading and failing states stay inside the wall, so a rotation to a dashboard
+  // not yet loaded never drops out of it, and Exit wall stays reachable.
   if (dashQuery.isPending) {
+    if (wall.active) {
+      return (
+        <WallFrame title="Dashboard" wall={wall}>
+          <div className="skeleton skeleton-card" style={{ height: 288 }} />
+        </WallFrame>
+      );
+    }
     return (
       <>
         <PageHeader title="Dashboard" />
@@ -64,6 +126,16 @@ export function DashboardViewer() {
   }
 
   if (dashQuery.error || !dashQuery.data) {
+    if (wall.active) {
+      return (
+        <WallFrame title="Dashboard" wall={wall}>
+          <div className="glass-card card" style={{ borderColor: 'var(--danger)' }}>
+            <strong>Failed to load dashboard:</strong>{' '}
+            {dashQuery.error ? (dashQuery.error as Error).message : 'Not found'}
+          </div>
+        </WallFrame>
+      );
+    }
     return (
       <>
         <PageHeader title="Dashboard" />
@@ -84,6 +156,11 @@ export function DashboardViewer() {
 
   const dashboard = dashQuery.data;
   const panels = dashboard.panels ?? [];
+  // A dashboard shared with the caller is view only. Edit mode outlives a
+  // switch to another dashboard, so it counts only where the caller may edit.
+  const canEdit = dashboard.can_edit !== false;
+  const editing = canEdit && editMode;
+  const note = sharingNote(dashboard);
 
   const handleDeleteDashboard = async () => {
     if (!dashboardId) return;
@@ -119,6 +196,37 @@ export function DashboardViewer() {
     });
   };
 
+  const handleExport = () => {
+    exportDashboard(dashboard.id).then(
+      (file) => downloadText(dashboardFileName(dashboard.name), JSON.stringify(file, null, 2), 'application/json'),
+      (e: Error) => void alert({ message: e.message, variant: 'error' }),
+    );
+  };
+
+  const grid = panels.length === 0 ? null : (
+    <div className="dashboard-grid">
+      {panels.map((p) => (
+        <Panel
+          key={p.id}
+          panel={p}
+          variables={variableValues}
+          range={range}
+          editing={editing && !wall.active}
+          onEdit={(panel) => setEditPanel(panel)}
+          onDelete={handleDeletePanel}
+        />
+      ))}
+    </div>
+  );
+
+  if (wall.active) {
+    return (
+      <WallFrame title={dashboard.name} wall={wall}>
+        {grid ?? <p className="text-muted">This dashboard has no panels.</p>}
+      </WallFrame>
+    );
+  }
+
   return (
     <>
       <PageHeader title={dashboard.name}>
@@ -126,7 +234,7 @@ export function DashboardViewer() {
         <VariablesBar
           variables={variables}
           values={variableValues}
-          onChange={setVariableValues}
+          onChange={setPicked}
           groups={groupsQuery.data ?? []}
         />
         {editing && (
@@ -137,14 +245,28 @@ export function DashboardViewer() {
             <DeleteButton size="md" label="Delete Dashboard" onClick={handleDeleteDashboard} />
           </>
         )}
-        <button
-          type="button"
-          className={editing ? 'btn btn-primary' : 'btn btn-secondary'}
-          onClick={() => setEditing((v) => !v)}
-        >
-          {editing ? 'Done' : 'Edit'}
+        <button type="button" className="btn btn-secondary" onClick={wall.enter}>
+          Wall
         </button>
+        <button type="button" className="btn btn-secondary" onClick={handleExport}>
+          Export
+        </button>
+        {canEdit && (
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowShare(true)}>
+              Share
+            </button>
+            <button
+              type="button"
+              className={editing ? 'btn btn-primary' : 'btn btn-secondary'}
+              onClick={() => setEditMode((v) => !v)}
+            >
+              {editing ? 'Done' : 'Edit'}
+            </button>
+          </>
+        )}
       </PageHeader>
+      {note && <p className="text-muted">{note}</p>}
 
       {panels.length === 0 ? (
         <div className="empty-state" style={{ padding: '3rem 1rem' }}>
@@ -165,27 +287,23 @@ export function DashboardViewer() {
           </svg>
           <h3>No Panels Yet</h3>
           <p style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Click <strong>Edit</strong> then <strong>+ Add Panel</strong> to get started.
+            {canEdit ? (
+              <>
+                Click <strong>Edit</strong> then <strong>+ Add Panel</strong> to get started.
+              </>
+            ) : (
+              'Its owner has not added a panel.'
+            )}
           </p>
         </div>
       ) : (
-        <div className="dashboard-grid">
-          {panels.map((p) => (
-            <Panel
-              key={p.id}
-              panel={p}
-              variables={variableValues}
-              range={range}
-              editing={editing}
-              onEdit={(panel) => setEditPanel(panel)}
-              onDelete={handleDeletePanel}
-            />
-          ))}
-        </div>
+        grid
       )}
 
-      {dashboardId != null && (
+      {dashboardId != null && canEdit && (
         <>
+          {/* Mounted only while open, so each opening starts from the saved sharing. */}
+          {showShare && <ShareDashboardModal dashboard={dashboard} onClose={() => setShowShare(false)} />}
           <PanelModal
             isOpen={showAddPanel}
             onClose={() => setShowAddPanel(false)}

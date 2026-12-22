@@ -1,17 +1,17 @@
-import { Suspense, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Suspense, useMemo } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
-import { SeverityBadge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
-import { ChangelogPanel } from '@/components/ChangelogPanel';
 import { EmptyState } from '@/components/EmptyState';
 import { InterfaceAddressesTable } from '@/components/InterfaceAddressesTable';
 import { DeviceCircuits } from '@/pages/Circuits/DeviceCircuits';
 import { DeviceDcim } from '@/pages/Dcim/DeviceDcim';
 import { useCanReadRouting } from '@/pages/Routing/routingHooks';
+import { CAPACITY_METRICS, parseCapacityMetric } from '@/pages/Monitoring/capacity';
 import { DhcpPoolsPanel } from '@/pages/Monitoring/DhcpPoolsPanel';
 import { WirelessApsPanel } from '@/pages/Monitoring/WirelessApsPanel';
+import { PollHistory } from './PollHistory';
 import { DeviceLifecycle } from '@/pages/Software/DeviceLifecycle';
 import { HostClusters } from '@/pages/Virtualization/HostClusters';
 import { LoadingState } from '@/components/LoadingState';
@@ -19,70 +19,80 @@ import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { ProgressBar } from '@/components/ProgressBar';
 import { TabBar } from '@/components/TabBar';
+import { TracePathLink } from '@/components/TracePathLink';
 import { formatBackendDateTime } from '@/lib/datetime';
+import {
+  DEFAULT_DEVICE_TAB,
+  DEVICE_TAB_IDS,
+  DEVICE_TABS,
+  type DeviceTab,
+  deviceBasePath,
+  devicePath,
+  movedDeviceTabTarget,
+} from '@/lib/devicePath';
 import { lazyNamed } from '@/lib/lazyNamed';
 import { utilizationTone } from '@/lib/severity';
-import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
+import { deviceMapPath } from '@/lib/mapPath';
+import { tracePath } from '@/lib/tracePath';
+import { ChartNote } from '@/components/ChartNote';
+import { compareSeries, type PreviousQuery } from '@/lib/compare';
+import { TimeSeries } from '@/lib/echart';
+import { HostChart } from './HostChart';
+import { GraphTemplatesSection } from './GraphTemplatesSection';
+import { useBaselineBand } from '@/lib/useBaselineBand';
 import { useTimeRange } from '@/lib/timeRange-context';
+import { useParamFilter } from '@/lib/useLinkedParam';
+import { usePathTab } from '@/lib/usePathTab';
 import {
   MetricQueryResult,
   MonitoringPoll,
   useComplianceResults,
+  useHostHealth,
   useInterfaceTimeSeries,
   useIpamAddressContext,
   useMetricQuery,
-  useMonitoringAlerts,
   useMonitoringPollHistory,
-  useSyslogEvents,
   useVendorStatus,
 } from '@/api/deviceDetail';
 
-import { AlertCorrelationModal } from './AlertCorrelationModal';
+import { CustomValuesCard } from './CustomValuesCard';
+import { deviceCompareLink } from '@/lib/metricCompare';
+import { canUseFeature } from '@/lib/tabGating';
+import { DeviceHealthHeader } from './DeviceHealthHeader';
 import { DeviceInfoBar } from './DeviceInfoBar';
+import { HealthLineCard } from './HealthLineCard';
+import { flowTalkersPath } from './flowView';
 import { HostDependencies } from './HostDependencies';
 import { SynologyStatusCard } from './SynologyStatusCard';
 import { UpsStatusCard } from './UpsStatusCard';
 import { IpsecPeersSection } from './IpsecPeersSection';
+import { NeighborsSection } from './NeighborsSection';
+import { MeasuredValuesSection } from './MeasuredValuesSection';
+import { PollNowButton } from './PollNowButton';
 
 // Overview, the tab a device opens on, ships with the page; the larger tabs
 // are their own chunks, fetched when first opened.
 const InterfaceTab = lazyNamed(() => import('./InterfaceTab'), 'InterfaceTab');
 const BgpIntentSection = lazyNamed(() => import('./BgpIntentSection'), 'BgpIntentSection');
-const ErrorTrendingTab = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorTrendingTab');
+const ErrorsQosSummary = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorsQosSummary');
 const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
 const HardwareTab = lazyNamed(() => import('./HardwareTab'), 'HardwareTab');
-const QosTab = lazyNamed(() => import('./QosTab'), 'QosTab');
+const InterfaceDetail = lazyNamed(() => import('./InterfaceDetail'), 'InterfaceDetail');
 const RoutesTab = lazyNamed(() => import('./RoutesTab'), 'RoutesTab');
+const TimelineTab = lazyNamed(() => import('./TimelineTab'), 'TimelineTab');
 const DeviceCertificates = lazyNamed(() => import('@/pages/Monitoring/DeviceCertificates'), 'DeviceCertificates');
 
-const ALL_TABS = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'interfaces', label: 'Interfaces' },
-  { id: 'errors', label: 'Interface Errors' },
-  { id: 'flow', label: 'Flow' },
-  { id: 'routes', label: 'Routes' },
-  { id: 'alerts', label: 'Alerts' },
-  { id: 'compliance', label: 'Compliance' },
-  { id: 'syslog', label: 'Syslog' },
-  { id: 'qos', label: 'QoS' },
-  { id: 'hardware', label: 'Hardware' },
-  { id: 'certificates', label: 'Certificates' },
-  { id: 'changelog', label: 'Changelog' },
-] as const;
-type TabId = (typeof ALL_TABS)[number]['id'];
+// The tabs live in the URL: /devices/<id>/<tab> (lib/devicePath.ts).
+type TabId = DeviceTab;
 
 const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   overview: {
     title: 'Device Health at a Glance',
-    text: 'CPU, memory, response time, and packet loss for this device over the selected range. The first place to look when triaging an alert.',
+    text: 'CPU, memory, response time, and packet loss for this device over the selected range. The first place to look when triaging an alert. Below, the round-trip time, jitter, loss and MOS of each IP SLA operation and the temperature, voltage and current sensors, when the device has them, then the newest polls with what each read.',
   },
   interfaces: {
     title: 'Per-Interface Metrics',
-    text: 'Bandwidth in/out, utilization, and operational status for each interface, with traffic charts for the busiest ones over the selected range.',
-  },
-  errors: {
-    title: 'Interface Error Trending',
-    text: 'CRC, input/output errors, and discards per interface - the metrics that catch bad cables and flapping links before they cause an outage.',
+    text: 'Bandwidth in/out, utilization, and operational status for each interface, with traffic charts for the busiest ones over the selected range. Errors and QoS by interface lists the open error events and every interface with errors, discards or a QoS policy. Select an interface for its detail: its traffic, error and discard counts (CRC, input/output errors, discards) with their trend and events, and the classes of its QoS policies with their rates, drops and queue depth.',
   },
   flow: {
     title: 'Flow Traffic for This Device',
@@ -92,43 +102,45 @@ const TAB_HELP: Record<TabId, { title: string; text: string }> = {
     title: 'Route Table and Its Changes',
     text: 'The route table at the last full read, every prefix added, withdrawn or changed (next hop, protocol, distance or metric) between two reads, and the net diff over a window. Watched prefixes alert when they go missing or move to another next hop, so a silent withdrawal shows before the traffic counters do.',
   },
-  alerts: {
-    title: 'Open Alerts on This Device',
-    text: 'Recent alerts raised against this host. Use to correlate the timing of alarms with config changes or interface events.',
+  timeline: {
+    title: 'What Happened on This Device',
+    text: 'Alerts, syslog messages, edits of this host record and up / down changes of the device and its interfaces in one list, newest first. Filter by kind. An alert opens its alert page; Correlate lists the deployments and config drift before it. The Changes kind shows each edit field by field.',
   },
   compliance: {
     title: 'Compliance Status for This Host',
     text: 'Most recent scan results across every profile assigned to this device, with the status and score of each scan.',
   },
-  syslog: {
-    title: 'Syslog from This Device',
-    text: 'Recent syslog entries received from this device, in chronological order. Useful when an alert points here and you want to see what the device itself logged.',
-  },
-  qos: {
-    title: 'QoS Policy Statistics',
-    text: 'The classes of every service policy on this device per interface and direction, nested policies under their parent class, with the offered, transmitted and dropped rates, the drop % and the queue depth at the last read. A priority class that keeps dropping, or another class past its drop threshold, raises an alert. Select a class for its history.',
-  },
   hardware: {
-    title: 'Hardware Components',
-    text: 'The chassis, modules, power supplies, fans and transceivers read from this device, each with its serial, and every change to them: a module installed, removed, moved or replaced, or a new firmware revision. Newest change first.',
-  },
-  certificates: {
-    title: 'TLS Certificates of This Device',
-    text: 'The certificate the device presents on each checked management port (443 by default), with its expiry, issuer, key and whether it is trusted, plus manual entries and OPNsense certificates of this host. Check now reads them at once.',
-  },
-  changelog: {
-    title: 'Changes to This Host',
-    text: 'Every edit of this host record in Plexus - who changed which field, from what to what, and when. Newest first.',
+    title: 'Hardware Components and Certificates',
+    text: 'The chassis, modules, power supplies, fans and transceivers read from this device, each with its serial, and every change to them, newest first. Below, the TLS certificate the device presents on each checked management port with its expiry, issuer, key and trust, plus manual entries and OPNsense certificates of this host; Check now reads them at once.',
   },
 };
 
+// A UPS has its own Overview charts (UpsOverviewTab).
+const UPS_OVERVIEW_HELP: (typeof TAB_HELP)[TabId] = {
+  title: 'UPS Health at a Glance',
+  text: 'Battery capacity, output load, runtime left, voltage, input frequency, temperature, response time, and packet loss for this UPS over the selected range. The first place to look when triaging an alert. Below, the newest polls with what each read.',
+};
+
+/**
+ * The device page. A URL naming a tab of the twelve-tab page (`/devices/<id>/alerts`)
+ * is sent to that content's new home first, its query and hash kept.
+ */
 export function DeviceDetail() {
+  const { hostId } = useParams<{ hostId: string }>();
+  const { pathname, search, hash } = useLocation();
+  const moved = hostId ? movedDeviceTabTarget(hostId, pathname, search, hash) : null;
+  if (moved) return <Navigate to={moved} replace />;
+  return <DevicePage />;
+}
+
+function DevicePage() {
   const { hostId: hostIdParam } = useParams<{ hostId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const parsedHostId = hostIdParam ? parseInt(hostIdParam, 10) : NaN;
   const hostId = Number.isFinite(parsedHostId) ? parsedHostId : null;
-  const [tab, setTab] = useState<TabId>('overview');
-  const { range } = useTimeRange();
+  const { range, compare } = useTimeRange();
 
   const auth = useAuthStatus();
   const canReadRouting = useCanReadRouting();
@@ -137,20 +149,36 @@ export function DeviceDetail() {
     [auth.data?.feature_visibility_hidden],
   );
   const TABS = useMemo(
-    () => ALL_TABS.filter((t) => t.id !== 'flow' || !flowHidden),
+    () => DEVICE_TABS.filter((t) => t.id !== 'flow' || !flowHidden),
     [flowHidden],
   );
-  // If the Flow feature gets hidden while its tab is active, fall back to
-  // Overview. Done during render (prev-value guard) instead of in an effect.
-  if (flowHidden && tab === 'flow') {
-    setTab('overview');
-  }
+  const allowedTabs = useMemo(() => TABS.map((t) => t.id), [TABS]);
+  // The tab is the URL's: /devices/<id> is Overview, an unknown segment or a
+  // hidden tab (Flow with traffic analysis hidden) is rewritten to Overview.
+  const [tab] = usePathTab<TabId>(
+    deviceBasePath(hostIdParam ?? ''),
+    DEVICE_TAB_IDS,
+    DEFAULT_DEVICE_TAB,
+    allowedTabs,
+  );
+  // A tab change replaces the history entry, so Back (the browser's or the
+  // button's) returns to the list the device was opened from.
+  const selectTab = (next: TabId) => {
+    if (hostId != null && next !== tab) navigate(devicePath(hostId, next), { replace: true });
+  };
+  // The page was opened from another one in this app (not a fresh tab or a
+  // pasted URL): Back returns there.
+  const cameFromApp = location.key !== 'default';
+  const goBack = () => (cameFromApp ? navigate(-1) : navigate('/monitoring'));
 
   const loadOverview = tab === 'overview';
   const loadInterfaces = tab === 'interfaces';
-  const loadAlerts = tab === 'alerts';
   const loadCompliance = tab === 'compliance';
-  const loadSyslog = tab === 'syslog';
+  // Interfaces: the interface whose row detail is open.
+  const [openInterface] = useParamFilter('if', (v) => (v ? v.slice(0, 200) : null));
+  // Overview: the metric a Capacity row opened (`?metric=`). CPU and memory
+  // are picked out among the charts; any other gets its own chart on top.
+  const [focusMetric, setFocusMetric] = useParamFilter('metric', parseCapacityMetric);
 
   const polls = useMonitoringPollHistory(hostId, 1);
   // An APC UPS has no CPU or memory: its Overview charts battery, load,
@@ -159,27 +187,30 @@ export function DeviceDetail() {
   // A Synology NAS keeps the CPU and memory charts and adds its state card.
   const isNas = polls.data?.polls?.[0]?.device_type === 'synology_dsm';
   const vendor = useVendorStatus(hostId, isUps || isNas);
-  const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps);
-  const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps);
-  const battery = useMetricQuery('ups_battery_capacity_pct', hostId, range, loadOverview && isUps);
-  const load = useMetricQuery('ups_output_load_pct', hostId, range, loadOverview && isUps);
-  const runtime = useMetricQuery('ups_runtime_minutes', hostId, range, loadOverview && isUps);
-  const inVolts = useMetricQuery('ups_input_voltage_v', hostId, range, loadOverview && isUps);
-  const outVolts = useMetricQuery('ups_output_voltage_v', hostId, range, loadOverview && isUps);
-  const inHertz = useMetricQuery('ups_input_frequency_hz', hostId, range, loadOverview && isUps);
-  const batteryTemp = useMetricQuery('ups_battery_temperature_c', hostId, range, loadOverview && isUps);
-  const probeTemp = useMetricQuery('ups_probe_temperature_c', hostId, range, loadOverview && isUps);
-  const rt = useMetricQuery('response_time_ms', hostId, range, loadOverview);
-  const pl = useMetricQuery('packet_loss_pct', hostId, range, loadOverview);
-  const ifData = useInterfaceTimeSeries(hostId, range, loadInterfaces);
-  const alerts = useMonitoringAlerts(hostId, 50, loadAlerts);
+  const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps, compare);
+  const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps, compare);
+  const battery = useMetricQuery('ups_battery_capacity_pct', hostId, range, loadOverview && isUps, compare);
+  const load = useMetricQuery('ups_output_load_pct', hostId, range, loadOverview && isUps, compare);
+  const runtime = useMetricQuery('ups_runtime_minutes', hostId, range, loadOverview && isUps, compare);
+  const inVolts = useMetricQuery('ups_input_voltage_v', hostId, range, loadOverview && isUps, compare);
+  const outVolts = useMetricQuery('ups_output_voltage_v', hostId, range, loadOverview && isUps, compare);
+  const inHertz = useMetricQuery('ups_input_frequency_hz', hostId, range, loadOverview && isUps, compare);
+  const batteryTemp = useMetricQuery('ups_battery_temperature_c', hostId, range, loadOverview && isUps, compare);
+  const probeTemp = useMetricQuery('ups_probe_temperature_c', hostId, range, loadOverview && isUps, compare);
+  const rt = useMetricQuery('response_time_ms', hostId, range, loadOverview, compare);
+  const pl = useMetricQuery('packet_loss_pct', hostId, range, loadOverview, compare);
+  const focusCharted = !isUps && (focusMetric === 'cpu_percent' || focusMetric === 'memory_percent');
+  const focused = useMetricQuery(focusMetric ?? '', hostId, range, loadOverview && focusMetric != null && !focusCharted, compare);
+  const ifData = useInterfaceTimeSeries(hostId, range, loadInterfaces, compare);
   const compliance = useComplianceResults(hostId, 20, loadCompliance);
-  const syslog = useSyslogEvents(hostId, 100, loadSyslog);
 
   const latestPoll: MonitoringPoll | null =
     (polls.data?.polls && polls.data.polls[0]) || null;
   const ip = latestPoll?.ip_address || null;
   const vrf = latestPoll?.vrf_name || null;
+  // A device that was never polled still has its inventory address.
+  const health = useHostHealth(hostId);
+  const traceAddress = ip ?? health.data?.ip_address;
   const ipamCtx = useIpamAddressContext(ip, vrf);
 
   if (hostId == null || Number.isNaN(hostId)) {
@@ -194,6 +225,8 @@ export function DeviceDetail() {
   }
 
   const title = latestPoll?.hostname || `Device #${hostId}`;
+  const interfaceLink = (name: string) => devicePath(hostId, 'interfaces', { if: name });
+  const help = isUps && tab === 'overview' ? UPS_OVERVIEW_HELP : TAB_HELP[tab];
 
   return (
     <div>
@@ -201,14 +234,40 @@ export function DeviceDetail() {
           clips its text to a gradient, which would blank the button label. */}
       <div className="page-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-          <button className="btn btn-sm btn-ghost" onClick={() => navigate('/monitoring')} aria-label="Back to devices">
-            ← Devices
+          <button
+            className="btn btn-sm btn-ghost"
+            onClick={goBack}
+            aria-label={cameFromApp ? 'Back to the previous page' : 'Back to devices'}
+          >
+            {cameFromApp ? '← Back' : '← Devices'}
           </button>
           <h2 className="page-title">{title}</h2>
+        </div>
+        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <PollNowButton hostId={hostId} />
+          {canUseFeature('monitoring', auth.data) && (
+            <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
+              Compare metrics
+            </Link>
+          )}
+          <TracePathLink to={deviceMapPath(hostId, true)} className="btn btn-sm btn-secondary" title="Open the Topology map zoomed in on this device and its neighbors">
+            Show on map
+          </TracePathLink>
+          {traceAddress && (
+            <>
+              <TracePathLink to={tracePath({ src: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace from ${traceAddress} to an address you add`}>
+                Trace from here
+              </TracePathLink>
+              <TracePathLink to={tracePath({ dst: traceAddress })} className="btn btn-sm btn-secondary" title={`Open the map and trace to ${traceAddress} from an address you add`}>
+                Trace to here
+              </TracePathLink>
+            </>
+          )}
         </div>
       </div>
 
       <div className="stack stack-sm" style={{ marginBottom: 'var(--space-4)' }}>
+        <DeviceHealthHeader hostId={hostId} />
         <DeviceInfoBar poll={latestPoll} hostId={hostId} />
         {isUps && <UpsStatusCard vendor={vendor.data} />}
         {isNas && <SynologyStatusCard vendor={vendor.data} />}
@@ -225,16 +284,28 @@ export function DeviceDetail() {
       <TabBar
         tabs={TABS.map((t) => ({ key: t.id, label: t.label }))}
         active={tab}
-        onChange={setTab}
+        onChange={selectTab}
         aria-label="Device sections"
       />
 
       <div className="card card-sm" style={{ overflow: 'hidden' }}>
-        <PageHelp pageKey={`device-detail.${tab}`} title={TAB_HELP[tab].title} text={TAB_HELP[tab].text} />
+        <PageHelp pageKey={`device-detail.${tab}`} title={help.title} text={help.text} />
         <Suspense fallback={<PageLoader />}>
-          {tab === 'overview' &&
-            (isUps ? (
+          {tab === 'overview' && (
+            <div className="stack">
+            {focusMetric && !focusCharted && (
+              <FocusedMetricChart
+                hostId={hostId}
+                label={CAPACITY_METRICS[focusMetric].label}
+                unit={CAPACITY_METRICS[focusMetric].unit}
+                query={focused}
+                onClose={() => setFocusMetric(null)}
+              />
+            )}
+            <HealthLineCard hostId={hostId} range={range} />
+            {isUps ? (
               <UpsOverviewTab
+                hostId={hostId}
                 battery={battery}
                 load={load}
                 runtime={runtime}
@@ -247,11 +318,39 @@ export function DeviceDetail() {
                 pl={pl}
               />
             ) : (
-              <OverviewTab cpu={cpu} mem={mem} rt={rt} pl={pl} />
-            ))}
+              <OverviewTab hostId={hostId} cpu={cpu} mem={mem} rt={rt} pl={pl} focus={focusCharted ? focusMetric : null} />
+            )}
+            <MeasuredValuesSection hostId={hostId} range={range} compare={compare} />
+            <CustomValuesCard hostId={hostId} />
+            <GraphTemplatesSection hostId={hostId} range={range} />
+            <PollHistory hostId={hostId} />
+            </div>
+          )}
           {tab === 'interfaces' && (
             <div className="stack">
-              <InterfaceTab ifData={ifData.data} latestPoll={latestPoll} loading={ifData.isLoading} hostId={hostId} />
+              {openInterface && (
+                <InterfaceDetail
+                  key={openInterface}
+                  hostId={hostId}
+                  range={range}
+                  name={openInterface}
+                  ifData={ifData.data}
+                  previous={ifData.previous}
+                  latestPoll={latestPoll}
+                  closeTo={devicePath(hostId, 'interfaces')}
+                  flowTo={flowHidden ? null : flowTalkersPath(hostId, openInterface)}
+                />
+              )}
+              <InterfaceTab
+                ifData={ifData.data}
+                previous={ifData.previous}
+                latestPoll={latestPoll}
+                loading={ifData.isLoading}
+                hostId={hostId}
+                linkFor={interfaceLink}
+                selected={openInterface}
+              />
+              <ErrorsQosSummary hostId={hostId} range={range} linkFor={interfaceLink} />
               <div className="card-inset" style={{ minWidth: 0 }}>
                 <InterfaceAddressesTable hostId={hostId} />
               </div>
@@ -261,30 +360,30 @@ export function DeviceDetail() {
                 </div>
               )}
               <IpsecPeersSection hostId={hostId} />
+              <NeighborsSection hostId={hostId} />
               <div className="card-inset" style={{ minWidth: 0 }}>
                 <DeviceCircuits hostId={hostId} />
               </div>
             </div>
           )}
-          {tab === 'errors' && <ErrorTrendingTab hostId={hostId} range={range} />}
           {tab === 'flow' && !flowHidden && <FlowTab hostId={hostId} range={range} />}
           {tab === 'routes' && <RoutesTab hostId={hostId} />}
-          {tab === 'alerts' && (
-            <AlertsTab alerts={alerts.data?.alerts || []} loading={alerts.isLoading} />
-          )}
+          {tab === 'timeline' && <TimelineTab hostId={hostId} latestPoll={latestPoll} />}
           {tab === 'compliance' && (
             <ComplianceTab
               results={compliance.data?.results || []}
               loading={compliance.isLoading}
             />
           )}
-          {tab === 'syslog' && (
-            <SyslogTab events={syslog.data?.events || []} loading={syslog.isLoading} />
+          {tab === 'hardware' && (
+            <div className="stack">
+              <HardwareTab hostId={hostId} />
+              <section id="certificates" aria-label="Certificates" className="stack stack-sm">
+                <div style={{ fontWeight: 600 }}>Certificates</div>
+                <DeviceCertificates hostId={hostId} />
+              </section>
+            </div>
           )}
-          {tab === 'qos' && <QosTab hostId={hostId} range={range} />}
-          {tab === 'hardware' && <HardwareTab hostId={hostId} />}
-          {tab === 'certificates' && <DeviceCertificates hostId={hostId} />}
-          {tab === 'changelog' && <ChangelogPanel objectType="host" objectId={hostId} title={null} />}
         </Suspense>
       </div>
     </div>
@@ -357,46 +456,78 @@ function IpamContext({
 }
 
 function OverviewTab({
+  hostId,
   cpu,
   mem,
   rt,
   pl,
+  focus,
 }: {
+  hostId: number;
   cpu: MetricQuery;
   mem: MetricQuery;
   rt: MetricQuery;
   pl: MetricQuery;
+  /** The metric a Capacity row opened, picked out. */
+  focus: string | null;
 }) {
   const cpuSeries = useMemo(() => extractSeries(cpu.data, 'CPU %'), [cpu.data]);
   const memSeries = useMemo(() => extractSeries(mem.data, 'Memory %'), [mem.data]);
   const rtSeries = useMemo(() => extractSeries(rt.data, 'Response Time'), [rt.data]);
   const plSeries = useMemo(() => extractSeries(pl.data, 'Packet Loss'), [pl.data]);
+  // The range learned as normal for each hour, shaded behind each line.
+  const cpuBand = useBaselineBand(hostId, 'cpu_percent', cpuSeries);
+  const memBand = useBaselineBand(hostId, 'memory_percent', memSeries);
+  const rtBand = useBaselineBand(hostId, 'response_time_ms', rtSeries);
+  const plBand = useBaselineBand(hostId, 'packet_loss_pct', plSeries);
 
   return (
     <div
+      className="device-chart-grid"
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
         gap: 'var(--space-3)',
       }}
     >
-      <ChartCard title="CPU %" query={cpu} series={cpuSeries}>
-        <TimeSeriesChart series={cpuSeries} area yAxisName="%" yMin={0} yMax={100} />
+      <ChartCard title="CPU %" query={cpu} name="CPU %" focused={focus === 'cpu_percent'}>
+        {(series) => (
+          <>
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} downloadName="CPU %" />
+            <ChartNote text={cpuBand.caption} />
+          </>
+        )}
       </ChartCard>
-      <ChartCard title="Memory %" query={mem} series={memSeries}>
-        <TimeSeriesChart series={memSeries} area yAxisName="%" yMin={0} yMax={100} />
+      <ChartCard title="Memory %" query={mem} name="Memory %" focused={focus === 'memory_percent'}>
+        {(series) => (
+          <>
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} downloadName="Memory %" />
+            <ChartNote text={memBand.caption} />
+          </>
+        )}
       </ChartCard>
-      <ChartCard title="Response Time (ms)" query={rt} series={rtSeries}>
-        <TimeSeriesChart series={rtSeries} area yAxisName="ms" />
+      <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
+        {(series) => (
+          <>
+            <HostChart hostId={hostId} series={series} area yAxisName="ms" band={rtBand.band} downloadName="Response time" />
+            <ChartNote text={rtBand.caption} />
+          </>
+        )}
       </ChartCard>
-      <ChartCard title="Packet Loss (%)" query={pl} series={plSeries}>
-        <TimeSeriesChart series={plSeries} area yAxisName="%" yMin={0} />
+      <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
+        {(series) => (
+          <>
+            <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} band={plBand.band} downloadName="Packet loss" />
+            <ChartNote text={plBand.caption} />
+          </>
+        )}
       </ChartCard>
     </div>
   );
 }
 
 function UpsOverviewTab({
+  hostId,
   battery,
   load,
   runtime,
@@ -408,6 +539,7 @@ function UpsOverviewTab({
   rt,
   pl,
 }: {
+  hostId: number;
   battery: MetricQuery;
   load: MetricQuery;
   runtime: MetricQuery;
@@ -419,56 +551,38 @@ function UpsOverviewTab({
   rt: MetricQuery;
   pl: MetricQuery;
 }) {
-  const batterySeries = useMemo(() => extractSeries(battery.data, 'Battery %'), [battery.data]);
-  const loadSeries = useMemo(() => extractSeries(load.data, 'Load %'), [load.data]);
-  const runtimeSeries = useMemo(() => extractSeries(runtime.data, 'Runtime'), [runtime.data]);
-  const voltageSeries = useMemo(
-    () => [...extractSeries(inVolts.data, 'Input'), ...extractSeries(outVolts.data, 'Output')],
-    [inVolts.data, outVolts.data],
-  );
-  const hertzSeries = useMemo(() => extractSeries(inHertz.data, 'Input frequency'), [inHertz.data]);
-  const tempSeries = useMemo(
-    // Most cards have no probe: leave its empty line out of the legend.
-    () =>
-      [...extractSeries(batteryTemp.data, 'Battery'), ...extractSeries(probeTemp.data, 'Probe')].filter(
-        (s) => s.data.length > 0,
-      ),
-    [batteryTemp.data, probeTemp.data],
-  );
-  const rtSeries = useMemo(() => extractSeries(rt.data, 'Response Time'), [rt.data]);
-  const plSeries = useMemo(() => extractSeries(pl.data, 'Packet Loss'), [pl.data]);
-
   return (
     <div
+      className="device-chart-grid"
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
         gap: 'var(--space-3)',
       }}
     >
-      <ChartCard title="Battery Capacity %" query={battery} series={batterySeries}>
-        <TimeSeriesChart series={batterySeries} area yAxisName="%" yMin={0} yMax={100} />
+      <ChartCard title="Battery Capacity %" query={battery} name="Battery %">
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} downloadName="Battery capacity %" />}
       </ChartCard>
-      <ChartCard title="Output Load %" query={load} series={loadSeries}>
-        <TimeSeriesChart series={loadSeries} area yAxisName="%" yMin={0} yMax={100} />
+      <ChartCard title="Output Load %" query={load} name="Load %">
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} yMax={100} downloadName="Output load %" />}
       </ChartCard>
-      <ChartCard title="Runtime Left (min)" query={runtime} series={runtimeSeries}>
-        <TimeSeriesChart series={runtimeSeries} area yAxisName="min" yMin={0} />
+      <ChartCard title="Runtime Left (min)" query={runtime} name="Runtime">
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="min" yMin={0} downloadName="Runtime left" />}
       </ChartCard>
-      <ChartCard title="Input / Output Voltage (V)" query={inVolts} series={voltageSeries}>
-        <TimeSeriesChart series={voltageSeries} yAxisName="V" />
+      <ChartCard title="Input / Output Voltage (V)" query={inVolts} name="Input" second={{ query: outVolts, name: 'Output' }}>
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="V" downloadName="Input and output voltage" />}
       </ChartCard>
-      <ChartCard title="Input Frequency (Hz)" query={inHertz} series={hertzSeries}>
-        <TimeSeriesChart series={hertzSeries} yAxisName="Hz" />
+      <ChartCard title="Input Frequency (Hz)" query={inHertz} name="Input frequency">
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="Hz" downloadName="Input frequency" />}
       </ChartCard>
-      <ChartCard title="Temperature (°C)" query={batteryTemp} series={tempSeries}>
-        <TimeSeriesChart series={tempSeries} yAxisName="°C" />
+      <ChartCard title="Temperature (°C)" query={batteryTemp} name="Battery" second={{ query: probeTemp, name: 'Probe' }}>
+        {(series) => <HostChart hostId={hostId} series={series} yAxisName="°C" downloadName="Temperature" />}
       </ChartCard>
-      <ChartCard title="Response Time (ms)" query={rt} series={rtSeries}>
-        <TimeSeriesChart series={rtSeries} area yAxisName="ms" />
+      <ChartCard title="Response Time (ms)" query={rt} name="Response Time">
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="ms" downloadName="Response time" />}
       </ChartCard>
-      <ChartCard title="Packet Loss (%)" query={pl} series={plSeries}>
-        <TimeSeriesChart series={plSeries} area yAxisName="%" yMin={0} />
+      <ChartCard title="Packet Loss (%)" query={pl} name="Packet Loss">
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName="%" yMin={0} downloadName="Packet loss" />}
       </ChartCard>
     </div>
   );
@@ -479,6 +593,8 @@ interface MetricQuery {
   data?: MetricQueryResult;
   isLoading: boolean;
   error: Error | null;
+  /** The period before the range, while comparing. */
+  previous?: PreviousQuery<MetricQueryResult>;
 }
 
 // Matches the TimeSeriesChart default height, so a card keeps its size when
@@ -489,17 +605,27 @@ const CHART_PLACEHOLDER_HEIGHT = 240;
 function ChartCard({
   title,
   query,
-  series,
+  name,
+  second,
   children,
+  focused = false,
 }: {
   title: string;
   query: MetricQuery;
-  series: TimeSeries[];
-  children: React.ReactNode;
+  /** The line's name in the legend and tooltip. */
+  name: string;
+  /** A second metric drawn on the same chart. */
+  second?: { query: MetricQuery; name: string };
+  children: (series: TimeSeries[]) => React.ReactNode;
+  /** The chart a link opened (`?metric=`): outlined and marked current. */
+  focused?: boolean;
 }) {
+  const { series, note } = useMetricChart(query, name, second);
   const hasPoints = series.some((s) => s.data.length > 0);
-  let body = children;
-  if (!hasPoints) {
+  let body: React.ReactNode;
+  if (hasPoints) {
+    body = children(series);
+  } else {
     body = (
       <div
         style={{
@@ -524,7 +650,11 @@ function ChartCard({
     );
   }
   return (
-    <div className="card-inset" style={{ minWidth: 0 }}>
+    <div
+      className="card-inset"
+      style={{ minWidth: 0, ...(focused ? { outline: '2px solid var(--primary)' } : {}) }}
+      aria-current={focused || undefined}
+    >
       <div
         className="card-title"
         style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2)' }}
@@ -532,7 +662,63 @@ function ChartCard({
         {title}
       </div>
       {body}
+      <ChartNote text={note} />
     </div>
+  );
+}
+
+/** A card's lines: its metric, a second one when given, and the period before while comparing. */
+function useMetricChart(query: MetricQuery, name: string, second?: { query: MetricQuery; name: string }) {
+  const data = query.data;
+  const before = query.previous?.data;
+  const failed = query.previous?.error;
+  const comparing = query.previous != null;
+  const secondData = second?.query.data;
+  const secondBefore = second?.query.previous?.data;
+  const secondFailed = second?.query.previous?.error;
+  const secondName = second?.name;
+  return useMemo(() => {
+    const lines = (first?: MetricQueryResult, other?: MetricQueryResult) => {
+      const all = [...extractSeries(first, name), ...(secondName ? extractSeries(other, secondName) : [])];
+      // Most cards have no probe: leave a second metric's empty line out of the legend.
+      return secondName ? all.filter((s) => s.data.length > 0) : all;
+    };
+    const ready = before && (!secondName || secondBefore);
+    const previous = comparing
+      ? {
+          data: ready ? { ...before, result: [before.result, secondBefore?.result] as const } : undefined,
+          error: failed || secondFailed,
+        }
+      : undefined;
+    return compareSeries(lines(data, secondData), { data, previous }, ([first, other]) => lines(first, other));
+  }, [name, secondName, data, secondData, comparing, before, secondBefore, failed, secondFailed]);
+}
+
+/** The chart of a metric a Capacity row opened that Overview does not chart itself. */
+function FocusedMetricChart({
+  hostId,
+  label,
+  unit,
+  query,
+  onClose,
+}: {
+  hostId: number;
+  label: string;
+  unit: string;
+  query: MetricQuery;
+  onClose: () => void;
+}) {
+  return (
+    <section aria-label={`${label} chart`} className="stack stack-sm">
+      <ChartCard title={label} query={query} name={label} focused>
+        {(series) => <HostChart hostId={hostId} series={series} area yAxisName={unit || undefined} unit={unit || undefined} downloadName={label} />}
+      </ChartCard>
+      <div>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
+          Close the {label} chart
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -552,66 +738,6 @@ function extractSeries(result: MetricQueryResult | undefined, name: string): Tim
 }
 
 // ── Tab content ────────────────────────────────────────────────────────────
-
-interface MonitoringAlert {
-  id: number;
-  created_at: string;
-  severity: string;
-  metric?: string;
-  message?: string;
-  acknowledged?: boolean;
-}
-
-function AlertsTab({ alerts, loading }: { alerts: MonitoringAlert[]; loading: boolean }) {
-  const [correlateId, setCorrelateId] = useState<number | null>(null);
-
-  if (loading) return <LoadingState text="Loading alerts…" />;
-  if (!alerts.length) return <EmptyState compact message="No alerts for this device" />;
-  return (
-    <>
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Severity</th>
-            <th>Metric</th>
-            <th>Message</th>
-            <th>Status</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {alerts.map((a) => (
-            <tr key={a.id}>
-              <td>{formatBackendDateTime(a.created_at)}</td>
-              <td>
-                <SeverityBadge severity={a.severity} />
-              </td>
-              <td>{a.metric || ''}</td>
-              <td>{a.message || ''}</td>
-              <td>{a.acknowledged ? 'Ack' : 'Open'}</td>
-              <td>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => setCorrelateId(a.id)}
-                  title="View correlated deployments and config drift"
-                >
-                  Correlate
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <AlertCorrelationModal
-        isOpen={correlateId != null}
-        onClose={() => setCorrelateId(null)}
-        alertId={correlateId}
-      />
-    </>
-  );
-}
 
 interface ComplianceResult {
   profile_name?: string;
@@ -651,45 +777,6 @@ function ComplianceTab({
               </td>
               <td>{r.score != null ? r.score + '%' : 'N/A'}</td>
               <td>{formatBackendDateTime(r.scanned_at, 'N/A')}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-interface SyslogEvent {
-  timestamp?: string;
-  severity?: string;
-  message?: string;
-  event_data?: string;
-}
-
-function SyslogTab({ events, loading }: { events: SyslogEvent[]; loading: boolean }) {
-  if (loading) return <LoadingState text="Loading syslog…" />;
-  if (!events.length) return <EmptyState compact message="No syslog events for this device" />;
-  return (
-    <table className="data-table">
-      <thead>
-        <tr>
-          <th>Time</th>
-          <th>Severity</th>
-          <th>Message</th>
-        </tr>
-      </thead>
-      <tbody>
-        {events.map((e, i) => {
-          const sev = e.severity || '';
-          return (
-            <tr key={i}>
-              <td style={{ whiteSpace: 'nowrap' }}>
-                {formatBackendDateTime(e.timestamp, '-')}
-              </td>
-              <td>
-                <SeverityBadge severity={sev} />
-              </td>
-              <td>{e.message || e.event_data || '-'}</td>
             </tr>
           );
         })}

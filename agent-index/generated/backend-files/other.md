@@ -4,6 +4,16 @@
 
 Playbooks, tools, scripts, examples. One line per tracked Python file outside `tests/`, from its module docstring.
 
+## .claude/skills/verify-plexus/
+
+- `drive.py`: Drive a running Plexus in a headless Edge or Chrome, as a user would, and keep the evidence.
+- `seeded_app.py`: Make a scratch Plexus database that holds an invented company, for page sweeps.
+
+## .claude/skills/verify-plexus/features/
+
+- `alerting-collection-seed.py`: Seed of alerting-collection.md, through the API as the dev admin: one webhook notification channel (to a closed loopback port), so Settings…
+- `monitoring-drilldown-seed.py`: Seed of monitoring-drilldown.md, through the API as the dev admin.
+
 ## examples/plexus_plugin_example/plexus_plugin_example/
 
 - `__init__.py`: Example Plexus plugin: a spare-parts list.
@@ -18,6 +28,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 - `fetch_pyodide.py`: Fetch the Pyodide runtime the Topology HTML export embeds.
 - `plexus_ansible_inventory.py`: plexus_ansible_inventory.py - Ansible dynamic inventory script for Plexus.
 - `reset_admin_password.py`: Reset or create a local admin account for Plexus.
+- `trusted_ca.py`: The CA bundle the app's outbound HTTPS trusts when an administrator adds CA certificates: the public bundle (the one ``httpx`` reads by def…
 
 ## templates/
 
@@ -38,6 +49,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 
 - `agent_index_features.py`: Curated workflows joining the route, hook, backend logic and test maps.
 - `agent_index_hooks.py` **[large: ~1k lines]**: Map each frontend API hook to the backend handler that serves it (``generated/hook-endpoints/``).
+- `agent_index_impact.py`: Change-impact map: what else moves when a database table changes (``generated/impact/``).
 - `agent_index_routes.py`: Read Plexus's built-in FastAPI registrations without importing the application.
 - `agent_index_runtime.py`: Feature-key and background-loop maps for the agent index.
 - `build_agent_index.py`: Build the generated half of the agent index (``agent-index/generated/``).
@@ -46,7 +58,8 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 - `check_requirements_lock.py`: Check that requirements-lock.txt covers every entry of requirements.txt.
 - `check_rules.py`: Check repository rules that review used to catch by hand.
 - `coverage_gate.py`: Fail CI when critical module coverage drops below defined thresholds.
-- `migrate_sqlite_to_postgres.py`: Migrate Plexus data from SQLite to PostgreSQL.
+- `load_scratch.py`: Fill a scratch Plexus database with an invented company of any size and keep load on it.
+- `migrate_sqlite_to_postgres.py` **[leftover]**: Migrate Plexus data from SQLite to PostgreSQL.
 - `outline.py`: Print an outline of source files with line ranges, to read only the part you need.
 - `stage.py`: Stage a pile of unstaged work as one commit batch at a time, safely (stdlib only).
 - `upgrade_check.py`: Start the current code on a database that an earlier commit made.

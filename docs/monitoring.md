@@ -17,12 +17,19 @@ Related guides: [SLA monitoring](sla-monitoring.md),
 ## Where it is and what you need
 
 - **Observe > Monitoring** in the sidebar. The tabs are **Devices**,
-  **Alerts**, **Events**, **SLA**, **Availability**, **Capacity** and
-  **Configure**. **Configure** has the sub-tabs **Alert Rules**,
-  **Suppressions**, **SLA Targets**, **OID Profiles**, **Graph Templates**,
-  **Host Templates** and **Graph Trees**.
+  **Alerts**, **Events**, **Availability & SLA**, **Services**, **Capacity**
+  and **Configure**; what each holds is in
+  [The tabs at a glance](#the-tabs-at-a-glance). **Configure** has the
+  sub-tabs **Rules** (metric, syslog and trap rules and the vendor alert
+  feeds, by a **Kind** filter), **Suppressions**, **SLA Targets**, **OID
+  Profiles** and **Graphs** (graph templates, host templates, graph trees;
+  see [Configure](#configure)).
+- Every device a list names opens its device page in one click, every row
+  flagged says why, and an old address opens where its content went: see
+  [From a list to the device and why it is flagged](#from-a-list-to-the-device-and-why-it-is-flagged)
+  and [Moved pages](#moved-pages).
 - You need the `monitoring` feature to see the page and `monitoring.write`
-  to change anything on it; OID profiles are changed by admins only (see
+  to change anything on it; OID profiles and REST pollers are changed by admins only (see
   [Who can do what](#who-can-do-what)).
 - Polling is on from a new install. With nothing else set up, each poll
   pings every inventory host: that gives reachability, response time and
@@ -69,6 +76,28 @@ what tells whether the host is up), after an SSH read that failed, on
 count change can therefore take up to the SSH interval to show; lower
 `cli_poll_interval_seconds` to the poll interval to read it at every poll.
 
+### The status poll
+
+Between a host's full polls, a short **status poll** runs on its own
+interval: **Status poll interval (s)** under **Settings > Monitoring**
+(`status_poll_interval_seconds`, default 60, 10 to 3600, 0 turns it off).
+It reads only a ping of each host and, for a host with SNMP, its interfaces'
+up/down state (one walk of `ifOperStatus`). It stores nothing itself. When
+what it reads changes against its previous read (the host stops or starts
+answering, an interface goes up or down) the host is polled in full at
+once, which stores the state, the availability change and the alerts as a
+scheduled poll does. While a host stays silent it is polled again at each
+status poll until it has failed **Host down after (polls)** polls in a row,
+so a host down is reported within that many status intervals (two minutes
+with the defaults) instead of that many full poll intervals. A host
+already silent when Plexus starts is left to its scheduled polls.
+
+The status poll covers the hosts this server polls: not a host on a
+remote poller, in mode `source` or `off`, or awaiting address
+confirmation. Of the app servers that share the database, one runs each
+pass. A host is polled in full by the status poll at most once per half a
+status interval; such a poll reads the SSH part too, as **Poll Now** does.
+
 A host that is the firewall of an OPNsense topology source also has its
 health read over the source's API at every poll (CPU, memory, uptime,
 file systems, temperature, state table), with no SNMP profile needed; the
@@ -80,6 +109,32 @@ OIDs depend on the host's platform; the built-in list is on **Configure >
 OID Profiles** under **Built-in Vendor OIDs**. The SNMP part also reads
 the OIDs of the [custom OID profiles](#custom-oid-profiles) that apply to
 the host.
+
+How CPU and memory are read from those OIDs, the same for a built-in entry
+and an override:
+
+- **CPU** is the mean of the processor rows (one row per CPU or core:
+  `cpmCPUTotal` on Cisco, `hrProcessorLoad` on HOST-RESOURCES-MIB). On
+  Juniper only the `jnxOperatingCPU` rows whose `jnxOperatingDescr` names a
+  Routing Engine count: the other rows (midplane, power supplies, FPCs) read
+  0. On a device with more than one processor row, each row is also kept as
+  the metric `cpu_core_percent` (label `cpu`: the row's index).
+- **Memory** is the RAM row: on HOST-RESOURCES-MIB (Arista, Palo Alto,
+  Linux and other generic agents) the `hrStorage` row of type
+  `hrStorageRam`, its used and size times its allocation unit; on Juniper
+  the first Routing Engine's `jnxOperatingBuffer` percent, sized by its
+  `jnxOperatingMemory`; on Fortinet `fgSysMemUsage` sized by
+  `fgSysMemCapacity`; on Cisco and HP / Aruba switches the first pool or
+  module (the processor pool), used plus free its size. A device that
+  answers no RAM or Routing Engine row shows no memory rather than another
+  row's value.
+- An OID given with its `.0` instance (a scalar, as Fortinet's are) is
+  walked from its object OID, so it is read.
+- Each interface column is read up to 10,000 rows. A table cut there still
+  counts as an answered poll, and the poll says so: its status in the
+  device's **Poll history** reads **partial**, with the reason on hover.
+  Limit: central refuses a remote poller's result for a host with more
+  than 4,096 interfaces.
 
 A poll is marked failed, and the host recorded as down, when:
 
@@ -98,6 +153,100 @@ took.
 A host whose poll times out or raises an error is skipped for 1, 2, 4 and
 then at most 8 of its own polls (a host on a one hour interval waits hours,
 not minutes). **Poll Now** always polls every host.
+
+### A poll that did not happen
+
+A poll that times out (the per-device limit, 90 seconds by default) or
+fails with an error is still stored, as a failed poll: its error reads
+"Poll timed out (poll exceeded 90s)" or "Poll failed (<error type>); see
+the server log" (the error's own text stays in the server log). So is each
+poll the backoff above skips: "Not polled: its last 3 polls failed; it is
+tried again in 2 intervals". A failed poll counts like a poll that got no
+answer: towards **Host down after (polls)**, so a hung host is reported
+down, and in the SLA and availability uptime: the device is down from that
+poll until a good one. It reads no value, so it raises and clears no
+CPU, memory, interface or rule alert. A remote poller sends its failed and
+skipped polls the same way.
+
+A host this server polls whose newest stored poll is older than **Not
+polled after (intervals)** of its own poll intervals
+(`not_polled_after_intervals` in **Settings > Monitoring**, default 3, 2
+to 50) raises one `not_polled` warning: "Not polled since 2026-01-05 08:30
+UTC (expected every 300 s; flagged after 3 intervals)", also listed as a
+reason in the host's health. It catches a host the poll never reaches (an
+overloaded or stuck poll). Each sweep looks again; the alert clears at the
+end of the first sweep after a good poll of the host (a failed poll keeps
+it: the host is then down), when the host stops being polled by this
+server, and when polling is turned off. A suppression of the host or of
+the metric `not_polled` keeps it from being raised. It is never raised for
+a host in monitoring mode **Source only** or **Off**, a host whose address
+awaits confirmation, or a host a remote poller polls (its poller's own
+`poller_offline` alert covers that). After a restart, and when a host
+comes back to this server, it is counted from then.
+
+A host flagged this way also gets an **unknown** state from one poll
+interval after its last poll (recorded even when the alert is
+suppressed), until its next poll records up or down again. The uptime of
+the SLA and **Availability & SLA > Devices** shows that time as unknown
+and leaves it out (see [SLA monitoring](sla-monitoring.md#where-the-numbers-come-from)).
+A host that was down when it stopped being polled is still reported down
+(its alert, its state on **Devices**, the business services it is a member
+of).
+
+### System health: is Plexus itself keeping up
+
+**Settings > System > System health** (administrators) shows whether
+Plexus's own poller keeps up. It refreshes every 30 seconds.
+
+- **The poll loop.** When the last scheduled sweep finished and how often
+  one is due. When no sweep finished in **Poll loop behind after
+  (intervals)** poll intervals (`poll_behind_after_intervals` in
+  **Settings > Monitoring**, default 3, 2 to 20), a red notice says so and
+  links its alert.
+- **Recent sweeps.** The last 20 sweeps, scheduled and manual (Poll Now):
+  when each finished, how long it took, and how many devices this server
+  polls (**Devices**), were **Due**, were **Polled**, **Failed** (timed out
+  or raised), were skipped by the failure **Backed off** rule, were **Late**
+  (last polled more than two of their intervals before the sweep) and were
+  left to **Remote** pollers. Sweeps are kept for `retention_days`. The
+  progress stream behind the Monitoring page's Poll Now button is not
+  stored as a sweep.
+- **Background jobs.** Every background job the server started, and whether
+  its task is **Running**, **Finished** (a one-off job that ended) or
+  **Died** (with the error type; it does not run again until a restart).
+  The poll loop, the alert escalation, the SLA rollup, the baseline
+  computation, the poll loop check, the monitoring retention and the
+  scheduled IPAM sync and IPAM
+  snapshots also show their last pass, how long it took, the last failure
+  and its error type, and how many passes finished and failed, on the
+  job's own row. Only a job that another Plexus process on the same
+  database reported, and this server does not run, shows as **Other
+  process**.
+- **Receivers.** For syslog, SNMP traps and flows: whether the listener
+  runs, the messages received, the datagrams dropped (refused source, over
+  the rate limit, wrong community or SNMPv3 check, full decode queue) and
+  what waits to be decoded or stored, counted since Plexus started; and the
+  syslog and trap events waiting for the database or dropped at its full
+  buffer.
+- **Delivery queues.** Each notification channel, SIEM sink and event
+  webhook: messages waiting, the queue size and messages dropped because
+  it was full.
+
+**The poll loop behind alert.** Every minute Plexus checks its own poll
+loop (from a separate job, so a stuck sweep cannot hide itself). While
+polling is on and no scheduled sweep finished in **Poll loop behind
+after (intervals)** poll intervals, it raises one critical `poller_behind`
+alert about Plexus itself (no device; the Alerts list names it "Plexus
+poll loop" and opens this view): "Plexus's poll loop has not finished a
+sweep since 2026-01-05 08:30 UTC (3 intervals of 300 s): devices are not
+polled on time." The interval is the global poll interval, or the loop's
+own planned wait when interval overrides make it longer. After a restart
+the loop is counted from the start. The alert clears at the next check
+after a sweep finishes, and when polling is turned off. An acknowledged
+alert stays until the loop catches up. Only a suppression with no device
+and no group, for every metric or for `poller_behind`, keeps it from being
+raised. With several Plexus processes on one database, a sweep finished by
+any of them counts.
 
 ### Poll intervals per group and host
 
@@ -146,12 +295,121 @@ host is polled at every cycle, exactly as before.
   the host's own polls, so on a one hour interval two failed polls take
   about two hours. The SSH read interval is never shorter than the host's
   own poll interval: a host polled hourly reads SSH at every poll.
-- Interface rates divide by the time between the host's two stored polls,
-  so they are right on any interval; availability and the SLA figures come
-  from the host's own polls and up / down changes. A long interval only
-  makes them coarser: an outage shorter than the interval can go unseen, and
-  a 32-bit interface counter can wrap more than once between two polls on a
-  busy link, which reads as a lower rate than the real one.
+- Interface rates divide by the time between the two reads of the
+  counters, so they are right on any interval (see
+  [How interface rates are counted](#how-interface-rates-are-counted));
+  availability and the SLA figures come from the host's own polls and
+  up / down changes. A long interval only makes them coarser: an outage
+  shorter than the interval can go unseen, and a 32-bit error counter can
+  wrap more than once between two polls, which reads as a lower rate than
+  the real one.
+
+### Interfaces: which are polled, alias, type and bandwidth
+
+Every row of a device's interface table is read; which rows are kept is
+decided as each poll is stored (central and remote pollers alike):
+
+- **Rules** under **Settings > Monitoring > Interfaces left out**: the
+  interface types to leave out (`interface_skip_types`, `ifType` numbers
+  such as 24 loopback, 131 tunnel, 135 VLAN subinterface, 53 virtual), and
+  a regular expression matched anywhere in the name or alias
+  (`interface_skip_name_pattern`, up to 256 characters). None by default.
+- **An interface's own choice**, on the device page (**Interfaces** tab,
+  **Polling choices**): **By rules**, **Always** or **Never**, which
+  overrides the rules, and a **bandwidth in and out** in Mbit/s.
+
+An interface left out is not stored at all: no counters, traffic or error
+rates, history, availability changes or alerts, and it is not counted in
+the up / down totals. **Polling choices** lists it with why (its own choice,
+its type or its name) so it can be turned back on; a choice applies from
+the device's next poll. A bandwidth replaces the interface's speed for
+utilization, each direction against its own: an asymmetric WAN circuit on
+a 1 Gbit/s port reads its real fill. The utilization alert rules and
+charts use it.
+
+The poll also reads each interface's **alias** (`ifAlias`, its description)
+and **type** (`ifType`), shown under its name on the **Interfaces** tab.
+
+### How interface rates are counted
+
+The poll reads each interface's 64-bit traffic counters (`ifHCInOctets`,
+`ifHCOutOctets`), its 32-bit error and discard counters, the CRC / FCS
+errors (`dot3StatsFCSErrors`, EtherLike-MIB, 32-bit) and the 64-bit
+broadcast and multicast packet counters in and out (`ifHCInBroadcastPkts`,
+`ifHCOutBroadcastPkts`, `ifHCInMulticastPkts`, `ifHCOutMulticastPkts`). A
+device that does not return one of the added counters simply has no rate
+for it; its errors and discards are counted as before. A device without
+the 64-bit octet counters (or `ifHighSpeed`) on an interface has its 32-bit
+`ifInOctets` / `ifOutOctets` (and `ifSpeed`) read instead, walked only
+then; a 32-bit counter wraps at 2^32 and is counted through the wrap, and a
+rate is never taken between a 32-bit and a 64-bit read. A rate is the
+change since the previous read divided by the time between the two reads,
+taken when the walks returned, not when the result was stored (a result a
+remote poller sent late, or one processed after a slow host, still measures
+read to read). A rate is left empty, never made up:
+
+- **A counter the device did not return** (a missing column, a value that
+  is not a number) gives no rate at that poll and keeps the stored counter;
+  the next read is measured against it. It is never read as 0, which made
+  the next poll's change the whole counter.
+- **A traffic counter that went down** is a reset (a reload or
+  `clear counters`): no rate at that poll. A 64-bit counter takes years to
+  wrap. An error or discard counter that went down wrapped at 2^32 and is
+  counted through the wrap.
+- **The first read after topology discovery wrote the counters.** Topology
+  discovery reads the same counters (the 32-bit ones on a device without
+  64-bit counters) for the link utilization on the map. Its reads and the
+  poll's are never subtracted from each other: a read by one after the
+  other starts a new baseline. Discovery does not overwrite counters the
+  poll stored in the last hour.
+
+### Interface history: per-poll, hourly and daily
+
+Interface traffic is kept at three levels of detail, each for its own
+number of days (**Settings > Monitoring > Interface history**, admin only):
+
+| Level | What is kept | Setting | Default |
+|---|---|---|---|
+| Per-poll samples | Every poll's counters and in/out rates and utilization. The device charts up to 30 days and bandwidth billing read them. | **Per-poll samples (days)**, `interface_detail_retention_days` (7 to 365) | 35 |
+| Hourly | Per interface and hour: the sample count, and the average, peak and 95th percentile of the in rate, the out rate and the utilization. | **Hourly history (days)**, `interface_hourly_retention_days` (7 to 1095) | 60 |
+| Daily | The same per interface and UTC day. | **Daily history (days)**, `interface_daily_retention_days` (30 to 3650) | 400 |
+
+The hourly and daily figures are computed from the per-poll samples about
+five minutes after the hour or day ends, so their 95th percentile is the
+exact one of the samples in that hour or day. They are written once and
+kept after the samples are gone. After an upgrade the hours and days of
+the samples already stored are computed in the background, oldest first,
+for up to ten seconds a minute, once the upgrade's history move (below)
+has finished.
+
+The defaults keep disk use close to what it was: the samples and their
+30-minute chart rollups are kept 35 days as before, and the hourly and
+daily rows add about a sixth (at a 5-minute poll an interface has 288
+samples a day, against 24 hourly rows and one daily row). Raising
+**Per-poll samples** costs the most: each day kept holds every poll. Keep
+it at 35 days or more when you bill circuits by the month, since a billing
+period is computed from the samples (`docs/reports.md`).
+
+The interface API (`GET /api/metrics/interfaces/{host_id}`) reads the
+samples for the ranges `1h` to `30d`, the hourly level for `90d` (6-hour
+points) and the daily level for `365d` (one point a day), and returns each
+interface's 95th percentile over the range (`p95`): of the samples, or of
+the hourly or daily averages for the two long ranges (`p95_basis`).
+`start` and `end` (ISO 8601, both) replace `range` for a custom window.
+`latest` (each interface's newest sample) is empty for `90d`, `365d` and a
+window in the past; the device page then shows the last average of the range
+as the interface rates, and says so.
+
+**How the samples are stored.** The per-poll samples are stored in one
+table part per UTC day, created three days ahead. Retention removes a
+whole day at once when it has passed, which takes moments however many
+interfaces you poll; only the rows of the day that holds the cutoff, and
+rows with a time outside every day part (a device clock far off), are
+deleted one by one. Upgrading to this release swaps the table without
+copying a row; the stored samples are moved into the new one in the
+background, newest first (see `DATA_RETENTION.md`, "Sample tables"):
+charts show what has arrived, and billing a period that started before the
+upgrade answers 503 until the move ends.
 
 ### Monitoring mode per group and host
 
@@ -176,8 +434,8 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
   (not collected, or missing from the last collection) shows neither. Its
-  availability history, SLA targets and down alert are the entity's
-  (Monitoring > Availability > Integrations and cloud): the host itself
+  availability history, SLA targets and down alert are those of what the
+  integration reports (Monitoring > Availability & SLA > Integrations): the host itself
   raises no `host_down` alert, so one outage alerts once. A `source` host
   with no source link is treated as `off`, and the Devices tab and the host
   form say "no source link".
@@ -208,6 +466,27 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   name*, or Off, and a filter on it (`monitored_by`). A `source` host shows
   its entity's state and the last collection that saw it instead of poll
   metrics.
+- Each device card shows its state (OK, Warning, Critical, Down,
+  Unreachable), the line saying why it is flagged (its worst reason: what
+  was measured, against what, since when and what raised it, with how many
+  more reasons there are) and its open alert count, which opens the Alerts
+  list filtered to the device. The whole card, or its name, opens the
+  device page; the poll history is on the device page's Overview.
+  **Problems only** (`problems=true`) lists devices whose current state is
+  not OK. The total counts all matches you can see, even across pages.
+  Plexus loads poll values only for the page you open.
+- **Export CSV** on the Devices tab downloads `devices.csv` with every device
+  the search and filters match (all pages, not only the one shown) that you
+  may read, with the columns the list shows: state, top reason, open alerts,
+  CPU, memory, interface and tunnel counts, uptime and last poll
+  (`GET /api/monitoring/polls/export`). Text a spreadsheet could read as a
+  formula is prefixed with an apostrophe.
+  The summary counts open what they count: **Devices** the whole list, **IF
+  Down** and **VPN Down** the devices with a down interface or VPN tunnel
+  (`down=if_down`, `down=vpn_down`), **Open Alerts** the Alerts list. The
+  search, the filters and the page live in the URL (`?q=`, `?by=`,
+  `?problems=1`, `?down=`, `?offset=`), so Back from a device page returns
+  to the same list.
 
 ### Remote pollers
 
@@ -232,6 +511,80 @@ says where the hosts went, and the Devices tab says which poller polls a
 host ("Polled centrally (failover from *name*)" while failed over) and why
 its data is old. See [Remote pollers](remote-pollers.md#failover).
 
+### Streaming telemetry
+
+A device can push its readings to Plexus instead of waiting to be polled:
+model-driven telemetry, dialed out by the device over gRPC (the Cisco
+dial-out service, transport `grpc-tcp`, encoding self-describing key-value
+GPB, `encode-kvgpb`). Its samples go to the same tables as the poll's, so
+they appear on the same device charts, interface history, rules on stored
+samples, capacity and reports, between the polls. The SNMP poll still runs:
+telemetry adds readings, it does not replace the poll's state checks
+(interfaces down, health tables, alerts).
+
+**Turn it on** under **Settings > Syslog & Traps > Streaming telemetry**:
+**Enabled** (off by default) and a **TCP port** (57500). In Docker,
+`docker-compose.yml` publishes 57500/tcp; open it in the firewall to the
+devices only ([deploy/FIREWALL.md](../deploy/FIREWALL.md)).
+
+**Who may send.** The [listener source allowlist](administration.md#listener-sources)
+applies: with the default policy a stream is accepted only from an
+inventory host address (or an extra network), and is closed as it opens
+otherwise. Each message takes a token of the per-source rate limit
+(**Streaming telemetry**, 1000 messages per second). Samples are stored
+only for a sender that is an inventory host: a message from an allowed
+network that is no inventory host is counted and dropped. The stream is
+clear text (no TLS yet), like SNMP traps; keep it on a management network.
+
+**What is read** (Cisco IOS XE 16.10 and later):
+
+| Subscription path | Stored as |
+|---|---|
+| `/interfaces-ios-xe-oper:interfaces/interface` | Each interface's traffic and its rates, utilization, errors, discards, CRC errors and broadcast / multicast packets, as the poll's (interface history, `if_*_rate` samples). Only the interfaces the host monitors ([skip rules and choices](#interfaces-which-are-polled-alias-type-and-bandwidth)) |
+| `/interfaces-ios-xe-oper:interfaces/interface/statistics` | The same counters; an interface the poll has not seen yet is left out (this path carries no interface index or speed) |
+| `/process-cpu-ios-xe-oper:cpu-usage/cpu-utilization` | `cpu_percent`: the five-minute average, as the poll's Cisco CPU reading |
+| `/memory-ios-xe-oper:memory-statistics/memory-statistic` | `memory_percent`, `memory_used_mb`, `memory_total_mb` of the `Processor` pool |
+
+Any other path is counted and ignored. Cisco IOS XR and NX-OS use the same
+dial-out transport but other models: their messages are received and
+counted, and not stored yet ([vendor coverage](vendor-monitoring-coverage.md)).
+
+A device subscription, with Plexus at `192.0.2.10`:
+
+```
+telemetry ietf subscription 101
+ encoding encode-kvgpb
+ filter xpath /interfaces-ios-xe-oper:interfaces/interface
+ source-address 192.0.2.21
+ stream yang-push
+ update-policy periodic 3000
+ receiver ip address 192.0.2.10 57500 protocol grpc-tcp
+telemetry ietf subscription 102
+ encoding encode-kvgpb
+ filter xpath /process-cpu-ios-xe-oper:cpu-usage/cpu-utilization
+ stream yang-push
+ update-policy periodic 3000
+ receiver ip address 192.0.2.10 57500 protocol grpc-tcp
+```
+
+`update-policy periodic` is in hundredths of a second (3000: every 30
+seconds). Set `source-address` to the address the host has in the
+inventory, or the stream is refused.
+
+**How the samples fit with the poll's.** The interface counters are the
+device's 64-bit counters, the ones the poll reads, so a telemetry reading
+and a poll reading are measured against each other: each rate runs from
+the previous reading, whichever sent it. A sample is timed by the
+message's timestamp, or by its arrival when the device clock is more than
+five minutes off. On an interface the poll reads through the 32-bit
+counters (no 64-bit counters on it), the two do not share a baseline and
+rates are left empty when they alternate.
+
+**Counters** (Settings > Syslog & Traps, since the receiver started):
+messages received, unreadable messages, samples stored, messages on a path
+Plexus does not read, messages from a source that is no inventory host,
+messages dropped at a full write queue, open and refused streams.
+
 ### Metrics collected
 
 Each poll writes these metric samples, which feed the charts, custom
@@ -240,13 +593,15 @@ dashboard panels and graph templates:
 | Metric | Meaning |
 |---|---|
 | `cpu_percent`, `memory_percent` | CPU and memory use in % |
+| `cpu_core_percent` | Each processor row's CPU use in % (label `cpu`), on a device with more than one |
 | `memory_used_mb`, `memory_total_mb` | Memory in MB |
 | `uptime_seconds` | Device uptime |
 | `response_time_ms`, `packet_loss_pct` | Ping round trip and loss |
 | `if_up_count`, `if_down_count` | Interfaces up, and down but not admin down |
 | `vpn_tunnels_up`, `vpn_tunnels_down` | VPN tunnels |
 | `route_count` | Routes in the global table |
-| `if_in_errors_rate`, `if_out_errors_rate`, `if_in_discards_rate`, `if_out_discards_rate` | Interface errors and discards per second, one sample per interface from the second poll on. The raw counters are not sampled; their newest values are on the **Interface Errors** tab |
+| `if_in_errors_rate`, `if_out_errors_rate`, `if_in_discards_rate`, `if_out_discards_rate` | Interface errors and discards per second, one sample per interface from the second poll on. The raw counters are not sampled; their newest values are on the device page's Interfaces tab (Errors and QoS by interface, and each interface's detail) |
+| `if_in_crc_errors_rate`, `if_in_broadcast_pkts_rate`, `if_out_broadcast_pkts_rate`, `if_in_multicast_pkts_rate`, `if_out_multicast_pkts_rate` | CRC / FCS errors, broadcast and multicast packets per second, per interface, when the device returns the counter. Charted in each interface's detail (errors, and a second chart of packets) |
 | `module_down` | Hardware modules down (only when the poll read the module table) |
 | `power_supply_down`, `fan_down`, `temperature_alarm`, `optic_level_alarm` | Power supplies down, fans down, temperature sensors and optics in alarm (each only when the poll read a table for it) |
 | `poe_port_fault`, `poe_supply_down`, `poe_budget_high` | PoE ports faulty, PoE power sources faulty, PoE budgets at their threshold (each only when the poll read the table) |
@@ -254,64 +609,203 @@ dashboard panels and graph templates:
 | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | HA units or members down, HA links down, VRRP / HSRP groups down (each only when the poll read its tables) |
 | `stp_topology_changes`, `stp_topology_storm` | Spanning tree topology changes counted at the poll over every instance read; instances in a topology change storm (only when the poll read the spanning tree) |
 | `lacp_member_down`, `lacp_bundle_degraded` | Port-channel members out of their bundle; port-channels at their last member or none (only when the poll read the LACP table) |
+| `ip_sla_rtt_ms`, `ip_sla_jitter_ms`, `ip_sla_loss_pct`, `ip_sla_mos`; `sensor_temperature_c`, `sensor_voltage_v`, `sensor_current_a` | Per IP SLA operation and per temperature, voltage or current sensor (labels `index`, `name`), with whole-host rule metrics such as `ip_sla_loss_max_pct` and `sensor_temperature_max_c` (see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings)) |
 | `qos_class_offered_bps`, `qos_class_post_bps`, `qos_class_drop_bps`, `qos_class_drop_pct`, `qos_class_queue_depth_bytes` | Per QoS class (labels `if_name`, `direction`, `policy`, `class`, `parent`): offered, transmitted and dropped bits per second, drop %, queue depth; `qos_drop_pct_max`, `qos_priority_drop_bps` per host. Cisco IOS / IOS XE, at the QoS reads only (see [QoS policy monitoring](#qos-policy-monitoring)) |
-| `custom_<metric_name>` | A value of a [custom OID profile](#custom-oid-profiles) that applies to the host: the value read (`gauge`) or its change per second (`counter`, from the second poll on). Only when the poll read it |
+| `custom_<metric_name>` | A value of a [custom OID profile](#custom-oid-profiles) or a [REST poller](#rest-pollers) that applies to the host: the value read (`gauge`, `enum`) or its change per second (`counter`, from the second poll on), after its transform; a table's rows each with the label `row`. Only when the poll read it |
 
 Interface traffic is stored separately per interface and shown on the
 device detail page.
 
 ### Custom OID profiles
 
-**Configure > OID Profiles** adds SNMP objects of your choice to the poll.
-A profile has a **Name**, **Vendor**, **Device Type**, **Description** and
-its **OID Mappings**, a JSON list of at most 50 entries:
+**Configure > OID Profiles** adds SNMP objects of your choice to the poll:
+single values, whole table columns row by row, numbers, enumerated states
+and text. A profile has a **Name**, **Vendor**, **Device Type**,
+**Description**, **Assigned groups** and **Assigned devices**, and its
+**OID Mappings**, a JSON list of at most 50 entries:
 
 ```json
 [
   {"oid": "1.3.6.1.2.1.6.9.0", "metric_name": "tcp_estab", "label": "TCP connections", "type": "gauge"},
-  {"oid": "1.3.6.1.2.1.7.1.0", "metric_name": "udp_in", "label": "UDP datagrams in", "type": "counter"}
+  {"oid": "1.3.6.1.2.1.7.1.0", "metric_name": "udp_in", "label": "UDP datagrams in", "type": "counter"},
+  {"oid": "IF-MIB::ifHCInOctets", "metric_name": "if_in_mbps", "label": "Inbound Mbit/s", "type": "counter",
+   "table": true, "label_oid": "IF-MIB::ifName", "aggregate": "max", "transform": "x * 8 / 1000000"},
+  {"oid": "1.3.6.1.2.1.2.2.1.8", "metric_name": "if_oper", "label": "Interface state", "type": "enum",
+   "table": true, "enum": {"1": "up", "2": "down"}},
+  {"oid": "sysContact.0", "metric_name": "contact", "label": "Contact", "type": "text"}
 ]
 ```
 
-- `oid`: a dotted numeric instance OID (a leading dot is dropped). It is
-  read with a GET, never walked, so name the instance (`.0` for a scalar).
+- `oid`: a dotted numeric OID (a leading dot is dropped), or the name of an
+  object of an [uploaded MIB](#mibs-and-the-snmp-walk) (`ifHCInOctets`,
+  `IF-MIB::ifHCInOctets`, `sysUpTime.0`), stored as its number. A single
+  value is read with a GET, so name the instance (`.0` for a scalar). With
+  `"table": true` the OID is a table column, walked: each row is a value
+  of its own, at most 200 rows.
+- `label_oid` (a table only): another column of the same table (such as
+  `ifDescr` or `ifName`) whose value names each row. Without it a row is
+  named by its index; two rows with the same name get their index after it.
 - `metric_name`: 1 to 48 lower-case letters, digits and underscores,
   starting with a letter, once per profile. The value is stored as the
   metric `custom_<metric_name>`, so it never takes the name of a built-in
   metric.
-- `label`: optional text, up to 100 characters, shown in the alert rule
-  form.
-- `type`: `gauge` (the default) stores the value read; `counter` stores the
-  change per second between two polls, from the second poll on (again after
-  Plexus restarts or the counter resets; a 32-bit counter that wraps is
-  counted through the wrap).
+- `label`: optional text, up to 100 characters, shown in the metric
+  pickers and on the device page.
+- `type`:
+  - `gauge` (the default) stores the number read;
+  - `counter` stores the change per second between two polls, from the
+    second poll on (again after Plexus restarts or the counter resets; a
+    32-bit counter that wraps is counted through the wrap);
+  - `enum` stores the number and shows its name: `"enum": {"1": "up", "2":
+    "down"}` (taken from the MIB when the OID is picked by name and the MIB
+    names the numbers); a number the list does not name is shown as the
+    number;
+  - `text` keeps the text read (at most 255 characters) and shows it on the
+    device page; it is no metric, so it is not in charts or alert rules.
+- `transform` (a `gauge` or `counter` only): arithmetic on `x`, the value
+  read (after the per-second rate of a counter), such as `x / 100`
+  (hundredths to units) or `x * 8 / 1000000` (bytes per second to Mbit/s).
+  Allowed: numbers, `x`, `+ - * / // %`, `**` with a number of at most 64
+  as the exponent, brackets, and `abs`, `min`, `max`, `round`. Nothing else
+  is accepted; it is never run as code. A value it cannot compute (a
+  division by zero) is not stored.
+- `aggregate` (a table only): what an alert rule compares, since a rule
+  watches one number per device: `max` (the default, the highest row),
+  `min`, `sum` or `avg` of the rows read.
 
-A profile that breaks one of these rules is refused with the reason
-(`400`) and is stored as validated.
+A profile that breaks one of these rules, names an object no uploaded MIB
+has, or is assigned to a device or group that does not exist is refused
+with the reason (`400`); it is stored as validated. A user limited to some
+inventory groups sees the profiles with no assignment and those assigned to
+their devices or groups, naming only these.
 
-**Which hosts read a profile.** A profile with a **Device Type** applies to
-every host whose device type contains it, ignoring case (`cisco_ios` also
+**Which devices read a profile.** A profile with **Assigned groups** or
+**Assigned devices** applies to those devices (the devices of an assigned
+group, and each assigned device) only; a **Device Type** or **Vendor**
+still narrows it. Otherwise a profile with a **Device Type** applies to
+every device whose device type contains it, ignoring case (`cisco_ios` also
 matches `cisco_ios_telnet`), as the built-in vendor OIDs match. Without a
-device type, a profile with a **Vendor** applies to every host whose
+device type, a profile with a **Vendor** applies to every device whose
 built-in vendor OIDs (or the admin's vendor OID override) are that vendor,
 ignoring case: `Cisco`, `Juniper`, `Arista`, `Fortinet`, `Palo Alto`,
 `Aruba`, `APC`, or `Generic` for a platform with no entry. A profile with
-neither applies to every host polled over SNMP. The **Default** flag of
-older profiles is no longer offered and changes nothing.
+none of them applies to every device polled over SNMP. The **Default** flag
+of older profiles is no longer offered and changes nothing.
 
-**What the poll does.** A host reads the OIDs of the profiles that apply,
-in profile order (oldest first), at most 100; when two profiles name the
-same `metric_name`, the older one is read. They are read after the health
-tables, in the poll's SNMP session and timeouts, 20 OIDs per GET, and only
-from a host that answered the poll's first walks. An OID the device does
-not have, or a value that is not a number, is skipped; a GET the device
-does not answer ends the custom read of that poll. None of it marks the
-poll failed. Profiles are read from the database at most every 5 minutes,
-and at once after one is created, changed or deleted.
+**What the poll does.** A device reads the entries of the profiles that
+apply, in profile order (oldest first), at most 100, of them at most 10
+tables; when two profiles name the same `metric_name`, the older one is
+read. They are read after the health tables, in the poll's SNMP session and
+timeouts: the single values 20 OIDs per GET, then each table column (and
+its label column) walked, and only from a device that answered the poll's
+first walks. An OID the device does not have, or a value of the wrong kind,
+is skipped; a GET the device does not answer ends the custom read of that
+poll, and a table walk that times out gives no rows that poll. None of it
+marks the poll failed. A device polled by a [remote poller](remote-pollers.md)
+gets its entries with the poller's work and is read there the same way.
+Profiles are read from the database at most every 5 minutes, and at once
+after one is created, changed or deleted.
 
-The values are metric samples like the built-in ones, with hourly and daily
-rollups: use `custom_<metric_name>` in graph templates, dashboard panels
-and alert rules.
+**Where the values go.** Every number is a metric sample like the built-in
+ones, with hourly and daily rollups; a table row's sample carries the label
+`row` (its name). `custom_<metric_name>` is offered in the metric pickers
+of alert rules (**Configure > Rules**), [baseline rules](#baseline-rules-configure--rules-kind-baseline-rules),
+graph template items and dashboard panels (a table's rule option says
+which row it compares, such as *highest row*). The device page's
+**Overview** shows **Custom OID values**: the latest reading of each entry
+and table row, text and enum names included, kept until the next poll that
+reads the device.
+
+### REST pollers
+
+A **REST poller** (on **Configure > OID Profiles**, under **REST pollers**)
+reads values from a JSON endpoint at each poll of the devices it is
+assigned to, and keeps each as a metric `custom_<metric_name>`, exactly as
+a [custom OID profile](#custom-oid-profiles)'s: for alert rules, baseline
+rules, charts, graph templates, dashboard panels and the device page's
+**Custom OID values**. Use it for a device or controller whose figures are
+in an HTTP API and not over SNMP. Everyone with monitoring sees the
+pollers (a user limited to some inventory groups: those of their devices and
+groups, naming only these, and the last fetch only when all its targets are
+theirs); creating, editing, deleting and testing one is for admins only,
+because the poll sends the stored secret to the URL.
+
+**The request.** At each poll Plexus sends `GET <URL>` with `Accept:
+application/json`. `{address}` and `{hostname}` in the URL are replaced by
+the device's address and name, so one poller reads the same API on many
+devices (`https://{address}/api/v1/status`); a URL without them gives every
+device the same answer, and is fetched once in 20 seconds and shared. Every
+request passes the outbound address check (cloud metadata addresses are
+always refused, and a private address only when `APP_SSRF_BLOCK_PRIVATE` is
+set; see [webhooks.md](webhooks.md#outbound-address-check)), goes to the
+address that check approved, follows no redirect, reads at most 1 MiB and
+waits at most **Timeout (seconds)** (1 to 30, default 10). The TLS
+certificate is verified unless **Verify the TLS certificate** is off.
+
+**The secret.** **Secret** is sent in **Secret header** (`Authorization`
+unless you name another, such as `X-API-Key`) exactly as typed, for example
+`Bearer <token>`. It is stored encrypted and never shown again: the form
+shows dots, which keep it; an empty field removes it. Changing the URL's
+scheme, host or port, the header, the TLS check, or (for a URL with
+`{address}` or `{hostname}`) the devices and groups asks for the secret
+again, so it cannot be sent somewhere new without being typed. It is
+removed from every error kept or logged.
+
+**Value mappings** are a JSON list of at most 50 entries, each
+`{"path": "$.system.cpu", "metric_name": "api_cpu", "label": "CPU", "type": "gauge"}`:
+
+| Key | Meaning |
+|---|---|
+| `path` | Where the value is: `$` (optional), then `.name` or `["any name"]` for an object member and `[0]` for a list item (`[-1]` the last). One `[*]` reads every item of a list (or member of an object) as a row, at most 200 |
+| `metric_name` | Lower-case letters, digits and underscores, starting with a letter, at most 48, once per poller; stored as `custom_<metric_name>` |
+| `label` | Shown in the metric pickers and on the device page |
+| `type` | `gauge`: the number (a JSON true / false is 1 / 0, a numeric text its number); `counter`: its change per second between two polls (from the second poll on; a drop is a reset); `text`: the text, shown on the device page, no metric |
+| `label_path` | For a `[*]` path: where each row's name is inside the item (`name`); else the row is its index or member name |
+| `aggregate` | For a `[*]` path: what an alert rule compares, `max` (default), `min`, `sum` or `avg` of the rows; a chart shows each row |
+| `transform` | Arithmetic on `x` for a gauge or counter (`x / 1024`), as for custom OIDs |
+
+**Which devices.** A poller applies only to the devices and inventory groups
+it is assigned to (at least one). A device reads at most 10 pollers and 100
+of their values, pollers in the order they were made, all at once. A metric
+name a custom OID of the device already read, or an earlier poller, took is
+skipped. Devices polled by a [remote poller](remote-pollers.md) are not
+read: the secret stays on the central server.
+
+**When it fails.** A refused address, a timeout, an answer that is not
+2xx or not JSON adds no value and never fails the device's poll; a path that
+finds nothing gives no value, so a rule on it neither fires nor resolves.
+The list shows **last fetch ok** or **last fetch failed** with the reason
+(kept in memory, since the server started). **Test** fetches a saved
+poller's URL once for a device you pick and shows what each path found (a
+counter's count, not its rate) without storing anything.
+
+API: `GET /api/rest-pollers`, `GET /api/rest-pollers/{id}` (monitoring; the
+secret is never returned, only `has_secret`); `POST /api/rest-pollers`,
+`PUT|DELETE /api/rest-pollers/{id}` and `POST /api/rest-pollers/{id}/test`
+(`{"host_id": 1}`) for admins.
+
+### MIBs and the SNMP walk
+
+**MIBs** (on **Configure > OID Profiles**) lists the uploaded MIB modules.
+An admin uploads one with **Upload a MIB file** (one module per file, at
+most 2 MB, SMIv1 or SMIv2 text as vendors publish it); its objects are then
+found by name in the profile form's **Find an OID by name** (**Add** puts
+the object in the mappings: a column as a table entry, an object with
+named numbers as an enum), accepted by name in an entry's `oid` and
+`label_oid`, and named in the walk. Uploading a module again replaces it.
+The standard roots (`iso`, `internet`, `mib-2`, `enterprises` and the MIB-2
+groups) are known; a module that hangs objects from another module's
+object needs that module uploaded first: the upload says which parents it
+could not find and leaves their objects out. Deleting a MIB leaves the
+profiles as they are (they keep the numeric OIDs).
+
+**SNMP walk** (admins) walks a subtree of one device from the Plexus
+server with the device's SNMP settings (its own profile, else its group's)
+and lists each OID, its value, the name of the uploaded MIB object it is
+an instance of and, for an enum, the value's name: a way to find the OID of
+a value to poll. Enter a numeric OID or a MIB object name and **Max rows**
+(1 to 1,000, default 200). A device behind a remote poller may not answer
+the server; walk it from where it is reachable with another SNMP tool.
 
 ### Hardware module health
 
@@ -549,6 +1043,53 @@ IP SLA probes the same way as the OSPF neighbors:
 Limits: the memory of the neighbors seen is kept in the database and
 survives a restart, as for OSPF. IPsec tunnels are read on their own, see
 [Cisco IPsec tunnels](#cisco-ipsec-tunnels).
+
+### IP SLA statistics and sensor readings
+
+Besides the state checks above (`ip_sla_down`, `temperature_alarm`), the
+SNMP part of every poll reads the numbers behind them and stores them as
+series, charted on the device page's **Overview** (**IP SLA operations**
+and **Sensors**, one line per operation or sensor, shown only when the
+device has them) and open to [alert rules](#alert-rules-configure--rules-kind-metric-rules):
+
+- **IP SLA** (Cisco IOS, IOS XE, NX-OS, IOS XR, ASA, FTD; CISCO-RTTMON-MIB):
+  for each running operation the result of its latest operation. A UDP
+  jitter operation gives the round-trip time (the average of its packets),
+  the jitter (`rttMonLatestJitterOperAvgJitter`), the loss (packets lost
+  either way or missing, over the packets sent) and the MOS of a codec
+  operation; microsecond precision is converted to ms. Any other operation
+  (ICMP echo, UDP echo, TCP connect, HTTP, DNS ...) gives its completion
+  time as the round-trip time, and loss 0 when it completed (also over its
+  threshold) or 100 when it timed out or failed. An operation stopped or
+  not yet run is left out. At most 100 operations per device.
+- **Sensors**: every temperature (°C), voltage (V, AC or DC) and current
+  (A) sensor with status ok, its value scaled by the sensor's own scale and
+  precision. Cisco: CISCO-ENTITY-SENSOR-MIB, else ENTITY-SENSOR-MIB
+  (RFC 3433); any other SNMP platform (Arista, PAN-OS, HPE Aruba ...):
+  ENTITY-SENSOR-MIB. At most 200 sensors per device.
+
+| Series (labels `index`, `name`) | Rule metric (one per device) |
+|---|---|
+| `ip_sla_rtt_ms` | `ip_sla_rtt_max_ms`: the slowest operation |
+| `ip_sla_jitter_ms` | `ip_sla_jitter_max_ms`: the highest jitter |
+| `ip_sla_loss_pct` | `ip_sla_loss_max_pct`: the highest loss |
+| `ip_sla_mos` | `ip_sla_mos_min`: the lowest MOS (use `<`) |
+| `sensor_temperature_c` | `sensor_temperature_max_c`: the hottest sensor |
+| `sensor_voltage_v` | `sensor_voltage_min_v`, `sensor_voltage_max_v` |
+| `sensor_current_a` | `sensor_current_max_a` |
+
+The rule metrics are also stored as series, so the rule **Test** replays
+them. A rule fires on the device's worst item; the alert names the rule,
+not the operation or sensor (the chart shows which). A poll that did not
+read the table neither raises nor resolves a rule's alert. Remote pollers
+read and send them too.
+
+Limits: an operation or sensor is one series per name, so renaming an IP
+SLA tag starts a new line. A device that answers the table empty is not
+asked again for an hour (kept per server process). Not read: the ICMP
+jitter table (an ICMP jitter operation gives its completion time and loss
+only), Juniper and Fortinet sensor readings (no ENTITY-SENSOR-MIB), and
+optical power (see [Optics](#optics)).
 
 ### Cisco IPsec tunnels
 
@@ -839,6 +1380,8 @@ here.
 | Cisco IOS / IOS XE host (`cisco_ios`, `cisco_xe`) | `show ip dhcp pool` in the SSH part of the poll: the same session as the VPN and route reads, every **CLI read interval** (`cli_poll_interval_seconds`), never a second session | Size = `Total addresses` less `Excluded addresses`, used = `Leased addresses` (Cisco's free count is total - (leased + excluded)) |
 | Meraki appliance | `GET /devices/{serial}/appliance/dhcp/subnets` in each collection, one call per appliance network (the warm spare primary) | `usedCount` + `freeCount`, per subnet and VLAN |
 | OPNsense firewall | The DHCPv4 ranges of the `config.xml` it downloads (ISC, Kea, Dnsmasq) with the leases it collects | The range's addresses; used = its leases that are not free, expired or released |
+| Cato account | Each collection (with **Site and network configuration** or **Remote users** on): every site network range whose DHCP type is **DHCP range**, and every IPv4 VPN pool (the dynamic IP allocation ranges and the default remote user range) when the users were collected; stored as the scopes of the account's IPAM DHCP server, provider **Cato** (see [Cato topology](cato-topology.md#addresses-in-use-in-ipam)) | A site range's first to last address, used = that site's known hosts (DHCP leases, reservations, hosts seen in the last 7 days) and static hosts inside it; a VPN pool's network less its network and broadcast addresses, used = the connected remote users and SDP static IP allocations inside it |
+| Appgate SDP collective, Cisco FMC, Palo Alto Panorama, Meraki client VPN | Each collection that read who is connected: every IPv4 VPN address pool (Appgate IP pools, FTD address pools, GlobalProtect pools of a box whose firewalls were all read, MX client VPN pools of a network whose clients were read); stored as the scopes of the source's IPAM DHCP server, provider **Appgate SDP**, **Cisco FMC**, **Palo Alto Panorama** or **Meraki** (see the [Appgate](appgate-topology.md#addresses-in-use-in-ipam), [FMC](fmc-topology.md#addresses-in-use-in-ipam), [Panorama](panorama-topology.md#addresses-in-use-in-ipam) and [Meraki](meraki-topology.md#addresses-in-use-in-ipam) guides) | The pool's range inside its network, else its network less its network and broadcast addresses; used = the connected users' tunnel addresses inside it (Meraki: the online clients inside it) |
 | IPAM DHCP server (Kea, Windows, Infoblox) | The scopes each sync stores | The scope's total and used counts |
 
 SNMP is not used for Cisco: CISCO-IETF-DHCP-SERVER-MIB is a draft-based
@@ -846,8 +1389,15 @@ MIB most IOS XE releases do not implement, while the command answers on
 every IOS / IOS XE DHCP server. A device that refuses the command (`%
 Invalid input`) keeps its stored pools; one with no DHCP server has none.
 Pools of more than 16,777,216 addresses (IPv6) are not tracked. Cato
-exposes its sites' DHCP ranges but no lease counts (see the [coverage
-matrix](vendor-monitoring-coverage.md)).
+reports no lease counts: a Cato range's use is counted from the hosts the
+collection read (at most 1000 known hosts a site), and which addresses of
+a VPN pool Cato hands out is not documented, so a pool's size is taken to
+be its usable addresses (not checked against a live account; see the
+[coverage matrix](vendor-monitoring-coverage.md)). Appgate, FMC, Panorama
+and Meraki report no pool use either: it is counted from the connected
+users the collection read, so a user it did not read (an Appgate user past
+the 500 access details, the users of an FMC headend that did not answer)
+counts as free.
 
 **Levels** (Settings > Monitoring):
 
@@ -868,7 +1418,7 @@ A Cisco pool's alert is a built-in check of the poll: raised (and counted
 again) at each CLI read while the pool stays at its level, cleared by the
 first CLI read that finds it lower or gone; a poll that did not read the
 CLI changes nothing. Alert suppressions of the metric `dhcp_pool` apply. A
-Meraki, OPNsense or IPAM pool alerts once per level it enters, through the
+Meraki, OPNsense, Cato or IPAM pool alerts once per level it enters, through the
 path of the collected entities: a monitoring alert on its inventory host
 when it has one (a Meraki appliance or OPNsense firewall matched to a
 host), otherwise straight to the notification channels; host or global
@@ -902,9 +1452,9 @@ not inventory hosts: each is listed under its controller.
 
 | Source | How | Per AP |
 |---|---|---|
-| Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`; `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
-| ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
-| Meraki MR | The Meraki collection, two organization calls (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour |
+| Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`, `bsnAPIfOperStatus` (radio on or off); `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
+| ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioType` (band), `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
+| Meraki MR | The Meraki collection, five organization calls and one per network with an RF profile in use (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour, the bands set to **Off** on the AP, turned off by its RF profile or down by their radio status |
 
 **Which hosts are asked.** A host whose category is `wlc`, whose device
 type is `cisco_wlc`, `cisco_wlc_ssh`, `cisco_xe` or `aruba_os`, or that
@@ -927,6 +1477,19 @@ the AP's row in the database, so a restart forgets nothing. An AP absent
 from every read for 7 days is forgotten, and an AP that was disabled or
 never joined is forgotten when it leaves the controller.
 
+**Radios that are off.** A radio that is off shows as "2.4 GHz: off" and
+has no utilization: the value its source may still report is left out of
+**Busiest radio**, the history and the utilization alert.
+
+| Source | A radio reads off when |
+|---|---|
+| Cisco | `bsnAPIfOperStatus` is down: an operator disabled the radio or its band, or it is not running |
+| ArubaOS | its channel is 0. `wlsxWlanRadioTable` has no status column, so a radio turned off that keeps a channel shows as before |
+| Meraki | a person set it to **Off** for that AP (**Wireless > Radio settings**), or the AP's RF profile turns its band off: the profile's band selection leaves the band out, for all SSIDs or for every enabled SSID, or the profile's radios do not transmit (the built-in profiles turn none off); or Meraki reports the radio down: disabled, switched off by its radio management, failed, or with no SSID to broadcast. That status is a beta read: without early API access, such a radio shows as before |
+
+When the source does not say (a controller that does not answer
+`bsnAPIfOperStatus`, a refused Meraki call), the radio shows as before.
+
 | Alert | When | Severity | Resolves |
 |---|---|---|---|
 | `wireless_ap_down` (one per AP, key `<host>:wireless_ap_down:<MAC>`) | an AP that was joined is down or absent | warning | at the first read that lists it joined or disabled, or when it is forgotten |
@@ -943,6 +1506,19 @@ tracker](#down-root-cause-of-collected-entities) and the Meraki alerts
 already): delivered when the condition starts, as a monitoring alert on
 the matched inventory host if any, else to the notification channels.
 
+**Client search.** **Monitoring > Devices > Wireless clients**
+(`/monitoring/devices/clients`, monitoring read) searches the Meraki wireless
+clients; the search text is in the URL (`?q=`), and a blank search shows the
+newest 200. Each row has the client, the AP it last used (its name opens the
+AP's detail), SSID, network and VLAN, signal, failed joins over 24 hours with
+the latest one, the switch and port it was found on, and when it was last
+seen. **Not read** (failures), **Not reported** (signal) and **Not found**
+(wired port) mean unknown, never zero; **None** means the failures were read and
+there were none. An account limited to some inventory groups is told it
+sees no Meraki clients.
+
+The API behind it, `GET /api/monitoring/wireless/clients?query=&limit=`, lists the wireless clients (on an SSID) of the Meraki collection, found by MAC (any format), IP address, client name, AP name or port, newest first. Each carries the AP it last used (with that AP's state) and, when MAC tracking learned the MAC on a switch access port, that wired port. `signal_dbm` is the client's signal strength in dBm (rssi, the last hour's average) from Meraki's organization signal quality by client read (`wireless/devices/signalQuality/byClient`, beta, needs `wireless:telemetry:read`; collected with the wireless reads, so with **include wireless** on). A client missing from it, or an organization without early API access, shows empty (unknown, never 0), and a collection without a reading clears the old one. `failures` counts the client's failed `association`, `authentication` (802.1X or key) and `dhcp` steps over the `window_hours` (24) before `read_at`, with the latest failure in `last` (`step`, Meraki's `type` text, which says whether it was 802.1X, and `at`, UTC); it comes from each wireless network's failed connections read (`wireless/failedConnections`, needs `wireless:telemetry:read`; with **include wireless** and **include clients** on). Zeros mean the network was read and the client had no failure; `failures` empty means it was not read (option off, refused, or no wireless product on the network), so it is unknown. DNS failures are not counted, and a device that only ever failed and so is not in Meraki's client list is not listed. A Meraki client belongs to an organization, not a host: a caller limited to some inventory groups sees none. Controller APs (Cisco, Aruba) report client counts only, so they list no clients.
+
 **Settings** (Settings > Monitoring): **Wireless access points**
 (`wireless_health_enabled`, on; off: no read, and the controllers' open
 wireless alerts resolve), **Wireless read interval** (`wireless_interval_seconds`,
@@ -955,29 +1531,40 @@ alert** (`wireless_down_summary_min`, 5).
 (APs down), `wireless_clients` (clients of all APs), and
 `wireless_max_channel_util` (the busiest radio), at each wireless read.
 
-**Where to see it.** Monitoring > **Wireless**: the controllers with their
+**Where to see it.** **Monitoring > Devices > Wireless**: the controllers with their
 AP and client totals, the AP table with state, clients, channel and
-utilization per radio, filtered by controller and state; a row opens the
-AP's client and utilization history and its uptime and outages over 30
+utilization per radio, filtered by controller and state (`?controller=`,
+`?state=`, `?q=` in the URL), and under each AP's state why it is down or
+busy: what the controller reports and since when, or the channel
+utilization or client count against its threshold, and whether an alert is
+open. A controller's name opens its device page. A row opens the AP's
+detail, at its own URL (`?ap=<id>` on the Wireless tab or the controller's
+device page): its state and why, its controller's device page, its alerts
+(its own down, channel utilization and clients alerts by their keys,
+`?subject_kind=ap&subject_ref=<id>`, not a search for its name),
+its client and utilization history and its uptime and outages over 30
 days. A controller's device page lists its APs. An AP that left its
 controller can be forgotten (monitoring write access). A sample per AP and
 read is kept for the monitoring **Retention** days, the state changes (the
 uptime and outages) for the SLA retention.
 
 **Cost.** A read of a Cisco controller is three walks (name, operation
-and admin status) and five of the radio and join columns, plus three
-every 6 hours; Aruba one plus five, plus three. A non-controller costs one
+and admin status) and six of the radio and join columns, plus three
+every 6 hours; Aruba one plus six, plus three. A non-controller costs one
 walk of each name column a day. Per AP and radio each walk returns one
 row, so a controller with 1,000 APs is about 10,000 rows per read.
 
 Not covered: rogue AP detection, interference (non-Wi-Fi utilization is
 read from Meraki but not alerted), an AP map overlay on the topology,
-Aruba Instant (virtual controller) and Aruba Central, 6 GHz radios of
-Aruba controllers (the band is told from the channel number; a 6 GHz
-channel reads as 2.4 or 5 GHz), AP software versions. The OIDs were
+Aruba Instant (virtual controller) and Aruba Central, AP software
+versions. The band of an Aruba radio comes from `wlanAPRadioType` (6 GHz
+is `dot11ax6ghz`); a controller that does not answer it, or answers
+`dot11ag`, has it told from the channel number, and a 6 GHz channel then
+reads as 2.4 or 5 GHz. The OIDs were
 checked against the MIB texts (AIRESPACE-WIRELESS-MIB,
-CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB; `wlanAPStatus` up(1) / down(2) from
-the ARUBA-TC values seen in vendor community answers, not the TC text),
+CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB, the radio types of ARUBA-TC;
+`wlanAPStatus` up(1) / down(2) from the values seen in vendor community
+answers, not the TC text),
 and the Meraki fields against the Dashboard API reference; nothing was
 checked against a live controller or organization. Which AIRESPACE tables
 a given 9800 release answers is not confirmed (Cisco documents
@@ -1003,9 +1590,10 @@ read before:
   polices;
 - whether the class is a priority class (below).
 
-**Where to see it.** The **QoS** tab of the device page lists the classes
-per interface and direction, nested classes under their parent class, with
-their state at the last read; selecting a class shows its history over the
+**Where to see it.** On the device page's **Interfaces** tab, **Errors and
+QoS by interface** names each interface's policies and its dropping classes;
+an interface's detail lists its classes per direction, nested classes under
+their parent class, with their state at the last read; selecting a class shows its history over the
 page's time range (offered, transmitted and dropped rates, and the drop
 %). **Monitoring > Capacity** lists the 20 classes dropping the most across
 the devices you may read (**Top Dropping QoS Classes**).
@@ -1035,8 +1623,9 @@ resolves at the first read where the class drops below its threshold, or
 is no longer in the policies; a read with no rate for the class (its first
 read, a counter that went back after a reload or `clear counters`), or one
 where it still drops past its threshold while its consecutive-read count
-builds again, keeps it as it is. Suppressions and maintenance windows apply
-to the `qos_class_drops` metric as to any other. The consecutive-read counts
+builds again, keeps it as it is. Alert suppressions apply to the
+`qos_class_drops` metric as to any other; a maintenance window does not
+silence it (maintenance windows gate changes, not alerts). The consecutive-read counts
 and the counters of the last read are kept in the database with the other
 health memory (table `health_memory`): after a restart the first read has
 its rates and an open alert carries on, neither resolved nor raised again.
@@ -1045,7 +1634,7 @@ global poll interval) is not used: the first read after a long downtime has
 no rate rather than one averaged over the downtime.
 
 **Alert rules.** Two whole-host metrics are available to alert rules
-(**Configure > Alert Rules**): `qos_drop_pct_max`, the highest drop % of
+(**Configure > Rules**): `qos_drop_pct_max`, the highest drop % of
 any class but `class-default` at the read, and `qos_priority_drop_bps`,
 the drops of the priority classes in bits per second. They have a value
 only at the polls that read QoS, so a rule's **consecutive** counts QoS
@@ -1300,6 +1889,160 @@ Limits:
   connection, a Cato site): only on other inventory hosts.
 - A host behind several root causes names those its walk back reaches.
 
+### Health reasons
+
+Each inventory host has one answer to "what state is it in, and why",
+worked out on the server (`netcontrol/host_health.py`) from what the other
+checks on this page already found. Its **reasons** are its open problems,
+worst first:
+
+| Kind | What it is |
+|---|---|
+| `host_down` | The host is down and is the root cause ([Host down and unreachable hosts](#host-down-and-unreachable-hosts)) |
+| `host_unreachable` | The host is unreachable behind the named down hosts (only the names of hosts in your groups) |
+| `vendor` | An APC UPS or Synology NAS state in fault (on battery, battery or disk problem, ...), judged from its newest state |
+| `interface_down` | A [critical interface](#critical-interfaces-and-per-interface-rules) the newest poll reads down |
+| `alert` | Any other open alert: what was measured (`value`), against what (`threshold`), since when, and the rule that raised it |
+| `sla_missed` | An SLA target at warning level or breached |
+| `certificate` | A certificate on the host expiring, critical or expired |
+| `probe` | A synthetic probe of the host that is down, slow or whose certificate expires |
+| `service` | A service down or degraded that the host, one of its interfaces or one of its probes is a member of (only a service you may read) |
+
+A reason with an open alert carries that alert's facts (`alert_id`,
+`metric`, `value`, `threshold`, `rule_id`, `rule_name`, `acknowledged`);
+the alert of a thing with its own reason (a probe's alert, the critical
+interface alert, the SLA alert) is merged into that reason, so each problem
+is listed once. `subject` names what is behind the reason
+(`{"type", "id", "name"}`: an interface, an SLA target, a certificate, a
+probe, a service or a vendor condition).
+
+The host's **state** is `down` or `unreachable` first, else `critical` or
+`warning` by its worst reason, else `ok` (an `info` reason is listed and
+leaves the host `ok`). With it come the open alert counts (`alerts_open`
+unacknowledged, `alerts_acked` acknowledged but not cleared), whether a
+suppression covers the host (`suppressed`, or the `suppressed_metrics`;
+a maintenance window that silences alerts counts) and
+the names of the maintenance windows in effect for its group.
+
+`GET /api/monitoring/hosts/{host_id}/health` returns all of it. The latest
+poll rows of `GET /api/monitoring/polls` and the Dashboard's
+`device_health` carry a `health` summary per host: `state`, `top_reason`
+(the first reason, or null), `reason_count`, `alerts_open`,
+`alerts_acked`, `suppressed` and `maintenance`. The list reads a fixed
+handful of statements whatever the number of hosts. Each alert of
+`GET /api/monitoring/alerts` carries `reason`, the facts of its own reason
+line, and `rule_name`.
+
+Plexus also keeps when a device's health changed. At the end of each poll
+sweep it compares the state of every polled device with the last one it
+stored and, when they differ, stores the change with the top reason at that
+moment (`host_health_transitions`). Polls that find the same state add
+nothing, and neither does a restart; a new top reason at the same state is
+not a change. A change is seen at the next sweep, so its time is that of the
+sweep. Devices Plexus does not poll (monitoring mode **Source** or **Off**,
+an address awaiting confirmation) have no changes stored. They are kept as
+long as the SLA history (400 days by default; `sla_retention_days`).
+
+The device page's **Overview** shows them as **Health over the last ...**,
+one bar over the time range chosen at the top of the page (1 hour to 30
+days, ending now): each stretch is coloured by the state the device was in (**OK**,
+**Warning**, **Critical**, **Unreachable**, **Down**) and holds the top
+reason it began with on hover. The bar opens with the state the device was
+in just before its left edge, so a day that starts in the middle of an
+outage starts red. **No history** is time before the first stored change
+(or the whole bar, when none is stored yet); **Not tracked** is time after
+the device left polling (monitoring mode **Source** or **Off**, an address
+awaiting confirmation, or polling turned off for Plexus), as no
+change is stored then and its last state is not drawn as still holding.
+`GET /api/monitoring/hosts/{host_id}/health-history?hours=24` returns it
+(`monitoring` feature, follows the host's object scope; `404` for an
+unknown host or one outside it; `hours` 1 to 720): `start`, `end`,
+`polled`, `tracked_until`, `state_at_start`, `reason_at_start` and
+`changes` (`at`, `old_state`, `new_state`, `reason`). A reason that names a
+service you may not read (every member on a host in your groups) keeps its
+kind and severity and loses the service's name.
+
+The [Dashboard](dashboard.md)'s **Network Health** panel draws the same
+history for all the devices you may read: the percentage healthy now and over
+time. `GET /api/monitoring/health-trend?hours=24` returns it. Its **Site
+Health** and **Device Type Health** panels draw the roll-up below by site and
+by device type, with each one's trend and flagged devices.
+
+The same history rolls up by inventory group, by site and by device type.
+`GET /api/monitoring/health-rollup?by=group&hours=24` (`by` is `group`,
+`site` or `device_type`, `hours` 1 to 720; `monitoring` feature) returns one
+bucket per group, site or device type, worst first: `hosts`, `current` (devices per state now: `ok`,
+`warning`, `critical`, `unreachable`, `down`; `unknown` is a device with no
+change stored yet), `worst` (the worst state now),
+`seconds` (device time in each state over the window) and `share` (those as
+a percentage of the device time whose state is known; null when none is),
+`points` (the bucket's trend, as the network health trend's) and `flagged`
+(the devices not `ok` now, worst first: `host_id`, `hostname`, `ip_address`,
+`state`, `since`, and the `reason` stored when the state began, a service you
+may not read unnamed).
+A device with no site is one bucket named **No site**. A device type's bucket
+has the stored type, such as `cisco_ios`, as its `id` and `name`. A device counts from
+its state at the start of the window, or from its first stored change, and
+only while Plexus polls it: a device in monitoring mode **Source** or
+**Off**, or with an address awaiting confirmation, is left out. You see only
+the devices of the groups and sites you may read, so a bucket's counts and
+its worst state are those of your devices, not the whole group's.
+
+#### What to check
+
+Every alert type, built-in syslog and trap rule and built-in poll check
+has an entry in one server catalog (`netcontrol/alert_guidance.py`): what
+it means, its likely causes, what to check next and the device page tab
+that shows it. The alert page shows it as **What to check**, and each
+reason in the device page's health header opens it. The alert detail and
+each reason of the host health answer carry it as `guidance` (`{key,
+title, description, causes, checks, tab}`); each alert of the list carries
+`guidance_key`, an entry of `GET /api/monitoring/alert-guidance`. The MCP
+`list_alerts` tool gives each row a `guidance_key` and each page a
+`what_to_check` map of those entries.
+
+#### Run the show commands of an alert
+
+The alert page of a device has a **Show commands** section for users with
+the `jobs` feature. It lists the read-only commands that collect the
+evidence of this alert on this device type: CPU processes for a CPU alert,
+the interface and its optics for a link alert, the BGP summary and routes
+for a lost peer, and in most cases the device's log last. An alert about one
+interface puts its name in the command.
+
+**Run Show Commands** (needs `jobs.write` and write access to the device)
+signs in with the **Credential** chosen, or the **Default Credential**, and
+runs them. One run of an alert goes at a time. Each run stays in the list
+with its time, who ran it and its status; **View Output** shows what the
+device answered. The output is kept as long as the alert and deleted with
+it. Secrets in it are masked as in
+[Show commands](command-runner.md#reading-the-output).
+
+Only commands on the device type's
+[allow list](command-runner.md#what-may-be-sent) are sent, never in
+configuration mode. The section says so when there is none: the alert is
+about something no show command answers (a device down, a certificate), or
+the device has no command line.
+
+**When the alert is raised.** The state that raised an alert is often gone by
+the time someone looks. Turn on **Settings > Monitoring > Alerting and
+escalation > Run show commands when an alert is raised**
+(`alert_commands_on_raise`, off by default) and Plexus runs them itself for
+each new alert, at least as severe as **Run them for**
+(`alert_commands_min_severity`: `critical`, the default, `warning` or
+`info`). Such a run is listed as **Plexus, when raised**.
+
+- Plexus signs in with its service credential (**Settings > Authentication**), and
+  only to an address an admin set or confirmed. When it could not, the run is
+  listed as skipped with the reason.
+- A new alert runs them once. The same alert seen again, or reopened within
+  its cooldown, does not.
+- A burst of alerts is limited: 4 devices at a time, at most 50 runs at work
+  or waiting, and 3 runs a device in 10 minutes. An alert over the limit gets
+  no run (the server log says so); run it from its page.
+- Devices only a [remote poller](remote-pollers.md) can reach answer "No
+  answer over SSH".
+
 ### Down root cause of collected entities
 
 The entities the integrations collect (Meraki, Cato, AWS, Azure, GCP, FMC,
@@ -1402,7 +2145,7 @@ cloud accounts' discovery) is running is skipped. A read that fails (rate
 limit, refused key, API unreachable) is logged once and backs off,
 doubling up to 15 minutes (an hour for a refused key). A single call
 refused for lack of permission is one warning and the rest of the read
-applies. **Integrations and cloud** under [Availability](#availability)
+applies. **Availability & SLA > Integrations** (see [Availability](#availability))
 shows, per source, its last full collection and last status read.
 
 ### Cost of the health reads
@@ -1488,7 +2231,7 @@ at the first poll below its threshold.
 
 The same poll also reads the firewall's VPN byte counters (when the
 source's **VPN tunnels** option is on) and stores the traffic rate of each
-tunnel since its previous reading, under the tunnel's integration entity
+tunnel since its previous reading, under the tunnel's row on Integrations
 (see [Tunnel traffic](opnsense-topology.md#tunnel-traffic)). So a tunnel
 of a firewall in the inventory gets a traffic sample every poll, not
 only every collection.
@@ -1500,15 +2243,147 @@ an IDS alert reaches Plexus within one poll interval.
 
 ## Using the Monitoring page
 
+### The tabs at a glance
+
+A tab that groups several views has a row of sub-tabs; each view opens with
+a line that says what it shows.
+
+| Tab | Sub-tabs (path) | What it shows |
+|---|---|---|
+| **Devices** | **Devices** (`/monitoring`), **Wireless** (`/monitoring/devices/wireless`), **Wireless clients** (`/monitoring/devices/clients`), **Certificates** (`/monitoring/devices/certificates`) | Each inventory device with its latest poll ([Devices](#devices)); the access points of the wireless controllers ([Wireless access points](#wireless-access-points)) and a search over the Meraki wireless clients; the TLS certificates of the inventory ([Certificates](#certificates)) |
+| **Alerts** | none: one list (`/monitoring/alerts`; one alert at `/monitoring/alerts/<id>`) | What is down right now, then every alert: raised on inventory devices by the polls, the alert, syslog and trap rules, on probes and path tests, and by the integrations, the alerts Meraki, Cato, AWS and Azure report and the Cato checks included; the **Source** filter keeps one kind ([Alerts](#alerts), [Vendor alerts](#vendor-alerts)) |
+| **Events** | **Syslog & traps** (`/monitoring/events`), **Security (IDS)** (`/monitoring/events/security`) | The syslog messages and SNMP traps received, as they arrived ([Events](#events)); the intrusion detection events of OPNsense firewalls and Cato ([Security](#security)) |
+| **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
+| **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
+| **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
+| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
+
+**Events, Security and Alerts.** **Syslog & traps** lists every message and
+trap as it arrived, most of which raise nothing; **Security (IDS)** lists
+what intrusion detection reported; **Alerts** lists only what a check or a
+rule turned into an alert, whatever its source. **Alerts and the Dashboard.**
+The Dashboard's **Needs attention** counts what is wrong right now (devices
+unreachable, interfaces down, sites or tunnels down on an integration),
+whether or not it raised an alert; **Alerts** repeats those counts above its
+list as **Right now**, so a long list of interfaces down on the Dashboard is
+not missing from Monitoring. **Availability and SLA.** **Devices** and
+**Integrations** are the history of up and down; **SLA** compares the
+measured figures with the targets set under **Configure > SLA Targets**.
+
+### From a list to the device and why it is flagged
+
+Every list on these tabs, on the Dashboard and in the topology map's
+details pane works the same way:
+
+- **One click to the device.** Wherever an inventory device is named (a
+  row, a tile, a legend, a detail) its name is a link to its
+  [device page](#the-device-detail-page). The link's text is the device's
+  name, else its address.
+- **Each row says why.** A row listed because something is wrong carries
+  one line under its state: what was measured, against what, since when and
+  what raised it (`CPU high · cpu_percent 93 against 85 · raised by alert
+  rule "Branch CPU high"`). A device's line is its worst
+  [health reason](#health-reasons), with how many more it has; an access
+  point, certificate, integration entity, probe, path test, service, SLA
+  target, capacity estimate, DHCP pool or QoS class writes its own.
+- **Everything has a detail with its own address.** A monitored thing that
+  is not an inventory device opens a detail with the same parts: its state,
+  why, its history, the alerts raised about it and the inventory device it
+  belongs to (a link). The detail is a parameter of the list's address, so
+  it can be bookmarked or sent, and **Close** returns to the list.
+- **Counts open what they count.** A number in a summary strip or a tile
+  (**IF Down**, **Open Alerts**, a Dashboard **Needs attention** row, a
+  rule's **N open**) opens the list filtered to those rows.
+- **Back works.** Filters, sort, period and page are kept in the address,
+  so **Back** from a device page or a detail returns to the same list.
+- **Keyboard.** A clickable row opens with Enter or Space; a link inside it
+  opens its own target.
+
+| From | A click opens | Its detail's address |
+|---|---|---|
+| **Devices** card | The device page; the alert count opens **Alerts** filtered to the device | `/devices/<id>` |
+| **Devices > Wireless** access point | Its detail (history, why, alerts, controller) | `?ap=<id>` |
+| **Devices > Wireless clients** row | No detail of its own: the AP name opens the AP's detail, the switch name its device page | `/monitoring/devices/wireless?ap=<id>`, `/devices/<id>` |
+| **Devices > Certificates** certificate | Its detail (chain, why, alerts, device) | `?cert=<key>` |
+| **Alerts** row | The alert page: its device, what raised it, **What to check** | `/monitoring/alerts/<id>` |
+| **Events** message or trap, **Security (IDS)** event | Its detail; the sender opens its device page, the alert it raised its alert page | `?event=<id>` |
+| **Availability & SLA > Devices** or **SLA** row | The device's outages and state changes, or its SLA figures | `?host=<id>` |
+| **Availability & SLA > Integrations** row | The entity view | `?entity=<key>` |
+| **Services**, **Probes**, **Path tests** row | The service's, probe's or test's detail | `?service=`, `?probe=`, `?path_test=` |
+| **Capacity** estimate, interface estimate, DHCP pool, QoS class | The metric's chart on the device page, the interface's detail, the pool's history, the interface's detail | `/devices/<id>?metric=`, `/devices/<id>/interfaces?if=<name>`, `?pool=<id>`, `/devices/<id>/interfaces?if=<name>` |
+| **Configure > Rules** rule's **N open** | **Alerts** filtered to that rule | `/monitoring/alerts?rule=<id>` or `?metric=` |
+
+The device page then says, above its tabs, every open reason the device is
+flagged, each a link to what is behind it (see
+[The device detail page](#the-device-detail-page)). **Trace from here** and
+**Trace to here** in its header open the topology map's path trace with the
+device as one end ([The URL of a trace](path-trace.md#the-url-of-a-trace)).
+
+### Moved pages
+
+The Monitoring tabs and the device page were folded into fewer tabs. Every
+old address still works: it opens the new place, with its query string and
+hash kept, so a bookmark or a link in a ticket or a notification lands
+where its content went.
+
+| Old address or tab | Now |
+|---|---|
+| `/monitoring/wireless`, `/monitoring/certificates` | **Devices > Wireless**, **Devices > Certificates** (`/monitoring/devices/...`) |
+| `/monitoring/security` | **Events > Security (IDS)** (`/monitoring/events/security`) |
+| `/monitoring/sla` | **Availability & SLA > SLA** (`/monitoring/availability/sla`) |
+| `/monitoring/availability` with `?source=`, `?type=`, `?state=` or `#topology-availability` (the integrations under the devices) | **Availability & SLA > Integrations**, same filters |
+| **Availability & SLA** tables **Current state**, **Outages**, **State changes** (`?view=`) | One page per sub-tab: the state with **Outages in the last N days** under it; a row's detail holds its outages and state changes |
+| **Alerts > Vendor alerts** (`/monitoring/alerts/vendor`) | **Alerts**, **Source** filter; feed settings under **Configure > Rules**, Kind **Vendor alert feeds** |
+| **Configure > Syslog Rules**, **Alert Feeds** (`/monitoring/configure/syslog-rules`, `/alert-feeds`) | **Configure > Rules**, `?kind=syslog`, `?kind=feed`; trap rules `?kind=trap` |
+| **Configure > Graph Templates**, **Host Templates**, **Graph Trees** | **Configure > Graphs**, one section each (`#graph-templates`, `#host-templates`, `#graph-trees`) |
+| Device page **Interface Errors**, **QoS** (`/devices/<id>/errors`, `/qos`) | **Interfaces > Errors and QoS by interface**; an interface's name opens its detail (`?if=<name>`) |
+| Device page **Alerts**, **Syslog**, **Changelog** (`/alerts`, `/syslog`, `/changelog`) | **Timeline**, Kind **Alerts**, **Syslog**, **Changes** (`?kind=alert`, `syslog`, `change`) |
+| Device page **Certificates** (`/certificates`) | **Hardware > Certificates** |
+| **Devices** card buttons **Detail** and **History** | The card itself; the poll history ends the device page's **Overview** |
+
+### Configure
+
+**Configure** has five sub-tabs. **Rules** (`/monitoring/configure`) lists
+everything that raises an alert, one section per kind: **Metric rules**
+(the alert rules on polled values, below), **Baseline rules** (a polled
+value against what is normal for its hour, see
+[Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules)),
+**Running state checks** (what a device reports now against an expected
+value, see [Running state checks](#running-state-checks)), **Syslog rules** with the
+messages received ([Syslog rules](syslog-rules.md)), **Trap rules**
+([SNMP traps](snmp-traps.md)) and **Vendor alert feeds**. The **Kind**
+filter keeps one (`?kind=metric`, `baseline`, `state`, `syslog`, `trap` or `feed`). Each rule
+shows how many unacknowledged alerts it raised (**N open**), a link to
+**Alerts** filtered to them: an alert rule by `?rule=<id>`, a baseline,
+syslog or trap rule or a running state check by its alert metric (`?metric=baseline_<metric>`,
+`running_check_<id>`,
+`syslog_<key>`, `trap_<key>`); the
+list's **Rule** or **Metric** chip clears it. A rule, suppression or SLA
+target scoped to one device names it as a link to its device page.
+**Suppressions**, **SLA Targets** and **OID Profiles** follow; **Graphs**
+(`/monitoring/configure/graphs`) holds the graph templates, host templates
+and graph trees, one section each. The sub-tabs of the **monitoring**
+feature show to a user who has it, **Graphs** to one with
+**graph-templates**. The old paths redirect, query and hash kept:
+`/monitoring/configure/syslog-rules` and `/alert-feeds` to their Kind of
+**Rules**, `/graph-templates`, `/host-templates` and `/graph-trees` to their
+section of **Graphs** (`#graph-trees`).
+
 ### Devices
 
-The tiles show **Hosts**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
-**VPN Up**, **VPN Down**, **Routes** and **Open Alerts**. Each host row
-shows its last poll and its poll interval with where it comes from (own,
-group's or global; see
-[Poll intervals per group and host](#poll-intervals-per-group-and-host));
-**Detail** opens the device detail page and **History**
-lists the last 50 polls. A host reported down shows **Down**, or
+**Devices > Devices** (the page's first view). The tiles show **Devices**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
+**VPN Up**, **VPN Down**, **Routes** and **Open Alerts**; **Devices**,
+**IF Down**, **VPN Down** and **Open Alerts** open the list they count.
+Each device card shows its state, the line saying why it is flagged and
+its open alert count (a link to **Alerts** filtered to it), its last poll
+and its poll interval with where it comes from (own, group's or global;
+see
+[Poll intervals per group and host](#poll-intervals-per-group-and-host)).
+The card, or the device's name, opens the device page, whose **Overview**
+ends with the last 50 polls; **Problems only** keeps the devices whose
+state is not OK (see
+[Monitoring mode per group and host](#monitoring-mode-per-group-and-host)).
+A host reported down shows **Down**, or
 **Unreachable behind** and the down host it is behind (see
 [Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
 **Search devices…** finds hosts by hostname or IP
@@ -1519,37 +2394,221 @@ shows the progress per host. The tab refreshes every 60 seconds.
 
 ### Alerts
 
-1. Filter by **Search host, message or alert type…** (hostname, message or
-   metric), source, severity (**Critical**, **Warning**, **Info**) and
-   **Unacknowledged** / **Acknowledged** / **All**. The source list keeps
-   the alerts one integration raised: **Meraki**, **Cato**, **AWS**,
-   **Azure**, or **Integration availability** (a device, site or link that
-   an integration collects went down; see
-   [Availability](#availability)). **Route churn** shows only route table change
-   alerts; their **Route history** button lists the stored route snapshots.
+**Alerts** (`/monitoring/alerts`): one list, with no sub-tabs.
+
+**Export CSV** in the toolbar downloads `alerts.csv` with every alert the
+current filters match (state, severity, search, source, route churn, owner, and
+the device, rule or subject the page is opened for; all pages, not only the one
+shown) that you may read, newest first: id, created and last seen times,
+severity, state, device, what it is about, type, metric, message, value and
+threshold, times seen, owner, rule, and who acknowledged and resolved it and
+when (`GET /api/monitoring/alerts/export`). Text a spreadsheet could read as a
+formula is prefixed with an apostrophe.
+
+**Right now.** Above the list, while something is wrong, a summary shows the
+monitoring rows of the Dashboard's **Needs attention**, counted from the same
+data by the same code: devices unreachable, devices critical, interfaces down
+and what is down or degraded on integrations. They count what is wrong at
+this moment, whether or not it raised an alert: the interfaces down on a
+device raise one alert for the device (none when a suppression covers it),
+and an acknowledged alert leaves the default list. The interfaces down row
+follows the interface alert scope: with **Critical interfaces only** it
+counts the critical interfaces that are down and reads "critical interfaces
+down", so the unused ports of the switches are not counted
+([the count alert](#critical-interfaces-and-per-interface-rules)). Each row
+opens the list of what it counts: the devices rows **Devices** filtered to
+the devices not OK (`/monitoring?problems=1`), the interfaces row the
+devices with an interface down (`/monitoring?down=if_down`), an
+integrations row **Availability & SLA > Integrations** filtered to that
+state. The summary is
+the Dashboard's, so it shows only with the `dashboard` feature; it is left
+out when nothing is wrong or it cannot load.
+
+**Incidents.** Below **Right now**, while there is any incident, the
+**Incidents** card lists them: the alerts of one event on one line, with
+how many are open. See [Incidents](#incidents).
+
+**An empty list.** With the default **Open** filter and no other
+filter, an empty list says **No open alerts.** with **Show
+acknowledged alerts**, which switches the filter to **Acknowledged** (an
+acknowledged alert leaves the default list even while its condition lasts).
+
+**Open, acknowledged and resolved.** Every alert is in one of three states:
+
+- **Open**: raised, and nobody has acknowledged it yet. Escalation and
+  [escalation policies](alert-notification-channels.md) act on open alerts
+  only.
+- **Acknowledged**: someone is on it. An acknowledgement lasts until the
+  alert is resolved, or for a while you choose (1 hour, 4 hours, 24 hours or
+  7 days, at most 30 days through the API): when it runs out the alert is
+  **Open** again, so escalation and its policy take it up again. If another
+  alert of the same condition opened meanwhile, the old one is resolved
+  instead (`auto-resolved (acknowledgement expired)`). The check runs with
+  the escalation pass (every minute by default).
+- **Resolved**: its source saw the condition gone (**Resolved by its
+  source**), or a user clicked **Resolve**. A resolved alert cannot be
+  acknowledged again. When a user resolves an alert whose condition is still
+  there, the next check that sees it opens a new alert and sends its
+  notifications; a user's resolve sends no recovery notice.
+
+An alert can have an **owner**, the user who looks after it (**Take
+ownership**, **Clear owner**, or **Assign** to a username on its page), and
+**notes**: anyone who may change monitoring adds a note on the alert's page,
+or with an acknowledgement or a resolve; notes are kept oldest first, with
+their author and time, until the alert is removed by retention.
+
+**The alerts about one thing.** A detail's alerts link (a probe's, path
+test's, service's, access point's, certificate's or integration entity's)
+opens this list kept to the alerts about that one thing, every state, by
+its id or key, never by searching its name, so a renamed thing keeps its
+alerts and a look-alike name brings none
+(`?subject_kind=<kind>&subject_ref=<id or key>`; the chip **About: <name>**
+clears it). **Acknowledge all matching** keeps the same filter.
+
+The upgrade to this version gives every alert its state: an unacknowledged
+alert is open; an acknowledged one whose condition has not cleared and that
+no source closed is acknowledged; every other acknowledged alert is
+resolved, at the time it cleared.
+
+**Alerts with no device.** A synthetic probe or path test with no inventory
+host, a vendor alert feed entry (Meraki, Cato, AWS, Azure) that no
+inventory host matched, a service, the SLA target of an integration entity
+with no inventory device, and a Cato check finding (egress, shared hosts)
+that matches no device raise an alert with no device: the row names the
+probe, path test, feed entry, service or entity ("Probe portal-https",
+"Service Payroll", "Integration Uplink wan1 (Meraki Example)") as a link to
+where it is listed (**Services > Probes**, **Services > Path tests**, this
+list on the feed's or check's **Source**, the service, or the entity's detail
+on **Availability & SLA > Integrations**), and its page has **Open
+<subject>** in place of the device buttons and no **Suppress**. Such an
+alert is acknowledged and resolved like any other; when its source resolves
+it, the notification channels get a recovery notice, as they do for an
+alert on a device ([Routing](alert-notification-channels.md#routing)). Only
+users not limited to inventory groups see these alerts, as they are the ones
+who see the probe, the path test, the feed entry, the entity or the finding;
+a service's alert is seen by whoever sees the service (every member on a
+device of their groups). A user limited to groups gets "Alert not found"
+for one they cannot see. An alert of a probe or path test that
+has a host is on that host and follows it.
+
+1. Filter by **Search device, message or alert type…** (hostname, the name
+   of a probe, path test or feed entry, message or metric), source, severity (**Critical**, **Warning**, **Info**),
+   state (**Open**, **Acknowledged**, **Open and acknowledged**,
+   **Resolved**, **All states**) and owner (**Any owner**, **Owned by me**,
+   **No owner**). The source list keeps
+   one kind: **Devices** (raised on a device by its polls, alert rules,
+   traps and syslog), **Probes**, **Path tests**, **Saved paths**, **Watched and
+   new addresses** (see [Network tools](network-tools.md#watch-an-address)), the alerts one integration
+   raised (**Meraki**, **Cato**, **AWS**, **Azure**, or **Integration
+   availability**: a device, site or link that an integration collects went
+   down; see [Availability](#availability)), or the alerts of the **Cato
+   egress check** or **Cato shared hosts check**. A vendor feed or Cato check
+   adds its own entries under the alerts (see [Vendor alerts](#vendor-alerts)). **Route churn** shows only route table change
+   alerts; the **Route history** button of their alert page lists the
+   stored route snapshots. Select the device name in the dialog to open
+   that device's **Overview**.
    Every filter runs on the server over all alerts. The list shows 200
    alerts a page, newest first; **Newer** and **Older** move between pages.
    Every filter is kept in the page address, so a filtered list can be
-   bookmarked or shared: `q` (the search), `source` (`meraki`, `cato`,
-   `aws`, `azure`, `topology`), `severity` (`critical`, `warning`, `info`),
-   `ack` (`open`, `ack`, `all`), `churn=1` (route churn) and `host`; a value
+   bookmarked or shared: `q` (the search), `source` (`device`, `probe`,
+   `path_test`, `saved_path`, `endpoint`, `meraki`, `cato`, `aws`, `azure`, `topology`, `cato-egress`,
+   `cato-shared-hosts`), `severity` (`critical`, `warning`, `info`),
+   `ack` (`open`, `ack`, `unresolved`, `resolved`, `all`), `owner` (`me`,
+   `none`), `churn=1` (route churn) and `host`; a value
    the page does not know is ignored. A link with `?host=<id>`
    (`/monitoring/alerts?host=12`, from the topology map's
-   [Status overlay](meraki-topology.md#status-overlay)) lists that host's
+   [Status overlay](meraki-topology.md#status-overlay)) lists that device's
    alerts only, acknowledged ones included unless `ack` says otherwise;
-   click the **Host:** chip to list every host again. **Open in Alerts** on
-   an alert feed panel under [Availability](#availability) opens
-   `?source=<feed>&ack=all`.
-2. Click **Acknowledge** on an alert, or tick alerts and use **Acknowledge
-   Selected** or **Acknowledge All** (the unacknowledged alerts on the page
-   shown; with more pages, the confirmation says the alerts on the other
-   pages are not changed).
+   click the **Device:** chip to list every device again.
+2. Click **Acknowledge** or **Resolve** on an alert, or tick alerts and use
+   **Acknowledge Selected**, **Resolve Selected** (after a confirmation) or
+   **Acknowledge page** (the unacknowledged alerts on the page shown; with
+   more pages, the confirmation says the alerts on the other pages are not
+   changed). To acknowledge for a while, or with a note, use the alert's
+   page.
+3. When more alerts match than one page shows, **Acknowledge all matching**
+   acknowledges every unacknowledged alert the filters match, on every page:
+   the search, source, severity, **Route churn** and the `host` of the
+   address. With **Unacknowledged** the button and its confirmation give
+   the count; with **All** the confirmation says every unacknowledged alert
+   matching the filters; with no search and no filter it says this is every
+   open alert. The owner filter applies too. It is not offered with
+   **Acknowledged** or **Resolved**. Alerts of hosts you
+   may not change are left as they are; the message after it gives the
+   number acknowledged.
 
-A row shows the severity, **Escalated** when it was escalated, **Nx** when
-the same condition was seen N times, the host, the metric, the message,
-**Created**, **Last seen** and **Cleared** (when the condition went away),
-the rule number when a rule raised it, and **Still active** on an
-acknowledged alert whose condition is still there.
+A row shows the severity and the state (**Open**, **Acknowledged**,
+**Resolved**), **Escalated** when it was escalated, **Nx** when the same
+condition was seen N times, the subject (the device, a link to its page; a
+probe, path test or feed entry, a link to where it is listed), the metric,
+the reason line (what was measured, against what, since when and what
+raised it, as on the device page; the message when the server sends none),
+**Since**, **Last seen** and **Cleared** (when the condition went away), the
+rule that raised it (a link that opens it under **Configure > Alert
+Rules**), **Still active** on an acknowledged alert whose condition is
+still there, **Owner:** with its owner, who acknowledged it and until when,
+or who resolved it. Click the metric, or **Details**, to open the alert's page.
+
+**The alert page** (`/monitoring/alerts/<id>`) shows one alert in full:
+
+- **The header**: the severity, the state (**Open**, **Acknowledged** with
+  **Still active** while the condition is there, or **Resolved**),
+  **Escalated**, the device, the metric and the whole message. **Acknowledge**
+  (on an open alert), **Suppress** (the suppression form filled in with the
+  device and metric; see [Suppressions](#suppressions-configure--suppressions)),
+  **Route history** (a route churn alert), **All alerts of this device** (the
+  Alerts tab with `?host=<id>`), **Open device** and, on a utilization or
+  traffic alert of one interface, **Top talkers on** *interface name* (who is
+  using it: the device's **Flow** tab cut to that interface, over the
+  alert's chart window; see
+  [Who is using an interface](flow-collector.md#who-is-using-an-interface)).
+  `GET /api/monitoring/alerts/{id}` returns `interface`, the interface a
+  per-interface alert is about (null for any other).
+- **Handling**: the state in words (who acknowledged it and until when, or
+  who resolved it and when) and the owner; **Take ownership**, **Clear
+  owner** and **Assign to** a username; a **Note** box; **Acknowledge**
+  with how long (**Until resolved**, **For 1 hour**, **For 4 hours**, **For
+  24 hours**, **For 7 days**; **Acknowledge again** restarts it) and
+  **Resolve**, each keeping the note, or **Add note** alone; then the notes,
+  oldest first. Only users who may change monitoring get the buttons.
+- **What raised it**: the poller's host down or unreachable check, the alert
+  rule and its condition (only the rule number when the rule is on a group
+  you cannot see), a trap or syslog rule, the SLA evaluation, the
+  availability of a device an integration collects, or a Meraki, Cato, AWS
+  or Azure alert feed. Any other alert shows its alert type. A rule is a
+  link that opens it in its editor (`/monitoring/configure?rule=<id>`).
+- **Value over time**: the value read and the threshold when it was raised,
+  and the stored samples of the metric on the device from an hour before it
+  was raised until now (the shortest of 6 hours, 24 hours, 7 or 30 days that
+  covers it), with the threshold as a line and the moments raised,
+  acknowledged and cleared marked. A host down alert shows the ping loss. A
+  baseline deviation alert charts its metric (`baseline_cpu_percent`: CPU
+  %) with the range learned as normal for each hour shaded behind it. An
+  alert with no device, or a metric with no stored samples, says so.
+- **Timeline**: raised; each notice the
+  [notification channels](alert-notification-channels.md) sent, on which
+  channel, or the error when a channel gave up after its retries; escalated
+  and the escalation notices; last seen while it repeats; acknowledged by whom; cleared (by its source)
+  or resolved by a user, and the recovery notices. The timeline holds the notices sent since the
+  upgrade that added it (an older alert shows none); alerts with no device
+  (probes, path tests, feed entries, services, integration entities, Cato
+  check findings) have theirs too.
+- **Alert**: type, metric, value and threshold, severity (and the severity
+  before an escalation), occurrences, created, last seen, cleared,
+  acknowledged by and at, acknowledged until, resolved by and at, the owner,
+  escalated at and how many times, the rule, the id and the dedup key.
+- **Device**: the inventory name (a link to the device page), IP address,
+  device type, inventory group, [monitoring mode](#monitoring-mode-per-group-and-host)
+  (**from the group** when the group sets it), who monitors it, and, when
+  the host is linked to a device an integration collects, that device: its
+  provider, source, name, state, state since and last collection.
+- **Related**: the alerts linked to this one, the deployments within 30
+  minutes of it and the related config drift, as the device page's alert
+  correlation shows them.
+
+An alert that does not exist, was removed by retention or belongs to a host
+outside your inventory groups shows **Alert not found** with a link back to
+the Alerts tab.
 
 Alerts come from these sources:
 
@@ -1575,14 +2634,18 @@ Alerts come from these sources:
 | Route churn over the threshold between two full reads (one alert per device, resolved an hour after the last) | `route_churn` | Warning, critical at five times the threshold; see [Route table monitoring](#route-table-monitoring) |
 | A watched prefix or default route withdrawn, a watched prefix on another next hop, a mass withdrawal | `route_withdrawn`, `route_next_hop_changed`, `route_mass_withdrawal` | Critical; warning; critical; see [Route table monitoring](#route-table-monitoring) |
 | Alert rules (a rule on a per-interface metric: one alert per interface) | the rule's metric | the rule's severity |
-| SLA targets (of hosts, and of integration entities such as OPNsense gateways) | `sla_<metric>` | see [SLA monitoring](sla-monitoring.md) |
+| SLA targets (of devices, and of what integrations report, such as OPNsense gateways) | `sla_<metric>` | see [SLA monitoring](sla-monitoring.md) |
 | A configuration change of an OPNsense firewall that made a filter rule any-to-any or shadowed | `opnsense_rule_any_any`, `opnsense_rule_shadowed` | Warning, info for a redundant shadow; see [Rule change alerts](opnsense-topology.md#rule-change-alerts) |
-| Baseline deviations, Meraki alerts, Cato egress and shared host findings, integration entities | various | see the linked guides |
+| An IPAM subnet's in-use percent at or above its fill thresholds, or forecast to reach the critical one soon (one alert per subnet and VRF, on the subnet's gateway device; with none, to the notification channels only) | `ipam_subnet_full` | Warning, critical at the critical threshold (defaults 80% and 90%); see [Utilization snapshots and fill alerts](ipam.md#utilization-snapshots-and-fill-alerts) |
+| A re-import, Sync or auto-sync of a Meraki network in the AP planner added access points to a site (one alert per site, to the notification channels only: a site has no device; updated while open, resolved when the site has no new AP left) | `ap_needs_location` | Warning; see [AP planner](ap-planner.md#alert-to-the-notification-channels) |
+| A [running state check](#running-state-checks) that found another value than expected (one alert per check and device) | `running_check_<id>` | the check's severity |
+| Baseline deviations, Meraki alerts, Cato egress and shared host findings, what integrations report | various | see the linked guides |
 
 While an alert is unacknowledged, the same condition on the same host only
 raises its count and **Last seen**; a notification is sent only for a new
-alert. There is no **Resolve** button: the alerts of a poll follow the
-state the device reports.
+alert. The alerts of a poll follow the state the device reports: they
+resolve on their own, and a user's **Resolve** of one whose condition is
+still there is followed by a new alert at the next poll.
 
 - **They resolve on their own.** CPU, memory, interfaces down, VPN tunnels
   down, alert rules, hardware modules and the other polled health checks,
@@ -1592,39 +2655,122 @@ state the device reports.
   that gave no CPU or memory, no interface table, or no SSH read of the VPN
   tunnels (between SSH reads the last one counts). Restarts, HA role
   changes and route churn are events: they resolve an hour after the last
-  one. An SLA alert of a host resolves when its target is met again.
+  one. An SLA alert (of a host or of an integration entity) resolves when
+  its target is met again. A baseline deviation alert resolves
+  (`auto-resolved (back in band)`) at the first poll whose value is back
+  within its band; with no baseline for the hour (too few samples) it
+  stays open. It uses its rule's **Cooldown** and is held when
+  acknowledged, as the poll alerts are. A baseline learns from the hourly
+  metric rollups over its rule's learning window (rollups are kept 30
+  days, so a longer window learns from those 30 days), and from the raw
+  samples of the recent hours not rolled up yet. A baseline with fewer
+  samples behind it than the rule's minimum samples raises and resolves
+  nothing. A suppression of the host, of its group or of every host for
+  the metric `baseline_<metric>` (or for all metrics) holds the alert
+  back, and the alert and its notification name the host.
 - **Acknowledging holds the alert until it clears.** A poll that still sees
   the condition counts on the acknowledged alert (**Nx**, **Last seen**),
   which shows **Still active**; no new alert and no notification. Once the
-  condition clears the alert gets **Cleared**, and the next occurrence is
-  a new alert.
+  condition clears the alert is **Resolved** (it keeps **Cleared** with the
+  time), and the next occurrence is a new alert. An acknowledgement that
+  runs out first opens the alert again.
 - **Cooldown.** An alert that resolved less than the cooldown ago and comes
   back is opened again (its count goes up) without a new notification. A
   rule uses its own **Cooldown (min)**, every other poll alert the one in
   **Settings > Monitoring** (default 15). 0: a new alert every time.
+- **One open alert per condition.** A condition (its dedup key, shown on
+  the alert page) has at most one open alert, even when two pollers, or a
+  poll and a trap, report it at the same moment: the second counts on the
+  first (**Nx**) and sends no notification. The upgrade to this version
+  merges open alerts that share a key into the newest one, which keeps
+  their summed count and the earliest start; the others are closed as
+  `auto-resolved (duplicate of alert <id>)`.
 
 Meraki alerts, Cato egress and shared host findings and integration
 entities acknowledge their own alerts as `auto-resolved` when the condition
-clears. Syslog, trap and the other alerts keep the old behaviour: after you
-acknowledge one, the next occurrence opens a new alert. Baseline deviation
-alerts do not resolve on their own yet: they stay open until acknowledged.
+clears; IPAM subnet fill alerts at the snapshot pass that finds the subnet
+5 points below its warning threshold. Syslog, trap and the other alerts keep the old behaviour: after you
+acknowledge one, the next occurrence opens a new alert.
 
 **Escalation.** When **Escalation enabled** is on, an unacknowledged alert
 that is not critical becomes critical after **Escalate after (min)**,
 default 30. An alert of a rule with its own **Escalate After** (more than
 0) becomes the rule's escalation severity after the rule's wait instead.
-It is escalated once. Host unreachable alerts are never escalated.
+It is escalated once, and the escalation sends an
+[escalation notice](alert-notification-channels.md#routing) to the alert's
+channels. Host unreachable alerts are never escalated.
 
-**Muting** applies only to integration entities (sites, uplinks, tunnels,
+**Muting** applies only to what integrations report (sites, uplinks, tunnels,
 cloud links): see [Muting](meraki-topology.md#muting). For inventory hosts
 use acknowledge and suppressions.
 
-### Alert rules (Configure > Alert Rules)
+### Incidents
+
+When a site's WAN link fails, a core switch dies or the power goes, many
+devices raise alerts at once. Plexus groups the alerts of one event into one
+**incident**, so a 50-alert outage is one line and one notice.
+
+**What is grouped.** Each new alert on an inventory device is grouped when
+it is raised:
+
+- **By root cause.** A device that is down (its **Host down** alert, see
+  [Host down and unreachable hosts](#host-down-and-unreachable-hosts)), the
+  **Host unreachable** alerts of the devices behind it, and the interface
+  and routing neighbor alerts its neighbors raise about it (an interface down
+  on the link to it, a BGP or OSPF peer at its address) share one incident,
+  however far apart in time they come.
+- **By site and time window.** The alerts of the devices at one site (the
+  device's **Site** in the inventory) raised within **Incident window (min)**
+  of each other (default 10) share one incident. Each new alert keeps the
+  window open.
+
+A root cause groups under its own site, so the devices behind a hub's core
+switch at other sites join the hub's incident. A root cause with no site
+groups on its own. An alert of a device with no site and no down root cause,
+and an alert with no device (a probe, path test or vendor feed entry with no
+inventory device), is in no incident.
+
+**When one opens.** An incident opens with the second alert of a site within
+the window, taking in the open alerts of the site raised in the window, or
+with the first alert behind a down device. A lone alert stays a lone alert.
+
+**One notice.** The incident's notice replaces the notice of the alert that
+opened it: it goes to that alert's channels (its rule's, else the default
+channels), titled `[Plexus][CRITICAL INCIDENT] <title>: <n> alerts`, with a
+link to the incident page ([Notification channels](alert-notification-channels.md#routing)).
+An alert that joins an open incident sends no notice of its own, unless it
+is worse than the incident was (a critical device down joining an incident
+of warnings is notified). Recovery and escalation notices of each alert are
+sent as before.
+
+**Open and resolved.** An incident is open while any of its alerts is open
+or acknowledged, and is resolved, at the time its last alert was resolved,
+by the next escalation pass (every **Escalation check (s)**, default 60).
+Resolved incidents are removed after **Retention (days)**, as closed alerts
+are; an alert stays in its incident for its whole life.
+
+**Where to see them.** **Monitoring > Alerts** lists them in its
+**Incidents** card (**Open** or **Resolved**, with the open count), each with
+its severity (the worst of its alerts), title (`core-sw-1 down at Branch
+North`, or `Alerts at Branch North`), how many alerts on how many devices and
+since when. Each alert of the list that is in an incident has an
+**Incident <n>** link, and the alert page says **Part of incident**. The
+incident page (`/monitoring/incidents/<id>`) shows what grouped the alerts,
+the root cause device, the site, when it opened, its newest alert, when it
+was resolved, and every alert in it, newest first, each linked to its page.
+A user limited to some inventory groups sees an incident when one of its
+alerts is on a device they may read, and only those alerts and their counts.
+
+**Settings.** **Settings > Monitoring > Alerting and escalation**: **Group
+alerts into incidents** (on by default; off: every alert stands alone and is
+notified) and **Incident window (min)** (1 to 240).
+
+### Alert rules (Configure > Rules, Kind Metric rules)
 
 1. Click **+ New Rule**.
 2. Fill in **Name**, **Metric**, **Operator** (`>=`, `>`, `<=`, `<`, `==`,
    `!=`), **Value** and **Severity** (Warning or Critical).
-3. Optionally set **Scope: Group** or **Scope: Host (overrides group)**.
+3. Optionally set **Scope: Group** or **Scope: Device (overrides group)**.
    Without scope the rule applies to all hosts.
 4. Tick **Notification Channels**, or leave all unticked to use the default
    channel set.
@@ -1640,24 +2786,246 @@ use acknowledge and suppressions.
 | Hardware Modules Down | Hardware modules down (Cisco and Juniper) |
 | Route Count | Routes in the global table |
 | Uptime (seconds) | Device uptime |
+| IP SLA round-trip time, jitter, loss % (slowest or highest operation), MOS (lowest operation); sensor temperature (hottest), voltage (lowest or highest), current (highest) | The device's worst IP SLA operation or sensor; see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings) |
 | Firewall disk used %, temperature, state table entries, state table %, load average | The [OPNsense firewall metrics](#opnsense-firewall-metrics) |
 | Interface down, utilization %, bits in / out per second, errors and discards in / out per second (per interface) | One value per interface the rule selects; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
-| *label* (custom OID), one per `metric_name` of the [custom OID profiles](#custom-oid-profiles) | The value the poll read (`custom_<metric_name>`); a counter's change per second. Through the API the metric is `custom_<metric_name>`, and any other name that starts with `custom_` is refused (`400`) |
+| *label* (custom OID), one per `metric_name` of the [custom OID profiles](#custom-oid-profiles) (not a `text` entry) | The value the poll read (`custom_<metric_name>`); a counter's change per second; a table's `aggregate` of its rows (*highest row* and so on in the label). Through the API the metric is `custom_<metric_name>`, and any other name that starts with `custom_` is refused (`400`) |
 
-A rule is checked against every poll of the hosts in its scope. A rule on a
-metric the poll has no value for (for example CPU without SNMP) never fires.
+A rule is checked against every poll of the hosts in its scope. It fires
+and resolves only on a value the poll read: a rule on a metric the poll has
+no value for (for example CPU without SNMP) never fires, and neither does a
+failed poll, nor a poll without the SSH read for **Route Count** and **VPN
+Tunnels Down** or without the interface table for **Interfaces Down** (so
+`Route Count < 10` does not fire because a poll read no routes).
+
+Through the API (`POST` / `PUT /api/monitoring/rules`) a `metric` that is
+none of the metrics above, a `severity` or `escalate_to` other than
+`info`, `warning` or `critical`, and a `rule_type` other than `threshold`,
+`rate_of_change` or `no_data` are refused (`400`, the message names the
+field).
+
+**Fires on** (`rule_type`) says what a rule on a device metric judges:
+
+| Fires on | The rule fires when |
+|---|---|
+| **Value** (`threshold`, the default) | The value the poll read meets **Operator** and **Value** |
+| **Change per minute** (`rate_of_change`) | The change of the value since the previous read, per minute, meets **Operator** and **Value** (`Route Count <= -10`: the table lost more than 10 routes a minute). The first read after a restart of Plexus has nothing to compare with and judges nothing |
+| **No value read** (`no_data`) | The poll read no value of the metric: a failed poll, no SNMP answer, no SSH read. It resolves at the first poll that reads a value. Scope it to the devices that report the metric: on a device that never reads it, it fires at every poll |
+
+- **Critical level (optional)** (`critical_value`): a second level past
+  **Value** in the direction of **Operator** (above it for `>` and `>=`,
+  below it for `<` and `<=`). A value past it raises the alert at
+  **Critical**; an open alert at the rule's own severity is raised to
+  critical, with its **escalated** notice, and stays critical until it
+  resolves. Only for a rule of severity Warning or Info and one of those
+  four operators.
+- **Reset level (optional)** (`reset_value`): an open alert resolves only
+  once the value is back past this level (at or below it for `>` and `>=`,
+  at or above it for `<` and `<=`), not as soon as the trigger is false.
+  Between the reset level and **Value** the open alert stays open and no
+  new alert is raised. It must be on the clear side of **Value**
+  (`cpu >= 90`, reset 70).
+- **Held for (min)** (`duration_minutes`, 0 to 10080): the condition must
+  hold this long, from the read time of the first poll that met it, before
+  the rule fires (together with **Polls in a row**). The time it started is
+  stored, so a restart of Plexus does not start the wait again; a change to
+  the rule's condition or scope does.
+
+A rule on a per-interface metric is a plain threshold: it takes none of
+these (`400`).
+
+**More conditions (optional)** (`conditions`) combine other device metrics
+with the rule's own condition: **+ Add condition group** adds a group of
+comparisons (a metric, an operator, a value; up to 10 a group, 5 groups).
+Each group's comparisons are joined by its own **All (AND)** or **Any
+(OR)**, and the rule's own condition and its groups by the match above the
+groups. `cpu >= 80` with **All**, and a group `memory >= 90` **Any**
+`route_count < 5`, fires when CPU is high and either memory is high or the
+routes are few. Every comparison reads the same poll. A metric the poll did
+not read is unknown and decides nothing: an **All** with one part false is
+false, an **Any** with one part true is true, and otherwise the rule
+neither fires nor resolves on that poll. The alert's value is the rule's
+own metric, its text names the other values read (`Rule 'busy': cpu = 85.0
+>= 80.0; with memory = 95.0`), and past the critical level it is raised to
+critical as above. A rule with more conditions has no reset level: it
+resolves at the first poll that finds the whole condition false. A no-data
+rule and a per-interface rule take no more conditions (`400`).
+
+**Scope.** **Scope: Group** and **Scope: Device** choose the devices as
+before. **Scope: Site**, **Scope: Tag** and **Scope: Device type**
+(`site_id`, `tag_id`, `device_type`) narrow them: the rule covers the
+devices that match every one set (a device's site from its location, a
+[tag](custom-fields-and-tags.md) on the device, its device type in
+Inventory). Who matches is read once per poll cycle, so a device tagged now
+is covered from the next cycle; a device that no longer matches has its
+alert of the rule resolved at its next poll (`auto-resolved (rule
+removed)`). A rule whose site or tag was deleted covers no device; the rule
+card shows **removed site** or **removed tag**.
+
+**Schedule.** **Active on** (`schedule_days`: a weekday mask, bit 0 =
+Monday; none checked or all checked: every day), **Active from** and
+**Until** (`schedule_start`, `schedule_end`, `HH:MM`; both empty: all day;
+an end before the start runs past midnight and belongs to the day it
+starts) and **Time zone** (`schedule_time_zone`, an IANA name such as
+`Europe/Amsterdam`; empty: UTC) say when the rule is watched. Outside them
+the rule is paused: its **Polls in a row** and **Held for** start again,
+nothing new is raised, and an alert already open stays open until a poll
+inside the schedule finds the condition gone. The rule card shows the
+schedule (`Active Mon–Fri 08:00–18:00 Europe/Amsterdam`).
+
+**Test rule** (at the bottom of the form, for a device metric) replays the
+rule as it stands in the form over the stored samples of the devices in
+its scope, for the last **Test over the last (hours)** (1 to 48; samples
+are kept 48 hours), and lists when it would have fired: device, from, to
+(**still open** at the end of the window), the highest severity and the
+furthest value. It uses the levels, the reset level, **Polls in a row**,
+**Held for**, the more conditions (each read from the stored sample of
+that metric up to one and a half poll intervals before the rule metric's),
+the site, tag and device type scope and the schedule; cooldown,
+suppressions and acknowledgements are not replayed. Nothing is saved or
+raised. A rule with no scope checks at most 200 devices: narrow it to a
+group or a device for the rest.
 
 - **Polls in a row** (default 1, 1 to 100): the rule fires only when its
   condition held at that many polls in a row. The count is kept in memory:
-  after a restart of Plexus the rule waits for that many polls again.
+  after a restart of Plexus the rule waits for that many polls again (use
+  **Held for** for a wait that outlasts a restart).
 - **Cooldown (min, 0=off)** (default 15, 0 to 1440): an alert of the rule
   that resolved less than this long ago and comes back is opened again
   without a new notification.
 - **Escalate After (min, 0=global)** (0 to 1440): see **Escalation** above.
 - The rule's alert resolves at the first poll that read the value and found
-  the condition gone. Disabling or deleting a rule resolves its alerts at
+  the condition gone (with a reset level: back past it). Disabling or deleting a rule resolves its alerts at
   once (`auto-resolved (rule removed)`); a rule whose scope no longer covers
   a host resolves that host's alert at the host's next poll.
+
+### Baseline rules (Configure > Rules, Kind Baseline rules)
+
+A metric rule alerts past a fixed number. A **baseline rule** alerts when a
+polled value is unusual for its time: CPU at 70% may be normal at 02:00
+during backups and unusual at 14:00. Plexus learns, for each device the
+rule covers, the usual value and its spread for each hour of the week
+(UTC), and alerts when a poll reads outside that range.
+
+**+ New Baseline Rule** (users who may change monitoring) asks:
+
+- **Name**, and an optional **Description**.
+- **Metric**: a value each poll stores, picked from the list (CPU %,
+  Memory %, Response time, Packet loss, Route count, Interfaces up or down,
+  VPN tunnels up or down) or typed (`cpu_percent`).
+- **Severity** of its alerts (Info, Warning, Critical).
+- **Standard deviations** (default 2, above 0 up to 10): how wide the normal
+  range is, either side of the usual value. A wider range raises fewer
+  alerts.
+- **Learn from (days)** (default 14, 1 to 90): the window the range is
+  learned from. Rollups are kept 30 days, so a longer window learns from
+  those 30.
+- **Samples an hour needs** (default 100): an hour whose baseline has fewer
+  samples behind it is not read, so a new device does not alert while
+  Plexus is still learning it.
+- **Cooldown (min)** (default 30, 0 to 10080): an alert that resolved less
+  than this long ago and comes back opens again without a new notice.
+- **Scope**: an inventory group or one device (the device wins); blank
+  covers every device.
+- **Enabled**.
+
+The table lists each rule with its metric, its range (**±2 standard
+deviations**), its learning window and sample minimum, its open alerts
+(a link to **Alerts** `?metric=baseline_<metric>`; two rules on one metric
+share the count), severity and cooldown, with **Edit**, **Disable** /
+**Enable** and **Delete**. Baselines are recomputed every 6 hours for the
+metrics of the enabled rules. How the alert is raised and resolved:
+[Alerts](#alerts) (baseline deviation).
+
+**The range on charts.** The device page's **Overview** shades the range
+learned as normal for each hour behind its CPU %, Memory %, Response Time
+and Packet Loss charts, and the alert page shades it behind a baseline
+deviation alert's chart. The range is the one the alert reads: the
+weekday's own baseline for that hour when it has enough samples, else the
+baseline of that hour on any day, widened by the **Standard deviations** of
+the enabled rule that covers the device (its own rule first, then its
+group's, then one for every device; 2 when no rule covers it). A line under
+the chart says how wide the shading is and which rule it comes from. An
+hour with no baseline is not shaded, and a chart over a metric with no
+baseline has no shading.
+
+Deleting or disabling a baseline rule leaves its open alerts open until
+they are resolved by hand.
+
+### Running state checks
+
+**Configure > Rules**, Kind **Running state checks** (`?kind=state`). A
+check compares what a device reports now with the value you expect: how many
+routing neighbors are up, whether it is the active gateway, whether a route
+is there, what a show command prints, or a polled value. It runs on a
+schedule, when an alert you name is raised, or both. Where the value
+differs, the device gets an alert, which its page header shows with the
+other reasons of its state.
+
+**+ New Check** asks:
+
+- **What to read**:
+
+  | Choice | The value | Read on |
+  |---|---|---|
+  | **Routing neighbors up** | How many BGP, OSPF, IS-IS and EIGRP neighbors are up, or those of one **Protocol** (a platform whose neighbors of that protocol are not read is left out) | Every platform whose neighbors a [state capture](deployments.md#state-before-and-after) reads |
+  | **Active gateway (HSRP / VRRP)** | How many groups the device is the active gateway of; with a **Virtual address**, whether it is the active one for that address | Cisco IOS, IOS-XE, NX-OS and IOS-XR, Arista EOS, Juniper Junos, Aruba AOS-CX |
+  | **Route in the route table** | Whether the **Prefix** (or `default`) is there, through the **Next hop** and in the **VRF** when you give them | Every platform whose routes a state capture reads, up to 10,000 routes |
+  | **Lines of a show command** | How many lines of the output hold a text, or match a regular expression | Any device type that has the command on its allow list ([command runner](command-runner.md)) |
+  | **Polled value** | The newest value the polls stored (`cpu_percent`, `route_count`, `custom_<metric_name>` and others) | Every polled device |
+
+- **Expected**: **At least**, **At most**, **Exactly**, **Other than**,
+  **More than** or **Less than** a number; for a route or a virtual address,
+  there or not there.
+- **Severity** of the alert.
+- **Run every (min)** (default 15; at least 5, or 1 for a polled value; 0:
+  only on alerts).
+- **Run on alerts**: up to 10 names, separated by commas. Each is the name of
+  an alert rule, an alert's metric (such as `host_unreachable`) or its type
+  (such as `syslog`). When such an alert is raised on a device the check
+  covers, the check runs on that device at once, though not twice within a
+  minute. The alert of another check starts none.
+- **Scope**: a device, an inventory group, or every device. A device whose
+  type cannot be read this way is left out; a check that none of its
+  devices can be read for is refused.
+
+The list shows what each check reads and expects, when it runs, how many
+devices **fail**, **pass** or were **not read**, and its open alerts. The
+device counts open the results: for each device what was found, since when it
+has this result, and what started the last run. **Run now** runs the check on all its
+devices. Only the newest result of each device is kept; the alerts are its
+history.
+
+Scheduled and alert runs happen while monitoring is enabled.
+
+**Not read is not a failure.** When a device does not answer, refuses the
+command or prints something Plexus does not understand, the result is **Not
+read** with the reason: it raises no alert and resolves none. The same goes
+for a polled value when the device's last polls did not read it. One exception:
+a device that refuses a routing protocol's neighbor command does not run that
+protocol, so it counts as having no neighbors of it.
+
+**Signing in.** Every choice but **Polled value** opens one SSH session per
+device for all the checks due on it, with the service credential, and only to
+a device whose address is confirmed and whose monitoring mode is **Full**.
+Plexus does not sign in to a device a
+[remote poller](remote-pollers.md) polls: it is **Not read** (a **Polled
+value** check works there). Only read-only commands on the allow list are
+sent, and the text a device prints is not stored.
+
+**Alerts.** A failure raises one alert per check and device (metric
+`running_check_<id>`), which resolves when the check passes there. It uses
+the default **Cooldown**, is held when acknowledged, and a suppression of the
+device for that metric or for all holds it back. Changing what a check reads,
+expects or covers drops its results and resolves its alerts, and the check
+runs again within a minute; disabling or deleting it resolves them too.
+
+**Who may.** Reading needs the `monitoring` feature; adding, changing and
+deleting a check needs **Modify** on it. A check that signs in to devices also needs
+**Modify** on `jobs` to add, change or run. A user limited to inventory
+groups changes checks of a device or group they may change, sees those of
+every device without changing them, and sees results of their own devices
+only.
 
 ### Critical interfaces and per-interface rules
 
@@ -1703,6 +3071,15 @@ count as before; `critical` does not raise it, and an open one resolves at
 the next poll that read the interface table. A rule on the metric
 `interface_down` (the count) works either way.
 
+The Dashboard and **Alerts > Right now** follow the same setting. With
+`all` the **interfaces down** row counts every interface that is down and
+not admin down, and a device with one is a **Warning** on the Dashboard.
+With `critical` the row counts only the critical interfaces that are down
+(a critical row, "critical interfaces down"), and a device whose only down
+interfaces are not critical is no longer a warning: the unused ports of an
+access switch stop adding up. The interface counts of a device (**IF
+Down**, the **Interfaces** column) stay every down interface either way.
+
 **Per-interface rule metrics.** A rule on one of these metrics is checked
 once per interface, with one alert per interface (dedup key
 `<host id>:<metric>:rule:<rule id>:<interface>`):
@@ -1714,6 +3091,8 @@ once per interface, with one alert per interface (dedup key
 | `if_in_rate_bps`, `if_out_rate_bps` | Traffic in and out since the previous poll | bits per second |
 | `if_in_errors_rate`, `if_out_errors_rate` | Errors in and out since the previous poll | per second |
 | `if_in_discards_rate`, `if_out_discards_rate` | Discards in and out since the previous poll | per second |
+| `if_in_crc_errors_rate` | CRC / FCS errors in since the previous poll | per second |
+| `if_in_broadcast_pkts_rate`, `if_out_broadcast_pkts_rate`, `if_in_multicast_pkts_rate`, `if_out_multicast_pkts_rate` | Broadcast and multicast packets in and out (a broadcast storm) | per second |
 | `lacp_active_members` | The members of a port-channel bundled now (port-channels only; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels)) | members |
 
 Which interfaces a rule checks: `interface_scope` `all` (default) or
@@ -1747,7 +3126,7 @@ A message reads `Rule 'Uplink busy': Te1/1/1 if_utilization_pct = 93.2 >= 90`.
 Limits:
 
 - Only SNMP-polled inventory hosts have an interface table. Interfaces of
-  integration entities (Meraki, Cato, AWS, Azure) are not covered.
+  the devices integrations report (Meraki, Cato, AWS, Azure) are not covered.
 - An interface alert is not tied to a neighbor host that is down: a down
   switch raises `host_down` and its neighbors' critical interfaces to it
   raise their own alerts.
@@ -1757,18 +3136,110 @@ Limits:
 ### Suppressions (Configure > Suppressions)
 
 Click **+ New Suppression** and fill in **Name**, **Starts At**, **Ends At**
-(default: now to 2 hours from now), **Scope: Group**, **Scope: Host**,
+(default: now to 2 hours from now), **Repeat**, **Scope: Group**, **Scope: Device**,
 **Metric (blank = all)** and **Reason**. While it is active, matching alerts
-are not raised; the poll data is still stored. Each suppression shows
-**Active**, **Scheduled** or **Expired**. Expired suppressions are deleted
-by the retention cleanup.
+are not raised; the poll data is still stored. Each suppression has a badge:
+**Active**, **Scheduled** (not started yet) or **Expired** (with its text
+dimmed), each in its own colour. Expired suppressions are deleted by the
+retention cleanup.
+
+**Repeat** is **Does not repeat**, **Daily**, **Weekly** (pick the
+**Weekdays**) or **Monthly** (on the day of the month of **Starts At**).
+A repeating suppression is in force from **Starts At** to **Ends At** and
+again at the same UTC time of day on every later day, chosen weekday or
+month, until you delete it: its badge is **Active** during an occurrence
+and **Repeats** between them, and the retention cleanup keeps it. The list
+shows its repeat after the times. In the API: `recurrence` (`none`,
+`daily`, `weekly`, `monthly`; a repeating one needs `starts_at`) and
+`weekday_mask` (weekly: 1 = Monday ... 64 = Sunday); each row carries
+`is_active`.
+
+A [maintenance window](maintenance-windows.md#silencing-alerts-and-leaving-sla)
+set to silence alerts works as a suppression of every metric for its
+groups while it is open, and one set to leave SLA takes its time out of
+the devices' uptime.
+
+**Metric** names each kind of interface alert on its own:
+
+| Metric | Silences |
+|---|---|
+| **Interfaces Down (count per device)** | The per-device `interface_down` count alert |
+| **Critical Interface Down** | The `interface_critical_down` alerts of the [critical interfaces](#critical-interfaces-and-per-interface-rules) |
+| An entry under **Per-interface alert rules** (**Interface down**, utilization, traffic, errors, discards, LACP members) | The alerts of every alert rule on that per-interface metric |
+
+A suppression matches an alert rule's alerts by the rule's metric, so one on
+**CPU** also silences your own rules on CPU.
 
 ### Events
 
-The syslog messages and SNMP traps Plexus received, filtered by
-**Severity**, **Type** (**Syslog** or **SNMP Trap**) and **Search**, with
-the counts **Total Events**, **Critical+**, **Errors** and **Warnings**. The
-receivers listen on UDP 1514 (syslog) and 10162 (traps). They are off until
+**Events > Syslog & traps** lists the syslog messages and SNMP traps Plexus
+received, newest first (the alerts that rules raise from them are on the
+**Alerts** tab). Every filter runs on the server over all the kept events:
+
+- **Severity** and **Type** (**Syslog** or **SNMP Trap**).
+- **Time range**: **All kept** (the default), **Last hour**, **Last 24
+  hours**, **Last 7 days**, **Last 30 days**, or **Custom** with a **From**
+  and a **To** time (your local time; either may be left empty).
+- **Search**: text the message, the sender's address, its hostname, a
+  trap's OID or the facility contains, case ignored (`%` and `_` match
+  themselves).
+
+The list shows 100 events a page (**Newer** / **Older** under it). The
+counts **Matching events**, **Critical+**, **Errors** and **Warnings**
+cover every matching event, not only the page, and **Kept N days** under
+the first says how long events are kept. Below them two charts count the
+same events: **Events per hour** (or **per day** when the window is longer
+than three days; UTC buckets), one line per severity group (critical and
+above, error, warning, notice and below), and **Top senders**, the ten
+senders with the most. With **All kept** the charts cover the whole
+retention period.
+
+**Export CSV** next to the search downloads `events.csv` with every event
+the same filters, time range and search match (all pages, not only the one
+shown, up to the newest 50,000; narrow the time range for more) that you may read: received time, type, severity, hostname, sender
+address, whether the sender is in the inventory, facility, transport, OID,
+message and the alert it raised (`GET /api/metrics/events/export`). Text a
+spreadsheet could read as a formula is prefixed with an apostrophe.
+
+The filters, the time range and the page are kept in the page address
+(`/monitoring/events?type=trap&severity=error&q=192.0.2.7&range=24h`), so
+Back from a device or alert page returns to the same list.
+
+**Saved searches.** **Save current** keeps the current filters (type,
+severity, search and time range) under a name; saving again under the
+same name replaces it. Pick one in **Saved search** to apply it; the list
+names the saved search the current filters match, and **Delete** removes
+it. Saved searches belong to the user who saved them (at most 50 each;
+nobody else sees them), and a user with read-only monitoring access may
+keep them too. A preset range is saved as a range, so **Last 24 hours**
+always means the 24 hours before you open it.
+
+**How long events are kept.** **Settings > Monitoring > Syslog and trap
+retention (days)** (`event_retention_days`, 1 to 3650, default 30): older
+messages and traps are deleted by the hourly retention pass. A longer
+period uses more disk: a busy sender can store thousands of messages an
+hour.
+
+Each row names its **Sender**: an inventory host links to its device page;
+any other source shows its address with a **Not in inventory** badge (no
+alert rule acts on it and it has no device page). An event that raised an
+alert, or counted on one that was already open, links to it in the
+**Alert** column, named with the rule (`Alert #512: BGP neighbor down`): the
+rule whose alert was open on that host when the event arrived and whose
+match on the event gives the alert's key. Click a row (or press Enter on
+it) to open the event's detail, whose address is
+`/monitoring/events?event=<id>`: the full message, the sender, severity,
+facility and transport, the alert, the decoded fields (a syslog message's
+tag, program and text as the rules read them and the message as received;
+a trap's name, OID and varbinds) and every rule that raises or clears on
+it. An SNMPv3 trap, or one larger than 1000 bytes, cannot be decoded again
+and shows its stored message only. The detail comes from
+`GET /api/metrics/events/{id}` (monitoring feature; a user limited to
+selected inventory groups reads the events of those groups' hosts only,
+never one from a source that is not an inventory host). A trap's raw
+datagram, community included, is never sent.
+
+The receivers listen on UDP 1514 (syslog) and 10162 (traps). They are off until
 an admin turns them on in **Settings > Syslog & Traps** (see
 [administration.md](administration.md#syslog--traps)); after that they start
 with Plexus. The Docker stack publishes host port 162 to the trap receiver
@@ -1813,43 +3284,73 @@ alert family (metric `trap_<rule>`): see [SNMP Traps](snmp-traps.md).
 
 ### Security
 
-The security events integrations read from a device: today the intrusion
-detection (Suricata) alerts of OPNsense firewalls
-([IDS alerts](opnsense-topology.md#ids-alerts)), read with every
+**Events > Security (IDS)** lists the security events integrations read
+from a device: the intrusion detection (Suricata) alerts of OPNsense
+firewalls ([IDS alerts](opnsense-topology.md#ids-alerts)), read with every
 collection of the firewall's topology source, every monitoring poll of a
 firewall that is an inventory host, and right away when the firewall
-forwards a Suricata alert over syslog. Filter by **Window** (last hour,
+forwards a Suricata alert over syslog, and the IPS events of the Cato
+events feed ([IPS events](cato-alerts.md#ips-events)). Filter by **Window** (last hour,
 24 hours, 7 or 30 days), **Severity** (critical: priority 1, warning:
 priority 2, info: priority 3 and up, unknown), **Action** (**Blocked** or
 **Detected only**) and **Search** (signature, signature id, category or
 address); the tiles count the matching events by severity and how many
 were blocked. The list shows 100 events a page, newest first, and
-refreshes every minute.
+refreshes every minute. Window, filters, search and page are kept in the
+page address, so Back returns to the same page. The **Device** links to
+its device page when the firewall is an inventory host, else shows the
+source's name with a **Not in inventory** badge; the **Alert** column links
+an event to the alert of its firewall and signature it counted on
+(`Alert #77: IDS alert per signature`). A row opens every field of the
+event (`?event=<id>`).
 
 Alerting happens on the server, not in this list: one alert per firewall
-and signature for critical and warning events (alert type
+(for Cato, per account) and signature for critical and warning events (alert type
 `security_event`, metric `ids_alert`), on the firewall's host in the
 **Alerts** tab when it is an inventory host, else to the notification
 channels. It is counted on every read that brings new events of the
 signature, says whether the traffic was blocked or only detected, and
 resolves after an hour without a new event of the signature. A mute of the
-firewall in the Availability tab, or a suppression of its host (all
+firewall or Cato site under **Availability & SLA > Integrations**, or a suppression of its host (all
 metrics or `ids_alert`), covers these alerts. Events older than the
 monitoring retention (**Retention days**) are deleted, and at most 50,000
 are kept per source.
 
 ### Availability
 
-Choose the **Period** (**Last 24h**, **Last 7 days**, **Last 30 days**).
-**Polled hosts** shows **Hosts Tracked**, **Currently Up**, **Currently
-Down**, **Avg Uptime** and **Outages**, and the sub-tabs **Hosts**,
-**Outages** and **Transitions**, filtered by **Group**. Every poll records
-a transition when a host (poll ok or failed) or an interface (up or down)
-changes state; an outage with no end is **Ongoing**.
+**Availability & SLA** has three sub-tabs: **Devices**, **Integrations**
+and **SLA** (described in [SLA Monitoring](sla-monitoring.md)). **Devices**
+and **Integrations** each have their own **Period** (**Last 24h**, **Last 7
+days**, **Last 30 days**; kept in the address as `?days=`, so a link can
+ask for another, up to 365) and one page: the current state of each row,
+with **Outages in the last N days** under it. A row opens what happened to
+it over the period, its outages and state changes, in a detail with its own
+address, so it can be linked to and **Back** returns to the same list. An
+old link to a table (`?view=outages`) opens the same page.
 
-Below it, **Integrations and cloud** shows the same for the entities that
-Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP report; see
-[Availability tracking](meraki-topology.md#availability-tracking). A
+**Devices** (`/monitoring/availability`, the tab's first view) shows
+**Devices tracked**, **Currently Up**, **Currently Down**, **Avg Uptime**
+and **Outages**, filtered by **Group** (`?group=`). Every poll records a
+state change when a device (poll ok or failed) or an interface (up or down)
+changes state. A device's name opens its device page; its row (or an outage
+row) opens its outages and state changes (`?host=<id>`), whose
+**Component** column says which: `device`, or the interface, with links to
+the device page and its SLA detail. An outage with no end is **Ongoing**.
+
+**Export CSV** in the toolbar downloads `availability.csv` with the devices the
+table lists for the **Period** and **Group** chosen (you see only those you may
+read): name, address, the period in days, state, uptime, time with no known
+state and down time in seconds, outages, and when the last outage started and
+ended (`GET /api/availability/summary/export`). With no device in the group
+it holds only the column names. Text a spreadsheet could read as a formula is
+prefixed with an apostrophe.
+
+**Integrations** (`/monitoring/availability/integrations`) shows the same
+for what Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP
+report (sites, devices, uplinks, tunnels, cloud connections, each named by
+its type), with **Tracked**, **Up**, **Degraded**, **Down**, **Avg Uptime**
+and **Outages**, filtered by **Source**, **Type**, **State** and a search;
+see [Availability tracking](meraki-topology.md#availability-tracking). A
 table lists each source's last full collection and last
 [status read](#source-status-reads) (**Failed** with the reason when the
 last one did not work). An
@@ -1857,29 +3358,60 @@ OPNsense firewall's certificates in use are listed there too (type
 **Certificate**), degraded from 30 days before they expire and alerted per
 expiry tier (warning from 30 days, critical from 7 days and once expired;
 see [Certificates](opnsense-topology.md#certificates)). Its
-**Avg traffic** column gives the mean traffic in and out of the entities
+**Avg traffic** column gives the mean traffic in and out of the rows
 whose vendor reports it (OPNsense tunnels and OpenVPN servers, see
 [Tunnel traffic](opnsense-topology.md#tunnel-traffic); Cato Socket WAN
 links and IPsec site tunnels, Meraki AutoVPN tunnels, AWS VPN and Direct
 Connect connections, Azure gateway connections and ExpressRoute circuits,
 from the vendor's own five- or 20-minute buckets, see
 [Tunnel and circuit traffic](meraki-topology.md#tunnel-and-circuit-traffic-of-the-clouds)),
-and **Measurements** opens the charts of what is measured for an entity:
-the latency, jitter and loss of an OPNsense gateway, a Meraki uplink or
-AutoVPN tunnel or a Cato WAN link, the traffic in and out of a tunnel (for
-OPNsense an average between two readings: the monitoring polls of a
-firewall in the inventory, else its collections). The
-**Meraki alerts**, **Cato egress vs cloud allow-lists** and
-[**Cato shared hosts vs Azure**](cato-topology.md#shared-hosts-check-azure)
-panels follow.
+and the entity view shows the charts of what is measured: the latency,
+jitter and loss of an OPNsense gateway, a Meraki uplink or AutoVPN tunnel
+or a Cato WAN link, the traffic in and out of a tunnel (for OPNsense an
+average between two readings: the monitoring polls of a firewall in the
+inventory, else its collections).
 
-Each alert feed panel (**Meraki alerts**, **Cato alerts**, **AWS alerts**,
-**Azure alerts**) has a search box that matches the alert's name and
+A row that is not up says why under its state: what the vendor reports
+("Cato reports the site "offline": down since ..."), that it is down behind
+another entity or an inventory device that is down (the root cause, which
+raises the alert), that it was not in the last collection, or that an SLA
+target is missed. A row, or an outage's name, opens the **entity view**
+(`?entity=<source>:<organization>:<type>:<id>`), the same for every source:
+its state and every reason, the status the vendor reported, the inventory
+device it is matched to (a link to its device page), the uptime of the
+period, the mute (with **Mute** or **Unmute** for an account that may),
+each SLA target that applies to it with, when missed, by how much and
+against which target (an uptime target links the outages over its window),
+its outages and state changes over the period, the measurements, and the
+alerts raised about it (its state, failover, certificate expiry and SLA
+alerts and the vendor feed alerts about it: a Cato, AWS or Azure feed entry
+that names it, a Meraki alert of the Meraki device; each a link to the
+alert), with **All alerts of** it: the Alerts list kept to those, every
+state (`?subject_kind=entity&subject_ref=<key>`).
+
+### Vendor alerts
+
+What the vendors report themselves is in the one [Alerts](#alerts) list:
+each warning or critical alert of the **Meraki**, **Cato**, **AWS** and
+**Azure** feeds raises an alert there (on the inventory device it matched,
+else with no device), and so does each warning of the **Cato egress vs cloud
+allow-lists** and
+[**Cato shared hosts vs Azure**](cato-topology.md#shared-hosts-check-azure)
+checks on a device. Pick the feed or check in the **Source** filter
+(`?source=meraki`, `cato`, `aws`, `azure`, `cato-egress`,
+`cato-shared-hosts`): under its alerts the list then shows the feed's own
+entries, which also hold what raised no alert (info alerts, muted ones, the
+resolved ones with **Show resolved**), or the check's findings. These used
+to be the **Vendor alerts** sub-tab (`/monitoring/alerts/vendor`, which now
+opens **Alerts**).
+
+Each feed's entries (**Meraki alerts**, **Cato alerts**, **AWS alerts**,
+**Azure alerts**) have a search box that matches the alert's name and
 message, its device, site or resource, the network, the organization or
 account and the event type, a severity filter, and, when the feed has
 alerts from more than one organization, account or subscription, a filter
 by one. The search and filters run on the server over every stored alert
-of the feed, not only the alerts listed: a panel lists up to 500, open ones
+of the feed, not only the alerts listed: up to 500 are listed, open ones
 first (tick **Show resolved** to add the resolved ones). When more match,
 it says **Showing the first 500 of N matching alerts - narrow the
 search.**; otherwise, while a filter is on, **Showing N of M alerts**
@@ -1887,10 +3419,19 @@ counts what the filters keep of the feed's alerts. **Clear filters** drops
 them. Click a column heading (**Severity**, **Alert**, the device or
 resource, the organization or account, **Started**, **Last seen**) to sort
 the alerts listed by it, and again to reverse it; the list starts with the
-open alerts, most severe first. **Open in Alerts** opens the
-[Alerts](#alerts) tab on the alerts the feed raised on inventory hosts,
-acknowledged ones too (an alert on a device that is not in the inventory
-goes to the notification channels and is listed in the panel only).
+open alerts, most severe first. An entry matched to an inventory device
+names it as a link to its device page; an entry about an entity the
+availability tracker follows (a Cato site or link, a Meraki device, a cloud
+resource) opens that entity's view (`?entity=`), and under a device link
+**Availability of** it does; the last column says what Plexus did
+(an alert raised, notified only, already notified by availability, muted,
+listed only).
+
+**Configure > Rules** (Kind **Vendor alert feeds**) (`/monitoring/configure?kind=feed`) holds each
+feed's settings with **Poll Now** (administrators; the same settings are also
+under Topology > Sources and Cloud Visibility > Accounts), and **Run Check**
+for the two Cato checks, which otherwise run after every Cato collection and
+cloud discovery.
 
 ### Capacity
 
@@ -1898,11 +3439,55 @@ Choose a **Metric** (CPU %, Memory %, Route Count, Interfaces Up, VPN
 Tunnels Up), a **History** of 30, 90, 180 or 365 days, a **Group** and a
 **Threshold**. Plexus fits a straight line through the daily averages of
 each host, projects it forward, and lists in **Est. Date** when each rising
-host reaches the threshold.
+host reaches the threshold. Each device's name opens its device page, and
+the line under it says why it is listed: its value now, the threshold, the
+date its trend reaches it and the history that trend was fitted over ("CPU %
+at 72% now, under the 80% threshold; the linear trend of the last 90 days
+reaches it on 2027-01-15, in 34 days."). Select the row, or its chart link,
+for that metric's chart on the device page's **Overview**
+(`/devices/<id>?metric=<metric>`): CPU and memory are outlined among its
+charts, any other metric gets its own chart on top. Metric, history, group
+and threshold stay in the URL, so Back returns to the same list.
+
+**Interface Utilization Estimates** does the same for links. For each
+interface Plexus fits a straight line through its daily utilization from the
+daily tier of the [interface history](#interface-history-per-poll-hourly-and-daily)
+(kept 400 days by default), over the **History** and **Group** chosen above,
+and lists the interfaces that line takes to the **Threshold (%)** (80 when
+left blank), soonest first: those already at or over it (**Reached**), then
+by **Days Until**. **Daily value** picks the statistic of each day the line
+is fitted over: the **95th percentile** of the day's polls (the default, the
+usual measure of a busy link), the **Average** or the **Peak**. An interface
+needs two days of history; one whose line is flat or falling and still under
+the threshold is not listed, nor is one with no speed or bandwidth set (it
+has no utilization; see [interface bandwidth](#interfaces-which-are-polled-alias-type-and-bandwidth)).
+Each row shows the line's value today (**Now**), its **Trend** in percentage
+points per 30 days and the line under the interface says why it is listed
+("Utilization (95th percentile) at 60% now on the trend, rising 15% / 30
+days; the linear trend of the last 90 days reaches the 80% threshold on
+2027-01-23, in 40 days."). The 50 soonest are shown; the line above the
+table says how many interfaces are heading for the threshold. Select a row
+or the interface for its detail on the device page
+(`/devices/<id>/interfaces?if=<name>`); the device name opens its page.
+**Daily value** and threshold stay in the URL (`?if_stat=`,
+`?if_threshold=`). API: `GET /api/metrics/interface-capacity?range=90d&group=<id>&threshold=80&stat=p95&limit=50`
+(the monitoring feature; a user limited to some groups sees only their
+devices).
 
 Below it, **DHCP Pools** lists every [DHCP pool](#dhcp-pool-utilization)
-you can see, most used first, with its level; select a pool for its
-utilization over 24 hours, 7 or 30 days.
+you can see, most used first, with its level and, for a pool at
+**Warning** or **Critical**, why: the threshold it crossed (utilization or
+the minimum of free addresses) and since when, or that the hysteresis holds
+it at its level. Its device opens its device page. Select a pool for its
+utilization over 24 hours, 7 or 30 days; the history has its own URL
+(`?pool=<id>`), and the search and level filter stay in the URL too.
+
+**Top Dropping QoS Classes** names each class's device (a link to its
+page) and says why it is listed: what it dropped against what it was
+offered, at which read, and whether it raised an alert. Select the row, or
+its interface, for that interface's detail on the device page, where the
+class's drop history is charted; **Top talkers** under the interface opens
+who is using it (the device's **Flow** tab cut to that interface).
 
 ### Path tests
 
@@ -1934,7 +3519,7 @@ admins, services with `monitoring.write`. See
 
 ### Certificates
 
-The Certificates tab lists the TLS certificates of the inventory: the one
+**Devices > Certificates** lists the TLS certificates of the inventory: the one
 each host presents on its management ports (443 by default, more per group
 and per host), read by a scheduled TLS handshake (daily by default, nothing
 sent after the handshake, self-signed certificates read without
@@ -1950,17 +3535,89 @@ renewed certificate is read. A certificate a synthetic probe or the
 OPNsense tracker already alerts on gets no second expiry alert. Hosts whose
 address awaits an admin's confirmation, and opted-out groups and hosts, are
 not contacted. The settings are under Settings > Monitoring > Certificates.
-A device's Certificates tab lists its own and has **Check now**. See
+A device page's Hardware tab lists its certificates under **Certificates**, with **Check now**. See
 [Certificate Monitoring](certificate-monitoring.md).
 
 ## The device detail page
 
-Open it with **Detail** on the Devices tab or a tile on the Dashboard.
-**← Devices** goes back. It uses the time range bar at the top right.
+Open it from any list that names the device: its name is a link (see
+[From a list to the device and why it is flagged](#from-a-list-to-the-device-and-why-it-is-flagged)).
+The tab is in the address (`/devices/<id>/<tab>`; `/devices/<id>` is
+**Overview**), and **Back** returns to the list it was opened from.
+Its Overview ends with the **Poll history**: the newest 50 polls with
+their CPU, memory, interfaces and VPN tunnels up / down, routes and status
+(**ok**, **error**, or **partial** for an answered poll that read only
+part of a table; hover the status for why).
+It uses the time range bar at the top right.
+
+Overview also has a **Graph templates** card with the graphs that graph templates created for the device (see [Graph templates](graph-templates.md)); it is hidden from accounts without the `graph-templates` feature.
+
+**Poll now** in the header polls this one device at once, outside its schedule,
+and refreshes the page's charts, health and poll history. It is shown only to
+an account with Monitoring write access and write access to the device's
+inventory group; the server checks both and answers `403` (read-only group,
+or no Monitoring write access) or `404` (a device the account may not see). A
+device another poll is already reading is not read twice. When the device is
+not polled by this server (a remote poller reads it, its address awaits
+confirmation, or it has no SNMP or ping monitoring) the header says why.
+
+**Show on map** in the header opens the Topology map zoomed in on the device
+(shown only to an account that may open the map). The Overview's **Neighbors**
+table lists the devices this one hears over CDP and LLDP, one row per port:
+its port, the neighbor, the neighbor's port, address and protocol. A neighbor
+in the inventory opens its own device page and has its own **Show on map**; one
+outside the inventory (a phone) shows the name it announced. A neighbor in an
+inventory group the account may not read is left out. The Alerts list (**Map**)
+and an alert's details (**Show on map**) open the map on the alert's device.
+
+The **Interfaces** tab has a search box above its tables: it keeps the
+interfaces whose name, alias or status contain every word typed (any case), in
+all the tables at once, and the count shows how many of the total match. An
+interface with no alias is never matched by a word that only the alias could
+hold. Each column header sorts every table the same way, and a second click
+reverses it: name (numbers in order, so Gi1/0/2 comes before Gi1/0/10), alias,
+status, speed, in, out and utilization (the last three start busiest first). The
+physical interfaces table has its own **Alias** column; interfaces without an
+alias show a dash, sort together (first when ascending, last when descending)
+and keep name order among themselves.
+
+Every interface table (physical, port-channel, tunnel, and loopback / management / other) ends with a **Trend** column: a small
+line of the interface's traffic (in plus out) over the range chosen above, drawn
+from the samples the tab already loaded, so it costs no extra request per row. A
+dash means the range holds fewer than two readings for that interface (it was
+not polled, or the range is too new); hover the line for where it starts, ends
+and peaks.
+
+An interface's detail (click its name) opens with its load: **Speed** (**Unknown**
+when the device reports none, and then no percent is shown, since the percent is
+the larger of in and out over the speed), **Utilization** (the newest sample of
+the range) and **Peak in range**, and the newest **In** and **Out** rates.
+**Connected device** names the device heard on that port over CDP or LLDP (the
+same list as the Overview's **Neighbors**, matched on the port name whether it is
+written short or long), with its port, address and protocol; a neighbor in the
+inventory opens its device page, one that is not shows the name it announced. A
+neighbor in a group you may not read is not listed, so it reads like a port with
+no neighbor. **Optic
+levels** lists the open `optic_level_alarm` alerts of that interface, each with the
+device's own reading. Plexus reads an optic's light level only when the device
+puts it outside its thresholds, so with no alarm open the section says that a level
+within its thresholds is not held, rather than showing a value; an interface with no
+optic has none either.
+
+**Health**, above the tabs and on every tab, answers why the device is
+flagged: its state (**OK**, **Warning**, **Critical**, **Down**,
+**Unreachable**), its open alert count (a link to **Alerts** filtered to
+it) and one line per open [health reason](#health-reasons), worst first.
+Each reason links to what is behind it: the alert, the interface's detail,
+the certificate's detail (on the Hardware tab, `?cert=<key>`), the SLA
+target, the probe or the service; **What to
+check** opens what it means and what to check next. A suppression or
+maintenance window in force is named under them; a clean device reads
+**Nothing open**.
 
 The info bar shows **Hostname**, **IP**, **Type**, **Liveness**, **CPU**,
 **Memory**, **Interfaces** (up / down / admin down), **Uptime** and **Last
-Poll**, and the matching IPAM subnet when there is one. A host serving
+Poll**, and the matching IPAM subnet, in the host's VRF, when there is one. A host serving
 DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Liveness | Meaning |
@@ -1972,24 +3629,56 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Tab | Shows |
 |---|---|
-| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts |
-| **Interfaces** | Every interface with status, speed, in, out and utilization, traffic charts for the 12 busiest, and the interface addresses |
-| **Interface Errors** | Error and discard counts, trend charts and error events |
-| **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden) |
+| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts, each with the range learned as normal for each hour shaded behind it once a [baseline](#baseline-rules-configure--rules-kind-baseline-rules) is learned; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory. Below them, when the device has them, **IP SLA operations** (round-trip time, jitter, loss, MOS) and **Sensors** (temperature, voltage, current), one line per operation or sensor (see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings)) |
+| **Interfaces** | Every interface with status, speed, in, out and utilization (its alias and type under its name), **Polling choices** (which interfaces are monitored and their bandwidth in and out; see [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth)), traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error, discard and CRC counts with their trend chart (and a chart of broadcast and multicast packets) and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)). **Top talkers on** *interface name* in the detail opens the **Flow** tab cut to that interface |
 | **Routes** | The watched prefixes of the host and its group, the current route table, the recent per-prefix changes and the diff over a window (see [Route table monitoring](#route-table-monitoring)) |
-| **Alerts** | The last 50 alerts of the host; **Correlate** lists deployments and configuration drift in the 30 minutes before the alert |
+| **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden): Top Talkers, Applications, Conversations, Interfaces and Timeline over a window of 1h to 30d. The view, the window and an interface the views are cut to are in the URL (`?view=`, `?window=`, `?if=<name>` or `?if_index=<n>`); an interface's detail, its traffic alert and Capacity link there (see [Who is using an interface](flow-collector.md#who-is-using-an-interface)) |
+| **Timeline** | The last 50 alerts, the last 100 syslog messages, the newest 50 edits of the host record and the newest 100 up / down changes of the host and its interfaces in one list, newest first, with a **Kind** filter (All, Alerts, Syslog, Changes, Up / down). An alert opens its alert page; **Correlate** lists deployments and configuration drift in the 30 minutes before it. **Changes** shows every edit field by field, paged |
 | **Compliance** | The latest compliance scan results of the host |
-| **Syslog** | The last 100 syslog messages from the host |
-| **QoS** | The classes of every QoS service policy per interface and direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)) |
+| **Hardware** | The hardware components and their changes, then **Certificates**: the host's certificates and **Check now** |
+
+A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
+`changelog`, `errors`, `qos`, `certificates`) opens its new place (see
+[Moved pages](#moved-pages)).
 
 ## Rules worth knowing
 
 - **Defaults:** interval 300 seconds (60 to 86400; up to 5% random delay is
   added), CPU and memory thresholds 90%, poll history 30 days.
+- **The interval is kept from the start of each sweep.** The next scheduled
+  sweep starts one interval after the last one started, not one interval
+  after it finished, so a sweep that takes a minute does not push every
+  later one a minute back. A sweep that takes the whole interval or longer
+  is followed by the next at once; **Recent sweeps** in
+  [System health](#system-health-is-plexus-itself-keeping-up) shows how
+  long each took.
+- **Devices polled at once** (`poll_concurrency`, default 16, 1 to 256):
+  how many devices a sweep polls at the same time. Each poll result is
+  stored (poll row, alerts, metrics, baselines) as soon as it comes back,
+  by up to 8 workers at once, while the other polls go on; a device's
+  results are always stored in the order it was polled. Raise the number
+  when sweeps take longer than the interval. The thread pool for SSH reads
+  is sized from it when Plexus starts, so a raise applies to SSH reads
+  after a restart. Each extra device polled at once can hold one database
+  connection: keep `APP_DB_POOL_MAX` above it.
+- **Device poll timeout (s)** (`per_host_timeout_seconds`, default 90, 5 to
+  3600): the longest one device's poll (ping, SNMP and the SSH part) may
+  take. Past it the poll is stopped, stored as a failed poll ("poll exceeded
+  90s") and its place goes to the next device.
 - **Retention:** polls, alerts, route snapshots and route changes are deleted after
-  **Retention (days)** (1 to 365), checked at most once an hour after a poll
-  cycle. Metric samples are kept 48 hours, hourly rollups 30 days and daily
-  rollups 365 days; interface traffic 35 days; syslog / trap events 30 days;
+  **Retention (days)** (1 to 365). Retention runs in its own background job,
+  apart from the poll, five minutes after start and then once an hour
+  (one Plexus process per hour when several share the database), whether
+  polling is on or off; it shows as `monitoring_retention` under
+  **Background jobs** in System health. Each table is pruned on its own: a
+  delete that fails is logged and the other tables are still pruned. An alert is deleted only once it is closed, that many days after it
+  was resolved, cleared or acknowledged; an open alert, and an acknowledged
+  one held until its condition clears, is kept however old it is. Metric samples are kept 48 hours, hourly rollups 30 days and daily
+  rollups 365 days; interface traffic as its **Interface history** settings
+  (per-poll samples 35 days, hourly 60, daily 400 by default; see
+  [Interface history](#interface-history-per-poll-hourly-and-daily));
+  syslog / trap events **Syslog and trap retention (days)** (30 by default;
+  see [Events](#events));
   interface error events 90 days. Metric samples and interface traffic store
   their time as `TIMESTAMPTZ` (read as UTC text, as before) and have 64-bit
   ids; after the upgrade to migration 0144 their older history is moved in
@@ -2019,8 +3708,20 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
   10): how many failed polls in a row report a host down and raise its
   `host_down` or `host_unreachable` alert (see
   [Host down and unreachable hosts](#host-down-and-unreachable-hosts)). With
-  the default interval of 300 seconds and 2 polls, a host is reported 5 to
-  10 minutes after it stops answering.
+  the default interval of 300 seconds and 2 polls and no status poll, a
+  host is reported 5 to 10 minutes after it stops answering; with the
+  [status poll](#the-status-poll) at its default 60 seconds, within about
+  2 minutes. A poll that timed out, failed with
+  an error or was skipped by the backoff counts as a failed poll.
+- **Not polled after (intervals)** (`not_polled_after_intervals`, default
+  3, 2 to 50): how many of its own poll intervals a host this server polls
+  may go without a stored poll before it raises its `not_polled` alert (see
+  [A poll that did not happen](#a-poll-that-did-not-happen)).
+- **Poll loop behind after (intervals)** (`poll_behind_after_intervals`,
+  default 3, 2 to 20): how many poll intervals Plexus's own poll loop may
+  go without a finished scheduled sweep before it raises its
+  `poller_behind` alert (see
+  [System health](#system-health-is-plexus-itself-keeping-up)).
 - **Ping decides down** (`icmp_down_detection`, on by default): a host that
   gave no SNMP, SSH or API answer in a poll is down when the ping got no
   reply. So a host with no SNMP profile and no service credential is still
@@ -2031,6 +3732,10 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
   while the setting is on: assign it an SNMP profile, add a suppression for
   `host_down` on it, or switch the setting off. Off: only a failed SSH
   session, or an ICMP-only host that does not answer, marks a host down.
+- **Run show commands when an alert is raised** (`alert_commands_on_raise`,
+  default off) and **Run them for** (`alert_commands_min_severity`, default
+  `critical`; an unknown value is ignored): see
+  [Run the show commands of an alert](#run-the-show-commands-of-an-alert).
 - **Interface alerts** (`interface_down_alert_scope`, `all` or `critical`,
   default `all`; `critical_links_auto`, default off): see
   [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules).
@@ -2056,8 +3761,8 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | Poll Now, acknowledge alerts, manage rules and suppressions, mute entities | `monitoring.write` |
 | Flag the critical interfaces of a host | `monitoring.write` and write access to the host |
 | Change the watched prefixes of a host or a group | `monitoring.write` and write access to the host or group |
-| See OID profiles | `monitoring` |
-| Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides, creating, changing and deleting OID profiles (the poller sends their OIDs to devices with the stored SNMP credentials) | Admin |
+| See OID profiles and REST pollers (never a REST poller's secret) | `monitoring` |
+| Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides, creating, changing and deleting OID profiles (the poller sends their OIDs to devices with the stored SNMP credentials), creating, changing, deleting and testing REST pollers (the poll sends their secret to their URL) | Admin |
 | See path tests and their runs | `monitoring` |
 | Create, change, delete and run path tests (the server sends traffic to the target) | Admin |
 | See synthetic probes, their checks and services | `monitoring` |
@@ -2066,7 +3771,16 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | Graph templates, host templates and graph trees | `graph-templates` |
 | Device detail **Compliance** and **Flow** tabs | `compliance`, `traffic-analysis` |
 
-Acknowledging, rules, suppressions, critical interface flags (the host id
+A user without `monitoring.write` (or whose access is read only) sees the
+alerts, rules and suppressions but not the controls that change them:
+**Poll Now**, **Acknowledge** (on a row, in bulk and on the alert page),
+**Suppress**, the rules' **New**, **Edit**, **Enable** / **Disable** and
+**Delete**, a syslog or trap rule's severity (shown, not changeable),
+**Create rule** on unmatched syslog, and **New Suppression** and its
+**Delete**.
+
+Acknowledging (**Acknowledge all matching**: `alerts.matching_acknowledged`,
+the count and the filters), rules, suppressions, critical interface flags (the host id
 and the count), watched prefixes (`route_watches.updated`, the host or
 group id and the count), OID profiles, Poll Now and settings changes are written to
 the audit log under `monitoring`.
@@ -2078,23 +3792,51 @@ The full list is in [API reference](api-reference.md).
 | Method and path | Purpose |
 |---|---|
 | `GET /api/monitoring/summary` | Tiles |
-| `GET /api/monitoring/polls?group_id=&q=&limit=&offset=&with_total=` | The latest poll per host, by hostname. `q` (up to 200 characters) matches hostname or IP address; `limit` defaults to 200. The answer is a JSON array; with `with_total=true` it is `{"polls": [...], "total": n}`, `total` counting every matching host |
+| `GET /api/monitoring/polls?group_id=&q=&limit=&offset=&with_total=` | The latest poll per host, by hostname, each with its `health` summary ([Health reasons](#health-reasons)). `q` (up to 200 characters) matches hostname or IP address; `limit` defaults to 200. The answer is a JSON array; with `with_total=true` it is `{"polls": [...], "total": n}`, `total` counting every matching host |
 | `GET /api/monitoring/polls/{host_id}/history?limit=` | Poll history of one host |
-| `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&source=&host_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `source` keeps the alerts one integration raised, whose metric starts with it and a space (`meraki`, `cato`, `aws`, `azure`, `topology`); `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null) and `still_active` (1: acknowledged, but the condition is still there) |
+| `GET /api/monitoring/hosts/{host_id}/health` | The host's state and every open reason, worst first ([Health reasons](#health-reasons)); `404` for an unknown host or one outside your scope |
+| `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&source=&host_id=&rule_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `source` keeps the alerts one integration raised, whose metric starts with it and a space (`meraki`, `cato`, `aws`, `azure`, `topology`); `rule_id` those one alert rule raised; `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null), `still_active` (1: acknowledged, but the condition is still there), `rule_name`, `reason` (the facts of its [reason line](#health-reasons)) and `guidance_key` ([what to check](#what-to-check)) |
+| `GET /api/monitoring/alert-guidance` | The [what to check](#what-to-check) catalog: `{"entries": {<key>: {key, title, description, causes, checks, tab}}}` |
+| `GET /api/monitoring/alerts/{id}` | One alert for [the alert page](#alerts): `{"alert", "host", "rule", "notifications", "guidance"}` (`guidance`: [what to check](#what-to-check)). `host` is the inventory host with its monitoring mode, `monitored_by` and `source` (the linked integration device's stored state, or null); `rule` is `{id, name, metric, operator, value, severity}`, or null when there is none or it is on a group you cannot see. `404` for an unknown alert or one of a host outside your scope |
+| `GET /api/monitoring/alerts/{id}/commands`, `POST /api/monitoring/alerts/{id}/commands` | The [show commands of an alert](#run-the-show-commands-of-an-alert) and the runs kept with it; run them. See the [API reference](api-reference.md#command-runs) |
+| `GET /api/monitoring/incidents?state=&limit=&offset=` | [Incidents](#incidents), newest first: `{"incidents": [...], "total", "open", "all"}`. `state` `open` or `resolved` (empty: both); `limit` 1 to 500 (default 50). Each has `id`, `title`, `cause` (`site` or `root_cause`), `site_id`, `site_name`, `root_host_id`, `root_hostname`, `severity`, `state`, `alert_count` (every alert it has had), `opened_at`, `last_alert_at`, `resolved_at`, and over the alerts you may read `alerts`, `unresolved_alerts` and `hosts`. Only incidents with an alert on a host you may read |
+| `GET /api/monitoring/incidents/{id}` | One incident for its page: `{"incident", "alerts"}` (its alerts you may read, newest first, up to 1000, each as in the alert list). `404` for an unknown incident or one with no alert you may read. Each alert of the list and of `GET /api/monitoring/alerts/{id}` carries `incident_id` (null: none); the alert's own page also gets `incident` |
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
-| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
+| `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
+| `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
+| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null), `duration_minutes` (0 to 10080), `conditions` (`{match, groups: [{match, conditions: [{metric, operator, value}]}]}` or null), `site_id`, `tag_id`, `device_type` and `schedule_days`, `schedule_start`, `schedule_end`, `schedule_time_zone`: [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
+| `GET/POST /api/baseline-rules`, `GET/PUT/DELETE /api/baseline-rules/{id}` | [Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules). `name` and `metric_name` 1 to 100 characters, `sensitivity` above 0 up to 10, `min_samples` 1 to 100000, `learning_days` 1 to 90, `cooldown_minutes` 0 to 10080, `severity` `info`, `warning` or `critical` (`422` outside). A `PUT` changes the fields it names; `host_id` or `group_id` null widens the scope |
+| `GET/POST /api/monitoring/running-checks`, `PUT/DELETE /api/monitoring/running-checks/{id}` | [Running state checks](#running-state-checks). `read` is `command` (`params`: `command`, `pattern`, `regex`), `neighbors` (`protocol`: `bgp`, `ospf`, `isis`, `eigrp` or empty), `gateway` (`virtual_ip`), `route` (`prefix`, `vrf`, `next_hop`) or `metric` (`metric`); `operator` one of `>=` `<=` `==` `!=` `>` `<`; `expected`; `interval_seconds` 0, or 300 to 604800 (from 60 for `metric`); `on_alerts` up to 10 names; `host_id` or `group_id`, or neither. Every `read` but `metric` also needs `jobs.write`. `400` says what is wrong. A `PUT` changes the fields it names |
+| `GET /api/monitoring/running-checks/{id}/results` | `{check, results}`: the newest result of each readable device, `status` `pass`, `fail` or `unread`, `value`, `detail`, `run_on` (`schedule`, `manual`, `alert`), `checked_at`, `status_since` |
+| `POST /api/monitoring/running-checks/{id}/run` | Run it now on every device it covers; `202`, or `409` when it is disabled or running |
+| `GET /api/baselines?host_id=&metric=`, `POST /api/baselines/compute?host_id=&metric=&learning_days=` | The learned baselines of a host; recompute one host and metric now |
+| `GET /api/baselines/{host_id}/{metric}/chart` | The normal range of a host's metric for its chart: `{host_id, metric, sensitivity, min_samples, rule, hours, bands}`. `rule` (`{id, name}` or null) is the enabled rule covering the host whose `sensitivity` and `min_samples` are used (2 and 10 with none); `bands` has 168 entries, index `day_of_week * 24 + hour` (UTC, Monday 0), each `{avg, stddev, lower, upper, sample_count, any_day}` or null; `hours` the 24 any-day baselines |
+| `POST /api/monitoring/rules/test` | When a rule (the body of a create, plus `hours`, 1 to 48, default 24) would have fired over the stored samples of its hosts: `{metric, hours, start, end, hosts: [{host_id, hostname, samples, firings: [{started_at, ended_at, severity, peak, polls}]}], hosts_truncated, samples_truncated, firing_hosts, firings}`. Whole-host metrics only (`400` for a per-interface one); at most 200 hosts. Stores nothing |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
+| `GET/PUT /api/monitoring/hosts/{host_id}/interfaces` | [Interface polling choices](#interfaces-which-are-polled-alias-type-and-bandwidth): `{host_id, interfaces, type_names}`, each interface `{if_index, name, alias, if_type, if_type_name, status, speed_mbps, monitored, skip_reason, setting_monitored, in_bandwidth_mbps, out_bandwidth_mbps}` from the last poll, the interfaces it left out and the stored choices. `PUT` takes `{"if_name", "monitored": true / false / null, "in_bandwidth_mbps", "out_bandwidth_mbps"}` (null: the rules, the speed; a bandwidth above 0 up to 10000000, else `400`) and returns the list |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |
 | `GET /api/monitoring/hosts/{host_id}/qos`, `GET /api/monitoring/hosts/{host_id}/qos/history?if_name=&direction=&policy=&class=&parent=&range=`, `GET /api/monitoring/qos/top-drops?limit=&group_id=` | [QoS](#qos-policy-monitoring): a host's classes at its last read, one class's history, the classes dropping the most |
 | `GET /api/monitoring/hosts/{host_id}/routes?q=&limit=`, `GET /api/monitoring/hosts/{host_id}/routes/history?prefix=&since=&until=&limit=`, `GET /api/monitoring/hosts/{host_id}/routes/diff?since=&until=` | [Route table monitoring](#route-table-monitoring): the current table, the changes newest first (`limit` up to 2000), the net change of each prefix between two ISO 8601 times (`until`: now, `since`: a day before; at most 366 days) |
 | `GET/PUT /api/monitoring/hosts/{host_id}/route-watches`, `GET/PUT /api/monitoring/groups/{group_id}/route-watches` | Watched prefixes; `PUT` takes `{"watches": [{"prefix", "vrf", "expected_next_hop", "note"}]}` (at most 200) and replaces the host's or the group's |
 | `GET/POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{id}` | Suppressions |
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
-| `GET /api/availability/summary?days=`, `/outages`, `/transitions` | Host availability |
-| `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts |
+| `POST /api/monitoring/hosts/{host_id}/poll-now` | Poll one device now (needs write access to its group); the sweep's figures with `host_id` and a `message` saying why it was not polled; not refused while a fleet poll runs |
+| `GET /api/monitoring/hosts/{host_id}/neighbors` | The device's CDP / LLDP neighbors, one row per port (`local_interface`, `neighbor_host_id`, `neighbor_name`, `neighbor_ip`, `neighbor_interface`, `protocol`); a neighbor in a group the caller may not read is left out, one outside the inventory has a null `neighbor_host_id`; `404` for an unreadable device |
+| `GET /api/availability/summary?days=` (per host the time-weighted `uptime_pct`, the SLA summary's, `down_seconds` and `unknown_seconds`; `uptime_pct` is `null` with no known state), `/outages`, `/transitions?host_id=&group_id=&entity_type=&start=&end=&days=&limit=` | Host availability. The state changes of `/transitions` are newest first; `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
+| `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts; each with `in_inventory` and the `alert` it counted on |
+| `GET /api/metrics/events?event_type=&severity=&host_id=&q=&since=&until=&limit=&offset=&with_total=` | Received syslog messages or traps, newest first; each with `in_inventory` and `alert` (`{id, rule_key, rule_name, rule_source, severity, acknowledged}` or null). `q` matches the message, sender address, hostname, OID or facility (case ignored); `since` (kept) and `until` (left out) are ISO 8601 times or `YYYY-MM-DD HH:MM:SS` UTC (anything else, or `until` not after `since`, is a `400`); `limit` up to 5000. `with_total=true` returns `{events, total}` with the number matching |
+| `GET /api/metrics/event-volume?event_type=&severity=&host_id=&q=&since=&until=` | The [volume chart](#events): `bucket` (`hour`, or `day` for a window over three days), `since`, `until` (no `since`: the retention period), `retention_days`, `buckets` (`{start, severity, count}`, UTC, oldest first) and `senders` (the ten with the most: `{host_id, hostname, source_ip, count}`); same filters and group scope as the list |
+| `GET/POST /api/metrics/event-searches`, `DELETE /api/metrics/event-searches/{id}` | The signed-in user's [saved searches](#events) (`{id, name, filters, created_at}`); `POST` takes `{"name", "filters"}` (`type`, `severity`, `q`, `range`, `since`, `until`, `host_id`; others are dropped) and replaces one of the same name; at most 50 (`400` past that). Monitoring read access is enough; an API token has no saved searches (`401`) |
+| `GET /api/metrics/events/export?event_type=&severity=&host_id=&q=&since=&until=` | The event list as `events.csv`: the same filters (no `limit` or `offset`), the newest 50,000 matches the caller may read, newest first |
+| `GET /api/metrics/events/{id}` | One received message or trap: `facility_name`, `raw` (syslog), `decoded` (tag, program, text, or trap name, OID and varbinds; `matches`: the rules it raises or clears) and `alert` |
 | `GET /api/monitoring/dhcp-pools?host_id=&level=`, `GET /api/monitoring/dhcp-pools/{id}/history?hours=` | [DHCP pools](#dhcp-pool-utilization), most used first, with the thresholds; a pool's samples (`hours` 1 to 8760, default 168) |
 | `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |
-| `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin) | [Custom OID profiles](#custom-oid-profiles) |
+| `GET /api/admin/system-health` | [System health](#system-health-is-plexus-itself-keeping-up) (admin): `poll_loop` (`enabled`, `interval_seconds`, `behind_after_intervals`, `last_sweep_finished_at`, `seconds_since_sweep`, `behind`, `alert_id`), `sweeps` (newest 20: `finished_at`, `duration_seconds`, `manual`, `targets`, `due`, `polled`, `failed`, `backed_off`, `late`, `not_due`, `remote`, `alerts_created`), `loops` (`name`, `task`: `running`, `died`, `stopped` or `unknown`, `died_with`, `reports_passes`, `last_finished_at`, `last_duration_seconds`, `last_failed_at`, `last_error`, `passes`, `failures`), `receivers` (`syslog`, `trap`, `events`, `flow` counters) and `queues` (`kind`, `id`, `name`, `depth`, `size`, `dropped_queue_full`) |
+| `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin; `host_ids`, `group_ids` assign it) | [Custom OID profiles](#custom-oid-profiles) |
+| `GET /api/rest-pollers`, `GET /api/rest-pollers/{id}`; `POST /api/rest-pollers`, `PUT/DELETE /api/rest-pollers/{id}`, `POST /api/rest-pollers/{id}/test` (`{host_id}`) (admin) | [REST pollers](#rest-pollers) |
+| `GET /api/monitoring/hosts/{id}/custom-values` | The latest custom OID values of a host: `metric`, `row_label`, `label`, `num_value`, `text_value`, `read_at` |
+| `GET /api/snmp-mibs`, `GET /api/snmp-mibs/objects?q=&limit=`; `POST /api/snmp-mibs` (`{filename, content}`), `DELETE /api/snmp-mibs/{id}` (admin) | [MIBs](#mibs-and-the-snmp-walk) |
+| `POST /api/oid-profiles/walk` (`{host_id, oid, max_rows}`, admin) | [The SNMP walk](#mibs-and-the-snmp-walk): `rows` of `oid`, `value`, `name`, `enum`; `truncated`, `error` |
 | `GET /api/monitoring/probes`, `GET /api/monitoring/probes/{id}/results?hours=`; `POST /api/monitoring/probes`, `POST /api/monitoring/probes/test`, `PUT/DELETE /api/monitoring/probes/{id}`, `POST /api/monitoring/probes/{id}/run` (admin) | [Synthetic probes](service-monitoring.md#synthetic-probes) |
 | `GET/POST /api/monitoring/services`, `GET/PUT/DELETE /api/monitoring/services/{id}`, `POST /api/monitoring/services/evaluate` (admin) | [Services](service-monitoring.md#services) |
 | `GET/POST /api/monitoring/certificates`, `GET/PUT/DELETE /api/monitoring/certificates/{id}`, `POST /api/monitoring/certificates/hosts/{host_id}/check`; `GET/PUT /api/admin/monitoring/certificates/settings`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{id}` (admin) | [Certificate Monitoring](certificate-monitoring.md#api) |

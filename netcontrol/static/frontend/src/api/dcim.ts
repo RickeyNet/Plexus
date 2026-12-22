@@ -229,6 +229,11 @@ const ROOT = ['dcim'] as const;
 
 export type DcimFilters = Record<string, string | number | null | undefined>;
 
+/** The key prefix of every list and detail of `kind`, to refetch them after a write another module makes (a new subnet changes aggregate usage). */
+export function dcimKindKey(kind: DcimKind) {
+  return [...ROOT, kind] as const;
+}
+
 export function useDcimList(kind: DcimKind, filters: DcimFilters = {}, enabled = true) {
   return useQuery<DcimRecord[]>({
     queryKey: [...ROOT, kind, filters],

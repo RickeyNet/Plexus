@@ -1,11 +1,18 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router';
 
 import { useLatestConfigBackupsPerHost } from '@/api/configuration';
-import { DASHBOARD_REFRESH_MS, type DashboardAlert, type DashboardTopology, type DeviceHealth } from '@/api/dashboard';
+import {
+  DASHBOARD_REFRESH_MS,
+  type DashboardAlert,
+  type DashboardTopology,
+  type DeviceHealth,
+  type InterfaceDownScope,
+  useDashboardPendingAps,
+} from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
+import { IssueList } from '@/components/IssueList';
 
-import { type Issue, buildIssues, issueSummary, watchedSummary } from './criticalIssues';
+import { buildIssues, watchedSummary } from './criticalIssues';
 
 interface Props {
   devices: DeviceHealth[];
@@ -16,6 +23,10 @@ interface Props {
   sources?: TopologySource[];
   /** Absent for users without the monitoring feature. */
   topology?: DashboardTopology;
+  /** The user may open the AP Planner (floor-plan): list its APs that need a location. */
+  floorPlan?: boolean;
+  /** The interface down alert scope the devices were counted with. */
+  interfaceDownScope?: InterfaceDownScope;
 }
 
 const NO_SOURCES: TopologySource[] = [];
@@ -24,12 +35,33 @@ const NO_SOURCES: TopologySource[] = [];
 // be sourced without scrolling and guessing. Each issue is a row that names
 // what is affected and goes to the panel or page with the detail. With
 // nothing wrong it says so, as long as something is being watched.
-export function CriticalIssuesBanner({ devices, alerts, criticalAlertCount, sources = NO_SOURCES, topology }: Props) {
+export function CriticalIssuesBanner({
+  devices,
+  alerts,
+  criticalAlertCount,
+  sources = NO_SOURCES,
+  topology,
+  floorPlan = false,
+  interfaceDownScope,
+}: Props) {
   const backups = useLatestConfigBackupsPerHost(DASHBOARD_REFRESH_MS);
+  // Not requested without the feature; a failed refresh keeps the last list.
+  const pending = useDashboardPendingAps(floorPlan);
+  const pendingAps = floorPlan ? pending.data : undefined;
 
   const issues = useMemo(
-    () => buildIssues({ devices, alerts, criticalAlertCount, backups: backups.data ?? [], sources, topology }),
-    [devices, alerts, criticalAlertCount, backups.data, sources, topology],
+    () =>
+      buildIssues({
+        devices,
+        alerts,
+        criticalAlertCount,
+        backups: backups.data ?? [],
+        sources,
+        topology,
+        pendingAps,
+        interfaceDownScope,
+      }),
+    [devices, alerts, criticalAlertCount, backups.data, sources, topology, pendingAps, interfaceDownScope],
   );
 
   if (issues.length === 0) {
@@ -55,35 +87,8 @@ export function CriticalIssuesBanner({ devices, alerts, criticalAlertCount, sour
           {issues.length} {issues.length === 1 ? 'issue' : 'issues'} detected
         </span>
       </div>
-      <ul className="dashboard-issues-list">
-        {issues.map((issue) => (
-          <li key={issue.key}>
-            <IssueRow issue={issue} />
-          </li>
-        ))}
-      </ul>
+      <IssueList issues={issues} />
     </div>
-  );
-}
-
-function IssueRow({ issue }: { issue: Issue }) {
-  const navigate = useNavigate();
-  const { target } = issue;
-  return (
-    <button
-      type="button"
-      className={`dashboard-issue dashboard-issue-${issue.severity}`}
-      // The row names the first few; the tooltip lists every one it has.
-      title={issue.items.join('\n') || undefined}
-      onClick={() => (typeof target === 'string' ? scrollToAnchor(target) : navigate(target.to))}
-    >
-      <span className="dashboard-issue-dot" aria-hidden="true" />
-      <span className="dashboard-issue-label">
-        <strong>{issue.count}</strong> {issue.label}
-      </span>
-      <span className="dashboard-issue-detail text-muted">{issueSummary(issue)}</span>
-      <span className="dashboard-issue-action">{issue.action} →</span>
-    </button>
   );
 }
 
@@ -123,10 +128,4 @@ function CheckIcon() {
       <polyline points="20 6 9 17 4 12" />
     </svg>
   );
-}
-
-function scrollToAnchor(id: string) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }

@@ -81,7 +81,7 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 summary .count { color: var(--muted); font-weight: 400; margin-left: 6px; }
 table { border-collapse: collapse; width: 100%; margin-bottom: 10px; font-size: 12px; }
 /* A cell that is one word (an address, an ID, a name) stays on one line: an
-   address broken over two reads as another one ("10.210.2" over ".20"), and
+   address broken over two reads as another one ("10.210.2" over ".25"), and
    "i-0f3c001" would break at its hyphen. A cell of several words wraps
    between them. A table too wide for the panel scrolls sideways (.scroll-x);
    only a key/value's value, which has the row to itself, may break a long
@@ -107,6 +107,9 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .trace .t-dir { margin-top: 6px; }
 .trace .t-hop, .trace .t-item { display: flex; gap: 6px; margin-top: 3px; }
 .trace .t-item { margin-left: 20px; margin-top: 1px; }
+.trace .t-item details { border: 0; }
+.trace .t-item summary { padding: 0; font-weight: 400; }
+.trace .t-item ul { margin: 0; padding-left: 18px; }
 .trace .t-mark { min-width: 1em; text-align: center; flex: none; }
 .trace .t-btn { margin-left: 8px; padding: 1px 8px; font-size: 12px; white-space: normal; text-align: left; }
 .c-ok { color: var(--online); } .c-bad { color: var(--offline); } .c-warn { color: var(--alerting); } .c-muted { color: var(--muted); }
@@ -156,6 +159,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
           <option value="">any traffic</option><option value="tcp">tcp</option><option value="udp">udp</option><option value="icmp">icmp</option>
         </select>
         <input id="p-port" type="number" min="0" max="65535" placeholder="port" title="Destination port (tcp or udp)" style="display:none">
+        <input id="p-user" type="text" maxlength="128" placeholder="user (optional)" title="The user the flow is from, a name or an email: rules that name users or user groups are decided for that user (first pick to second only)" autocomplete="off" spellcheck="false" style="display:none">
       </div>
       <div id="p-hosts"></div>
       <div class="row">
@@ -782,24 +786,28 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   allEdges.forEach(function (e) { edgeById[e.id] = e; });
   // The traces of a leg from `from` to `to` (forward: from → to), whichever
   // order the export listed the two picks in; null when the file has none.
+  // With a user only in the order exported: the user's trace is forward only.
   function embeddedTrace(from, to) {
     var l = embeddedLegs[from.key + '|' + to.key];
     if (l) return { forward: l.forward || null, backward: l.backward || null };
+    if (EMBEDDED_TRAFFIC.user) return null;
     l = embeddedLegs[to.key + '|' + from.key];
     return l ? { forward: l.backward || null, backward: l.forward || null } : null;
   }
   function trafficText(t) {
-    if (!t || !t.protocol) return 'any traffic';
-    return t.protocol + (t.port !== null && t.port !== undefined && t.port !== '' ? '/' + t.port : '');
+    var user = t && t.user ? ' as user ' + t.user : '';
+    if (!t || !t.protocol) return 'any traffic' + user;
+    return t.protocol + (t.port !== null && t.port !== undefined && t.port !== '' ? '/' + t.port : '') + user;
   }
-  // Only a TCP or UDP flow has a port.
-  function plainTraffic(t) {
+  // Only a TCP or UDP flow has a port. `user` is who the flow is from
+  // (GET /api/topology/path source_user), '' for none.
+  function plainTraffic(t, user) {
     var protocol = String((t && t.protocol) || '').toLowerCase(), port = t ? t.port : null;
     var ported = (protocol === 'tcp' || protocol === 'udp') && typeof port === 'number' && port >= 0 && port <= 65535;
-    return { protocol: protocol, port: ported ? port : null };
+    return { protocol: protocol, port: ported ? port : null, user: typeof user === 'string' ? user.trim() : '' };
   }
-  function sameTraffic(a, b) { return a.protocol === b.protocol && a.port === b.port; }
-  var EMBEDDED_TRAFFIC = plainTraffic(EMBEDDED_PATH && EMBEDDED_PATH.traffic);
+  function sameTraffic(a, b) { return a.protocol === b.protocol && a.port === b.port && a.user === b.user; }
+  var EMBEDDED_TRAFFIC = plainTraffic(EMBEDDED_PATH && EMBEDDED_PATH.traffic, EMBEDDED_PATH && EMBEDDED_PATH.source_user);
   // The traffic legs are traced for: the exported traffic, until changed in
   // the box next to the subnet picker (a file with the path tracer only).
   var traffic = EMBEDDED_TRAFFIC;
@@ -817,9 +825,11 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   var TRACER_START_LIMIT_MS = 300000;
   var tracer = { state: 'idle', error: '', where: '', tried: [], worker: null, handle: null, timer: null, next: 1, pending: {},
     waiting: [], stats: null };
-  // Legs traced here, by "<from key>|<to key>|<protocol>|<port>".
+  // Legs traced here, by "<from key>|<to key>|<protocol>|<port>|<user>".
   var tracedLegs = {};
-  function legCacheKey(from, to) { return from.key + '|' + to.key + '|' + traffic.protocol + '|' + (traffic.port === null ? '' : traffic.port); }
+  function legCacheKey(from, to) {
+    return from.key + '|' + to.key + '|' + traffic.protocol + '|' + (traffic.port === null ? '' : traffic.port) + '|' + traffic.user;
+  }
   function errorText(err) { return String((err && err.message) || err || 'unknown error'); }
   function tracerRuntime() { return $('tracer-runtime').textContent.trim().replace(/;$/, ''); }
   function tracerInit() {
@@ -917,10 +927,15 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       tracerSend({ type: 'trace', id: id, request: request });
     });
   }
-  function traceRequest(from, to, t) {
-    if (to.app) return { source: pickEnd(from), destination_app: to.app, source_node: from.n.id, protocol: t.protocol, port: t.port };
+  // `user`: who the flow is from, '' for none (the reverse is a new
+  // connection from the other end, traced with no user).
+  function traceRequest(from, to, t, user) {
+    if (to.app) {
+      return { source: pickEnd(from), destination_app: to.app, source_node: from.n.id, protocol: t.protocol, port: t.port,
+        source_user: user };
+    }
     return { source: pickEnd(from), destination: pickEnd(to), source_node: from.n.id, destination_node: to.n.id,
-      protocol: t.protocol, port: t.port };
+      protocol: t.protocol, port: t.port, source_user: user };
   }
   // The ends of a leg the tracer can trace, source first: two subnets or
   // addresses as picked, or a subnet or address and an internet application,
@@ -932,13 +947,14 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     return null;
   }
   // Traces a leg both ways (once per traffic) and redraws the path with it;
-  // a leg to an internet application one way only (it has no reverse).
+  // a leg to an internet application one way only (it has no reverse). With
+  // a user the two ways differ, so a leg traced the other way is not reused.
   function requestLeg(from, to) {
     var key = legCacheKey(from, to);
-    if (tracedLegs[key] || tracedLegs[legCacheKey(to, from)]) return;
+    if (tracedLegs[key] || (!traffic.user && tracedLegs[legCacheKey(to, from)])) return;
     var entry = tracedLegs[key] = { result: null }, t = traffic;
     tracerReady().then(function () {
-      return Promise.all([askTracer(traceRequest(from, to, t)), to.app ? null : askTracer(traceRequest(to, from, t))]);
+      return Promise.all([askTracer(traceRequest(from, to, t, t.user)), to.app ? null : askTracer(traceRequest(to, from, t, ''))]);
     }).then(function (both) {
       entry.result = { forward: both[0], backward: both[1] };
       refreshPath();
@@ -961,7 +977,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     var embedded = embeddedTrace(from, to);
     if (embedded && sameTraffic(traffic, EMBEDDED_TRAFFIC)) return embedded;
     if (!TRACER) return null;
-    var mine = tracedLegs[legCacheKey(from, to)], back = tracedLegs[legCacheKey(to, from)];
+    var mine = tracedLegs[legCacheKey(from, to)], back = traffic.user ? null : tracedLegs[legCacheKey(to, from)];
     if (mine && mine.result) return mine.result;
     return back && back.result ? { forward: back.result.backward, backward: back.result.forward } : null;
   }
@@ -1037,7 +1053,26 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (direction.summary && direction.summary !== overall) head.appendChild(el('span', 'c-muted', ' · ' + direction.summary));
     if (ports && ports !== overallPorts) head.appendChild(el('span', 'c-muted', ' · Ports: ' + ports + '.'));
     box.appendChild(head);
-    (direction.hops || []).forEach(function (hop, index) {
+    traceHops(box, direction.hops);
+    // The other equal-cost paths, each under what it takes where they part.
+    (direction.paths || []).forEach(function (path) {
+      var more = el('details'), line = el('summary', null, 'Equal-cost path, ' + path.label + ': '), pv = verdictLabel(path.verdict);
+      line.appendChild(el('span', pv[1], pv[0])); more.appendChild(line);
+      more.appendChild(el('div', 'c-muted', path.summary || ''));
+      traceHops(more, path.hops);
+      box.appendChild(more);
+    });
+    return box;
+  }
+  // Same words as itemRuleText of the Topology page.
+  var RULE_APPLIES = { all: 'all of this traffic', part: 'part of this traffic', other_traffic: 'other traffic only' };
+  function itemRuleText(rule) {
+    return rule.rule + ' · ' + rule.action + ' · ' + RULE_APPLIES[rule.applies] + (rule.note ? '. ' + rule.note : '');
+  }
+  // The longest ports line an item shows without being opened, as on the Topology page.
+  var SHORT_PORTS = 60;
+  function traceHops(box, hops) {
+    (hops || []).forEach(function (hop, index) {
       var mark = statusMark(hop.status), line = el('div', 't-hop');
       line.appendChild(el('span', 't-mark ' + mark[1], mark[0]));
       line.appendChild(el('strong', null, hopTitle(hop, index)));
@@ -1048,11 +1083,22 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         text.appendChild(el('span', 'c-muted', stageLabel(item.stage) + ' · '));
         text.appendChild(el('strong', null, (item.where || '') + ':'));
         text.appendChild(document.createTextNode(' ' + (item.text || '')));
-        if (item.ports) text.appendChild(el('span', 'c-muted', ' Ports: ' + portsText(item.ports) + '.'));
+        var ports = portsText(item.ports), longPorts = !!ports && ports.length > SHORT_PORTS, rules = item.rules || [];
+        if (ports && !longPorts) text.appendChild(el('span', 'c-muted', ' Ports: ' + ports + '.'));
+        if (rules.length || longPorts) {
+          var others = el('details');
+          others.appendChild(el('summary', 'c-muted', rules.length ? 'Other matching rules (' + rules.length + ')' : 'All ports'));
+          if (rules.length) {
+            var list = el('ul');
+            rules.forEach(function (rule) { list.appendChild(el('li', null, itemRuleText(rule))); });
+            others.appendChild(list);
+          }
+          if (longPorts) others.appendChild(el('div', 'c-muted', 'Ports: ' + ports + '.'));
+          text.appendChild(others);
+        }
         row.appendChild(text); box.appendChild(row);
       });
     });
-    return box;
   }
   // A leg's trace as the Topology page shows it, or a note on why it has none.
   function traceBody(section) {
@@ -1098,7 +1144,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       var line = el('div'); line.appendChild(el('strong', null, 'Ports end to end'));
       line.appendChild(document.createTextNode(': ' + ports + '.')); box.appendChild(line);
     }
-    if (shown.request) box.appendChild(traceDirection('Request, ' + src + ' → ' + dst, shown.request, shown.summary, ports));
+    var asUser = shown.source_user ? ' as user ' + shown.source_user : '';
+    if (shown.request) box.appendChild(traceDirection('Request, ' + src + ' → ' + dst + asUser, shown.request, shown.summary, ports));
     if (shown.reply) box.appendChild(traceDirection('Replies, ' + dst + ' → ' + src, shown.reply, shown.summary, ports));
     var asym = shown.asymmetric;
     if (asym) {
@@ -1168,7 +1215,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         var lit = traced ? markTrace(pathReversed[key] && traced.backward ? traced.backward : traced.forward) : false;
         // An internet application is not on the map: only its trace is shown.
         if (!from.n || !to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: false, internet: true, notes: [], traced: traced, lit: lit, ends: ends }); continue; }
-        if (from.n === to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: true, notes: [], traced: traced, lit: lit }); continue; }
+        if (from.n === to.n) { pathLegs.push({ key: key, from: from, to: to, hops: null, same: true, notes: [], traced: traced, lit: lit, ends: ends }); continue; }
         var reach = reachFrom[from.n.id] || (reachFrom[from.n.id] = shortestFrom(from.n));
         var hops = [], tunnels = 0, at = reach[to.n.id];
         while (at) {
@@ -1225,8 +1272,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         ' Click a pick again to remove it. Up to ' + MAX_PATH_PICKS + ' picks.' +
         (TRACER ? ' This file traces any two subnets or IP addresses itself, offline, from the data collected when it was exported (' + (DATA.generated_at || 'date not recorded') +
           '): pick them in the box above and set the traffic next to it to see, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits.' +
-          (hasTraces ? ' For the traffic exported (' + trafficText(EMBEDDED_PATH.traffic) + ') the traces Plexus ran for the picks open at export are shown as they are.' : '') :
-        hasTraces ? ' This file carries the hop-by-hop traces Plexus ran for the picks that were open when it was exported (' + trafficText(EMBEDDED_PATH.traffic) +
+          (hasTraces ? ' For the traffic exported (' + trafficText(EMBEDDED_TRAFFIC) + ') the traces Plexus ran for the picks open at export are shown as they are.' : '') :
+        hasTraces ? ' This file carries the hop-by-hop traces Plexus ran for the picks that were open when it was exported (' + trafficText(EMBEDDED_TRAFFIC) +
           '): pick two of them again to see, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits. Other picks show the path over the links only.' : '') });
     }
     if (pathPicks.length) {
@@ -1235,7 +1282,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
           if (!p.n) return [p.label, 'Internet (not on the map)', ''];
           return [p.subnet ? (p.address || p.subnet.cidr) + ' (' + p.subnet.name + ')' : 'Device', p.n.label, nodeSiteName(p.n)];
         }) });
-      if (hasTraces) sections.push({ title: 'Traces in this file', kind: 'kv', rows: [['Traffic traced', trafficText(EMBEDDED_PATH.traffic)],
+      if (hasTraces) sections.push({ title: 'Traces in this file', kind: 'kv', rows: [['Traffic traced', trafficText(EMBEDDED_TRAFFIC)],
         ['Picks traced', EMBEDDED_PATH.picks.map(function (p) { return p.label || p.key; }).join('; ')]] });
     }
     var anyTraced = false;
@@ -1262,7 +1309,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         ' A subnet is placed on the device that owns it (appliance, L3 switch, VPC or VPN peer).' +
         (TRACER ? ' Between two subnets or IP addresses this file traces the flow itself, offline, from the data collected when it was exported (' + (DATA.generated_at || 'date not recorded') +
           '): it lists, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. Anything a source does not collect is reported as unknown, never as allowed. What changed after the export is not in this file; Path Mode on the Plexus Topology page traces the current data.' :
-        hasTraces ? ' This file carries the hop-by-hop traces Plexus ran for the picks that were open when it was exported (' + trafficText(EMBEDDED_PATH.traffic) +
+        hasTraces ? ' This file carries the hop-by-hop traces Plexus ran for the picks that were open when it was exported (' + trafficText(EMBEDDED_TRAFFIC) +
           '): between two of them it lists, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. Anything a source does not collect is reported as unknown, never as allowed. Other ends are not traced here; Path Mode on the Plexus Topology page traces them.' :
           (inCloud ? ' This file does not check AWS, Azure or GCP route tables and filtering rules; Path Mode on the Plexus Topology page does, between two subnets or IP addresses.' : '')) });
     }
@@ -1331,15 +1378,23 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     return { addr: ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0, len: len };
   }
   function v4Prefix(addr, len) { return len === 0 ? 0 : addr >>> (32 - len); }
-  // The most specific subnets containing the typed address or network.
+  // The most specific subnets containing the typed address or network; when
+  // one is a cloud network's (a VPC or VNet), the best of every other cloud
+  // network that holds it too (findSubnets of the Topology page).
+  function isCloudSubnet(s) { return s.kind === 'subnet' || s.kind === 'host'; }
   function findSubnets(text) {
-    var q = parseV4(text), best = -1, found = [];
+    var q = parseV4(text), best = -1, found = [], clouds = {}, held = {};
     if (!q) return found;
     subnets.forEach(function (s) {
       var net = parseV4(s.cidr);
       if (!net || net.len > q.len || v4Prefix(net.addr, net.len) !== v4Prefix(q.addr, net.len)) return;
+      if (isCloudSubnet(s) && (!clouds[s.node_id] || net.len > clouds[s.node_id].len)) clouds[s.node_id] = { len: net.len, s: s };
       if (net.len > best) { best = net.len; found = [s]; } else if (net.len === best) found.push(s);
     });
+    if (found.some(isCloudSubnet)) {
+      found.forEach(function (s) { held[s.node_id] = true; });
+      Object.keys(clouds).forEach(function (id) { if (!held[id]) found.push(clouds[id].s); });
+    }
     return found;
   }
   // The host of a pasted URL, UNC path, NFS mount or host:port, else the text
@@ -1383,6 +1438,23 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     });
     return first.concat(rest).slice(0, 12);
   }
+  // Where a subnet is, a cloud network with its account (subnetPlace of the Topology page).
+  function subnetPlace(s) {
+    var site = s.site_name || '';
+    return s.account && site && site.indexOf(s.account + ' / ') !== 0 ? s.account + ' / ' + site : site || 'VPN peer';
+  }
+  // The places a typed address is at, each picked with a click (the subnet
+  // list only matches the text typed, so it cannot offer them).
+  function showPlaces(found, typed) {
+    var box = $('p-hosts');
+    box.textContent = ''; $('p-subnet').removeAttribute('list');
+    found.forEach(function (s) {
+      var row = el('div', '', subnetPlace(s));
+      row.appendChild(el('small', '', s.cidr + ' · ' + s.name));
+      row.addEventListener('mousedown', function (ev) { ev.preventDefault(); addSubnetPick(s, typed); });
+      box.appendChild(row);
+    });
+  }
   // The offered hosts under the subnet box, each picked with a click; they
   // take the place of the subnet list while there are some.
   function showHostSuggestions() {
@@ -1413,7 +1485,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     pathMessage = named.length ? named[0].name + ' has ' + named.length + ' addresses (' +
         named.slice(0, 6).map(function (s) { return s.cidr.replace(/\/32$/, ''); }).join(', ') + (named.length > 6 ? ', ...' : '') +
         ') - pick the one to trace below the box.' :
-      found.length ? text + ' exists at ' + found.length + ' sites - pick the one you mean from the list.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+      found.length ? text + ' exists at ' + found.length + ' places - pick the one you mean below the box.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+    if (found.length && !named.length) showPlaces(found, text);
     showPath();
   });
   // The internet application or domain typed text can be traced to, as on
@@ -1436,17 +1509,24 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     $('p-proto').value = traffic.protocol;
     $('p-port').value = traffic.port === null ? '' : String(traffic.port);
     $('p-port').disabled = traffic.protocol !== 'tcp' && traffic.protocol !== 'udp';
+    $('p-user').value = traffic.user;
   }
+  // A user name or email of at most 128 characters with no control
+  // character, as the server takes it (pathtrace.source_user).
+  var USER_MAX_CHARS = 128;
   function setTraffic() {
     var text = $('p-port').value.trim(), port = /^\d{1,5}$/.test(text) && +text <= 65535 ? +text : null;
-    pathMessage = text && port === null ? 'A port is a number from 0 to 65535.' : '';
-    traffic = plainTraffic({ protocol: $('p-proto').value, port: port });
+    var user = $('p-user').value.trim(), badUser = Array.from(user).length > USER_MAX_CHARS || /[\u0000-\u001f\u007f-\u009f]/.test(user);
+    pathMessage = text && port === null ? 'A port is a number from 0 to 65535.' :
+      badUser ? 'A user is a name or an email of at most ' + USER_MAX_CHARS + ' characters, without control characters.' : '';
+    traffic = plainTraffic({ protocol: $('p-proto').value, port: port }, badUser ? traffic.user : user);
     showTraffic(); refreshPath();
   }
   if (TRACER) {
-    $('p-proto').style.display = ''; $('p-port').style.display = '';
+    $('p-proto').style.display = ''; $('p-port').style.display = ''; $('p-user').style.display = '';
     $('p-proto').addEventListener('change', setTraffic);
     $('p-port').addEventListener('change', setTraffic);
+    $('p-user').addEventListener('change', setTraffic);
     showTraffic();
   }
 

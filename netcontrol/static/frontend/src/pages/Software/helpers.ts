@@ -1,4 +1,4 @@
-import type { SoftwareAdvisoryPayload } from '@/api/software';
+import type { AdvisoryKind, SoftwareAdvisoryPayload } from '@/api/software';
 import type { SoftwareEolEntryPayload, SoftwareEolState, SoftwareEolStatus } from '@/api/softwareEol';
 import { isValidDate } from '@/lib/circuits';
 import { formatDays } from '@/lib/lifecycle';
@@ -85,6 +85,136 @@ export function cveRunSummary(status: string | null | undefined, message: string
   return message ? `${status}: ${message}` : status;
 }
 
+// ── Field notices and Cisco bug IDs ─────────────────────────────────────────
+
+/** Whether a catalogue entry or an alert is about a Cisco field notice. */
+export function isFieldNotice(item: { kind?: string | null } | null | undefined): boolean {
+  return item?.kind === 'field-notice';
+}
+
+/** The kind of a catalogue entry in words: `Field notice` or `Security advisory`. */
+export function advisoryKindLabel(kind: string | null | undefined): string {
+  return kind === 'field-notice' ? 'Field notice' : 'Security advisory';
+}
+
+export type AdvisoryKindFilter = 'all' | AdvisoryKind;
+
+/** The choices of the advisories card's kind filter. */
+export const ADVISORY_KIND_FILTERS: readonly { key: AdvisoryKindFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'advisory', label: 'Security advisories' },
+  { key: 'field-notice', label: 'Field notices' },
+];
+
+/** Whether an entry passes the kind filter ('all' = every entry). */
+export function matchesAdvisoryKind(item: { kind?: string | null }, filter: AdvisoryKindFilter): boolean {
+  if (filter === 'all') return true;
+  return (isFieldNotice(item) ? 'field-notice' : 'advisory') === filter;
+}
+
+/**
+ * The kind an import entry names: `field-notice` (also `field_notice`,
+ * `Field Notice`, `fn`), `advisory` when it names none; null when it names
+ * something else.
+ */
+export function parseAdvisoryKind(value: unknown): AdvisoryKind | null {
+  const s = String(value ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  if (!s || s === 'advisory' || s === 'security-advisory') return 'advisory';
+  if (s === 'field-notice' || s === 'fieldnotice' || s === 'fn') return 'field-notice';
+  return null;
+}
+
+// The rule the server applies: CSC, two letters, five digits (case ignored).
+const BUG_ID_RE = /^CSC([a-z]{2})(\d{5})$/i;
+
+/** A Cisco bug ID in Cisco's form (`CSCwf67316`), or '' when the value is not one. */
+export function normalizeBugId(value: string): string {
+  const m = BUG_ID_RE.exec(value.trim());
+  return m ? `CSC${m[1].toLowerCase()}${m[2]}` : '';
+}
+
+/** The bug's page in the Cisco Bug Search Tool. */
+export function bugSearchUrl(id: string): string {
+  return `https://bst.cloudapps.cisco.com/bugsearch/bug/${encodeURIComponent(id.trim())}`;
+}
+
+export interface ParsedBugIds {
+  /** The bug IDs in Cisco's form, de-duplicated, in the order typed. */
+  ids: string[];
+  /** The values that are not bug IDs, as typed. */
+  invalid: string[];
+}
+
+/** Bug IDs typed as a list: comma, semicolon, space or newline separated. */
+export function parseBugIds(text: string): ParsedBugIds {
+  const ids: string[] = [];
+  const invalid: string[] = [];
+  for (const value of text.split(/[\s,;]+/)) {
+    if (!value) continue;
+    const id = normalizeBugId(value);
+    if (!id) {
+      if (!invalid.includes(value)) invalid.push(value);
+    } else if (!ids.includes(id)) {
+      ids.push(id);
+    }
+  }
+  return { ids, invalid };
+}
+
+/** The form error for values that are not bug IDs; '' when there are none. */
+export function bugIdsError(invalid: readonly string[]): string {
+  if (invalid.length === 0) return '';
+  const what = invalid.length === 1 ? 'Not a Cisco bug ID' : 'Not Cisco bug IDs';
+  return `${what}: ${invalid.join(', ')}. A bug ID is CSC, two letters and five digits, such as CSCwf67316.`;
+}
+
+/**
+ * The first `max` IDs (bug IDs, CVEs) of a row, and the rest (shown as
+ * `+N`). The ones the page's search names come first, so a match is never
+ * among the rest while another ID is shown.
+ */
+export function idsToShow(
+  ids: readonly string[] | null | undefined,
+  max: number,
+  search = '',
+): { shown: string[]; rest: string[] } {
+  const needle = search.trim().toLowerCase();
+  const all = ids ?? [];
+  const found = needle ? all.filter((id) => id.toLowerCase().includes(needle)) : [];
+  const list = [...found, ...all.filter((id) => !found.includes(id))];
+  return { shown: list.slice(0, max), rest: list.slice(max) };
+}
+
+/** The CVEs a row lists: all but the one that is the entry's own ID. */
+export function listedCves(item: { advisory_id: string; cves?: readonly string[] | null }): string[] {
+  const own = item.advisory_id.toLowerCase();
+  return (item.cves ?? []).filter((cve) => cve.toLowerCase() !== own);
+}
+
+/** An entry's affected versions in a row: the first `max`, then `+N`; `*` alone reads "every version". */
+export function affectedVersionsText(versions: readonly string[], max: number): string {
+  if (versions.includes('*')) return 'every version';
+  const more = versions.length - max;
+  return `${versions.slice(0, max).join(', ')}${more > 0 ? ` +${more}` : ''}`;
+}
+
+/** The line under the advisories card heading while a search is active. */
+export function searchMatchText(matched: number, total: number | null | undefined): string {
+  if (total == null) return `${matched} ${matched === 1 ? 'entry matches' : 'entries match'} the search`;
+  return `${matched} of ${total} ${total === 1 ? 'entry' : 'entries'} ${matched === 1 ? 'matches' : 'match'} the search`;
+}
+
+/** The advisories card's text when it lists nothing. */
+export function advisoriesEmptyText(opts: { searching: boolean; filter: AdvisoryKindFilter; anyListed: boolean }): string {
+  if (opts.anyListed) {
+    return opts.filter === 'field-notice'
+      ? 'No field notice in this list.'
+      : 'No security advisory in this list.';
+  }
+  if (opts.searching) return 'No advisory or field notice matches the search.';
+  return 'No advisories or field notices yet. Add one, import a list, or sync Cisco PSIRT; field notices are added by hand or imported.';
+}
+
 /** One version specification per line or comma; blank entries dropped. */
 export function parseVersionList(text: string): string[] {
   return text
@@ -107,7 +237,8 @@ function asStringList(value: unknown): string[] {
 /**
  * Parse the JSON pasted into the import dialog: either a list of advisories
  * or `{ "advisories": [...] }`. Each entry needs an `advisory_id` and at least
- * one affected version; everything else is optional.
+ * one affected version; everything else is optional. `kind` is `advisory`
+ * (the default) or `field-notice`; `bug_ids` are checked as the server does.
  */
 export function parseAdvisoryImport(text: string): ParsedImport {
   let parsed: unknown;
@@ -133,10 +264,22 @@ export function parseAdvisoryImport(text: string): ParsedImport {
     if (affected_versions.length === 0) {
       return { advisories: [], error: `Entry ${i + 1} (${advisory_id}) has no affected_versions.` };
     }
+    const kind = parseAdvisoryKind(item.kind);
+    if (!kind) {
+      return {
+        advisories: [],
+        error: `Entry ${i + 1} (${advisory_id}) has kind "${String(item.kind)}"; use advisory or field-notice.`,
+      };
+    }
+    const bugs = parseBugIds(asStringList(item.bug_ids ?? item.bugs).join('\n'));
+    if (bugs.invalid.length > 0) {
+      return { advisories: [], error: `Entry ${i + 1} (${advisory_id}): ${bugIdsError(bugs.invalid)}` };
+    }
     const cvss = item.cvss == null || item.cvss === '' ? null : Number(item.cvss);
     const severity = String(item.severity ?? '').trim().toLowerCase();
     advisories.push({
       advisory_id,
+      kind,
       title: String(item.title ?? '').trim(),
       // No severity: the server marks it a default one that CVE enrichment may set.
       ...(severity ? { severity } : {}),
@@ -146,6 +289,7 @@ export function parseAdvisoryImport(text: string): ParsedImport {
       affected_versions,
       fixed_versions: asStringList(item.fixed_versions ?? item.fixed),
       cves: asStringList(item.cves),
+      bug_ids: bugs.ids,
       url: String(item.url ?? '').trim(),
       published: String(item.published ?? '').trim(),
       summary: String(item.summary ?? '').trim(),

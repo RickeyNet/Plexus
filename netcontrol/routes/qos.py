@@ -10,15 +10,20 @@ fleet view lists only the hosts the caller may read.
 
 from __future__ import annotations
 
-from datetime import timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from netcontrol import qos_health
 from netcontrol.object_scope import HOST_NOT_FOUND, readable_host_ids, require_object_host, scoped
-from netcontrol.routes.metrics_engine import _HOURLY_ROLLUP_SPAN, _RAW_SAMPLE_SPAN
+from netcontrol.routes.metrics_engine import (
+    _HOURLY_ROLLUP_SPAN,
+    _RAW_SAMPLE_SPAN,
+    _WINDOW_AGE_SLACK,
+)
+from netcontrol.routes.shared import custom_window
 
 router = APIRouter()
 
@@ -93,21 +98,32 @@ async def get_host_qos_history(
     class_name: str = Query(default="", alias="class", max_length=256),
     parent: str = Query(default="", max_length=520),
     range: str = Query(default="24h"),
+    start: Annotated[str | None, Query()] = None,
+    end: Annotated[str | None, Query()] = None,
 ) -> dict:
     """One class's series (``qos_health.CLASS_METRICS``) over ``range``: the
     raw samples up to 48 hours, the hourly rollups up to 30 days, the daily
-    ones beyond. The query is checked after the host (a host outside the
+    ones beyond. ``start`` and ``end`` (ISO 8601) replace ``range``; the
+    source is then chosen by how long ago the window starts. The query is checked after the host (a host outside the
     caller's scope is 404 whatever the query); a class not named, or one
     with no samples, has empty series."""
     await _require_host(request, host_id)
     if direction and direction not in qos_health.DIRECTIONS.values():
         raise HTTPException(status_code=400, detail="direction must be input or output")
-    span = RANGES.get(range)
-    if span is None:
-        raise HTTPException(status_code=400, detail=f"Invalid range - use one of: {', '.join(RANGES)}")
-    source = _source(span)
+    window = custom_window(start, end)
+    if window is None:
+        span = RANGES.get(range)
+        if span is None:
+            raise HTTPException(status_code=400, detail=f"Invalid range - use one of: {', '.join(RANGES)}")
+        source = _source(span)
+    else:
+        range = "custom"
+        span = window[1] - window[0]
+        source = _source(datetime.now(UTC) - window[0] - _WINDOW_AGE_SLACK)
     labels = qos_health.series_labels(if_name, direction, policy, class_name, parent)
-    rows = await db.query_qos_class_series(host_id, labels, HISTORY_METRICS, int(span.total_seconds()), source)
+    rows = await db.query_qos_class_series(
+        host_id, labels, HISTORY_METRICS, int(span.total_seconds()), source, window=window
+    )
     series: dict[str, list[list[Any]]] = {metric: [] for metric in HISTORY_METRICS}
     for row in rows:
         series.setdefault(str(row["metric_name"]), []).append([str(row["at"]), float(row["value"])])

@@ -15,11 +15,12 @@ import { JobsTab } from './JobsTab';
 // Assignments, the tab the sidebar opens, ships with the page; the others
 // are their own chunks, fetched when first opened.
 const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
+const CommandsTab = lazyNamed(() => import('./CommandsTab'), 'CommandsTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
 
 // Device credentials and secret variables live in Settings > Authentication.
-type Tab = 'assignments' | 'approvals' | 'tasks' | 'instructions';
+type Tab = 'assignments' | 'approvals' | 'commands' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
@@ -27,13 +28,14 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'assignments', label: 'Assignments', path: '/assignments', feature: 'jobs' },
   // Jobs awaiting approval: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
+  { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
   { key: 'tasks', label: 'Tasks', path: '/tasks', feature: 'playbooks' },
   { key: 'instructions', label: 'Instructions', path: '/instructions', feature: 'templates' },
 ];
 
 // Tab-level help. Each tab dismisses independently of the page banner
 // via its own pageKey, so hiding the page intro doesn't hide tab help.
-const TAB_HELP: Record<Tab, { title: string; text: string }> = {
+const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   assignments: {
     title: 'Run & Track Jobs',
     text: 'Launch tasks against selected devices and watch progress live. Each row is one execution - open it to see streaming logs, per-host status, and the final outcome.',
@@ -41,6 +43,11 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   approvals: {
     title: 'Approve Held Jobs',
     text: 'Jobs launched from a task that requires approval wait here until someone other than the requester approves or denies them. Approved jobs join the queue and run as usual; denied jobs never run.',
+  },
+  commands: {
+    title: 'Run Show Commands',
+    text: 'Read the same show commands on many devices at once. The output is kept per device, and two runs can be compared, such as before and after a change. Only commands on the allow list of each device type are sent; nothing here can change a device.',
+    guide: 'Show-Commands',
   },
   tasks: {
     title: 'Reusable Automation Tasks',
@@ -117,11 +124,12 @@ export function Jobs() {
         aria-label="Delegator sections"
       />
 
-      <PageHelp pageKey={`delegator.${tab}`} title={tabHelp.title} text={tabHelp.text} />
+      <PageHelp pageKey={`delegator.${tab}`} title={tabHelp.title} text={tabHelp.text} guide={tabHelp.guide} />
 
       <Suspense fallback={<PageLoader />}>
         {tab === 'assignments' && <JobsTab />}
         {tab === 'approvals' && <ApprovalsTab />}
+        {tab === 'commands' && <CommandsTab />}
         {tab === 'tasks' && <PlaybooksTab />}
         {tab === 'instructions' && <TemplatesTab />}
       </Suspense>

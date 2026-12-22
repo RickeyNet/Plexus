@@ -8,6 +8,8 @@ interface ModalActionsBase {
   primaryBusy?: boolean;
   /** Replaces the primary label while busy ("Saving…"). */
   primaryBusyLabel?: string;
+  /** Defaults to "Cancel"; "Close" once the dialog's work is partly done and kept. */
+  cancelLabel?: string;
 }
 
 /**
@@ -28,13 +30,14 @@ export function ModalActions({
   primaryDisabled,
   primaryBusy = false,
   primaryBusyLabel,
+  cancelLabel = 'Cancel',
   onPrimary,
   formId,
 }: ModalActionsProps) {
   return (
     <>
       <button type="button" className="btn btn-secondary" onClick={onClose}>
-        Cancel
+        {cancelLabel}
       </button>
       <BusyButton
         type={formId ? 'submit' : 'button'}

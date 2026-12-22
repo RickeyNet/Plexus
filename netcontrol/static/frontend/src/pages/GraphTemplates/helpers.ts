@@ -5,6 +5,7 @@ import type {
   HostGraph,
 } from '@/api/graphTemplates';
 import { parseJsonArray } from '@/lib/json';
+import { METRIC_NAMES, withCurrentOption } from '@/lib/metricCatalog';
 import { descendantIdsOf, treeOrder, type TreeEntry } from '@/lib/tree';
 
 // ── Data series choices ─────────────────────────────────────────────────────
@@ -27,49 +28,7 @@ export const CONSOLIDATIONS: readonly { value: string; label: string }[] = [
   { value: 'last', label: 'Last value' },
 ];
 
-/**
- * Metric names the poller records and the built-in templates plot, offered
- * as suggestions; any other name in the metric store also works.
- */
-export const METRIC_SUGGESTIONS: readonly string[] = [
-  'cpu_usage',
-  'cpu_percent',
-  'memory_usage',
-  'memory_percent',
-  'memory_used_mb',
-  'memory_total_mb',
-  'uptime',
-  'uptime_seconds',
-  'ping_rtt',
-  'response_time_ms',
-  'packet_loss_pct',
-  'if_in_octets',
-  'if_out_octets',
-  'if_in_errors_rate',
-  'if_out_errors_rate',
-  'if_in_discards_rate',
-  'if_out_discards_rate',
-  'if_utilization_in',
-  'if_utilization_out',
-  'if_up_count',
-  'if_down_count',
-  'route_count',
-  'vpn_tunnels_up',
-  'vpn_tunnels_down',
-];
-
-/**
- * The options for a select, with the current value appended when it is not
- * one of them (a row saved by an older client or the API), so editing the
- * row does not silently change it.
- */
-export function withCurrentOption(
-  options: readonly { value: string; label: string }[],
-  current: string,
-): { value: string; label: string }[] {
-  if (!current || options.some((o) => o.value === current)) return [...options];
-  return [...options, { value: current, label: current }];
-}
+export { METRIC_NAMES as METRIC_SUGGESTIONS, withCurrentOption };
 
 // ── Host templates ─────────────────────────────────────────────────────────
 

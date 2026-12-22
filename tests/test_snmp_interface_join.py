@@ -4,7 +4,8 @@ Each walked column is keyed by ifIndex once (``snmp.by_last_index``) instead
 of scanning every column with ``oid.endswith("." + idx)`` per interface. The
 old scan is kept here as the reference: both must give the same values,
 including ``1`` against ``11`` and ``111``, a missing column, a bad value and
-a repeated index. Invented rows only."""
+a repeated index; a counter missing or not a number is None (not read), never
+0. Invented rows only."""
 
 from __future__ import annotations
 
@@ -33,10 +34,23 @@ def _old_lookup(walk: dict, idx: str) -> int:
         if oid.endswith("." + idx):
             try:
                 value = int(raw)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 pass
             break
     return value
+
+
+def _counter(walk: dict, idx: str) -> int | None:
+    """A counter as the poll reads it now: the scan's value, but None (not
+    read, so no rate and the stored counter kept) when the column has no
+    row for ``idx`` or its value is not a number, never an invented 0."""
+    for oid, raw in walk.items():
+        if oid.endswith("." + idx):
+            try:
+                return int(raw)
+            except ValueError, TypeError:
+                return None
+    return None
 
 
 def _new_lookup(walk: dict, idx: str) -> int:
@@ -45,7 +59,7 @@ def _new_lookup(walk: dict, idx: str) -> int:
         return 0
     try:
         return int(table[idx])
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return 0
 
 
@@ -104,15 +118,24 @@ async def test_the_poll_gives_the_same_interface_rows_as_the_old_join(monkeypatc
                 "name": f"Gi0/{idx}",
                 "status": "up" if oper == 1 else ("admin_down" if admin == 2 else "down"),
                 "speed_mbps": _old_lookup(column(IF_HIGH_SPEED), idx),
-                "in_octets": _old_lookup(column(IF_HC_IN), idx),
-                "out_octets": _old_lookup(column(IF_HC_OUT), idx),
-                "in_errors": _old_lookup(column(IF_IN_ERRORS), idx),
-                "out_errors": _old_lookup(column(IF_OUT_ERRORS), idx),
-                "in_discards": _old_lookup(column(IF_IN_DISCARDS), idx),
-                "out_discards": _old_lookup(column(IF_OUT_DISCARDS), idx),
+                "in_octets": _counter(column(IF_HC_IN), idx),
+                "out_octets": _counter(column(IF_HC_OUT), idx),
+                "in_errors": _counter(column(IF_IN_ERRORS), idx),
+                "out_errors": _counter(column(IF_OUT_ERRORS), idx),
+                "in_discards": _counter(column(IF_IN_DISCARDS), idx),
+                "out_discards": _counter(column(IF_OUT_DISCARDS), idx),
+                # The added reads (netcontrol/interface_choices.py): not in
+                # this agent's rows, so empty and None, never 0.
+                "alias": "",
+                "if_type": None,
+                "in_crc_errors": None,
+                "in_broadcast_pkts": None,
+                "out_broadcast_pkts": None,
+                "in_multicast_pkts": None,
+                "out_multicast_pkts": None,
             }
         )
     assert sorted(result["if_details"], key=lambda d: d["if_index"]) == expected
-    assert expected[0]["in_octets"] == 10 and expected[2]["in_errors"] == 0
-    assert expected[1]["out_discards"] == 0
+    assert expected[0]["in_octets"] == 10 and expected[2]["in_errors"] is None
+    assert expected[1]["out_discards"] is None
     assert (result["if_up_count"], result["if_admin_down"], result["if_down_count"]) == (1, 1, 1)

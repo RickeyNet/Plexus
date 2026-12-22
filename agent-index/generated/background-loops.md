@@ -13,7 +13,7 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 - `_cloud_traffic_metric_sync_loop`: Periodically pull cloud traffic metrics for all enabled accounts. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_dhcp_sync_loop`: Periodically pull scope/lease snapshots for all enabled DHCP servers. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_idle_accounts_loop`: Disable the external accounts not used for ``external_idle_days`` (``netcontrol.idle_accounts``), o… · started: `netcontrol/app.py:lifespan` · sleeps: `idle_accounts.INTERVAL_SECONDS`
-- `_ipam_sync_loop`: Periodically sync all enabled external IPAM sources. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
+- `_ipam_sync_loop`: Sync all enabled external IPAM sources every ``interval_seconds`` of ``state.IPAM_SYNC_CONFIG``. · started: `netcontrol/app.py:lifespan` · sleeps: —
 - `_job_retention_cleanup_loop` · started: `netcontrol/app.py:lifespan` · sleeps: `JOB_RETENTION_CLEANUP_INTERVAL_SECONDS`
 - `_ldap_recheck_loop`: Re-check the signed-in LDAP accounts against the directory every ``ldap.recheck_interval_minutes``… · started: `netcontrol/app.py:lifespan` · sleeps: `ldap_recheck.sleep_seconds(state.AUTH_CONFIG)`
 - `_meraki_alert_poll_loop`: Poll the Meraki organizations' assurance alerts on a short interval (``state.MERAKI_ALERTS_CONFIG``… · started: `netcontrol/app.py:lifespan` · sleeps: `max(state.MERAKI_ALERTS_MIN_INTERVAL, interval)`
@@ -21,6 +21,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 - `_source_collection_sync_loop`: Periodically collect the integration sources (Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate… · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_source_status_loop`: Read the state of the topology sources between their full collections (``netcontrol.routes.source_s… · started: `netcontrol/app.py:lifespan` · sleeps: `loop_wake_seconds()`
 - `_vendor_alert_poll_loop`: Poll the vendor alert feeds (the Cato events feed) on their own short intervals (``netcontrol.route… · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS`
+
+## netcontrol/discovery_crawl.py
+
+- `discovery_crawl_loop`: Crawl once per ``interval_hours`` while the setting is enabled (``scheduled_pass``, looked at every… · started: `netcontrol/app.py:lifespan` · sleeps: —
 
 ## netcontrol/integrations/cisco_fdm/collector.py
 
@@ -30,9 +34,18 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `os_cve_feed_loop`: Sync the due feeds every ``CHECK_INTERVAL_SECONDS`` while turned on. · started: `netcontrol/app.py:lifespan` · sleeps: `INITIAL_DELAY_SECONDS`, `CHECK_INTERVAL_SECONDS`
 
+## netcontrol/ipam_snapshots.py
+
+- `ipam_snapshot_loop`: Snapshot every subnet once per ``interval_hours`` of the setting while it is enabled (``scheduled_p… · started: `netcontrol/app.py:lifespan` · sleeps: —
+
 ## netcontrol/key_widening.py
 
 - `key_widening_loop`: Background task started at every boot: widens the tables migration 0177 left, one at a time, then r… · started: `netcontrol/app.py:lifespan` · sleeps: `RETRY_SECONDS`
+
+## netcontrol/poller_health.py
+
+- `evaluate_poll_loop`: Raise the ``poller_behind`` alert while the poll loop is behind, resolve it otherwise. · started: `netcontrol/poller_health.py:poller_watchdog_loop` · sleeps: —
+- `poller_watchdog_loop`: Check every ``WATCHDOG_SECONDS`` whether the poll loop is behind (``evaluate_poll_loop``). · started: `netcontrol/app.py:lifespan` · sleeps: `WATCHDOG_SECONDS`
 
 ## netcontrol/remote_poller.py
 
@@ -41,6 +54,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/routes/audit.py
 
 - `_audit_run_loop`: Background polling loop for on-demand and scheduled audit runs. · started: `netcontrol/app.py:lifespan` · sleeps: `AUDIT_POLL_SECONDS`
+
+## netcontrol/routes/command_runs.py
+
+- `_heartbeat` · started: `netcontrol/routes/command_runs.py:execute_run` · sleeps: `db.COMMAND_RUN_HEARTBEAT_SECONDS`
 
 ## netcontrol/routes/compliance.py
 
@@ -54,6 +71,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `_config_drift_check_loop`: Infinite loop that runs drift checks at configurable intervals. · started: `netcontrol/app.py:lifespan` · sleeps: `int(state.CONFIG_DRIFT_CHECK_CONFIG.get("interval_seconds", state.CONFIG_DRIFT_CHECK_DEFAULTS["interval_seconds"]))`, `state.CONFIG_DRIFT_CHECK_DEFAULTS["interval_seconds"]`
 
+## netcontrol/routes/endpoint_tracking.py
+
+- `mac_tracking_loop`: Look every ``CHECK_SECONDS``, and at once when the setting changes, whether a scheduled collection… · started: `netcontrol/app.py:lifespan` · sleeps: —
+
 ## netcontrol/routes/federation.py
 
 - `federation_sync_loop`: Periodically sync data from all enabled federation peers. · started: `netcontrol/app.py:lifespan` · sleeps: `_SYNC_INTERVAL_SECONDS`
@@ -61,8 +82,9 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/routes/flow_collector.py
 
 - `_FlowCollectorProtocol._drain_loop`: Take up to FLOW_DECODE_BATCH_MAX datagrams at a time, decode them on the decode thread (one batch a… · started: `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol.connection_made` · sleeps: —
-- `_FlowCollectorProtocol._periodic_flush`: Flush buffer and pending exporter stats periodically (every 10 seconds). · started: `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol.connection_made` · sleeps: `10`
+- `_FlowCollectorProtocol._periodic_flush`: Flush buffer, pending exporter stats and application names periodically (every 10 seconds). · started: `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol.connection_made` · sleeps: `10`
 - `flow_aggregation_loop`: Background loop: periodically aggregate flows and prune old records. · started: `netcontrol/routes/flow_collector.py:_ensure_aggregation_task` · sleeps: `interval`
+- `flow_alert_loop`: Background loop: evaluate the flow alert rules every ``FLOW_ALERT_INTERVAL_SECONDS`` while the coll… · started: `netcontrol/routes/flow_collector.py:_ensure_aggregation_task` · sleeps: `FLOW_ALERT_INTERVAL_SECONDS`
 
 ## netcontrol/routes/git_sources.py
 
@@ -102,14 +124,15 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 ## netcontrol/routes/monitoring.py
 
-- `_alert_escalation_loop`: Background loop that checks for alerts needing escalation. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`, `60`
-- `_baseline_computation_loop`: Background loop that recomputes metric baselines every 6 hours. · started: `netcontrol/app.py:lifespan` · sleeps: `6 * 3600`, `3600`
-- `_monitoring_poll_loop`: Infinite loop that polls device health at configurable intervals: it sleeps the global interval whe… · started: `netcontrol/app.py:lifespan` · sleeps: `interval + random.uniform(0, max(1.0, interval * 0.05))`, `state.MONITORING_DEFAULTS["interval_seconds"]`
+- `_alert_escalation_loop`: Background loop that checks for alerts needing escalation. · started: `netcontrol/app.py:lifespan` · sleeps: `_escalation_interval_seconds()`, `60`
+- `_baseline_computation_loop`: Background loop that recomputes metric baselines every 6 hours. · started: `netcontrol/app.py:lifespan` · sleeps: `BASELINE_INTERVAL_SECONDS`, `3600`
+- `_monitoring_poll_loop`: Infinite loop that polls device health at configurable intervals: it sleeps the global interval whe… · started: `netcontrol/app.py:lifespan` · sleeps: `interval`, `interval + random.uniform(0, max(1.0, interval * 0.05))`, `state.MONITORING_DEFAULTS["interval_seconds"]`
+- `_monitoring_retention_loop`: Retention in its own loop, apart from the poll sweep: a pass ``RETENTION_FIRST_PASS_SECONDS`` after… · started: `netcontrol/app.py:lifespan` · sleeps: `RETENTION_FIRST_PASS_SECONDS`
 - `_sla_rollup_loop`: Background loop: SLA rollups + target evaluation every ``sla_rollup_interval_seconds`` while monito… · started: `netcontrol/app.py:lifespan` · sleeps: `delay`
 
 ## netcontrol/routes/notification_channels.py
 
-- `_channel_loop`: One asyncio task per channel. · started: `netcontrol/routes/notification_channels.py:apply_channels` · sleeps: `delay`
+- `_channel_loop`: One asyncio task per channel. · started: `netcontrol/routes/notification_channels.py:apply_channels` · sleeps: —
 
 ## netcontrol/routes/object_changes.py
 
@@ -127,6 +150,14 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `_report_scheduler_loop`: Background loop that runs due scheduled reports. · started: `netcontrol/app.py:lifespan` · sleeps: `REPORT_SCHEDULER_POLL_SECONDS`
 
+## netcontrol/routes/running_checks.py
+
+- `running_check_loop`: Background loop: run the due checks while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS + random.uniform(0, 1)`, `30`
+
+## netcontrol/routes/saved_paths.py
+
+- `saved_path_loop`: The saved path scheduler: every ``TICK_SECONDS``, run the due paths while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS + random.uniform(0, 1)`
+
 ## netcontrol/routes/server_agents.py
 
 - `server_agent_loop` · started: `netcontrol/app.py:lifespan` · sleeps: `protocol.HEALTH_INTERVAL`
@@ -142,6 +173,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/routes/software.py
 
 - `_software_refresh_loop`: Refresh the tracked set on the configured interval, sync Cisco PSIRT and run the NVD / CISA KEV enr… · started: `netcontrol/app.py:lifespan` · sleeps: `INITIAL_REFRESH_DELAY`, `interval`
+
+## netcontrol/routes/state_captures.py
+
+- `_heartbeat` · started: `netcontrol/routes/state_captures.py:execute_capture` · sleeps: `db.COMMAND_RUN_HEARTBEAT_SECONDS`
 
 ## netcontrol/routes/synthetic_probes.py
 
@@ -168,6 +203,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `sample_history_move_loop`: Background task started at every boot: moves what is left of the old sample tables, then returns; a… · started: `netcontrol/app.py:lifespan` · sleeps: `RETRY_SECONDS`
 
+## netcontrol/status_poll.py
+
+- `status_poll_loop`: Run the status poll every ``status_poll_interval_seconds`` while monitoring is on and the interval… · started: `netcontrol/app.py:lifespan` · sleeps: —
+
 ## netcontrol/sync/runner.py
 
 - `sync_jobs_loop`: Fail runs a stopped server left running, then check for due jobs every ``CHECK_INTERVAL_SECONDS``. · started: `netcontrol/app.py:lifespan` · sleeps: `FIRST_RUN_DELAY_SECONDS`, `CHECK_INTERVAL_SECONDS`
@@ -175,3 +214,7 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/syslog_stream.py
 
 - `StreamListener._accept_loop`: Accept until the listener stops (``stop`` cancels this task). · started: `netcontrol/syslog_stream.py:StreamListener.start` · sleeps: `ACCEPT_RETRY_SECONDS`
+
+## netcontrol/telemetry_receiver.py
+
+- `TelemetryReceiver._write_loop` · started: `netcontrol/telemetry_receiver.py:TelemetryReceiver.start` (supervise_task `telemetry writer`) · sleeps: —

@@ -4,6 +4,7 @@ import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DataTable } from '@/components/DataTable';
 import { LoadingState } from '@/components/LoadingState';
+import { Menu, MenuItem } from '@/components/Menu';
 import { Modal } from '@/components/Modal';
 import { ProgressBar } from '@/components/ProgressBar';
 import { QueryError } from '@/components/QueryError';
@@ -20,7 +21,7 @@ import { useMountedRef } from '@/lib/useMountedRef';
 
 import { FindingResultCell } from './FindingResultCell';
 import { FixAcrossDevices } from './FixAcrossDevices';
-import { ConfigLines, RemediationCredentialSelect, RemediationPlan, RiskBadge } from './RemediationPlan';
+import { ConfigLines, RemediationCredentialSelect, RemediationPlan, RiskBadge, UnknownHostCommands } from './RemediationPlan';
 import { findPlaceholders } from './remediationHelpers';
 
 /** Where a running Fix All is: the rule being fixed (index of total) and the tally so far. */
@@ -95,11 +96,15 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
   const credentialId = chosenOrFirst(pickedCredentialId, credentials.data);
   const hostname = result.data?.hostname || '?';
 
-  /** The guidance of a failed finding's rule (the profile's current rule; else the finding's own commands). */
+  /**
+   * The guidance of a failed finding's rule (the profile's current rule; else
+   * the finding's own commands), with the commands this host gets.
+   */
   const ruleOf = (f: ComplianceFinding): RemediationRule | null => {
-    const rule = rulesByName.get(f.name);
-    if (rule) return rule;
-    return f.remediation?.length ? { name: f.name, remediation: f.remediation } : null;
+    const rule: RemediationRule | null =
+      rulesByName.get(f.name) ?? (f.remediation?.length ? { name: f.name, remediation: f.remediation } : null);
+    const own = result.data?.host_commands?.[f.name];
+    return rule && own ? { ...rule, remediation: own } : rule;
   };
   const fixable = findings.filter((f) => !f.passed && ruleOf(f)?.remediation?.length);
   // Fix All pushes each rule's own commands: one with example values must be fixed on its own.
@@ -204,6 +209,7 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
           onCancel={() => setView({ kind: 'list' })}
           onApply={({ commands, saveConfig }) => void applyOne(fixRule.name, commands, saveConfig)}
         >
+          {result.data.host_commands?.[fixRule.name] === null && <UnknownHostCommands />}
           <RemediationCredentialSelect value={credentialId} onChange={setCredentialId} />
           {profileId != null && <HostConfigLines profileId={profileId} rule={fixRule.name} hostId={hostId} />}
         </RemediationPlan>
@@ -285,9 +291,11 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
               {findings.map((f, idx) => {
                 const rule = !f.passed ? ruleOf(f) : null;
                 const hasFix = !!rule?.remediation?.length;
+                // Names the rule: every row has the same button.
+                const fixLabel = `Fix options for ${f.name || 'this rule'}`;
                 return (
                   <tr key={idx}>
-                    <FindingResultCell passed={f.passed} />
+                    <FindingResultCell passed={f.passed} notApplicable={f.not_applicable} />
                     <td>
                       {f.name || '-'}
                       {f.type && (
@@ -309,29 +317,41 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
                     <td style={{ fontSize: '0.9em' }}>{f.detail || '-'}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {hasFix ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
-                            disabled={fixAll != null || remediate.isPending}
-                            onClick={() => {
+                        <Menu
+                          label={fixLabel}
+                          width={280}
+                          trigger={(isOpen) => (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${isOpen ? 'btn-primary' : 'btn-secondary'}`}
+                              aria-label={fixLabel}
+                              disabled={fixAll != null || remediate.isPending}
+                            >
+                              Fix options ▾
+                            </button>
+                          )}
+                        >
+                          <MenuItem
+                            description={`Preview the fix and apply it to ${hostname}`}
+                            onSelect={() => {
                               setNotice(null);
                               setView({ kind: 'fix', rule: f.name });
                             }}
                           >
-                            Fix…
-                          </button>{' '}
+                            Fix this host…
+                          </MenuItem>
                           {profileId != null && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-secondary"
-                              disabled={fixAll != null}
-                              onClick={() => setView({ kind: 'across', rule: f.name })}
+                            <MenuItem
+                              description="Choose from every host that fails this rule"
+                              onSelect={() => {
+                                setNotice(null);
+                                setView({ kind: 'across', rule: f.name });
+                              }}
                             >
                               Fix across devices…
-                            </button>
+                            </MenuItem>
                           )}
-                        </>
+                        </Menu>
                       ) : !f.passed ? (
                         <span style={{ fontSize: '0.85em', color: 'var(--text-muted)' }}>Manual fix required</span>
                       ) : null}

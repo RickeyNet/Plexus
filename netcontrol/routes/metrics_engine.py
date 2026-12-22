@@ -16,6 +16,7 @@ names and the vendor OID registry hold no host data.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import re
@@ -26,27 +27,35 @@ from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
+    cpu_memory,
+    event_alerts,
     executors,
     health_checks,
+    interface_history,
     interface_rules,
     ipsec_health,
     listener_sources,
+    measured_values,
     qos_health,
+    schedule_wake,
     snmpv3_engine,
     syslog_rules,
     syslog_stream,
     syslog_tls,
+    telemetry_receiver,
     trap_rules,
 )
 from netcontrol.bounded_map import BoundedDict
+from netcontrol.csv_cells import csv_document
 from netcontrol.integrations.apc.snmp import UPS_METRICS, ups_metric_samples
 from netcontrol.integrations.apc.traps import handle_apc_trap, parse_apc_trap
 from netcontrol.integrations.opnsense.health import FIREWALL_METRICS, firewall_metric_samples
@@ -62,7 +71,7 @@ from netcontrol.object_scope import (
 )
 from netcontrol.payload_cache import PayloadCache
 from netcontrol.routes import opnsense_filterlog
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, supervise_task
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, custom_window, supervise_task
 from netcontrol.routes.snmp import trap_community_matches
 from netcontrol.sample_history import history_complete
 from netcontrol.snmp_trap_codec import decode_snmp_trap, decode_trap_batch, snmp_inform_response
@@ -268,6 +277,7 @@ async def resolve_oids_for_device(device_type: str) -> dict:
     Order: DB custom entries  →  built-in vendor map  →  _fallback.
     Cached per device_type for _OID_CACHE_TTL seconds (see _OID_CACHE).
     """
+
     async def build() -> dict:
         return dict(await _resolve_oids_uncached(device_type))
 
@@ -300,20 +310,74 @@ def _parse_db_time(value) -> datetime | None:
     return parsed
 
 
-def _counter_delta(prev: int, cur: int) -> int | None:
+def _counter_delta(prev: int, cur: int, *, bits: int | None = None) -> int | None:
     """Width-aware delta between two monotonic SNMP counters.
 
-    A negative delta is a 32-bit wrap only when both samples fit in 32 bits
-    (``+2**32``). Otherwise it is a counter reset (reboot / agent restart) and
-    the interval is unusable (``None``) rather than being "corrected" into a
-    fabricated multi-terabit spike.
+    ``bits``: the counter's width when the caller knows it. A drop on a
+    64-bit counter (``ifHCInOctets``) is always a reset: it would take years
+    of line rate to wrap. A drop on a 32-bit counter is a wrap (``+2**32``).
+    Unknown width (``None``): a wrap only when both samples fit in 32 bits.
+    A reset (reboot / agent restart) leaves the interval unusable (``None``)
+    rather than "corrected" into a fabricated multi-terabit spike.
     """
     delta = cur - prev
     if delta >= 0:
         return delta
+    if bits == 64:
+        return None
     if prev < 2**32 and cur < 2**32:
         return delta + 2**32
     return None
+
+
+# Who wrote an ``interface_stats`` row's counters (``counter_source``). The
+# monitoring poll reads the 64-bit counters; topology discovery reads them
+# too, or the 32-bit ones on a device without them. A rate is taken only
+# between two reads of the same source, so the writers never share a
+# baseline (``upsert_interface_stats_batch`` starts a new one on a change).
+POLL_COUNTER_SOURCE = "poll"
+# The poll on a device without the 64-bit counters (no ifXTable octets):
+# its 32-bit ifInOctets / ifOutOctets, wrap-aware.
+POLL_32_COUNTER_SOURCE = "poll_32"
+TOPOLOGY_HC_COUNTER_SOURCE = "topology_hc"
+TOPOLOGY_32_COUNTER_SOURCE = "topology_32"
+_COUNTER_SOURCE_BITS = {
+    POLL_COUNTER_SOURCE: 64,
+    POLL_32_COUNTER_SOURCE: 32,
+    TOPOLOGY_HC_COUNTER_SOURCE: 64,
+    TOPOLOGY_32_COUNTER_SOURCE: 32,
+}
+
+
+def poll_counter_source(iface: dict) -> str:
+    """The ``counter_source`` of one polled interface's octets: the 64-bit
+    counters, or the 32-bit ones when the poll fell back to them
+    (``counter_bits`` 32 on the interface row)."""
+    return POLL_32_COUNTER_SOURCE if iface.get("counter_bits") == 32 else POLL_COUNTER_SOURCE
+
+
+def is_poll_counter_source(counter_source: str | None) -> bool:
+    """Whether a stored row's counters are the monitoring poll's (either width)."""
+    return counter_source in (POLL_COUNTER_SOURCE, POLL_32_COUNTER_SOURCE)
+
+
+def counter_bits(counter_source: str | None) -> int | None:
+    """The width of the octet counters a ``counter_source`` reads (None:
+    a row written before the source was kept)."""
+    return _COUNTER_SOURCE_BITS.get(counter_source or "")
+
+
+def db_time_text(value: datetime) -> str:
+    """A time as the ``polled_at`` text the database itself writes
+    (``NOW()::text``: UTC, space separated, with the offset)."""
+    return value.astimezone(UTC).isoformat(sep=" ")
+
+
+def poll_read_time(res: dict) -> datetime:
+    """When a poll result's counters were read (its ``read_at``, set as the
+    walks return), or now for a result without one."""
+    parsed = _parse_db_time(res.get("read_at"))
+    return parsed if parsed is not None else datetime.now(UTC)
 
 
 @dataclass
@@ -331,6 +395,9 @@ class InterfaceRates:
 
     rates: dict[int, dict[str, float | None]] = field(default_factory=dict)
     error_baselines: dict[tuple[int, str], float] = field(default_factory=dict)
+    # When the counters were read: the poll's read time, stored as the
+    # counters' ``polled_at`` so the next poll's interval is read to read.
+    read_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def _if_index(iface: dict, position: int) -> int:
@@ -339,15 +406,24 @@ def _if_index(iface: dict, position: int) -> int:
 
 
 async def compute_interface_rates(
-    host_id: int, if_details: list[dict], *, traffic: bool = True, errors: bool = True
+    host_id: int,
+    if_details: list[dict],
+    *,
+    traffic: bool = True,
+    errors: bool = True,
+    read_at: datetime | None = None,
 ) -> InterfaceRates:
     """The rates of one poll's interfaces against the previous counters
     (``interface_stats`` for the octets, ``interface_error_stats`` for the
     errors and discards), each table read once. Computed once per poll,
     before the alert rules run; ``store_interface_ts_from_poll`` and
     ``store_interface_error_metrics_from_poll`` store from it. ``traffic`` /
-    ``errors``: compute only that part (a caller storing only one of them)."""
-    result = InterfaceRates()
+    ``errors``: compute only that part (a caller storing only one of them).
+    ``read_at``: when the counters were read (``poll_read_time``); the
+    interval runs from the previous read to it, not to when the result is
+    processed. A counter the poll did not read (None) gives no rate."""
+    now = read_at if read_at is not None else datetime.now(UTC)
+    result = InterfaceRates(read_at=now)
     if not if_details:
         return result
     prev_traffic: dict[str, dict] = {}
@@ -356,7 +432,6 @@ async def compute_interface_rates(
         prev_traffic = {str(s["if_index"]): s for s in await db.get_interface_stats_for_host(host_id)}
     if errors:
         prev_errors = {str(s["if_index"]): s for s in await db.get_interface_error_stats_for_host(host_id)}
-    now = datetime.now(UTC)
 
     for i, iface in enumerate(if_details):
         if_index = _if_index(iface, i)
@@ -368,7 +443,7 @@ async def compute_interface_rates(
             for (field_name, metric_name), rate_metric in zip(
                 db.INTERFACE_ERROR_COUNTERS, interface_rules.ERROR_RATE_METRICS, strict=True
             ):
-                rate, baseline = _error_rate(iface.get(field_name, 0) or 0, field_name, prev, now)
+                rate, baseline = _error_rate(iface.get(field_name), field_name, prev, now)
                 entry[rate_metric] = rate
                 if baseline is not None:
                     result.error_baselines[(if_index, metric_name)] = baseline
@@ -377,26 +452,46 @@ async def compute_interface_rates(
 
 def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, float | None]:
     """Bits per second in and out and utilization of one interface against
-    its previous ``interface_stats`` row."""
+    its previous ``interface_stats`` row. None when either counter was not
+    read this poll, or the row is not this poll's kind (topology discovery's
+    counters, the other counter width, or a row from before the source was
+    kept): no shared baseline. Utilization is each direction's rate over its
+    bandwidth (``in_bandwidth_mbps`` / ``out_bandwidth_mbps``, an operator's
+    override, else the speed), the higher of the two."""
     in_rate_bps = None
     out_rate_bps = None
     utilization_pct = None
     speed_mbps = iface.get("speed_mbps", 0) or 0
-    t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None else None
-    if prev is not None and t_prev is not None:
+    in_capacity = iface.get("in_bandwidth_mbps") or speed_mbps
+    out_capacity = iface.get("out_bandwidth_mbps") or speed_mbps
+    cur_in = iface.get("in_octets")
+    cur_out = iface.get("out_octets")
+    source = poll_counter_source(iface)
+    bits = counter_bits(source)
+    usable = (
+        prev is not None
+        and cur_in is not None
+        and cur_out is not None
+        and prev.get("counter_source") == source
+        and prev.get("in_octets") is not None
+        and prev.get("out_octets") is not None
+    )
+    t_prev = _parse_db_time(prev.get("polled_at")) if usable and prev is not None else None
+    if prev is not None and t_prev is not None and cur_in is not None and cur_out is not None:
         dt_sec = (now - t_prev).total_seconds()
         if dt_sec > 0:
-            delta_in = _counter_delta(prev.get("in_octets") or 0, iface.get("in_octets", 0) or 0)
-            delta_out = _counter_delta(prev.get("out_octets") or 0, iface.get("out_octets", 0) or 0)
+            delta_in = _counter_delta(prev["in_octets"], cur_in, bits=bits)
+            delta_out = _counter_delta(prev["out_octets"], cur_out, bits=bits)
             # A None delta means a counter reset this interval — skip it
             # rather than emit a fabricated spike.
             if delta_in is not None and delta_out is not None:
                 in_rate_bps = (delta_in * 8) / dt_sec
                 out_rate_bps = (delta_out * 8) / dt_sec
-                if speed_mbps > 0:
-                    max_bps = speed_mbps * 1_000_000
-                    utilization_pct = max(in_rate_bps, out_rate_bps) / max_bps * 100
-                    utilization_pct = min(utilization_pct, 100.0)
+                if in_capacity > 0 and out_capacity > 0:
+                    utilization_pct = max(
+                        in_rate_bps / (in_capacity * 1_000_000), out_rate_bps / (out_capacity * 1_000_000)
+                    )
+                    utilization_pct = min(utilization_pct * 100, 100.0)
     return {
         interface_rules.IN_RATE_METRIC: in_rate_bps,
         interface_rules.OUT_RATE_METRIC: out_rate_bps,
@@ -405,26 +500,34 @@ def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, f
 
 
 def _error_rate(
-    counter_val: int, field_name: str, prev: dict | None, now: datetime
+    counter_val: int | None, field_name: str, prev: dict | None, now: datetime
 ) -> tuple[float | None, float | None]:
     """One error counter's rate per second against its previous
     ``interface_error_stats`` row, and the rate of the interval before it
-    (None when either is not known)."""
+    (None when either is not known, or the poll did not read the counter, or
+    the previous row has no value of it). Each counter's width:
+    ``db.INTERFACE_COUNTER_BITS`` (errors, discards, CRC 32-bit; packets
+    64-bit)."""
+    if counter_val is None:
+        return None, None
     # A rate needs a previous sample that itself followed one.
     t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None and prev.get("prev_polled_at") else None
-    if prev is None or t_prev is None:
+    if prev is None or t_prev is None or prev.get(field_name) is None:
         return None, None
+    bits = db.INTERFACE_COUNTER_BITS.get(field_name, 32)
     dt_sec = (now - t_prev).total_seconds()
-    delta = _counter_delta(prev.get(field_name) or 0, counter_val)
+    delta = _counter_delta(prev[field_name], counter_val, bits=bits)
     if dt_sec <= 0 or delta is None:
         return None, None
     rate = delta / dt_sec
     # The baseline: the interval between the two previous samples.
-    prev_prev_val = prev.get(f"prev_{field_name}") or 0
-    prev_val = prev.get(field_name) or 0
+    prev_prev_val = prev.get(f"prev_{field_name}")
+    if prev_prev_val is None:
+        return rate, None
+    prev_val = prev[field_name]
     t_pp = _parse_db_time(prev.get("prev_polled_at"))
     t_p = _parse_db_time(prev.get("polled_at"))
-    prev_delta = _counter_delta(prev_prev_val, prev_val)
+    prev_delta = _counter_delta(prev_prev_val, prev_val, bits=bits)
     pp_dt = (t_p - t_pp).total_seconds() if (t_pp and t_p) else 0
     if pp_dt > 0 and prev_delta is not None:
         return rate, prev_delta / pp_dt
@@ -432,12 +535,14 @@ def _error_rate(
 
 
 async def store_interface_ts_from_poll(
-    host_id: int, if_details: list[dict], rates: InterfaceRates | None = None
+    host_id: int, if_details: list[dict], rates: InterfaceRates | None = None, *, backfill: bool = False
 ) -> int:
     """After a monitoring poll, store per-interface counters as time-series
     with their rates (``rates``: the poll's ``compute_interface_rates``,
     computed here when not given) and keep the counters in interface_stats
-    for the next poll's rates."""
+    for the next poll's rates. ``backfill``: a reading stored later than it
+    was read (a remote poller's buffered result): the samples are timed at
+    the read time, not now."""
     if not if_details:
         return 0
     if rates is None:
@@ -453,8 +558,9 @@ async def store_interface_ts_from_poll(
                 if_index,
                 iface.get("name", ""),
                 iface.get("speed_mbps", 0) or 0,
-                iface.get("in_octets", 0) or 0,
-                iface.get("out_octets", 0) or 0,
+                # None: the poll did not read the counter (never stored as 0).
+                iface.get("in_octets"),
+                iface.get("out_octets"),
                 entry.get(interface_rules.IN_RATE_METRIC),
                 entry.get(interface_rules.OUT_RATE_METRIC),
                 entry.get(interface_rules.UTILIZATION_METRIC),
@@ -462,12 +568,14 @@ async def store_interface_ts_from_poll(
         )
 
     # Update interface_stats with current counters so the *next* poll
-    # can calculate deltas.  Without this, rates stay null because
-    # interface_stats was only written by topology discovery.
+    # can calculate deltas, stamped with the time they were read. An
+    # interface whose octets the poll did not read keeps its stored
+    # counters and their time: the next read is measured against them.
+    read_at = db_time_text(rates.read_at)
     stat_rows: list[tuple] = []
     for iface in if_details:
         stat_index = iface.get("if_index")
-        if not stat_index:
+        if not stat_index or iface.get("in_octets") is None or iface.get("out_octets") is None:
             continue
         stat_rows.append(
             (
@@ -475,14 +583,16 @@ async def store_interface_ts_from_poll(
                 stat_index,
                 iface.get("name", ""),
                 iface.get("speed_mbps", 0) or 0,
-                iface.get("in_octets", 0) or 0,
-                iface.get("out_octets", 0) or 0,
+                iface["in_octets"],
+                iface["out_octets"],
+                read_at,
+                poll_counter_source(iface),
             )
         )
     if stat_rows:
         await db.upsert_interface_stats_batch(stat_rows)
 
-    return await db.create_interface_ts_batch(rows)
+    return await db.create_interface_ts_batch(rows, sampled_at=read_at if backfill else None)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -494,6 +604,9 @@ _ERROR_SPIKE_FACTOR = 5.0  # current rate must be ≥5× baseline to trigger
 _ERROR_MIN_RATE = 1.0  # minimum errors/sec to consider a spike (ignore noise)
 _SPIKE_COOLDOWN_SECONDS = 900  # 15 min between duplicate events per interface+metric
 
+# The counters a spike is detected on: errors, discards and CRC errors.
+_SPIKE_METRICS = frozenset(metric for field, metric in db.INTERFACE_ERROR_COUNTERS if not field.endswith("_pkts"))
+
 # In-memory cooldown tracker: (host_id, if_index, metric_name) → last event timestamp
 _spike_cooldown: dict[tuple, float] = {}
 
@@ -502,8 +615,11 @@ async def store_interface_error_metrics_from_poll(
     host_id: int,
     if_details: list[dict],
     rates: InterfaceRates | None = None,
+    *,
+    backfill: bool = False,
 ) -> int:
     """Store interface error/discard rates as metric_samples and detect spikes.
+    ``backfill``: timed at the read time, as ``store_interface_ts_from_poll``.
 
     Stores one ``<metric>_rate`` sample per counter and interface from the
     poll's rates (``rates``: its ``compute_interface_rates``, computed here
@@ -537,8 +653,9 @@ async def store_interface_error_metrics_from_poll(
             metric_rows.append((host_id, rate_metric, labels, rate))
 
             # Spike detection: compare to baseline from previous intervals
+            # (errors, discards and CRC; a packet count is no error).
             baseline_rate = rates.error_baselines.get((if_index, metric_name))
-            if baseline_rate is None:
+            if baseline_rate is None or metric_name not in _SPIKE_METRICS:
                 continue
             if (
                 rate >= _ERROR_MIN_RATE
@@ -569,21 +686,20 @@ async def store_interface_error_metrics_from_poll(
                         "metrics error-spike correlation",
                     )
 
-        error_stat_rows.append(
-            (
-                if_index,
-                if_name,
-                iface.get("in_errors", 0) or 0,
-                iface.get("out_errors", 0) or 0,
-                iface.get("in_discards", 0) or 0,
-                iface.get("out_discards", 0) or 0,
-            )
-        )
+        # A counter the poll did not read keeps the stored counters and their
+        # time (the next read is measured against them), never a 0.
+        # The added counters (CRC, broadcast, multicast) may be None: stored
+        # as NULL, which gives no rate against them.
+        if any(iface.get(field_name) is None for field_name in db.INTERFACE_CORE_ERROR_FIELDS):
+            continue
+        counters = [iface.get(field_name) for field_name, _metric in db.INTERFACE_ERROR_COUNTERS]
+        error_stat_rows.append((if_index, if_name, *counters))
 
     if error_stat_rows:
-        await db.upsert_interface_error_stats_batch(host_id, error_stat_rows)
+        await db.upsert_interface_error_stats_batch(host_id, error_stat_rows, polled_at=db_time_text(rates.read_at))
 
-    stored = await db.create_metric_samples_batch(metric_rows) if metric_rows else 0
+    sampled_at = db_time_text(rates.read_at) if backfill else None
+    stored = await db.create_metric_samples_batch(metric_rows, sampled_at=sampled_at) if metric_rows else 0
     return stored
 
 
@@ -743,8 +859,10 @@ def _classify_root_cause(
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-async def emit_metric_samples_from_poll(poll_result: dict) -> int:
-    """Convert a monitoring poll result dict into metric_samples rows."""
+async def emit_metric_samples_from_poll(poll_result: dict, *, sampled_at: str | None = None) -> int:
+    """Convert a monitoring poll result dict into metric_samples rows.
+    ``sampled_at``: their time as text (``db_time_text`` of the poll's read
+    time, for a result stored later than it was read); now when not given."""
     host_id = poll_result["host_id"]
     rows: list[tuple] = []
 
@@ -771,11 +889,16 @@ async def emit_metric_samples_from_poll(poll_result: dict) -> int:
     # The SNMP health checks (modules, power supplies, fans, temperature, BGP
     # peers, OSPF neighbors): items down, for each table the poll read.
     rows.extend(health_checks.metric_sample_rows(poll_result))
+    # Each processor row of a device with several CPUs (label "cpu").
+    rows.extend(cpu_memory.metric_sample_rows(poll_result))
     # Cisco IPsec tunnels read over SNMP: each peer's traffic rates (label "peer").
     rows.extend(ipsec_health.metric_sample_rows(poll_result))
     # QoS class statistics: each class's rates (labels if_name, direction,
     # policy, class, parent) and the whole-host drop metrics.
     rows.extend(qos_health.metric_sample_rows(poll_result))
+    # IP SLA operations (rtt, jitter, loss, MOS) and temperature, voltage and
+    # current sensors (labels index, name), and their whole-host rule metrics.
+    rows.extend(measured_values.metric_sample_rows(poll_result))
     # A UPS: battery, runtime, load and the output / battery state codes.
     rows.extend(ups_metric_samples(host_id, poll_result.get("ups") or {}))
     # A Synology NAS: system and disk temperatures, volume use (labels disk,
@@ -783,12 +906,14 @@ async def emit_metric_samples_from_poll(poll_result: dict) -> int:
     rows.extend(synology_snmp.metric_samples(host_id, poll_result.get(synology_snmp.RESULT_KEY) or {}))
     # An OPNsense firewall read over its API: disks, temperature, state table, load.
     rows.extend(firewall_metric_samples(host_id, poll_result.get("opnsense_health") or {}))
-    # Custom OID profiles (netcontrol/custom_oids.py): each value read, already
-    # named custom_<metric_name> (a counter as its rate per second).
-    for metric, value in (poll_result.get("custom_metrics") or {}).items():
-        rows.append((host_id, metric, "{}", float(value)))
+    # Custom OID profiles (netcontrol/custom_oids.py): each number read,
+    # already named custom_<metric_name> (a counter as its rate per second),
+    # a table row's labelled {"row": <row>}.
+    from netcontrol import custom_oids  # noqa: PLC0415 - custom_oids imports this module
 
-    return await db.create_metric_samples_batch(rows)
+    rows.extend(custom_oids.sample_rows(host_id, poll_result))
+
+    return await db.create_metric_samples_batch(rows, sampled_at=sampled_at)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -798,6 +923,7 @@ async def emit_metric_samples_from_poll(poll_result: dict) -> int:
 # Core metrics to downsample
 _DOWNSAMPLE_METRICS = [
     "cpu_percent",
+    cpu_memory.PER_CPU_METRIC,
     "memory_percent",
     "memory_used_mb",
     "memory_total_mb",
@@ -819,10 +945,13 @@ _DOWNSAMPLE_METRICS = [
     "if_out_errors_rate",
     "if_in_discards_rate",
     "if_out_discards_rate",
+    # The added interface counters' rates (CRC, broadcast, multicast).
+    *(f"{metric}_rate" for _field, metric in db.INTERFACE_ERROR_COUNTERS[4:]),
     *health_checks.METRICS,
     *ipsec_health.TRAFFIC_METRICS,
     *qos_health.CLASS_METRICS,
     *sorted(qos_health.METRICS),
+    *measured_values.SERIES_METRICS,
     *UPS_METRICS,
     *FIREWALL_METRICS,
     *synology_snmp.METRICS,
@@ -836,10 +965,12 @@ CUSTOM_METRIC_PREFIX = "custom_"
 
 # Raw retention of the two sample tables (run_retention_cleanup); the move
 # of their pre-0144 history (netcontrol.sample_history) uses the same.
-# Interface samples outlast the longest billing period (31 days) by a few
+# Interface samples are kept the ``interface_detail_retention_days``
+# monitoring setting (``interface_history.detail_retention_days``); this is
+# its default, which outlasts the longest billing period (31 days) by a few
 # days, so a month billed just after it ends still has its first samples.
 RAW_SAMPLE_RETENTION_HOURS = 48
-INTERFACE_TS_RETENTION_DAYS = 35
+INTERFACE_TS_RETENTION_DAYS = state.INTERFACE_RETENTION_DEFAULTS["interface_detail_retention_days"]
 
 
 async def _downsample_window(
@@ -946,7 +1077,7 @@ async def _interface_rollup_floor(now: float) -> float | None:
     older bucket may still gain rows, and a rollup row is never revised).
     ``None`` while the swap time is not known yet."""
     width = db.INTERFACE_ROLLUP_SECONDS
-    floor = _edge_ceil(now - INTERFACE_TS_RETENTION_DAYS * 86400, width)
+    floor = _edge_ceil(now - interface_history.detail_retention_days() * 86400, width)
     if await history_complete("interface_ts"):
         return floor
     swapped = await db.get_sample_move_swapped_at("interface_ts")
@@ -1005,24 +1136,39 @@ async def run_interface_rollup(*, budget_seconds: float = INTERFACE_ROLLUP_BUDGE
     return {"written": written, "covered_from": low, "covered_to": high}
 
 
+def event_retention_days() -> int:
+    """How many days received syslog messages and traps are kept: the
+    monitoring setting ``event_retention_days``."""
+    lowest, highest = state.EVENT_RETENTION_BOUNDS
+    default: Any = state.MONITORING_DEFAULTS["event_retention_days"]
+    value: Any = state.MONITORING_CONFIG.get("event_retention_days", default)
+    try:
+        return max(lowest, min(highest, int(value)))
+    except TypeError, ValueError:
+        return int(default)
+
+
 async def run_retention_cleanup() -> dict:
-    """Enforce tiered retention:  raw 48h, hourly 30d, daily 365d, interface
-    samples and their rollups ``INTERFACE_TS_RETENTION_DAYS``."""
+    """Enforce tiered retention:  raw 48h, hourly 30d, daily 365d; interface
+    samples (day partitions dropped), their 30-minute rollups and the
+    hourly and daily interface tiers by the interface history settings
+    (``netcontrol.interface_history``); received syslog messages and traps
+    at ``event_retention_days``."""
     raw_deleted = await db.delete_old_metric_samples(hours=RAW_SAMPLE_RETENTION_HOURS)
     hourly_deleted = await db.delete_old_metric_rollups("hourly", 30)
     daily_deleted = await db.delete_old_metric_rollups("daily", 365)
-    ifts_deleted = await db.delete_old_interface_ts(INTERFACE_TS_RETENTION_DAYS)
+    interface = await interface_history.run_retention()
     # The rollups keep as long as the raw rows, so the longest chart (30 d)
     # reads its whole range from them.
-    ifts_rollups_deleted = await db.delete_old_interface_ts_rollups(INTERFACE_TS_RETENTION_DAYS)
-    traps_deleted = await db.delete_old_trap_syslog_events(30)
+    ifts_rollups_deleted = await db.delete_old_interface_ts_rollups(interface_history.detail_retention_days())
+    traps_deleted = await db.delete_old_trap_syslog_events(event_retention_days())
     error_events_deleted = await db.delete_old_interface_error_events(90)
     filterlog_deleted = await opnsense_filterlog.delete_old_evidence()
     return {
         "raw_samples_deleted": raw_deleted,
         "hourly_rollups_deleted": hourly_deleted,
         "daily_rollups_deleted": daily_deleted,
-        "interface_ts_deleted": ifts_deleted,
+        **interface,
         "interface_ts_rollups_deleted": ifts_rollups_deleted,
         "trap_events_deleted": traps_deleted,
         "error_events_deleted": error_events_deleted,
@@ -1030,72 +1176,135 @@ async def run_retention_cleanup() -> dict:
     }
 
 
+# The claims of the downsampling loop's passes (``auth_settings`` rows
+# ``run:<name>``): of the app servers that share the database, one runs each
+# per period. Name -> seconds the claim holds.
+DOWNSAMPLING_CLAIMS = {
+    "metrics_hourly_rollup": 1800,
+    "metrics_daily_rollup": 12 * 3600,
+    "metrics_retention": schedule_wake.claim_gap(6 * 3600),
+    "metrics_minute": schedule_wake.claim_gap(60, 10),
+}
+
+
+def new_downsampling_marks(now: datetime | None = None) -> dict[str, datetime]:
+    """A downsampling loop's own marks at its start: the hour, day and
+    cleanup it counts as done."""
+    now = now or datetime.now(UTC)
+    return {
+        "hourly": now.replace(minute=0, second=0, microsecond=0),
+        "daily": now.replace(hour=0, minute=0, second=0, microsecond=0),
+        "cleanup": now,
+    }
+
+
+async def _downsampling_claimed(name: str) -> bool:
+    """Whether this server runs the downsampling pass ``name`` now
+    (``db.claim_scheduled_run`` for ``DOWNSAMPLING_CLAIMS[name]``)."""
+    return await db.claim_scheduled_run(name, DOWNSAMPLING_CLAIMS[name])
+
+
+async def downsampling_pass(now: datetime, marks: dict[str, datetime]) -> list[str]:
+    """One minute of the downsampling loop: the hourly rollup when an hour
+    closed, the daily one when a day did, retention every 6 hours (``marks``
+    moves on either way), then the interface rollups and the alert
+    timeouts. Each claims its period in the database, so servers that
+    share it run each once. Returns the passes this server ran."""
+    ran: list[str] = []
+
+    # Hourly rollup
+    current_hour = now.replace(minute=0, second=0, microsecond=0)
+    if current_hour > marks["hourly"]:
+        marks["hourly"] = current_hour
+        if await _downsampling_claimed("metrics_hourly_rollup"):
+            created = await run_hourly_rollup()
+            LOGGER.info("metrics: hourly rollup created %d aggregates", created)
+            ran.append("hourly")
+
+    # Daily rollup
+    current_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if current_day > marks["daily"]:
+        marks["daily"] = current_day
+        if await _downsampling_claimed("metrics_daily_rollup"):
+            created = await run_daily_rollup()
+            LOGGER.info("metrics: daily rollup created %d aggregates", created)
+            ran.append("daily")
+
+    # Retention cleanup every 6 hours
+    if (now - marks["cleanup"]).total_seconds() >= 6 * 3600:
+        marks["cleanup"] = now
+        if await _downsampling_claimed("metrics_retention"):
+            result = await run_retention_cleanup()
+            LOGGER.info("metrics: retention cleanup: %s", result)
+            ran.append("retention")
+
+    if not await _downsampling_claimed("metrics_minute"):
+        return ran
+    ran.append("minute")
+    await _downsampling_minute()
+    return ran
+
+
+async def _downsampling_minute() -> None:
+    """The every-minute part of the downsampling loop, each step guarded."""
+    # Interface rollups: closed buckets, then the backfill. Its own
+    # guard: a failure here must not stop the passes below.
+    try:
+        result = await run_interface_rollup()
+        if result["written"]:
+            LOGGER.info("metrics: interface rollup wrote %d rows", result["written"])
+    except Exception as exc:
+        LOGGER.warning("metrics: interface rollup failed: %s", type(exc).__name__)
+
+    # Interface history: the day partitions ahead, then the hourly and
+    # daily tiers. Each its own guard, as the rollup above.
+    try:
+        created = await interface_history.maintain_partitions()
+        if created:
+            LOGGER.info("metrics: created %d interface sample partitions", created)
+    except Exception as exc:
+        LOGGER.warning("metrics: interface partition upkeep failed: %s", type(exc).__name__)
+    try:
+        tiers = await interface_history.run_tier_rollup()
+        if any(tiers.values()):
+            LOGGER.info("metrics: interface tier rollup wrote %s", tiers)
+    except Exception as exc:
+        LOGGER.warning("metrics: interface tier rollup failed: %s", type(exc).__name__)
+
+    # Syslog alerts that time out (a flapping link quiet again).
+    # Its own guard: a failure here must not delay the rollups.
+    try:
+        resolved = await syslog_rules.resolve_expired_alerts()
+        if resolved:
+            LOGGER.info("metrics: auto-resolved %d syslog alerts", resolved)
+    except Exception as exc:
+        LOGGER.warning("metrics: syslog alert auto-resolve failed: %s", redact_value(str(exc)))
+    try:
+        resolved = await trap_rules.resolve_expired_alerts()
+        if resolved:
+            LOGGER.info("metrics: auto-resolved %d trap alerts", resolved)
+    except Exception as exc:
+        LOGGER.warning("metrics: trap alert auto-resolve failed: %s", redact_value(str(exc)))
+
+    # Security event (IDS) alerts whose signature went quiet.
+    try:
+        from netcontrol.routes.security_events import resolve_quiet_alerts
+
+        resolved = await resolve_quiet_alerts()
+        if resolved:
+            LOGGER.info("metrics: auto-resolved %d security event alerts", resolved)
+    except Exception as exc:
+        LOGGER.warning("metrics: security event alert auto-resolve failed: %s", type(exc).__name__)
+
+
 async def _downsampling_loop() -> None:
     """Background loop: hourly rollup every hour, daily rollup once per day,
-    retention cleanup every 6 hours."""
-    last_hourly = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-    last_daily = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    last_cleanup = datetime.now(UTC)
-
+    retention cleanup every 6 hours (``downsampling_pass`` every minute)."""
+    marks = new_downsampling_marks()
     while True:
         try:
             await asyncio.sleep(60)  # check every minute
-            now = datetime.now(UTC)
-
-            # Hourly rollup
-            current_hour = now.replace(minute=0, second=0, microsecond=0)
-            if current_hour > last_hourly:
-                created = await run_hourly_rollup()
-                LOGGER.info("metrics: hourly rollup created %d aggregates", created)
-                last_hourly = current_hour
-
-            # Daily rollup
-            current_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if current_day > last_daily:
-                created = await run_daily_rollup()
-                LOGGER.info("metrics: daily rollup created %d aggregates", created)
-                last_daily = current_day
-
-            # Retention cleanup every 6 hours
-            if (now - last_cleanup).total_seconds() >= 6 * 3600:
-                result = await run_retention_cleanup()
-                LOGGER.info("metrics: retention cleanup: %s", result)
-                last_cleanup = now
-
-            # Interface rollups: closed buckets, then the backfill. Its own
-            # guard: a failure here must not stop the passes below.
-            try:
-                result = await run_interface_rollup()
-                if result["written"]:
-                    LOGGER.info("metrics: interface rollup wrote %d rows", result["written"])
-            except Exception as exc:
-                LOGGER.warning("metrics: interface rollup failed: %s", type(exc).__name__)
-
-            # Syslog alerts that time out (a flapping link quiet again).
-            # Its own guard: a failure here must not delay the rollups.
-            try:
-                resolved = await syslog_rules.resolve_expired_alerts()
-                if resolved:
-                    LOGGER.info("metrics: auto-resolved %d syslog alerts", resolved)
-            except Exception as exc:
-                LOGGER.warning("metrics: syslog alert auto-resolve failed: %s", redact_value(str(exc)))
-            try:
-                resolved = await trap_rules.resolve_expired_alerts()
-                if resolved:
-                    LOGGER.info("metrics: auto-resolved %d trap alerts", resolved)
-            except Exception as exc:
-                LOGGER.warning("metrics: trap alert auto-resolve failed: %s", redact_value(str(exc)))
-
-            # Security event (IDS) alerts whose signature went quiet.
-            try:
-                from netcontrol.routes.security_events import resolve_quiet_alerts
-
-                resolved = await resolve_quiet_alerts()
-                if resolved:
-                    LOGGER.info("metrics: auto-resolved %d security event alerts", resolved)
-            except Exception as exc:
-                LOGGER.warning("metrics: security event alert auto-resolve failed: %s", type(exc).__name__)
-
+            await downsampling_pass(datetime.now(UTC), marks)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1201,7 +1410,7 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
         if len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
             # Its event would be dropped at the full buffer: not decoded
             # (nor an inform answered, so its sender sends it again).
-            _note_event_dropped()
+            _note_event_dropped("trap")
             return
         if not _trap_decode_inline():
             self._defer_trap(data, source_ip, raw_hex, addr)
@@ -1315,7 +1524,7 @@ def _queue_decoded_trap(data: bytes, source_ip: str, raw_hex: str, trap: dict | 
     global _held_informs, _replies_waiting
     if ack is not None and trap is not None:
         if _held_informs >= _HELD_INFORMS_MAX or len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
-            _note_event_dropped()
+            _note_event_dropped("trap")
             return
         trap = HeldInform(trap)
         trap.ack = ack
@@ -1360,6 +1569,26 @@ _SYSLOG_SEVERITY = {
 }
 
 
+def ingest_relayed_event(kind: str, data: bytes, source_ip: str) -> None:
+    """A syslog message or SNMP trap a remote poller received over UDP at
+    its site and relayed (docs/remote-pollers.md): counted and handled as
+    one this server's UDP receiver took from ``source_ip`` (the caller
+    checked that the source is one of the poller's hosts). An inform is not
+    answered from here: the poller answers nothing either, so its sender
+    sends it again."""
+    stats = _RECEIVER_STATS[kind]
+    stats.received += 1
+    stats.last_message_at = time.time()
+    try:
+        if kind == "trap":
+            _TrapSyslogProtocol("trap")._handle_trap(data, source_ip, None)
+        else:
+            handle_syslog_message(data, source_ip)
+    except Exception as exc:
+        stats.errors += 1
+        LOGGER.debug("metrics: relayed %s parse error from %s: %s", kind, source_ip, exc)
+
+
 def handle_syslog_message(data: bytes, source_ip: str, transport: str = "udp") -> None:
     """Parse one syslog message (a UDP datagram, or a TCP / TLS frame from
     ``netcontrol.syslog_stream``) and queue it, with the ``transport`` it
@@ -1392,14 +1621,16 @@ def handle_syslog_message(data: bytes, source_ip: str, transport: str = "udp") -
 # datagram - two writer-lock round-trips per syslog line, so a device log
 # storm on port 514 stalled the whole app. Events buffer in memory (bounded,
 # drop-newest with a counter) and a single writer flushes them in batches,
-# resolving source IPs through a short-lived cache.
+# resolving source IPs through a short-lived cache. Traps and syslog have a
+# buffer and drop count each: a syslog flood never drops a link-down trap.
 
 _TRAP_EVENT_FLUSH_SECONDS = 1.0
 _TRAP_EVENT_BUFFER_MAX = 10000
+_SYSLOG_EVENT_BUFFER_MAX = 10000
 _HOST_IP_CACHE_TTL_SECONDS = 300.0
 
 _HOST_IP_CACHE_MAX = 4096
-# A batch holds up to _TRAP_EVENT_BUFFER_MAX events: the writer yields to
+# A batch holds up to both buffers' events: the writer yields to
 # the event loop every this many (syslog_rules._RESTORE_YIELD_EVERY, the
 # restore replay's step), and hands the rule engines this many at a time.
 _TRAP_EVENT_YIELD_EVERY = 1000
@@ -1408,8 +1639,10 @@ _TRAP_EVENT_YIELD_EVERY = 1000
 # transport): ``trap`` is the decoded v1 / v2c trap (``decode_snmp_trap``),
 # an SNMPv3 datagram waiting for the batch writer's keyed decode
 # (``PendingV3Trap``), or None for syslog and for a trap that could not be
-# decoded; ``transport`` is ``udp``, ``tcp`` or ``tls``.
+# decoded; ``transport`` is ``udp``, ``tcp`` or ``tls``. Traps queue in
+# _trap_event_buffer, syslog messages in _syslog_event_buffer (same row shape).
 _trap_event_buffer: list[tuple] = []
+_syslog_event_buffer: list[tuple] = []
 # SNMPv3 datagrams held in the buffer (``PendingV3Trap``): at most
 # _V3_PENDING_MAX (16 KiB each); reset when the writer takes the buffer.
 _V3_PENDING_MAX = 1000
@@ -1426,9 +1659,11 @@ _held_informs = 0
 # and written back at most once a minute and at shutdown (snmpv3_engine).
 _V3_REPLAY_GUARD = ReplayGuard()
 _trap_events_dropped = 0
-# Never reset (the writer resets _trap_events_dropped each flush): shown in
-# the receiver settings as events dropped since Plexus started.
+_syslog_events_dropped = 0
+# Never reset (the writer resets the two above each flush): shown in the
+# receiver settings as events dropped since Plexus started, per kind.
 _trap_events_dropped_total = 0
+_syslog_events_dropped_total = 0
 _trap_event_writer_task: asyncio.Task | None = None
 
 
@@ -1483,21 +1718,31 @@ def _queue_trap_syslog_event(
     transport: str = "udp",
 ) -> None:
     global _trap_event_writer_task
-    if len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
-        _note_event_dropped()
-        return
-    _trap_event_buffer.append(
-        (source_ip, event_type, facility, severity, oid, message[:2000], raw_data[:2000], trap, transport)
+    kind = "syslog" if event_type == "syslog" else "trap"
+    buffer, limit = (
+        (_syslog_event_buffer, _SYSLOG_EVENT_BUFFER_MAX)
+        if kind == "syslog"
+        else (_trap_event_buffer, _TRAP_EVENT_BUFFER_MAX)
     )
+    if len(buffer) >= limit:
+        _note_event_dropped(kind)
+        return
+    buffer.append((source_ip, event_type, facility, severity, oid, message[:2000], raw_data[:2000], trap, transport))
     if _trap_event_writer_task is None or _trap_event_writer_task.done():
         _trap_event_writer_task = asyncio.ensure_future(_trap_event_writer_loop())
 
 
-def _note_event_dropped() -> None:
-    """Count an event dropped at the full buffer (logged at the next flush)."""
+def _note_event_dropped(kind: str) -> None:
+    """Count an event dropped at its full buffer, ``kind`` ``trap`` or
+    ``syslog`` (logged at the next flush)."""
     global _trap_events_dropped, _trap_events_dropped_total
-    _trap_events_dropped += 1
-    _trap_events_dropped_total += 1
+    global _syslog_events_dropped, _syslog_events_dropped_total
+    if kind == "syslog":
+        _syslog_events_dropped += 1
+        _syslog_events_dropped_total += 1
+    else:
+        _trap_events_dropped += 1
+        _trap_events_dropped_total += 1
 
 
 # ── Trap decode budget ───────────────────────────────────────────────────────
@@ -1705,16 +1950,21 @@ async def _resolve_host_id_cached(source_ip: str) -> int | None:
 
 
 def _take_trap_event_batch() -> list[tuple]:
-    """Everything queued, the queue emptied (the overflow count logged)."""
-    global _trap_events_dropped, _v3_pending, _replies_waiting, _held_informs
-    batch = _trap_event_buffer[:]
+    """Everything queued, traps first, both buffers emptied (each overflow
+    count logged)."""
+    global _trap_events_dropped, _syslog_events_dropped, _v3_pending, _replies_waiting, _held_informs
+    batch = _trap_event_buffer + _syslog_event_buffer
     _trap_event_buffer.clear()
+    _syslog_event_buffer.clear()
     _v3_pending = 0
     _replies_waiting = 0
     _held_informs = 0
     if _trap_events_dropped:
-        LOGGER.warning("metrics: trap/syslog buffer overflow - dropped %d events", _trap_events_dropped)
+        LOGGER.warning("metrics: trap buffer overflow - dropped %d traps", _trap_events_dropped)
         _trap_events_dropped = 0
+    if _syslog_events_dropped:
+        LOGGER.warning("metrics: syslog buffer overflow - dropped %d messages", _syslog_events_dropped)
+        _syslog_events_dropped = 0
     return batch
 
 
@@ -1731,7 +1981,7 @@ async def _trap_event_writer_loop() -> None:
             waited += _TRAP_EVENT_REPLY_SECONDS
             if _replies_waiting:
                 break
-        if not _trap_event_buffer:
+        if not _trap_event_buffer and not _syslog_event_buffer:
             continue
         await _flush_trap_syslog_batch(_take_trap_event_batch())
         await snmpv3_engine.persist_replay(_V3_REPLAY_GUARD)
@@ -1762,7 +2012,9 @@ _V3_DROP = "drop"
 _V3_HANDSHAKE = "handshake"
 
 
-async def _decode_v3_row(row: tuple, pending: PendingV3Trap, host: dict, credentials: dict[int, Any]) -> tuple | str | None:
+async def _decode_v3_row(
+    row: tuple, pending: PendingV3Trap, host: dict, credentials: dict[int, Any]
+) -> tuple | str | None:
     """The keyed decode of one queued SNMPv3 datagram from inventory
     ``host`` (``snmpv3_traps``): the row with the decoded trap, named, in
     its trap slot; ``_V3_DROP`` when the message is refused (not from the
@@ -2127,6 +2379,11 @@ def stop_syslog_receiver() -> bool:
     return _stop_receiver("syslog")
 
 
+async def stop_telemetry_receiver() -> bool:
+    """Stop the streaming telemetry receiver (shutdown). True when it was running."""
+    return await telemetry_receiver.RECEIVER.stop()
+
+
 def stop_receivers() -> None:
     _stop_receiver("trap")
     _stop_receiver("syslog")
@@ -2193,6 +2450,7 @@ async def apply_event_receiver_config(new_cfg: dict) -> dict:
         if enabled and not running:
             await _start_receiver(kind, port)
     await _apply_stream_listeners(cfg)
+    await telemetry_receiver.apply_config(cfg)
     return event_receiver_snapshot()
 
 
@@ -2247,9 +2505,16 @@ def event_receiver_snapshot() -> dict:
             # Closed because the client certificate did not name the host.
             snapshot[f"{prefix}_connections_cert_refused"] = listener.cert_refused
         snapshot[f"{prefix}_error"] = listener.error
+    # Streaming telemetry (netcontrol.telemetry_receiver): its own counters.
+    snapshot.update(telemetry_receiver.RECEIVER.snapshot())
     snapshot["source_policy"] = listener_sources.CONFIG.get("policy")
-    snapshot["events_dropped"] = _trap_events_dropped_total
-    snapshot["events_pending"] = len(_trap_event_buffer)
+    # Each kind has its own buffer and drop count; the plain keys are both.
+    snapshot["trap_events_dropped"] = _trap_events_dropped_total
+    snapshot["syslog_events_dropped"] = _syslog_events_dropped_total
+    snapshot["trap_events_pending"] = len(_trap_event_buffer)
+    snapshot["syslog_events_pending"] = len(_syslog_event_buffer)
+    snapshot["events_dropped"] = _trap_events_dropped_total + _syslog_events_dropped_total
+    snapshot["events_pending"] = len(_trap_event_buffer) + len(_syslog_event_buffer)
     # OPNsense firewall log lines, summed per rule since Plexus started.
     snapshot.update(opnsense_filterlog.receiver_stats())
     return snapshot
@@ -2285,6 +2550,8 @@ async def metrics_query(
     range: str = Query(default="6h", description="Time range: 1h, 6h, 24h, 7d, 30d"),
     step: str = Query(default="auto", description="Resolution: raw, hourly, daily, or auto"),
     group: int | None = Query(default=None, description="Filter by inventory group ID"),
+    start: Annotated[str | None, Query(description="ISO 8601 start of a custom window, with end")] = None,
+    end: Annotated[str | None, Query(description="ISO 8601 end of a custom window, with start")] = None,
 ) -> dict:
     """Structured metrics query - no PromQL needed.
     Returns time-series data for the requested metric across hosts, newest
@@ -2292,7 +2559,8 @@ async def metrics_query(
     samples averaged into buckets sized to the range, or the hourly or
     daily rollups); ``raw``, ``hourly`` and ``daily`` return the stored rows.
     ``limit`` is the row cap and ``truncated`` says when it cut the oldest
-    rows."""
+    rows. ``start`` and ``end`` replace ``range`` (``range`` in the response
+    is then ``custom``)."""
 
     # Parse host filter
     host_ids = None
@@ -2302,12 +2570,17 @@ async def metrics_query(
         except ValueError:
             raise HTTPException(400, "Invalid host parameter - use IDs or *")
 
-    # If group is specified and host is *, resolve host IDs from group
-    if group and host == "*":
-        group_hosts = await db.get_hosts_for_group(group)
+    # A group scopes the query: with host * it picks the group's hosts, with
+    # named hosts it keeps only those that are in the group (as the status
+    # panel does).
+    if group:
+        group_ids = [h["id"] for h in await db.get_hosts_for_group(group)]
+        if host_ids is not None:
+            group_set = set(group_ids)
+            group_ids = [h for h in host_ids if h in group_set]
         # An empty/nonexistent group must scope to no hosts, not silently fall
         # through to the whole fleet (downstream treats an empty list as "all").
-        host_ids = [h["id"] for h in group_hosts] or [-1]
+        host_ids = group_ids or [-1]
     host_ids = await _confine_hosts(request, host_ids)
 
     # Parse time range
@@ -2323,12 +2596,19 @@ async def metrics_query(
         "90d": timedelta(days=90),
         "365d": timedelta(days=365),
     }
-    delta = range_map.get(range)
-    if not delta:
-        raise HTTPException(400, f"Invalid range - use one of: {', '.join(range_map.keys())}")
+    window = custom_window(start, end)
+    if window is None:
+        delta = range_map.get(range)
+        if not delta:
+            raise HTTPException(400, f"Invalid range - use one of: {', '.join(range_map.keys())}")
+        since, until = now - delta, now
+    else:
+        since, until = window
+        delta = until - since
+        range = "custom"
 
-    start_time = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
-    end_time = now.strftime("%Y-%m-%d %H:%M:%S")
+    start_time = since.strftime("%Y-%m-%d %H:%M:%S")
+    end_time = until.strftime("%Y-%m-%d %H:%M:%S")
 
     # Resolution: step=auto buckets on the server (_auto_resolution); an
     # explicit raw, hourly or daily step returns the stored rows, capped.
@@ -2336,7 +2616,10 @@ async def metrics_query(
     cap = _QUERY_EXPLICIT_CAP
     if step == "auto":
         series = len(host_ids) if host_ids else await db.count_hosts()
-        step, bucket_seconds = _auto_resolution(delta, series)
+        if window is None:
+            step, bucket_seconds = _auto_resolution(delta, series)
+        else:
+            step, bucket_seconds = _auto_resolution(delta, series, age=now - since)
         cap = _QUERY_AUTO_CAP
 
     if step == "raw":
@@ -2376,6 +2659,10 @@ async def metrics_query(
 # ``run_retention_cleanup``) bucketed on the server up to that span, hourly
 # rollups (kept 30 d) when they give few enough points, else daily rollups.
 _RAW_SAMPLE_SPAN = timedelta(hours=48)
+# A window starting this little past a limit still reads the finer source: the
+# period before a 24 h range starts 48 h before the browser asked, and a moment
+# has passed since.
+_WINDOW_AGE_SLACK = timedelta(minutes=5)
 _HOURLY_ROLLUP_SPAN = timedelta(days=30)
 # Points per series step=auto aims for, and the most it allows.
 _QUERY_TARGET_POINTS = 360
@@ -2387,19 +2674,21 @@ _QUERY_EXPLICIT_CAP = 10_000
 _QUERY_BUCKET_WIDTHS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
 
 
-def _auto_resolution(delta: timedelta, series: int) -> tuple[str, int]:
+def _auto_resolution(delta: timedelta, series: int, *, age: timedelta | None = None) -> tuple[str, int]:
     """``(step, bucket_seconds)`` of a step=auto query over ``delta`` for
     about ``series`` series (hosts): the points per series shrink when
-    many series would pass the row cap."""
+    many series would pass the row cap. ``age`` is how long ago the window
+    starts when it does not end now: it decides what is still kept."""
+    age = delta if age is None else age
     per_series = _QUERY_AUTO_CAP // max(1, series)
     target = max(1, min(_QUERY_TARGET_POINTS, per_series))
     most = max(1, min(_QUERY_MAX_POINTS, per_series))
     span = delta.total_seconds()
-    if delta <= _RAW_SAMPLE_SPAN:
+    if age <= _RAW_SAMPLE_SPAN + _WINDOW_AGE_SLACK:
         wanted = span / target
         width = next((w for w in _QUERY_BUCKET_WIDTHS if w >= wanted), _QUERY_BUCKET_WIDTHS[-1])
         return "raw", width
-    if delta <= _HOURLY_ROLLUP_SPAN and span / 3600 <= most:
+    if age <= _HOURLY_ROLLUP_SPAN and span / 3600 <= most:
         return "hourly", 0
     return "daily", 0
 
@@ -2420,6 +2709,133 @@ def _rollups_by_host(data: list[dict]) -> list[tuple[int | None, str, list[dict]
     return list(groups.values())
 
 
+# The history windows a capacity trend is fitted over (``range=``).
+_CAPACITY_RANGES = {
+    "30d": timedelta(days=30),
+    "90d": timedelta(days=90),
+    "180d": timedelta(days=180),
+    "365d": timedelta(days=365),
+}
+
+
+def _capacity_range(time_range: str) -> timedelta:
+    """The span of a capacity ``range=``; 400 naming the choices otherwise."""
+    delta = _CAPACITY_RANGES.get(time_range)
+    if not delta:
+        raise HTTPException(400, f"Invalid range - use one of: {', '.join(_CAPACITY_RANGES)}")
+    return delta
+
+
+async def _capacity_host_ids(request: Request, host: str, group: int | None) -> list[int] | None:
+    """The hosts of a capacity query (``host=`` ids or ``*``, narrowed by
+    ``group``), confined to what the caller may read."""
+    host_ids = None
+    if host != "*":
+        try:
+            host_ids = [int(h.strip()) for h in host.split(",") if h.strip()]
+        except ValueError:
+            raise HTTPException(400, "Invalid host parameter")
+    if group and host == "*":
+        group_hosts = await db.get_hosts_for_group(group)
+        # An empty/nonexistent group must scope to no hosts, not silently fall
+        # through to the whole fleet (downstream treats an empty list as "all").
+        host_ids = [h["id"] for h in group_hosts] or [-1]
+    return await _confine_hosts(request, host_ids)
+
+
+# An estimate further out than this (about 100 years) has no date.
+_ETA_HORIZON_DAYS = 36_500
+
+
+def interface_capacity_estimate(trend: dict, threshold: float, now: datetime) -> dict | None:
+    """One interface's capacity estimate from its fitted daily utilization
+    line (a row of ``db.interface_utilization_trends``): ``current_value``
+    (the line today), ``slope_per_day``, and when it reaches ``threshold``:
+    ``days_until`` and ``date`` (0 and today when the line is there
+    already, ``None`` past ~100 years). ``None`` for an interface whose
+    line is flat or falling and still under the threshold: it is not
+    heading for it."""
+    slope = trend.get("slope")
+    intercept = trend.get("intercept")
+    if slope is None or intercept is None:
+        return None
+    today = now.timestamp() / 86400
+    current = slope * today + intercept
+    reached = current >= threshold
+    if not reached and slope <= 0:
+        return None
+    days_until = 0.0 if reached else (threshold - current) / slope
+    dated = days_until <= _ETA_HORIZON_DAYS
+    return {
+        "host_id": trend["host_id"],
+        "hostname": trend.get("hostname") or f"host-{trend['host_id']}",
+        "if_index": trend["if_index"],
+        "if_name": trend.get("if_name") or f"ifIndex {trend['if_index']}",
+        "if_speed_mbps": trend.get("if_speed_mbps") or None,
+        "days": trend["days"],
+        "latest_value": None if trend.get("latest") is None else round(trend["latest"], 2),
+        "latest_day": trend.get("latest_day"),
+        "peak_value": None if trend.get("peak") is None else round(trend["peak"], 2),
+        "current_value": round(current, 2),
+        "slope_per_day": round(slope, 4),
+        "reached": reached,
+        "days_until": round(days_until) if dated else None,
+        "date": (now + timedelta(days=days_until)).strftime("%Y-%m-%d") if dated else None,
+    }
+
+
+@router.get("/api/metrics/interface-capacity")
+@scoped("list")
+async def interface_capacity(
+    request: Request,
+    host: str = Query(default="*", description="Host ID, comma-separated IDs, or * for all"),
+    time_range: str = Query(
+        default="90d", alias="range", description="History the trend is fitted over: 30d, 90d, 180d, 365d"
+    ),
+    group: int | None = Query(default=None, description="Filter by inventory group ID"),
+    threshold: float = Query(default=80.0, gt=0, le=1000, description="Utilization % to estimate a time-to-reach for"),
+    stat: str = Query(
+        default="p95", description="Daily utilization statistic the trend is fitted over: p95, avg or max"
+    ),
+    limit: int = Query(default=50, ge=1, le=500, description="Interfaces returned at most, soonest first"),
+) -> dict:
+    """Interface capacity estimates: a straight line through each
+    interface's daily utilization (the daily tier of the interface history,
+    95th percentile by default), and the interfaces heading for
+    ``threshold`` soonest first: those already there (``reached``), then by
+    ``days_until``. ``count`` is every interface heading for it,
+    ``truncated`` says ``limit`` cut the list, ``fitted`` is the interfaces
+    with two days or more of history."""
+    if stat not in db.UTILIZATION_TREND_STATS:
+        raise HTTPException(400, f"Invalid stat - use one of: {', '.join(db.UTILIZATION_TREND_STATS)}")
+    delta = _capacity_range(time_range)
+    host_ids = await _capacity_host_ids(request, host, group)
+    now = datetime.now(UTC)
+    trends = await db.interface_utilization_trends(
+        (now - delta).strftime("%Y-%m-%d %H:%M:%S+00"), stat=stat, host_ids=host_ids
+    )
+    estimates = [e for t in trends if (e := interface_capacity_estimate(t, threshold, now))]
+    estimates.sort(
+        key=lambda e: (
+            not e["reached"],
+            e["days_until"] if e["days_until"] is not None else float("inf"),
+            -e["current_value"],
+            e["hostname"],
+            e["if_name"],
+        )
+    )
+    return {
+        "range": time_range,
+        "stat": stat,
+        "threshold": threshold,
+        "fitted": len(trends),
+        "count": len(estimates),
+        "limit": limit,
+        "truncated": len(estimates) > limit,
+        "interfaces": estimates[:limit],
+    }
+
+
 @router.get("/api/metrics/capacity-planning")
 @scoped("list")
 async def capacity_planning(
@@ -2432,32 +2848,10 @@ async def capacity_planning(
     threshold: float = Query(default=90.0, description="Capacity threshold for ETA calculation"),
 ):
     """Long-term capacity planning with trend projection."""
+    host_ids = await _capacity_host_ids(request, host, group)
 
-    # Resolve hosts
-    host_ids = None
-    if host != "*":
-        try:
-            host_ids = [int(h.strip()) for h in host.split(",") if h.strip()]
-        except ValueError:
-            raise HTTPException(400, "Invalid host parameter")
-    if group and host == "*":
-        group_hosts = await db.get_hosts_for_group(group)
-        # An empty/nonexistent group must scope to no hosts, not silently fall
-        # through to the whole fleet (downstream treats an empty list as "all").
-        host_ids = [h["id"] for h in group_hosts] or [-1]
-    host_ids = await _confine_hosts(request, host_ids)
-
-    # Parse time range
     now = datetime.now(UTC)
-    range_map = {
-        "30d": timedelta(days=30),
-        "90d": timedelta(days=90),
-        "180d": timedelta(days=180),
-        "365d": timedelta(days=365),
-    }
-    delta = range_map.get(time_range)
-    if not delta:
-        raise HTTPException(400, f"Invalid range - use one of: {', '.join(range_map.keys())}")
+    delta = _capacity_range(time_range)
 
     start_time = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
     end_time = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -2532,13 +2926,13 @@ async def capacity_planning(
                 # A near-flat slope makes days_until astronomically large;
                 # timedelta(days=days_until) overflows (uncaught 500). Only
                 # render an ETA date inside a sane horizon (~100 years).
-                if 0 <= days_until <= 36_500:
+                if 0 <= days_until <= _ETA_HORIZON_DAYS:
                     eta_date = (now + timedelta(days=days_until)).strftime("%Y-%m-%d")
                 else:
                     eta_date = None
                 threshold_eta = {
                     "date": eta_date,
-                    "days_until": round(days_until) if days_until <= 36_500 else None,
+                    "days_until": round(days_until) if days_until <= _ETA_HORIZON_DAYS else None,
                     "current_value": round(current_val, 2),
                 }
 
@@ -2590,15 +2984,33 @@ async def metrics_names():
 # ── Interface Time-Series API ────────────────────────────────────────────────
 
 # Range -> (span, bucket width in seconds; 0 = raw samples). Widths keep
-# each interface at about 300-360 points: 24 h / 5 min, 7 d / 30 min,
-# 30 d / 2 h. Short ranges stay raw (capped per interface in the query).
+# each interface at about 300-365 points: 24 h / 5 min, 7 d / 30 min,
+# 30 d / 2 h, 90 d / 6 h, 365 d / 1 day. Short ranges stay raw (capped per
+# interface in the query).
 _INTERFACE_TS_RANGES: dict[str, tuple[timedelta, int]] = {
     "1h": (timedelta(hours=1), 0),
     "6h": (timedelta(hours=6), 0),
     "24h": (timedelta(hours=24), 300),
     "7d": (timedelta(days=7), 1800),
     "30d": (timedelta(days=30), 7200),
+    "90d": (timedelta(days=90), 21600),
+    "365d": (timedelta(days=365), 86400),
 }
+# The ranges read from an interface history tier instead of the samples.
+_INTERFACE_TIER_RANGES = {"90d": "hourly", "365d": "daily"}
+
+
+def _interface_window_source(span: timedelta, age: timedelta) -> tuple[str | None, int]:
+    """``(tier, bucket_seconds)`` of a custom window ``span`` wide that starts
+    ``age`` ago: the tier by what is still kept that far back, the bucket by
+    the width. A detail window is always bucketed: the raw read keeps each
+    interface's newest samples, which may all be after the window."""
+    widest = max((b for d, b in _INTERFACE_TS_RANGES.values() if d <= span), default=0)
+    if age <= _INTERFACE_TS_RANGES["30d"][0]:
+        return None, max(widest, 60)
+    if age <= _INTERFACE_TS_RANGES["90d"][0]:
+        return "hourly", max(widest, 3600)
+    return "daily", 86400
 
 
 @router.get("/api/metrics/interfaces/{host_id}")
@@ -2608,6 +3020,8 @@ async def interface_timeseries(
     host_id: int,
     if_index: int | None = Query(default=None),
     range: str = Query(default="6h"),
+    start: Annotated[str | None, Query()] = None,
+    end: Annotated[str | None, Query()] = None,
 ):
     """Get per-interface utilization time-series for a host.
 
@@ -2615,29 +3029,64 @@ async def interface_timeseries(
     Ranges up to 6 h are raw samples; longer ones are bucket averages
     (``bucket_seconds``), a few hundred points per interface; the 7 d and
     30 d buckets come from the 30-minute rollups where those are complete
-    and from raw samples elsewhere. ``latest`` holds each interface's
-    newest raw sample in the range.
+    and from raw samples elsewhere; 90 d reads the hourly tier and 365 d
+    the daily tier (``tier``), each point with the highest 95th percentile
+    and maximum of the rates in its bucket. ``latest`` holds each
+    interface's newest raw sample in the range (none for a tier range).
+    ``p95`` holds each interface's 95th percentile of the in and out rate
+    over the range: of the samples, or of the tier's hourly or daily
+    averages (``p95_basis``). ``start`` and ``end`` (ISO 8601) replace
+    ``range`` (``custom`` in the response); ``latest`` is then empty unless
+    the window reaches now.
     """
     await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
     now = datetime.now(UTC)
-    delta, bucket_seconds = _INTERFACE_TS_RANGES.get(range, _INTERFACE_TS_RANGES["6h"])
-    start = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
+    window = custom_window(start, end)
+    until = None
+    if window is None:
+        if range not in _INTERFACE_TS_RANGES:
+            range = "6h"
+        delta, bucket_seconds = _INTERFACE_TS_RANGES[range]
+        start = (now - delta).strftime("%Y-%m-%d %H:%M:%S")
+        tier = _INTERFACE_TIER_RANGES.get(range)
+    else:
+        since, stop = window
+        range = "custom"
+        tier, bucket_seconds = _interface_window_source(stop - since, now - since)
+        start = since.strftime("%Y-%m-%d %H:%M:%S")
+        # A window that ends now is left open, so the newest sample shows.
+        if now - stop > timedelta(minutes=1):
+            until = stop.strftime("%Y-%m-%d %H:%M:%S")
 
-    series = await db.query_interface_ts_series(
-        host_id,
-        start,
-        bucket_seconds=bucket_seconds,
-        if_index=if_index,
-    )
-    data = series["data"]
+    if tier is None:
+        series = await db.query_interface_ts_series(
+            host_id,
+            start,
+            bucket_seconds=bucket_seconds,
+            if_index=if_index,
+        )
+        data, latest = series["data"], series["latest"]
+        if until is not None:
+            data, latest = [row for row in data if str(row["sampled_at"]) < until], []
+    else:
+        data = await db.query_interface_tier_series(
+            host_id, tier, start, bucket_seconds=bucket_seconds, if_index=if_index
+        )
+        if until is not None:
+            data = [row for row in data if str(row["sampled_at"]) < until]
+        latest = []
+    p95 = await db.interface_window_p95(host_id, start, tier=tier, if_index=if_index, end=until)
     return {
         "host_id": host_id,
         "if_index": if_index,
         "range": range,
         "bucket_seconds": bucket_seconds,
+        "tier": tier or "detail",
         "count": len(data),
         "data": data,
-        "latest": series["latest"],
+        "latest": latest,
+        "p95": [{"if_index": idx, **values} for idx, values in sorted(p95.items())],
+        "p95_basis": tier or "samples",
     }
 
 
@@ -2704,8 +3153,163 @@ async def trap_syslog_events(
     host_id: int | None = Query(default=None),
     severity: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=5000),
+    q: str = Query(default="", max_length=200),
+    since: str = Query(default="", max_length=40),
+    until: str = Query(default="", max_length=40),
+    offset: int = Query(default=0, ge=0),
+    with_total: bool = Query(default=False),
 ):
-    return await db.get_trap_syslog_events(event_type, host_id, severity, limit, **await group_filter(request))
+    """Received syslog messages or traps, newest first. ``q`` matches the
+    message, sender address, hostname, OID or facility (case ignored);
+    ``since`` / ``until`` (ISO or ``YYYY-MM-DD HH:MM:SS`` UTC) keep those
+    received in that window; ``offset`` pages. ``with_total`` wraps the
+    page as ``{"events", "total"}`` with the number matching."""
+    filters = event_filters(event_type, host_id, severity, q, since, until)
+    group_ids = (await group_filter(request)).get("group_ids")
+    events = await db.get_trap_syslog_events(limit=limit, offset=offset, group_ids=group_ids, **filters)
+    events = await event_alerts.attach_alerts(events)
+    if not with_total:
+        return events
+    total = await db.count_trap_syslog_events(group_ids=group_ids, **filters)
+    return {"events": events, "total": total}
+
+
+# The event viewer as a CSV: one column per thing the list shows.
+_EVENT_CSV_COLUMNS = (
+    "Received",
+    "Type",
+    "Severity",
+    "Hostname",
+    "Source address",
+    "In inventory",
+    "Facility",
+    "Transport",
+    "OID",
+    "Message",
+    "Alert ID",
+    "Alert rule",
+)
+_EVENT_EXPORT_PAGE = 1000
+# The most events one export holds (the newest ones), as the hardware export.
+EVENT_EXPORT_MAX_ROWS = 50_000
+
+
+def _event_csv_row(event: dict) -> list[Any]:
+    alert = event.get("alert") or {}
+    return [
+        event.get("received_at"),
+        event.get("event_type"),
+        event.get("severity"),
+        event.get("hostname"),
+        event.get("source_ip") or event.get("ip_address"),
+        "yes" if event.get("host_id") else "no",
+        event.get("facility"),
+        event.get("transport"),
+        event.get("oid"),
+        event.get("message"),
+        alert.get("id"),
+        alert.get("rule_name"),
+    ]
+
+
+@router.get("/api/metrics/events/export")
+@scoped("list")
+async def trap_syslog_events_export(
+    request: Request,
+    event_type: str | None = Query(default=None),
+    host_id: int | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    since: str = Query(default="", max_length=40),
+    until: str = Query(default="", max_length=40),
+):
+    """The event viewer as a CSV file: every syslog message or trap the
+    caller may read that matches the same filters as
+    ``GET /api/metrics/events``, all pages, newest first, at most
+    ``EVENT_EXPORT_MAX_ROWS`` (the newest)."""
+    filters = event_filters(event_type, host_id, severity, q, since, until)
+    group_ids = (await group_filter(request)).get("group_ids")
+    # The newest ``EVENT_EXPORT_MAX_ROWS`` matches. The window is fixed by the
+    # newest id seen on the first page, so events that arrive during the export
+    # do not shift the later pages and repeat rows; each page follows the last
+    # (received_at, id) seen, so a deep page costs as little as the first; each page is turned into
+    # CSV rows at once, so only the cells are kept, not the stored events.
+    cells: list[list[Any]] = []
+    max_id: int | None = None
+    before: tuple[str, int] | None = None
+    while len(cells) < EVENT_EXPORT_MAX_ROWS:
+        size = min(_EVENT_EXPORT_PAGE, EVENT_EXPORT_MAX_ROWS - len(cells))
+        page = await db.get_trap_syslog_events(
+            limit=size,
+            group_ids=group_ids,
+            max_id=max_id,
+            before=before,
+            **filters,
+        )
+        if max_id is None and page:
+            max_id = max(int(e["id"]) for e in page)
+        if page:
+            before = (str(page[-1]["received_at"]), int(page[-1]["id"]))
+        cells.extend(_event_csv_row(e) for e in await event_alerts.attach_alerts(page))
+        if len(page) < size:
+            break
+    csv_text = await asyncio.to_thread(csv_document, _EVENT_CSV_COLUMNS, cells)
+    return StreamingResponse(
+        io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=events.csv"},
+    )
+
+
+def _event_time(value: str, name: str) -> datetime | None:
+    """A ``since`` / ``until`` query value as a time; 400 when it is none."""
+    if not value.strip():
+        return None
+    moment = parse_time(value)
+    if moment is None:
+        raise HTTPException(status_code=400, detail=f"'{name}' must be a date and time")
+    return moment
+
+
+def event_filters(
+    event_type: str | None,
+    host_id: int | None,
+    severity: str | None,
+    q: str,
+    since: str,
+    until: str,
+) -> dict[str, Any]:
+    """The event viewer's filters as ``db.get_trap_syslog_events`` takes
+    them (also the volume chart's: ``netcontrol.routes.event_viewer``)."""
+    start, end = _event_time(since, "since"), _event_time(until, "until")
+    if start is not None and end is not None and end <= start:
+        raise HTTPException(status_code=400, detail="'until' must be after 'since'")
+    return {
+        "event_type": event_type or None,
+        "host_id": host_id,
+        "severity": severity or None,
+        "search": q,
+        "since": start,
+        "until": end,
+    }
+
+
+_EVENT_NOT_FOUND = "Event not found"
+
+
+@router.get("/api/metrics/events/{event_id}")
+@scoped("host")
+async def trap_syslog_event_detail(event_id: int, request: Request):
+    """One received syslog message or trap with its decoded fields, the
+    rules it raises or clears and the alert it raised
+    (``netcontrol.event_alerts``). 404 for an event of a host outside the
+    caller's scope, and for a scoped caller one from an unknown source, as
+    the list leaves those out."""
+    event = await db.get_event_with_host(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail=_EVENT_NOT_FOUND)
+    await require_object_host(request, event.get("host_id"), not_found=_EVENT_NOT_FOUND)
+    return await event_alerts.event_detail(event)
 
 
 # ── Admin: Receiver control ─────────────────────────────────────────────────
@@ -2745,6 +3349,8 @@ class EventReceiverConfigRequest(BaseModel):
     syslog_tls_match_client_cert: bool | None = None
     syslog_udp_actions: bool | None = None
     trap_alerts: bool | None = None
+    telemetry_enabled: bool | None = None
+    telemetry_port: int | None = Field(default=None, ge=1, le=65535)
 
 
 def _receiver_config_error(cfg: dict) -> str:
@@ -2754,6 +3360,10 @@ def _receiver_config_error(cfg: dict) -> str:
     tcp, tls = cfg["syslog_tcp_enabled"], cfg["syslog_tls_enabled"]
     if tcp and tls and cfg["syslog_tcp_port"] == cfg["syslog_tls_port"]:
         return "The syslog TCP and TLS receivers cannot use the same TCP port."
+    if cfg["telemetry_enabled"]:
+        port = cfg["telemetry_port"]
+        if (tcp and cfg["syslog_tcp_port"] == port) or (tls and cfg["syslog_tls_port"] == port):
+            return "The streaming telemetry receiver cannot use the TCP port of a syslog receiver."
     if tls and not syslog_tls.has_certificate():
         return "Store or generate a server certificate before turning on the syslog TLS receiver."
     if cfg["syslog_tls_require_client_cert"] and not syslog_tls.has_client_ca():
@@ -2791,7 +3401,8 @@ async def _save_event_receiver_config(cfg: dict, request: Request, action: str) 
             f"syslog_tls_require_client_cert={sanitized['syslog_tls_require_client_cert']} "
             f"syslog_tls_match_client_cert={sanitized['syslog_tls_match_client_cert']} "
             f"syslog_udp_actions={sanitized['syslog_udp_actions']} "
-            f"trap_alerts={sanitized['trap_alerts']}"
+            f"trap_alerts={sanitized['trap_alerts']} "
+            f"telemetry={'on' if sanitized['telemetry_enabled'] else 'off'}:{sanitized['telemetry_port']}"
         ),
         correlation_id=_corr_id(request),
     )

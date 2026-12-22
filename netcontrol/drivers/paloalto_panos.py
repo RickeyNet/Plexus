@@ -37,6 +37,7 @@ Cisco-only route at a PAN-OS host.
 
 from __future__ import annotations
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import Driver, RouteTableCommands, register_driver
 
 
@@ -45,6 +46,7 @@ class PaloAltoPANOSDriver(Driver):
     device_types = ("paloalto_panos",)
     vendor = "paloalto"
     display_name = "Palo Alto PAN-OS"
+    show_commands = show.PALOALTO_PANOS
 
     def route_table_commands(self) -> RouteTableCommands:
         # PAN-OS prints every virtual router's routes in one table.

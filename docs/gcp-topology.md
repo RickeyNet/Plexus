@@ -175,12 +175,46 @@ Click a VPC network for its tabs:
   balancers and Private Service Connect endpoints and service attachments,
   and their service endpoints
 - **VLANs**: the subnets (primary range, region, secondary ranges, where the
-  default route goes, Cloud NAT, Private Google Access, addresses in use)
+  default route goes, Cloud NAT, Private Google Access, addresses in use).
+  A secondary range (the pod or service range of a GKE cluster) has a row
+  of its own after its subnet's, named after both (**app, range pods**),
+  with the Cloud NATs that translate that range and the subnet's Private
+  Google Access. A dual-stack subnet has a row for its IPv6 range too, with
+  where `::/0` goes and no Cloud NAT or Private Google Access. The
+  addresses in use are on the row of the primary range
 - **Routing**: every route of the network with its priority, next hop and
   network tags (the subnet routes first), the dynamic routes its Cloud
   Routers learned, and its peerings
 - **Firewall**: every VPC firewall rule in priority order, with the two
   implied rules last
+
+**Subnets with several ranges.** A subnet with secondary ranges or an IPv6
+range is one subnet everywhere: wherever the details name it (an instance,
+a load balancer, a Cloud NAT) they give every range, the primary one
+first: "app (198.51.100.0/24, 203.0.113.0/24, 2001:db8:10::/64)". Each
+range has its row on the **VLANs** tab, so the search box and Path Mode
+find the network from an address in any of them, a pod or service address
+included, and a [reachability sweep](path-trace.md#reachability-sweep) of
+cloud subnets traces from each range. The **Cloud NAT** column names a NAT
+on the rows of the ranges it translates: one set to the primary ranges, or
+to one secondary range of a subnet, is not listed on the other rows.
+
+**Subnet ranges in IPAM.** A VPC network has no range of its own, so IPAM
+checks the ranges of its subnets, the secondary ranges included: a site's
+range that uses the addresses of a subnet is a finding under
+**Overlapping Ranges** that names the subnet, and a site whose ranges are
+all subnets of the network (a vMX or a Cato vSocket there) sits in it (see
+[Overlapping ranges](ipam.md#overlapping-ranges)). IPAM lists each subnet
+under its primary range, under each secondary range (the pod and service
+ranges of a GKE cluster) and under its IPv6 range (`ipv6_cidr` in the
+subnet's `metadata`), so the next free subnet never lies in one of them.
+IPAM counts the internal addresses of the instances' network interfaces,
+internal load balancers, Private Service Connect endpoints, Cloud SQL and
+Memorystore instances as addresses in use in their subnets ("Seen 2h ago
+(GCP instance db-01)"), for 7 days after the discovery that last found
+them. An instance's alias IP ranges, external addresses and the addresses
+Google keeps in each subnet are not counted (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
 
 A Cloud Router lists its interfaces, BGP sessions (peer, ASN, state) and
 learned routes; an HA VPN gateway and an external VPN gateway list their
@@ -280,7 +314,7 @@ offline. vCPUs and memory are not collected. See
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the instances drawn on the map, Cloud Routers, HA VPN gateways, Cloud NAT, Interconnects and Interconnect attachments (devices), HA VPN tunnels (VPN connections), Interconnect attachments and Interconnects (circuits), VPC peerings, and the services listed in the network details (load balancers, Private Service Connect endpoints and service attachments) as services: a PSC endpoint by its connection status (ACCEPTED up, PENDING unknown, NEEDS_ATTENTION degraded, REJECTED or CLOSED down); a load balancer or service attachment, which has no state of its own, is up unless the health of its backends, when collected, says otherwise (none healthy down, some unhealthy degraded; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPC networks and external VPN gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the instances drawn on the map, Cloud Routers, HA VPN gateways, Cloud NAT, Interconnects and Interconnect attachments (devices), HA VPN tunnels (VPN connections), Interconnect attachments and Interconnects (circuits), VPC peerings, and the services listed in the network details (load balancers, Private Service Connect endpoints and service attachments) as services: a PSC endpoint by its connection status (ACCEPTED up, PENDING unknown, NEEDS_ATTENTION degraded, REJECTED or CLOSED down); a load balancer or service attachment, which has no state of its own, is up unless the health of its backends, when collected, says otherwise (none healthy down, some unhealthy degraded; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPC networks and external VPN gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ## API reference
 

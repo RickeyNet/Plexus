@@ -14,10 +14,15 @@ Tables:
     credentials       - encrypted SSH credentials per inventory group
     jobs              - execution history
     job_events        - per-host log lines for each job
+    command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
+                        (what each host answered per command; migration 0216; alert_id, the alert
+                        a run was made for: migration 0217)
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
     topology_links    - discovered L2/L3 neighbor relationships between devices
     interface_stats   - SNMP interface counter snapshots for utilization calculation
     topology_changes  - detected topology differences between discovery runs
+    discovery_crawl_finds - devices the CDP / LLDP discovery crawl found outside the inventory,
+                        for review before they are added (migration 0213)
     stp_port_states   - latest spanning-tree port states per host/VLAN
     stp_topology_events - spanning-tree root/state change events
     stp_root_policies - expected STP root-bridge policy by group/VLAN
@@ -33,19 +38,58 @@ Tables:
     deployments            - deployment orchestration records with rollback support
     deployment_checkpoints - pre/post deployment validation checks
     deployment_snapshots   - per-host config snapshots captured before/after deployment
+    state_captures    - running state of devices before and after a deployment or on demand, with
+                        state_capture_hosts (what each device held; migration 0218)
+    host_health_transitions - each change of a host's health state with its top reason then (migration 0222)
+    running_checks    - checks of running state against an expected value, with running_check_results
+                        (the newest result per device; migration 0219)
     monitoring_polls       - periodic device health poll snapshots (CPU/mem/interfaces/VPN/routes)
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
+                             ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
+    monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
+    monitoring_alert_notes - operators' notes on an alert, oldest first (migration 0205)
+    monitoring_alert_reopens - each time an alert cleared and came back inside the cooldown (migration 0228)
+    monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
+                             into one incident; monitoring_alerts.incident_id (migration 0206)
+    notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
+    alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
+    event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
+    topology_saved_views   - a user's named views of the topology map (migration 0226)
+    escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
+    oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
+    alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
     alert_rules            - user-defined threshold/anomaly alert rules
+    alert_rule_holds       - since when a rule's condition has held on a host (migration 0202)
     alert_suppressions     - time-windowed alert suppression entries
+    rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
+                             secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
+    saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
+    mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
+                             an address never seen before raises an alert), mac_known_addresses (every address
+                             ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
+                             switch port was last in use; migration 0221)
     qos_snapshots          - the newest QoS class statistics read of each host (migration 0161)
     wireless_aps           - access points of wireless controller hosts and Meraki organizations, with
                              wireless_controllers, wireless_ap_samples, wireless_ap_transitions (migration 0162)
     dhcp_pools             - DHCP pool size, use and alert level per pool, with dhcp_pool_samples (migration 0163)
+    ipam_subnet_alerts     - the fill alert level of each IPAM subnet and VRF in alert (migration 0178)
+    ipam_reach_rules       - whether a range is routed or local, for every site or one site (migration 0182)
+    geo_ap_placements      - Wi-Fi access points on floor plans (AP planner): position, planned and observed
+                             radios; floors gain a size, georeferenced corners and a vendor_ref (migration 0183);
+                             needs_review (migration 0184); vendor_name, vendor_name_kept: the name in
+                             Meraki and the one a person kept theirs over (migration 0186)
+    geo_floor_plans        - the plans (drawings) of a floor, each with its own image and device pins
+                             (geo_placements.plan_id); the first is the main plan, mirrored by
+                             geo_floors.image_filename (migration 0190)
+    geo_ap_sources         - the Meraki networks imported into a site by the AP planner, their Sync and
+                             auto-sync settings and last outcome (migration 0184)
+    geo_ap_alerts          - the open "access points need a location" alert of a site (AP planner;
+                             migration 0184)
     synthetic_probes       - scheduled HTTP/TCP/DNS/ICMP checks, with synthetic_probe_results and
                              synthetic_probe_daily (migration 0155)
     tls_certificates       - certificate inventory: the certificate on each checked port of an inventory host
@@ -144,6 +188,7 @@ _INSERT_ID_TABLES = {
     "deployment_snapshots",
     "monitoring_polls",
     "monitoring_alerts",
+    "monitoring_incidents",
     "route_snapshots",
     "alert_rules",
     "alert_suppressions",
@@ -151,6 +196,7 @@ _INSERT_ID_TABLES = {
     "sla_metrics",
     "availability_transitions",
     "custom_oid_profiles",
+    "snmp_mibs",
     "report_definitions",
     "report_runs",
     "report_artifacts",
@@ -231,6 +277,8 @@ _INSERT_ID_TABLES = {
     "trap_syslog_events",
     "interface_inventory",
     "vlan_definitions",
+    "flow_app_definitions",
+    "flow_alert_rules",
 }
 
 # ── SQL safety helpers ────────────────────────────────────────────────────────
@@ -284,6 +332,34 @@ def _now_minus_expr(unit: str) -> str:
     if unit not in _NOW_MINUS_UNITS:
         raise ValueError(f"unsupported interval unit: {unit!r}")
     return f"(NOW() - make_interval({unit} => CAST(? AS INTEGER)))"
+
+
+_TIME_COMPARE_OPS = frozenset({"<", "<=", ">", ">="})
+
+
+def _time_compare(column: str, op: str, moment: datetime) -> tuple[str, tuple[str, str]]:
+    """SQL for ``column <op> moment`` compared as times, not as text, and
+    its two parameters.
+
+    ``column`` (a trusted name) is TEXT holding any time PostgreSQL reads
+    (the ``NOW()`` default's ``2026-01-02 03:04:05.6+00``, ISO 8601 with a
+    ``T``; no offset means UTC, the session zone) or TIMESTAMPTZ. Compared
+    as text, two forms of one day sort wrong (``2026-01-02 ...`` before
+    ``2026-01-02T...``). ``moment`` without a zone is UTC. A whole-day text
+    bound a day or two wide of ``moment`` comes first, so an index on the
+    column still narrows the rows before the exact check (dates sort alike
+    on their digits in every form and collation)."""
+    if op not in _TIME_COMPARE_OPS:
+        raise ValueError(f"unsupported time comparison: {op!r}")
+    utc = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+    if op.startswith(">"):
+        bound_op, bound = ">=", utc.date() - timedelta(days=1)
+    else:
+        bound_op, bound = "<", utc.date() + timedelta(days=2)
+    return (
+        f"({column} {bound_op} ? AND {column}::timestamptz {op} ?::timestamptz)",
+        (bound.isoformat(), utc.isoformat()),
+    )
 
 
 def _safe_dynamic_update(
@@ -492,6 +568,50 @@ CREATE TABLE IF NOT EXISTS job_events (
     message     TEXT    NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS command_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
+    sets_json       TEXT    NOT NULL DEFAULT '[]',
+    commands_json   TEXT    NOT NULL DEFAULT '[]',
+    status          TEXT    NOT NULL DEFAULT 'running',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    finished_at     TEXT,
+    -- The alert the run collected evidence for (NULL: a run of the command
+    -- runner); the run goes with it. Migration 0217 adds its index.
+    alert_id        BIGINT  REFERENCES monitoring_alerts(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS command_run_hosts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES command_runs(id) ON DELETE CASCADE,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    hostname        TEXT    NOT NULL DEFAULT '',
+    ip_address      TEXT    NOT NULL DEFAULT '',
+    device_type     TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'queued',
+    error           TEXT    NOT NULL DEFAULT '',
+    started_at      TEXT,
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_command_run_hosts_run ON command_run_hosts (run_id);
+CREATE INDEX IF NOT EXISTS idx_command_run_hosts_host ON command_run_hosts (host_id);
+
+CREATE TABLE IF NOT EXISTS command_run_outputs (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    run_host_id     INTEGER NOT NULL REFERENCES command_run_hosts(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL DEFAULT 0,
+    command         TEXT    NOT NULL,
+    status          TEXT    NOT NULL DEFAULT 'ok',
+    output          TEXT    NOT NULL DEFAULT '',
+    error           TEXT    NOT NULL DEFAULT '',
+    truncated       INTEGER NOT NULL DEFAULT 0,
+    digest          TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_command_run_outputs_host ON command_run_outputs (run_host_id, position);
+
 CREATE TABLE IF NOT EXISTS audit_events (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     timestamp       TEXT    NOT NULL DEFAULT (datetime('now')),
@@ -535,7 +655,56 @@ CREATE TABLE IF NOT EXISTS interface_stats (
     prev_out_octets     BIGINT  DEFAULT 0,
     polled_at           TEXT    NOT NULL DEFAULT (datetime('now')),
     prev_polled_at      TEXT    DEFAULT NULL,
+    -- Who read the counters (metrics_engine.POLL_COUNTER_SOURCE or a
+    -- topology source): a rate is only taken between two reads of one.
+    counter_source      TEXT    NOT NULL DEFAULT '',
     UNIQUE(host_id, if_index)
+);
+
+-- Per-interface polling choices (migration 0210, netcontrol/interface_choices.py):
+-- monitored 1 / 0 overrides the skip rules of the monitoring settings
+-- (NULL: the rules decide); a bandwidth in or out replaces the interface's
+-- speed for utilization. Keyed by name: an ifIndex can be renumbered.
+CREATE TABLE IF NOT EXISTS interface_settings (
+    host_id             INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    if_name             TEXT    NOT NULL,
+    monitored           INTEGER DEFAULT NULL,
+    in_bandwidth_mbps   REAL    DEFAULT NULL,
+    out_bandwidth_mbps  REAL    DEFAULT NULL,
+    updated_by          TEXT    NOT NULL DEFAULT '',
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, if_name)
+);
+
+-- The interfaces a host's last poll left out (not monitored), one row per
+-- host, written when the list changes (migration 0210): the device page
+-- lists them so they can be turned back on.
+CREATE TABLE IF NOT EXISTS host_skipped_interfaces (
+    host_id             INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    interfaces          TEXT    NOT NULL DEFAULT '[]',
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- What the discovery crawl (netcontrol/discovery_crawl.py) found: devices
+-- outside the inventory seen as CDP / LLDP neighbors, listed for review
+-- (status new, added, dismissed) before they are added (migration 0213).
+CREATE TABLE IF NOT EXISTS discovery_crawl_finds (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip_address          TEXT    NOT NULL UNIQUE,
+    hostname            TEXT    NOT NULL DEFAULT '',
+    platform            TEXT    NOT NULL DEFAULT '',
+    protocol            TEXT    NOT NULL DEFAULT '',
+    seen_from_host_id   INTEGER DEFAULT NULL,
+    seen_from_name      TEXT    NOT NULL DEFAULT '',
+    seen_from_ip        TEXT    NOT NULL DEFAULT '',
+    local_interface     TEXT    NOT NULL DEFAULT '',
+    remote_interface    TEXT    NOT NULL DEFAULT '',
+    hops                INTEGER NOT NULL DEFAULT 1,
+    snmp_answered       INTEGER NOT NULL DEFAULT 0,
+    status              TEXT    NOT NULL DEFAULT 'new',
+    added_host_id       INTEGER DEFAULT NULL,
+    first_seen          TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_seen           TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS topology_changes (
@@ -617,6 +786,17 @@ CREATE TABLE IF NOT EXISTS topology_node_positions (
     x                   REAL    NOT NULL DEFAULT 0,
     y                   REAL    NOT NULL DEFAULT 0,
     updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- A user's named map views (migration 0226): state is the JSON of the map's
+-- group, layout and overlays. The node layout stays shared (above).
+CREATE TABLE IF NOT EXISTS topology_saved_views (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    state           TEXT    NOT NULL DEFAULT '{}',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, name)
 );
 
 CREATE TABLE IF NOT EXISTS config_baselines (
@@ -798,11 +978,80 @@ CREATE TABLE IF NOT EXISTS deployments (
     approved_by           TEXT    DEFAULT '',
     approved_at           TEXT,
     approval_comment      TEXT    DEFAULT '',
+    state_checks    TEXT    NOT NULL DEFAULT '',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     started_at      TEXT,
     finished_at     TEXT
 );
+
+CREATE TABLE IF NOT EXISTS state_captures (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
+    deployment_id   INTEGER REFERENCES deployments(id) ON DELETE CASCADE,
+    phase           TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'running',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_state_captures_deployment ON state_captures (deployment_id);
+
+CREATE TABLE IF NOT EXISTS state_capture_hosts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    capture_id      INTEGER NOT NULL REFERENCES state_captures(id) ON DELETE CASCADE,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    hostname        TEXT    NOT NULL DEFAULT '',
+    ip_address      TEXT    NOT NULL DEFAULT '',
+    device_type     TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'queued',
+    error           TEXT    NOT NULL DEFAULT '',
+    summary_json    TEXT    NOT NULL DEFAULT '{}',
+    state_json      TEXT    NOT NULL DEFAULT '{}',
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_capture ON state_capture_hosts (capture_id);
+CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_host ON state_capture_hosts (host_id);
+
+CREATE TABLE IF NOT EXISTS running_checks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    description     TEXT    NOT NULL DEFAULT '',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE CASCADE,
+    read            TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    operator        TEXT    NOT NULL DEFAULT '>=',
+    expected        DOUBLE PRECISION NOT NULL DEFAULT 1,
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    -- 0: not on a schedule, only on the alerts named.
+    interval_seconds INTEGER NOT NULL DEFAULT 900,
+    on_alerts_json  TEXT    NOT NULL DEFAULT '[]',
+    -- Counts the changes of what is checked: a run that started before one
+    -- stores nothing.
+    revision        INTEGER NOT NULL DEFAULT 1,
+    last_run_at     TIMESTAMPTZ,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The newest result of each check on each device.
+CREATE TABLE IF NOT EXISTS running_check_results (
+    check_id        INTEGER NOT NULL REFERENCES running_checks(id) ON DELETE CASCADE,
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    status          TEXT    NOT NULL,
+    value           DOUBLE PRECISION,
+    detail          TEXT    NOT NULL DEFAULT '',
+    run_on          TEXT    NOT NULL DEFAULT 'schedule',
+    checked_at      TIMESTAMPTZ NOT NULL,
+    status_since    TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (check_id, host_id)
+);
+CREATE INDEX IF NOT EXISTS idx_running_check_results_host ON running_check_results (host_id);
 
 CREATE TABLE IF NOT EXISTS maintenance_windows (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -814,6 +1063,8 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     weekday_mask    INTEGER NOT NULL DEFAULT 0,
     policy          TEXT    NOT NULL DEFAULT 'block_outside_window',
     enabled         INTEGER NOT NULL DEFAULT 1,
+    silence_alerts  INTEGER NOT NULL DEFAULT 0,
+    exclude_from_sla INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -876,9 +1127,38 @@ CREATE TABLE IF NOT EXISTS monitoring_polls (
     polled_at       TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- One incident for one event (migration 0206, netcontrol/incidents.py): the
+-- alerts of a down root cause and of the hosts behind it, or of one site in
+-- a time window. ``group_key``: ``site:<id>`` or ``root:<host id>``.
+CREATE TABLE IF NOT EXISTS monitoring_incidents (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    group_key       TEXT    NOT NULL,
+    -- site: grouped by site and time window; root_cause: a down host and
+    -- the alerts behind it (with no site).
+    cause           TEXT    NOT NULL DEFAULT 'site',
+    -- geo_sites(id); no foreign key: that table is made further down.
+    site_id         INTEGER DEFAULT NULL,
+    root_host_id    INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    title           TEXT    NOT NULL DEFAULT '',
+    -- The worst severity of its alerts.
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    -- How many alerts it has had (resolved ones included).
+    alert_count     INTEGER NOT NULL DEFAULT 0,
+    -- open while any of its alerts is not resolved, then resolved.
+    state           TEXT    NOT NULL DEFAULT 'open',
+    opened_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_alert_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    resolved_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_open_key
+    ON monitoring_incidents (group_key) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_state
+    ON monitoring_incidents (state, id);
+
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
-    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    -- NULL: an alert whose subject is not an inventory host (migration 0191).
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
     poll_id         BIGINT REFERENCES monitoring_polls(id) ON DELETE SET NULL,
     rule_id         INTEGER REFERENCES alert_rules(id) ON DELETE SET NULL,
     alert_type      TEXT    NOT NULL DEFAULT 'threshold',
@@ -902,11 +1182,32 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     cleared_at      TEXT,
     -- 1: the source resolves the alert when the condition clears, and an
     -- acknowledgement holds it until then (the poll's alerts).
-    auto_clear      INTEGER NOT NULL DEFAULT 0
+    auto_clear      INTEGER NOT NULL DEFAULT 0,
+    -- What the alert is about when that is not (only) an inventory host:
+    -- probe, path_test, vendor_alert; its id there and its name (migration
+    -- 0191, which also adds the host-or-subject check and the subject index).
+    subject_kind    TEXT    NOT NULL DEFAULT '',
+    subject_ref     TEXT    NOT NULL DEFAULT '',
+    subject_name    TEXT    NOT NULL DEFAULT '',
+    -- The alert's lifecycle state (migration 0205): open, acknowledged or
+    -- resolved. ``acknowledged`` stays the "not open" flag every open-alert
+    -- query and index reads: 0 exactly when the state is open.
+    state           TEXT    NOT NULL DEFAULT 'open',
+    -- The user who owns the alert ('' for none).
+    owner           TEXT    NOT NULL DEFAULT '',
+    -- When an acknowledgement runs out and the alert opens again (NULL: never).
+    ack_expires_at  TEXT,
+    -- When and by whom (an operator or ``auto-resolved...``) it was resolved.
+    resolved_at     TEXT,
+    resolved_by     TEXT    NOT NULL DEFAULT '',
+    -- The incident it is grouped into (NULL: none; migration 0206, which
+    -- also makes its index).
+    incident_id     BIGINT  REFERENCES monitoring_incidents(id) ON DELETE SET NULL
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
--- stay few while acknowledged ones accumulate until retention.
-CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_dedup
+-- stay few while acknowledged ones accumulate until retention. Unique: one
+-- open alert per key (an installed database gets it from migration 0195).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_monitoring_alerts_open_dedup
     ON monitoring_alerts (dedup_key) WHERE acknowledged = 0;
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
     ON monitoring_alerts (host_id, metric) WHERE acknowledged = 0;
@@ -917,6 +1218,140 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
 -- so an existing table does not have them yet.
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
     ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
+
+-- Operators' notes on an alert (migration 0205). Removed with its alert.
+CREATE TABLE IF NOT EXISTS monitoring_alert_notes (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    author          TEXT    NOT NULL DEFAULT '',
+    body            TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_alert_notes_alert
+    ON monitoring_alert_notes (alert_id, id);
+
+-- Each time an alert cleared and came back inside the cooldown, so it was
+-- reopened as the same row: when it cleared and when it came back. The chart
+-- marks read the spells from here (migration 0228). Removed with its alert.
+CREATE TABLE IF NOT EXISTS monitoring_alert_reopens (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    cleared_at      TEXT    NOT NULL,
+    reopened_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_alert_reopens_alert
+    ON monitoring_alert_reopens (alert_id, id);
+
+-- Each notice an alert's notification channels were sent (raised or
+-- resolved), delivered or given up on: the alert page's timeline
+-- (migration 0192). Removed with its alert.
+CREATE TABLE IF NOT EXISTS monitoring_alert_notifications (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    channel_id      TEXT    NOT NULL DEFAULT '',
+    channel_name    TEXT    NOT NULL DEFAULT '',
+    channel_type    TEXT    NOT NULL DEFAULT '',
+    event           TEXT    NOT NULL DEFAULT 'raised',
+    ok              INTEGER NOT NULL DEFAULT 1,
+    attempts        INTEGER NOT NULL DEFAULT 1,
+    error           TEXT    NOT NULL DEFAULT '',
+    sent_at         TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_alert_notifications_alert
+    ON monitoring_alert_notifications (alert_id, id);
+
+-- Notices waiting for their notification channel (migration 0197,
+-- netcontrol/routes/notification_channels.py): stored so a restart or a
+-- channel edit loses none. A sender claims rows (claimed_by/claimed_until,
+-- a lease), highest severity_rank first; a sent or given-up row is deleted.
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    channel_id       TEXT        NOT NULL,
+    severity_rank    INTEGER     NOT NULL DEFAULT 1,
+    payload          TEXT        NOT NULL DEFAULT '{}',
+    attempts         INTEGER     NOT NULL DEFAULT 0,
+    last_error       TEXT        NOT NULL DEFAULT '',
+    next_attempt_at  TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    claimed_by       TEXT        NOT NULL DEFAULT '',
+    claimed_until    TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notification_outbox_channel
+    ON notification_outbox (channel_id, severity_rank DESC, id);
+
+-- The ticket or incident a ticketing notification channel (ServiceNow, Jira)
+-- opened for an alert (migration 0208, netcontrol/alert_tickets.py): its
+-- notices update and close it, and the inbound route finds the alert by it.
+-- status: open, or closed once Plexus or the ticketing system closed it.
+CREATE TABLE IF NOT EXISTS alert_external_tickets (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    channel_id      TEXT    NOT NULL,
+    provider        TEXT    NOT NULL,
+    external_id     TEXT    NOT NULL DEFAULT '',
+    external_key    TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'open',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_alert_external_tickets_alert_channel
+    ON alert_external_tickets (alert_id, channel_id);
+CREATE INDEX IF NOT EXISTS idx_alert_external_tickets_external
+    ON alert_external_tickets (provider, external_id);
+
+-- On-call rotations (migration 0204, netcontrol/escalation_policies.py):
+-- members (JSON [{name, channel_id}]) take turns of shift_hours from
+-- starts_at; an escalation policy step can name one.
+CREATE TABLE IF NOT EXISTS oncall_rotations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    description     TEXT    NOT NULL DEFAULT '',
+    members         TEXT    NOT NULL DEFAULT '[]',
+    shift_hours     INTEGER NOT NULL DEFAULT 168,
+    starts_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Escalation policies (migration 0204): steps (JSON [{after_minutes,
+-- channel_ids, rotation_id}]) notified while an alert stays open and
+-- unacknowledged, the whole chain repeated repeat_count times
+-- repeat_after_minutes after its last step. A rule names one
+-- (alert_rules.escalation_policy_id); is_default covers every other alert.
+CREATE TABLE IF NOT EXISTS escalation_policies (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    description     TEXT    NOT NULL DEFAULT '',
+    steps           TEXT    NOT NULL DEFAULT '[]',
+    repeat_after_minutes INTEGER NOT NULL DEFAULT 0,
+    repeat_count    INTEGER NOT NULL DEFAULT 0,
+    is_default      INTEGER NOT NULL DEFAULT 0,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Each escalation policy step an alert reached (migration 0204): the
+-- alert's timeline and where its policy goes on from. One row per alert,
+-- repeat (cycle) and step. Removed with its alert.
+CREATE TABLE IF NOT EXISTS alert_escalation_steps (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    policy_id       INTEGER,
+    policy_name     TEXT    NOT NULL DEFAULT '',
+    cycle           INTEGER NOT NULL DEFAULT 0,
+    step            INTEGER NOT NULL DEFAULT 0,
+    cycle_started_at TEXT   NOT NULL DEFAULT '',
+    channel_ids     TEXT    NOT NULL DEFAULT '[]',
+    rotation_name   TEXT    NOT NULL DEFAULT '',
+    oncall_name     TEXT    NOT NULL DEFAULT '',
+    note            TEXT    NOT NULL DEFAULT '',
+    fired_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_alert_escalation_steps_alert
+    ON alert_escalation_steps (alert_id, cycle, step);
 
 CREATE TABLE IF NOT EXISTS route_snapshots (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -987,9 +1422,40 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     -- (netcontrol/interface_rules.py); '' for a whole-host metric.
     interface_scope TEXT    NOT NULL DEFAULT '',
     interface_match TEXT    NOT NULL DEFAULT '',
+    -- 0202: a second, critical level; the level an open alert resolves at
+    -- (NULL: when the trigger is false); minutes the condition must hold
+    -- (netcontrol/alert_rule_conditions.py).
+    critical_value  REAL    DEFAULT NULL,
+    reset_value     REAL    DEFAULT NULL,
+    duration_minutes INTEGER NOT NULL DEFAULT 0,
+    -- 0203: AND / OR groups of conditions on other metrics (JSON, '' for none);
+    -- a scope by site, tag and device type on top of host and group (NULL /
+    -- '': any); the weekdays (bit 0 = Monday, 0: every day), hours (HH:MM, ''
+    -- all day) and time zone ('' UTC) the rule is watched
+    -- (netcontrol/alert_rule_conditions.py).
+    conditions      TEXT    NOT NULL DEFAULT '',
+    site_id         INTEGER DEFAULT NULL,
+    tag_id          INTEGER DEFAULT NULL,
+    device_type     TEXT    NOT NULL DEFAULT '',
+    schedule_days   INTEGER NOT NULL DEFAULT 0,
+    schedule_start  TEXT    NOT NULL DEFAULT '',
+    schedule_end    TEXT    NOT NULL DEFAULT '',
+    schedule_time_zone TEXT NOT NULL DEFAULT '',
+    -- 0204: the escalation policy its alerts follow (NULL: the default
+    -- policy, if any; netcontrol/escalation_policies.py).
+    escalation_policy_id INTEGER DEFAULT NULL,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 0202: since when a rule's condition has held on a host, for its
+-- duration_minutes (a row only while it holds).
+CREATE TABLE IF NOT EXISTS alert_rule_holds (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    rule_id         INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
+    since           TEXT    NOT NULL,
+    PRIMARY KEY (host_id, rule_id)
 );
 
 CREATE TABLE IF NOT EXISTS alert_suppressions (
@@ -1001,6 +1467,8 @@ CREATE TABLE IF NOT EXISTS alert_suppressions (
     reason          TEXT    NOT NULL DEFAULT '',
     starts_at       TEXT    NOT NULL DEFAULT (datetime('now')),
     ends_at         TEXT    NOT NULL,
+    recurrence      TEXT    NOT NULL DEFAULT 'none',
+    weekday_mask    INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -1056,11 +1524,16 @@ CREATE TABLE IF NOT EXISTS metric_rollups (
     val_max         REAL    NOT NULL DEFAULT 0,
     val_p95         REAL    NOT NULL DEFAULT 0,
     sample_count    INTEGER NOT NULL DEFAULT 0,
+    -- Population standard deviation of the samples (migration 0194);
+    -- NULL on rows rolled up before it. Baselines pool it per hour.
+    val_stddev      REAL,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS interface_ts (
     -- BIGINT key and native time, like metric_samples (migration 0144).
+    -- Migration 0200 makes it partitioned by sampled_at, one partition per
+    -- UTC day (routes/db/interface_history.py), keyed on (id, sampled_at).
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     if_index        INTEGER NOT NULL,
@@ -1104,6 +1577,41 @@ CREATE TABLE IF NOT EXISTS interface_ts_rollups (
 CREATE TABLE IF NOT EXISTS interface_ts_rollup_coverage (
     id              INTEGER PRIMARY KEY,
     covered_from    TIMESTAMPTZ NOT NULL,
+    covered_to      TIMESTAMPTZ NOT NULL
+);
+
+-- The hourly and daily tiers of interface history (migration 0200), rolled
+-- up from interface_ts once a bucket closed: per rate the count of samples
+-- that had it, the average, the maximum and the 95th percentile. Kept for
+-- the interface_hourly_retention_days / interface_daily_retention_days
+-- monitoring settings (routes/db/interface_history.py).
+CREATE TABLE IF NOT EXISTS interface_ts_tiers (
+    tier            TEXT    NOT NULL,
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    if_index        INTEGER NOT NULL,
+    bucket_start    TIMESTAMPTZ NOT NULL,
+    if_name         TEXT    NOT NULL DEFAULT '',
+    if_speed_mbps   INTEGER DEFAULT 0,
+    sample_count    INTEGER NOT NULL DEFAULT 0,
+    in_rate_count   INTEGER NOT NULL DEFAULT 0,
+    in_rate_avg     REAL    DEFAULT NULL,
+    in_rate_max     REAL    DEFAULT NULL,
+    in_rate_p95     REAL    DEFAULT NULL,
+    out_rate_count  INTEGER NOT NULL DEFAULT 0,
+    out_rate_avg    REAL    DEFAULT NULL,
+    out_rate_max    REAL    DEFAULT NULL,
+    out_rate_p95    REAL    DEFAULT NULL,
+    utilization_count INTEGER NOT NULL DEFAULT 0,
+    utilization_avg REAL    DEFAULT NULL,
+    utilization_max REAL    DEFAULT NULL,
+    utilization_p95 REAL    DEFAULT NULL,
+    PRIMARY KEY (tier, host_id, if_index, bucket_start)
+);
+
+-- Per tier, the end of the buckets written to interface_ts_tiers (only
+-- moves forward).
+CREATE TABLE IF NOT EXISTS interface_ts_tier_coverage (
+    tier            TEXT    PRIMARY KEY,
     covered_to      TIMESTAMPTZ NOT NULL
 );
 
@@ -1152,7 +1660,10 @@ CREATE TABLE IF NOT EXISTS path_tests (
     claimed_at            TIMESTAMPTZ,
     created_by            TEXT    NOT NULL DEFAULT '',
     created_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    -- 0215: the remote poller that runs the test (NULL: central; no foreign
+    -- key, remote_pollers comes later in this schema: db.delete_remote_poller clears it).
+    poller_id             INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_path_tests_name ON path_tests (LOWER(name));
 CREATE INDEX IF NOT EXISTS idx_path_tests_host ON path_tests (host_id);
@@ -1171,6 +1682,114 @@ CREATE TABLE IF NOT EXISTS path_test_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_test ON path_test_runs (path_test_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_started ON path_test_runs (started_at);
+
+-- 0220: saved paths, path traces kept under a name and run on a schedule, and
+-- their runs (netcontrol/routes/saved_paths.py, routes/db/saved_paths.py,
+-- docs/path-trace.md).
+CREATE TABLE IF NOT EXISTS saved_paths (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT    NOT NULL,
+    source           TEXT    NOT NULL,
+    source_node      TEXT    NOT NULL DEFAULT '',
+    destination      TEXT    NOT NULL DEFAULT '',
+    destination_node TEXT    NOT NULL DEFAULT '',
+    destination_app  TEXT    NOT NULL DEFAULT '',
+    protocol         TEXT    NOT NULL DEFAULT '',
+    port             INTEGER,
+    source_user      TEXT    NOT NULL DEFAULT '',
+    scheduled        INTEGER NOT NULL DEFAULT 1,
+    interval_seconds INTEGER NOT NULL DEFAULT 3600,
+    alert_on_change  INTEGER NOT NULL DEFAULT 1,
+    status           TEXT    NOT NULL DEFAULT 'unknown',
+    verdict          TEXT    NOT NULL DEFAULT '',
+    summary          TEXT    NOT NULL DEFAULT '',
+    last_run_at      TIMESTAMPTZ,
+    last_changed_at  TIMESTAMPTZ,
+    last_error       TEXT    NOT NULL DEFAULT '',
+    last_run_id      BIGINT,
+    expected_run_id  BIGINT,
+    alerted          INTEGER NOT NULL DEFAULT 0,
+    claimed_at       TIMESTAMPTZ,
+    created_by       TEXT    NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_paths_name ON saved_paths (LOWER(name));
+
+CREATE TABLE IF NOT EXISTS saved_path_runs (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    saved_path_id    INTEGER NOT NULL REFERENCES saved_paths(id) ON DELETE CASCADE,
+    started_at       TIMESTAMPTZ NOT NULL,
+    last_seen_at     TIMESTAMPTZ NOT NULL,
+    run_count        INTEGER NOT NULL DEFAULT 1,
+    as_of            TIMESTAMPTZ,
+    verdict          TEXT    NOT NULL DEFAULT '',
+    summary          TEXT    NOT NULL DEFAULT '',
+    changed          INTEGER NOT NULL DEFAULT 0,
+    fingerprint      TEXT    NOT NULL DEFAULT '',
+    result           TEXT    NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_saved_path_runs_path ON saved_path_runs (saved_path_id, id);
+CREATE INDEX IF NOT EXISTS idx_saved_path_runs_seen ON saved_path_runs (last_seen_at);
+
+-- 0221: endpoint tracking: every MAC address ever seen per place, the watch
+-- list, the new-address rules and the last use of each switch port
+-- (netcontrol/routes/endpoint_tracking.py, routes/db/endpoint_tracking.py,
+-- docs/network-tools.md).
+CREATE TABLE IF NOT EXISTS mac_known_addresses (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    mac_address      TEXT    NOT NULL,
+    place            TEXT    NOT NULL,
+    vlan             INTEGER NOT NULL DEFAULT 0,
+    host_id          INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    first_seen_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    pending          INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (mac_address, place, vlan)
+);
+CREATE INDEX IF NOT EXISTS idx_mac_known_place ON mac_known_addresses (place);
+CREATE INDEX IF NOT EXISTS idx_mac_known_host ON mac_known_addresses (host_id);
+CREATE INDEX IF NOT EXISTS idx_mac_known_pending ON mac_known_addresses (id) WHERE pending = 1;
+CREATE TABLE IF NOT EXISTS mac_watches (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    mac_address      TEXT    NOT NULL UNIQUE,
+    name             TEXT    NOT NULL,
+    alert_appears    INTEGER NOT NULL DEFAULT 1,
+    alert_moves      INTEGER NOT NULL DEFAULT 1,
+    absent_hours     INTEGER NOT NULL DEFAULT 24,
+    severity         TEXT    NOT NULL DEFAULT 'warning',
+    location_key     TEXT    NOT NULL DEFAULT '',
+    location_text    TEXT    NOT NULL DEFAULT '',
+    location_uplink  INTEGER NOT NULL DEFAULT 0,
+    host_id          INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    vlan             INTEGER NOT NULL DEFAULT 0,
+    ip_address       TEXT    NOT NULL DEFAULT '',
+    last_seen_at     TIMESTAMPTZ,
+    missing_since    TIMESTAMPTZ,
+    created_by       TEXT    NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_mac_watches_host ON mac_watches (host_id);
+CREATE TABLE IF NOT EXISTS mac_new_rules (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT    NOT NULL,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    scope            TEXT    NOT NULL DEFAULT 'all',
+    scope_ids        TEXT    NOT NULL DEFAULT '[]',
+    vlans            TEXT    NOT NULL DEFAULT '[]',
+    skip_randomized  INTEGER NOT NULL DEFAULT 0,
+    severity         TEXT    NOT NULL DEFAULT 'warning',
+    learn_until      TIMESTAMPTZ,
+    created_by       TEXT    NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mac_new_rules_name ON mac_new_rules (LOWER(name));
+CREATE TABLE IF NOT EXISTS switch_port_use (
+    host_id          INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    port_key         TEXT    NOT NULL,
+    first_read_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    last_used_at     TIMESTAMPTZ,
+    PRIMARY KEY (host_id, port_key)
+);
 
 -- 0161: the newest QoS read of a host, its classes with their rates
 -- (netcontrol/qos_health.py, routes/db/qos.py); the history is metric samples.
@@ -1293,7 +1912,9 @@ CREATE TABLE IF NOT EXISTS synthetic_probes (
     -- 0173: an application probe's encrypted credential and its last facts
     -- (netcontrol/integrations/apps, docs/app-monitoring.md).
     credential_enc        TEXT    NOT NULL DEFAULT '',
-    app_json              TEXT    NOT NULL DEFAULT ''
+    app_json              TEXT    NOT NULL DEFAULT '',
+    -- 0215: the remote poller that runs the probe (NULL: central).
+    poller_id             INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_synthetic_probes_name ON synthetic_probes (LOWER(name));
 CREATE INDEX IF NOT EXISTS idx_synthetic_probes_host ON synthetic_probes (host_id);
@@ -1608,6 +2229,45 @@ CREATE TABLE IF NOT EXISTS host_poller_assignments (
 );
 CREATE INDEX IF NOT EXISTS idx_host_poller_assignments_poller ON host_poller_assignments (poller_id);
 
+-- Which app server polls a host (migration 0199, db.claim_poll_hosts): servers
+-- that share the database claim each due host here before polling it, so a
+-- host is polled by one of them per interval; epoch seconds.
+CREATE TABLE IF NOT EXISTS monitoring_poll_claims (
+    host_id        INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    claimed_at     DOUBLE PRECISION NOT NULL DEFAULT 0,
+    next_claim_at  DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+
+-- Plexus's own poller (migration 0196, netcontrol/poller_health.py): one row
+-- per monitoring sweep with its figures, kept for retention_days, and the
+-- last pass of each background loop that reports one.
+CREATE TABLE IF NOT EXISTS poll_sweeps (
+    id                BIGINT PRIMARY KEY AUTOINCREMENT,
+    finished_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    duration_seconds  REAL    NOT NULL DEFAULT 0,
+    manual            INTEGER NOT NULL DEFAULT 0,
+    targets           INTEGER NOT NULL DEFAULT 0,
+    due               INTEGER NOT NULL DEFAULT 0,
+    polled            INTEGER NOT NULL DEFAULT 0,
+    failed            INTEGER NOT NULL DEFAULT 0,
+    backed_off        INTEGER NOT NULL DEFAULT 0,
+    late              INTEGER NOT NULL DEFAULT 0,
+    not_due           INTEGER NOT NULL DEFAULT 0,
+    remote            INTEGER NOT NULL DEFAULT 0,
+    alerts_created    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_poll_sweeps_finished ON poll_sweeps (finished_at);
+
+CREATE TABLE IF NOT EXISTS loop_heartbeats (
+    name                   TEXT    PRIMARY KEY,
+    last_finished_at       TIMESTAMPTZ,
+    last_duration_seconds  REAL,
+    last_failed_at         TIMESTAMPTZ,
+    last_error             TEXT    NOT NULL DEFAULT '',
+    passes                 BIGINT  NOT NULL DEFAULT 0,
+    failures               BIGINT  NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS vendor_oid_registry (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     vendor          TEXT    NOT NULL,
@@ -1654,10 +2314,23 @@ CREATE INDEX IF NOT EXISTS idx_interface_ts_sampled_at
     ON interface_ts (sampled_at);
 CREATE INDEX IF NOT EXISTS idx_interface_ts_rollups_bucket_start
     ON interface_ts_rollups (bucket_start);
+CREATE INDEX IF NOT EXISTS idx_interface_ts_tiers_bucket_start
+    ON interface_ts_tiers (tier, bucket_start);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_received
     ON trap_syslog_events (received_at);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_host
     ON trap_syslog_events (host_id, received_at);
+
+-- A user's named searches of Monitoring > Events (migration 0209): filters
+-- is the JSON of the event viewer's filters (type, severity, text, range).
+CREATE TABLE IF NOT EXISTS event_saved_searches (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    filters         TEXT    NOT NULL DEFAULT '{}',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, name)
+);
 
 -- Core table indexes for common query patterns
 CREATE INDEX IF NOT EXISTS idx_jobs_queued_status
@@ -1685,6 +2358,8 @@ CREATE TABLE IF NOT EXISTS dashboards (
     is_default      INTEGER NOT NULL DEFAULT 0,
     layout_json     TEXT    NOT NULL DEFAULT '{}',
     variables_json  TEXT    NOT NULL DEFAULT '[]',
+    -- Who else may view it (migration 0227): a JSON {"roles", "groups"} rule; '' is nobody.
+    shared_with     TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -1719,9 +2394,25 @@ CREATE TABLE IF NOT EXISTS availability_transitions (
 
 CREATE INDEX IF NOT EXISTS idx_avail_transitions_host
     ON availability_transitions (host_id, entity_type, transition_at);
+-- The newest state per entity (get_down_host_states, get_last_availability_states).
+CREATE INDEX IF NOT EXISTS idx_avail_transitions_entity
+    ON availability_transitions (host_id, entity_type, entity_id, id);
 -- poll_id is ON DELETE SET NULL: poll retention deletes look rows up by it.
 CREATE INDEX IF NOT EXISTS idx_avail_transitions_poll
     ON availability_transitions (poll_id);
+
+-- 0222: each change of a host's health state, with its top reason then as JSON
+-- (netcontrol/health_history.py, routes/db/host_health.py).
+CREATE TABLE IF NOT EXISTS host_health_transitions (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    host_id          INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    old_state        TEXT    NOT NULL DEFAULT 'unknown',
+    new_state        TEXT    NOT NULL,
+    top_reason       TEXT,
+    transition_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_host_health_host ON host_health_transitions (host_id, id);
+CREATE INDEX IF NOT EXISTS idx_host_health_at ON host_health_transitions (transition_at);
 
 CREATE TABLE IF NOT EXISTS custom_oid_profiles (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1731,9 +2422,67 @@ CREATE TABLE IF NOT EXISTS custom_oid_profiles (
     description     TEXT    NOT NULL DEFAULT '',
     oids_json       TEXT    NOT NULL DEFAULT '[]',
     is_default      INTEGER NOT NULL DEFAULT 0,
+    -- Assignment by host or inventory group (JSON lists of ids; [] = none).
+    host_ids_json   TEXT    NOT NULL DEFAULT '[]',
+    group_ids_json  TEXT    NOT NULL DEFAULT '[]',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Uploaded MIB modules and the objects resolved from them (netcontrol/snmp_mibs.py).
+CREATE TABLE IF NOT EXISTS snmp_mibs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    module          TEXT    NOT NULL UNIQUE,
+    filename        TEXT    NOT NULL DEFAULT '',
+    object_count    INTEGER NOT NULL DEFAULT 0,
+    unresolved      TEXT    NOT NULL DEFAULT '',
+    uploaded_by     TEXT    NOT NULL DEFAULT '',
+    uploaded_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS snmp_mib_objects (
+    mib_id          INTEGER NOT NULL REFERENCES snmp_mibs(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    oid             TEXT    NOT NULL,
+    kind            TEXT    NOT NULL DEFAULT '',
+    syntax          TEXT    NOT NULL DEFAULT '',
+    enum_json       TEXT    NOT NULL DEFAULT '{}',
+    PRIMARY KEY (mib_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_snmp_mib_objects_name ON snmp_mib_objects(name);
+CREATE INDEX IF NOT EXISTS idx_snmp_mib_objects_oid ON snmp_mib_objects(oid);
+
+-- User-defined polls of a JSON endpoint (netcontrol/rest_pollers.py); the
+-- secret header value is encrypted (secret_enc).
+CREATE TABLE IF NOT EXISTS rest_pollers (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    url             TEXT    NOT NULL,
+    auth_header     TEXT    NOT NULL DEFAULT 'Authorization',
+    secret_enc      TEXT    NOT NULL DEFAULT '',
+    verify_tls      INTEGER NOT NULL DEFAULT 1,
+    timeout_seconds INTEGER NOT NULL DEFAULT 10,
+    entries_json    TEXT    NOT NULL DEFAULT '[]',
+    host_ids_json   TEXT    NOT NULL DEFAULT '[]',
+    group_ids_json  TEXT    NOT NULL DEFAULT '[]',
+    description     TEXT    NOT NULL DEFAULT '',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The latest value of each custom OID (and table row) per host, text ones too.
+CREATE TABLE IF NOT EXISTS custom_oid_values (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    metric          TEXT    NOT NULL,
+    row_label       TEXT    NOT NULL DEFAULT '',
+    label           TEXT    NOT NULL DEFAULT '',
+    num_value       DOUBLE PRECISION DEFAULT NULL,
+    text_value      TEXT    DEFAULT NULL,
+    read_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, metric, row_label)
 );
 
 CREATE TABLE IF NOT EXISTS report_definitions (
@@ -1757,7 +2506,10 @@ CREATE TABLE IF NOT EXISTS report_runs (
     result_json     TEXT    NOT NULL DEFAULT '{}',
     row_count       INTEGER NOT NULL DEFAULT 0,
     started_at      TEXT    NOT NULL DEFAULT (datetime('now')),
-    completed_at    TEXT    DEFAULT NULL
+    completed_at    TEXT    DEFAULT NULL,
+    delivery_status TEXT    NOT NULL DEFAULT '',
+    delivery_channel TEXT   NOT NULL DEFAULT '',
+    delivery_error  TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS report_artifacts (
@@ -2043,7 +2795,10 @@ CREATE TABLE IF NOT EXISTS flow_records (
     tcp_flags       INTEGER DEFAULT 0,
     start_time      TEXT    NOT NULL DEFAULT (datetime('now')),
     end_time        TEXT    NOT NULL DEFAULT (datetime('now')),
-    received_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    received_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- The exporter's application ID (IPFIX / NetFlow v9 element 95) as
+    -- '<engine>:<selector>', '' when the record carries none (migration 0211).
+    application_id  TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_flow_received ON flow_records(received_at);
 CREATE INDEX IF NOT EXISTS idx_flow_exporter ON flow_records(exporter_ip, received_at);
@@ -2076,6 +2831,73 @@ CREATE TABLE IF NOT EXISTS flow_exporters (
     UNIQUE(exporter_ip, flow_type)
 );
 CREATE INDEX IF NOT EXISTS idx_flow_exporters_host ON flow_exporters(host_id);
+
+-- Application names an exporter sent in its options data (element 95 with
+-- 96 name and 94 description), and the names users define for a protocol
+-- and port range (migration 0211).
+CREATE TABLE IF NOT EXISTS flow_applications (
+    exporter_ip     TEXT    NOT NULL,
+    application_id  TEXT    NOT NULL,
+    name            TEXT    NOT NULL DEFAULT '',
+    description     TEXT    NOT NULL DEFAULT '',
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (exporter_ip, application_id)
+);
+CREATE INDEX IF NOT EXISTS idx_flow_applications_id ON flow_applications(application_id);
+
+CREATE TABLE IF NOT EXISTS flow_app_definitions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    protocol        INTEGER NOT NULL DEFAULT 0,
+    port_low        INTEGER NOT NULL DEFAULT 0,
+    port_high       INTEGER NOT NULL DEFAULT 0,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Hourly flow summaries (migration 0211): per exporter and hour, the top
+-- groups of each view (dim), so the views reach past the raw records.
+-- key1/key2 hold addresses or the application ID, num1/num2 the port,
+-- protocol, interface index, DSCP or AS number of the view.
+CREATE TABLE IF NOT EXISTS flow_hourly (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    hour            TEXT    NOT NULL,
+    exporter_ip     TEXT    NOT NULL,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    dim             TEXT    NOT NULL,
+    key1            TEXT    NOT NULL DEFAULT '',
+    key2            TEXT    NOT NULL DEFAULT '',
+    num1            BIGINT  NOT NULL DEFAULT 0,
+    num2            BIGINT  NOT NULL DEFAULT 0,
+    bytes           BIGINT  NOT NULL DEFAULT 0,
+    packets         BIGINT  NOT NULL DEFAULT 0,
+    flows           BIGINT  NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_flow_hourly_dim_hour ON flow_hourly(dim, hour);
+CREATE INDEX IF NOT EXISTS idx_flow_hourly_hour ON flow_hourly(hour);
+
+-- Threshold alerts on flow traffic (migration 0211): a talker (address),
+-- an application (its key) or an exporter's interface over a window.
+CREATE TABLE IF NOT EXISTS flow_alert_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    kind            TEXT    NOT NULL,
+    match_value     TEXT    NOT NULL DEFAULT '',
+    match_label     TEXT    NOT NULL DEFAULT '',
+    direction       TEXT    NOT NULL DEFAULT 'any',
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    if_index        BIGINT,
+    threshold_mbps  REAL    NOT NULL,
+    window_minutes  INTEGER NOT NULL DEFAULT 5,
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    channel_ids     TEXT    NOT NULL DEFAULT '',
+    last_mbps       REAL,
+    last_evaluated_at TEXT,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 -- ── Metric Baselines (statistical learning) ──────────────────────────────
 
@@ -2244,6 +3066,19 @@ CREATE TABLE IF NOT EXISTS interface_error_stats (
     prev_out_discards   INTEGER DEFAULT 0,
     polled_at           TEXT    NOT NULL DEFAULT (datetime('now')),
     prev_polled_at      TEXT    DEFAULT NULL,
+    -- The CRC / FCS errors (EtherLike-MIB) and the broadcast and multicast
+    -- packets (64-bit IF-MIB counters), migration 0210: NULL when the
+    -- device did not return the counter (no rate is taken then).
+    in_crc_errors       BIGINT  DEFAULT NULL,
+    in_broadcast_pkts   BIGINT  DEFAULT NULL,
+    out_broadcast_pkts  BIGINT  DEFAULT NULL,
+    in_multicast_pkts   BIGINT  DEFAULT NULL,
+    out_multicast_pkts  BIGINT  DEFAULT NULL,
+    prev_in_crc_errors      BIGINT DEFAULT NULL,
+    prev_in_broadcast_pkts  BIGINT DEFAULT NULL,
+    prev_out_broadcast_pkts BIGINT DEFAULT NULL,
+    prev_in_multicast_pkts  BIGINT DEFAULT NULL,
+    prev_out_multicast_pkts BIGINT DEFAULT NULL,
     UNIQUE(host_id, if_index)
 );
 CREATE INDEX IF NOT EXISTS idx_interface_error_stats_host
@@ -2529,7 +3364,8 @@ CREATE TABLE IF NOT EXISTS ipam_prefixes (
 CREATE INDEX IF NOT EXISTS idx_ipam_prefixes_source_subnet
     ON ipam_prefixes (source_id, subnet);
 
--- 0018 + 0025: ipam_allocations (with vrf_name/vlan_id columns inlined from 0025)
+-- 0018 + 0025: ipam_allocations (with vrf_name/vlan_id columns inlined from 0025;
+-- 0181: an address once per source and VRF)
 CREATE TABLE IF NOT EXISTS ipam_allocations (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id       INTEGER NOT NULL REFERENCES ipam_sources(id) ON DELETE CASCADE,
@@ -2542,7 +3378,7 @@ CREATE TABLE IF NOT EXISTS ipam_allocations (
     discovered_at   TEXT    NOT NULL DEFAULT (datetime('now')),
     vrf_name        TEXT    NOT NULL DEFAULT '',
     vlan_id         TEXT    NOT NULL DEFAULT '',
-    UNIQUE(source_id, address)
+    UNIQUE(source_id, vrf_name, address)
 );
 CREATE INDEX IF NOT EXISTS idx_ipam_allocations_source_prefix
     ON ipam_allocations (source_id, prefix_subnet, address);
@@ -2580,6 +3416,10 @@ CREATE TABLE IF NOT EXISTS geo_floors (
     image_filename  TEXT    DEFAULT NULL,
     image_width     INTEGER NOT NULL DEFAULT 1200,
     image_height    INTEGER NOT NULL DEFAULT 800,
+    width_m         REAL    DEFAULT NULL,
+    height_m        REAL    DEFAULT NULL,
+    corners         TEXT    DEFAULT NULL,
+    vendor_ref      TEXT    DEFAULT NULL,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE(site_id, name)
@@ -2587,20 +3427,103 @@ CREATE TABLE IF NOT EXISTS geo_floors (
 CREATE INDEX IF NOT EXISTS idx_geo_floors_site
     ON geo_floors (site_id);
 
+-- plan_id (0190): the geo_floor_plans row the pin is on, 0 on a floor
+-- without plans. One pin per floor, host and plan: a unique index that
+-- migration 0190 makes (it needs plan_id on an installed database).
 CREATE TABLE IF NOT EXISTS geo_placements (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     floor_id    INTEGER NOT NULL REFERENCES geo_floors(id) ON DELETE CASCADE,
     host_id     INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    plan_id     INTEGER NOT NULL DEFAULT 0,
     x_pct       REAL    NOT NULL DEFAULT 0.5,
     y_pct       REAL    NOT NULL DEFAULT 0.5,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(floor_id, host_id)
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_geo_placements_floor
     ON geo_placements (floor_id);
 CREATE INDEX IF NOT EXISTS idx_geo_placements_host
     ON geo_placements (host_id);
+
+-- 0190: the plans (drawings) of a floor, each with its own image file; the
+-- first by (sort_order, id) is the main plan, whose file geo_floors.image_filename
+-- mirrors (routes/db/geolocation.py).
+CREATE TABLE IF NOT EXISTS geo_floor_plans (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id        INTEGER NOT NULL REFERENCES geo_floors(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    image_filename  TEXT    NOT NULL,
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(floor_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_geo_floor_plans_floor
+    ON geo_floor_plans (floor_id);
+
+-- 0183: AP planner. org_ref names a meraki_orgs row (that table and the
+-- foreign key are made by migrations 0064 and 0183).
+CREATE TABLE IF NOT EXISTS geo_ap_placements (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id        INTEGER NOT NULL REFERENCES geo_floors(id) ON DELETE CASCADE,
+    org_ref         INTEGER DEFAULT NULL,
+    serial          TEXT    DEFAULT NULL,
+    name            TEXT    NOT NULL DEFAULT '',
+    model           TEXT    NOT NULL DEFAULT '',
+    mac             TEXT    NOT NULL DEFAULT '',
+    x_pct           REAL    DEFAULT NULL,
+    y_pct           REAL    DEFAULT NULL,
+    position_source TEXT    DEFAULT NULL,
+    locked          INTEGER NOT NULL DEFAULT 0,
+    lat             REAL    DEFAULT NULL,
+    lng             REAL    DEFAULT NULL,
+    radios          TEXT    NOT NULL DEFAULT '[]',
+    observed        TEXT    NOT NULL DEFAULT '[]',
+    observed_at     TEXT    DEFAULT NULL,
+    rf_profile      TEXT    NOT NULL DEFAULT '',
+    notes           TEXT    NOT NULL DEFAULT '',
+    needs_review    INTEGER NOT NULL DEFAULT 0,
+    vendor_name     TEXT    NOT NULL DEFAULT '',
+    vendor_name_kept TEXT   NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(floor_id, serial)
+);
+CREATE INDEX IF NOT EXISTS idx_geo_ap_placements_floor
+    ON geo_ap_placements (floor_id);
+CREATE INDEX IF NOT EXISTS idx_geo_ap_placements_serial
+    ON geo_ap_placements (serial);
+
+-- 0184: the Meraki networks imported into a site (AP planner Sync and
+-- auto-sync). org_ref names a meraki_orgs row (the foreign key is made by
+-- migration 0184).
+CREATE TABLE IF NOT EXISTS geo_ap_sources (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    site_id           INTEGER NOT NULL REFERENCES geo_sites(id) ON DELETE CASCADE,
+    org_ref           INTEGER NOT NULL,
+    network_id        TEXT    NOT NULL,
+    network_name      TEXT    NOT NULL DEFAULT '',
+    fallback_floor_id INTEGER DEFAULT NULL REFERENCES geo_floors(id) ON DELETE SET NULL,
+    read_radios       INTEGER NOT NULL DEFAULT 1,
+    auto_sync         INTEGER NOT NULL DEFAULT 1,
+    last_synced_at    TEXT    DEFAULT NULL,
+    last_status       TEXT    NOT NULL DEFAULT '',
+    last_message      TEXT    NOT NULL DEFAULT '',
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(org_ref, network_id)
+);
+CREATE INDEX IF NOT EXISTS idx_geo_ap_sources_site
+    ON geo_ap_sources (site_id);
+-- 0184: the open "access points need a location" alert of a site (a row
+-- while it is open; the alert went to the notification channels).
+CREATE TABLE IF NOT EXISTS geo_ap_alerts (
+    site_id     INTEGER PRIMARY KEY REFERENCES geo_sites(id) ON DELETE CASCADE,
+    ap_count    INTEGER NOT NULL DEFAULT 0,
+    message     TEXT    NOT NULL DEFAULT '',
+    raised_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 -- 0023: ipam reconciliation
 CREATE TABLE IF NOT EXISTS ipam_reconciliation_runs (
@@ -2757,6 +3680,41 @@ CREATE TABLE IF NOT EXISTS ipam_subnet_utilization (
 );
 CREATE INDEX IF NOT EXISTS idx_ipam_util_subnet_time
     ON ipam_subnet_utilization (subnet, vrf_name, captured_at);
+-- 0178: the retention pass and the forecast window select by time alone.
+CREATE INDEX IF NOT EXISTS idx_ipam_util_captured
+    ON ipam_subnet_utilization (captured_at);
+
+-- 0178: subnet fill alerts (netcontrol/ipam_snapshots.py): the level of each
+-- subnet and VRF in alert, kept between snapshot passes; a row goes when
+-- the alert resolves.
+CREATE TABLE IF NOT EXISTS ipam_subnet_alerts (
+    subnet          TEXT    NOT NULL,
+    vrf_name        TEXT    NOT NULL DEFAULT '',
+    level           TEXT    NOT NULL DEFAULT 'warning',
+    reason          TEXT    NOT NULL DEFAULT '',
+    in_use_pct      REAL    NOT NULL DEFAULT 0,
+    days_to_target  REAL,
+    raised_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (subnet, vrf_name)
+);
+
+-- 0182: IPAM reach rules (netcontrol/ipam_reach.py, routes/db/ipam_reach.py):
+-- whether a range is routed across the network or stays local at a site,
+-- for the sources that do not report it. site_key '' is every site.
+CREATE TABLE IF NOT EXISTS ipam_reach_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    subnet          TEXT    NOT NULL,
+    site_key        TEXT    NOT NULL DEFAULT '',
+    site_label      TEXT    NOT NULL DEFAULT '',
+    reach           TEXT    NOT NULL,
+    note            TEXT    NOT NULL DEFAULT '',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    updated_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT '',
+    updated_at      TEXT    NOT NULL DEFAULT '',
+    UNIQUE (subnet, site_key)
+);
 
 -- 0028: per-user inventory group ordering
 CREATE TABLE IF NOT EXISTS user_inventory_group_order (
@@ -2970,14 +3928,17 @@ def _extract_postgres_fks(stmt: str) -> tuple[str, list[str]]:
         on_update_clause = f" ON UPDATE {on_update}" if on_update else ""
         # Wrapped in a DO block so re-running init_db on an already-initialized
         # database doesn't fail with "constraint already exists" - Postgres
-        # doesn't support `ADD CONSTRAINT IF NOT EXISTS` for FKs.
+        # doesn't support `ADD CONSTRAINT IF NOT EXISTS` for FKs. A column
+        # an existing database gains in a migration is not there yet (init
+        # runs before the migrations): that migration adds the constraint,
+        # under this same name.
         alters.append(
             "DO $$ BEGIN "
             f"ALTER TABLE {table} ADD CONSTRAINT "
             f"fk_{table}_{col_name}_{ref_table} "
             f"FOREIGN KEY ({col_name}) REFERENCES {ref_table}({ref_col})"
             f"{on_delete_clause}{on_update_clause}; "
-            "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+            "EXCEPTION WHEN duplicate_object OR undefined_column THEN NULL; END $$"
         )
         return ""
 
@@ -3918,6 +4879,7 @@ def rows_to_list(rows) -> list[dict]:
 # the ``routes.database`` facade surface unchanged for the ~500 callsites
 # that do ``import routes.database as db``.  Each domain module defines
 # __all__, so only its own public names land here.
+from routes.db.alert_tickets import *  # noqa: E402,F403
 from routes.db.audit import *  # noqa: E402,F403
 from routes.db.baselines import *  # noqa: E402,F403
 from routes.db.billing import *  # noqa: E402,F403
@@ -3925,6 +4887,7 @@ from routes.db.cato_egress import *  # noqa: E402,F403
 from routes.db.chatops import *  # noqa: E402,F403
 from routes.db.circuits import *  # noqa: E402,F403
 from routes.db.cloud import *  # noqa: E402,F403
+from routes.db.command_runs import *  # noqa: E402,F403
 from routes.db.component_templates import *  # noqa: E402,F403
 from routes.db.credentials import *  # noqa: E402,F403
 from routes.db.critical_interfaces import *  # noqa: E402,F403
@@ -3933,9 +4896,13 @@ from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
+from routes.db.discovery_crawl import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
+from routes.db.endpoint_tracking import *  # noqa: E402,F403
+from routes.db.escalation_policies import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
+from routes.db.geo_aps import *  # noqa: E402,F403
 from routes.db.geolocation import *  # noqa: E402,F403
 from routes.db.git_sources import *  # noqa: E402,F403
 from routes.db.graphs import *  # noqa: E402,F403
@@ -3943,10 +4910,14 @@ from routes.db.hardware_components import *  # noqa: E402,F403
 from routes.db.hardware_lifecycle import *  # noqa: E402,F403
 from routes.db.health_memory import *  # noqa: E402,F403
 from routes.db.host_dependencies import *  # noqa: E402,F403
+from routes.db.host_health import *  # noqa: E402,F403
+from routes.db.incidents import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
+from routes.db.interface_history import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
+from routes.db.ipam_reach import *  # noqa: E402,F403
 from routes.db.jobs import *  # noqa: E402,F403
 from routes.db.lab import *  # noqa: E402,F403
 from routes.db.mac_tracking import *  # noqa: E402,F403
@@ -3959,6 +4930,7 @@ from routes.db.metrics import *  # noqa: E402,F403
 from routes.db.monitoring import *  # noqa: E402,F403
 from routes.db.monitoring_modes import *  # noqa: E402,F403
 from routes.db.network_objects import *  # noqa: E402,F403
+from routes.db.notification_outbox import *  # noqa: E402,F403
 from routes.db.object_changes import *  # noqa: E402,F403
 from routes.db.opnsense_alias_tables import *  # noqa: E402,F403
 from routes.db.opnsense_filterlog import *  # noqa: E402,F403
@@ -3967,18 +4939,22 @@ from routes.db.organization import *  # noqa: E402,F403
 from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403
+from routes.db.poller_health import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.route_history import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
+from routes.db.running_checks import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
+from routes.db.saved_paths import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.source_status import *  # noqa: E402,F403
+from routes.db.state_captures import *  # noqa: E402,F403
 from routes.db.synthetic_probes import *  # noqa: E402,F403
 from routes.db.syslog_rules import *  # noqa: E402,F403
 from routes.db.tls_certificates import *  # noqa: E402,F403

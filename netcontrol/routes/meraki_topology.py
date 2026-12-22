@@ -66,6 +66,7 @@ import re
 import socket
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -75,7 +76,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from netcontrol import xlsx
+from netcontrol import endpoint_watch, xlsx
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.appgate.client import (
     AppgateApiError,
@@ -106,6 +107,7 @@ from netcontrol.integrations.cato.collector import (
     VALIDATE_QUERY as CATO_VALIDATE_QUERY,
     collect_account,
     sanitize_options as sanitize_cato_options,
+    user_ranges as cato_user_ranges,
 )
 from netcontrol.integrations.cato.normalize import build_snapshot as build_cato_snapshot
 from netcontrol.integrations.cato.sample import build_sample_raw as build_cato_sample_raw
@@ -193,6 +195,7 @@ from netcontrol.integrations.panorama.normalize import build_snapshot as build_p
 from netcontrol.integrations.panorama.sample import build_sample_raw as build_panorama_sample_raw
 from netcontrol.integrations.pathtrace import (
     apps as trace_apps,
+    name_owner,
     placement as trace_placement,
     summarize as reach_summarize,
     sweep as reach_sweep,
@@ -207,6 +210,8 @@ from netcontrol.integrations.pathtrace.offline import (
     inputs as offline_inputs,
     trace as offline_trace,
 )
+from netcontrol.integrations.pathtrace.source_user import clean_source_user
+from netcontrol.integrations.provider_keys import LEGACY_PROVIDERS, provider_key
 from netcontrol.integrations.remote_users import apply_user_directory
 from netcontrol.object_scope import (
     ObjectScope,
@@ -220,6 +225,8 @@ from netcontrol.routes import background_jobs, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
+from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
+from netcontrol.routes.path_details import attach_path_details
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
 from netcontrol.routes.topology_traffic import record_collection_traffic
@@ -253,7 +260,7 @@ SAMPLE_AWS_AUTH_TYPE = "sample"
 # FMC is a VM in the sample AWS VPC, ``aws/sample.py``, at this address; the
 # Panorama and Appgate samples and their tests use the same addresses).
 # The demo FMC address.
-SAMPLE_FMC_URL = "https://10.210.2.20"
+SAMPLE_FMC_URL = "https://10.210.2.25"
 # The demo Panorama address.
 SAMPLE_PANORAMA_URL = "https://10.210.2.30"
 # The demo Appgate Controller's admin address (its own interface).
@@ -271,9 +278,6 @@ PROVIDER_APPGATE = "appgate"
 PROVIDER_OPNSENSE = "opnsense"
 PROVIDERS = (PROVIDER_MERAKI, PROVIDER_CATO, PROVIDER_FMC, PROVIDER_PANORAMA, PROVIDER_APPGATE, PROVIDER_OPNSENSE)
 PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate or opnsense"
-# Provider keys of earlier releases, read as their current key: an FMC was
-# "anyconnect" while it only drew remote access VPN headends.
-LEGACY_PROVIDERS = {"anyconnect": PROVIDER_FMC}
 SAMPLE_ORG_NAMES = (
     SAMPLE_ORG_NAME,
     SAMPLE_CATO_NAME,
@@ -414,6 +418,19 @@ async def _cloud_entry(cloud: _Cloud) -> dict[str, Any] | None:
     return entry
 
 
+async def read_snapshot(snapshot_id: int) -> dict[str, Any] | None:
+    """A stored snapshot, parsed. One stored under a provider key of an
+    earlier release is served under the current key (it is the same format)."""
+    row = await db.get_meraki_snapshot(snapshot_id)
+    if not row:
+        return None
+    snapshot = row["snapshot"]
+    legacy = LEGACY_PROVIDERS.get(str(snapshot.get("provider") or ""))
+    if legacy:
+        snapshot["provider"] = legacy
+    return snapshot
+
+
 async def _latest_entries() -> list[tuple[int, dict[str, Any]]]:
     latest = await db.get_latest_meraki_snapshot_ids()
     wanted = {snapshot_id for _org_ref, snapshot_id in latest} | _CLOUD_ORG_REFS
@@ -423,15 +440,9 @@ async def _latest_entries() -> list[tuple[int, dict[str, Any]]]:
     for org_ref, snapshot_id in latest:
         entry = _SNAPSHOT_CACHE.get(snapshot_id)
         if entry is None:
-            row = await db.get_meraki_snapshot(snapshot_id)
-            if not row:
+            snapshot = await read_snapshot(snapshot_id)
+            if snapshot is None:
                 continue
-            snapshot = row["snapshot"]
-            # A snapshot stored under a provider key of an earlier release
-            # is served under the current key (it is the same format).
-            legacy = LEGACY_PROVIDERS.get(str(snapshot.get("provider") or ""))
-            if legacy:
-                snapshot["provider"] = legacy
             entry = _SNAPSHOT_CACHE[snapshot_id] = {"snapshot": snapshot, "index": None}
         entries.append((org_ref, entry))
     # The clouds go last: their VPN peers and appliances are matched against
@@ -498,14 +509,35 @@ async def _subnets_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
 # interface (an FTD of a Cisco FMC, a Panorama or OPNsense firewall); a Cato
 # or Appgate network range (of a Cato site whose configuration was read, only
 # its configured ranges); a remote access VPN address pool (Cato's: the
-# ranges of its dynamic IP allocation policy).
-IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool")
+# ranges of its dynamic IP allocation policy); the range a Meraki VLAN is
+# advertised into the VPN as under VPN subnet translation (``vpn_nat``).
+IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool", "vpn_nat")
+
+
+def _vpn_nat_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The translated range of a VLAN advertised into the VPN under VPN
+    subnet translation (its ``vpn_nat_subnet``), as an IPAM row of the same
+    site: the address space the VPN carries for it. ``None`` for any other
+    row. ``nat_of`` is the VLAN's own range, which stays local."""
+    translated = str(row.get("vpn_nat_subnet") or "")
+    if row.get("kind") != "vlan" or not translated or row.get("in_vpn") is not True:
+        return None
+    return {
+        **{k: v for k, v in row.items() if k != "vpn_nat_subnet"},
+        "cidr": translated,
+        "kind": "vpn_nat",
+        "name": f"VPN NAT of {row.get('name') or 'VLAN'} ({row.get('cidr')})",
+        "in_vpn": True,
+        "nat_of": row.get("cidr"),
+    }
 
 
 async def ipam_subnets() -> list[dict[str, Any]]:
     """The subnets of the latest snapshot of every organization and account,
     for the IPAM overview: the ``subnet_index`` rows of the
-    ``IPAM_SUBNET_KINDS``, with their organization and provider.
+    ``IPAM_SUBNET_KINDS``, with their organization and provider, and for a
+    VLAN advertised into the VPN under VPN subnet translation a ``vpn_nat``
+    row of its translated range (address space in use, held by the site).
 
     The other kinds only refer to addresses and are left out: a static
     route and the subnets behind a VPN peer are routes to someone else's
@@ -522,13 +554,16 @@ async def ipam_subnets() -> list[dict[str, Any]]:
         org = snapshot.get("org") or {}
         provider = str(snapshot.get("provider") or PROVIDER_MERAKI)
         org_name = str(org.get("name") or "")
-        rows.extend(
-            {"org_ref": org_ref, "org_name": org_name, "provider": provider, **subnet}
-            for subnet in await _subnets_of(entry)
+        for subnet in await _subnets_of(entry):
             # A Cato range the site's configuration does not list is a
             # network the site only presents (``configured`` False).
-            if subnet.get("kind") in IPAM_SUBNET_KINDS and subnet.get("configured", True)
-        )
+            if subnet.get("kind") not in IPAM_SUBNET_KINDS or not subnet.get("configured", True):
+                continue
+            row = {"org_ref": org_ref, "org_name": org_name, "provider": provider, **subnet}
+            rows.append(row)
+            translated = _vpn_nat_row(row)
+            if translated is not None:
+                rows.append(translated)
     return rows
 
 
@@ -545,6 +580,18 @@ async def _software_changed() -> None:
     from netcontrol.routes.software import refresh_after_collection
 
     await refresh_after_collection()
+
+
+def _floor_plans_changed(org: dict) -> None:
+    """A Meraki collection was stored: the AP planner imports again the
+    networks of the source set to auto-sync (``ap_planner.start_auto_sync``,
+    a supervised task started here; never raises, never waits)."""
+    try:
+        from netcontrol.ap_planner import start_auto_sync
+
+        start_auto_sync(org)
+    except Exception as exc:  # noqa: BLE001 - the collection never depends on the AP planner
+        LOGGER.warning("AP planner auto-sync not started: %s", type(exc).__name__)
 
 
 async def _availability_changed(provider: str, org_ref: int, snapshot: dict, snapshot_ref: str) -> None:
@@ -666,14 +713,8 @@ class MerakiOrgUpdate(BaseModel):
     status_interval_seconds: int | None = Field(default=None, ge=0)
 
 
-def _provider_key(raw: str | None) -> str:
-    """A provider key as stored now: legacy keys map to their current one."""
-    provider = str(raw or "").strip().lower()
-    return LEGACY_PROVIDERS.get(provider, provider)
-
-
 def _provider_of(org: dict) -> str:
-    provider = _provider_key(org.get("provider")) or PROVIDER_MERAKI
+    provider = provider_key(org.get("provider")) or PROVIDER_MERAKI
     return provider if provider in PROVIDERS else PROVIDER_MERAKI
 
 
@@ -766,6 +807,20 @@ def _check_secret(provider: str, secret: str) -> None:
             split_opnsense_credentials(secret)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+CATO_USER_RANGE_INVALID = "Default remote user range: enter IPv4 networks such as 10.41.0.0/16, separated by commas"
+
+
+def _check_options(provider: str, options: Any) -> None:
+    """Refuse an option the provider cannot use: a Cato default remote user
+    range whose text names no IPv4 network (``sanitize_options`` would
+    store it empty, which means Cato's default range)."""
+    if provider != PROVIDER_CATO or not isinstance(options, dict):
+        return
+    text = str(options.get("default_user_range") or "").strip()
+    if text and not cato_user_ranges(text):
+        raise HTTPException(status_code=400, detail=CATO_USER_RANGE_INVALID)
 
 
 def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str, Any]:
@@ -900,6 +955,12 @@ def _start_build_job(org: dict) -> str:
     return str(job["job_id"])
 
 
+def _release_build(org_ref: int, job_id: str) -> None:
+    """Let the source be collected again, unless a later job already holds it."""
+    if _running_builds.get(org_ref) == job_id:
+        _running_builds.pop(org_ref, None)
+
+
 async def collect_source_now(org: dict, user: str) -> str | None:
     """Collect one source now, through the path the schedule and "Collect
     now" use (snapshot stored, the provider's after-collection steps,
@@ -998,10 +1059,8 @@ def _appgate_error_message(exc: AppgateApiError) -> str:
         return f"Appgate rejected the login (HTTP {exc.status_code})"
     if exc.status_code == 406:
         return "Appgate refused the API version"
-    if exc.transport:
-        return "Could not reach the Appgate controller"
     if exc.status_code is None:
-        # Checks Plexus makes itself: an unsupported peer version, an admin
+        # Transport failures and checks Plexus makes itself: an unsupported peer version, an admin
         # user that needs a second factor.
         return str(exc)
     return f"Appgate API error (HTTP {exc.status_code}): {exc.detail or exc}"
@@ -1014,8 +1073,6 @@ def _opnsense_error_message(exc: OpnsenseApiError) -> str:
         return "OPNsense rejected the API key and secret (HTTP 401)"
     if exc.status_code == 403:
         return f"The OPNsense API user lacks the privilege for {exc.path or 'this call'} (HTTP 403){detail}"
-    if exc.transport:
-        return "Could not reach the OPNsense firewall"
     if exc.status_code is None:
         return str(exc)
     return f"OPNsense API error (HTTP {exc.status_code}){detail}"
@@ -1054,10 +1111,11 @@ async def list_meraki_orgs_api(request: Request):
 @scoped("admin")
 async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     user = _session_user(request)
-    provider = _provider_key(body.provider) or PROVIDER_MERAKI
+    provider = provider_key(body.provider) or PROVIDER_MERAKI
     if provider not in PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Provider must be {PROVIDERS_TEXT}")
     _check_secret(provider, body.api_key)
+    _check_options(provider, body.options)
     org_id = body.org_id.strip()
     if provider == PROVIDER_OPNSENSE:
         # One firewall: there is no organization to pick.
@@ -1076,9 +1134,12 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     if not org:
         raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
     if body.status_interval_seconds is not None:
-        org = await db.update_meraki_org(
-            org["id"], status_interval_seconds=_clean_status_interval(body.status_interval_seconds)
-        ) or org
+        org = (
+            await db.update_meraki_org(
+                org["id"], status_interval_seconds=_clean_status_interval(body.status_interval_seconds)
+            )
+            or org
+        )
     await _audit(
         "meraki_topology",
         "create_org",
@@ -1142,6 +1203,7 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         _check_secret(provider, body.api_key)
         updates["api_key"] = body.api_key.strip()
     if body.options is not None:
+        _check_options(provider, body.options)
         updates["options"] = _options_for(provider, body.options)
     _refuse_key_reuse(current, provider, updates)
     if body.auto_collect is not None:
@@ -1497,6 +1559,8 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     _topology_changed()
     await _software_changed()
     await _availability_changed(_provider_of(org), org["id"], snapshot, f"snapshot:{snapshot_id}")
+    if _provider_of(org) == PROVIDER_MERAKI:
+        _floor_plans_changed(org)
     return {
         "snapshot_id": snapshot_id,
         "summary": snapshot.get("summary") or {},
@@ -1508,10 +1572,13 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
 async def _track_clients(org: dict, raw: dict) -> int:
     """Feed the clients of a collection to MAC tracking. Never fails a build."""
     try:
-        return await db.upsert_meraki_clients(org["id"], client_records(raw))
+        stored = await db.upsert_meraki_clients(org["id"], client_records(raw))
     except Exception as exc:  # noqa: BLE001 - the map is already stored
         LOGGER.warning("meraki: could not store clients of org %s: %s", org["name"], type(exc).__name__)
         return 0
+    if stored:
+        await endpoint_watch.after_collection()
+    return stored
 
 
 _SNAPSHOT_BUILDERS = {
@@ -1600,11 +1667,23 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             from netcontrol.routes.opnsense_collection import after_collection
 
             await after_collection(raw, snapshot, org_ref)
+        else:
+            # The lease feed: the addresses in use (Cato's remote users and
+            # site hosts; Appgate, FMC and GlobalProtect users' tunnel
+            # addresses; Meraki client VPN clients) and the pools they fill
+            # become the IPAM DHCP server's leases and scopes of the source;
+            # its section is added before the snapshot is saved.
+            from netcontrol.routes.lease_feed import after_collection as feed_leases
+
+            await feed_leases(provider, raw, snapshot, org)
 
         progress({"phase": "saving"})
         result = await _store_snapshot(org, snapshot, user=user, started=started)
         if provider == PROVIDER_MERAKI:
             result["clients_tracked"] = await _track_clients(org, raw)
+        # Released with no await before the job reads as finished: a caller
+        # that saw it finish may start the next collection at once.
+        _release_build(org_ref, job_id)
         background_jobs.finish_job(job_id, "partial" if result["warning_count"] else "completed", result=result)
         await _audit(
             "meraki_topology",
@@ -1639,7 +1718,7 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         error = "Topology build failed; see the server log for details"
         LOGGER.exception("meraki: build crashed for org %s: %s", org["name"], type(exc).__name__)
     finally:
-        _running_builds.pop(org_ref, None)
+        _release_build(org_ref, job_id)
 
     await db.update_meraki_org(
         org_ref,
@@ -1840,7 +1919,7 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
     account in Cloud Visibility."""
     await refuse_scoped(request)
     user = _session_user(request)
-    provider = _provider_key(provider) or PROVIDER_MERAKI
+    provider = provider_key(provider) or PROVIDER_MERAKI
     if provider == PROVIDER_CATO:
         return await _build_cato_sample(user)
     if provider == PROVIDER_FMC:
@@ -1859,7 +1938,9 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
         org = await db.create_meraki_org(SAMPLE_ORG_NAME, org_id="sample", base_url=DEFAULT_BASE_URL, created_by=user)
     if not org:
         raise HTTPException(status_code=500, detail="Could not create the sample organization")
-    raw = build_sample_raw()
+    # Clients last seen at the time of the build: fresh in MAC tracking and
+    # seen in IPAM, as a live collection's are.
+    raw = build_sample_raw(now=datetime.now(UTC))
     snapshot = build_snapshot(raw)
     result = await _store_snapshot(org, snapshot, user=user, started=started)
     result["clients_tracked"] = await _track_clients(org, raw)
@@ -2437,23 +2518,113 @@ async def _offline_clouds(clouds: dict[int, Any]) -> dict[int, dict[str, Any]]:
 _APP_LOOKUP_TIMEOUT = 3.0
 
 
-async def _app_address(domain: str, version: int) -> str:
-    """The address ``domain`` resolves to, of IP ``version`` when it has
-    one (else an IPv4 address first), ``""`` when it cannot be looked up in
+@dataclass(frozen=True)
+class _Lookup:
+    """What DNS answered for a name: every address, the one to trace first,
+    and the canonical name when it is another name (``""``: none)."""
+
+    addresses: tuple[str, ...] = ()
+    canonical: str = ""
+
+    @property
+    def address(self) -> str:
+        return self.addresses[0] if self.addresses else ""
+
+
+async def _app_address(domain: str, version: int) -> _Lookup:
+    """The addresses ``domain`` resolves to, those of IP ``version`` first
+    when it has one (else IPv4 ones), none when it cannot be looked up in
     ``_APP_LOOKUP_TIMEOUT`` seconds. Only a DNS query: nothing connects."""
     loop = asyncio.get_running_loop()
     try:
         infos = await asyncio.wait_for(
-            loop.getaddrinfo(domain, None, type=socket.SOCK_STREAM), timeout=_APP_LOOKUP_TIMEOUT
+            loop.getaddrinfo(domain, None, type=socket.SOCK_STREAM, flags=socket.AI_CANONNAME),
+            timeout=_APP_LOOKUP_TIMEOUT,
         )
     except (OSError, TimeoutError, UnicodeError) as exc:
         LOGGER.debug("path trace: %s could not be looked up: %s", domain, type(exc).__name__)
-        return ""
-    found = [str(info[4][0]) for info in infos if info and info[4]]
+        return _Lookup()
+    found = list(dict.fromkeys(str(info[4][0]) for info in infos if info and info[4]))
     v4 = [a for a in found if ":" not in a]
     v6 = [a for a in found if ":" in a]
     ordered = (v6 + v4) if version == 6 else (v4 + v6)
-    return ordered[0] if ordered else ""
+    canonical = next((str(info[3]).rstrip(".") for info in infos if info and info[3]), "")
+    if canonical.lower() == domain.rstrip(".").lower():
+        canonical = ""
+    return _Lookup(tuple(ordered), canonical)
+
+
+def _lookup_result(tracer: Tracer, domain: str, found: _Lookup, result: dict[str, Any]) -> dict[str, Any]:
+    """The ``lookup`` of a trace result: what ``domain`` resolved to and the
+    collected cloud resources that own the traced address, and the Azure DNS
+    records that set the name."""
+    owners, note = [], f"{domain} could not be looked up."
+    reached = (result.get("destination") or {}).get("node")
+
+    def ended_at(adapter: Any, row: dict) -> bool:
+        """Whether the trace ended at ``row`` or in its VPC or VNet."""
+        network = name_owner.network_of(row["meta"])
+        nodes = (adapter.node_of(network), adapter.instance_node(row["rid"]))
+        return reached is not None and any(tracer.graph_of.get((adapter.org_ref, n)) == reached for n in nodes)
+
+    if found.address:
+        owners = name_owner.owners(
+            tracer.clouds.values(),
+            found.address,
+            (found.canonical, domain),
+            ended_at,
+        )
+        note = "" if owners else name_owner.not_owned(found.address)
+    return {
+        "name": domain,
+        "addresses": list(found.addresses),
+        "canonical_name": found.canonical or None,
+        "address": found.address or None,
+        "owners": owners,
+        "note": note,
+        "dns": name_owner.dns_records(tracer.clouds.values(), domain, found.addresses),
+    }
+
+
+async def trace_flow(
+    tracer: Tracer,
+    source: str,
+    destination: str | None,
+    *,
+    source_node: str | None = None,
+    destination_node: str | None = None,
+    protocol: str = "",
+    port: int | None = None,
+    destination_app: str | None = None,
+    source_user: str | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Trace one flow with ``tracer``, the domain of ``destination_app``
+    looked up when no ``destination`` is given: the result and the address
+    traced to. A looked-up name adds ``lookup`` to the result
+    (``_lookup_result``). Raises ``ValueError`` as ``Tracer.trace`` does."""
+    address = destination or ""
+    domain, found = "", _Lookup()
+    if destination_app is not None and not address:
+        target = tracer.app_target(destination_app)
+        source_net = net(source)
+        if target.domain and source_net is not None:
+            domain = target.domain
+            found = await _app_address(domain, source_net.version)
+            address = found.address
+    result = await asyncio.to_thread(
+        tracer.trace,
+        source,
+        address,
+        source_node=_graph_node_id(source_node),
+        destination_node=_graph_node_id(destination_node),
+        protocol=protocol,
+        port=port,
+        destination_app=destination_app,
+        source_user=source_user or None,
+    )
+    if domain:
+        result["lookup"] = await asyncio.to_thread(_lookup_result, tracer, domain, found, result)
+    return result, address
 
 
 @router.get("/api/topology/path")
@@ -2467,6 +2638,8 @@ async def topology_path_api(
     protocol: str = Query(default="", max_length=8),
     port: int | None = Query(default=None, ge=0, le=65535),
     destination_app: str | None = Query(default=None, min_length=1, max_length=trace_apps.MAX_LENGTH),
+    source_user: str | None = Query(default=None, max_length=256),
+    as_of: str | None = Query(default=None, max_length=40),
 ):
     """Trace a flow from ``source`` to ``destination`` (IP addresses or
     networks, or the DNS name a cloud collector reported for a managed
@@ -2482,37 +2655,65 @@ async def topology_path_api(
     domains are decided against it, and the result carries what it was
     taken for (``destination_app``). ``destination`` is then optional: the
     domain is looked up (``_app_address``), and when no address is found
-    the flow goes to an internet address that is not known.
+    the flow goes to an internet address that is not known. A looked-up
+    name adds ``lookup``: every address it resolved to, its canonical name,
+    the collected cloud resources that own the traced address, or why
+    none may, and the collected Azure DNS records that set the name (none of
+    these for a scoped caller or an ``as_of`` trace, which read no cloud
+    collection).
+
+    ``source_user`` names the user the flow is from, a name or an e-mail
+    (``pathtrace.source_user``: trimmed, at most 128 characters, no control
+    characters, else HTTP 400): rules that name users or users groups are
+    decided for that user in the request, and the result carries it
+    (``source_user``). Empty or absent asks about no user.
+
+    Equal-cost routes are each followed (``paths`` of a direction), and
+    ``routes.path_details`` adds the switch port of each end (``access``)
+    and the interface state of each hop (``interfaces``).
+
+    ``as_of`` (ISO 8601, in the past) traces with the route tables,
+    configuration backups and collections kept from then
+    (``routes.past_paths``); the result carries it, and no ``access``,
+    ``interfaces`` or firewall log evidence, which are today's.
 
     A scoped caller traces over the map it sees (``_trace_sources``)."""
     if protocol.strip().lower() not in ("", "any", "all", *PATH_PROTOCOLS):
         raise HTTPException(status_code=400, detail=f"protocol must be one of {', '.join(PATH_PROTOCOLS)}")
     if destination is None and destination_app is None:
         raise HTTPException(status_code=400, detail="destination or destination_app is required")
-    make_tracer = await _path_tracer(await request_scope(request))
+    try:
+        user = clean_source_user(source_user)
+        moment = parse_as_of(as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    scope = await request_scope(request)
+    past = await past_tracer(moment, scope) if moment is not None else None
+    make_tracer = past.make_tracer if past is not None else await _path_tracer(scope)
     try:
         # Building the indexes and walking a large map is CPU-bound.
         tracer = await asyncio.to_thread(make_tracer)
-        address = destination or ""
-        if destination_app is not None and not address:
-            target = tracer.app_target(destination_app)
-            source_net = net(source)
-            if target.domain and source_net is not None:
-                address = await _app_address(target.domain, source_net.version)
-        result = await asyncio.to_thread(
-            tracer.trace,
+        result, address = await trace_flow(
+            tracer,
             source,
-            address,
-            source_node=_graph_node_id(source_node),
-            destination_node=_graph_node_id(destination_node),
+            destination,
+            source_node=source_node,
+            destination_node=destination_node,
             protocol=protocol,
             port=port,
             destination_app=destination_app,
+            source_user=user,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # The live pass / block evidence of the OPNsense firewalls it passes
-    # (server-side only: never part of an offline export).
+    if past is not None:
+        return past.describe(result)
+    if not scope.unrestricted and result.get("lookup"):
+        forget_clouds(result["lookup"])
+    # The access port of each end and the state of each hop's interfaces,
+    # then the live pass / block evidence of the OPNsense firewalls it
+    # passes (server-side only: never part of an offline export).
+    result = await attach_path_details(result, tracer, request)
     return await attach_trace_evidence(result, source, address, protocol, port)
 
 
@@ -2534,13 +2735,16 @@ async def topology_path_apps_api(
     return {"items": trace_apps.suggest(trace_apps.names(snapshots), q, limit)}
 
 
-def _reachability_file(report: dict[str, Any], fmt: str, verdict: str | None, source: str = "") -> Response:
+def _reachability_file(
+    report: dict[str, Any], fmt: str, verdict: str | None, source: str = "", source_user: str = ""
+) -> Response:
     """The rows of a sweep report as a CSV or, for ``xlsx``, a workbook whose
     columns fit their text, with a **Summary** tab of the counts by verdict, a
     tab of every row and one per verdict; the CSV has the same summary after
     its rows, under an empty line. ``verdict`` names the file after the rows
     kept (and makes them one tab); the summary still counts the whole sweep.
-    A typed ``source`` names the file ``reachability-from-<source>-to-...``.
+    A typed ``source`` names the file ``reachability-from-<source>-to-...``,
+    and a ``source_user`` adds ``-as-<user>`` after the traffic.
 
     A list of networks (``mode`` ``list``) has the ``LIST_COLUMNS`` only, on
     one **Networks** tab and with no summary, in ``networks-<count>``."""
@@ -2571,7 +2775,11 @@ def _reachability_file(report: dict[str, Any], fmt: str, verdict: str | None, so
     else:
         target = "matrix" if report["destination"] is None else report["destination"]["address"]
         route = f"from-{source}-to-{target}" if source else target
-        name = f"reachability-{route}-{report['traffic']}" + (f"-{verdict}" if verdict else "")
+        name = (
+            f"reachability-{route}-{report['traffic']}"
+            + (f"-as-{source_user}" if source_user else "")
+            + (f"-{verdict}" if verdict else "")
+        )
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
     return Response(
         content=payload,
@@ -2630,6 +2838,7 @@ async def topology_reachability_api(
     to_in_vpn: str | None = Query(default=None, max_length=8),
     format: str = Query(default="json", pattern="^(json|csv|xlsx)$"),
     verdict: str | None = Query(default=None, max_length=16),
+    source_user: str | None = Query(default=None, max_length=256),
 ):
     """Trace one flow to ``destination`` from every source network of the
     whole map the filters keep (``netcontrol.integrations.pathtrace.sweep``),
@@ -2654,11 +2863,20 @@ async def topology_reachability_api(
     network of a matrix. ``source_node`` / ``source_org_ref`` +
     ``source_node_id`` name its owner, as the destination's do.
 
+    ``source_user`` is the user every request is traced as, as for
+    ``/api/topology/path`` (``pathtrace.source_user``: trimmed, at most 128
+    characters, no control characters, else HTTP 400); the JSON then
+    carries it (``source_user``) and a download's name ends ``-as-<user>``.
+    Empty or absent asks about no user.
+
     ``list=1`` lists the networks the source filters keep without tracing
     them (``mode`` ``list``): ``source``, its owner, the ``to_*`` filters,
-    ``protocol``, ``port`` and ``verdict`` are ignored, and so is the limit."""
+    ``protocol``, ``port``, ``source_user`` and ``verdict`` are ignored, and
+    so is the limit."""
     try:
         listing = reach_sweep.parse_flag(list_only, "list") is True
+        # Nothing is traced in a list, so no user is asked about.
+        user = "" if listing else clean_source_user(source_user)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if listing:
@@ -2817,9 +3035,13 @@ async def topology_reachability_api(
             graph_node = owner(tracer, source_node, source_org_ref, source_node_id)
             chosen = [reach_sweep.typed_row(source, graph_node=graph_node)]
         if matrix:
-            return reach_sweep.run_matrix(tracer, reach_sweep.iter_pairs(chosen, targets), protocol=protocol, port=port)
+            return reach_sweep.run_matrix(
+                tracer, reach_sweep.iter_pairs(chosen, targets), protocol=protocol, port=port, source_user=user
+            )
         node = owner(tracer, destination_node, destination_org_ref, destination_node_id)
-        return reach_sweep.run(tracer, chosen, destination, destination_node=node, protocol=protocol, port=port)
+        return reach_sweep.run(
+            tracer, chosen, destination, destination_node=node, protocol=protocol, port=port, source_user=user
+        )
 
     try:
         # Building the indexes and walking the map once per trace is CPU-bound.
@@ -2837,16 +3059,20 @@ async def topology_reachability_api(
             f"export_reachability_{format}",
             user=_session_user(request),
             detail=(f"source={source} " if typed is not None else "")
-            + f"destination={destination or 'matrix'} traffic={report['traffic']} rows={len(report['rows'])}"
+            + f"destination={destination or 'matrix'} traffic={report['traffic']}"
+            + (f" source_user={user}" if user else "")
+            + f" rows={len(report['rows'])}"
             + (f" verdict={verdict}" if verdict else ""),
             correlation_id=_corr_id(request),
         )
-        return _reachability_file(report, format, verdict, source)
+        return _reachability_file(report, format, verdict, source, user)
     return {
         "mode": "matrix" if matrix else "one",
         "source": report["source"],
         "destination": report["destination"],
         "traffic": report["traffic"],
+        # As /api/topology/path reports it: only when a user was asked about.
+        **({"source_user": user} if user else {}),
         "generated_at": datetime.now(UTC).isoformat(),
         "filters": filters.to_json(),
         "to_filters": to_filters.to_json() if to_filters is not None else None,
@@ -3037,7 +3263,8 @@ def _bad_path(detail: str) -> HTTPException:
 
 def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
     """The Path Mode state the page sends with an export (``?path=``): the
-    traffic asked about and the picks, validated. ``None`` when absent."""
+    traffic asked about, the user the flow is from (``source_user``,
+    optional) and the picks, validated. ``None`` when absent."""
     if raw is None or not raw.strip():
         return None
     try:
@@ -3066,6 +3293,13 @@ def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
         raise _bad_path("traffic.port must be an integer from 0 to 65535")
     if protocol not in ("tcp", "udp"):
         port = None  # only a TCP or UDP flow has ports
+    source_user = body.get("source_user")
+    if source_user is not None and not isinstance(source_user, str):
+        raise _bad_path("source_user must be a string")
+    try:
+        source_user = clean_source_user(source_user)
+    except ValueError as exc:
+        raise _bad_path(str(exc)) from exc
 
     picks = body.get("picks")
     if not isinstance(picks, list) or not 1 <= len(picks) <= _EXPORT_PATH_MAX_PICKS:
@@ -3094,7 +3328,7 @@ def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
                 "address": (address or "").strip() or None,
             }
         )
-    return {"protocol": protocol, "port": port, "picks": parsed}
+    return {"protocol": protocol, "port": port, "source_user": source_user, "picks": parsed}
 
 
 def _export_path_picks(path: dict[str, Any], node_ids: set[str]) -> list[dict[str, Any]]:
@@ -3122,11 +3356,14 @@ def _export_path_data(
     snapshot: dict[str, Any],
     make_tracer: Callable[[], Tracer] | None,
 ) -> dict[str, Any]:
-    """The ``path`` block the export embeds: traffic, picks and, for every
-    pair of picks that are both subnets or addresses, the trace each way."""
+    """The ``path`` block the export embeds: traffic, the user asked about,
+    picks and, for every pair of picks that are both subnets or addresses,
+    the trace each way. The user is the first pick's (``forward``): the
+    other way is a new connection from the second, traced with no user."""
     node_ids, edge_ids = export_ids(snapshot)
     legs: list[dict[str, Any]] = []
     tracer = make_tracer() if make_tracer is not None else None
+    user = path.get("source_user") or None
     if tracer is not None:
         for i, first in enumerate(picks):
             for second in picks[i + 1 :]:
@@ -3141,10 +3378,11 @@ def _export_path_data(
                         destination_node=b["node"],
                         protocol=path["protocol"],
                         port=path["port"],
+                        source_user=asked,
                         node_ids=node_ids,
                         edge_ids=edge_ids,
                     )
-                    for a, b in ((first, second), (second, first))
+                    for a, b, asked in ((first, second, user), (second, first, None))
                 ]
                 legs.append(
                     {"from": first["key"], "to": second["key"], "forward": directions[0], "backward": directions[1]}
@@ -3166,6 +3404,7 @@ def _export_path_data(
 
     return {
         "traffic": {"protocol": path["protocol"], "port": path["port"]},
+        "source_user": path.get("source_user") or "",
         "picks": [
             {
                 "key": pick["key"],

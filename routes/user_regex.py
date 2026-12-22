@@ -18,10 +18,18 @@ from typing import Protocol
 import re2
 
 
+class UserMatch(Protocol):
+    """The part of a match callers use."""
+
+    def start(self) -> int: ...
+
+    def end(self) -> int: ...
+
+
 class UserRegex(Protocol):
     """The part of a compiled pattern callers use (``re.Pattern`` fits too)."""
 
-    def search(self, text: str) -> object: ...
+    def search(self, text: str) -> UserMatch | None: ...
 
 
 def compile_user_regex(pattern: str, *, ignore_case: bool = True, multiline: bool = False) -> UserRegex:

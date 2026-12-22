@@ -84,6 +84,7 @@ export function TextField({
   help,
   autoComplete,
   wide = false,
+  error,
 }: {
   label: string;
   value: string;
@@ -95,8 +96,11 @@ export function TextField({
   autoComplete?: string;
   /** Take the whole row of a <FormRow> or <SettingList>. */
   wide?: boolean;
+  /** A message about this value (a server's refusal), shown under the field. */
+  error?: string | null;
 }) {
   const id = useId();
+  const describedBy = [help ? `${id}-help` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ');
   return (
     <div className={`form-group${wide ? ' form-wide' : ''}`} style={flex ? { flex } : undefined}>
       <label className="form-label" htmlFor={id}>{label}</label>
@@ -107,10 +111,12 @@ export function TextField({
         value={value}
         placeholder={placeholder}
         autoComplete={autoComplete}
-        aria-describedby={help ? `${id}-help` : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy || undefined}
         onChange={(e) => onChange(e.target.value)}
       />
       {help && <div className="form-help" id={`${id}-help`}>{help}</div>}
+      <FieldError id={`${id}-error`}>{error}</FieldError>
     </div>
   );
 }

@@ -1,16 +1,18 @@
 """Tests for the mutes of topology (API-collected) entities.
 
 Covers, with no network access: the ``topology_mutes`` CRUD (upsert on the
-unique key, list, get, delete) and ``TopologyMuteIndex`` matching (an entity
-mute, a device mute covering its uplinks and tunnels, a site mute covering
-every entity at the site and the edges whose far end is there, scoping to
-one source).
+unique key, list, get, delete; several at once, in one transaction) and
+``TopologyMuteIndex`` matching (an entity mute, a device mute covering its
+uplinks and tunnels, a site mute covering every entity at the site and the
+edges whose far end is there, scoping to one source).
 
 All names, serials and sites are invented.
 """
 
 from __future__ import annotations
 
+import asyncpg
+import pytest
 import routes.database as db_module
 
 DEVICE = {
@@ -128,6 +130,70 @@ async def test_delete_mute():
     assert await db_module.get_topology_mute(mute["id"]) is None
 
 
+def _target(scope: str = "entity", provider: str = "meraki", org_ref: int = 7, **fields) -> dict:
+    return {"provider": provider, "org_ref": org_ref, "scope": scope, **fields}
+
+
+async def test_create_several_mutes_dedupes_and_updates_existing():
+    await _seed()
+    first = await _mute_device("first")
+    tunnel = _target(entity_type="tunnel", entity_id=TUNNEL["entity_id"])
+    mutes = await db_module.create_topology_mutes(
+        [
+            tunnel,
+            _target(entity_type="device", entity_id=DEVICE["entity_id"], site="ignored for an entity"),
+            _target("site", site="Hub", entity_id="ignored for a site"),
+            tunnel,
+            _target(provider="cato", org_ref=3, entity_type="site", entity_id="s1"),
+        ],
+        reason="bulk",
+        created_by="ops",
+    )
+    assert [(m["provider"], m["scope"], m["entity_id"], m["site"]) for m in mutes] == [
+        ("meraki", "entity", TUNNEL["entity_id"], ""),
+        ("meraki", "entity", DEVICE["entity_id"], ""),
+        ("meraki", "site", "", "Hub"),
+        ("cato", "entity", "s1", ""),
+    ]
+    assert mutes[1]["id"] == first["id"] and mutes[1]["created_at"] == first["created_at"]
+    assert {(m["reason"], m["created_by"]) for m in mutes} == {("bulk", "ops")}
+    assert len(await db_module.list_topology_mutes()) == 4
+    assert await db_module.create_topology_mutes([], reason="r", created_by="a") == []
+
+
+async def test_create_several_mutes_stores_none_when_one_fails():
+    await _seed()
+    with pytest.raises(ValueError):
+        await db_module.create_topology_mutes(
+            [_target(entity_type="device", entity_id=DEVICE["entity_id"]), _target("org")],
+            reason="r",
+            created_by="a",
+        )
+    # The database refuses the last one (org_ref beyond its integer column).
+    with pytest.raises(asyncpg.DataError, match="int32"):
+        await db_module.create_topology_mutes(
+            [_target(entity_type="device", entity_id=DEVICE["entity_id"]), _target("site", org_ref=2**31, site="Hub")],
+            reason="r",
+            created_by="a",
+        )
+    assert await db_module.list_topology_mutes() == []
+
+
+async def test_list_and_delete_several_mutes_by_id():
+    await _seed()
+    device = await _mute_device()
+    site = await db_module.create_topology_mute("meraki", 7, "site", site="Hub", reason="r", created_by="a")
+    listed = await db_module.list_topology_mutes(ids=[site["id"], 999999, device["id"], site["id"]])
+    assert [m["id"] for m in listed] == [device["id"], site["id"]]
+    assert await db_module.list_topology_mutes(ids=[]) == []
+    assert await db_module.list_topology_mutes("cato", ids=[device["id"]]) == []
+    deleted = await db_module.delete_topology_mutes([site["id"], 999999, device["id"], site["id"]])
+    assert deleted == [site["id"], device["id"]]
+    assert await db_module.delete_topology_mutes([device["id"]]) == []
+    assert await db_module.delete_topology_mutes([]) == []
+    assert await db_module.list_topology_mutes() == []
+
+
 async def test_empty_index_is_falsy_and_matches_nothing():
     await _seed()
     index = await db_module.load_topology_mute_index()
@@ -136,3 +202,42 @@ async def test_empty_index_is_falsy_and_matches_nothing():
     assert index.match_site("meraki", 7, "Branch-12") is None
     await _mute_device()
     assert await db_module.load_topology_mute_index()
+
+
+async def test_keep_existing_counts_one_creation_for_concurrent_requests():
+    import asyncio
+
+    await _seed()
+    target = _target(entity_type="device", entity_id=DEVICE["entity_id"])
+    results = await asyncio.gather(
+        *(
+            db_module.create_topology_mutes([target], reason=f"r{i}", created_by="ops", keep_existing=True)
+            for i in range(4)
+        )
+    )
+    assert sorted(r[0]["created"] for r in results) == [False, False, False, True]
+    assert len(await db_module.list_topology_mutes()) == 1
+
+
+async def test_keep_existing_leaves_a_muted_item_as_it_was():
+    await _seed()
+    first = await _mute_device("first")
+    device = _target(entity_type="device", entity_id=DEVICE["entity_id"])
+    tunnel = _target(entity_type="tunnel", entity_id=TUNNEL["entity_id"])
+    mutes = await db_module.create_topology_mutes(
+        [device, tunnel, tunnel], reason="bulk", created_by="ops", keep_existing=True
+    )
+    assert [m["created"] for m in mutes] == [False, True]
+    kept, new = mutes
+    assert (kept["id"], kept["reason"], kept["created_by"], kept["created_at"]) == (
+        first["id"],
+        "first",
+        "admin",
+        first["created_at"],
+    )
+    assert (new["reason"], new["created_by"]) == ("bulk", "ops")
+    # A repeat changes nothing and creates nothing.
+    again = await db_module.create_topology_mutes([device, tunnel], reason="x", created_by="y", keep_existing=True)
+    assert [m["created"] for m in again] == [False, False]
+    assert [(m["reason"], m["created_by"]) for m in again] == [("first", "admin"), ("bulk", "ops")]
+    assert len(await db_module.list_topology_mutes()) == 2

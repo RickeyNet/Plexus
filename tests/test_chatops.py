@@ -408,6 +408,34 @@ async def test_trace_without_data_explains():
     assert reply.ok is False and "Usage" in reply.text
 
 
+async def test_trace_as_a_user(monkeypatch):
+    admin = await _admin_chat()
+    asked: list[dict] = []
+
+    async def fake_run_tool(_user, name, args):
+        asked.append({"name": name, **args})
+        user = str(args.get("source_user") or "").strip()
+        return {"verdict": "allowed", "traffic": "tcp/443", **({"source_user": user} if user else {})}
+
+    monkeypatch.setattr(commands, "run_tool", fake_run_tool)
+    reply = await dispatcher.handle(admin, 'trace 192.0.2.10 198.51.100.20 tcp 443 as "Dana Reyes"', ALL)
+    assert reply.ok and ("User", "Dana Reyes") in reply.fields
+    # Everything after "as" is the user, quoted or not; protocol and port stay optional.
+    await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20 as Dana Reyes", ALL)
+    await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20 udp AS alice@example.com", ALL)
+    ends = {"name": "trace_path", "source": "192.0.2.10", "destination": "198.51.100.20"}
+    assert asked == [
+        {**ends, "protocol": "tcp", "port": 443, "source_user": "Dana Reyes"},
+        {**ends, "source_user": "Dana Reyes"},
+        {**ends, "protocol": "udp", "source_user": "alice@example.com"},
+    ]
+    plain = await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20", ALL)
+    assert plain.ok and all(name != "User" for name, _value in plain.fields)
+    reply = await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20 tcp as", ALL)
+    assert reply.ok is False and "Name the user after 'as'" in reply.text
+    assert len(asked) == 4
+
+
 def _job_id(reply: Reply) -> int:
     match = re.match(r"Job #(\d+) queued", reply.title)
     assert match, reply.title

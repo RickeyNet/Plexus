@@ -106,7 +106,7 @@ interface StatRingsProps {
   jobs: number;
   /** Topology sources by health; omitted for users without the topology feature. */
   sources?: SourceHealthSummary;
-  /** Integration entities by state, summed over providers; omitted without the monitoring feature. */
+  /** What the integrations report, by state, summed over providers; omitted without the monitoring feature. */
   entities?: TopologyStateCounts;
   /** Pages this user may open; a count of one they cannot stays plain. */
   access: DashboardLinkAccess;
@@ -114,17 +114,17 @@ interface StatRingsProps {
 
 const ENTITY_STATES = ['up', 'degraded', 'down'] as const;
 
-/** "Entities 12 up / 1 degraded / 2 down", each non-zero count linking to those entities' availability. */
+/** "Integrations 12 up / 1 degraded / 2 down", each non-zero count linking to the Integrations availability in that state. */
 function EntityLine({ entities, linked }: { entities: TopologyStateCounts; linked: boolean }) {
   return (
     <>
-      Entities{' '}
+      Integrations{' '}
       {ENTITY_STATES.map((state, i) => (
         <span key={state}>
           {i > 0 && ' / '}
           <CountLink
             to={linked && entities[state] > 0 ? topologyAvailabilityLink(null, { state }) : null}
-            label={`Show ${countNoun(entities[state], `${state} integration entity`, `${state} integration entities`)}`}
+            label={`Show the ${entities[state]} ${state} on integrations`}
           >
             {entities[state]} {state}
           </CountLink>
@@ -141,11 +141,11 @@ export function StatRings({ hosts, playbooks, jobs, sources, entities, access }:
       {/* Plain counts have no maximum: each ring is full when there is anything to count. */}
       {/* Totals link even at 0: the page they count is still the place to add some. */}
       <Ring
-        label="Total Hosts"
+        label="Total Devices"
         value={hosts}
         max={hosts}
         to={access.inventory ? INVENTORY_LINK : null}
-        linkLabel={`Open Inventory: ${countNoun(hosts, 'host', 'hosts')}`}
+        linkLabel={`Open Inventory: ${countNoun(hosts, 'device', 'devices')}`}
       />
       <Ring
         label="Playbooks"
@@ -181,13 +181,13 @@ export function StatRings({ hosts, playbooks, jobs, sources, entities, access }:
         />
       )}
       {(!sources || sources.total === 0) && entities && entities.up + entities.degraded + entities.down > 0 && (
-        // No sources to judge (or no topology feature): the entities alone.
+        // No sources to judge (or no topology feature): what the integrations report, alone.
         <Ring
-          label="Entities Up"
+          label="Up on Integrations"
           value={entities.up}
           max={entities.up + entities.degraded + entities.down}
           to={access.monitoring && entities.up > 0 ? topologyAvailabilityLink(null, { state: 'up' }) : null}
-          linkLabel={`Show ${countNoun(entities.up, 'up integration entity', 'up integration entities')}`}
+          linkLabel={`Show the ${entities.up} up on integrations`}
           detail={entityLine}
           title="Devices, sites, uplinks, tunnels and cloud connections the integrations report"
         />

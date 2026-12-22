@@ -10,6 +10,7 @@ const METRIC_QUERY_KEYS = [
   'annotations',
   'interface-error-summary',
   'capacity-planning',
+  'interface-capacity',
   'flows',
   'dashboard',
   'custom-dashboard',

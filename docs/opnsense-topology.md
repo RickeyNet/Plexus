@@ -48,7 +48,7 @@ default) as described in [Scheduled collection](meraki-topology.md#scheduled-col
   `https://fw1.example.com` or `https://192.0.2.1:8443`. Plexus adds `/api`;
   a trailing `/api` you type is dropped. Only `https` is accepted, no path,
   query or user name, and redirects are never followed, so the key cannot
-  be sent elsewhere. Turn off **Verify TLS** for a firewall with a
+  be sent elsewhere. Turn off **Verify the TLS certificate** for a firewall with a
   self-signed certificate. The address passes the
   [outbound address check](webhooks.md#outbound-address-check) when saved
   and when a collection connects: a cloud metadata address and a name that
@@ -211,7 +211,7 @@ A tunnel is `reachable` (up), `degraded` or `unreachable` (down):
 | OpenVPN client | `connected` | any other state (reconnecting, waiting, authenticating) | not running |
 
 A WireGuard peer that is a road warrior (a laptop or phone) is down while it
-is not connected. Mute it under **Monitoring > Availability** if that is
+is not connected. Mute it under **Monitoring > Availability & SLA > Integrations** if that is
 expected (see [Muting](meraki-topology.md#muting)).
 
 ### CARP pairs
@@ -347,7 +347,7 @@ its collected routing table (see
 ## Availability tracking
 
 Each collection records the state of what it reports, shown under
-**Monitoring > Availability > Integrations and cloud** with uptime, outages
+**Monitoring > Availability & SLA > Integrations** with uptime, outages
 and alerts, the same way as for every other source:
 
 - the firewall and each OpenVPN server instance, as devices
@@ -398,7 +398,7 @@ by `GET /api/availability/topology/summary`, the history by `GET
 /api/availability/topology/metrics`, and SLA targets on latency, jitter,
 packet loss or uptime can cover the gateways (a target with `provider`
 `opnsense` and `entity_type` `uplink`; see [SLA
-monitoring](sla-monitoring.md#targets-of-integration-entities)). They are
+monitoring](sla-monitoring.md#targets-on-integrations)). They are
 evaluated on the server at every SLA pass and alert into the monitoring
 alerts or the notification channels. Gateway stubs and VPN peers are not
 devices of their own. The state mapping, alerting, muting and retention
@@ -442,8 +442,8 @@ so collections and polls interleave without overlap. A tunnel's details
 show a **Traffic** section with the totals and the rate since the
 previous reading (or why there is none), and the rate is stored like a
 gateway's latency: raw samples for the monitoring retention, one row per
-day (`traffic_in`, `traffic_out`) for the SLA retention. The **Integrations and cloud** table shows each entity's
-average traffic over the period, and **Measurements** charts its samples.
+day (`traffic_in`, `traffic_out`) for the SLA retention. The **Integrations** sub-tab shows each tunnel's
+average traffic over the period, and its entity view (a click on the row) charts its samples.
 
 No rate is stored, rather than a wrong one, when:
 
@@ -646,7 +646,7 @@ informational warning says that certificate expiry is not tracked.
 With **IDS alerts** on (`include_ids_alerts`, the default), Plexus reads
 the alerts of the firewall's intrusion detection (**Services → Intrusion
 Detection**, Suricata) and keeps them as **security events**: listed under
-**Monitoring → Security**, and alerted through the normal alert pipeline.
+**Monitoring > Events > Security (IDS)**, and alerted through the normal alert pipeline.
 
 What is read (privilege **Services: Intrusion Detection**):
 

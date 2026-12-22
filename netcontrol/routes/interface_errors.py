@@ -112,14 +112,7 @@ async def interface_error_detail(
 
     # Separate by metric type for easy charting
     series: dict[str, list] = {
-        "if_in_errors": [],
-        "if_out_errors": [],
-        "if_in_discards": [],
-        "if_out_discards": [],
-        "if_in_errors_rate": [],
-        "if_out_errors_rate": [],
-        "if_in_discards_rate": [],
-        "if_out_discards_rate": [],
+        name: [] for _field, metric in db.INTERFACE_ERROR_COUNTERS for name in (metric, f"{metric}_rate")
     }
     for s in samples:
         metric = s.get("metric_name", "")

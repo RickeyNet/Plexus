@@ -4,34 +4,19 @@
 
 Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
-## netcontrol/static/frontend/src/api/dcim.ts
-
-- `useDcimList`: `GET /api/dcim/rack-roles`, `GET /api/dcim/racks`, `GET /api/dcim/rack-reservations`, `GET /api/dcim/rear-ports`, `GET /api/dcim/front-ports`, `GET /api/dcim/modules`, `GET /api/dcim/power-panels`, `GET /api/dcim/power-feeds`, `GET /api/dcim/power-ports`, `GET /api/dcim/power-outlets`, `GET /api/dcim/console-ports` → `netcontrol/routes/dcim.py:list_records`; `GET /api/dcim/component-templates` → `netcontrol/routes/device_model.py:list_component_templates`; `GET /api/ipam/namespaces` → `netcontrol/routes/ipam_model.py:list_namespaces`; `GET /api/ipam/route-targets` → `netcontrol/routes/ipam_model.py:list_route_targets`; `GET /api/ipam/vlan-groups` → `netcontrol/routes/ipam_model.py:list_vlan_groups`; `GET /api/ipam/rirs` → `netcontrol/routes/ipam_model.py:list_rirs`; `GET /api/ipam/aggregates` → `netcontrol/routes/ipam_model.py:list_aggregates` · used by `components/RecordKindSelect.tsx`, `pages/Dcim/RecordSection.tsx`, `pages/Dcim/hooks.ts` (+1)
-- `useDcimChoices`: `GET /api/dcim/choices` → `netcontrol/routes/dcim.py:dcim_choices` · used by `pages/Dcim/hooks.ts`
-- `useRackElevation`: `GET /api/dcim/racks/{rackId}/elevation` → `netcontrol/routes/dcim.py:rack_elevation` · used by `pages/Dcim/RacksTab.tsx`
-- `useRackPower`: `GET /api/dcim/racks/{rackId}/power` → `netcontrol/routes/dcim.py:rack_power` · used by `pages/Dcim/RacksTab.tsx`
-- `useCables`: `GET /api/dcim/cables` → `netcontrol/routes/dcim.py:list_cables` · used by `pages/Dcim/CablesTab.tsx`
-- `useTrace`: `GET /api/dcim/trace` → `netcontrol/routes/dcim.py:trace_endpoint` · used by `pages/Dcim/CablesTab.tsx`
-- `useHostDcim`: `GET /api/dcim/hosts/{hostId}` → `netcontrol/routes/dcim.py:host_dcim` · used by `pages/Dcim/DeviceDcim.tsx`
-- `useDcimHostInterfaces`: `GET /api/dcim/hosts/{hostId}/interfaces` → `netcontrol/routes/dcim.py:host_interfaces` · used by `pages/Dcim/CablesTab.tsx`
-- `useSaveDcimRecord`: `POST /api/dcim/rack-roles`, `POST /api/dcim/racks`, `POST /api/dcim/rack-reservations`, `POST /api/dcim/rear-ports`, `POST /api/dcim/front-ports`, `POST /api/dcim/modules`, `POST /api/dcim/power-panels`, `POST /api/dcim/power-feeds`, `POST /api/dcim/power-ports`, `POST /api/dcim/power-outlets`, `POST /api/dcim/console-ports` → `netcontrol/routes/dcim.py:create_record`; `POST /api/dcim/component-templates` → `netcontrol/routes/device_model.py:create_component_template`; `POST /api/ipam/namespaces` → `netcontrol/routes/ipam_model.py:create_namespace`; `POST /api/ipam/route-targets` → `netcontrol/routes/ipam_model.py:create_route_target`; `POST /api/ipam/vlan-groups` → `netcontrol/routes/ipam_model.py:create_vlan_group`; `POST /api/ipam/rirs` → `netcontrol/routes/ipam_model.py:create_rir`; `POST /api/ipam/aggregates` → `netcontrol/routes/ipam_model.py:create_aggregate`; `PUT /api/dcim/rack-roles/{id}`, `PUT /api/dcim/racks/{id}`, `PUT /api/dcim/rack-reservations/{id}`, `PUT /api/dcim/rear-ports/{id}`, `PUT /api/dcim/front-ports/{id}`, `PUT /api/dcim/modules/{id}`, `PUT /api/dcim/power-panels/{id}`, `PUT /api/dcim/power-feeds/{id}`, `PUT /api/dcim/power-ports/{id}`, `PUT /api/dcim/power-outlets/{id}`, `PUT /api/dcim/console-ports/{id}` → `netcontrol/routes/dcim.py:update_record`; `PUT /api/dcim/component-templates/{id}` → `netcontrol/routes/device_model.py:update_component_template`; `PUT /api/ipam/namespaces/{id}` → `netcontrol/routes/ipam_model.py:update_namespace`; `PUT /api/ipam/route-targets/{id}` → `netcontrol/routes/ipam_model.py:update_route_target`; `PUT /api/ipam/vlan-groups/{id}` → `netcontrol/routes/ipam_model.py:update_vlan_group`; `PUT /api/ipam/rirs/{id}` → `netcontrol/routes/ipam_model.py:update_rir`; `PUT /api/ipam/aggregates/{id}` → `netcontrol/routes/ipam_model.py:update_aggregate` · used by `pages/Dcim/RecordSection.tsx`
-- `useDeleteDcimRecord`: `DELETE /api/dcim/rack-roles/{id}`, `DELETE /api/dcim/racks/{id}`, `DELETE /api/dcim/rack-reservations/{id}`, `DELETE /api/dcim/rear-ports/{id}`, `DELETE /api/dcim/front-ports/{id}`, `DELETE /api/dcim/modules/{id}`, `DELETE /api/dcim/power-panels/{id}`, `DELETE /api/dcim/power-feeds/{id}`, `DELETE /api/dcim/power-ports/{id}`, `DELETE /api/dcim/power-outlets/{id}`, `DELETE /api/dcim/console-ports/{id}` → `netcontrol/routes/dcim.py:delete_record`; `DELETE /api/dcim/component-templates/{id}` → `netcontrol/routes/device_model.py:delete_component_template`; `DELETE /api/ipam/namespaces/{id}` → `netcontrol/routes/ipam_model.py:delete_namespace`; `DELETE /api/ipam/route-targets/{id}` → `netcontrol/routes/ipam_model.py:delete_route_target`; `DELETE /api/ipam/vlan-groups/{id}` → `netcontrol/routes/ipam_model.py:delete_vlan_group`; `DELETE /api/ipam/rirs/{id}` → `netcontrol/routes/ipam_model.py:delete_rir`; `DELETE /api/ipam/aggregates/{id}` → `netcontrol/routes/ipam_model.py:delete_aggregate` · used by `pages/Dcim/RecordSection.tsx`
-- `useDcimRecord`: `GET /api/dcim/rack-roles/{id}`, `GET /api/dcim/racks/{id}`, `GET /api/dcim/rack-reservations/{id}`, `GET /api/dcim/rear-ports/{id}`, `GET /api/dcim/front-ports/{id}`, `GET /api/dcim/modules/{id}`, `GET /api/dcim/power-panels/{id}`, `GET /api/dcim/power-feeds/{id}`, `GET /api/dcim/power-ports/{id}`, `GET /api/dcim/power-outlets/{id}`, `GET /api/dcim/console-ports/{id}` → `netcontrol/routes/dcim.py:get_record`; `GET /api/dcim/component-templates/{id}` → `netcontrol/routes/device_model.py:get_component_template`; `GET /api/ipam/namespaces/{id}` → `netcontrol/routes/ipam_model.py:get_namespace`; `GET /api/ipam/route-targets/{id}` → `netcontrol/routes/ipam_model.py:get_route_target`; `GET /api/ipam/vlan-groups/{id}` → `netcontrol/routes/ipam_model.py:get_vlan_group`; `GET /api/ipam/rirs/{id}` → `netcontrol/routes/ipam_model.py:get_rir`; `GET /api/ipam/aggregates/{id}` → `netcontrol/routes/ipam_model.py:get_aggregate` · used by `pages/Ipam/IpamRecordsTabs.tsx`
-- `useInstantiateComponents`: `POST /api/hosts/{hostId}/components/instantiate` → `netcontrol/routes/device_model.py:instantiate_host_components` · used by `pages/Dcim/InstantiateComponentsButton.tsx`
-- `useSaveCable`: `POST /api/dcim/cables` → `netcontrol/routes/dcim.py:create_cable`; `PUT /api/dcim/cables/{id}` → `netcontrol/routes/dcim.py:update_cable` · used by `pages/Dcim/CablesTab.tsx`
-- `useDeleteCable`: `DELETE /api/dcim/cables/{id}` → `netcontrol/routes/dcim.py:delete_cable` · used by `pages/Dcim/CablesTab.tsx`
-- `usePlaceHost`: `PUT /api/dcim/hosts/{hostId}/placement` → `netcontrol/routes/dcim.py:place_host` · used by `pages/Dcim/RacksTab.tsx`
-
 ## netcontrol/static/frontend/src/api/deviceDetail.ts
 
-- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`
+- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/MeasuredValuesSection.tsx`, `pages/Monitoring/AlertDetail.tsx`
 - `useVendorStatus`: `GET /api/monitoring/hosts/{hostId}/vendor-status` → `netcontrol/routes/monitoring.py:monitoring_vendor_status` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useInterfaceTimeSeries`: `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
-- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Inventory/HostPanel.tsx`
+- `useHostHealth`: `GET /api/monitoring/hosts/{hostId}/health` → `netcontrol/routes/monitoring.py:monitoring_host_health` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/DeviceHealthHeader.tsx`, `pages/Inventory/HostPanel.tsx`
+- `useHostHealthHistory`: `GET /api/monitoring/hosts/{hostId}/health-history` → `netcontrol/routes/monitoring.py:monitoring_host_health_history` · used by `pages/DeviceDetail/HealthLineCard.tsx`
+- `useInterfaceTimeSeries`: `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/MetricCompare/MetricCompare.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
+- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/DeviceDetail/TimelineTab.tsx`
+- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/DeviceDetail/useDeviceName.ts`, `pages/Inventory/HostPanel.tsx`
 - `useComplianceResults`: `GET /api/compliance/results` → `netcontrol/routes/compliance.py:list_compliance_scan_results` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useInterfaceErrorSummary`: `GET /api/interfaces/{hostId}/errors` → `netcontrol/routes/interface_errors.py:interface_error_summary` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`
+- `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/DeviceDetail/TimelineTab.tsx`
+- `useHostTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/DeviceDetail/TimelineTab.tsx`
+- `useInterfaceErrorSummary`: `GET /api/interfaces/{hostId}/errors` → `netcontrol/routes/interface_errors.py:interface_error_summary` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`
 - `useInterfaceErrorEvents`: `GET /api/interface-error-events` → `netcontrol/routes/interface_errors.py:list_error_events` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`
 - `useInterfaceErrorDetail`: `GET /api/interfaces/{hostId}/port/{ifIndex}/errors` → `netcontrol/routes/interface_errors.py:interface_error_detail` · used by `pages/DeviceDetail/ErrorChart.tsx`
 - `useIpamAddressContext`: `GET /api/ipam/address/{ip}` → `netcontrol/routes/ipam.py:ipam_address_context_api` · used by `pages/DeviceDetail/DeviceDetail.tsx`
@@ -58,6 +43,10 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useDeleteHostStatus`: `DELETE /api/dcim/statuses/{id}` → `netcontrol/routes/device_model.py:delete_status` · used by `pages/Settings/DeviceModelTab.tsx`
 - `useBulkEditHosts`: `POST /api/hosts/bulk-edit` → `netcontrol/routes/device_model.py:bulk_edit_hosts` · used by `pages/Inventory/BulkEditModal.tsx`
 
+## netcontrol/static/frontend/src/api/deviceNeighbors.ts
+
+- `useDeviceNeighbors`: `GET /api/monitoring/hosts/{hostId}/neighbors` → `netcontrol/routes/monitoring.py:monitoring_host_neighbors` · used by `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/DeviceDetail/NeighborsSection.tsx`
+
 ## netcontrol/static/frontend/src/api/dynamicGroups.ts
 
 - `useDynamicGroups`: `GET /api/dynamic-groups` → `netcontrol/routes/dynamic_groups.py:list_dynamic_groups` · used by `pages/Inventory/DynamicGroupsModal.tsx`, `pages/Jobs/LaunchJobModal.tsx`
@@ -80,3 +69,38 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useHostDependencies`: `GET /api/hosts/{hostId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_host_dependencies` · used by `lib/useDependsOnDraft.ts`, `pages/DeviceDetail/HostDependencies.tsx`
 - `useGroupDependencies`: `GET /api/inventory/{groupId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_group_dependencies` · used by `lib/useDependsOnDraft.ts`
 - `useSaveDependencies`: `PUT /api/hosts/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_host_dependencies`; `PUT /api/inventory/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_group_dependencies` · used by `lib/useDependsOnDraft.ts`
+
+## netcontrol/static/frontend/src/api/inventory.ts
+
+- `inventoryGroupsQueryOptions`: `GET /api/inventory` → `netcontrol/routes/inventory.py:list_groups`
+- `useSnmpProfiles`: `GET /api/admin/snmp-profiles` → `netcontrol/routes/inventory.py:admin_list_snmp_profiles` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Inventory/BulkSnmpProfileModal.tsx`, `pages/Inventory/HostModal.tsx` (+3)
+- `useGroupSnmpAssignments`: `GET /api/inventory/snmp-profile-assignments` → `netcontrol/routes/inventory.py:list_snmp_profile_assignments` · used by `pages/Inventory/Inventory.tsx`
+- `useReorderInventoryGroups`: `POST /api/inventory/groups/reorder` → `netcontrol/routes/inventory.py:reorder_groups` · used by `pages/Inventory/Inventory.tsx`
+- `useCreateInventoryGroup`: `POST /api/inventory` → `netcontrol/routes/inventory.py:create_group` · used by `pages/Inventory/GroupModal.tsx`, `pages/Topology/InventoryGroupPicker.tsx`
+- `useUpdateInventoryGroup`: `PUT /api/inventory/{id}` → `netcontrol/routes/inventory.py:update_group` · used by `pages/Inventory/GroupModal.tsx`
+- `useDeleteInventoryGroup`: `DELETE /api/inventory/{id}` → `netcontrol/routes/inventory.py:delete_group` · used by `pages/Inventory/Inventory.tsx`
+- `useAddHost`: `POST /api/inventory/{groupId}/hosts` → `netcontrol/routes/inventory.py:add_host` · used by `pages/Inventory/HostModal.tsx`, `pages/Topology/AddToInventoryModal.tsx`
+- `bulkAddHostsInChunks`: `POST /api/inventory/hosts/bulk` → `netcontrol/routes/inventory.py:bulk_add_hosts_grouped`
+- `useBulkAddHosts`: `POST /api/inventory/hosts/bulk` → `netcontrol/routes/inventory.py:bulk_add_hosts_grouped` · used by `pages/Topology/BulkAddToInventoryModal.tsx`
+- `useUpdateHost`: `PUT /api/hosts/{hostId}` → `netcontrol/routes/inventory.py:update_host` · used by `pages/Inventory/HostModal.tsx`
+- `useDeleteHost`: `DELETE /api/hosts/{hostId}` → `netcontrol/routes/inventory.py:remove_host` · used by `pages/Inventory/Inventory.tsx`
+- `useBulkDeleteHosts`: `POST /api/hosts/bulk-delete` → `netcontrol/routes/inventory.py:bulk_delete_hosts` · used by `pages/Inventory/Inventory.tsx`
+- `useConfirmHostAddresses`: `POST /api/admin/hosts/confirm-address` → `netcontrol/routes/inventory.py:admin_confirm_host_addresses` · used by `pages/Inventory/AddressConfirmation.tsx`
+- `useMoveHosts`: `POST /api/hosts/move` → `netcontrol/routes/inventory.py:move_hosts` · used by `pages/Inventory/BulkMoveModal.tsx`
+- `useCreateSnmpProfile`: `POST /api/admin/snmp-profiles` → `netcontrol/routes/inventory.py:admin_create_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
+- `useUpdateSnmpProfile`: `PUT /api/admin/snmp-profiles/{id}` → `netcontrol/routes/inventory.py:admin_update_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
+- `useDeleteSnmpProfile`: `DELETE /api/admin/snmp-profiles/{id}` → `netcontrol/routes/inventory.py:admin_delete_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
+- `useAssignSnmpProfile`: `PUT /api/inventory/{groupId}/snmp-profile-assignment` → `netcontrol/routes/inventory.py:update_group_snmp_profile_assignment` · used by `pages/Inventory/Inventory.tsx`
+- `useSetHostsSnmpProfile`: `POST /api/hosts/snmp-profile` → `netcontrol/routes/inventory.py:set_hosts_snmp_profile` · used by `pages/Inventory/BulkSnmpProfileModal.tsx`
+- `useSetHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Inventory/BulkMonitoringModeModal.tsx`
+- `useTestHostSnmpProfile`: `POST /api/hosts/{hostId}/snmp-profile/test` → `netcontrol/routes/inventory.py:test_host_snmp_profile` · used by `pages/Inventory/HostModal.tsx`
+- `useDiscoverySshDefaults`: `GET /api/inventory/{groupId}/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:group_discovery_ssh_defaults`; `GET /api/inventory/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:discovery_ssh_defaults` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `useScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan` → `netcontrol/routes/inventory.py:discovery_scan`
+- `useOnboardDiscoveredHosts`: `POST /api/inventory/{groupId}/discovery/onboard` → `netcontrol/routes/inventory.py:discovery_onboard` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `useTestGroupSnmpProfile`: `POST /api/inventory/{groupId}/snmp-discovery-profile/test` → `netcontrol/routes/inventory.py:test_group_snmp_profile` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `streamScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan/stream` → `netcontrol/routes/inventory.py:discovery_scan_stream` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `streamSyncInventoryGroup`: `POST /api/inventory/{groupId}/discovery/sync/stream` → `netcontrol/routes/inventory.py:discovery_sync_stream` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `useFetchHostSerial`: `POST /api/hosts/{hostId}/fetch-serial` → `netcontrol/routes/inventory.py:fetch_host_serial` · used by `pages/Inventory/SerialModal.tsx`
+- `useFetchGroupSerials`: `POST /api/groups/{groupId}/fetch-serials` → `netcontrol/routes/inventory.py:bulk_fetch_group_serials` · used by `pages/Inventory/SerialModal.tsx`
+- `inventoryCsvExportUrl`: `/api/inventory/export/csv` (link) → `netcontrol/routes/inventory.py:export_inventory_csv` · used by `pages/Inventory/Inventory.tsx`
+- `inventoryYamlExportUrl`: `/api/inventory/export/yaml` (link) → `netcontrol/routes/inventory.py:export_inventory_yaml` · used by `pages/Inventory/Inventory.tsx`

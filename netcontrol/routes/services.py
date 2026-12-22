@@ -15,13 +15,22 @@ synthetic probes (the rule is ``netcontrol.service_status``; storage is
   and SLA of every service now.
 - ``evaluate_services``: the member states and the status of every service
   from a fixed number of queries; a status period is written only when the
-  status changes. A status worse than the alert level already sent sends
-  ``service_down`` (critical) or ``service_degraded`` (warning) to the
-  notification channels (a service has no inventory host, so there is no
-  alert row and no recovery message). With ``sla``: each enabled service's
-  uptime and probe latency over its ``window_days`` against its targets
+  status changes. A status worse than the alert level already sent raises
+  ``service_down`` (critical) or ``service_degraded`` (warning): a
+  monitoring alert about the service (subject ``service``, ref its id, no
+  host; listed under Alerts for whoever reads the service), so it can be
+  acknowledged and counted; degraded turning into down replaces the open
+  warning (closed without a notice) with a new critical alert. A service back ``up``
+  resolves its status alert with a recovery notice; one whose status turns
+  ``unknown`` (disabled, no member data) or that is deleted resolves its
+  alerts without one. With ``sla``: each enabled service's uptime and
+  probe latency over its ``window_days`` against its targets
   (``classify_sla_value``); a status that gets worse raises an
-  ``sla_breach`` alert the same way.
+  ``sla_breach`` alert the same way (warn to breach escalates), a target
+  met again resolves it with a recovery notice, a target removed without
+  one; no data resolves nothing. An active global alert suppression of
+  the alert's metric (or of every metric) silences either alert; a status
+  alert silenced so is sent at the first pass after the suppression ends.
 - ``service_evaluation_loop``: about once a minute while monitoring is
   enabled, the SLA no more often than every ``SLA_INTERVAL_SECONDS``; one
   app process runs each pass (``claim_scheduled_run``).
@@ -46,9 +55,9 @@ from netcontrol.object_scope import (
     request_scope,
     scoped,
 )
-from netcontrol.routes.monitoring import _sla_alert_message, classify_sla_value
+from netcontrol.routes.monitoring import SLA_MET_RESOLVED_BY, _sla_alert_message, classify_sla_value
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
-from netcontrol.routes.topology_availability import deliver_alert
+from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 from netcontrol.service_status import iso_z
 from netcontrol.telemetry import configure_logging, redact_value
 
@@ -57,7 +66,13 @@ admin_router = APIRouter()
 LOGGER = configure_logging("plexus.services")
 
 NOT_FOUND = "Service not found"
+SUBJECT_KIND = "service"
 STATUS_ALERT_TYPE = "service_status"
+RECOVERED_BY = "auto-resolved (service up)"
+UNKNOWN_RESOLVED_BY = "auto-resolved (service status unknown)"
+DELETED_RESOLVED_BY = "auto-resolved (service deleted)"
+WORSENED_RESOLVED_BY = "auto-resolved (service down)"
+TARGET_REMOVED_RESOLVED_BY = "auto-resolved (SLA target removed)"
 SLA_ALERT_TYPE = "sla_breach"
 EVALUATION_INTERVAL_SECONDS = 60
 SLA_INTERVAL_SECONDS = 15 * 60
@@ -74,6 +89,22 @@ def status_dedup_key(service_id: int) -> str:
 
 def sla_dedup_key(service_id: int, metric: str) -> str:
     return f"service:{int(service_id)}:sla:{metric}"
+
+
+async def _resolve_alerts(service_id: int, resolved_by: str, *, notify: bool, sla: bool = True) -> int:
+    """Resolve the status alert of a service (and, with ``sla``, its SLA
+    alerts) as ``resolved_by``; ``notify``: a recovery, with its notice.
+    Never raises; returns how many were open."""
+    keys = [status_dedup_key(service_id)]
+    if sla:
+        keys += [sla_dedup_key(service_id, metric) for metric in _SLA_VALUE]
+    resolved = 0
+    for key in keys:
+        try:
+            resolved += await db.resolve_monitoring_alerts(key, resolved_by, notify=notify)
+        except Exception as exc:  # noqa: BLE001 - retried at the next change
+            LOGGER.warning("service %s: resolving %s failed: %s", service_id, key, type(exc).__name__)
+    return resolved
 
 
 # ── Availability ─────────────────────────────────────────────────────────────
@@ -193,6 +224,10 @@ async def _send_status_alert(service: dict, status: str) -> None:
     names = ", ".join(_member_label(m) for m in down[:5])
     more = f" and {len(down) - 5} more" if len(down) > 5 else ""
     message = f"Service '{service['name']}' is {status}" + (f": {names}{more} down" if names else "")
+    if status == "down":
+        # One open status alert per service: the degraded warning (if open)
+        # makes way for the critical one, which notifies as a new alert.
+        await db.resolve_monitoring_alerts(status_dedup_key(int(service["id"])), WORSENED_RESOLVED_BY, notify=False)
     await deliver_alert(
         host_id=None,
         name=str(service["name"]),
@@ -201,6 +236,9 @@ async def _send_status_alert(service: dict, status: str) -> None:
         message=message,
         severity=severity,
         dedup_key=status_dedup_key(int(service["id"])),
+        subject_kind=SUBJECT_KIND,
+        subject_ref=str(int(service["id"])),
+        subject_name=str(service["name"]),
     )
 
 
@@ -221,6 +259,17 @@ async def _evaluate_sla(services: list[dict], now: datetime) -> int:
         if service.get("enabled"):
             by_window.setdefault(int(service["sla"].get("window_days") or svc.DEFAULT_WINDOW_DAYS), []).append(service)
     alerts = 0
+    # The open (or held) service SLA alerts, read once: what met or a
+    # removed target has to resolve.
+    open_keys = (
+        {
+            k
+            for k in await db.list_open_monitoring_alert_keys(None, alert_type=SLA_ALERT_TYPE, include_held=True)
+            if k.startswith("service:")
+        }
+        if by_window
+        else set()
+    )
     for days, group in by_window.items():
         availability = await _availability(group, days, now)
         for service in group:
@@ -232,14 +281,26 @@ async def _evaluate_sla(services: list[dict], now: datetime) -> int:
             result: dict[str, dict[str, Any]] = {}
             for metric, (target_key, warning_key) in _SLA_VALUE.items():
                 target, warning = service["sla"].get(target_key), service["sla"].get(warning_key)
+                before = str((previous.get(metric) or {}).get("status") or "no_data")
+                key = sla_dedup_key(int(service["id"]), metric)
                 if target is None or warning is None:
                     result[metric] = {"status": "no_data", "value": None}
+                    if key in open_keys:
+                        # The target was removed: no recovery, no notice.
+                        await db.resolve_monitoring_alerts(key, TARGET_REMOVED_RESOLVED_BY, notify=False)
                     continue
                 value = values[metric]
                 status = classify_sla_value(metric, value, float(target), float(warning))
                 result[metric] = {"status": status, "value": value}
-                before = str((previous.get(metric) or {}).get("status") or "no_data")
-                if status in ("warn", "breach") and value is not None and _SLA_RANK[status] > _SLA_RANK.get(before, 0):
+                if status == "met" and key in open_keys:
+                    # Met again: the open SLA alert resolves, with its recovery notice.
+                    await db.resolve_monitoring_alerts(key, SLA_MET_RESOLVED_BY)
+                if (
+                    status in ("warn", "breach")
+                    and value is not None
+                    and _SLA_RANK[status] > _SLA_RANK.get(before, 0)
+                    and not await alert_suppressed(None, f"sla_{metric}")
+                ):
                     target_row = {
                         "name": service["name"],
                         "metric": metric,
@@ -258,6 +319,10 @@ async def _evaluate_sla(services: list[dict], now: datetime) -> int:
                             dedup_key=sla_dedup_key(int(service["id"]), metric),
                             value=float(value),
                             threshold=float(warning) if status == "breach" else float(target),
+                            subject_kind=SUBJECT_KIND,
+                            subject_ref=str(int(service["id"])),
+                            subject_name=str(service["name"]),
+                            escalate=True,
                         )
                         alerts += 1
                     except Exception as exc:  # noqa: BLE001 - one failed alert must not stop the pass
@@ -302,7 +367,11 @@ async def evaluate_services(
         level = svc.ALERT_LEVELS.get(status, 0)
         stored_level = int(service.get("alert_level") or 0)
         new_level: int | None = None
-        if level > stored_level:
+        if level > stored_level and await alert_suppressed(None, f"service_{status}"):
+            # Silenced: the level is not stored, so the alert is sent at the
+            # first pass after the suppression ends if the status lasts.
+            pass
+        elif level > stored_level:
             try:
                 await _send_status_alert(service, status)
                 sent += 1
@@ -311,6 +380,16 @@ async def evaluate_services(
                 LOGGER.warning("service %s: status alert failed: %s", service["id"], type(exc).__name__)
         elif level < stored_level:
             new_level = level
+            if level == 0:
+                # Back up: the status alert resolves with its recovery
+                # notice. Unknown (disabled, no member data) is no recovery:
+                # its alerts resolve without one.
+                if status == "up":
+                    await _resolve_alerts(int(service["id"]), RECOVERED_BY, notify=True, sla=False)
+                else:
+                    await _resolve_alerts(
+                        int(service["id"]), UNKNOWN_RESOLVED_BY, notify=False, sla=not service.get("enabled")
+                    )
         if status == service.get("status") and not updates and new_level is None:
             continue
         if await db.apply_service_evaluation(int(service["id"]), status, updates, now, alert_level=new_level):
@@ -367,18 +446,39 @@ def _within(hosts: list[int | None], allowed: frozenset[int] | None) -> bool:
     return bool(hosts) and all(h is not None and h in allowed for h in hosts)
 
 
+def service_readable(service: dict, allowed: frozenset[int] | None) -> bool:
+    """Whether a caller who reads ``allowed`` hosts (None: every host) may
+    read the service: every member placed on a host they read."""
+    return _within(_member_hosts(service), allowed)
+
+
 async def _visible(request: Request, services: list[dict]) -> list[dict]:
     allowed = await readable_host_ids(request)
-    return [s for s in services if _within(_member_hosts(s), allowed)]
+    return [s for s in services if service_readable(s, allowed)]
 
 
-async def _require_service(request: Request, service_id: int, *, write: bool = False) -> dict:
+async def _require_service(
+    request: Request, service_id: int, *, write: bool = False, not_found: str = NOT_FOUND
+) -> dict:
     service = await db.get_service(service_id)
     if service is None or not _within(_member_hosts(service), await readable_host_ids(request)):
-        raise HTTPException(status_code=404, detail=NOT_FOUND)
+        raise HTTPException(status_code=404, detail=not_found)
     if write and not _within(_member_hosts(service), await readable_host_ids(request, write=True)):
         raise HTTPException(status_code=403, detail=READ_ONLY_DETAIL)
     return service
+
+
+async def require_alert_service(request: Request, subject_ref: str, *, not_found: str, write: bool = False) -> None:
+    """For an alert about a service (``subject_kind`` ``service``, ref its
+    id): 404 ``not_found`` unless the caller reads the service (every
+    member on a readable host), 403 on ``write`` unless they change it.
+    Nothing is read for an unrestricted caller (``readable_host_ids`` None)."""
+    if await readable_host_ids(request) is None:
+        return
+    ref = str(subject_ref or "")
+    if not ref.isdigit():
+        raise HTTPException(status_code=404, detail=not_found)
+    await _require_service(request, int(ref), write=write, not_found=not_found)
 
 
 async def _check_members(request: Request, members: list[dict]) -> None:
@@ -505,6 +605,7 @@ async def update_service(request: Request, service_id: int, body: Any = Body(def
 async def delete_service(request: Request, service_id: int):
     current = await _require_service(request, service_id, write=True)
     await db.delete_service(service_id)
+    await _resolve_alerts(service_id, DELETED_RESOLVED_BY, notify=False)
     await _audit(
         "monitoring",
         "service.deleted",

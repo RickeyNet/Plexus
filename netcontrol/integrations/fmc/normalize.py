@@ -153,14 +153,34 @@ def _first(item: dict, *keys: str) -> Any:
     return None
 
 
+# The spellings of a session's assigned (tunnel) address: ``Assigned IP`` and
+# ``Assigned IPv6`` of ``show vpn-sessiondb detail`` (``sessions.py``), the
+# ``assignedIpV4`` / ``assignedIpV6`` of Cisco's RaVpnSession schema (Security
+# Cloud Control), and the other spellings ``health/ravpnsessions`` was seen
+# with. ``clientIp`` and ``vpnIp`` are not among them: undocumented, either
+# could be the client's own address.
+ASSIGNED_IPV4_KEYS = ("assignedIp", "assignedIpv4", "assignedIpV4", "assignedIpv4Address", "assignedIPv4")
+ASSIGNED_IPV6_KEYS = ("assignedIpv6", "assignedIpV6", "assignedIpv6Address", "assignedIPv6")
+
+
+def assigned_addresses(session: dict) -> list[str]:
+    """The addresses a remote access session was assigned (its IPv4, then
+    its IPv6 tunnel address), each only when it is an address (the CLI says
+    ``none`` for a session without IPv6)."""
+    found: list[str] = []
+    for keys in (ASSIGNED_IPV4_KEYS, ASSIGNED_IPV6_KEYS):
+        text = _text(_first(session, *keys))
+        if _is_ip(text):
+            found.append(text)
+    return found
+
+
 def session_fields(session: dict) -> dict[str, str]:
     """What one remote access session says, read from the spellings of
     ``health/ravpnsessions`` and of a parsed ``show vpn-sessiondb``."""
     return {
         "user": _name(_first(session, "username", "userName", "user")),
-        "assigned_ip": _text(
-            _first(session, "assignedIp", "assignedIpv4", "assignedIpv4Address", "assignedIPv4", "clientIp", "vpnIp")
-        ),
+        "assigned_ip": _text(_first(session, *ASSIGNED_IPV4_KEYS, "clientIp", "vpnIp")),
         "public_ip": _text(_first(session, "publicIp", "publicIpAddress", "publicIpv4", "remoteIp", "clientPublicIp")),
         "profile": _name(_first(session, "connectionProfile", "tunnelGroup", "connectionProfileName")),
         "group_policy": _name(_first(session, "groupPolicy", "groupPolicyName")),

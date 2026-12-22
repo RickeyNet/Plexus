@@ -96,6 +96,14 @@ proxy resolves it).
 Meraki data appears when the group filter is **All groups** (Meraki devices
 belong to no inventory group).
 
+- The **Tidy tree** looks like the HTML export. Each site is a box with a
+  status dot (its worst device) and its name, and links are straight lines:
+  CDP and LLDP alike, a thicker blue one for a stack, dashed for WAN uplinks
+  and VPN tunnels. What it shows depends on the zoom: at 22% and less each
+  device is a status dot and only VPN tunnels are drawn (a search or path
+  highlight brings the links back); names appear above 42%, the model and
+  address under them above 80%, and, with **View > Labels** on, port names
+  above 105%.
 - The map opens in the **Tidy tree** layout, top to bottom. Each source is
   a region of its own, framed and titled, side by side from left to right: the
   inventory, then Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, AWS, Azure and GCP. Links between
@@ -278,12 +286,21 @@ it reads without colour:
 | Red dotted link, `[DOWN]` in its label | An end of the link read down (oper down, not admin down) at its last poll |
 | Wider link, `[CRITICAL]` in its label | An end of the link is a critical interface |
 
-Clicking the alert pill or the down / unreachable mark opens **Monitoring >
-Alerts** filtered to that host (`/monitoring/alerts?host=<id>`, acknowledged
-alerts included). The details pane of a node starts with the same state,
-one line per fact, and an **Open the alerts of this device** link; for an
-integration device the link opens its source's problems on **Monitoring >
-Availability**. A link's tooltip lists its down and critical interfaces and
+Clicking the down / unreachable mark opens the host's device page, whose
+health header lists every reason it is flagged; for an integration device it
+opens the device's view on **Monitoring > Availability & SLA >
+Integrations** (state, why, history, alerts). Clicking the alert pill opens
+**Monitoring > Alerts** filtered to that host (`/monitoring/alerts?host=<id>`,
+acknowledged alerts included). The details pane of a node starts with the
+same state, one line per fact, an **Open the device page: why it is flagged**
+link (for an integration device, a link to its view) and an **Open the
+alerts of this device** link; for an integration device the second link
+opens its source's problems on **Monitoring > Availability & SLA >
+Integrations**. The pane's title and **Status** of an inventory device open
+its device page; a device only an integration knows has a link to its view
+under the title. In **Link details**, each inventory end opens its device
+page and each port its interface detail; so does a port on the pane's
+**Interfaces** and **Errors** tabs. A link's tooltip lists its down and critical interfaces and
 its open per-interface alerts (critical interface down, per-interface rules).
 The legend shows each mark while the overlay is on.
 
@@ -307,7 +324,10 @@ ports, SVIs, routing and stack membership; all devices show LLDP/CDP
 neighbors. Use the filter box to narrow long tables. Tables wider than the
 panel scroll sideways (the scrollbar stays visible), the panel's left edge can
 be dragged to widen it (double-click the edge to reset; the width is
-remembered), and **Expand** opens the tab in a large modal.
+remembered), and **Expand** opens the tab in a large modal. Press Escape to
+return to **Expand**; the details keep the filter you entered in the modal.
+For a device that is only in Meraki, the link above the tabs opens its state,
+reason and history under **Monitoring > Availability & SLA > Integrations**.
 
 ### Search
 
@@ -334,9 +354,10 @@ forwarding and ARP tables.
 ### MAC addresses
 
 Every collection also records the clients Meraki saw in the previous day
-(MAC, IP, VLAN, port or SSID, client name, manufacturer, and the Meraki
-device each was last seen on) in Plexus's MAC tracking, next to the
-forwarding tables Plexus polls from inventory switches. One search covers
+(MAC, IPv4 address, global IPv6 address, VLAN, port or SSID, client name,
+manufacturer, and the Meraki device each was last seen on) in Plexus's MAC
+tracking, next to the forwarding tables Plexus polls from inventory
+switches. A client's link-local IPv6 address is not kept. One search covers
 both:
 
 - **Find MAC/IP/VLAN** on the Topology page lists matches from inventory
@@ -344,8 +365,10 @@ both:
 - **Network Tools > MAC / ARP Tracking** lists the same results in a table;
   Meraki clients are marked **Meraki** and show their network. A MAC can be
   typed in any format (`aa:bb:cc:dd:ee:ff`, `aabb.ccdd.eeff`, or a fragment
-  of six or more hex digits); Meraki clients are also found by client name
-  or device name.
+  of six or more hex digits); Meraki clients are also found by client name,
+  device name or IPv6 address (a whole one in any spelling, or a part of
+  one). The table's **IP Address** column shows a client's IPv4 address;
+  the search API's Meraki rows carry the IPv6 address as `ip6_address`.
 
 A client keeps its first-seen and last-seen times across collections and
 stays searchable after it drops out of Meraki's one-day window or its
@@ -353,7 +376,13 @@ snapshot is deleted. It is removed with its organization, or by the MAC
 tracking cleanup once it has not been seen for the chosen number of days.
 Meraki clients are refreshed only by a Meraki collection (**Collect Now** on
 the MAC tracking page polls inventory switches), need the **Clients (MAC /
-IP)** collection option (on by default), and have no move history.
+IP)** collection option (on by default), and have no move history. IPAM
+counts their addresses as in use (see
+[Addresses in use in IPAM](#addresses-in-use-in-ipam)).
+
+The demo organization's clients are last seen at the time it is loaded or
+refreshed (**Load Sample**); nothing collects it afterwards, so load it
+again to make them fresh.
 
 ### IPAM
 
@@ -382,17 +411,112 @@ site's **VPN address pools** table, named as the VPN status names it, else
 single LAN) and static routes collected; an appliance in passthrough mode (a
 VPN concentrator) lists the local networks it is given, so it has no pools.
 
+A VLAN with a **VPN NAT subnet** (VPN subnet translation) keeps its own
+range local and advertises the translated range into AutoVPN. IPAM lists the
+translated range as a subnet of the site too ("VPN NAT of VLAN 10 Data
+(192.0.2.0/26)"), so it counts as address space in use; the VLAN's own range
+counts as local. Path Mode applies the translation on traffic that leaves
+over AutoVPN (see [path-trace.md](path-trace.md#nat)).
+
+Whether a site advertises a range into AutoVPN (its reach: routed, local,
+VPN NAT or unknown) is read from the site's **VPN local subnets**: the local
+networks of its Site-to-site VPN settings, each with its **In VPN** setting,
+and the subnets its VPN status reports exported. Each VLAN, single LAN,
+static route and switch SVI of the site is checked against that list:
+
+- A site whose site-to-site VPN is off (mode none) advertises nothing, so
+  every range it holds is local.
+- Otherwise the most specific local network that holds the range decides:
+  the range itself, or a larger network around it. When the MX advertises
+  a static route for 198.51.100.0/24 to an L3 switch, the switch's SVIs
+  198.51.100.0/26 and 198.51.100.64/26 are routed. A VLAN left out of the
+  VPN by its own row stays local, even inside a larger advertised network.
+- A range no local network holds is not advertised, so it is local (a
+  switch SVI the MX has no route for). A static route no local network
+  holds keeps its own **In VPN** setting.
+
+A site with no local networks to read (its VPN settings were not collected
+and its VPN status lists none) keeps its ranges unknown until a reach rule
+says (see [ipam.md](ipam.md#reach-rules)). A site whose VPN is off shows
+**Site-to-site VPN** with **Mode** none in its details; a collection made
+before Plexus recorded that leaves such a site unknown until the next
+collection.
+
 **Overlapping Ranges** lists every range two sites both hold, or a site holds
-inside a VPC or VNet of Cloud Visibility: the same subnet, or one inside the
-other. A pair whose two sides are both advertised into the VPN is a **VPN
-conflict**, the usual AutoVPN problem where two branches use the same user
-VLAN and traffic for it reaches the wrong site; the summary card turns red
-when there is one. Static routes and the subnets behind non-Meraki VPN peers
-are not checked, since a hub's summary route legitimately covers
-its spokes, and the same range listed twice by one site (its VLAN and the L3
-switch's SVI) is not a pair. Subnets in the overlap list carry an **N
-overlaps** badge in the subnet table. The first 500 pairs are returned
-(`overlaps`, VPN conflicts first); `summary.overlap_count` has the total.
+inside a VPC or VNet of Cloud Visibility, by whether each site advertises its
+range into the VPN (its reach, read as above; see
+[ipam.md](ipam.md#overlapping-ranges)). Branches built from one template
+reuse the same VLAN ranges at every site: a range each of them keeps local
+is one **Shared local** entry, template reuse and not a finding. Two sites
+advertising the same range is a **VPN conflict**, the usual AutoVPN problem
+where traffic for it reaches the wrong site; the summary card turns red when
+there is one. One site advertising a range that others keep local is
+**Shadowed**: the sites that keep it local can't reach it there. A range
+whose VPN participation is not known is an **Overlap** until a reach rule
+says. Static routes and the subnets behind non-Meraki VPN peers are not
+checked, since a hub's summary route legitimately covers its spokes, and the
+same range listed twice by one site (its VLAN and the L3 switch's SVI) is
+one holder. Subnets with a finding carry an **N overlaps** badge in the
+subnet table, and a range several sites hold a reach badge (**local at 38 ·
+routed at 2**). Each shared range is one entry of `range_groups`; the first
+500 nested pairs are in `overlaps`, VPN conflicts first;
+`summary.overlap_count` counts the findings.
+
+### Addresses in use in IPAM
+
+The addresses of every client a collection stores (see
+[MAC addresses](#mac-addresses); the **Clients (MAC / IP)** option, on by
+default), its IPv4 address and its global IPv6 address, are addresses seen
+in IPAM for 7 days after the time Meraki last saw it, whatever its status,
+in the global table (a client has no VRF). So a VLAN's subnet
+counts the addresses its clients use even when no inventory device's ARP
+table holds them (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+In the subnet drill-down an address nothing else saw reads
+"(Meraki client)", a row nothing records is named after the client's name,
+and users who also have the `mac-tracking` feature see the Meraki device
+and port (or SSID) Meraki last saw the client on, unless an inventory
+switch learned its MAC. A dual-stack client is two seen addresses, one in
+its IPv4 subnet and one in its IPv6 subnet, with the same name, MAC and
+device. The same address in several networks or organizations is one seen
+address, named by the client Meraki saw last. Users limited to some
+inventory groups do not get them. A client's link-local IPv6 address is not
+stored, so it is never counted.
+
+The Dashboard API does not list who is connected to an MX's Client VPN or
+AnyConnect VPN, but the network's client list holds those clients, with
+the address the MX gave them (Meraki's *Verifying a Successful Client VPN
+Connection*). So each collection that read the clients of a network with a
+client VPN pool (see [IPAM](#ipam)) also tells IPAM which pool addresses
+are in use: every client the list marks *Online* whose address lies in one
+of the network's client VPN pools is an *active* lease of a DHCP server
+named after the source, *<source name> (Meraki)*, on the IPAM page's
+**DHCP Servers** list (provider **Meraki**), named after the client's
+description, with its user (else its description, else its MAC) and MAC.
+The first such collection creates the server and every one replaces its
+leases; it cannot be synced or added by hand.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder: "Meraki remote user" with the user, such as "Meraki
+remote user alex@example.com". Each IPv4 client VPN pool of a network whose
+clients were read is a scope of the server (the pool's network less its
+network and broadcast addresses, used = the online clients in it), which
+[DHCP pool utilization](monitoring.md#dhcp-pool-utilization) tracks and
+alerts on. The site's **IPAM addresses in use** section says what the
+collection stored.
+
+Nothing changes when no network with a client VPN pool had its clients read
+(the **Clients (MAC / IP)** option off, or the calls refused), or the
+organization has no client VPN pool. Disable the server in IPAM to stop
+storing them. Deleting the source keeps the server and its leases; delete
+it from IPAM. The sample organization stores nothing.
+
+Not checked against a live organization: nothing in a client's record
+marks it as a client VPN client (its `recentDeviceConnection` is *Wired* or
+*Wireless*), so a client is taken as one by its address, and an *Online*
+status is taken to mean it still holds that address. A client VPN subnet
+two networks both use counts for the first only.
 
 ### Software versions
 
@@ -419,12 +543,17 @@ security advisories. See [software-versions.md](software-versions.md).
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
 | Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
-| MR access points: clients online now, channel utilization per band over the last hour (option *Wireless*, `include_wireless`) | Organization wireless clients overview and channel utilization by device, two calls (see [below](#wireless-access-points)) |
+| MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one; failed client connections of each wireless network (with *Clients* on too) (see [below](#wireless-access-points)) |
 | DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |
 
 Meraki has no API for an appliance's live routing table, so the *Effective
 routes (derived)* table is assembled from the sources above and labelled as
 derived.
+
+The [AP planner](ap-planner.md) import reads one network's floor plans, AP
+map positions and radios when you start it, not during collection; its
+Dashboard API reads and scopes are listed under
+[Dashboard API reads](ap-planner.md#dashboard-api-reads).
 
 ### SSH and SNMP data
 
@@ -632,11 +761,16 @@ Every stored collection of a Meraki organization, Cato account, Cisco FMC,
 Palo Alto Panorama, Appgate SDP collective or OPNsense firewall, and every AWS, Azure or GCP
 discovery (scheduled or **Discover**), also records the state of what it
 reports, so devices Plexus knows only through an API get uptime and outage
-history like polled hosts. The results are under **Monitoring > Availability >
-Integrations and cloud**, filtered by source, organization and type, over the
-period picked at the top of the tab.
+history like polled devices. The results are under **Monitoring > Availability & SLA >
+Integrations**, filtered by source, organization and type, over its own
+**Period**. The table also filters by state and has a **Search** box that
+matches the name, site or organization, in any case; the period's
+**Outages** are under it. A row opens the entity view: why it is in its
+state, its outages and state changes, measurements, mute, alerts and the
+inventory device it matches (see [Availability](monitoring.md#availability)).
+On screen each row is named by its type (device, site, uplink, tunnel...).
 
-Each entity is `up`, `degraded`, `down` or `unknown`:
+Each one is `up`, `degraded`, `down` or `unknown`:
 
 | Snapshot status | State |
 |---|---|
@@ -715,8 +849,7 @@ changed on the dashboard), a time series of `lossPercent` (percent) and
   derive one: a jitter target is *no data* for a Meraki uplink.
 
 The newest window also shows in the WAN address's details (*Loss /
-latency*), and the history in **Monitoring > Availability > Integrations
-and cloud** (the chart button of the uplink). A refused or failed call is
+latency*), and the history in **Monitoring > Availability & SLA > Integrations** (the chart button of the uplink). A refused or failed call is
 one collection warning (scope *uplink metrics*) and the rest of the
 collection is kept; a refused first window costs one call, not one per
 window. A source collected less often than every 6 hours keeps a gap
@@ -765,7 +898,8 @@ organization.
 
 With the **Wireless** option (`include_wireless`, on by default) and at
 least one MR (or CW) access point in the organization, each collection
-makes two more organization calls, never one per AP:
+makes six more organization calls and one per network with an RF profile
+in use, never one per AP:
 
 - `GET /organizations/{organizationId}/wireless/clients/overview/byDevice`
   (`getOrganizationWirelessClientsOverviewByDevice`, `perPage` 1000):
@@ -774,10 +908,55 @@ makes two more organization calls, never one per AP:
   (`getOrganizationWirelessDevicesChannelUtilizationByDevice`, `perPage`
   1000, `timespan` 3600, `interval` 3600): per AP and band (`2.4`, `5`,
   `6`) the Wi-Fi, non-Wi-Fi and total utilization in percent, averaged
-  over the last hour.
+  over the last hour;
+- `GET /organizations/{organizationId}/wireless/radio/overrides/byDevice`
+  (`getOrganizationWirelessRadioOverridesByDevice`, `perPage` 100, so one
+  call per 100 APs): per AP the radios a person set to **Off** on the
+  dashboard (**Wireless > Radio settings**). The utilization call lists
+  such a band like any other; with this one it shows as off;
+- `GET /organizations/{organizationId}/wireless/radio/statuses/byDevice`
+  (`getOrganizationWirelessRadioStatusesByDevice`, **beta**, `perPage`
+  1000): per AP the `status` of each radio. A band whose radios all read
+  `DOWN_ADMIN`, `DOWN_AUTO`, `DOWN_FAILURE` or `NO_SSID` shows as off. An
+  organization without early API access refuses this call, which is no
+  collection warning: its radios that are down then show as before;
+- `GET /organizations/{organizationId}/wireless/devices/signalQuality/byClient`
+  (`getOrganizationWirelessDevicesSignalQualityByClient`, **beta**, `perPage`
+  1000, `timespan` 3600): per wireless client its `rssi` (dBm, averaged over
+  the last hour), joined to the client by network and MAC. The client list
+  has no signal, so this feeds the wireless client search
+  (`GET /api/monitoring/wireless/clients`); a client missing from it, or an
+  organization without early API access (refused, no collection warning),
+  has an unknown signal;
+- `GET /networks/{networkId}/wireless/failedConnections`
+  (`getNetworkWirelessFailedConnections`, `timespan` 86400), one call per
+  wireless network when the source also collects clients: per failed
+  connection the client MAC, the step (association, authentication, DHCP) and
+  its type, counted per client for the wireless client search. A network
+  whose read fails has unknown failures, never zero;
+- `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice`
+  (`getOrganizationWirelessRfProfilesAssignmentsByDevice`, `perPage`
+  1000): the RF profile of each AP, and then for each network where an AP
+  is on one, `GET /networks/{networkId}/wireless/rfProfiles`
+  (`getNetworkWirelessRfProfiles`, `includeTemplateProfiles` true).
 
-Both need the `wireless:telemetry:read` scope (any API key with read
-access). A refused call is one collection warning (scope *org*). Each AP
+A band the utilization call lists shows as off when the AP's RF profile
+turns it off:
+
+| RF profile | Bands that are off |
+|---|---|
+| `transmission.enabled` false | all |
+| Band selection for all SSIDs (`bandSelectionType` `ap`) | the ones not in `apBandSettings.bands.enabled`; without that list, the ones `bandOperationMode` (`2.4ghz`, `5ghz`, `6ghz`) leaves out |
+| Band selection per SSID (`bandSelectionType` `ssid`) | the ones no enabled SSID of the network is on, by its `perSsidSettings` |
+
+A built-in (basic) profile is not in the list and turns no band off; an
+SSID limited to some APs by tag counts for all of them.
+
+The clients, the failed connections, the utilization and the radio statuses need the
+`wireless:telemetry:read` scope and the RF profiles `wireless:config:read`
+(any API key with read access); the reference names none for the
+overrides. A refused call, but for the beta one, is one collection
+warning (scope *org*, or the network). Each AP
 is kept with its device status (online / alerting: joined, offline: down,
 dormant: unknown), clients and the total utilization of each band under
 Monitoring > [Wireless](monitoring.md#wireless-access-points), with a
@@ -799,7 +978,7 @@ connections (site-to-site, VNet-to-VNet, ExpressRoute) and ExpressRoute
 circuits from Azure Monitor
 ([Azure](azure-topology.md#gateway-connection-and-expressroute-traffic)).
 Each is stored like the buckets above (five minutes, each once) and shows
-under **Monitoring > Availability > Integrations and cloud** with the
+under **Monitoring > Availability & SLA > Integrations** with the
 average traffic and the chart. Neither cloud reports a latency, jitter or
 loss for these connections.
 
@@ -879,8 +1058,10 @@ How it behaves:
   is first seen. A worse tier replaces the open alert of the tier before
   it, and a renewal (a better tier) resolves its open expiry alerts;
   see [OPNsense certificates](opnsense-topology.md#certificates).
-- Transitions older than the monitoring retention (`retention_days`) are
-  deleted, and so are entities no collection has reported for that long.
+- Transitions are kept for the SLA retention (`sla_retention_days`,
+  default 400), as a device's, so a 365-day SLA covers the whole year;
+  entities no collection has reported for the monitoring retention
+  (`retention_days`) are deleted.
 - Collections are what drive it: AWS, Azure and GCP follow the cloud
   discovery schedule (hourly by default, when enabled under Cloud
   Visibility); Meraki, Cato, FMC, Panorama, Appgate and OPNsense follow the source
@@ -891,16 +1072,26 @@ API (needs `monitoring`): `GET /api/availability/topology/summary`,
 `GET /api/availability/topology/outages` and
 `GET /api/availability/topology/transitions`, each filtered by `provider`,
 `org_ref`, `entity_type` and `days` (1-365); outages and transitions also take
-`entity_id` and `limit`. AWS, Azure and GCP are `org_ref` -1, -2 and -3.
+`entity_id` and `limit`. Each outage says whether its entity is `muted`;
+`include_muted=false` leaves the outages of muted entities out before `limit`
+is applied (the default, `true`, lists them). AWS, Azure and GCP are
+`org_ref` -1, -2 and -3.
 Mutes: `GET` and `POST /api/availability/topology/mutes` and
-`DELETE /api/availability/topology/mutes/{id}`.
+`DELETE /api/availability/topology/mutes/{id}` for one at a time.
+`POST /api/availability/topology/mutes/bulk` mutes 1 to 500 entities with one
+`reason` (`entities`, each with `provider`, `org_ref`, `entity_type` and
+`entity_id`): all of them or, on an error, none. An entity that is already muted is
+skipped, keeping its reason and author; each returned mute has `created`, false for
+a skipped one.
+`POST /api/availability/topology/mutes/bulk-delete` deletes 1 to 500 mutes by
+`ids`; an id already gone is skipped.
 
 ### Muting
 
 Some entities are down on purpose: a site that is not installed yet, an
 appliance being decommissioned. Mute them so they stop showing as problems.
 **Mute** is on each row of the Dashboard's **Integrations and cloud** list and
-of **Monitoring > Availability > Integrations and cloud**. It asks what to
+of **Monitoring > Availability & SLA > Integrations**. It asks what to
 mute and for a reason:
 
 - **This device only** (or this uplink, tunnel and so on) mutes that entity.
@@ -910,7 +1101,11 @@ mute and for a reason:
 
 A mute has no expiry: it lasts until someone clicks **Unmute**, or until what
 it covers is removed at the source. It works the same for every source type.
-Anyone with the `monitoring` feature can mute and unmute; both are audited
+Anyone with the `monitoring` feature sees the mutes; muting and unmuting need
+`monitoring.write`, like acknowledging an alert. Without it, the **Mute** and
+**Unmute** buttons and the checkboxes are not shown. An account limited to
+selected inventory groups gets them only on the entities matched to a device
+it may change, and cannot remove a site mute. Both are audited
 (`monitoring` / `topology.muted`, `topology.unmuted`).
 
 While an entity is muted:
@@ -923,17 +1118,67 @@ While an entity is muted:
   availability tracker or by the [Meraki alerts](meraki-alerts.md);
 - open alerts on a matched inventory host are acknowledged as `muted` when
   the mute is created;
-- it is still listed under **Monitoring > Availability** with a **Muted**
+- it is still listed under **Monitoring > Availability & SLA > Integrations** with a **Muted**
   badge that shows the reason, who muted it and when; the **Muted** state
-  filter lists every muted entity. The stat tiles and the average uptime
-  leave muted entities out.
+  filter lists everything muted. The stat tiles and the average uptime
+  leave what is muted out;
+- its outages are left off the **Outages** table of **Integrations**
+  unless **Show muted** is ticked there; then they carry a **Muted**
+  badge. The **Site** column tells the networks apart.
 
 Unmuting sends nothing for what happened while muted: an entity that is
 still down shows on the Dashboard again at once, and notifies again only
 when it gets worse, or recovers and fails again.
 
+An uplink or tunnel that is muted because its device is muted has no mute of
+its own. **Unmute** on it removes the device's mute, which unmutes the device
+and its other uplinks and tunnels too; the confirmation names the device. To
+keep the device muted, leave it as it is.
+
 A site is matched by name, so a renamed site is no longer muted and shows
 again.
+
+#### Mute or unmute many rows
+
+On **Monitoring > Availability & SLA > Integrations**, the **Current
+state** table has a checkbox on each row. For example, a VPN peer *Partner VPN* is
+configured on one side only, so each of a few hundred branch networks has a
+tunnel to it that is down on purpose. To mute them all:
+
+1. Pick **Type** *Tunnel* and type `Partner VPN` in **Search**.
+2. Tick the checkbox in the table header. It selects every row listed, after
+   the source, organization, type, state and search filters. Click it again
+   to clear them. You can also tick rows one by one.
+3. Click **Mute selected** in the bar above the table, give a reason, and
+   click **Mute**.
+
+Each selected entity gets its own mute, as with **This tunnel only**; the
+rest of its site stays unmuted. Rows already muted are skipped, and the
+button says how many it mutes. With more than 500 to mute, the one reason
+and one click send them in requests of up to 500, one after the other. Each
+request is all or nothing: if one of its entities cannot be muted (it is no
+longer tracked, or you may not change it), that request mutes nothing and
+the dialog says why and how many were muted before it. While it works the
+button reads "Muting 500 of 1,200…". The ones already muted stay muted and
+leave the selection, so only the rows not yet muted stay ticked. The dialog
+says how many are done, and **Mute** again sends only the rest, so nothing
+is muted twice.
+
+**Unmute selected** removes the mutes of the selected rows that are muted,
+after a confirmation that says how many. When a site mute covers some of
+them, the confirmation names those sites: removing a site mute unmutes
+everything at that site, not only the rows selected. It names the devices
+too when some rows are muted through their device's mute.
+
+**Unmute selected** takes at most 500 mutes at a time. With more selected,
+the button is disabled and the bar says why: narrow the list with the
+filters or the search and do the rest in another round. Only the
+rows listed count: a row that a filter or the search hides is not muted or
+unmuted. Moving to another sub-tab clears the selection.
+
+The **Outages in the last N days** table under the list then no longer
+lists those tunnels. Tick **Show
+muted** to see their outages, marked **Muted**.
 
 ### Removed entities
 
@@ -941,7 +1186,7 @@ An entity that no longer exists at the source (a device removed from a
 Meraki network, a deleted site, a tunnel that was unconfigured) is deleted
 from availability tracking, together with its mute, at the first collection
 that no longer reports it. It disappears from the Dashboard and from
-**Monitoring > Availability**; an alert open on a matched inventory host is
+**Monitoring > Availability & SLA > Integrations**; an alert open on a matched inventory host is
 acknowledged as `auto-resolved`; no notification is sent. Its past
 transitions are kept until the retention cleanup. A site mute is deleted
 when the site itself is gone, not when the site merely has no devices.
@@ -1050,7 +1295,7 @@ it shows. The selector appears only when the export includes an integration.
 | `GET` | `/api/topology` | Topology graph; Meraki nodes carry `source: "meraki"` and a `meraki` reference |
 | `GET` | `/api/topology/search/deep?q=` | Search collected Meraki detail; returns node references and snippets |
 | `GET` | `/api/topology/export.html` | Interactive HTML map (`?group_id=`, `?download=1` to save, `?path=` the Path Mode picks and traffic as JSON, to embed the path and its traces, `?engine=0` to leave out the offline path tracer) |
-| `GET` | `/api/topology/path?source=&destination=` | Trace a flow hop by hop across every device on the map, request and replies. Optional `source_node`, `destination_node` (map node ids of the ends), `protocol` (`tcp`, `udp`, `icmp`, empty for any traffic) and `port`; see [path-trace.md](path-trace.md#api-reference) |
+| `GET` | `/api/topology/path?source=&destination=` | Trace a flow hop by hop across every device on the map, request and replies. Optional `source_node`, `destination_node` (map node ids of the ends), `protocol` (`tcp`, `udp`, `icmp`, empty for any traffic), `port`, `destination_app`, `source_user` (the user the flow is from) and `as_of` (a past date); see [path-trace.md](path-trace.md#api-reference) |
 | `GET` | `/api/topology/reachability?destination=` | Reachability sweep: the same trace from every source network the filters keep (`kinds`, `vlans`, `name`, `exclude`, `sites`, `within`, `in_vpn`, `sources`, `providers`), as JSON, a spreadsheet with fitted columns, a Summary tab of the counts by verdict and a tab per verdict (`format=xlsx`) or `format=csv` (the counts after the rows), a file download narrowed to one `verdict`; see [path-trace.md](path-trace.md#reachability-sweep) |
 | `GET` | `/api/sources/nodes?org_ref=&node_id=` | Detail sections for one Meraki node |
 | `GET` | `/api/sources` | List organizations and default collection options |

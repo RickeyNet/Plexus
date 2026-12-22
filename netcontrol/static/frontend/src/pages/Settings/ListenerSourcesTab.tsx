@@ -139,6 +139,7 @@ export function ListenerSourcesTab() {
           {rateField('syslog_rate_limit', 'Syslog')}
           {rateField('trap_rate_limit', 'SNMP traps')}
           {rateField('flow_rate_limit', 'NetFlow / IPFIX / sFlow')}
+          {rateField('telemetry_rate_limit', 'Streaming telemetry (messages)')}
         </SettingList>
       </SectionCard>
 

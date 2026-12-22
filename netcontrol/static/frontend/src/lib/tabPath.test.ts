@@ -79,6 +79,24 @@ describe('resolvePathTab', () => {
       redirect: { pathname: '/page/three', search: '' },
     });
   });
+  it('keeps the segment of a nested default tab that has sub-tab segments', () => {
+    const nested = { ...input, nested: ['one', 'three'] as const };
+    expect(resolvePathTab({ ...nested, pathname: '/page/one/sub' })).toEqual({ tab: 'one', redirect: null });
+    // Without a sub-tab segment the default tab is still canonical at the base path.
+    expect(resolvePathTab({ ...nested, pathname: '/page/one' })).toEqual({
+      tab: 'one',
+      redirect: { pathname: '/page', search: '' },
+    });
+  });
+  it('leaves a path outside its base to the page that owns it', () => {
+    // A sub-tab resolver (`/page/one/<sub>`) rendered at `/page`, where its
+    // parent tab is the page's default: the default sub-tab, no redirect.
+    const sub = { search: '', base: '/page/one', tabs: TABS, defaultTab: 'one' as T };
+    expect(resolvePathTab({ ...sub, pathname: '/page' })).toEqual({ tab: 'one', redirect: null });
+    expect(resolvePathTab({ ...sub, pathname: '/page', search: '?tab=two' })).toEqual({ tab: 'one', redirect: null });
+    expect(resolvePathTab({ ...sub, pathname: '/page/one' })).toEqual({ tab: 'one', redirect: null });
+    expect(resolvePathTab({ ...sub, pathname: '/page/one/two' })).toEqual({ tab: 'two', redirect: null });
+  });
   it('keeps the requested tab when nothing is allowed', () => {
     expect(resolvePathTab({ ...input, pathname: '/page/three', allowed: [] })).toEqual({
       tab: 'three',

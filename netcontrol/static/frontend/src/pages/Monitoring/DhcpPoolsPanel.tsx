@@ -1,8 +1,9 @@
 import { useId, useMemo, useState } from 'react';
 
-import { type DhcpPool, type DhcpPoolLevel, useDhcpPoolHistory, useDhcpPools } from '@/api/dhcpPools';
+import { type DhcpPool, type DhcpPoolThresholds, useDhcpPoolHistory, useDhcpPools } from '@/api/dhcpPools';
 import { Badge } from '@/components/Badge';
 import { DataTable } from '@/components/DataTable';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { ProgressBar } from '@/components/ProgressBar';
@@ -10,6 +11,7 @@ import { QueryError } from '@/components/QueryError';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
+import { useDetailParam, useParamFilter, useParamText } from '@/lib/useLinkedParam';
 
 import {
   DHCP_LEVEL_LABELS,
@@ -17,8 +19,11 @@ import {
   dhcpLevelCounts,
   dhcpLevelTone,
   dhcpPoolLabel,
+  dhcpPoolReason,
   dhcpPoolWhere,
   filterDhcpPools,
+  parseDhcpLevel,
+  parsePoolId,
 } from './dhcpPools';
 
 const HISTORY_RANGES = [
@@ -28,16 +33,18 @@ const HISTORY_RANGES = [
 ];
 
 /**
- * The DHCP pools, most used first, each with its level; a selected pool's
- * utilization history below. `hostId`: only that inventory host's pools (the
+ * The DHCP pools, most used first, each with its level and why; a selected
+ * pool's utilization history below, its URL `?pool=<id>`. `hostId`: only that inventory host's pools (the
  * device page), rendering nothing when it has none.
  */
 export function DhcpPoolsPanel({ hostId = null }: { hostId?: number | null }) {
   const fid = useId();
   const query = useDhcpPools(hostId);
-  const [text, setText] = useState('');
-  const [level, setLevel] = useState<DhcpPoolLevel | ''>('');
-  const [selected, setSelected] = useState<number | null>(null);
+  // Search and level live in the URL, so Back from a device page keeps them.
+  const [text, setText] = useParamText('dhcp_q');
+  const [levelParam, setLevel] = useParamFilter('dhcp_level', parseDhcpLevel);
+  const level = levelParam ?? '';
+  const { value: selected, open, close } = useDetailParam('pool', parsePoolId);
   const pools = useMemo(() => query.data?.pools ?? [], [query.data]);
   const shown = useMemo(() => filterDhcpPools(pools, text, level), [pools, text, level]);
   const counts = useMemo(() => dhcpLevelCounts(pools), [pools]);
@@ -74,7 +81,7 @@ export function DhcpPoolsPanel({ hostId = null }: { hostId?: number | null }) {
             id={`${fid}-level`}
             className="form-select"
             value={level}
-            onChange={(e) => setLevel(e.target.value as DhcpPoolLevel | '')}
+            onChange={(e) => setLevel(e.target.value || null)}
           >
             <option value="">All ({pools.length})</option>
             <option value="critical">Critical ({counts.critical})</option>
@@ -117,15 +124,22 @@ export function DhcpPoolsPanel({ hostId = null }: { hostId?: number | null }) {
                 key={p.id}
                 pool={p}
                 onDevice={onDevice}
+                thresholds={thresholds}
                 selected={p.id === selected}
-                onSelect={() => setSelected(p.id === selected ? null : p.id)}
+                onSelect={() => (p.id === selected ? close() : open(p.id))}
               />
             ))}
           </tbody>
         </DataTable>
       )}
 
-      {current && <PoolHistory pool={current} warning={thresholds?.warning_pct} />}
+      {current ? (
+        <PoolHistory pool={current} warning={thresholds?.warning_pct} />
+      ) : (
+        selected != null &&
+        query.data &&
+        !onDevice && <EmptyState compact message="That pool is gone" description="It is no longer read." />
+      )}
     </div>
   );
 }
@@ -133,23 +147,40 @@ export function DhcpPoolsPanel({ hostId = null }: { hostId?: number | null }) {
 function PoolRow({
   pool,
   onDevice,
+  thresholds,
   selected,
   onSelect,
 }: {
   pool: DhcpPool;
   onDevice: boolean;
+  thresholds: DhcpPoolThresholds | undefined;
   selected: boolean;
   onSelect: () => void;
 }) {
   const tone = dhcpLevelTone(pool.level);
+  const reason = dhcpPoolReason(pool, thresholds);
   return (
     <tr
+      className="row-clickable"
       {...clickableProps(onSelect, { role: null })}
       aria-selected={selected}
       style={{ cursor: 'pointer', background: selected ? 'var(--bg-secondary)' : undefined }}
     >
       <td title={pool.address_range || undefined}>{dhcpPoolLabel(pool)}</td>
-      {!onDevice && <td>{dhcpPoolWhere(pool) || '-'}</td>}
+      {!onDevice && (
+        <td onClick={(e) => e.stopPropagation()}>
+          {pool.host_id != null ? (
+            <>
+              <DeviceLink hostId={pool.host_id} name={pool.hostname || pool.device_name} />
+              {pool.site && pool.site !== (pool.hostname || pool.device_name) && (
+                <span className="text-muted"> · {pool.site}</span>
+              )}
+            </>
+          ) : (
+            dhcpPoolWhere(pool) || '-'
+          )}
+        </td>
+      )}
       <td>{pool.source_label}</td>
       <td>{pool.vlan || '-'}</td>
       <td style={{ textAlign: 'right' }}>
@@ -166,6 +197,11 @@ function PoolRow({
         <Badge tone={tone} solid={pool.level === 'critical'} size="sm">
           {DHCP_LEVEL_LABELS[pool.level] ?? pool.level}
         </Badge>
+        {reason && (
+          <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>
+            {reason}
+          </div>
+        )}
       </td>
       <td>{formatBackendDateTime(pool.last_seen_at)}</td>
     </tr>
@@ -209,7 +245,7 @@ function PoolHistory({ pool, warning }: { pool: DhcpPool; warning?: number }) {
       ) : points.length === 0 ? (
         <EmptyState compact message="No reads in this window." />
       ) : (
-        <TimeSeriesChart series={series} unit="%" yMin={0} yMax={100} height={220} threshold={threshold} />
+        <TimeSeriesChart series={series} downloadName={`DHCP utilization ${pool.hostname || pool.device_name} ${pool.pool_name}`} unit="%" yMin={0} yMax={100} height={220} threshold={threshold} />
       )}
     </div>
   );

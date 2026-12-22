@@ -1,15 +1,24 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import { useCertificateDetail, type Certificate } from '@/api/certificates';
 import { Badge } from '@/components/Badge';
 import { DataTable } from '@/components/DataTable';
 import { DefinitionList } from '@/components/DefinitionList';
+import { DeviceLink } from '@/components/DeviceLink';
+import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDate, formatBackendDateTime } from '@/lib/datetime';
+import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
 
 import {
+  CERT_PARAM,
+  certIdOfKey,
+  parseCertKey,
+  certificateAlertsLink,
+  certificateReasons,
   certificateWhere,
   daysLeftText,
   keyText,
@@ -19,15 +28,70 @@ import {
   trustText,
 } from './certificates';
 
-// One certificate: its fields, the chain the device sent, and the earlier
-// certificates it replaced. An OPNsense certificate (read only, no id) shows
-// what the list row has.
-export function CertificateDetailModal({ cert, onClose }: { cert: Certificate; onClose: () => void }) {
-  const detail = useCertificateDetail(cert.id);
-  const data = detail.data ?? null;
-  const c = data ?? cert;
+/**
+ * The detail of the certificate the URL names (`?cert=<key>`), or nothing.
+ * `lookup`: the certificates the page read, whose row shows while the detail
+ * loads (and is all there is of an OPNsense one). Close drops the parameter.
+ */
+export function CertificateDetailFromUrl({ lookup }: { lookup: readonly Certificate[] }) {
+  const [key] = useParamFilter(CERT_PARAM, parseCertKey);
+  const setParams = useSetParams();
+  if (key == null) return null;
+  return (
+    <CertificateDetailModal
+      key={key}
+      certKey={key}
+      initial={lookup.find((c) => c.key === key) ?? null}
+      onClose={() => setParams({ [CERT_PARAM]: null })}
+    />
+  );
+}
 
+// One certificate (its URL: `?cert=<key>` on the Certificates tab or the
+// device page): why it is flagged, its device and alerts, its fields, the
+// chain the device sent, and the earlier certificates it replaced. An
+// OPNsense certificate (read only, no id) shows what the list row has.
+// `initial`: the list row, shown while the detail loads.
+export function CertificateDetailModal({
+  certKey,
+  initial,
+  onClose,
+}: {
+  certKey: string;
+  initial?: Certificate | null;
+  onClose: () => void;
+}) {
+  const id = initial ? initial.id : certIdOfKey(certKey);
+  const detail = useCertificateDetail(id);
+  const data = detail.data ?? null;
+  const c: Certificate | null = data ?? initial ?? null;
+
+  if (!c) {
+    const footer = <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>;
+    return (
+      <Modal isOpen onClose={onClose} title="Certificate" size="medium" footer={footer}>
+        {id == null ? (
+          <EmptyState compact message="This certificate is no longer listed." />
+        ) : detail.isError ? (
+          <QueryError what="certificate" query={detail} />
+        ) : (
+          <LoadingState />
+        )}
+      </Modal>
+    );
+  }
+
+  const reasons = certificateReasons(c);
   const rows: [string, ReactNode][] = [
+    [
+      'Why',
+      reasons.length === 0 ? 'Nothing flagged.' : <div key="why">{reasons.map((line) => <div key={line}>{line}</div>)}</div>,
+    ],
+    [
+      'Device',
+      c.host_id != null ? <DeviceLink key="d" hostId={c.host_id} name={c.hostname} address={c.ip_address} /> : 'None (not on an inventory device)',
+    ],
+    ['Alerts', <Link key="a" to={certificateAlertsLink(c)}>{`Alerts of ${certificateWhere(c)}`}</Link>],
     ['Source', SOURCE_LABEL[c.source] ?? c.source],
     ['Expires', <span key="exp">{formatBackendDateTime(c.not_after)} <Badge tone={TIER_TONE[c.tier]} size="sm">{daysLeftText(c.days_left)}</Badge></span>],
   ];
@@ -56,12 +120,12 @@ export function CertificateDetailModal({ cert, onClose }: { cert: Certificate; o
   }
 
   return (
-    <Modal isOpen onClose={onClose} title={`Certificate ${certificateWhere(cert)}`} size="medium"
+    <Modal isOpen onClose={onClose} title={`Certificate ${certificateWhere(c)}`} size="medium"
       footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>}>
       <div className="stack">
         <DefinitionList rows={rows} label="Certificate" />
-        {cert.id != null && detail.isError && !data && <QueryError what="certificate" query={detail} />}
-        {cert.id != null && detail.isPending && <LoadingState />}
+        {id != null && detail.isError && !data && <QueryError what="certificate" query={detail} />}
+        {id != null && detail.isPending && <LoadingState />}
         {data && data.chain.length > 0 && (
           <section>
             <h3>Chain sent by the device</h3>

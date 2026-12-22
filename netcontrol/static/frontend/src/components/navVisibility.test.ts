@@ -103,13 +103,30 @@ describe('Monitoring Configure tab gate', () => {
   it('shows Configure with only the graph sub-tabs to a graph-templates-only user', () => {
     const c = ctx({ access: ['graph-templates'] });
     expect(isNavItemVisible(configure, c)).toBe(true);
-    expect(shownSubTabs(c)).toEqual(['graph-templates', 'host-templates', 'graph-trees']);
+    expect(shownSubTabs(c)).toEqual(['graphs']);
   });
 
   it('shows Configure with only the monitoring sub-tabs to a monitoring-only user', () => {
     const c = ctx({ access: ['monitoring'] });
     expect(isNavItemVisible(configure, c)).toBe(true);
-    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'syslog-rules', 'sla-targets', 'oid-profiles']);
+    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'sla-targets', 'oid-profiles']);
+  });
+
+  it('shows all five sub-tabs to a user with both features, in the target order', () => {
+    const c = ctx({ access: ['monitoring', 'graph-templates'] });
+    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'sla-targets', 'oid-profiles', 'graphs']);
+    expect(CONFIGURE_TABS.map((t) => t.label)).toEqual(['Rules', 'Suppressions', 'SLA Targets', 'OID Profiles', 'Graphs']);
+  });
+
+  it('hides a sub-tab whose feature an admin hid globally, even from an admin', () => {
+    expect(shownSubTabs(ctx({ isAdmin: true }))).toEqual(['rules', 'suppressions', 'sla-targets', 'oid-profiles', 'graphs']);
+    expect(shownSubTabs(ctx({ isAdmin: true, hidden: ['graph-templates'] }))).toEqual([
+      'rules',
+      'suppressions',
+      'sla-targets',
+      'oid-profiles',
+    ]);
+    expect(shownSubTabs(ctx({ isAdmin: true, hidden: ['monitoring'] }))).toEqual(['graphs']);
   });
 
   it('hides Configure when neither feature is available', () => {

@@ -8,8 +8,11 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 
 - `test_ansible_inventory.py`: Tests for the Ansible dynamic inventory provider.
 - `test_ansible_run_dirs.py`: Ansible run directories.
+- `test_availability_sla_export.py`: The Availability and SLA lists as CSV files: the same period, group and search as the lists, the caller's object scope, an empty result as…
+- `test_availability_state_index.py`: The newest availability state per entity is read from an index (``idx_avail_transitions_entity``, migration 0198), not by reading every tra…
 - `test_builtin_templates.py`: Tests for the config templates that ship with Plexus.
 - `test_compliance_bulk_assign.py`: Bulk compliance assignments of host profiles to inventory groups.
+- `test_compliance_checks.py`: The checks of ``config_check`` compliance rules (netcontrol.compliance_checks).
 - `test_compliance_export.py`: The host compliance export (netcontrol.compliance_report and ``GET /api/compliance/export``): the latest result per host and profile as a w…
 - `test_compliance_remediation.py`: Fixing failed host compliance rules (netcontrol.routes.compliance_remediation).
 - `test_compliance_rules.py`: Unit tests for compliance rule evaluation (netcontrol.routes.compliance).
@@ -26,6 +29,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_deployment_toctou.py`: Regression test for the execute_deployment TOCTOU.
 - `test_device_config.py`: The shared device configuration capture (``netcontrol.routes.device_config``): reuse of a recent backup, one stored row per configuration,…
 - `test_device_type_templates.py`: Device type component templates (migration 0110, ``netcontrol.component_templates``, ``routes.db.component_templates``): template validatio…
+- `test_discovery_crawl.py`: The CDP / LLDP discovery crawl (``netcontrol/discovery_crawl.py``, ``netcontrol/routes/discovery_crawl.py``, ``routes/db/discovery_crawl.py…
 - `test_discovery_scan_job.py`: Discovery-scan background job: launch, progress, result, and 404 polling.
 - `test_discovery_snmp_targets.py`: Discovery sends the group's SNMP config only to confirmed addresses.
 - `test_discovery_ssh_enrichment.py`: Discovery reads model, serial, version, hostname and device type over SSH ``show version`` (no SNMP needed), with the service credential by…
@@ -62,6 +66,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_template_resolution.py`: Tests for Phase 12 - per-device_type template resolution.
 - `test_topology_availability.py`: Tests for availability tracking of topology (API-collected) entities.
 - `test_upgrade_campaign_address_rule.py`: An upgrade campaign that runs later, or for someone other than its credential's owner, sends a personal credential only to an address an ad…
+- `test_upgrade_check.py`: tools/upgrade_check.py: the comparison of stored compliance rules with the built-in ones.
 - `test_upgrade_cli_validation.py`: Regression tests for _validate_cli_inputs (upgrades.py).
 - `test_upgrade_script.py`: deploy/upgrade.sh, run for real against a throwaway checkout.
 - `test_upgrades_activate_commit.py`: Regression guard for the activate-phase commit/verify contract.

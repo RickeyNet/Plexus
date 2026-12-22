@@ -18,6 +18,18 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 - `useCreateAuditOverride`: `POST /api/audit/overrides` → `netcontrol/routes/audit.py:create_audit_override` · used by `pages/Audit/Audit.tsx`
 - `useDeleteAuditOverride`: `DELETE /api/audit/overrides/{id}` → `netcontrol/routes/audit.py:delete_audit_override` · used by `pages/Audit/Audit.tsx`
 
+## netcontrol/static/frontend/src/api/commandRuns.ts
+
+- `useCommandCatalog`: `GET /api/command-runs/catalog` → `netcontrol/routes/command_runs.py:get_catalog` · used by `pages/Jobs/CommandRunView.tsx`, `pages/Jobs/CommandsTab.tsx`, `pages/Jobs/RunCommandsModal.tsx`
+- `useAlertCommands`: `GET /api/monitoring/alerts/{alertId}/commands` → `netcontrol/routes/alert_commands.py:get_alert_commands` · used by `pages/Monitoring/AlertCommands.tsx`
+- `useRunAlertCommands`: `POST /api/monitoring/alerts/{alertId}/commands` → `netcontrol/routes/alert_commands.py:run_alert_commands` · used by `pages/Monitoring/AlertCommands.tsx`
+- `useCommandRuns`: `GET /api/command-runs` → `netcontrol/routes/command_runs.py:list_runs` · used by `pages/Jobs/CommandsTab.tsx`
+- `useCommandRun`: `GET /api/command-runs/{id}` → `netcontrol/routes/command_runs.py:get_run` · used by `pages/Jobs/CommandRunView.tsx`
+- `useCommandRunOutput`: `GET /api/command-runs/{runId}/hosts/{runHostId}` → `netcontrol/routes/command_runs.py:get_run_host` · used by `pages/Jobs/CommandRunView.tsx`
+- `useCompareCommandRuns`: `GET /api/command-runs/{baseId}/compare/{otherId}` → `netcontrol/routes/command_runs.py:compare_runs` · used by `pages/Jobs/CommandRunCompare.tsx`
+- `useCompareCommandRunHost`: `GET /api/command-runs/{baseId}/compare/{otherId}/hosts/{hostId}` → `netcontrol/routes/command_runs.py:compare_run_host` · used by `pages/Jobs/CommandRunCompare.tsx`
+- `useStartCommandRun`: `POST /api/command-runs` → `netcontrol/routes/command_runs.py:start_run` · used by `pages/Jobs/RunCommandsModal.tsx`
+
 ## netcontrol/static/frontend/src/api/compliance.ts
 
 - Request helpers (the URL comes from the caller): `useScanJobPoll`
@@ -66,34 +78,3 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 - `useRemediateFinding`: `POST /api/compliance/remediate` → `netcontrol/routes/compliance_remediation.py:remediate_compliance_finding` · used by `pages/Compliance/FindingsModal.tsx`
 - `useBulkRemediate`: `POST /api/compliance/remediate-bulk` → `netcontrol/routes/compliance_remediation.py:remediate_bulk` · used by `pages/Compliance/FixAcrossDevices.tsx`
 - `useRemediationJob`: `GET /api/compliance/remediation-jobs/{jobId}` → `netcontrol/routes/compliance_remediation.py:get_remediation_job` · used by `pages/Compliance/FixAcrossDevices.tsx`
-
-## netcontrol/static/frontend/src/api/configuration.ts
-
-- `useConfigDriftSummary`: `GET /api/config-drift/summary` → `netcontrol/routes/config_drift.py:get_config_drift_summary` · used by `pages/Configuration/DriftTab.tsx`
-- `useConfigDriftEvents`: `GET /api/config-drift/events` → `netcontrol/routes/config_drift.py:list_config_drift_events` · used by `pages/Configuration/DriftTab.tsx`
-- `useConfigDriftEvent`: `GET /api/config-drift/events/{eventId}` → `netcontrol/routes/config_drift.py:get_config_drift_event` · used by `pages/Configuration/DriftEventLogModal.tsx`, `pages/Configuration/DriftTab.tsx`
-- `useConfigDriftEventHistory`: `GET /api/config-drift/events/{eventId}/history` → `netcontrol/routes/config_drift.py:get_config_drift_event_history` · used by `pages/Configuration/DriftEventLogModal.tsx`
-- `useConfigSnapshots`: `GET /api/config-drift/snapshots` → `netcontrol/routes/config_drift.py:list_config_snapshots`
-- `useConfigSnapshot`: `GET /api/config-drift/snapshots/{snapshotId}` → `netcontrol/routes/config_drift.py:get_config_snapshot`
-- `useConfigBackupSummary`: `GET /api/config-backups/summary` → `netcontrol/routes/config_backups.py:get_config_backup_summary` · used by `pages/Configuration/BackupsTab.tsx`, `pages/Dashboard/BackupStatusPanel.tsx`, `pages/Dashboard/useSetupGuide.ts`
-- `useConfigBackupPolicies`: `GET /api/config-backups/policies` → `netcontrol/routes/config_backups.py:list_config_backup_policies` · used by `pages/Configuration/BackupsTab.tsx`, `pages/Topology/ImportDevicesStep.tsx`
-- `useConfigBackups`: `GET /api/config-backups` → `netcontrol/routes/config_backups.py:list_config_backups` · used by `pages/Configuration/BackupsTab.tsx`
-- `useLatestConfigBackupsPerHost`: `GET /api/config-backups/latest-per-host` → `netcontrol/routes/config_backups.py:list_latest_config_backups_per_host` · used by `pages/Configuration/DevicesView.tsx`, `pages/Dashboard/BackupStatusPanel.tsx`, `pages/Dashboard/CriticalIssuesBanner.tsx`
-- `useConfigBackupDetail`: `GET /api/config-backups/{id}` → `netcontrol/routes/config_backups.py:get_config_backup_detail` · used by `pages/Configuration/BackupModal.tsx`, `pages/Topology/HostDataTabs.tsx`
-- `useConfigBackupDiff`: `GET /api/config-backups/{id}/diff` → `netcontrol/routes/config_backups.py:get_config_backup_diff` · used by `pages/Configuration/BackupModal.tsx`
-- `configBackupDownloadUrl`: `/api/config-backups/{id}/download` (link) → `netcontrol/routes/config_backups.py:download_config_backup` · used by `pages/Configuration/BackupsTab.tsx`
-- `configBackupBulkDownloadUrl`: `/api/config-backups/download` (link) → `netcontrol/routes/config_backups.py:download_config_backups_bulk` · used by `pages/Configuration/BackupsTab.tsx`
-- `useUpdateDriftEventStatus`: `PUT /api/config-drift/events/{id}/status` → `netcontrol/routes/config_drift.py:update_config_drift_event_status` · used by `pages/Configuration/DriftTab.tsx`
-- `useBulkAcceptDriftEvents`: `POST /api/config-drift/events/bulk-accept` → `netcontrol/routes/config_drift.py:bulk_accept_drift_events` · used by `pages/Configuration/DriftTab.tsx`
-- `useBulkResolveDriftEvents`: `POST /api/config-drift/events/bulk-resolve` → `netcontrol/routes/config_drift.py:bulk_resolve_drift_events` · used by `pages/Configuration/DriftTab.tsx`
-- `useRevertDriftEvent`: `POST /api/config-drift/events/revert` → `netcontrol/routes/config_drift.py:revert_drift_event` · used by `pages/Configuration/RevertDriftModal.tsx`
-- `useCreateConfigBaseline`: `POST /api/config-drift/baselines` → `netcontrol/routes/config_drift.py:create_config_baseline` · used by `pages/Configuration/SetBaselineModal.tsx`
-- `useStartCaptureSingleJob`: `POST /api/config-drift/snapshots/capture-single-job` → `netcontrol/routes/config_drift.py:capture_config_single_job` · used by `pages/Configuration/CaptureSnapshotModal.tsx`
-- `useStartCaptureGroupJob`: `POST /api/config-drift/snapshots/capture-job` → `netcontrol/routes/config_drift.py:capture_config_job` · used by `pages/Configuration/CaptureSnapshotModal.tsx`
-- `useCreateBackupPolicy`: `POST /api/config-backups/policies` → `netcontrol/routes/config_backups.py:create_config_backup_policy` · used by `pages/Configuration/BackupPolicyModal.tsx`
-- `useUpdateBackupPolicy`: `PUT /api/config-backups/policies/{id}` → `netcontrol/routes/config_backups.py:update_config_backup_policy` · used by `pages/Configuration/BackupPolicyModal.tsx`
-- `useDeleteBackupPolicy`: `DELETE /api/config-backups/policies/{id}` → `netcontrol/routes/config_backups.py:delete_config_backup_policy_route` · used by `pages/Configuration/BackupsTab.tsx`
-- `useRunBackupPolicy`: `POST /api/config-backups/policies/{id}/run-now` → `netcontrol/routes/config_backups.py:run_config_backup_policy_now` · used by `pages/Configuration/BackupsTab.tsx`
-- `useDeleteBackup`: `DELETE /api/config-backups/{id}` → `netcontrol/routes/config_backups.py:delete_config_backup_route` · used by `pages/Configuration/BackupsTab.tsx`
-- `useRestoreBackup`: `POST /api/config-backups/restore` → `netcontrol/routes/config_backups.py:restore_config_from_backup` · used by `pages/Configuration/RestoreBackupModal.tsx`
-- `useConfigBackupSearch`: `GET /api/config-backups/search` → `netcontrol/routes/config_backups.py:search_config_backup_records` · used by `pages/Configuration/DevicesView.tsx`

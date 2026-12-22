@@ -7,6 +7,9 @@ import {
   changedHopTtls,
   emptyPathTestForm,
   hopAddressText,
+  hopText,
+  lastAnsweringHop,
+  pathTestReasonLine,
   pathTestFormBody,
   pathTestFormFrom,
   validatePathTestForm,
@@ -35,7 +38,9 @@ describe('path test form', () => {
       alert_on_change: true,
       latency_warn_ms: null,
       failures_to_alert: 2,
+      poller_id: null,
     });
+    expect(pathTestFormBody(form({ poller_id: 3 })).poller_id).toBe(3);
   });
 
   it('sends the UDP port, 33434 by default', () => {
@@ -87,5 +92,35 @@ describe('hops', () => {
   it('marks nothing when the paths are the same', () => {
     const p = [hop(1, '192.0.2.1'), hop(2, null)];
     expect(changedHopTtls(p, p).size).toBe(0);
+  });
+});
+
+describe('pathTestReasonLine', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z');
+  const test = (over: Partial<PathTest>): PathTest => ({
+    id: 1, name: 'To edge', target: '198.51.100.10', host_id: null, hostname: null, protocol: 'icmp', port: null,
+    max_hops: 30, interval_seconds: 900, enabled: true, alert_on_change: true, latency_warn_ms: null,
+    failures_to_alert: 2, status: 'reached', status_since: '2026-11-30T11:00:00Z', last_run_at: null, last_rtt_ms: 12,
+    last_hop_count: 3, last_error: '', last_changed_at: null, hops: [], created_by: 'admin',
+    created_at: '2026-11-30T07:00:00Z', updated_at: '2026-11-30T07:00:00Z', ...over,
+  });
+
+  it('names the farthest hop that answered when the target is not reached', () => {
+    const hops = [hop(1, '192.0.2.1'), { ...hop(2, '192.0.2.9'), host_id: 4, hostname: 'core-sw-1' }, hop(3, null)];
+    expect(lastAnsweringHop(hops)?.ttl).toBe(2);
+    expect(lastAnsweringHop([hop(1, null)])).toBeNull();
+    expect(hopText(hops[1])).toBe('hop 2 (192.0.2.9, core-sw-1)');
+    expect(pathTestReasonLine(test({ status: 'unreached', hops }), now)).toBe(
+      'Not reached since 1h ago: 198.51.100.10 did not answer; the last answer came from hop 2 (192.0.2.9, core-sw-1) of 3 tried',
+    );
+    expect(pathTestReasonLine(test({ status: 'unreached', status_since: null, hops: [hop(1, null)] }), now)).toBe(
+      'Not reached: 198.51.100.10 did not answer; no hop answered',
+    );
+  });
+
+  it('gives the error of a failed run, a high round trip, and nothing when reached', () => {
+    expect(pathTestReasonLine(test({ status: 'error', status_since: null, last_error: 'no traceroute' }), now)).toBe('Error: no traceroute');
+    expect(pathTestReasonLine(test({ last_rtt_ms: 250, latency_warn_ms: 100 }), now)).toBe('Round trip 250.0 ms above the 100.0 ms warning');
+    expect(pathTestReasonLine(test({}), now)).toBe('');
   });
 });

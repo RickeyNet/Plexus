@@ -12,6 +12,7 @@ the ``routes.database`` facade keeps its full public surface.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import routes.database as _dbcore
@@ -62,19 +63,31 @@ async def get_host_vendor_status(host_id: int) -> dict | None:
     return _decode(rows[0]) if rows else None
 
 
-async def list_host_vendor_status(kind: str) -> list[dict]:
-    """Every host's newest ``kind`` state, with the host's name, address
-    and inventory group."""
+async def list_host_vendor_status(kind: str | None, host_ids: Iterable[int] | None = None) -> list[dict]:
+    """Every host's newest ``kind`` state (``None``: every kind), with the
+    host's name, address and inventory group; ``host_ids`` keeps those
+    hosts only (an empty list: none)."""
+    clauses = ["v.kind <> ''"]
+    params: list = []
+    if kind is not None:
+        clauses.append("v.kind = ?")
+        params.append(kind)
+    if host_ids is not None:
+        wanted = sorted({int(h) for h in host_ids})
+        if not wanted:
+            return []
+        clauses.append(f"v.host_id IN ({', '.join('?' for _ in wanted)})")
+        params.extend(wanted)
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT v.*, h.hostname, h.ip_address, h.group_id, g.name AS group_name
+            f"""SELECT v.*, h.hostname, h.ip_address, h.group_id, g.name AS group_name
                FROM host_vendor_status v
                JOIN hosts h ON h.id = v.host_id
                LEFT JOIN inventory_groups g ON g.id = h.group_id
-               WHERE v.kind = ?
-               ORDER BY v.host_id""",
-            (kind,),
+               WHERE {" AND ".join(clauses)}
+               ORDER BY v.host_id""",  # nosec B608 - fixed clauses and placeholders only
+            tuple(params),
         )
         rows = rows_to_list(await cursor.fetchall())
     finally:

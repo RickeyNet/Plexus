@@ -44,8 +44,9 @@ Contents:
   account shows "boto3 is not installed" or "azure-identity is not
   installed" in the feed settings and is retried hourly.
 - The settings are under **Cloud Visibility > Accounts > AWS alerts / Azure
-  alerts** (administrators); the alerts are listed under **Monitoring >
-  Availability > AWS alerts / Azure alerts**.
+  alerts** and **Monitoring > Configure > Rules** (Kind **Vendor alert feeds**) (administrators); the
+  alerts are listed under **Monitoring > Alerts** with the **Source** filter on
+  **AWS** or **Azure**, the feed's own entries under them.
 
 ## Permissions
 

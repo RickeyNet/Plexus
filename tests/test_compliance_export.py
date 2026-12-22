@@ -285,3 +285,41 @@ def test_scoped_caller_sees_only_its_groups(env):
 def test_export_needs_the_compliance_feature(env):
     user = user_client(env["api"], "export-no-feature", features=["inventory"])
     assert user.get(EXPORT).status_code == 403
+
+
+def test_report_says_which_sections_a_rule_checks():
+    rule = {
+        "name": "Guard",
+        "type": "section_match",
+        "section": "^interface",
+        "pattern": "guard",
+        "section_if": "trunk",
+    }
+    for extra, also in (
+        ({}, ""),
+        (
+            {"default_if": "^guard all", "default_unless": "guard none"},
+            "; or globally ^guard all; unless one has guard none",
+        ),
+        ({"default_unless": "guard none"}, ""),  # overrides nothing
+    ):
+        result = {"host_id": 1, "hostname": "lab-r1", "profile_id": 10, "profile_name": "P", "status": "non-compliant"}
+        result["findings"] = json.dumps([{**rule, **extra, "passed": False}])
+        report = build_report([result], [], generated_at="x")
+        wanted = f"Every section must match regex (^interface; with trunk{also}): guard"
+        assert report.findings["P"][0][FINDING_COLUMNS.index("Requirement")] == wanted
+
+
+def test_report_lists_but_does_not_count_rules_that_do_not_apply():
+    findings = [
+        {"name": "HTTP off", "passed": True},
+        {"name": "NTP", "passed": True, "not_applicable": True, "detail": "Not applicable: only checked when X"},
+    ]
+    result = {"host_id": 1, "hostname": "lab-r1", "profile_id": 10, "profile_name": "P", "status": "compliant"}
+    result["findings"] = json.dumps(findings)
+    report = build_report([result], [], generated_at="x", include_passed=True)
+    assert dict((r[0], r[1]) for r in report.summary)["Rules evaluated"] == 1
+    listed = [row[FINDING_COLUMNS.index("Result")] for row in report.findings["P"]]
+    assert listed == [RESULT_PASS, "Not applicable"]
+    assert report.plan == []
+    assert build_report([result], [], generated_at="x").findings["P"] == []

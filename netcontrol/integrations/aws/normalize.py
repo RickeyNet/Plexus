@@ -116,6 +116,13 @@ OPENSEARCH_TYPE = "opensearch_domain"
 MSK_TYPE = "msk_cluster"
 REDSHIFT_TYPE = "redshift_cluster"
 REDSHIFT_WORKGROUP_TYPE = "redshift_serverless_workgroup"
+REDSHIFT_ENDPOINT_TYPE = "redshift_vpc_endpoint"
+
+# The private addresses of every network interface of one VPC
+# (``collect.vpc_network_interfaces_resources``): read by the path trace
+# only (``reachability.Reachability.interfaces_at``), never drawn or indexed,
+# so an address an instance or service holds is not listed twice.
+NETWORK_INTERFACES_TYPE = "vpc_network_interfaces"
 
 
 _RDS_DETAILS = (("Class", "instance_class"), ("Multi-AZ", "multi_az"), ("Public", "publicly_accessible"))
@@ -125,6 +132,9 @@ SERVICES: tuple[Service, ...] = (
     Service(RDS_CLUSTER_TYPE, "RDS cluster", "RDS and Aurora databases", (("Mode", "engine_mode"), *_RDS_DETAILS)),
     Service(RDS_PROXY_TYPE, "RDS proxy", "RDS and Aurora databases", (("Requires TLS", "require_tls"),)),
     Service(LOAD_BALANCER_TYPE, "Load balancer", "Load balancers", (("Scheme", "scheme"), ("Ports", "listener_ports"))),
+    # Before the VPC endpoints: EC2 can list the same endpoint with the same
+    # address, and the first record of an address names it in Path Mode.
+    Service(REDSHIFT_ENDPOINT_TYPE, "Redshift-managed VPC endpoint", "Redshift", (("Connects to", "target_name"),)),
     Service(
         VPC_ENDPOINT_TYPE,
         "VPC endpoint",
@@ -244,6 +254,13 @@ def _default_route_via(target: str) -> str:
         if target.startswith(prefix):
             return name
     return target
+
+
+def _ranges(subnet: dict) -> list[str]:
+    """Every range of a subnet, each once: its IPv4 range, then the IPv6
+    ranges of a dual-stack one (``ipv6_cidrs``)."""
+    ipv6 = [_text(cidr) for cidr in subnet["meta"].get("ipv6_cidrs") or []]
+    return list(dict.fromkeys(cidr for cidr in (_text(subnet.get("cidr")), *ipv6) if cidr))
 
 
 def _warning_message(titles: list[str], regions: list[str], category: str, code: str, actions: list[str]) -> str:
@@ -514,6 +531,12 @@ class _Builder:
             region = _text(vpc.get("region"))
             account = self._account(vpc)
             owned = by_vpc.get(uid, {})
+            # Every IPv4 range of the VPC, the primary one first; a VPC
+            # discovered before the blocks were kept has its ``cidr`` only.
+            primary = _text(vpc.get("cidr"))
+            listed = [_text(block) for block in vpc["meta"].get("cidr_blocks") or []]
+            blocks = list(dict.fromkeys(block for block in (primary, *listed) if block))
+            ipv6_blocks = [_text(block) for block in vpc["meta"].get("ipv6_cidr_blocks") or []]
             node = self._node(
                 uid,
                 f"vpc:{vpc['rid']}",
@@ -521,7 +544,7 @@ class _Builder:
                 name,
                 site_id,
                 _status(vpc.get("status")),
-                model=f"AWS VPC {_text(vpc.get('cidr'))}".strip(),
+                model=f"AWS VPC {', '.join(blocks)}".strip(),
                 site_sections=True,
             )
             _add(
@@ -531,7 +554,8 @@ class _Builder:
                     [
                         ("VPC", name),
                         ("VPC ID", vpc["rid"]),
-                        ("CIDR", vpc.get("cidr")),
+                        ("CIDR", blocks),
+                        ("IPv6 CIDR", ipv6_blocks),
                         ("Region", region),
                         ("Account", account),
                         ("State", vpc.get("status")),
@@ -551,7 +575,8 @@ class _Builder:
                     [
                         ("VPC", name),
                         ("VPC ID", vpc["rid"]),
-                        ("CIDR", vpc.get("cidr")),
+                        ("CIDR", blocks),
+                        ("IPv6 CIDR", ipv6_blocks),
                         ("Region", region),
                         ("Account", account),
                         ("State", vpc.get("status")),
@@ -564,8 +589,11 @@ class _Builder:
                 ),
             )
             # A subnet is named with its range wherever an instance, interface
-            # or gateway refers to it: "core-app-a (10.200.10.0/24)".
-            subnet_names = {s["rid"]: subnet_label(_text(s.get("name")) or s["rid"], s.get("cidr")) for s in subnets}
+            # or gateway refers to it: "core-app-a (10.200.10.0/24)", with
+            # every range of a dual-stack one.
+            subnet_names = {
+                s["rid"]: subnet_label(_text(s.get("name")) or s["rid"], ", ".join(_ranges(s))) for s in subnets
+            }
             acls = owned.get("network_acl", [])
             _add(
                 sections,
@@ -691,22 +719,29 @@ class _Builder:
         rows = []
         for subnet in subnets:
             subnet_table = explicit.get(subnet["rid"]) or main
-            default = ""
+            # The default route of each address family ("::/0" for IPv6).
+            defaults: dict[str, str] = {}
             for route in (subnet_table["meta"].get("routes") if subnet_table else None) or []:
-                if isinstance(route, dict) and _text(route.get("destination")) == "0.0.0.0/0":
-                    default = _default_route_via(_text(route.get("target")))
-            rows.append(
-                [
-                    subnet.get("cidr"),
-                    subnet.get("name") or subnet["rid"],
-                    subnet["meta"].get("availability_zone"),
-                    subnet["rid"],
-                    (subnet_table.get("name") or subnet_table["rid"]) if subnet_table else "",
-                    default,
-                    subnet["meta"].get("available_ips"),
-                    acl_names.get(subnet["rid"], ""),
-                ]
-            )
+                if isinstance(route, dict) and _text(route.get("destination")) in ("0.0.0.0/0", "::/0"):
+                    defaults[_text(route.get("destination"))] = _default_route_via(_text(route.get("target")))
+            # A row per range (a dual-stack subnet has IPv6 ranges beside its
+            # IPv4 one), so the subnet index (``meraki.subnets``), which
+            # reads the first cell of each row, places every range on the
+            # VPC. The free addresses are the IPv4 range's: on the first row
+            # only.
+            for position, cidr in enumerate(_ranges(subnet) or [""]):
+                rows.append(
+                    [
+                        cidr,
+                        subnet.get("name") or subnet["rid"],
+                        subnet["meta"].get("availability_zone"),
+                        subnet["rid"],
+                        (subnet_table.get("name") or subnet_table["rid"]) if subnet_table else "",
+                        defaults.get("::/0" if ":" in cidr else "0.0.0.0/0", ""),
+                        "" if position else subnet["meta"].get("available_ips"),
+                        acl_names.get(subnet["rid"], ""),
+                    ]
+                )
         return rows
 
     def _fsx_sections(

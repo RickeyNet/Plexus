@@ -62,6 +62,10 @@ a site or no site, and an origin. The VLAN id never changes; the name, the
 site and the description can be edited. One site has one record per VLAN
 id, and so do VLANs of no site.
 
+A VLAN badge in the **Subnets** list opens the **VLANs** tab with the first
+record of that VLAN id selected. A VLAN that only a topology collection
+reports may have no record; the tab then says so.
+
 Deleting a site deletes its VLAN records.
 
 ### VLAN groups

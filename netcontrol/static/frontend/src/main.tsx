@@ -31,15 +31,15 @@ if (!rootEl) throw new Error('#root missing in index.html');
 createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <TimeRangeProvider>
-        <BrowserRouter>
+      <BrowserRouter>
+        <TimeRangeProvider>
           <DialogProvider>
             <AddSourceProvider>
               <App />
             </AddSourceProvider>
           </DialogProvider>
-        </BrowserRouter>
-      </TimeRangeProvider>
+        </TimeRangeProvider>
+      </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
 );

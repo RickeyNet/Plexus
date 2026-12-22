@@ -59,8 +59,27 @@ enough; so is **Network Reader**-style access to `Microsoft.Network/*/read`.
 | Needed | Azure resources read |
 |---|---|
 | Always (discovery fails without them) | Virtual networks with their subnets and peerings, ExpressRoute circuits, virtual network gateways, local network gateways, route tables, network security groups, gateway connections |
+| DNS names (skipped when denied) | Public and private DNS zones, their A, AAAA and CNAME records, private zone virtual network links |
 | For the map (skipped when denied) | Public IP addresses, NAT gateways, network interfaces, Azure Firewalls, firewall policy DNAT rules, resource groups, load balancers, application gateways, private endpoints |
 | For traffic history (skipped when denied) | Azure Monitor metrics of the gateway connections and ExpressRoute circuits |
+
+Every public IP address is also listed as a resource of its own under
+**Cloud Visibility**, with its DNS label and full name and the resource that
+holds it (the virtual machine, for one on a network interface). Unattached
+addresses and ones with no address assigned now are listed too.
+
+### DNS zones and records
+
+Discovery reads the subscription's public and private DNS zones and their A,
+AAAA and CNAME records. They are listed under **Cloud Visibility** as `DNS
+zone` and `DNS record` resources. Each record stores its zone, name, values,
+subscription and, for a private zone, the linked virtual networks. An alias
+record has no address of its own: its value is the ID of the Azure resource it
+points at. Other record types are not collected. The records do not change the
+map or a trace's verdict; Path Mode names the one that sets a typed name (see
+[Path trace](path-trace.md#what-a-typed-name-leads-to)). The Plexus server needs the `azure-mgmt-dns` and
+`azure-mgmt-privatedns` packages (in `requirements-cloud.txt`); without them
+the other sections are read and the report says which package is missing.
 
 With a custom role instead of **Reader**, each section of the map needs one
 action; a section whose action is missing is skipped and the report names
@@ -77,6 +96,9 @@ the action to add:
 | Application gateways | `Microsoft.Network/applicationGateways/read` |
 | Private endpoints | `Microsoft.Network/privateEndpoints/read` |
 | Gateway connection and ExpressRoute traffic (Azure Monitor) | `Microsoft.Insights/Metrics/Read` |
+| Public DNS zones and their records | `Microsoft.Network/dnsZones/read`, `Microsoft.Network/dnsZones/recordsets/read` |
+| Private DNS zones and their records | `Microsoft.Network/privateDnsZones/read`, `Microsoft.Network/privateDnsZones/recordsets/read` |
+| Networks linked to private DNS zones | `Microsoft.Network/privateDnsZones/virtualNetworkLinks/read` |
 
 A section that is denied is skipped, not fatal. It is listed with the Azure
 error code and the action it needs under **Report** in the HTML map and as
@@ -133,6 +155,31 @@ Click a VNet for its tabs:
   subnets, and the VNet's peerings
 - **Firewall**: the rules of every network security group, default rules
   included
+
+**Address prefixes.** A VNet's address space can hold more than one
+prefix. Discovery keeps every prefix as `address_prefixes` in the VNet's
+`metadata` (`GET /api/cloud/resources`); its `cidr` is the first one. The
+VNet's overview lists them all under **Address space**, and the path check
+treats each as the VNet's own address space (see
+[The Azure check of a path](#the-azure-check-of-a-path)). IPAM checks each
+of them, not only the first: a site's range in any prefix of a VNet is
+compared with the subnets of that VNet (see
+[Overlapping ranges](ipam.md#overlapping-ranges)). IPAM lists the VNet
+under each of its prefixes, IPv6 ones included. A subnet with more than
+one prefix (a dual-stack subnet has an IPv4 and an IPv6 one) keeps them
+the same way: the path check and IPAM read every prefix, the **VLANs** tab
+has a row per prefix (the subnet's **Addresses in use** on the first), and
+wherever the details name the subnet they give every prefix: "batch
+(198.51.100.0/24, 2001:db8:10::/64)". Path Mode finds the VNet from an
+address in any of them.
+
+**Addresses in use in IPAM.** IPAM counts the private addresses of the
+VMs' network interfaces (IPv6 ones included), Azure Firewalls, load
+balancer and application gateway frontends and private endpoints as
+addresses in use in their subnets ("Seen 2h ago (Azure VM app-01)"), for
+7 days after the discovery that last found them; public addresses are not
+counted (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
 
 A VPN gateway and a local network gateway list their connections (status,
 BGP or static, bytes in and out, remote address space). An ExpressRoute
@@ -252,7 +299,7 @@ See [Virtualization](virtualization.md#cloud-instances-as-virtual-machines).
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the virtual machines drawn on the map, virtual network gateways, firewalls, NAT gateways and ExpressRoute circuits (devices), gateway connections (VPN connections: Connected is up, NotConnected is down), ExpressRoute connections (circuits), VNet peerings and gateway attachments (links), and the load balancers, application gateways and private endpoints listed in the VNet details as services: an application gateway by its operational state (Running up, Stopped down), a private endpoint by the worst of its provisioning state and its connection (Approved up, Pending unknown, Rejected or Disconnected down), a load balancer by its provisioning state (Succeeded up, Failed down; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VNets and local network gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the virtual machines drawn on the map, virtual network gateways, firewalls, NAT gateways and ExpressRoute circuits (devices), gateway connections (VPN connections: Connected is up, NotConnected is down), ExpressRoute connections (circuits), VNet peerings and gateway attachments (links), and the load balancers, application gateways and private endpoints listed in the VNet details as services: an application gateway by its operational state (Running up, Stopped down), a private endpoint by the worst of its provisioning state and its connection (Approved up, Pending unknown, Rejected or Disconnected down), a load balancer by its provisioning state (Succeeded up, Failed down; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VNets and local network gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ### Gateway connection and ExpressRoute traffic
 
@@ -277,7 +324,7 @@ direction gives no sample. Availability tracking stores each bucket once,
 at its end time (the three hours span three hourly discoveries), with daily
 rollups; the newest shows in the connection's or circuit's details
 (*Traffic*), the history and the average traffic in **Monitoring >
-Availability > Integrations and cloud**. A refused or failed read is one
+Availability & SLA > Integrations**. A refused or failed read is one
 warning in the discovery report (section `link_metrics`, with the action to
 add) and does not stop the removal of what is gone. Without
 `azure-monitor-query` (it is in `requirements-cloud.txt`) nothing is read.

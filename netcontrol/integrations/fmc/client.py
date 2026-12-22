@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-from netcontrol.integrations.http_common import guard_api_host, validate_https_host
+from netcontrol.integrations.http_common import connect_failure, guard_api_host, validate_https_host
 from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -48,6 +48,11 @@ PAGE_LIMIT = 1000
 _MAX_PAGES = 200
 _MAX_RETRY_AFTER_SECONDS = 60.0
 _MAX_DETAIL_CHARS = 300
+
+
+# How error messages name the device and the checkbox of its certificate check.
+DEVICE = "the FMC"
+CERTIFICATE_OPTION = "Verify the FMC certificate"
 
 
 class FmcApiError(RuntimeError):
@@ -121,6 +126,8 @@ class FmcClient:
         self._min_interval = 1.0 / max(0.1, float(requests_per_second))
         self._lock = asyncio.Lock()
         self._next_slot = 0.0
+        # Why the last request got no HTTP answer.
+        self._failure = ""
         self._token: str | None = None
 
         # What the login answered: the domains the account can see and the
@@ -170,8 +177,8 @@ class FmcClient:
                 auth=(self._username, self._password),
                 headers={"Accept": "application/json", "User-Agent": "Plexus-FmcTopology/1.0"},
             )
-        except httpx.HTTPError:
-            raise FmcApiError("Could not reach the FMC") from None
+        except httpx.HTTPError as exc:
+            raise FmcApiError(connect_failure(exc, DEVICE, CERTIFICATE_OPTION)) from None
         if resp.status_code in (401, 403):
             raise FmcApiError(
                 f"FMC rejected the credentials (HTTP {resp.status_code})",
@@ -225,7 +232,8 @@ class FmcClient:
                     "User-Agent": "Plexus-FmcTopology/1.0",
                 },
             )
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            self._failure = connect_failure(exc, DEVICE, CERTIFICATE_OPTION)
             return None
 
     async def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -256,7 +264,7 @@ class FmcClient:
                 retryable = resp is None or rate_limited or resp.status_code >= 500
                 if not retryable or attempt >= self._max_retries:
                     if resp is None:
-                        raise FmcApiError(f"FMC GET {path} failed: could not reach the FMC")
+                        raise FmcApiError(f"{self._failure} (GET {path})")
                     raise FmcApiError(
                         f"FMC GET {path} -> HTTP {resp.status_code}",
                         status_code=resp.status_code,

@@ -3,20 +3,16 @@ import { useState } from 'react';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
-import {
-  useDeleteHostTemplate,
-  useHostTemplates,
-  type HostTemplate,
-} from '@/api/graphTemplates';
+import { useDeleteHostTemplate } from '@/api/graphTemplates';
+import type { HostTemplate, useHostTemplates } from '@/api/graphTemplates';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 
 import { parseDeviceTypes } from './helpers';
 import { HostTemplateModal } from './HostTemplateModal';
 
-export function HostTemplatesTab() {
+export function HostTemplatesTab({ query }: { query: ReturnType<typeof useHostTemplates> }) {
   const { confirm, alert } = useDialogs();
-  const query = useHostTemplates();
   const deleteMut = useDeleteHostTemplate();
   const [modalId, setModalId] = useState<number | 'new' | null>(null);
 

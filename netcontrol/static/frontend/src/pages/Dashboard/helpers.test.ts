@@ -4,6 +4,7 @@ import type { DeviceHealth, MetricSample } from '@/api/dashboard';
 import { sortRows } from '@/lib/useTableSort';
 
 import {
+  panelHosts,
   DEVICE_COLUMN_COMPARATORS,
   DEVICE_COLUMN_FIRST_DIR,
   HEALTH_COLORS,
@@ -63,6 +64,10 @@ describe('classifyDeviceHealth: reachable', () => {
 
   it('lets a warning or a failed poll win over the ping', () => {
     expect(classifyDeviceHealth(device({ poll_status: 'ok', icmp_alive: true, if_down_count: 1 }))).toBe('warning');
+    // Down interfaces the alert scope does not count are not a warning.
+    const unused = device({ poll_status: 'ok', icmp_alive: true, cpu_percent: 10, if_down_count: 20, if_down_alert_count: 0 });
+    expect(classifyDeviceHealth(unused)).toBe('healthy');
+    expect(classifyDeviceHealth({ ...unused, if_down_alert_count: 1 })).toBe('warning');
     expect(classifyDeviceHealth(device({ poll_status: 'ok', icmp_alive: true, packet_loss_pct: 60 }))).toBe('critical');
     expect(classifyDeviceHealth(device({ poll_status: 'error', icmp_alive: true }))).toBe('down');
   });
@@ -215,5 +220,19 @@ describe('parsePanelQuery', () => {
     expect(parsePanelQuery('null')).toEqual({});
     expect(parsePanelQuery('[1]')).toEqual({});
     expect(parsePanelQuery('{')).toEqual({});
+  });
+});
+
+describe('panelHosts', () => {
+  it('lists each host of the samples once, with its id', () => {
+    const items: MetricSample[] = [
+      { hostname: 'core-sw-1', host_id: 1, value: 1 },
+      { hostname: 'core-sw-1', host_id: 1, value: 2 },
+      { host_id: 4, value: 3 },
+    ];
+    expect(panelHosts(items)).toEqual([
+      { hostId: 1, name: 'core-sw-1' },
+      { hostId: 4, name: 'host-4' },
+    ]);
   });
 });

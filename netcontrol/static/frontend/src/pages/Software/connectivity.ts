@@ -1,8 +1,14 @@
 // Helpers of the feed connectivity check dialog (ConnectivityModal.tsx).
 
-import type { ConnectivityStage, ConnectivityStatus, ConnectivityTraceResult } from '@/api/software';
+import type {
+  ConnectivityReport,
+  ConnectivityStage,
+  ConnectivityStatus,
+  ConnectivityTraceResult,
+} from '@/api/software';
 import { parseIpNetwork } from '@/lib/ipNetwork';
 import type { Tone } from '@/lib/severity';
+import { asUserText } from '@/lib/sourceUser';
 
 /** The badge tone of a stage or source status. */
 export function connectivityTone(status: ConnectivityStatus | string): Tone {
@@ -79,4 +85,10 @@ export function sourceAddressError(text: string): string | null {
   const parsed = parseIpNetwork(trimmed);
   if (!parsed || trimmed.includes('/')) return 'Enter one IPv4 or IPv6 address, or leave it empty.';
   return null;
+}
+
+/** Where a report's traces were from: " from 192.0.2.10 as user svc-plexus@example.com", or why there were none. */
+export function checkedFromText(report: Pick<ConnectivityReport, 'source_address' | 'source_user'>): string {
+  if (!report.source_address) return ' (no source address: path traces skipped)';
+  return ` from ${report.source_address}${asUserText(report.source_user)}`;
 }

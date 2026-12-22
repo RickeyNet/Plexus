@@ -339,7 +339,7 @@ def _alert_line(row: dict[str, Any]) -> str:
     if row.get("source") == "meraki":
         where = row.get("device") or row.get("network") or "Meraki"
         return f"[{severity}] {where}: {row.get('message') or ''} (Meraki, since {row.get('started_at') or '?'})"
-    host = (row.get("host") or {}).get("hostname") or "?"
+    host = (row.get("host") or {}).get("hostname") or (row.get("subject") or {}).get("name") or "?"
     return f"#{row.get('id')} [{severity}] {host}: {row.get('message') or ''} (since {row.get('started_at') or '?'})"
 
 
@@ -381,10 +381,11 @@ async def _ack(inv: Invocation, args: list[str]) -> Reply:
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise CommandError(f"There is no alert #{alert_id}.")
-    host = alert.get("hostname") or f"host {alert.get('host_id')}"
+    host = alert.get("hostname") or alert.get("subject_name") or f"host {alert.get('host_id')}"
     if alert.get("acknowledged"):
+        resolved = alert.get("state") == "resolved"
         return Reply(
-            title=f"Alert #{alert_id} is already acknowledged",
+            title=f"Alert #{alert_id} is already {'resolved' if resolved else 'acknowledged'}",
             fields=_fields([("By", alert.get("acknowledged_by")), ("At", alert.get("acknowledged_at"))]),
         )
     username = inv.user.username
@@ -421,9 +422,16 @@ async def _ip(inv: Invocation, args: list[str]) -> Reply:
             fields=_fields(
                 [
                     ("Usable", summary.get("usable_address_count")),
+                    ("In use", summary.get("in_use_address_count")),
                     ("Allocated", summary.get("allocated_address_count")),
+                    ("Seen", summary.get("seen_address_count")),
+                    ("Seen, not recorded", summary.get("unrecorded_address_count")),
                     ("Reserved", summary.get("reserved_address_count")),
                     ("Available", summary.get("available_address_count")),
+                    (
+                        "Utilization",
+                        f"{summary['utilization_pct']}%" if summary.get("utilization_pct") is not None else "",
+                    ),
                     ("Inventory hosts", summary.get("inventory_host_count")),
                 ]
             ),
@@ -446,6 +454,7 @@ async def _ip(inv: Invocation, args: list[str]) -> Reply:
     context = await ipam_address_context_api(target, vrf=None)
     subnet = context.get("matched_subnet") or {}
     interfaces = context.get("interfaces") or []
+    seen = context.get("seen") or {}
     return Reply(
         title=f"Address {target}",
         text="" if subnet else "No IPAM subnet contains this address.",
@@ -461,6 +470,7 @@ async def _ip(inv: Invocation, args: list[str]) -> Reply:
                 ("Conflict", "Yes, in " + ", ".join(map(str, context.get("conflict_groups") or [])))
                 if context.get("is_conflict")
                 else ("Conflict", ""),
+                ("Last seen", seen.get("last_seen")),
             ]
         ),
         items=[
@@ -476,16 +486,29 @@ def _hop_line(hop: dict[str, Any]) -> str:
     return f"{label} ({ports})" if ports else str(label)
 
 
+_TRACE_USAGE = "trace <source> <destination> [tcp|udp|icmp] [port] [as <user>]"
+
+
 async def _trace(inv: Invocation, args: list[str]) -> Reply:
-    _need(args, 2, "trace <source> <destination> [tcp|udp|icmp] [port]")
+    _need(args, 2, _TRACE_USAGE)
     query: dict[str, Any] = {"source": args[0], "destination": args[1]}
-    for extra in args[2:4]:
+    extras = args[2:]
+    words = [word.lower() for word in extras]
+    if "as" in words:
+        # Everything after "as" is the user the flow is from: a name may hold spaces.
+        at = words.index("as")
+        user = " ".join(extras[at + 1 :]).strip()
+        if not user:
+            raise CommandError(f"Name the user after 'as'. Usage: /plexus {_TRACE_USAGE}")
+        query["source_user"] = user
+        extras = extras[:at]
+    for extra in extras[:2]:
         if extra.lower() in PROTOCOLS:
             query["protocol"] = extra.lower()
         elif extra.isdigit():
             query["port"] = int(extra)
         else:
-            raise CommandError(f"Unexpected '{extra}'. Usage: /plexus trace <source> <destination> [protocol] [port]")
+            raise CommandError(f"Unexpected '{extra}'. Usage: /plexus {_TRACE_USAGE}")
     result = await run_tool(inv.user, "trace_path", query)
     request = result.get("request") or {}
     asymmetric = result.get("asymmetric") or {}
@@ -496,6 +519,7 @@ async def _trace(inv: Invocation, args: list[str]) -> Reply:
             [
                 ("Verdict", result.get("verdict")),
                 ("Traffic", result.get("traffic")),
+                ("User", result.get("source_user")),
                 ("Return path", asymmetric.get("text")),
             ]
         ),
@@ -712,8 +736,8 @@ register(
 register(
     Command(
         "trace",
-        "trace <source> <destination> [tcp|udp|icmp] [port]",
-        "Traces the path between two addresses or devices from stored routes and rules.",
+        _TRACE_USAGE,
+        "Traces the path between two addresses or devices from stored routes and rules, as a user when given.",
         _trace,
         features=("topology",),
         aliases=("path",),

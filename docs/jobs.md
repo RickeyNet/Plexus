@@ -12,13 +12,14 @@ them and run them from the UI.
 
 ## Where it is
 
-Open **Change > Delegator**. The page has four tabs. The UI uses its own
+Open **Change > Delegator**. The page has five tabs. The UI uses its own
 names for the core objects:
 
 | Tab | What it holds | Core concept | Feature you need |
 |---|---|---|---|
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
 | **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
+| **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Tasks** | Python and Ansible automation scripts | Playbook | `playbooks` |
 | **Instructions** | Blocks of CLI commands a task pushes | Template | `templates` |
 

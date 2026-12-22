@@ -4,6 +4,8 @@
 
 import { statusTone, type Tone } from '@/lib/severity';
 
+import { subjectAlertsPath } from './helpers';
+
 export type ServiceMonitoringSubTab = 'services' | 'probes' | 'path-tests';
 
 export const SERVICE_MONITORING_TABS: { key: ServiceMonitoringSubTab; label: string }[] = [
@@ -30,6 +32,17 @@ export const DAY_WINDOWS: { days: number; label: string }[] = [
   { days: 90, label: 'Last 90 days' },
   { days: 365, label: 'Last 365 days' },
 ];
+
+/** The query parameter of the services list's window. */
+export const SERVICE_DAYS_PARAM = 'days';
+/** The window with no `?days=`. */
+export const DEFAULT_SERVICE_DAYS = 30;
+
+/** `?days=`: one of the ``DAY_WINDOWS``, else null. */
+export function parseServiceDays(value: string | null): number | null {
+  const days = Number(value);
+  return value && DAY_WINDOWS.some((w) => w.days === days) ? days : null;
+}
 
 const TONE_RANK: Record<Tone, number> = { danger: 0, warning: 1, info: 2, neutral: 2, primary: 2, success: 3 };
 
@@ -94,4 +107,13 @@ export function optionalPositive(
 /** A number field's text from a stored value ("" for null). */
 export function numberText(v: number | null | undefined): string {
   return v == null ? '' : String(v);
+}
+
+/**
+ * The alerts of a probe, path test or service in the one Alerts list,
+ * acknowledged and cleared too: those whose subject is it, by its id
+ * (`subjectAlertsPath`), so a rename or a look-alike name changes nothing.
+ */
+export function subjectAlertsLink(kind: 'probe' | 'path_test' | 'service', id: number, name = ''): string {
+  return subjectAlertsPath(kind, id, name);
 }

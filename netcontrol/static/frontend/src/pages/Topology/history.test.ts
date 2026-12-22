@@ -38,6 +38,21 @@ describe('path trace history', () => {
     expect(pathHistoryKey({ picks: [core, branch], traffic: '' })).not.toBe(pathHistoryKey({ picks: [branch, core], traffic: '' }));
   });
 
+  it('keeps the user a trace was from in its label and key', () => {
+    const asAlice = { picks: [core, branch], traffic: 'tcp/443', user: 'alice@example.com' };
+    expect(pathHistoryLabel(asAlice)).toBe('core-sw-01 → branch-fw · tcp/443 as user alice@example.com');
+    expect(pathHistoryLabel({ picks: [core, branch], traffic: '', user: 'example\\alice' })).toBe(
+      'core-sw-01 → branch-fw as user example\\alice',
+    );
+    // Another user is another trace; the case and blanks around it do not count.
+    expect(pathHistoryKey(asAlice)).not.toBe(pathHistoryKey({ ...asAlice, user: 'bob@example.com' }));
+    expect(pathHistoryKey(asAlice)).toBe(pathHistoryKey({ ...asAlice, user: ' Alice@Example.com ' }));
+    // No user (or a trace kept before traces had one) keeps the key it had.
+    const plain = { picks: [core, branch], traffic: 'tcp/443' };
+    expect(pathHistoryKey({ ...plain, user: '  ' })).toBe(pathHistoryKey(plain));
+    expect(pathHistoryKey(plain)).toBe(JSON.stringify([['n:1', 'n:edge-7'], 'tcp/443']));
+  });
+
   it('leaves out devices no longer on the map but keeps applications', () => {
     const onMap = (node: number | string) => node === 1;
     const restored = restorePicks([core, branch, app], onMap);
@@ -56,6 +71,9 @@ describe('reachability history', () => {
     expect(reachabilityHistoryLabel({ form, picked })).toBe('source networks → 192.0.2.10 · tcp/445');
     expect(reachabilityHistoryLabel({ form: { ...form, source: '198.51.100.0/24', destination: '', traffic: '' }, picked })).toBe(
       '198.51.100.0/24 → destination networks · any traffic',
+    );
+    expect(reachabilityHistoryLabel({ form: { ...form, sourceUser: ' alice@example.com ' }, picked })).toBe(
+      'source networks → 192.0.2.10 · tcp/445 as user alice@example.com',
     );
   });
 

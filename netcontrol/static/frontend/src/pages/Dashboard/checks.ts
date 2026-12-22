@@ -15,7 +15,7 @@ export const CHECK_LINKS: Record<CheckKey, string> = {
   services: '/monitoring/services',
   probes: '/monitoring/services/probes',
   path_tests: '/monitoring/services/path-tests',
-  sla: '/monitoring/sla',
+  sla: '/monitoring/availability/sla',
   software: '/software',
 };
 
@@ -134,7 +134,7 @@ export function checkTiles(checks: DashboardChecks | undefined): CheckTile[] {
     tiles.push(
       tile(
         'sla',
-        'Hosts breaching SLA',
+        'Devices breaching SLA',
         sla.breach,
         problemTone(sla.breach, sla.warn),
         countsText([

@@ -27,9 +27,9 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
 /** What an SLA target covers, for the list of targets. */
 export function slaTargetScopeLabel(t: SlaTarget): string {
   if (t.provider) {
-    const kind = t.entity_type ? (ENTITY_TYPE_LABELS[t.entity_type] ?? t.entity_type).toLowerCase() : 'all entities';
+    const kind = t.entity_type ? (ENTITY_TYPE_LABELS[t.entity_type] ?? t.entity_type).toLowerCase() : 'everything it tracks';
     return `Integration: ${providerLabel(t.provider)}, ${kind}`;
   }
-  if (t.host_name) return `Host: ${t.host_name}`;
+  if (t.host_name) return `Device: ${t.host_name}`;
   return t.group_name ? `Group: ${t.group_name}` : 'Global';
 }

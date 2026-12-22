@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareIpText, networkContains, networksOverlap, parseIpNetwork } from './ipNetwork';
+import { compareIpText, networkContains, networksOverlap, parseIpNetwork, parseIpSearch } from './ipNetwork';
 
 describe('parseIpNetwork', () => {
   it('reads IPv4 addresses and networks', () => {
@@ -42,6 +42,30 @@ describe('networkContains / networksOverlap', () => {
     expect(networksOverlap(net('198.51.100.0/25'), net('198.51.100.0/24'))).toBe(true);
     expect(networksOverlap(net('198.51.100.0/24'), net('198.51.100.0/25'))).toBe(true);
     expect(networksOverlap(net('198.51.100.0/25'), net('198.51.100.128/25'))).toBe(false);
+  });
+});
+
+describe('parseIpSearch', () => {
+  const run = (text: string) => {
+    const r = parseIpSearch(text);
+    return r ? [r.version, Number(r.first), Number(r.last)] : null;
+  };
+  const v4 = (a: number, b: number, c: number, d: number) => ((a * 256 + b) * 256 + c) * 256 + d;
+
+  it('reads an address, a network, a first-last run and leading octets', () => {
+    expect(run('192.0.2.10')).toEqual([4, v4(192, 0, 2, 10), v4(192, 0, 2, 10)]);
+    expect(run('192.0.2.64/26')).toEqual([4, v4(192, 0, 2, 64), v4(192, 0, 2, 127)]);
+    expect(run('192.0.2.10-192.0.2.50')).toEqual([4, v4(192, 0, 2, 10), v4(192, 0, 2, 50)]);
+    expect(run('192.0.2.10 - 50')).toEqual([4, v4(192, 0, 2, 10), v4(192, 0, 2, 50)]);
+    expect(run('192.0.2')).toEqual([4, v4(192, 0, 2, 0), v4(192, 0, 2, 255)]);
+    expect(run('192.0.')).toEqual([4, v4(192, 0, 0, 0), v4(192, 0, 255, 255)]);
+    expect(parseIpSearch('2001:db8::/64')?.version).toBe(6);
+  });
+
+  it('names nothing for other text', () => {
+    for (const text of ['', '10', 'vlan 10', 'on-prem', '192.0.2.50-192.0.2.10', '192.0.2.10-2001:db8::1', '192.0.300', '192.0.2.0/24-30']) {
+      expect(parseIpSearch(text), text).toBeNull();
+    }
   });
 });
 

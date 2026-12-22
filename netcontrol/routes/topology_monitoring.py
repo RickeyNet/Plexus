@@ -33,6 +33,7 @@ from typing import Any
 import routes.database as db
 
 from netcontrol import interface_rules
+from netcontrol.maintenance_schedule import window_covers_group
 from netcontrol.routes.maintenance_windows import window_is_active
 from netcontrol.routes.monitoring import annotate_host_reachability, critical_interface_sets, suppression_active
 from netcontrol.telemetry import configure_logging
@@ -40,7 +41,7 @@ from netcontrol.telemetry import configure_logging
 LOGGER = configure_logging("plexus.topology_monitoring")
 
 # Monitoring alert severities, worst first.
-_SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2}
+SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2}
 # The open alerts that belong to one interface: critical interface down and
 # the per-interface rule metrics (their dedup keys name the interface).
 INTERFACE_ALERT_METRICS: tuple[str, ...] = (interface_rules.CRITICAL_DOWN_METRIC, *interface_rules.INTERFACE_METRICS)
@@ -54,7 +55,7 @@ def worst_severity(a: str | None, b: str | None) -> str | None:
         return b or None
     if not b:
         return a
-    return a if _SEVERITY_RANK.get(a, 99) <= _SEVERITY_RANK.get(b, 99) else b
+    return a if SEVERITY_RANK.get(a, 99) <= SEVERITY_RANK.get(b, 99) else b
 
 
 def empty_host_monitoring() -> dict[str, Any]:
@@ -104,12 +105,7 @@ def suppression_of(suppressions: list[dict], host_id: int, group_id: int | None)
 def maintenance_of(windows: list[dict], group_id: int | None) -> list[str]:
     """The names of the active maintenance windows that cover a host's
     group (a window covering no group covers every host)."""
-    names = []
-    for window in windows:
-        groups = window.get("group_ids") or []
-        if not groups or (group_id is not None and int(group_id) in {int(g) for g in groups}):
-            names.append(str(window.get("name") or ""))
-    return sorted(names)
+    return sorted(str(w.get("name") or "") for w in windows if window_covers_group(w, group_id))
 
 
 def active_windows(windows: Iterable[dict], now: datetime | None = None) -> list[dict]:
@@ -160,18 +156,8 @@ def build_host_monitoring(
     return result
 
 
-def interface_of_alert(dedup_key: str) -> tuple[int, str] | None:
-    """The ``(host_id, interface name)`` a per-interface alert is about, from
-    its dedup key: a critical interface down alert or a rule alert on one
-    interface. None for any other key (a rule's summary alert)."""
-    parsed = interface_rules.parse_rule_alert_key(dedup_key)
-    if parsed is not None:
-        return (parsed.host_id, parsed.if_name) if parsed.if_name else None
-    host, _, rest = dedup_key.partition(":")
-    metric, _, if_name = rest.partition(":")
-    if host.isdigit() and metric == interface_rules.CRITICAL_DOWN_METRIC and if_name:
-        return int(host), if_name
-    return None
+# Kept under this name: host_health and the tests read it from here.
+interface_of_alert = interface_rules.interface_of_alert
 
 
 def _port_key(host_id: int, if_name: str) -> tuple[int, str]:

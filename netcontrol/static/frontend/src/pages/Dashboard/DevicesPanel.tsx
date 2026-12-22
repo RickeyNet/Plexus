@@ -21,6 +21,7 @@ import {
   parseDeviceHealthFilter,
   parseGroupKey,
 } from './dashboardLinks';
+import { deviceWhy } from './deviceReason';
 import {
   DEVICE_COLUMN_COMPARATORS,
   DEVICE_COLUMN_FIRST_DIR,
@@ -36,6 +37,8 @@ import {
   formatUptime,
   groupDevices,
 } from './helpers';
+import { DeviceLink } from '@/components/DeviceLink';
+import { devicePath } from '@/lib/devicePath';
 
 // 'critical' is the merged critical + down bucket.
 type Filter = 'all' | DeviceHealthFilter;
@@ -189,6 +192,8 @@ function DeviceTile({ device, status }: Entry) {
   const tooltip = [
     device.hostname ?? device.ip_address ?? 'unknown',
     HEALTH_LABELS[status],
+    // Why it is not healthy (rule 2).
+    deviceWhy(device) || null,
     device.cpu_percent != null ? `CPU ${Math.round(device.cpu_percent)}%` : null,
     device.memory_percent != null ? `Mem ${Math.round(device.memory_percent)}%` : null,
   ]
@@ -202,7 +207,7 @@ function DeviceTile({ device, status }: Entry) {
   );
 
   return device.host_id != null ? (
-    <Link to={`/devices/${device.host_id}`} className="dashboard-devices-tile-link">
+    <Link to={devicePath(device.host_id)} className="dashboard-devices-tile-link">
       {tile}
     </Link>
   ) : (
@@ -269,6 +274,7 @@ function DeviceTable({ devices }: { devices: DeviceHealth[] }) {
             const health = classifyDeviceHealth(d);
             const statusClass = health === 'healthy' ? 'up' : health;
             const name = d.hostname ?? d.ip_address ?? '-';
+            const why = deviceWhy(d);
             return (
               <tr key={rowKeys[i]}>
                 <td>
@@ -278,7 +284,8 @@ function DeviceTable({ devices }: { devices: DeviceHealth[] }) {
                   </div>
                 </td>
                 <td>
-                  <strong>{d.host_id != null ? <Link to={`/devices/${d.host_id}`}>{name}</Link> : name}</strong>
+                  <strong><DeviceLink hostId={d.host_id}>{name}</DeviceLink></strong>
+                  {why && <div className="text-muted dashboard-device-why">{why}</div>}
                 </td>
                 <td>{d.ip_address ?? '-'}</td>
                 <td>{d.group_name ?? '-'}</td>

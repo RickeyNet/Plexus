@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- App startup, routing and auth: line 1, 122 lines, 12.6 KB
+- App startup, routing and auth: line 1, 123 lines, 12.9 KB
 - Key files: line 8, 14 lines, 1.1 KB
 - Startup (`lifespan` in `netcontrol/app.py`): line 22, 13 lines, 1.7 KB
 - Late-binding `init_*()`: line 35, 10 lines, 0.7 KB
@@ -15,7 +15,7 @@ Each heading with its first line, its length in lines (subsections included) and
 - Secrets in responses (read-only masking): line 79, 9 lines, 1.1 KB
 - Errors: line 88, 7 lines, 0.7 KB
 - Audit and change events: line 95, 5 lines, 0.5 KB
-- Security rules from AGENTS.md, in code: line 100, 7 lines, 0.7 KB
-- Recipe: add an API endpoint / router: line 107, 4 lines, 0.1 KB
-- Reuse, don't rewrite: line 111, 4 lines, 0.7 KB
-- Gotchas: line 115, 8 lines, 0.7 KB
+- Security rules from AGENTS.md, in code: line 100, 8 lines, 1.0 KB
+- Recipe: add an API endpoint / router: line 108, 4 lines, 0.1 KB
+- Reuse, don't rewrite: line 112, 4 lines, 0.8 KB
+- Gotchas: line 116, 8 lines, 0.7 KB

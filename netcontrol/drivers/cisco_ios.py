@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import (
     CiscoShowInventory,
     CiscoStyleTables,
@@ -17,6 +18,7 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     device_types = ("cisco_ios",)
     vendor = "cisco"
     display_name = "Cisco IOS"
+    show_commands = show.CISCO_IOS
 
     def route_table_commands(self) -> RouteTableCommands:
         return RouteTableCommands("show ip route summary", "show ip route", "show ip route vrf *")

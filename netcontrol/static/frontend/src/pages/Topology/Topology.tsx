@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { DataSet, Network } from 'vis-network/standalone';
 import type { Edge as VisEdge, Node as VisNode, Options as VisOptions } from 'vis-network';
 
@@ -18,6 +18,7 @@ import {
   useTopology,
   useTopologyOverlayStatus,
   useTopologyPositions,
+  useTopologyViews,
   type AuditSeverity,
   type ErrorSeverity,
   type StpState,
@@ -30,17 +31,24 @@ import {
   type UtilizationStreamEdge,
 } from '@/api/topology';
 import { groupLabel, useInventoryGroups } from '@/api/inventory';
-import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type TopologyExportPath } from '@/api/meraki';
+import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type PathTraceQuery, type TopologyExportPath } from '@/api/meraki';
+import { useAuthStatus } from '@/api/auth';
 import { useRecordToolHistory } from '@/api/toolHistory';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
+import { localInputToIso, toLocalInputValue } from '@/lib/datetime';
 import { parseBoundedInt } from '@/lib/numberInput';
+import { sourceUserError } from '@/lib/sourceUser';
+import { canWriteFeature } from '@/lib/tabGating';
 import { mixColors, themeColor, withAlpha } from '@/lib/themeColors';
+import { parseDetailId, PATH_TEST_PARAM } from '@/lib/serviceMonitoringPaths';
+import { PATH_RUN_PARAM, readRunUrl, readTraceUrl, SAVED_PATH_PARAM, writeTraceUrl } from '@/lib/tracePath';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useLinkedParam } from '@/lib/useLinkedParam';
+import { useDetailParam, useLinkedParam, useSetParams } from '@/lib/useLinkedParam';
 import { AddToInventoryModal } from './AddToInventoryModal';
 import { BulkAddToInventoryModal } from './BulkAddToInventoryModal';
 import { buildInventoryAddRows } from './inventoryAdd';
@@ -101,8 +109,12 @@ import { MonitoringLegend } from './MonitoringLegend';
 import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
-import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
-import { PathTrace } from './PathTracePanel';
+import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, subnetChoiceLabel, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
+import { OffMapLegNote, PathTrace } from './PathTracePanel';
+import { RunOnMapCard } from './RunOnMapCard';
+import { SavedPathFormModal } from './SavedPathFormModal';
+import { SavedPathsModal } from './SavedPathsModal';
+import { openTrace, traceUrlOf } from './traceUrl';
 import { HISTORY_SETTLE_MS, droppedNote, historyWorthy, pathHistoryKey, pathHistoryLabel, restorePicks, type PathHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
 import { legKey, mergeHighlights, pathTraceQuery, reverseTraceQuery, uncheckedTraceNote, type TraceHighlight } from './pathTrace';
@@ -113,6 +125,8 @@ import {
   TopologySearchPanel,
   type HighlightTarget,
 } from './TopologySearchPanel';
+import { HOST_PARAM, NEIGHBORS_PARAM, groupIsKnown, matchingView, focusPlan, readFocus, readNeighbors, readGroup, readLayout, readOverlays, readViewState, viewParams, viewState } from './mapUrl';
+import { SavedViews } from './SavedViews';
 import {
   LAYOUT_OPTIONS,
   badgeText,
@@ -120,6 +134,9 @@ import {
   layoutLabel,
   type LayoutMode,
 } from './toolbarModel';
+import {
+  FAR_DOT_SIZE, TIDY_LINES, sameDetail, statusColor, tidyDetail, tidyLine, worstStatus, type TidyDetail,
+} from './tidyDetail';
 
 
 interface NodeMeta {
@@ -131,6 +148,8 @@ interface NodeMeta {
 interface EdgeMeta {
   raw: TopologyEdge;
   roundness: number;
+  /** Another link joins the same two nodes. */
+  parallel: boolean;
 }
 
 // What vis-network passes the click, drag and context-menu handlers.
@@ -160,10 +179,15 @@ interface SearchResult {
 }
 
 const MAX_SEARCH_RESULTS = 40;
+// How long an open trace must stay put before its URL is written.
+const TRACE_URL_SETTLE_MS = 300;
+// History state of a URL Path Mode wrote itself: the trace it names is already open.
+const OWN_TRACE_STATE = { ownTrace: true };
 // Site frame padding: roomy for free-form layouts, snug for the tidy tree,
 // whose rows leave just enough space between sites for a frame and its title.
-const SITE_FRAME = { padX: 75, padY: 75, font: 26 };
-const TIDY_SITE_FRAME = { padX: 60, padY: 34, font: 16 };
+const SITE_FRAME = { padX: 75, padY: 75, padBottom: 75, font: 26 };
+// padBottom leaves room for the two lines under a box's lowest devices.
+const TIDY_SITE_FRAME = { padX: 60, padY: 34, padBottom: 60, font: 16 };
 // The tidy layout's region of each source (inventory, Meraki, Cato, ...),
 // drawn when there is more than one. It fits in the layout's SOURCE_GAP.
 const SOURCE_FRAME = { padX: 110, padY: 80, font: 30 };
@@ -191,19 +215,28 @@ function catoBackbone(d: TopologyData | undefined): Set<number | string> {
 
 // `title` is the text written over the box (the tidy layout shortens a name
 // that would run into the next box); the full name otherwise.
-type SiteBoxes = Map<string, { name: string; title?: string; x0: number; y0: number; x1: number; y1: number }>;
+type SiteBoxes = Map<string, { name: string; title?: string; status?: string; x0: number; y0: number; x1: number; y1: number }>;
+
+// A legend line in the colour the tidy layout draws that link in.
+function tidySwatch(kind: keyof typeof TIDY_LINES) {
+  const { color } = TIDY_LINES[kind];
+  return { background: color, color };
+}
 
 export function Topology() {
   const qc = useQueryClient();
   const { confirm } = useDialogs();
-  const [groupFilter, setGroupFilter] = useState<string>('');
-  const [layout, setLayout] = useState<LayoutMode>('tidy');
+  // The map's group, layout, overlays and focused device are in the URL
+  // (`mapUrl.ts`), so a reload or a shared link opens the same view.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [urlGroup, setGroupFilter] = useState<string>(() => readGroup(searchParams));
+  const [layout, setLayout] = useState<LayoutMode>(() => readLayout(searchParams));
   const [labelsVisible, setLabelsVisible] = useState(false);
   // The phones, servers and cameras CDP / LLDP found on access ports stay off
   // the map until asked for: hundreds of leaves make a large map crawl.
   const [showEndDevices, setShowEndDevices] = useState(false);
-  const [utilOverlay, setUtilOverlay] = useState(false);
-  const [stpOverlay, setStpOverlay] = useState(false);
+  const [utilOverlay, setUtilOverlay] = useState(() => readOverlays(searchParams).util);
+  const [stpOverlay, setStpOverlay] = useState(() => readOverlays(searchParams).stp);
   // The VLAN field's raw text, so it can be cleared and retyped; the number is derived.
   const [stpVlanText, setStpVlanText] = useState('1');
   const stpVlan = parseBoundedInt(stpVlanText, 1, 4094, 1);
@@ -212,6 +245,15 @@ export function Topology() {
   const [pathPicks, setPathPicks] = useState<PathPick[]>([]);
   // Traffic the trace of a path is asked about: 'tcp/443', empty for any.
   const [pathTraffic, setPathTraffic] = useState('');
+  // The user the traced flows are from (a name or an email), empty for none.
+  const [pathUser, setPathUser] = useState('');
+  // The past date the legs are traced as of, as the input has it (local time); '' for today.
+  const [pathAsOf, setPathAsOf] = useState('');
+  const [savedPathsOpen, setSavedPathsOpen] = useState(false);
+  const auth = useAuthStatus().data;
+  const canSavePaths = canWriteFeature('topology', auth) && !auth?.object_scope?.restricted;
+  // The traced leg being saved.
+  const [savingPath, setSavingPath] = useState<PathTraceQuery | null>(null);
   // Map highlight of each traced leg (by legKey): the request hops shown.
   const [traceHighlights, setTraceHighlights] = useState<Record<string, TraceHighlight | null>>({});
   const [pathSubnetInput, setPathSubnetInput] = useState('');
@@ -220,6 +262,14 @@ export function Topology() {
   const [pathSubnetChoices, setPathSubnetChoices] = useState<MerakiSubnet[]>([]);
   const [pathSiteInput, setPathSiteInput] = useState('');
   const [pathNote, setPathNote] = useState('');
+  // The destination of a trace opened with no source: the next pick goes before it.
+  const [pathLastKey, setPathLastKey] = useState('');
+  // The destination of a linked trace, looked up once its source is chosen in "is at".
+  const [pathNextEnd, setPathNextEnd] = useState('');
+  // The picks of the last trace opened from a URL: the view moves to them.
+  const [linkedPicks, setLinkedPicks] = useState<PathPick[] | null>(null);
+  // Map highlight of the path test run the URL names.
+  const [runHighlight, setRunHighlight] = useState<TraceHighlight | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [spacing, setSpacing] = useState(220);
   const [repulsion, setRepulsion] = useState(8000);
@@ -238,7 +288,7 @@ export function Topology() {
   const [changeBadge, setChangeBadge] = useState(0);
   const [stpBadge, setStpBadge] = useState(0);
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
-  const [statusOverlay, setStatusOverlay] = useState(false);
+  const [statusOverlay, setStatusOverlay] = useState(() => readOverlays(searchParams).status);
   // `?provider=<provider>` (the Dashboard's integration cards) opens the map
   // filtered to that integration; the parameter is dropped once read.
   const [linkedProvider, clearLinkedProvider] = useLinkedParam('provider');
@@ -248,11 +298,22 @@ export function Topology() {
   useEffect(() => clearLinkedProvider(), [clearLinkedProvider]);
   // `?host=<id>` (the Inventory host panel's Show on map) opens the map
   // zoomed in on that inventory device with its details open, once drawn.
-  const [linkedHost, clearLinkedHost] = useLinkedParam('host');
-  const pendingFocusRef = useRef<number | null>(linkedHost && /^\d+$/.test(linkedHost) ? Number(linkedHost) : null);
-  useEffect(() => clearLinkedHost(), [clearLinkedHost]);
+  // The parameter stays while that device's details are open (a reload focuses
+  // it again); one that is not a device id is dropped.
+  const pendingFocusRef = useRef<number | null>(readFocus(searchParams));
+  // `&neighbors=1` also lights the devices linked to it and dims the rest.
+  const pendingNeighborsRef = useRef<boolean>(readNeighbors(searchParams));
+  const setMapParams = useSetParams();
+  useEffect(() => {
+    // Only for a ?host= that is not a device id. The write is built from the
+    // parameters first rendered, so it also drops ?provider= (read above and
+    // dropped by its own write) rather than putting it back.
+    if (searchParams.has(HOST_PARAM) && pendingFocusRef.current == null) {
+      setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null, provider: null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
   // `?sources` (the Dashboard's source health chips) opens the Sources dialog.
-  const [searchParams, setSearchParams] = useSearchParams();
   const [sourcesOpen, setSourcesOpen] = useState(() => searchParams.has('sources'));
   const closeSources = useCallback(() => {
     setSourcesOpen(false);
@@ -266,10 +327,33 @@ export function Topology() {
       { replace: true },
     );
   }, [setSearchParams]);
+  // `?trace_src=&trace_dst=` (lib/tracePath.ts) opens Path Mode on that trace
+  // once the map and its subnets are in. Path Mode writes the same parameters
+  // for the trace it has open, so only a URL it did not write is opened.
+  const location = useLocation();
+  const urlTrace = useMemo(() => readTraceUrl(searchParams), [searchParams]);
+  const urlTraceKey = urlTrace ? JSON.stringify(urlTrace) : '';
+  const [seenTraceKey, setSeenTraceKey] = useState(urlTraceKey);
+  const [pendingTrace, setPendingTrace] = useState(urlTrace);
+  if (urlTraceKey !== seenTraceKey) {
+    setSeenTraceKey(urlTraceKey);
+    const own = (location.state as Partial<typeof OWN_TRACE_STATE> | null)?.ownTrace === true;
+    if (urlTrace && !own) setPendingTrace(urlTrace);
+  }
+  // `?path_test=&path_run=` draws the hops of a path test run on the map.
+  const setUrlParams = useSetParams();
+  const urlRun = useMemo(() => readRunUrl(searchParams), [searchParams]);
+  const closeRun = useCallback(() => {
+    if (urlRun) setUrlParams({ [PATH_TEST_PARAM]: null, [PATH_RUN_PARAM]: null });
+  }, [urlRun, setUrlParams]);
+  // `?saved_path=` opens one saved path over the map.
+  const savedPathDetail = useDetailParam(SAVED_PATH_PARAM, parseDetailId);
   // Search text behind the current highlight / open details pane, so the
   // Meraki tabs can mark the rows that matched.
   const [appliedSearch, setAppliedSearch] = useState('');
   const [highlightCount, setHighlightCount] = useState(0);
+  // The banner's own wording for a highlight that is not a search (a map link with neighbors).
+  const [highlightNote, setHighlightNote] = useState('');
   // null = automatic: all VPN tunnels on a small map, on demand on a large one.
   const [tunnelPref, setTunnelPref] = useState<boolean | null>(null);
 
@@ -292,6 +376,10 @@ export function Topology() {
   const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tidy-tree positions of the rendered graph; null in every other layout.
   const tidyPosRef = useRef<Map<number | string, XY> | null>(null);
+  // What the tidy layout shows at the zoom now, and the update waiting for the
+  // zoom to stop. `dimmed` is set while a search or path highlight is on.
+  const detailRef = useRef<TidyDetail & { dimmed: boolean }>({ ...tidyDetail(1), dimmed: false });
+  const detailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The piece of its site each node of the tidy layout is framed in.
   const tidyPiecesRef = useRef<Map<number | string, string>>(new Map());
   const tidySourcesRef = useRef<Map<number | string, string>>(new Map());
@@ -331,10 +419,52 @@ export function Topology() {
     };
   }, []);
 
-  const groupId = groupFilter ? parseInt(groupFilter, 10) : null;
-  const topologyQuery = useTopology(groupId);
-  const positionsQuery = useTopologyPositions();
   const groupsQuery = useInventoryGroups();
+  // A group the link names that this account cannot see (or that is gone) is
+  // the all-groups map; the map waits for the group list to tell.
+  const groupKnown = groupIsKnown(urlGroup, groupsQuery.isError ? null : groupsQuery.data?.map((g) => g.id));
+  const groupFilter = groupKnown ? urlGroup : '';
+  const groupPending = !!urlGroup && groupsQuery.isPending;
+  const groupId = groupFilter ? parseInt(groupFilter, 10) : null;
+  const topologyQuery = useTopology(groupId, !groupPending);
+  const positionsQuery = useTopologyPositions();
+  useEffect(() => {
+    const changes = viewParams(groupFilter, layout, { util: utilOverlay, stp: stpOverlay, status: statusOverlay });
+    const changed = Object.entries(changes).some(([k, v]) => (searchParams.get(k) ?? null) !== v);
+    if (changed) setMapParams(changes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- written when the view changes, not when the URL does
+  }, [groupFilter, layout, utilOverlay, stpOverlay, statusOverlay]);
+  useEffect(() => {
+    if (!groupKnown) flash('That group is not available, showing all groups');
+  }, [groupKnown]);
+  // The focused device: the open details of an inventory device, kept in `?host=`.
+  const focusedHost = typeof detailsNode?.id === 'number' ? detailsNode.id : null;
+  useEffect(() => {
+    if (pendingFocusRef.current != null) return;
+    if (searchParams.get(HOST_PARAM) !== (focusedHost == null ? null : String(focusedHost))) {
+      setMapParams({
+        [HOST_PARAM]: focusedHost == null ? null : String(focusedHost),
+        ...(focusedHost == null || focusedHost !== readFocus(searchParams) ? { [NEIGHBORS_PARAM]: null } : {}),
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the details only
+  }, [focusedHost]);
+  // The user's saved views: applying one sets the group, layout and overlays
+  // (the URL follows); a group this account cannot see falls back to all groups.
+  const savedViews = useTopologyViews();
+  const overlaysNow = { util: utilOverlay, stp: stpOverlay, status: statusOverlay };
+  const [pickedViewId, setPickedViewId] = useState<number | null>(null);
+  const currentView = matchingView(savedViews.data ?? [], groupFilter, layout, overlaysNow, pickedViewId);
+  const applySavedView = (view: { id?: number; state: Parameters<typeof readViewState>[0] }) => {
+    setPickedViewId(view.id ?? null);
+    const next = readViewState(view.state);
+    const visible = groupsQuery.isError ? null : groupsQuery.data?.map((g) => g.id);
+    setGroupFilter(groupIsKnown(next.group, visible) ? next.group : '');
+    setLayout(next.layout);
+    setUtilOverlay(next.overlays.util);
+    setStpOverlay(next.overlays.stp);
+    setStatusOverlay(next.overlays.status);
+  };
   const savePositions = useSaveTopologyPositions();
   const deletePositions = useDeleteTopologyPositions();
   const stpScan = useDiscoverTopologyStp();
@@ -612,11 +742,11 @@ export function Topology() {
     }
     for (const group of Object.values(pairMap)) {
       if (group.length <= 1) {
-        meta.set(group[0].id, { raw: group[0], roundness: 0.4 });
+        meta.set(group[0].id, { raw: group[0], roundness: 0.4, parallel: false });
       } else {
         const step = 0.5 / group.length;
         group.forEach((e, i) => {
-          meta.set(e.id, { raw: e, roundness: 0.15 + step * i });
+          meta.set(e.id, { raw: e, roundness: 0.15 + step * i, parallel: true });
         });
       }
     }
@@ -626,7 +756,7 @@ export function Topology() {
   // The soft glow behind nodes and links. Canvas shadows are by far the
   // most expensive thing drawn, so a large map goes without.
   function glow(color: string, size: number) {
-    return largeMapRef.current ? { enabled: false } : { enabled: true, color, size, x: 0, y: 0 };
+    return largeMapRef.current || !size ? { enabled: false } : { enabled: true, color, size, x: 0, y: 0 };
   }
 
   // The tunnels the VPN Tunnels button hides and shows: all but the Cato backbone.
@@ -636,7 +766,71 @@ export function Topology() {
 
   // Whether vis draws the link: not a routed one, nor a tunnel that is hidden.
   function visHidden(e: TopologyEdge): boolean {
-    return routedEdgesRef.current.has(e.id) || tunnelHidden(e);
+    return routedEdgesRef.current.has(e.id) || tunnelHidden(e) || farHidden(e);
+  }
+
+  // Zoomed far out only the tunnels are drawn, unless a highlight is on.
+  function farHidden(e: TopologyEdge): boolean {
+    const detail = detailRef.current;
+    return !!tidyPosRef.current && detail.far && !detail.dimmed && !TUNNEL_PROTOCOLS.has(e.protocol ?? '');
+  }
+
+  function nodeDetail(n: TopologyNode) {
+    const far = !!tidyPosRef.current && detailRef.current.far;
+    const named = !tidyPosRef.current || detailRef.current.names;
+    const icon = nodeIconUrl(n);
+    return {
+      label: named ? (tidyPosRef.current ? tidyLabel(n.label) : n.label) : '',
+      shape: far ? 'dot' : icon ? 'circularImage' : nodeShapeOf(n),
+      size: far ? FAR_DOT_SIZE : nodeSize(n),
+    };
+  }
+
+  // A link's label and line at the zoom now: port names show close up, what an
+  // overlay says of the link (load, STP state, down) at any zoom.
+  function edgeDetail(overlay: ReturnType<typeof edgeOverlayProps>) {
+    const tidy = !!tidyPosRef.current;
+    const { line, ports } = detailRef.current;
+    const shown = labelsVisible && (!tidy || ports || overlay.noted);
+    return {
+      label: shown ? overlay.label : '',
+      width: tidy ? overlay.width * line : overlay.width,
+      dashes: tidy && overlay.dashes ? overlay.dashes.map((d) => d * line) : overlay.dashes,
+    };
+  }
+
+  // Redraw the tidy map's nodes and links for the zoom, once it stops moving.
+  function watchDetail(scale: number) {
+    if (!tidyPosRef.current) return;
+    const next = { ...tidyDetail(scale), dimmed: !!originalColorsRef.current };
+    if (detailTimerRef.current) clearTimeout(detailTimerRef.current);
+    detailTimerRef.current = null;
+    const now = detailRef.current;
+    if (sameDetail(now, next) && now.dimmed === next.dimmed) return;
+    detailTimerRef.current = setTimeout(() => {
+      detailTimerRef.current = null;
+      applyDetail(next);
+    }, 60);
+  }
+
+  function applyDetail(next: TidyDetail & { dimmed: boolean }) {
+    const network = networkRef.current;
+    const nodesDS = nodesDSRef.current;
+    const edgesDS = edgesDSRef.current;
+    if (!network || !nodesDS || !edgesDS || !tidyPosRef.current) return;
+    detailRef.current = next;
+    const at = network.getPositions();
+    // With their place as it is now: an update must not move a dragged node.
+    nodesDS.update([...nodeMetaRef.current.values()].flatMap(({ raw }) => {
+      const pos = at[raw.id as never];
+      return pos ? [{ id: raw.id, ...nodeDetail(raw), x: pos.x, y: pos.y }] : [];
+    }) as never);
+    edgesDS.update([...edgeMetaRef.current.values()].map(({ raw }) => {
+      const { label, width, dashes } = edgeDetail(edgeOverlayProps(raw));
+      // A highlight has widened the links it picked out: left as they are.
+      return { id: raw.id, hidden: visHidden(raw), ...(next.dimmed ? {} : { label, width, dashes }) };
+    }) as never);
+    network.redraw();
   }
 
   function tunnelHidden(e: TopologyEdge): boolean {
@@ -666,16 +860,17 @@ export function Topology() {
     const tc = themeRef.current ?? getTopoThemeColors();
     const overlay = nodeOverlayProps(n, tc);
     const iconUrl = nodeIconUrl(n);
+    const detail = nodeDetail(n);
     const tidyXY = tidyPosRef.current?.get(n.id);
     const node: VisNode = {
       id: n.id as never,
-      label: tidyPosRef.current ? tidyLabel(n.label) : n.label,
+      label: detail.label,
       title: nodeTooltip(n),
-      shape: iconUrl ? 'circularImage' : nodeShapeOf(n),
+      shape: detail.shape,
       image: iconUrl,
       color: overlay.color,
       opacity: overlay.opacity ?? 1,
-      size: nodeSize(n),
+      size: detail.size,
       borderWidth: overlay.borderWidth,
       borderWidthSelected: 4,
       shapeProperties: { borderDashes: isManagedNode(n) ? false : [5, 5] },
@@ -781,7 +976,8 @@ export function Topology() {
       color: baseColor,
       borderWidth: baseBorder,
       shadowColor: baseColor.border,
-      shadowSize: isManagedNode(n) ? 18 : 8,
+      // The tidy layout is drawn flat; only an overlay makes a device glow.
+      shadowSize: tidyPosRef.current ? 0 : isManagedNode(n) ? 18 : 8,
     };
   }
 
@@ -843,9 +1039,13 @@ export function Topology() {
       const role = stp.port_role ? `/${stp.port_role}` : '';
       label = `${label ? label + ' ' : ''}[STP:${stp.port_state}${role}]`;
     }
-    const protocolColor = edgeProtocolColor(edge.protocol, tc);
+    const flat = tidyPosRef.current ? tidyLine(edge.protocol) : null;
+    const protocolColor = flat
+      ? { color: flat.color, highlight: flat.color, hover: flat.color, opacity: TUNNEL_PROTOCOLS.has(edge.protocol ?? '') ? 0.55 : 0.9 }
+      : edgeProtocolColor(edge.protocol, tc);
     const baseProtocolShadow = withAlpha(protocolColor.color, edge.protocol === 'inferred-fdb' ? 0.25 : 0.3);
     const protoDash: false | number[] = stpStl ? stpStl.dashes
+      : flat ? flat.dashes
       : edge.protocol === 'lldp' ? [8, 5]
       : edge.protocol === 'ospf' ? [12, 4, 4, 4]
       : edge.protocol === 'bgp' ? [4, 4]
@@ -857,7 +1057,8 @@ export function Topology() {
       : false;
     // An integration VPN tunnel / WAN uplink reported down (danger) or degraded (warning).
     const linkStatusColor = edgeStatusLinkColor(edge, tc.status);
-    const baseWidth = edge.protocol === 'stack' ? Math.max(utilWidth, 4) : utilWidth;
+    const plainWidth = flat && !hasUtil ? flat.width : utilWidth;
+    const baseWidth = edge.protocol === 'stack' ? Math.max(plainWidth, 4) : plainWidth;
     // Status overlay paints the edge with the worst-endpoint badge color
     // *only* when neither STP nor live-util is overriding (those are more
     // semantically loaded and the operator is already getting a heatmap
@@ -867,6 +1068,8 @@ export function Topology() {
 
     const props = {
       label,
+      // The label says more than the two port names: an overlay's note.
+      noted: !!(hasUtil || stpStl),
       title: label,
       color: stpStl
         ? stpStl.color
@@ -876,6 +1079,7 @@ export function Topology() {
       shadowColor: stpStl
         ? stpStl.shadow
         : (hasUtil ? utilShadow(utilPct, tc.status) : (statusShadow ?? baseProtocolShadow)),
+      glow: tidyPosRef.current && !stpStl && !hasUtil && !statusHex ? 0 : 6,
     };
     // Monitoring state of the link (status overlay): a down end draws it
     // dotted in the danger colour, a critical interface draws it wider; the
@@ -892,42 +1096,45 @@ export function Topology() {
       width: Math.max(props.width, link.down ? 4 : 0) + (link.critical ? 2 : 0),
       dashes: link.down ? [2, 6] : props.dashes,
       shadowColor: link.down ? withAlpha(down, 0.5) : props.shadowColor,
+      noted: props.noted || !!tags,
+      glow: link.down ? 6 : props.glow,
     };
   }
 
   function buildVisEdge(e: TopologyEdge, roundness: number): VisEdge {
     const tc = themeRef.current ?? getTopoThemeColors();
     const overlay = edgeOverlayProps(e);
-    const fullLabel = overlay.label;
-    const displayLabel = labelsVisible ? fullLabel : '';
+    const shown = edgeDetail(overlay);
     return {
       id: e.id as never,
       from: e.from as never,
       to: e.to as never,
-      label: displayLabel,
+      label: shown.label,
       color: overlay.color,
-      dashes: overlay.dashes,
-      width: overlay.width,
+      dashes: shown.dashes,
+      width: shown.width,
       hoverWidth: 0.5,
       selectionWidth: 1,
       hidden: visHidden(e),
-      shadow: glow(overlay.shadowColor, 6),
+      shadow: glow(overlay.shadowColor, overlay.glow),
       font: { size: 9, color: tc.edgeFont, strokeWidth: 2, strokeColor: tc.edgeFontStroke, align: 'middle' },
       smooth: edgeSmooth(e, roundness),
       title: overlay.title || undefined,
     } as VisEdge;
   }
 
-  // Tidy tree: links leave nodes downward and enter from above, like
-  // branches. A link between two nodes of the same row bows out instead, so
+  // Tidy tree: links run straight and tunnels in an arc. A link between two nodes of the same row bows out instead, so
   // it does not run straight through the nodes side by side between them.
+  // Other links are straight, unless two of them join the same two nodes.
   function edgeSmooth(e: TopologyEdge, roundness: number) {
     const tidy = tidyPosRef.current;
     if (!tidy) return { enabled: true, type: 'continuous', roundness };
     const a = tidy.get(e.from);
     const b = tidy.get(e.to);
     if (a && b && a.y === b.y) return { enabled: true, type: 'curvedCW', roundness: 0.1 + roundness / 2 };
-    return { enabled: true, type: 'cubicBezier', forceDirection: 'vertical', roundness: 0.3 + roundness / 2 };
+    if (edgeMetaRef.current.get(e.id)?.parallel) return { enabled: true, type: 'curvedCW', roundness: roundness / 2 };
+    if (TUNNEL_PROTOCOLS.has(e.protocol ?? '')) return { enabled: true, type: 'curvedCW', roundness: 0.18 };
+    return { enabled: false, type: 'continuous', roundness: 0 };
   }
 
   function siteFrame() {
@@ -1022,6 +1229,8 @@ export function Topology() {
 
     nodeMetaRef.current = buildNodeMeta(d);
     edgeMetaRef.current = assignParallelEdgeRoundness(d.edges);
+    // A map redrawn in place keeps its zoom; a new one is fitted, then watched.
+    if (!reuse) detailRef.current = { ...tidyDetail(1), dimmed: false };
 
     const isHier = mode.startsWith('hierarchical-');
     const isCircular = mode === 'circular';
@@ -1100,7 +1309,13 @@ export function Topology() {
       refreshCrowdedSites();
       // A highlight dims colours the refresh may just have replaced: it is
       // dropped (a path is drawn again by its own effect).
-      if (originalColorsRef.current) restoreOriginalColors();
+      if (originalColorsRef.current) {
+        restoreOriginalColors();
+        // The lit devices are gone, so the banner and the address must not claim them.
+        setHighlightCount(0);
+        setHighlightNote('');
+        if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
+      }
       network.redraw();
       return false;
     }
@@ -1114,6 +1329,9 @@ export function Topology() {
     network.on('afterDrawing', (ctx: CanvasRenderingContext2D) => mapHandlersRef.current.drawOver(ctx));
     refreshCrowdedSites();
 
+    // The first fit of a large map is not animated: vis-network counts an
+    // animation in frames, so slow frames make it take seconds.
+    const fitMs = (ms: number) => (large ? 0 : ms);
     if (isHier) {
       network.once('stabilizationIterationsDone', () => {
         const computedPos = network.getPositions();
@@ -1126,14 +1344,14 @@ export function Topology() {
         }
         if (nodeUpdates.length) parts.nodes.update(nodeUpdates);
         network.setOptions({ layout: { hierarchical: { enabled: false } }, physics: { enabled: false } });
-        fitView(500);
+        fitView(fitMs(500));
       });
     } else if (usePhysics) {
-      network.once('stabilizationIterationsDone', () => fitView(500));
+      network.once('stabilizationIterationsDone', () => fitView(fitMs(500)));
     } else if (allPinned || isCircular || isTidy) {
-      scheduleFit();
+      scheduleFit(fitMs(300));
     } else if (pendingFocusRef.current != null) {
-      scheduleFit();
+      scheduleFit(fitMs(300));
     }
     return true;
   }
@@ -1183,6 +1401,54 @@ export function Topology() {
 
   // The status overlay's marks beside the nodes, drawn over them each
   // frame; the ones that lead to alerts are kept for the click handler.
+  function overlayMarked(n: TopologyNode): boolean {
+    if (utilOverlay && n.ipam_utilization_pct != null) return true;
+    const reach = monitoringMark(n)?.reach;
+    if (reach === 'down' || reach === 'degraded' || reach === 'unreachable') return true;
+    if (!statusOverlay || typeof n.id !== 'number') return false;
+    const colors = (themeRef.current ?? getTopoThemeColors()).status;
+    return !!statusBadge(statusByHostRef.current.get(n.id), colors);
+  }
+
+  function drawTidyDetail(ctx: CanvasRenderingContext2D) {
+    const network = networkRef.current;
+    const nodesDS = nodesDSRef.current;
+    if (!network || !nodesDS || !tidyPosRef.current) return;
+    watchDetail(network.getScale());
+    const detail = detailRef.current;
+    // Status dots when far out; a highlight colours the nodes itself.
+    const dots = detail.far && !detail.dimmed;
+    if (!dots && !detail.info) return;
+    const tc = themeRef.current ?? getTopoThemeColors();
+    const positions = network.getPositions();
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = '10.5px Inter, sans-serif';
+    for (const { raw } of nodeMetaRef.current.values()) {
+      const at = positions[raw.id as never];
+      if (!at) continue;
+      if (dots) {
+        // What an overlay has marked keeps the overlay's colour.
+        if (overlayMarked(raw)) continue;
+        ctx.fillStyle = statusColor(raw.status);
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, FAR_DOT_SIZE, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      const text = [raw.model, raw.ip].filter(Boolean).join(' · ');
+      if (!text) continue;
+      const item = nodesDS.get(raw.id as never) as unknown as { opacity?: number } | null;
+      // As wide as the slot the layout gave the node's name.
+      const room = Math.max(18, Math.min(30, raw.label.length));
+      ctx.globalAlpha = item?.opacity ?? 1;
+      ctx.fillStyle = tc.edgeFont;
+      ctx.fillText(text.length > room ? `${text.slice(0, room - 1)}…` : text, at.x, at.y + nodeSize(raw) + 22);
+    }
+    ctx.restore();
+  }
+
   function drawMonitoringMarks(ctx: CanvasRenderingContext2D) {
     const network = networkRef.current;
     markHitsRef.current = [];
@@ -1284,20 +1550,42 @@ export function Topology() {
     dragEnd: handleMapDragEnd,
     context: handleMapContext,
     draw: drawMerakiSites,
-    drawOver: drawMonitoringMarks,
+    drawOver: (ctx) => {
+      drawTidyDetail(ctx);
+      drawMonitoringMarks(ctx);
+    },
   };
   const mapHandlersRef = useRef(mapHandlers);
   mapHandlersRef.current = mapHandlers;
 
   // Fit shortly after a draw, once vis has laid the nodes out. A newer request
   // replaces a pending one, so quick changes do not stack fits.
-  function scheduleFit() {
+  function scheduleFit(duration = 300) {
     cancelFit();
     fitTimerRef.current = setTimeout(() => {
       fitTimerRef.current = null;
-      fitView(300);
+      fitView(duration);
     }, 50);
   }
+
+  // Move the view to the devices of a linked trace or run, once per set of
+  // devices: a refresh that draws the same path leaves the view alone.
+  const fittedNodesRef = useRef('');
+  function fitNodes(ids: Set<number | string>, step = '') {
+    const key = [...ids, step].join('|');
+    if (!ids.size || key === fittedNodesRef.current) return;
+    fittedNodesRef.current = key;
+    cancelFit();
+    // After the panel above the map has grown and the map box has its height.
+    fitTimerRef.current = setTimeout(() => {
+      fitTimerRef.current = null;
+      networkRef.current?.fit({ nodes: [...ids] as never[], animation: { duration: 500, easingFunction: 'easeInOutQuad' } });
+    }, 250);
+  }
+
+  useEffect(() => () => {
+    if (detailTimerRef.current) clearTimeout(detailTimerRef.current);
+  }, []);
 
   function cancelFit() {
     if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
@@ -1312,13 +1600,29 @@ export function Topology() {
     const target = pendingFocusRef.current;
     if (target != null) {
       pendingFocusRef.current = null;
-      if (nodesDSRef.current?.get(target as never)) {
+      const withNeighbors = pendingNeighborsRef.current;
+      pendingNeighborsRef.current = false;
+      const plan = focusPlan(
+        data?.edges ?? [],
+        (id) => !!nodesDSRef.current?.get(id as never),
+        target,
+        nodeMetaRef.current.get(target)?.raw.label ?? 'That device',
+        withNeighbors,
+      );
+      if (plan.kind === 'focus') {
         focusNode(target);
+        if (plan.banner) {
+          setHighlightCount(plan.lit.length);
+          setHighlightNote(plan.banner);
+          applySearchHighlight({ nodeIds: plan.lit, ports: [] });
+        }
+        if (plan.notice) flash(plan.notice);
         return;
       }
-      flash('That device is not on the map with the current filters');
+      flash(plan.notice);
+      setMapParams({ [HOST_PARAM]: null, [NEIGHBORS_PARAM]: null });
     }
-    network.fit({ animation: { duration, easingFunction: 'easeInOutQuad' } });
+    network.fit({ animation: duration ? { duration, easingFunction: 'easeInOutQuad' } : false });
   }
 
   // Frame each Meraki site (network) with a labelled box behind its devices.
@@ -1373,6 +1677,14 @@ export function Topology() {
           box.y1 = Math.max(box.y1, pos.y);
         }
       }
+      // The dot by a box's title, as the export's: its worst device, uplinks
+      // and unmanaged neighbours aside.
+      for (const [key, box] of boxes) {
+        box.status = worstStatus(members.get(key)!.flatMap((id) => {
+          const raw = nodeMetaRef.current.get(id)?.raw;
+          return raw && !['wan', 'external'].includes(raw.meraki?.kind ?? '') && (raw.meraki || raw.in_inventory) ? [raw.status] : [];
+        }));
+      }
       siteBoxesRef.current = boxes;
       sourceBoxesRef.current = sources.size > 1 ? sources : new Map();
       const site = siteFrame();
@@ -1386,7 +1698,7 @@ export function Topology() {
             x0: b.x0 - site.padX,
             y0: b.y0 - site.padY,
             x1: b.x1 + site.padX,
-            y1: b.y1 + site.padY,
+            y1: b.y1 + site.padBottom,
             name: b.name,
           })),
           site.font,
@@ -1432,10 +1744,10 @@ export function Topology() {
             x0,
             x1: b.x1 + site.padX,
             y0: y0 - title,
-            y1: b.y1 + site.padY,
+            y1: b.y1 + site.padBottom,
             ids: members.get(key) ?? [],
             // About 0.6 em a character, from where the title is written.
-            title: { x0, y0: y0 - title, x1: x0 + 4 + (b.title ?? b.name).length * site.font * 0.6, y1: y0 },
+            title: { x0, y0: y0 - title, x1: x0 + 16 + (b.title ?? b.name).length * site.font * 0.6, y1: y0 },
           };
         });
         for (const [id, points] of routeSourceLinks(links, at, top, siteRects, labels)) routes.set(id, points);
@@ -1444,8 +1756,9 @@ export function Topology() {
     }
     const scale = network.getScale();
     ctx.save();
-    // Source regions, behind the sites.
-    ctx.lineWidth = 3;
+    // Source regions, behind the sites; lines keep their width zoomed out.
+    const unit = 1 / Math.min(scale, 1);
+    ctx.lineWidth = 3 * unit;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.font = `700 ${SOURCE_FRAME.font}px Inter, sans-serif`;
@@ -1456,7 +1769,7 @@ export function Topology() {
       const h = region.y1 - region.y0 + SOURCE_FRAME.padY * 2;
       ctx.fillStyle = withAlpha(tc.status.info, 0.04);
       ctx.strokeStyle = withAlpha(tc.status.info, 0.4);
-      ctx.setLineDash([14, 10]);
+      ctx.setLineDash([14 * unit, 10 * unit]);
       ctx.beginPath();
       ctx.rect(x, y, w, h);
       ctx.fill();
@@ -1472,8 +1785,11 @@ export function Topology() {
     const frame = siteFrame();
     // Zoomed far out the titles are a few unreadable pixels each; skip them.
     const titles = frame.font * scale >= 5;
+    const tidy = !!tidyPosRef.current;
+    const surface = tidy ? themeColor('--card-bg', '#171e2e') : '';
+    const border = tidy ? themeColor('--border', '#2c3754') : '';
     ctx.save();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = tidy ? 1.5 * unit : 2;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.font = `600 ${frame.font}px Inter, sans-serif`;
@@ -1481,17 +1797,24 @@ export function Topology() {
       const x = box.x0 - frame.padX;
       const y = box.y0 - frame.padY;
       const w = box.x1 - box.x0 + frame.padX * 2;
-      const h = box.y1 - box.y0 + frame.padY * 2;
-      ctx.fillStyle = withAlpha(tc.status.success, 0.05);
-      ctx.strokeStyle = withAlpha(tc.status.success, 0.45);
+      const h = box.y1 - box.y0 + frame.padY + frame.padBottom;
+      ctx.fillStyle = tidy ? surface : withAlpha(tc.status.success, 0.05);
+      ctx.strokeStyle = tidy ? border : withAlpha(tc.status.success, 0.45);
       ctx.beginPath();
-      ctx.rect(x, y, w, h);
+      if (tidy) ctx.roundRect(x, y, w, h, 10);
+      else ctx.rect(x, y, w, h);
       ctx.fill();
       ctx.stroke();
       if (!titles) continue;
+      if (tidy) {
+        ctx.fillStyle = statusColor(box.status);
+        ctx.beginPath();
+        ctx.arc(x + 6, y - 4 - frame.font / 2, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = tc.nodeFont;
-      ctx.globalAlpha = 0.75;
-      ctx.fillText(box.title ?? box.name, x + 4, y - (frame.font > 20 ? 8 : 4));
+      ctx.globalAlpha = tidy ? 1 : 0.75;
+      ctx.fillText(box.title ?? box.name, x + (tidy ? 16 : 4), y - (frame.font > 20 ? 8 : 4));
       ctx.globalAlpha = 1;
     }
     ctx.restore();
@@ -1502,7 +1825,7 @@ export function Topology() {
   // unless a highlighted path runs over it.
   function routeShown(id: number | string): boolean {
     const raw = edgeMetaRef.current.get(id)?.raw;
-    return !!raw && (!tunnelHidden(raw) || pathRoutesRef.current.has(id));
+    return !!raw && ((!tunnelHidden(raw) && !farHidden(raw)) || pathRoutesRef.current.has(id));
   }
 
   // The routed links (between sources, and on a comb), styled like vis
@@ -1582,7 +1905,7 @@ export function Topology() {
   const pathSiteList = useMemo(() => pathSites(data?.nodes ?? []), [data]);
   // Inventory hosts have subnets too (SVIs, routed ports), so the index is
   // read even when the map has no integration sites.
-  const subnetsQuery = useMerakiSubnets(pathMode);
+  const subnetsQuery = useMerakiSubnets(pathMode || pendingTrace !== null);
   // Map node of every snapshot reference and inventory host (a Meraki device
   // that is also an inventory host resolves to the host's node).
   const merakiNodes = useMemo(() => merakiNodeIndex(data?.nodes ?? []), [data]);
@@ -1605,27 +1928,77 @@ export function Topology() {
   // Read by the map's click handler, which is bound once per network build.
   const pathSubnetsRef = useRef(pathSubnets);
   pathSubnetsRef.current = pathSubnets;
+  if (pendingTrace && data?.nodes.length && !subnetsQuery.isPending) {
+    const opened = openTrace(pendingTrace, { subnets: pathSubnets.list, owners: pathSubnets.owners, nodes: data.nodes });
+    setPendingTrace(null);
+    setPathMode(true);
+    setPathPicks(opened.picks);
+    setLinkedPicks(opened.picks);
+    setPathLastKey(opened.lastKey);
+    setPathNextEnd(opened.next);
+    setPathTraffic(pendingTrace.traffic);
+    setPathUser('');
+    setPathSiteInput('');
+    setPathSubnetInput(opened.input);
+    setPathSubnetChoices(opened.choices);
+    setPathNote(opened.note);
+    setPathAsOf('');
+    setDetailsNode(null);
+    setDetailsEdge(null);
+    setSearchPanelOpen(false);
+  }
   const pathResult = useMemo(() => connectPicks(pathPicks, data?.edges ?? []), [pathPicks, data]);
   const trafficFilter = useMemo(() => parseTraffic(pathTraffic), [pathTraffic]);
+  const pathUserError = sourceUserError(pathUser);
+  // The user the legs are traced for, once typing stops: every trace walks the whole map.
+  const tracedUser = useDebouncedValue(pathUser.trim(), 500);
+  const tracedUserOk = sourceUserError(tracedUser) === null;
+  const tracedAsOf = useDebouncedValue(localInputToIso(pathAsOf), 500);
   // Legs between two subnets or addresses, which the server traces hop by hop.
   const pathHasTraceLeg = pathResult.legs.some((leg) => pathTraceQuery(leg.from, leg.to, { protocol: '' }) !== null);
   // The HTML export carries the open path and the traces Plexus runs for it
   // (not an internet application, which is not on the map).
   const exportPath = useMemo<TopologyExportPath | null>(
-    () => (pathMode && pickNodes(pathPicks).length > 0 ? { picks: pathPicks, traffic: trafficFilter ?? { protocol: '' } } : null),
-    [pathMode, pathPicks, trafficFilter],
+    () =>
+      pathMode && pickNodes(pathPicks).length > 0
+        ? { picks: pathPicks, traffic: trafficFilter ?? { protocol: '' }, sourceUser: tracedUserOk ? tracedUser : '' }
+        : null,
+    [pathMode, pathPicks, trafficFilter, tracedUser, tracedUserOk],
   );
-  // The user's last traces (kept by the server), recorded once the picks and
-  // the traffic have stayed put for a moment so each step of building a
-  // trace is not kept on its own.
+  // The user's last traces (kept by the server), recorded once the picks,
+  // the traffic and the user have stayed put for a moment so each step of
+  // building a trace is not kept on its own.
   const { mutate: recordPathHistory } = useRecordToolHistory<PathHistoryData>('path');
   const historyTraffic = pathHasTraceLeg ? pathTraffic.trim() : '';
+  const historyUser = pathHasTraceLeg && tracedUserOk ? tracedUser : '';
   useEffect(() => {
-    if (!pathMode || !historyWorthy(pathPicks) || trafficFilter === null) return;
-    const data = { picks: pathPicks, traffic: historyTraffic };
+    if (!pathMode || !historyWorthy(pathPicks) || trafficFilter === null || !tracedUserOk) return;
+    const data: PathHistoryData = { picks: pathPicks, traffic: historyTraffic, ...(historyUser ? { user: historyUser } : {}) };
     const timer = setTimeout(() => recordPathHistory({ data, key: pathHistoryKey(data) }), HISTORY_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [pathMode, pathPicks, historyTraffic, trafficFilter, recordPathHistory]);
+  }, [pathMode, pathPicks, historyTraffic, historyUser, trafficFilter, tracedUserOk, recordPathHistory]);
+  // The URL follows the trace that is open, so it can be reloaded, sent or
+  // linked; not while a linked trace still waits for the map or for a choice.
+  const openTraceUrl = useMemo(
+    () => (pathMode ? traceUrlOf(pathPicks, trafficFilter, pathLastKey) : null),
+    [pathMode, pathPicks, trafficFilter, pathLastKey],
+  );
+  const traceUrlHeld = pendingTrace !== null || pathSubnetChoices.length > 0;
+  useEffect(() => {
+    if (traceUrlHeld) return;
+    const params = new URLSearchParams(location.search);
+    writeTraceUrl(params, openTraceUrl);
+    if (pathMode) {
+      params.delete(PATH_TEST_PARAM);
+      params.delete(PATH_RUN_PARAM);
+    }
+    const query = params.toString();
+    if (query === new URLSearchParams(location.search).toString()) return;
+    const timer = setTimeout(() => {
+      void navigate({ pathname: location.pathname, search: query ? `?${query}` : '' }, { replace: true, state: OWN_TRACE_STATE });
+    }, TRACE_URL_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [traceUrlHeld, openTraceUrl, pathMode, location.pathname, location.search, navigate]);
   const setLegHighlight = useCallback((key: string, highlight: TraceHighlight | null) => {
     setTraceHighlights((prev) => ((prev[key] ?? null) === highlight ? prev : { ...prev, [key]: highlight }));
   }, []);
@@ -1639,8 +2012,24 @@ export function Topology() {
     if (!pathMode) return;
     restoreOriginalColors();
     if (pathPicks.length) highlightPath(pathHighlight.nodeIds, pathHighlight.edgeIds);
+    // Again once the trace is in: its hops make the panel higher and the map lower.
+    if (pathPicks === linkedPicks) fitNodes(pathHighlight.nodeIds, Object.values(traceHighlights).some(Boolean) ? 'traced' : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathMode, pathHighlight, positions, layout]);
+  // The hops of a path test run, drawn while Path Mode is off. A search may
+  // have taken the map over by the time the run is closed: its colours stay.
+  const runDrawnRef = useRef(false);
+  useEffect(() => {
+    if (pathMode || !runHighlight) return;
+    restoreOriginalColors();
+    highlightPath(runHighlight.nodeIds, runHighlight.edgeIds);
+    fitNodes(runHighlight.nodeIds);
+    runDrawnRef.current = true;
+    return () => {
+      if (runDrawnRef.current) restoreOriginalColors();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathMode, runHighlight, positions, layout]);
 
   // The search panel keeps `onHighlight` in a useEffect dep array, so the
   // callback identity must be stable across parent re-renders. Stash the
@@ -1668,16 +2057,12 @@ export function Topology() {
     const tc = themeRef.current ?? getTopoThemeColors();
     const updates = data.edges.map((e) => {
       const overlay = edgeOverlayProps(e);
-      const fullLabel = overlay.label;
-      const displayLabel = labelsVisible ? fullLabel : '';
       return {
         id: e.id,
-        label: displayLabel,
+        ...edgeDetail(overlay),
         title: overlay.title || undefined,
         color: overlay.color,
-        width: overlay.width,
-        dashes: overlay.dashes,
-        shadow: glow(overlay.shadowColor, 6),
+        shadow: glow(overlay.shadowColor, overlay.glow),
         font: {
           size: labelsVisible ? 9 : 0,
           color: tc.edgeFont,
@@ -1824,10 +2209,9 @@ export function Topology() {
     }
     if (!networkRef.current || !data?.nodes.length) return;
     setPathMode(true);
-    setPathPicks([]);
+    clearPathPicks();
     setPathSiteInput('');
     setPathSubnetInput('');
-    setPathNote('');
     setDetailsNode(null);
     setDetailsEdge(null);
     // Search-highlight and path-mode share originalColorsRef; close the
@@ -1842,16 +2226,25 @@ export function Topology() {
       return;
     }
     if (pathMode) clearPathMode();
+    closeRun();
     setSearchPanelOpen(true);
   }
 
   function clearPathMode() {
     setPathMode(false);
-    setPathPicks([]);
+    clearPathPicks();
+    setPathAsOf('');
     setPathSiteInput('');
     setPathSubnetInput('');
-    setPathNote('');
     restoreOriginalColors();
+  }
+
+  function clearPathPicks() {
+    setPathPicks([]);
+    setPathLastKey('');
+    setPathNextEnd('');
+    setPathSubnetChoices([]);
+    setPathNote('');
   }
 
   // Add the pick to the path, or take it off when it is already on it.
@@ -1864,7 +2257,7 @@ export function Topology() {
       setPathNote(`A path connects up to ${MAX_PATH_ENDPOINTS} devices, sites or subnets. Remove one first.`);
       return;
     } else {
-      next = [...current, pick];
+      next = current.length === 1 && current[0].key === pathLastKey ? [pick, ...current] : [...current, pick];
     }
     pathPicksRef.current = next;
     setPathPicks(next);
@@ -1877,11 +2270,13 @@ export function Topology() {
     const nodes = new Set<number | string>((data?.nodes ?? []).map((n) => n.id));
     const { picks, dropped } = restorePicks(entry.picks ?? [], (node) => nodes.has(node));
     pathPicksRef.current = picks;
+    clearPathPicks();
     setPathPicks(picks);
     setPathTraffic(entry.traffic ?? '');
+    setPathUser(entry.user ?? '');
+    setPathAsOf('');
     setPathSiteInput('');
     setPathSubnetInput('');
-    setPathSubnetChoices([]);
     setPathNote(droppedNote(dropped));
   }
 
@@ -1944,6 +2339,7 @@ export function Topology() {
   // address or network is resolved to the subnet that contains it. Returns
   // whether a subnet was added.
   function handlePathSubnetInput(value: string, typed = false): boolean {
+    setPathNextEnd('');
     const node = pathSubnets.owners.get(value.trim());
     const inSubnets = node !== undefined || typed ? findSubnets(value, pathSubnets.list) : [];
     // A DNS name or URL stands for the addresses of the host that answers to it.
@@ -1963,17 +2359,16 @@ export function Topology() {
       // The choices stand until the text changes or one is picked.
       setPathSubnetChoices(typed && found.length > 1 ? found : []);
       if (typed && value.trim()) {
-        const sites = [...new Set(found.map((s) => s.site_name || s.name))];
         const addresses = found.map(hostAddress);
         setPathNote(
           named.length
             ? `${named[0].name} has ${named.length} addresses (${addresses.slice(0, 4).join(', ')}${addresses.length > 4 ? ', ...' : ''}) - pick the one to trace in "is at".`
             : found.length
-              ? `${value.trim()} is in ${found[0].cidr}, which exists at ${found.length} places (${sites.slice(0, 4).join(', ')}${sites.length > 4 ? ', ...' : ''}) - pick the one you mean in "is at".`
+              ? severalPlacesNote(value, found)
               : subnetsQuery.isPending
                 ? 'Subnets are still loading - try again in a moment.'
                 : appCandidate(value, pathSubnets.list)
-                  ? `Hosts on the map have names holding "${value.trim()}" - pick one below, or the internet application at the end of the list.`
+                  ? `Hosts on the map have names holding "${value.trim()}" - pick one below, or the name as typed at the end of the list.`
                   : `No collected subnet contains ${value.trim()}, and no collected host has that DNS name.`,
         );
       }
@@ -2004,7 +2399,8 @@ export function Topology() {
   // One of the "is at" choices picked for the typed address.
   function pickPathSubnetChoice(key: string) {
     const subnet = pathSubnetChoices.find((s) => `${s.org_ref}|${s.node_id}|${s.cidr}` === key);
-    if (subnet) addPathSubnet(subnet, pathSubnetInput);
+    // A linked trace whose two ends are both at several places: now the other one.
+    if (subnet && addPathSubnet(subnet, pathSubnetInput) && pathNextEnd) handlePathSubnetInput(pathNextEnd, true);
   }
 
   function pathLabel(nodeId: number | string | undefined): string {
@@ -2020,6 +2416,7 @@ export function Topology() {
     // Always reset to baseline first so successive searches don't accumulate
     // dimming, and entering search mode also clears any path-mode overlay.
     restoreOriginalColors();
+    runDrawnRef.current = false;
 
     if (!target || target.nodeIds.length === 0) return;
 
@@ -2266,15 +2663,19 @@ export function Topology() {
     if (searchPanelOpen) setSearchPanelOpen(false);
     setAppliedSearch(search);
     setHighlightCount(searchResults.length);
+    setHighlightNote('');
     applySearchHighlight({ nodeIds: searchResults.map((r) => r.node.id), ports: [] });
     setSearchResultsVisible(false);
   }
 
   function clearSearchHighlight() {
     setHighlightCount(0);
+    setHighlightNote('');
     setAppliedSearch('');
     setSearch('');
     applySearchHighlight(null);
+    // A neighbors link's highlight is in the address too; a reload must not light it again.
+    if (searchParams.has(NEIGHBORS_PARAM)) setMapParams({ [NEIGHBORS_PARAM]: null });
   }
 
   function handleSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -2564,6 +2965,7 @@ export function Topology() {
               </span>
             </MenuItem>
           </Menu>
+          <SavedViews selected={currentView} state={viewState(groupFilter, layout, overlaysNow)} onApply={applySavedView} />
           <ExportMenu
             onPNG={handleExportPNG}
             onSVG={handleExportSVG}
@@ -2579,7 +2981,7 @@ export function Topology() {
 
         {highlightCount > 0 && (
           <div className="card card-sm" style={{ borderLeft: '3px solid var(--primary)' }}>
-            {highlightCount} device{highlightCount === 1 ? '' : 's'} matching “{appliedSearch}” highlighted. Click one to see the matching details.
+            {highlightNote || `${highlightCount} device${highlightCount === 1 ? '' : 's'} matching “${appliedSearch}” highlighted. Click one to see the matching details.`}
             <button type="button" className="btn btn-sm btn-secondary" onClick={clearSearchHighlight} style={{ marginLeft: '0.6rem' }}>Clear</button>
           </div>
         )}
@@ -2696,7 +3098,7 @@ export function Topology() {
                     >
                       <option value="">{pathSubnetInput.trim()} is at…</option>
                       {pathSubnetChoices.map((s) => (
-                        <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={`${s.org_ref}|${s.node_id}|${s.cidr}`}>{subnetOptionLabel(s)}</option>
+                        <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={`${s.org_ref}|${s.node_id}|${s.cidr}`}>{subnetChoiceLabel(s)}</option>
                       ))}
                     </select>
                   )}
@@ -2714,6 +3116,36 @@ export function Topology() {
                   style={{ width: 190, borderColor: trafficFilter === null ? 'var(--danger)' : undefined }}
                 />
               )}
+              {pathHasTraceLeg && (
+                <input
+                  className="form-input form-input-sm"
+                  placeholder={pathUser ? undefined : 'User name (optional)'}
+                  aria-label="User name (optional): the user the traced flow is from"
+                  title="The user the flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. It applies from the first of two picks to the second; Reverse is traced with no user. Empty decides them by address only."
+                  value={pathUser}
+                  onChange={(e) => setPathUser(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={pathUserError !== null}
+                  aria-describedby={pathUserError ? 'topology-path-user-error' : undefined}
+                  style={{ width: 210 }}
+                />
+              )}
+              {pathHasTraceLeg && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                  As of
+                  <input
+                    type="datetime-local"
+                    className="form-input form-input-sm"
+                    title="Trace with the route tables, configuration backups and collections Plexus kept from a past date; empty traces today's data"
+                    max={toLocalInputValue(new Date())}
+                    value={pathAsOf}
+                    onChange={(e) => setPathAsOf(e.target.value)}
+                    style={{ width: 'auto' }}
+                  />
+                </label>
+              )}
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSavedPathsOpen(true)}>Saved paths</button>
               <HistoryMenu<PathHistoryData>
                 kind="path"
                 noun={{ one: 'trace', many: 'traces' }}
@@ -2721,8 +3153,11 @@ export function Topology() {
                 onOpen={openHistoryTrace}
                 enabled={pathMode}
               />
-              <button type="button" className="btn btn-sm btn-secondary" onClick={() => { setPathPicks([]); setPathNote(''); setPathSubnetChoices([]); }} disabled={!pathPicks.length}>Clear</button>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={clearPathPicks} disabled={!pathPicks.length}>Clear</button>
             </div>
+            <FieldError id="topology-path-user-error">
+              {pathHasTraceLeg && pathUserError ? `User name: ${pathUserError} The legs are traced again once it is fixed.` : null}
+            </FieldError>
             {pathNote && (
               <div role="status" style={{ marginTop: '0.45rem', color: 'var(--warning)' }}>{pathNote}</div>
             )}
@@ -2738,7 +3173,10 @@ export function Topology() {
                 ))}
               </div>
             )}
-            {pathResult.legs.map((leg) => (
+            {pathResult.legs.map((leg) => {
+              const today = trafficFilter && tracedUserOk ? pathTraceQuery(leg.from, leg.to, trafficFilter, tracedUser) : null;
+              const query = today && tracedAsOf ? { ...today, as_of: tracedAsOf } : today;
+              return (
               <div key={legKey(leg)} style={{ marginTop: '0.35rem' }}>
                 {(leg.from.subnet || leg.to.subnet || leg.internet) && (
                   <strong>{pickEnd(leg.from)} ↔ {pickEnd(leg.to)}: </strong>
@@ -2746,7 +3184,7 @@ export function Topology() {
                 {/* A traced leg lists the hops of its trace (PathTrace below) instead of the drawn path. */}
                 {leg.internet ? (
                   traceHighlights[legKey(leg)]?.nodeIds.size ? null : (
-                    <span className="text-muted">out to the internet; an application is not on the map.</span>
+                    <OffMapLegNote app={Boolean(leg.from.app || leg.to.app)} query={query} />
                   )
                 ) : leg.sameDevice ? (
                   <>Same device - routed locally by {pathLabel(leg.from.node)}.</>
@@ -2765,21 +3203,29 @@ export function Topology() {
                 ))}
                 {(() => {
                   const key = legKey(leg);
-                  const query = trafficFilter ? pathTraceQuery(leg.from, leg.to, trafficFilter) : null;
-                  if (query) {
+                  if (today && query) {
                     return (
-                      <PathTrace
-                        forward={query}
-                        backward={reverseTraceQuery(query)}
-                        onHighlight={(highlight) => setLegHighlight(key, highlight)}
-                      />
+                      <>
+                        <PathTrace
+                          forward={query}
+                          backward={reverseTraceQuery(query)}
+                          onHighlight={(highlight) => setLegHighlight(key, highlight)}
+                          onTraffic={pathTraffic.trim() ? undefined : setPathTraffic}
+                        />
+                        {canSavePaths && (
+                          <button type="button" className="btn btn-sm btn-secondary" title="Keep this trace under a name, run it on a schedule and alert when it changes" onClick={() => setSavingPath(today)}>
+                            Save path
+                          </button>
+                        )}
+                      </>
                     );
                   }
                   const note = leg.sameDevice ? null : uncheckedTraceNote(leg.from, leg.to);
                   return note && <div className="text-muted">ⓘ {note}</div>;
                 })()}
               </div>
-            ))}
+              );
+            })}
             {pathResult.legs.length > 0 && (
               <div className="text-muted" style={{ marginTop: '0.35rem', fontSize: '0.78rem' }}>
                 The path drawn is the shortest way over the cables, uplinks and VPN tunnels on the map that are up: it shows how
@@ -2787,10 +3233,41 @@ export function Topology() {
                 {pathHasTraceLeg && ' A traced leg lists the hops of its trace instead.'} A subnet is placed on the device that
                 owns it (appliance, L3 switch, VPC or VPN peer).
                 {pathHasTraceLeg &&
-                  ' Between two subnets or addresses the server traces the flow hop by hop and lists, at every device, the policies, ACLs, security groups, NAT rules and routes it hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. An internet application or domain is traced as the destination from a subnet or address, out to the internet, so application, category and domain rules on the way are checked; it has no Reverse. Anything a source does not collect is reported as unknown, never as allowed.'}
+                  ' Between two subnets or addresses the server traces the flow hop by hop and lists, at every device, the policies, ACLs, security groups, NAT rules and routes it hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. An internet application or domain is traced as the destination from a subnet or address, out to the internet, so application, category and domain rules on the way are checked; it has no Reverse. A user name traces the request as that user, so rules that name users or user groups are decided for it; Reverse is traced with no user. Anything a source does not collect is reported as unknown, never as allowed.'}
               </div>
             )}
           </div>
+        )}
+
+        {(savedPathsOpen || savedPathDetail.value !== null) && (
+          <SavedPathsModal
+            selectedId={savedPathDetail.value}
+            onSelect={(id) => {
+              setSavedPathsOpen(true);
+              if (id === null) savedPathDetail.close();
+              else savedPathDetail.open(id);
+            }}
+            onOpenMap={() => setSavedPathsOpen(false)}
+            onClose={() => {
+              setSavedPathsOpen(false);
+              savedPathDetail.close();
+            }}
+          />
+        )}
+        {savingPath && (
+          <SavedPathFormModal query={savingPath} onClose={() => setSavingPath(null)} onSaved={(saved) => savedPathDetail.open(saved.id)} />
+        )}
+
+        {urlRun && !pathMode && data && data.nodes.length > 0 && (
+          <RunOnMapCard
+            key={`${urlRun.testId}|${urlRun.runId ?? ''}`}
+            testId={urlRun.testId}
+            runId={urlRun.runId}
+            nodes={data.nodes}
+            edges={data.edges}
+            onHighlight={setRunHighlight}
+            onClose={closeRun}
+          />
         )}
 
         {/* With a map the message floats over it; without one there is nothing to float over. */}
@@ -2818,6 +3295,8 @@ export function Topology() {
         <div
           ref={mapBoxRef}
           className="topology-map-box"
+          // Solid behind the tidy tree, so a theme's picture does not show through.
+          data-tidy={layout === 'tidy' || undefined}
           style={{ height: mapHeight ?? 'calc(100vh - 280px)', minHeight: MAP_MIN_HEIGHT, display: hasMap ? 'block' : 'none' }}
         >
           <div ref={containerRef} id="topology-canvas" style={{ width: '100%', height: '100%' }} />
@@ -2899,15 +3378,21 @@ export function Topology() {
           </span>
           <span className="topology-legend-group">
             <span className="topology-legend-title">Links</span>
-            <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-cdp" /> CDP</span>
-            <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-lldp" /> LLDP</span>
+            {layout === 'tidy' ? (
+              <span className="topology-legend-item"><span className="topology-legend-line" style={tidySwatch('lan')} /> LAN (CDP / LLDP)</span>
+            ) : (
+              <>
+                <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-cdp" /> CDP</span>
+                <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-lldp" /> LLDP</span>
+              </>
+            )}
             <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-ospf" /> OSPF</span>
             <span className="topology-legend-item"><span className="topology-legend-line topology-legend-line-bgp" /> BGP</span>
             {showIntegrationLegend && (
               <>
-                <span className="topology-legend-item"><span className="topology-legend-line" style={{ background: 'var(--violet)', color: 'var(--violet)' }} /> VPN tunnel</span>
-                <span className="topology-legend-item"><span className="topology-legend-line" style={{ background: 'var(--warning)', color: 'var(--warning)' }} /> Cloud attachment</span>
-                <span className="topology-legend-item"><span className="topology-legend-line" style={{ background: 'var(--info)', color: 'var(--info)' }} /> WAN uplink</span>
+                <span className="topology-legend-item"><span className="topology-legend-line" style={layout === 'tidy' ? tidySwatch('vpn') : { background: 'var(--violet)', color: 'var(--violet)' }} /> VPN tunnel</span>
+                <span className="topology-legend-item"><span className="topology-legend-line" style={layout === 'tidy' ? tidySwatch('cloud') : { background: 'var(--warning)', color: 'var(--warning)' }} /> Cloud attachment</span>
+                <span className="topology-legend-item"><span className="topology-legend-line" style={layout === 'tidy' ? tidySwatch('wan') : { background: 'var(--info)', color: 'var(--info)' }} /> WAN uplink</span>
               </>
             )}
           </span>

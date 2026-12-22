@@ -101,7 +101,9 @@ export function Modal({
     // Initial focus. React has already honoured any autoFocus by now; if
     // nothing inside the dialog took focus, prefer the first body control
     // over the × so a form is ready to type into.
-    const restoreTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // An SVG control (a map marker) opens dialogs too.
+    const opener = document.activeElement;
+    const restoreTo = opener instanceof HTMLElement || opener instanceof SVGElement ? opener : null;
     const dialog = dialogRef.current;
     if (dialog && !dialog.contains(document.activeElement)) {
       const all = focusables();

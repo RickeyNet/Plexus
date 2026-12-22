@@ -8,6 +8,7 @@ import {
   DEVICES_FILTER_PARAM,
   DEVICES_GROUP_PARAM,
   DEVICE_HEALTH_FILTERS,
+  apPlannerLink,
   backupsPanelLink,
   countDeviceHealthFilters,
   countNoun,
@@ -20,9 +21,11 @@ import {
 } from './dashboardLinks';
 import { ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, classifyDeviceHealth, deviceGroupKey, groupDevices } from './helpers';
 import {
+  AVAILABILITY_LINK,
   AVAILABILITY_STATE_PARAM,
   AVAILABILITY_TYPE_PARAM,
   TOPOLOGY_AVAILABILITY_LINK,
+  legacyIntegrationsLink,
   matchesAvailabilityState,
   parseAvailabilityEntityType,
   parseAvailabilitySource,
@@ -88,6 +91,14 @@ describe('device health buckets', () => {
     expect(parseDeviceHealthFilter('')).toBeNull();
     expect(parseDeviceHealthFilter(null)).toBeNull();
     expect(parseDeviceHealthFilter('CRITICAL')).toBeNull();
+  });
+});
+
+describe('AP Planner link', () => {
+  it('opens a site and floor, and one AP when given', () => {
+    expect(apPlannerLink(3, 4)).toBe('/network-tools/ap-planner?site=3&floor=4');
+    expect(apPlannerLink(3, 4, 17)).toBe('/network-tools/ap-planner?site=3&floor=4&ap=17');
+    expect(apPlannerLink(3)).toBe('/network-tools/ap-planner?site=3');
   });
 });
 
@@ -172,12 +183,38 @@ describe('availability links', () => {
     expect(parseAvailabilitySource(params.get('source'))).toEqual({ provider: 'cato', orgRef: 11 });
     expect(parseAvailabilityEntityType(params.get(AVAILABILITY_TYPE_PARAM))).toBe('tunnel');
     expect(parseAvailabilityState(params.get(AVAILABILITY_STATE_PARAM))).toBe('down');
-    expect(link.endsWith('#topology-availability')).toBe(true);
+    // The Integrations sub-tab is the panel: no anchor to scroll to.
+    expect(link.startsWith('/monitoring/availability/integrations?')).toBe(true);
+    expect(link).not.toContain('#');
   });
 
   it('filters by state alone across every source', () => {
     const link = topologyAvailabilityLink(null, { state: 'problem' });
-    expect(link).toBe('/monitoring/availability?state=problem#topology-availability');
+    expect(link).toBe('/monitoring/availability/integrations?state=problem');
+  });
+
+  it('opens the Integrations sub-tab, and the Devices one for the inventory devices', () => {
+    expect(TOPOLOGY_AVAILABILITY_LINK).toBe('/monitoring/availability/integrations');
+    expect(AVAILABILITY_LINK).toBe('/monitoring/availability');
+  });
+
+  it('sends an old link to the integrations panel to the Integrations sub-tab, its query kept', () => {
+    const at = (pathname: string, search = '', hash = '') => legacyIntegrationsLink({ pathname, search, hash });
+    // What topologyAvailabilityLink wrote before the sub-tab existed.
+    expect(at('/monitoring/availability', '?source=cato%3A11&type=tunnel&state=down', '#topology-availability')).toBe(
+      '/monitoring/availability/integrations?source=cato%3A11&type=tunnel&state=down',
+    );
+    expect(at('/monitoring/availability', '?state=problem')).toBe('/monitoring/availability/integrations?state=problem');
+    expect(at('/monitoring/availability', '?type=site')).toBe('/monitoring/availability/integrations?type=site');
+    expect(at('/monitoring/availability/', '?source=aws')).toBe('/monitoring/availability/integrations?source=aws');
+    expect(at('/monitoring/availability', '', '#topology-availability')).toBe('/monitoring/availability/integrations');
+    // The Devices sub-tab itself, and every other place, stay where they are.
+    expect(at('/monitoring/availability')).toBeNull();
+    expect(at('/monitoring/availability', '?group=3')).toBeNull();
+    expect(at('/monitoring/availability', '', '#other')).toBeNull();
+    expect(at('/monitoring/availability/integrations', '?state=down')).toBeNull();
+    expect(at('/monitoring/availability/sla', '?state=down')).toBeNull();
+    expect(at('/monitoring/alerts', '?state=down')).toBeNull();
   });
 
   it('ignores unknown states and entity types', () => {
@@ -208,12 +245,20 @@ describe('dashboardLinkAccess', () => {
       jobs: false,
       monitoring: true,
       topology: false,
+      floorPlan: false,
     });
   });
 
   it('opens everything to an admin except what is hidden globally', () => {
     const access = dashboardLinkAccess(auth({ role: 'admin', feature_visibility_hidden: ['jobs'] }));
-    expect(access).toEqual({ inventory: true, playbooks: true, jobs: false, monitoring: true, topology: true });
+    expect(access).toEqual({
+      inventory: true,
+      playbooks: true,
+      jobs: false,
+      monitoring: true,
+      topology: true,
+      floorPlan: true,
+    });
   });
 
   it('links nowhere before the auth status is known', () => {

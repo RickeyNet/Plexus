@@ -1,5 +1,5 @@
 """
-siem_forwarder.py -- Audit-event forwarding to external SIEM systems.
+siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
 
 Plexus audit events are tamper-evident at the database layer (migration 0037),
 but auditors and SOC teams still need the events to land in their SIEM. This
@@ -10,8 +10,10 @@ Architecture
 ------------
 - Configuration is a JSON list of "sinks" persisted in `auth_settings` under
   the key `siem_sinks`. Each sink declares a protocol (udp / tcp / tls /
-  https), a format (cef / json), a destination, and optional knobs
-  (TLS bundle, bearer token, severity floor, etc.).
+  https), a format (cef / json), a destination, the sources it takes
+  (``audit`` events, monitoring ``alerts``: each alert notice, raised,
+  escalated, incident, policy step or resolved, ``enqueue_alert``), and
+  optional knobs (TLS bundle, bearer token, severity floor, etc.).
 - The dispatcher is a single async task started in the FastAPI lifespan. It
   watches a per-sink bounded `asyncio.Queue`. Each enqueued event is rendered
   by the appropriate formatter and delivered by the appropriate sink driver.
@@ -26,7 +28,7 @@ Architecture
 Failure model
 -------------
 This is "best effort with a memory of failure," not a durable outbox. The
-SQLite hash chain remains the source of truth: if an event was inserted but
+audit hash chain in the database remains the source of truth: if an event was inserted but
 never reached the SIEM (process crash, indefinite SIEM outage), the chain
 is intact and the events can be replayed manually from the database. We
 deliberately do not gate audit inserts on SIEM delivery - losing the
@@ -72,6 +74,9 @@ HTTP_TRANSPORT: httpx.AsyncBaseTransport | None = None
 SUPPORTED_PROTOCOLS = ("udp", "tcp", "tls", "https")
 SUPPORTED_FORMATS = ("cef", "json")
 SUPPORTED_SEVERITIES = ("debug", "info", "notice", "warning", "error", "critical")
+# What a sink takes: audit events, monitoring alert notices, or both.
+SUPPORTED_SOURCES = ("audit", "alerts")
+DEFAULT_SOURCES = ("audit",)
 
 DEFAULT_QUEUE_SIZE = 1000
 DEFAULT_MAX_RETRIES = 5
@@ -126,6 +131,7 @@ class SinkConfig:
     max_retries: int
     backoff_base: float
     backoff_cap: float
+    sources: tuple[str, ...] = DEFAULT_SOURCES
 
 
 @dataclass
@@ -213,6 +219,11 @@ def sanitize_sink(raw: dict | None) -> SinkConfig | None:
     else:
         if not host:
             return None
+    raw_sources = raw.get("sources")
+    sources = (
+        tuple(src for src in SUPPORTED_SOURCES if isinstance(raw_sources, list | tuple) and src in raw_sources)
+        or DEFAULT_SOURCES
+    )
 
     return SinkConfig(
         id=sink_id,
@@ -233,6 +244,7 @@ def sanitize_sink(raw: dict | None) -> SinkConfig | None:
         max_retries=_coerce_int(raw.get("max_retries"), DEFAULT_MAX_RETRIES, 0, 20),
         backoff_base=_coerce_float(raw.get("backoff_base"), DEFAULT_BACKOFF_BASE, 0.1, 30.0),
         backoff_cap=_coerce_float(raw.get("backoff_cap"), DEFAULT_BACKOFF_CAP, 1.0, 600.0),
+        sources=sources,
     )
 
 
@@ -275,6 +287,7 @@ def sink_config_to_dict(sc: SinkConfig, *, redact_secrets: bool = True) -> dict:
         "max_retries": sc.max_retries,
         "backoff_base": sc.backoff_base,
         "backoff_cap": sc.backoff_cap,
+        "sources": list(sc.sources),
     }
     return payload
 
@@ -326,11 +339,124 @@ def _cef_severity(name: str) -> int:
     return table.get(name, 3)
 
 
+# An alert notice's event name and SIEM severity (``alert_event``).
+_ALERT_ACTIONS = ("raised", "resolved", "escalated", "policy_step", "incident")
+_ALERT_SEVERITY = {"critical": "critical", "warning": "warning", "info": "info"}
+
+
+def alert_event(alert: dict) -> dict:
+    """The SIEM event of an alert notice (``notification_channels``): source
+    ``alert``, category ``alert``, action the notice's event (``raised``,
+    ``resolved``, ``escalated``, ``policy_step``, ``incident``), severity
+    the alert's (a recovery: ``notice``)."""
+    action = str(alert.get("event") or "raised")
+    action = action if action in _ALERT_ACTIONS else "raised"
+    severity = "notice" if action == "resolved" else _ALERT_SEVERITY.get(str(alert.get("severity") or ""), "warning")
+    fields = {
+        name: alert.get(name)
+        for name in (
+            "alert_id",
+            "host_id",
+            "hostname",
+            "subject_kind",
+            "subject_name",
+            "alert_type",
+            "metric",
+            "value",
+            "threshold",
+            "rule_id",
+            "dedup_key",
+            "previous_severity",
+            "incident_id",
+            "policy_name",
+            "step_number",
+        )
+        if alert.get(name) not in (None, "")
+    }
+    fields["severity"] = str(alert.get("severity") or "")
+    return {
+        "source": "alert",
+        "id": alert.get("alert_id"),
+        "timestamp": str(alert.get("timestamp") or _utc_now_iso()),
+        "category": "alert",
+        "action": action,
+        "user": str(alert.get("resolved_by") or ""),
+        "detail": str(alert.get("message") or ""),
+        "correlation_id": str(alert.get("dedup_key") or ""),
+        "severity": severity,
+        "alert": fields,
+    }
+
+
+def _is_alert(event: dict) -> bool:
+    return event.get("source") == "alert"
+
+
+def _format_alert_cef(event: dict) -> str:
+    """An alert event as a CEF 1.0 line: ``alert.<action>``, the host as
+    ``dhost``, the metric, alert id and dedup key as custom strings."""
+    alert = event.get("alert") or {}
+    action = event.get("action", "raised")
+    header = "|".join(
+        [
+            "CEF:0",
+            "Plexus",
+            "NMS",
+            "1.0",
+            _cef_escape(f"alert.{action}"),
+            _cef_escape(str(alert.get("metric") or "alert")),
+            str(_cef_severity(event.get("severity", "warning"))),
+        ]
+    )
+    extensions = {
+        "rt": event.get("timestamp", ""),
+        "act": action,
+        "cat": "alert",
+        "dhost": alert.get("hostname", ""),
+        "msg": event.get("detail", ""),
+        "externalId": str(event.get("id") or ""),
+        "cs1": event.get("correlation_id", ""),
+        "cs1Label": "dedupKey",
+        "cs2": alert.get("metric", ""),
+        "cs2Label": "metric",
+        "cs3": alert.get("alert_type", ""),
+        "cs3Label": "alertType",
+        "cs4": alert.get("severity", ""),
+        "cs4Label": "alertSeverity",
+    }
+    return f"{header}|{' '.join(f'{k}={_cef_extension_escape(str(v))}' for k, v in extensions.items())}"
+
+
+def _format_alert_json(event: dict) -> str:
+    """An alert event as ECS-shaped JSON (``event.kind: alert``)."""
+    alert = event.get("alert") or {}
+    payload = {
+        "@timestamp": event.get("timestamp", ""),
+        "event": {
+            "kind": "alert",
+            "category": ["network"],
+            "action": f"alert.{event.get('action', 'raised')}",
+            "severity": _cef_severity(event.get("severity", "warning")),
+            "module": "plexus",
+            "dataset": "plexus.alert",
+            "id": event.get("id"),
+        },
+        "host": {"name": alert.get("hostname", "")},
+        "trace": {"id": event.get("correlation_id", "")},
+        "message": event.get("detail", ""),
+        "plexus": {"alert": alert},
+    }
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
 def format_cef(event: dict) -> str:
     """Render an audit event as a CEF 1.0 line.
 
     Layout: ``CEF:0|Plexus|NMS|1.0|<category.action>|<action>|<sev>|<exts>``
+    (an alert event: ``_format_alert_cef``).
     """
+    if _is_alert(event):
+        return _format_alert_cef(event)
     category = event.get("category", "")
     action = event.get("action", "")
     severity_name = event.get("severity") or _category_to_severity(category, action)
@@ -370,8 +496,11 @@ def format_json(event: dict) -> str:
     """Render an audit event as ECS-shaped JSON (one line, no trailing newline).
 
     Field naming follows Elastic Common Schema where reasonable. SIEM platforms
-    (Splunk, Sentinel, Elastic) all accept ECS shape natively.
+    (Splunk, Sentinel, Elastic) all accept ECS shape natively. An alert
+    event: ``_format_alert_json``.
     """
+    if _is_alert(event):
+        return _format_alert_json(event)
     category = event.get("category", "")
     action = event.get("action", "")
     severity_name = event.get("severity") or _category_to_severity(category, action)
@@ -412,7 +541,7 @@ def _syslog_pri(severity_name: str) -> int:
     return SYSLOG_FACILITY_LOCAL0 * 8 + sev
 
 
-def _syslog_header(severity_name: str, timestamp: str) -> str:
+def _syslog_header(severity_name: str, timestamp: str, msgid: str = "audit") -> str:
     """RFC 5424 header. Note: timestamp string is forwarded as-is; SIEMs are
     generally tolerant of either RFC 3339 or the legacy syslog date.
     """
@@ -421,13 +550,13 @@ def _syslog_header(severity_name: str, timestamp: str) -> str:
     hostname = "-"
     app_name = "plexus"
     procid = "-"
-    msgid = "audit"
     return f"<{pri}>1 {iso} {hostname} {app_name} {procid} {msgid} -"
 
 
 def wrap_syslog(event: dict, payload: str) -> str:
     severity_name = event.get("severity") or _category_to_severity(event.get("category", ""), event.get("action", ""))
-    return f"{_syslog_header(severity_name, event.get('timestamp', ''))} {payload}"
+    msgid = "alert" if _is_alert(event) else "audit"
+    return f"{_syslog_header(severity_name, event.get('timestamp', ''), msgid)} {payload}"
 
 
 def frame_octet_counting(message: str) -> bytes:
@@ -746,12 +875,23 @@ async def _sink_loop(rt: SinkRuntime) -> None:
         rt.connection.close()
 
 
+async def enqueue_alert(alert: dict) -> None:
+    """Fan an alert notice (``alert_event``) out to every enabled sink that
+    takes alerts. Never raises."""
+    try:
+        await enqueue_event(alert_event(alert))
+    except Exception as exc:  # noqa: BLE001 - an alert must never wait on a SIEM
+        LOGGER.warning("siem: alert not queued: %s", type(exc).__name__)
+
+
 async def enqueue_event(event: dict) -> None:
-    """Fan the event out to every enabled sink. Never raises."""
+    """Fan the event out to every enabled sink that takes its source
+    (an audit event, or an alert's from ``enqueue_alert``). Never raises."""
+    source = "alerts" if _is_alert(event) else "audit"
     async with _runtime_lock:
         sinks = list(_sinks.values())
     for rt in sinks:
-        if not rt.config.enabled:
+        if not rt.config.enabled or source not in rt.config.sources:
             continue
         # Severity floor - drop events below the per-sink threshold.
         sev = event.get("severity") or _category_to_severity(event.get("category", ""), event.get("action", ""))
@@ -833,6 +973,7 @@ def _config_changed(old: SinkConfig, new: SinkConfig) -> bool:
         "max_retries",
         "backoff_base",
         "backoff_cap",
+        "sources",
     ):
         if getattr(old, f) != getattr(new, f):
             return True

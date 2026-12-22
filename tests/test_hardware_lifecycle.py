@@ -482,6 +482,29 @@ def test_alert_check_raises_once_and_resolves(admin):
     assert "check" in {e["action"] for e in events if e.get("category") == "lifecycle"}
 
 
+def test_alert_check_honours_suppressions(admin):
+    """A suppression of the host (or its group) keeps a new lifecycle
+    condition from alerting; the condition alerts at the first check after
+    the suppression ends."""
+    host = _host(admin, "legacy-r2", "192.0.2.43")
+    dt = _device_type("EX-MUTED")
+    _assign(host, dt)
+    _ok(admin.post(NOTICES, json={"device_type_id": dt, "end_of_support": _day(-10)}), 201)
+    suppression = asyncio.run(
+        db.create_alert_suppression(
+            "refresh", "2099-01-01 00:00:00", host_id=host, metric="hardware lifecycle: end_of_support"
+        )
+    )
+    muted = _ok(admin.post(f"{BASE}/check"))
+    assert muted["conditions"] == 1 and muted["raised"] == 0 and muted["suppressed"] == 1
+    assert _alerts(host) == []
+    assert asyncio.run(db.list_lifecycle_alert_states()) == {}
+
+    asyncio.run(db.delete_alert_suppression(suppression))
+    after = _ok(admin.post(f"{BASE}/check"))
+    assert after["raised"] == 1 and len(_alerts(host)) == 1
+
+
 def test_check_failure_is_reported(admin, monkeypatch):
     from netcontrol.routes import hardware_lifecycle as hl
 

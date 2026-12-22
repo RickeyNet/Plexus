@@ -13,6 +13,10 @@ skill. Find a route's handler and auth gate in
   not get other users' personal credentials). Service credentials and secret
   variables are admin only.
 - **WebSockets** validate the session cookie before `websocket.accept()`.
+- **Object-level authorization:** a handler that takes an object id checks the
+  caller's right to that object (`object_scope` helpers or the owner check),
+  not only the login and feature. Lists are filtered on the server; out of
+  scope is the unknown-id 404; a second-user test proves it (`AGENTS.md`).
 - **Paths** from users: `os.path.basename()` plus an `os.path.realpath()`
   confinement check.
 - **Read-only users get masked secrets.** A new endpoint returning config or

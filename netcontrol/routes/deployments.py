@@ -2,7 +2,10 @@
 deployments.py -- Deployment orchestration with rollback support.
 
 Includes deployment creation, execution with pre/post checkpoints,
-rollback via pre-deployment snapshots, and WebSocket streaming.
+rollback via pre-deployment snapshots, and WebSocket streaming. The state of
+the devices (routes, routing neighbors, interfaces, MAC and ARP counts) is
+captured before the push and in the verification, which a loss past the
+deployment's ``state_checks`` fails (``netcontrol/device_state.py``).
 
 Object scope: an account limited to selected inventory groups sees a
 deployment (lists, summary, detail, job output) when its inventory group and
@@ -26,6 +29,7 @@ from pydantic import BaseModel, Field
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
+from netcontrol.device_state import StateRule, compare_states, judge, stored_rule
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
     ADDRESS_NOT_SET_BY_OWNER,
@@ -36,12 +40,14 @@ from netcontrol.managed_targets import (
     session_owns_credential,
 )
 from netcontrol.object_scope import (
+    HOST_NOT_FOUND,
     READ_ONLY_DETAIL,
     ObjectScope,
     group_filter,
     request_scope,
     require_group,
     require_host_ids,
+    require_object_host,
     scoped,
     ws_scope,
 )
@@ -70,8 +76,10 @@ from netcontrol.routes.shared import (
     require_credential_access,
     require_owner_or_admin,
     supervise_task,
+    time_window,
     verify_ws_session,
 )
+from netcontrol.routes.state_captures import AFTER, BEFORE, capture_for_deployment, compare_hosts
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -99,6 +107,8 @@ class DeploymentCreate(BaseModel):
     template_id: int | None = None
     risk_analysis_id: int | None = None
     host_ids: list[int] = Field(default_factory=list, max_length=100000)
+    # What the verification accepts as a difference in the devices' state.
+    state_checks: StateRule = Field(default_factory=StateRule)
 
 
 class DeploymentExecute(BaseModel):
@@ -136,7 +146,10 @@ _MAX_OUTPUT_SIZE = 10 * 1024 * 1024  # 10 MB cap on in-memory output
 
 
 async def _broadcast_deploy_line(job_id: str, line: str):
-    job = _deployment_jobs[job_id]
+    job = _deployment_jobs.get(job_id)
+    if job is None:
+        # The verification goes on after the job's output was let go.
+        return
     if len(job["output"]) < _MAX_OUTPUT_SIZE:
         job["output"] += line
     elif not job["output"].endswith("[output truncated]\n"):
@@ -178,13 +191,112 @@ async def _finish_deploy_job(job_id: str, status: str = "completed"):
     supervise_task(asyncio.ensure_future(_deferred_cleanup()), f"deployment job {job_id} cleanup")
 
 
+def _clock() -> str:
+    return f"[{datetime.now(UTC).strftime('%H:%M:%S')}]"
+
+
+async def _capture_state_before(
+    job_id: str, deployment_id: int, hosts: list[dict], credentials: dict, user: str, *, deferred: bool
+) -> None:
+    """Store the state of each host before the push, with a ``state_capture``
+    checkpoint. It never stops the deployment: a host that could not be read
+    is not compared afterwards."""
+    await _broadcast_deploy_line(job_id, f"{_clock()} Capturing the state of {len(hosts)} host(s)...\n")
+    try:
+        read = await capture_for_deployment(
+            deployment_id, BEFORE, [h["id"] for h in hosts], credentials, user, deferred=deferred
+        )
+        for host in hosts:
+            hostname = host.get("hostname", host["ip_address"])
+            row = read.get(host["id"]) or {"status": "failed", "error": "Not read", "state": {}}
+            cp_id = await db.create_deployment_checkpoint(
+                deployment_id,
+                phase="pre",
+                check_name=f"state_capture_{hostname}",
+                check_type="state_capture",
+                host_id=host["id"],
+            )
+            status = {"success": "passed", "partial": "passed"}.get(row["status"], row["status"])
+            await db.update_deployment_checkpoint(cp_id, status, json.dumps({"error": row["error"]}))
+            said = "captured" if status == "passed" else f"not captured ({row['error']})"
+            await _broadcast_deploy_line(job_id, f"{_clock()} State of {hostname}: {said}\n")
+    except Exception as exc:
+        LOGGER.warning("deployment %d: state capture failed: %s", deployment_id, type(exc).__name__)
+        await _broadcast_deploy_line(job_id, f"{_clock()} The state could not be captured; it will not be compared.\n")
+
+
+async def _verify_state(
+    job_id: str,
+    deployment_id: int,
+    hosts: list[dict],
+    credentials: dict,
+    user: str,
+    *,
+    deferred: bool,
+) -> bool:
+    """Capture the state again, compare it with the capture before the push
+    and judge it by the deployment's rule, one ``state_compare`` checkpoint
+    per host. Whether every host passed; a host whose state was not read
+    before the push is not judged."""
+    dep = await db.get_deployment(deployment_id)
+    rule = stored_rule((dep or {}).get("state_checks"))
+    before, _ = await db.get_deployment_state_captures(deployment_id)
+    if not rule.enabled or before is None:
+        return True
+    earlier = {row["host_id"]: row for row in await db.get_state_capture_states(before["id"])}
+    later = await capture_for_deployment(
+        deployment_id, AFTER, [h["id"] for h in hosts], credentials, user, deferred=deferred
+    )
+    all_passed = True
+    for host in hosts:
+        hostname = host.get("hostname", host["ip_address"])
+        old, new = earlier.get(host["id"]), later.get(host["id"])
+        cp_id = await db.create_deployment_checkpoint(
+            deployment_id,
+            phase="verify",
+            check_name=f"state_compare_{hostname}",
+            check_type="state_compare",
+            host_id=host["id"],
+        )
+        if not old or not old["state"]:
+            note = (old or {}).get("error") or "Not read before the change"
+            await db.update_deployment_checkpoint(cp_id, "skipped", json.dumps({"reasons": [], "note": note}))
+            await _broadcast_deploy_line(job_id, f"{_clock()} State of {hostname}: not compared ({note})\n")
+            continue
+        reasons = _state_reasons(
+            await asyncio.to_thread(compare_states, old["state"], (new or {}).get("state")),
+            rule,
+            (new or {}).get("error") or "",
+        )
+        await db.update_deployment_checkpoint(
+            cp_id, "failed" if reasons else "passed", json.dumps({"reasons": reasons})
+        )
+        all_passed = all_passed and not reasons
+        said = "; ".join(reasons) if reasons else "within the limits"
+        await _broadcast_deploy_line(job_id, f"{_clock()} State of {hostname}: {said}\n")
+    return all_passed
+
+
+def _state_reasons(rows: list[dict], rule: StateRule, after_error: str) -> list[str]:
+    """Why a host breaks the rule: one reason when it could not be read at
+    all after the change, else one per area (``device_state.judge``)."""
+    reasons = judge(rows, rule)
+    if reasons and after_error:
+        return [f"The device could not be read after the change ({after_error})"]
+    return reasons
+
+
 async def _run_post_deployment_verification(
     job_id: str,
     deployment_id: int,
     hosts: list[dict],
     user: str,
+    credentials: dict,
+    *,
+    deferred: bool = False,
 ):
-    """Background task: wait, then run drift checks and metric health checks on deployed hosts."""
+    """Background task: wait, then compare the state of the deployed hosts
+    and run drift checks and metric health checks on them."""
     try:
         await db.update_deployment_status(deployment_id, "verifying")
         await _broadcast_deploy_line(
@@ -209,7 +321,7 @@ async def _run_post_deployment_verification(
                         exc,
                     )
 
-        all_passed = True
+        all_passed = await _verify_state(job_id, deployment_id, hosts, credentials, user, deferred=deferred)
         now_iso = datetime.now(UTC).isoformat()
         five_min_ago = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
 
@@ -436,6 +548,11 @@ async def _run_deployment_job(
                 await _finish_deploy_job(job_id, "failed")
                 return
 
+        # The state to compare with after the push, taken last so that it is
+        # as close to the change as can be.
+        if stored_rule((await db.get_deployment(deployment_id) or {}).get("state_checks")).enabled:
+            await _capture_state_before(job_id, deployment_id, hosts, credentials, user, deferred=deferred)
+
         # ── Execute deployment ───────────────────────────────────────────
         await db.update_deployment_status(deployment_id, "executing")
         await _broadcast_deploy_line(
@@ -578,6 +695,8 @@ async def _run_deployment_job(
                         deployment_id,
                         successful_hosts,
                         user,
+                        credentials,
+                        deferred=deferred,
                     )
                 ),
                 f"deployment post-verify {job_id}",
@@ -814,10 +933,11 @@ async def _deployments_as_read(request: Request, deps: list[dict]) -> list[dict]
     a caller with the raw-config feature who may change every target (its
     group, when it names no hosts), else with their secrets masked
     (``secrets_masked: true``). Read side only: execute reads the stored
-    commands."""
+    commands. ``state_checks`` is given as the rule that applies."""
     raw = await has_raw_config_feature(request)
     scope = await request_scope(request) if raw else None
     for dep in deps:
+        dep["state_checks"] = stored_rule(dep.get("state_checks")).model_dump()
         if scope is not None and await _deployment_visible(scope, dep, write=True):
             continue
         commands = str(dep.get("proposed_commands") or "")
@@ -904,6 +1024,7 @@ async def create_deployment(body: DeploymentCreate, request: Request):
         user=user,
         template_id=body.template_id,
         risk_analysis_id=body.risk_analysis_id,
+        state_checks=body.state_checks,
     )
 
 
@@ -920,6 +1041,7 @@ async def plan_deployment(
     user: str,
     template_id: int | None = None,
     risk_analysis_id: int | None = None,
+    state_checks: StateRule | None = None,
 ) -> dict:
     """Store a deployment plan (status ``planning``), flag it for approval
     when its group or the group of any target host is a production group, or
@@ -940,6 +1062,7 @@ async def plan_deployment(
         risk_analysis_id=risk_analysis_id,
         host_ids=json.dumps(host_ids),
         created_by=user or API_TOKEN_USER,
+        state_checks=(state_checks or StateRule()).model_dump_json(),
     )
 
     # Auto-flag approval when (a) target group is marked production, or
@@ -1116,6 +1239,24 @@ async def list_deployments(
     )
 
 
+@router.get("/api/deployments/hosts/{host_id}/marks")
+@scoped("host")
+async def host_deployment_marks(
+    request: Request,
+    host_id: int,
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+):
+    """The deployments that target one host and started from ``start`` to
+    ``end`` (ISO 8601; both kept; no offset: UTC; 400 for anything else), for
+    the marks on the device charts: name, status and times only. A caller
+    limited to some inventory groups sees the deployments within them."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    since, until = time_window(start, end)
+    group_ids = (await group_filter(request)).get("group_ids")
+    return {"deployments": await db.get_host_deployment_marks(host_id, since, until, group_ids=group_ids)}
+
+
 @router.get("/api/deployments/summary")
 @scoped("list")
 async def get_deployment_summary_endpoint(request: Request):
@@ -1131,6 +1272,28 @@ async def get_deployment_detail(deployment_id: int, request: Request):
     snapshots = await mask_config_rows(request, await db.get_deployment_snapshots(deployment_id), "config_text")
     (dep,) = await _deployments_as_read(request, [dep])
     return {**dep, "checkpoints": checkpoints, "snapshots": snapshots}
+
+
+@router.get("/api/deployments/{deployment_id}/state")
+@scoped("deployment")
+async def get_deployment_state(deployment_id: int, request: Request) -> dict:
+    """The state captures of the deployment's latest run (``before``,
+    ``after``; null when not taken) and what differs per host: ``areas``, and
+    ``reasons``, why it breaks the deployment's rule."""
+    dep = await _require_deployment(request, deployment_id)
+    await require_owner_or_admin(request, dep.get("created_by"))
+    rule = stored_rule(dep.get("state_checks"))
+    before, after = await db.get_deployment_state_captures(deployment_id)
+    hosts: list[dict] = []
+    if before and after and after["status"] != "running":
+        hosts = await asyncio.to_thread(
+            compare_hosts,
+            await db.get_state_capture_states(before["id"]),
+            await db.get_state_capture_states(after["id"]),
+        )
+        for host in hosts:
+            host["reasons"] = _state_reasons(host["areas"], rule, host["after_error"])
+    return {"state_checks": rule.model_dump(), "before": before, "after": after, "hosts": hosts}
 
 
 @router.get("/api/deployments/{deployment_id}/correlation")
@@ -1316,9 +1479,7 @@ async def execute_deployment(deployment_id: int, request: Request):
     _deployment_job_sockets[job_id] = []
 
     supervise_task(
-        asyncio.create_task(
-            _run_deployment_job(job_id, deployment_id, hosts, commands, cred, user, deferred=deferred)
-        ),
+        asyncio.create_task(_run_deployment_job(job_id, deployment_id, hosts, commands, cred, user, deferred=deferred)),
         f"deployment job {job_id}",
     )
 

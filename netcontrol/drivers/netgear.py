@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import Driver, RouteTableCommands, _row_value, register_driver
 
 # "Serial Number........ X" of ``show version``.
@@ -45,6 +46,7 @@ class NetgearManagedDriver(Driver):
     device_types = ("netgear_prosafe",)
     vendor = "netgear"
     display_name = "Netgear managed switch"
+    show_commands = show.NETGEAR
     template_platform = "broadcom_icos"
 
     def route_table_commands(self) -> RouteTableCommands:

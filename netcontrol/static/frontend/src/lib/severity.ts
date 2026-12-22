@@ -162,6 +162,8 @@ const STATUS_TONE: Record<string, Tone> = {
   partial: 'warning',
   warning: 'warning',
   degraded: 'warning',
+  // The server stopped before the run ended.
+  interrupted: 'warning',
   'rolled-back': 'warning',
   // A job waiting for someone to approve it: needs attention.
   'pending-approval': 'warning',

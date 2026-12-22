@@ -43,9 +43,9 @@ function behindKey(d: DeviceHealth): string {
   return d.hostname || d.ip_address || '';
 }
 
-/** Display name of a device: hostname, else address, else "Host <id>". */
+/** Display name of a device: hostname, else address, else "Device <id>". */
 export function deviceName(d: DeviceHealth): string {
-  return d.hostname || d.ip_address || `Host ${d.host_id ?? '?'}`;
+  return d.hostname || d.ip_address || `Device ${d.host_id ?? '?'}`;
 }
 
 /**
@@ -99,13 +99,21 @@ export function describeDownDevice(row: DownDevice): string {
  * devices are not named themselves.
  */
 export function downDeviceSummaryItems(rows: readonly DownDevice[]): string[] {
+  return downDeviceSummaryRows(rows).map((r) => r.text);
+}
+
+/** downDeviceSummaryItems with the row each name stands for, so a caller can link it and say why. */
+export function downDeviceSummaryRows(rows: readonly DownDevice[]): { row: DownDevice; text: string }[] {
   const roots = new Set(rows.filter((r) => r.kind === 'down').map((r) => behindKey(r.device)));
   roots.delete('');
-  const items: string[] = [];
+  const items: { row: DownDevice; text: string }[] = [];
   for (const row of rows) {
     if (row.kind === 'unreachable' && row.behind.some((name) => roots.has(name))) continue;
     const name = deviceName(row.device);
-    items.push(row.dependents ? `${name} (${countNoun(row.dependents, 'device', 'devices')} behind it)` : name);
+    items.push({
+      row,
+      text: row.dependents ? `${name} (${countNoun(row.dependents, 'device', 'devices')} behind it)` : name,
+    });
   }
   return items;
 }

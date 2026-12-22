@@ -24,10 +24,15 @@ targets, with the same metrics and the same met / warn / breach rule
 
 The result of every (target, entity) is stored with a history of changes
 (``topology_sla_target_status``). A status that gets worse than it was
-(to ``warn``, or to ``breach``) raises an alert the way the availability
-tracker does (``deliver_alert``): a monitoring alert on the entity's
-inventory host when it has one, else the notification channels. A muted
-entity (``topology_mutes``) is evaluated and stored but raises nothing.
+(to ``warn``, or to ``breach``) raises a monitoring alert about the entity
+(``deliver_alert``, subject ``entity``: ``entity_subject_ref``): on the
+entity's inventory host when it has one, else with no host, listed under
+Alerts for unrestricted callers (a hostless entity is theirs only). A warning
+that turns into a breach escalates the open alert to critical with its
+``escalated`` notice. A muted entity (``topology_mutes``) is evaluated and
+stored but raises nothing. An entity whose target is met again has its SLA
+alert resolved, as a host's is, with a recovery notice; no data resolves
+nothing.
 """
 
 from __future__ import annotations
@@ -40,14 +45,17 @@ import routes.database as db
 from netcontrol.routes.monitoring import (
     _SLA_VALUE_KEYS,
     _SLA_WINDOW_DAYS_MAX,
+    SLA_MET_RESOLVED_BY,
     _sla_alert_message,
     classify_sla_value,
 )
 from netcontrol.routes.topology_availability import (
+    ENTITY_SUBJECT_KIND,
     PROVIDER_LABELS,
     TYPE_LABELS,
     _mute_index,
     deliver_alert,
+    entity_subject_ref,
 )
 from netcontrol.telemetry import configure_logging
 
@@ -182,10 +190,16 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
                 dedup_key=dedup_key(res),
                 value=res["value"],
                 threshold=target["warning_value"] if res["status"] == "breach" else target["target_value"],
+                subject_kind=ENTITY_SUBJECT_KIND,
+                subject_ref=entity_subject_ref(res),
+                subject_name=subject,
+                escalate=True,
             )
             alerts += 1
         except Exception as exc:  # noqa: BLE001 - one failed alert must not stop the pass
             LOGGER.warning("topology sla: alert %s failed: %s", dedup_key(res), type(exc).__name__)
+
+    resolved = await _resolve_met(results)
 
     counts = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}
     for res in results:
@@ -196,5 +210,21 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
         **counts,
         "alerts": alerts,
         "muted": muted,
+        "resolved": resolved,
         "evaluated_at": evaluated_at,
     }
+
+
+async def _resolve_met(results: list[dict]) -> int:
+    """Resolve the SLA alert of each (target, entity) whose target is met
+    again, as the host targets do (``evaluate_sla_targets``): no data
+    resolves nothing. The open keys are read once per pass. Returns how
+    many alerts were open."""
+    met_keys = {dedup_key(r) for r in results if r["status"] == "met"}
+    if not met_keys:
+        return 0
+    open_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type=ALERT_TYPE, include_held=True))
+    resolved = 0
+    for key in sorted(met_keys & open_keys):
+        resolved += await db.resolve_monitoring_alerts(key, SLA_MET_RESOLVED_BY)
+    return resolved

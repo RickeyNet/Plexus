@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { HostQos, QosClass } from '@/api/qos';
 
-import { classBadge, emptyReason, groupClasses, historySeries, pctText } from './qos';
+import { classBadge, emptyReason, groupClasses, historySeries, pctText, qosDropReason } from './qos';
 
 function cls(over: Partial<QosClass>): QosClass {
   return {
@@ -118,5 +118,25 @@ describe('badges and text', () => {
     );
     expect(series).toEqual([{ name: 'Dropped', data: [{ time: '2026-11-30 10:00:00', value: 800 }] }]);
     expect(historySeries(undefined, ['qos_class_drop_bps'])).toEqual([]);
+  });
+});
+
+describe('qosDropReason', () => {
+  it('says what was dropped against what was offered and that an alert is open', () => {
+    const line = qosDropReason(
+      cls({ drop_bps: 2_000_000, drop_pct: 4, offered_bps: 50_000_000, streak: 3, alerting: true }),
+      null,
+    );
+    expect(line).toMatch(/^Dropped .+, 4\.0% of .+ offered; dropping 3 reads in a row, drop alert open\.$/);
+  });
+
+  it('says when no alert was raised yet, and the read time', () => {
+    const line = qosDropReason(cls({ drop_bps: 1000, drop_pct: 1, streak: 1 }), '2026-12-01 10:00:00');
+    expect(line).toContain(', at the read of ');
+    expect(line).toMatch(/; no alert yet\.$/);
+  });
+
+  it('says class-default drops do not alert', () => {
+    expect(qosDropReason(cls({ drop_bps: 1000, watched: false }), null)).toMatch(/class-default, not alerted\.$/);
   });
 });

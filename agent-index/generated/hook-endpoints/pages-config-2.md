@@ -4,13 +4,44 @@
 
 Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/configuration.ts
+
+- `useConfigDriftSummary`: `GET /api/config-drift/summary` → `netcontrol/routes/config_drift.py:get_config_drift_summary` · used by `pages/Configuration/DriftTab.tsx`
+- `useConfigDriftEvents`: `GET /api/config-drift/events` → `netcontrol/routes/config_drift.py:list_config_drift_events` · used by `pages/Configuration/DriftTab.tsx`
+- `useConfigDriftEvent`: `GET /api/config-drift/events/{eventId}` → `netcontrol/routes/config_drift.py:get_config_drift_event` · used by `pages/Configuration/DriftEventLogModal.tsx`, `pages/Configuration/DriftTab.tsx`
+- `useConfigDriftEventHistory`: `GET /api/config-drift/events/{eventId}/history` → `netcontrol/routes/config_drift.py:get_config_drift_event_history` · used by `pages/Configuration/DriftEventLogModal.tsx`
+- `useConfigSnapshots`: `GET /api/config-drift/snapshots` → `netcontrol/routes/config_drift.py:list_config_snapshots`
+- `useConfigSnapshot`: `GET /api/config-drift/snapshots/{snapshotId}` → `netcontrol/routes/config_drift.py:get_config_snapshot`
+- `useConfigBackupSummary`: `GET /api/config-backups/summary` → `netcontrol/routes/config_backups.py:get_config_backup_summary` · used by `pages/Configuration/BackupsTab.tsx`, `pages/Dashboard/BackupStatusPanel.tsx`, `pages/Dashboard/useSetupGuide.ts`
+- `useConfigBackupPolicies`: `GET /api/config-backups/policies` → `netcontrol/routes/config_backups.py:list_config_backup_policies` · used by `pages/Configuration/BackupsTab.tsx`, `pages/Topology/ImportDevicesStep.tsx`
+- `useConfigBackups`: `GET /api/config-backups` → `netcontrol/routes/config_backups.py:list_config_backups` · used by `pages/Configuration/BackupsTab.tsx`
+- `useLatestConfigBackupsPerHost`: `GET /api/config-backups/latest-per-host` → `netcontrol/routes/config_backups.py:list_latest_config_backups_per_host` · used by `pages/Configuration/DevicesView.tsx`, `pages/Dashboard/BackupStatusPanel.tsx`, `pages/Dashboard/CriticalIssuesBanner.tsx`
+- `useConfigBackupDetail`: `GET /api/config-backups/{id}` → `netcontrol/routes/config_backups.py:get_config_backup_detail` · used by `pages/Configuration/BackupModal.tsx`, `pages/Topology/HostDataTabs.tsx`
+- `useConfigBackupDiff`: `GET /api/config-backups/{id}/diff` → `netcontrol/routes/config_backups.py:get_config_backup_diff` · used by `pages/Configuration/BackupModal.tsx`
+- `configBackupDownloadUrl`: `/api/config-backups/{id}/download` (link) → `netcontrol/routes/config_backups.py:download_config_backup` · used by `pages/Configuration/BackupsTab.tsx`
+- `configBackupBulkDownloadUrl`: `/api/config-backups/download` (link) → `netcontrol/routes/config_backups.py:download_config_backups_bulk` · used by `pages/Configuration/BackupsTab.tsx`
+- `useUpdateDriftEventStatus`: `PUT /api/config-drift/events/{id}/status` → `netcontrol/routes/config_drift.py:update_config_drift_event_status` · used by `pages/Configuration/DriftTab.tsx`
+- `useBulkAcceptDriftEvents`: `POST /api/config-drift/events/bulk-accept` → `netcontrol/routes/config_drift.py:bulk_accept_drift_events` · used by `pages/Configuration/DriftTab.tsx`
+- `useBulkResolveDriftEvents`: `POST /api/config-drift/events/bulk-resolve` → `netcontrol/routes/config_drift.py:bulk_resolve_drift_events` · used by `pages/Configuration/DriftTab.tsx`
+- `useRevertDriftEvent`: `POST /api/config-drift/events/revert` → `netcontrol/routes/config_drift.py:revert_drift_event` · used by `pages/Configuration/RevertDriftModal.tsx`
+- `useCreateConfigBaseline`: `POST /api/config-drift/baselines` → `netcontrol/routes/config_drift.py:create_config_baseline` · used by `pages/Configuration/SetBaselineModal.tsx`
+- `useStartCaptureSingleJob`: `POST /api/config-drift/snapshots/capture-single-job` → `netcontrol/routes/config_drift.py:capture_config_single_job` · used by `pages/Configuration/CaptureSnapshotModal.tsx`
+- `useStartCaptureGroupJob`: `POST /api/config-drift/snapshots/capture-job` → `netcontrol/routes/config_drift.py:capture_config_job` · used by `pages/Configuration/CaptureSnapshotModal.tsx`
+- `useCreateBackupPolicy`: `POST /api/config-backups/policies` → `netcontrol/routes/config_backups.py:create_config_backup_policy` · used by `pages/Configuration/BackupPolicyModal.tsx`
+- `useUpdateBackupPolicy`: `PUT /api/config-backups/policies/{id}` → `netcontrol/routes/config_backups.py:update_config_backup_policy` · used by `pages/Configuration/BackupPolicyModal.tsx`
+- `useDeleteBackupPolicy`: `DELETE /api/config-backups/policies/{id}` → `netcontrol/routes/config_backups.py:delete_config_backup_policy_route` · used by `pages/Configuration/BackupsTab.tsx`
+- `useRunBackupPolicy`: `POST /api/config-backups/policies/{id}/run-now` → `netcontrol/routes/config_backups.py:run_config_backup_policy_now` · used by `pages/Configuration/BackupsTab.tsx`
+- `useDeleteBackup`: `DELETE /api/config-backups/{id}` → `netcontrol/routes/config_backups.py:delete_config_backup_route` · used by `pages/Configuration/BackupsTab.tsx`
+- `useRestoreBackup`: `POST /api/config-backups/restore` → `netcontrol/routes/config_backups.py:restore_config_from_backup` · used by `pages/Configuration/RestoreBackupModal.tsx`
+- `useConfigBackupSearch`: `GET /api/config-backups/search` → `netcontrol/routes/config_backups.py:search_config_backup_records` · used by `pages/Configuration/DevicesView.tsx`
+
 ## netcontrol/static/frontend/src/api/deployments.ts
 
 - `useDeploymentSummary`: `GET /api/deployments/summary` → `netcontrol/routes/deployments.py:get_deployment_summary_endpoint` · used by `pages/Deployments/Deployments.tsx`
 - `useDeployments`: `GET /api/deployments` → `netcontrol/routes/deployments.py:list_deployments` · used by `pages/Deployments/Deployments.tsx`
 - `useDeployment`: `GET /api/deployments/{id}` → `netcontrol/routes/deployments.py:get_deployment_detail` · used by `pages/Deployments/DeploymentDetailModal.tsx`
 - `useDeploymentCorrelation`: `GET /api/deployments/{id}/correlation` → `netcontrol/routes/deployments.py:get_deployment_correlation` · used by `pages/Deployments/DeploymentCorrelationModal.tsx`
-- `useAlertCorrelation`: `GET /api/monitoring/alerts/{alertId}/correlation` → `netcontrol/routes/monitoring.py:get_alert_correlation` · used by `pages/DeviceDetail/AlertCorrelationModal.tsx`
+- `useAlertCorrelation`: `GET /api/monitoring/alerts/{alertId}/correlation` → `netcontrol/routes/monitoring.py:get_alert_correlation` · used by `pages/DeviceDetail/AlertCorrelationModal.tsx`, `pages/Monitoring/AlertDetail.tsx`
 - `useCreateDeployment`: `POST /api/deployments` → `netcontrol/routes/deployments.py:create_deployment` · used by `pages/Deployments/NewDeploymentModal.tsx`
 - `useExecuteDeployment`: `POST /api/deployments/{id}/execute` → `netcontrol/routes/deployments.py:execute_deployment` · used by `pages/Deployments/DeploymentDetailModal.tsx`, `pages/Deployments/Deployments.tsx`
 - `useRollbackDeployment`: `POST /api/deployments/{id}/rollback` → `netcontrol/routes/deployments.py:rollback_deployment` · used by `pages/Deployments/DeploymentDetailModal.tsx`, `pages/Deployments/Deployments.tsx`
@@ -74,36 +105,3 @@ Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `sr
 - `useUpdateRemediationIgnore`: `PUT /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:update_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
 - `useDeleteRemediationIgnore`: `DELETE /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:delete_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
 - `useCreateRemediationDeployments`: `POST /api/deployments/intended-remediation` → `netcontrol/routes/deployments.py:create_intended_remediation_deployments` · used by `pages/Configuration/IntendedRemediation.tsx`
-
-## netcontrol/static/frontend/src/api/jobs.ts
-
-- `usePlaybooks`: `GET /api/playbooks` → `netcontrol/routes/playbooks.py:list_playbooks` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/PlaybooksTab.tsx`
-- `usePlaybook`: `GET /api/playbooks/{id}` → `netcontrol/routes/playbooks.py:get_playbook` · used by `pages/Jobs/PlaybookFormModal.tsx`
-- `useCreatePlaybook`: `POST /api/playbooks` → `netcontrol/routes/playbooks.py:create_playbook` · used by `pages/Jobs/PlaybookFormModal.tsx`
-- `useUpdatePlaybook`: `PUT /api/playbooks/{id}` → `netcontrol/routes/playbooks.py:update_playbook` · used by `pages/Jobs/PlaybookFormModal.tsx`
-- `useDeletePlaybook`: `DELETE /api/playbooks/{id}` → `netcontrol/routes/playbooks.py:delete_playbook` · used by `pages/Jobs/PlaybooksTab.tsx`
-- `useJobs`: `GET /api/jobs` → `netcontrol/routes/jobs.py:list_jobs` · used by `pages/Jobs/JobsTab.tsx`
-- `useJob`: `GET /api/jobs/{id}` → `netcontrol/routes/jobs.py:get_job` · used by `pages/Jobs/JobOutputModal.tsx`
-- `useJobEvents`: `GET /api/jobs/{id}/events` → `netcontrol/routes/jobs.py:get_job_events` · used by `pages/Jobs/JobOutputModal.tsx`
-- `useJobQueue`: `GET /api/jobs/queue` → `netcontrol/routes/jobs.py:get_job_queue` · used by `pages/Jobs/JobOutputModal.tsx`, `pages/Jobs/JobsTab.tsx`
-- `useLaunchJob`: `POST /api/jobs/launch` → `netcontrol/routes/jobs.py:launch_job` · used by `pages/Jobs/LaunchJobModal.tsx`
-- `useCancelJob`: `POST /api/jobs/{id}/cancel` → `netcontrol/routes/jobs.py:cancel_job_endpoint` · used by `pages/Jobs/JobOutputModal.tsx`, `pages/Jobs/JobsTab.tsx`
-- `useRetryJob`: `POST /api/jobs/{id}/retry` → `netcontrol/routes/jobs.py:retry_job_endpoint` · used by `pages/Jobs/JobOutputModal.tsx`, `pages/Jobs/JobsTab.tsx`
-- `useRerunJobLive`: `POST /api/jobs/{id}/rerun` → `netcontrol/routes/jobs.py:rerun_job_endpoint` · used by `pages/Jobs/JobOutputModal.tsx`
-- `useJobApprovals`: `GET /api/jobs/approvals` → `netcontrol/routes/jobs.py:list_job_approvals` · used by `pages/Jobs/ApprovalsTab.tsx`
-- `useApproveJob`: `POST /api/jobs/{id}/approve` → `netcontrol/routes/jobs.py:approve_job` · used by `pages/Jobs/ApprovalsTab.tsx`
-- `useDenyJob`: `POST /api/jobs/{id}/deny` → `netcontrol/routes/jobs.py:deny_job` · used by `pages/Jobs/ApprovalsTab.tsx`
-- `useTemplates`: `GET /api/templates` → `netcontrol/routes/templates.py:list_templates` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/TemplatesTab.tsx`
-- `useTemplate`: `GET /api/templates/{id}` → `netcontrol/routes/templates.py:get_template` · used by `pages/Jobs/TemplateFormModal.tsx`
-- `useCreateTemplate`: `POST /api/templates` → `netcontrol/routes/templates.py:create_template` · used by `pages/Jobs/TemplateFormModal.tsx`
-- `useUpdateTemplate`: `PUT /api/templates/{id}` → `netcontrol/routes/templates.py:update_template` · used by `pages/Jobs/TemplateFormModal.tsx`
-- `useDeleteTemplate`: `DELETE /api/templates/{id}` → `netcontrol/routes/templates.py:delete_template` · used by `pages/Jobs/TemplatesTab.tsx`
-- `useJobCredentials`: `GET /api/credentials` → `netcontrol/routes/credentials.py:list_credentials` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Settings/CredentialsList.tsx`
-- `useCreateCredential`: `POST /api/credentials` → `netcontrol/routes/credentials.py:create_credential` · used by `pages/Settings/CredentialsList.tsx`
-- `useUpdateCredential`: `PUT /api/credentials/{id}` → `netcontrol/routes/credentials.py:update_credential` · used by `pages/Settings/CredentialsList.tsx`
-- `useDeleteCredential`: `DELETE /api/credentials/{id}` → `netcontrol/routes/credentials.py:delete_credential` · used by `pages/Settings/CredentialsList.tsx`
-- `useCredentialUsage`: `GET /api/credentials/service/{id}/usage` → `netcontrol/routes/credentials.py:service_credential_usage`; `GET /api/credentials/{id}/usage` → `netcontrol/routes/credentials.py:credential_usage` · used by `components/CredentialDeleteDialog.tsx`
-- `useSecretVariables`: `GET /api/secret-variables` → `netcontrol/routes/secret_variables.py:list_secret_variables` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Settings/SecretVariablesList.tsx`
-- `useCreateSecretVariable`: `POST /api/secret-variables` → `netcontrol/routes/secret_variables.py:create_secret_variable` · used by `pages/Settings/SecretVariablesList.tsx`
-- `useUpdateSecretVariable`: `PUT /api/secret-variables/{id}` → `netcontrol/routes/secret_variables.py:update_secret_variable` · used by `pages/Settings/SecretVariablesList.tsx`
-- `useDeleteSecretVariable`: `DELETE /api/secret-variables/{id}` → `netcontrol/routes/secret_variables.py:delete_secret_variable` · used by `pages/Settings/SecretVariablesList.tsx`

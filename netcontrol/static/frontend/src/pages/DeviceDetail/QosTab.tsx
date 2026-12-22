@@ -2,35 +2,40 @@ import { useMemo, useState } from 'react';
 
 import { type QosClass, useHostQos, useQosClassHistory } from '@/api/qos';
 import { Callout } from '@/components/Callout';
+import { ChartNote } from '@/components/ChartNote';
 import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBpsValue } from '@/lib/chartFormat';
 import { clickableProps } from '@/lib/clickable';
+import { compareSeries } from '@/lib/compare';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import { useTimeRange, type TimeRange } from '@/lib/timeRange-context';
 
 import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctText, rateText } from './qos';
+import { useDeviceName } from './useDeviceName';
 
 /**
- * The device page's QoS tab: the classes of every service policy per
- * interface and direction (nested policies under their parent class) with
- * their offered and drop rates, drop % and queue depth at the last read, and
- * the history of the class picked.
+ * The QoS of one interface, once the device page's QoS tab: the classes of
+ * each service policy on `ifIndex` per direction (nested policies under their
+ * parent class) with their offered and drop rates, drop % and queue depth at
+ * the last read, and the history of the class picked. Renders nothing on an
+ * interface without a policy when the device has classes elsewhere.
  */
-export function QosTab({ hostId, range }: { hostId: number; range: TimeRangePreset }) {
+export function InterfaceQos({ hostId, range, ifIndex }: { hostId: number; range: TimeRange; ifIndex: number }) {
   const qos = useHostQos(hostId);
   const [picked, setPicked] = useState<string | null>(null);
-  const groups = useMemo(() => groupClasses(qos.data?.classes ?? []), [qos.data?.classes]);
+  const classes = useMemo(() => (qos.data?.classes ?? []).filter((c) => c.if_index === ifIndex), [qos.data?.classes, ifIndex]);
+  const groups = useMemo(() => groupClasses(classes), [classes]);
 
   if (qos.isError && !qos.data) return <QueryError what="the QoS statistics of this device" query={qos} />;
   if (qos.isPending) return <LoadingState text="Loading QoS statistics…" />;
   const data = qos.data;
-  const reason = emptyReason(data);
-  if (reason) return <EmptyState compact message="No QoS classes" description={reason} />;
-  const selected = data.classes.find((c) => c.labels === picked) ?? null;
+  const reason = emptyReason(data) || (classes.length ? '' : 'No service policy on this interface.');
+  if (reason) return <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>{reason}</p>;
+  const selected = classes.find((c) => c.labels === picked) ?? null;
 
   return (
     <div className="stack">
@@ -40,18 +45,18 @@ export function QosTab({ hostId, range }: { hostId: number; range: TimeRangePres
       </div>
       {data.truncated > 0 && (
         <Callout tone="warning">
-          {data.truncated} of {data.class_count} classes are past the per-device cap (Settings &gt; Monitoring) and
-          are not read.
+          {data.truncated} of {data.class_count} classes of this device are past the per-device cap (Settings &gt;
+          Monitoring) and are not read.
         </Callout>
       )}
       {groups.map((group) => (
         <section key={group.key} className="stack stack-sm" aria-label={`${group.interface} ${group.direction}`}>
-          <h3>
+          <div style={{ fontWeight: 600 }}>
             {group.interface} <span className="text-muted">{group.direction}</span>{' '}
             <span className="text-muted" style={{ fontWeight: 'normal' }}>
               policy {group.policy}
             </span>
-          </h3>
+          </div>
           <DataTable compact aria-label={`QoS classes of ${group.interface} ${group.direction}`}>
             <thead>
               <tr>
@@ -128,10 +133,20 @@ function ClassRow({
   );
 }
 
-function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRangePreset }) {
-  const history = useQosClassHistory(hostId, cls, range);
-  const rates = historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']);
-  const pct = historySeries(history.data, ['qos_class_drop_pct']);
+function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; range: TimeRange }) {
+  const deviceName = useDeviceName(hostId);
+  const { compare } = useTimeRange();
+  const history = useQosClassHistory(hostId, cls, range, compare);
+  const { series: rates, note } = compareSeries(
+    historySeries(history.data, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']),
+    history,
+    (before) => historySeries(before, ['qos_class_offered_bps', 'qos_class_post_bps', 'qos_class_drop_bps']),
+  );
+  const { series: pct } = compareSeries(
+    historySeries(history.data, ['qos_class_drop_pct']),
+    history,
+    (before) => historySeries(before, ['qos_class_drop_pct']),
+  );
   const title = `${cls.interface} ${cls.direction}: ${cls.parent ? `${cls.parent} / ` : ''}${cls.policy} / ${cls.class}`;
   return (
     <section className="card stack stack-sm" aria-label={`History of ${title}`}>
@@ -141,11 +156,15 @@ function ClassHistory({ hostId, cls, range }: { hostId: number; cls: QosClass; r
       ) : history.isPending ? (
         <LoadingState text="Loading history…" />
       ) : rates.length === 0 ? (
-        <EmptyState compact message="No samples in this range" description="A class has samples from its second read on." />
+        <>
+          <EmptyState compact message="No samples in this range" description="A class has samples from its second read on." />
+          <ChartNote text={note} />
+        </>
       ) : (
         <>
-          <TimeSeriesChart series={rates} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
-          {pct.length > 0 && <TimeSeriesChart series={pct} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
+          <TimeSeriesChart series={rates} downloadName={`QoS rate ${deviceName} ${title}`} yAxisName="bps" valueFormatter={formatBpsValue} height={240} />
+          {pct.length > 0 && <TimeSeriesChart series={pct} downloadName={`QoS drop ${deviceName} ${title}`} yAxisName="Drop %" unit="%" yMin={0} height={160} />}
+          <ChartNote text={note} />
         </>
       )}
     </section>

@@ -15,6 +15,7 @@ import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { FieldError } from '@/components/FieldError';
 import {
+  type IpamAllocation,
   type IpamPrefixRecord,
   type IpamSubnetDetail,
   useCreateIpamAllocation,
@@ -37,6 +38,11 @@ import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
 import { StatGrid, StatTile } from '@/components/StatTile';
 
+import { AddressHistoryModal } from './AddressHistoryModal';
+import { historyVrf, vrfLabel } from './addressHistory';
+import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
+import { UtilizationTrend } from './UtilizationTrend';
+
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
 const FORM_ACTIONS_STYLE = {
   display: 'flex',
@@ -53,9 +59,11 @@ interface Props {
   /** Shown in place of the drilldown when the detail request failed with nothing cached. */
   loadError: ReactNode;
   onRefresh: () => void;
+  /** What the address filter starts with: a part of the subnet the list search named ('' none). */
+  addressQuery?: string;
 }
 
-export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onRefresh }: Props) {
+export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onRefresh, addressQuery = '' }: Props) {
   if (loadError) return loadError;
   if (isLoading) {
     return (
@@ -74,7 +82,6 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
   const reservations = detail.reservations ?? [];
   const allocations = detail.allocations ?? [];
   const cloudResources = detail.cloud_resources ?? [];
-  const externalPrefixes = detail.external_prefixes ?? [];
   const availablePreview = detail.available_preview ?? [];
   const interfaces = detail.interfaces ?? [];
 
@@ -85,7 +92,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
           {detail.subnet || subnet}
         </div>
         <div className="text-muted" style={{ fontSize: '0.9em' }}>
-          {formatCount(summary.total_addresses)} total addresses ·{' '}
+          {vrfLabel(vrf ?? '')} · {formatCount(summary.total_addresses)} total addresses ·{' '}
           {formatCount(summary.usable_address_count)} usable
         </div>
         {detail.aggregate && (
@@ -97,7 +104,17 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
       </div>
       <StatGrid compact minTileWidth={120}>
         <StatTile label="Available" value={formatCount(summary.available_address_count)} />
-        <StatTile label="Allocated" value={formatCount(summary.allocated_address_count)} />
+        <StatTile
+          label="In use"
+          value={formatCount(summary.in_use_address_count ?? summary.allocated_address_count)}
+          hint={`${formatCount(summary.allocated_address_count)} allocated`}
+        />
+        <StatTile
+          label="Seen"
+          value={formatCount(summary.seen_address_count)}
+          hint={`${formatCount(summary.unrecorded_address_count)} not recorded`}
+          title={`Addresses seen in an ARP or NDP table, a DHCP lease or a Meraki client list, or that a cloud resource holds, in the last ${summary.seen_window_days ?? 7} days`}
+        />
         <StatTile label="Reserved" value={formatCount(summary.reserved_address_count)} />
         <StatTile label="Utilized" value={`${summary.utilization_pct ?? 0}%`} />
       </StatGrid>
@@ -125,50 +142,29 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
 
       <AllocationsSection
         subnet={subnet}
+        vrf={vrf ?? ''}
         allocations={allocations}
         interfaces={interfaces}
         onChanged={onRefresh}
+        initialFilter={addressQuery}
       />
 
-      {(externalPrefixes.length > 0 || cloudResources.length > 0) && (
-        <div style={{ display: 'grid', gap: '0.75rem' }}>
-          {externalPrefixes.length > 0 && (
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>
-                External Prefix Context
-              </div>
-              <div
-                className="text-muted"
-                style={{ display: 'grid', gap: '0.35rem', lineHeight: 1.45 }}
-              >
-                {externalPrefixes.map((item, i) => (
-                  <div key={i}>
-                    {item.source_name || item.provider || 'External IPAM'}:{' '}
-                    {item.description || item.status || 'Tracked prefix'}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {cloudResources.length > 0 && (
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>
-                Cloud Resources
-              </div>
-              <div
-                className="text-muted"
-                style={{ display: 'grid', gap: '0.35rem', lineHeight: 1.45 }}
-              >
-                {cloudResources.map((item, i) => (
-                  <div key={i}>
-                    {item.provider || 'cloud'}:{' '}
-                    {item.name || item.resource_type || 'resource'}
-                    {item.account_name ? ` (${item.account_name})` : ''}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+      <UtilizationTrend subnet={detail.subnet || subnet} vrf={vrf ?? ''} />
+
+      {/* The cloud networks and subnets that hold exactly this range. */}
+      {cloudResources.length > 0 && (
+        <div>
+          <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>
+            Cloud Resources
+          </div>
+          <div
+            className="text-muted"
+            style={{ display: 'grid', gap: '0.35rem', lineHeight: 1.45 }}
+          >
+            {cloudResources.map((item, i) => (
+              <div key={i}>{cloudResourceLabel(item)}</div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -546,21 +542,49 @@ function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRec
   );
 }
 
+/** When and where an address row was last seen live; nothing when it was not. */
+function SightingLine({ item }: { item: IpamAllocation }) {
+  const text = addressSighting(item);
+  if (!text) return null;
+  return (
+    <div className="text-muted" style={{ fontSize: '0.85em', lineHeight: 1.45 }}>
+      {text}
+    </div>
+  );
+}
+
 interface AllocationsSectionProps {
   subnet: string;
+  /**
+   * The subnet's VRF ('' none): the VRF an allocation added here is in, and
+   * the history VRF of a row that names none (a seen address).
+   */
+  vrf: string;
   allocations: NonNullable<IpamSubnetDetail['allocations']>;
   /** Addresses device interfaces carry in the subnet: shown on the matching rows. */
   interfaces: InterfaceAddress[];
   onChanged: () => void;
+  /** What the address filter holds until the user types in it. */
+  initialFilter?: string;
 }
 
 function AllocationsSection({
   subnet,
+  vrf,
   allocations,
   interfaces,
   onChanged,
+  initialFilter = '',
 }: AllocationsSectionProps) {
   const fid = useId();
+  // The typed filter, kept only while the list search that seeded it stands:
+  // another subnet or search starts from its own seed again.
+  const seed = `${subnet}|${vrf}|${initialFilter}`;
+  const [typed, setTyped] = useState<{ seed: string; value: string } | null>(null);
+  const filter = typed && typed.seed === seed ? typed.value : initialFilter;
+  const shown = useMemo(() => filterAllocations(allocations, filter), [allocations, filter]);
+  // The address whose History dialog is open.
+  const [historyOf, setHistoryOf] = useState<{ address: string; vrf: string } | null>(null);
   const carriers = useMemo(() => interfacesByAddress(interfaces), [interfaces]);
   const allocated = new Set(allocations.map((a) => a.ip_address ?? ''));
   const untracked = interfaces.filter((i) => !allocated.has(i.address));
@@ -591,6 +615,7 @@ function AllocationsSection({
           hostname: hostname.trim(),
           description: description.trim(),
           tenant_id: tenantId,
+          vrf_name: vrf,
         },
       });
       setAddress('');
@@ -625,12 +650,45 @@ function AllocationsSection({
 
   return (
     <div>
-      <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>Allocations</div>
-      {allocations.length ? (
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '0.5rem',
+          flexWrap: 'wrap',
+          marginBottom: '0.45rem',
+        }}
+      >
+        <div style={{ fontWeight: 600 }}>
+          Allocations
+          {filter.trim() ? ` (${formatCount(shown.length)} of ${formatCount(allocations.length)})` : ''}
+        </div>
+        {allocations.length > 0 && (
+          <input
+            type="search"
+            className="form-input form-input-sm"
+            aria-label="Filter the addresses of this subnet"
+            placeholder="Address, range, name or user"
+            title="An address, a CIDR, a first-last range (192.0.2.10-50) or leading octets (192.0.2) keep the addresses inside it; other words match the address, names, group, description, source and the Seen line, which names a lease's user."
+            value={filter}
+            onChange={(e) => setTyped({ seed, value: e.target.value })}
+            style={{ width: 240, maxWidth: '100%' }}
+          />
+        )}
+      </div>
+      {allocations.length && !shown.length ? (
+        <p className="text-muted" style={{ margin: 0 }}>
+          No address of this subnet matches “{filter.trim()}”.{' '}
+          <button type="button" className="btn btn-secondary btn-xs" onClick={() => setTyped({ seed, value: '' })}>
+            Clear filter
+          </button>
+        </p>
+      ) : allocations.length ? (
         <div
           style={{ display: 'grid', gap: '0.5rem', maxHeight: 360, overflow: 'auto' }}
         >
-          {allocations.map((item, i) => (
+          {shown.map((item, i) => (
             <div
               key={`${item.allocation_id ?? i}-${item.ip_address}`}
               style={{
@@ -667,6 +725,7 @@ function AllocationsSection({
                       On {describeCarriers(carriers.get(item.ip_address ?? '') ?? [])}
                     </div>
                   )}
+                  <SightingLine item={item} />
                 </div>
                 <div
                   style={{
@@ -681,8 +740,15 @@ function AllocationsSection({
                     className={`badge ${
                       item.source_type === 'local'
                         ? 'badge-success'
-                        : 'badge-secondary'
+                        : item.source_type === 'seen'
+                          ? 'badge-info'
+                          : 'badge-secondary'
                     }`}
+                    title={
+                      item.source_type === 'seen'
+                        ? 'Seen live, but no inventory host, device interface or allocation records it'
+                        : undefined
+                    }
                   >
                     {item.source_type || 'allocation'}
                   </span>
@@ -694,6 +760,17 @@ function AllocationsSection({
                   )}
                   {item.is_reserved && (
                     <span className="badge badge-warning">Reserved</span>
+                  )}
+                  {item.ip_address && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      title="Who held this address, and when"
+                      aria-label={`History of ${item.ip_address}`}
+                      onClick={() => setHistoryOf({ address: item.ip_address!, vrf: historyVrf(item, vrf) })}
+                    >
+                      History
+                    </button>
                   )}
                   {item.source_type === 'local' && item.allocation_id && (
                     <DeleteButton
@@ -821,6 +898,14 @@ function AllocationsSection({
         >
           + Add IP Allocation
         </button>
+      )}
+      {historyOf && (
+        <AddressHistoryModal
+          key={`${historyOf.address}|${historyOf.vrf}`}
+          address={historyOf.address}
+          vrf={historyOf.vrf}
+          onClose={() => setHistoryOf(null)}
+        />
       )}
     </div>
   );

@@ -6,6 +6,9 @@ import asyncio
 
 import pytest
 import routes.database as db_module
+from netcontrol.routes import state
+
+from mcp_helpers import admin_client
 
 
 @pytest.fixture
@@ -91,6 +94,74 @@ def test_allocate_vrf_isolation(alloc_db):
     asyncio.run(_go())
 
 
+# Older than the window an address counts as seen live (SEEN_WINDOW_DAYS).
+STALE = "2000-01-01 00:00:00"
+
+
+async def _seed_sightings(arp: list[tuple[str, str, bool]], leases: list[tuple[str, str]]) -> None:
+    """ARP rows (address, vrf, stale) read by one invented switch, and DHCP
+    leases (address, state) of one invented DHCP server, reported now."""
+    db = await db_module.get_db()
+    try:
+        cursor = await db.execute("INSERT INTO inventory_groups (name) VALUES ('Switches') RETURNING id")
+        group_id = int((await cursor.fetchone())[0])
+        cursor = await db.execute(
+            "INSERT INTO hosts (group_id, hostname, ip_address, status) VALUES (?, 'sw-lab', '198.51.100.10', "
+            "'online') RETURNING id",
+            (group_id,),
+        )
+        host_id = int((await cursor.fetchone())[0])
+        for index, (address, vrf, stale) in enumerate(arp, start=1):
+            mac = f"00:00:5e:00:53:{index:02x}"
+            if stale:
+                await db.execute(
+                    "INSERT INTO arp_table (host_id, ip_address, mac_address, vrf, last_seen) VALUES (?, ?, ?, ?, ?)",
+                    (host_id, address, mac, vrf, STALE),
+                )
+            else:
+                await db.execute(
+                    "INSERT INTO arp_table (host_id, ip_address, mac_address, vrf) VALUES (?, ?, ?, ?)",
+                    (host_id, address, mac, vrf),
+                )
+        if leases:
+            cursor = await db.execute(
+                "INSERT INTO dhcp_servers (provider, name) VALUES ('opnsense', 'dhcp-lab') RETURNING id"
+            )
+            server_id = int((await cursor.fetchone())[0])
+            for index, (address, lease_state) in enumerate(leases, start=1):
+                await db.execute(
+                    "INSERT INTO dhcp_leases (server_id, address, mac_address, state) VALUES (?, ?, ?, ?)",
+                    (server_id, address, f"00:00:5e:00:53:{0x80 + index:02x}", lease_state),
+                )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+def test_allocate_skips_addresses_seen_live(alloc_db):
+    async def _go():
+        # .1 answers ARP now, .2 only did long ago, .3 holds a DHCP lease.
+        await _seed_sightings([("192.0.2.1", "", False), ("192.0.2.2", "", True)], [("192.0.2.3", "active")])
+        first = await db_module.allocate_next_ip(subnet="192.0.2.0/29")
+        second = await db_module.allocate_next_ip(subnet="192.0.2.0/29")
+        assert first["address"] == "192.0.2.2"
+        assert second["address"] == "192.0.2.4"
+
+    asyncio.run(_go())
+
+
+def test_allocate_in_a_vrf_skips_only_that_vrfs_sightings(alloc_db):
+    async def _go():
+        # An ARP row of tenant-a, and a lease (global table: it has no VRF).
+        await _seed_sightings([("192.0.2.1", "tenant-a", False)], [("192.0.2.2", "active")])
+        in_a = await db_module.allocate_next_ip(subnet="192.0.2.0/29", vrf_name="tenant-a")
+        in_b = await db_module.allocate_next_ip(subnet="192.0.2.0/29", vrf_name="tenant-b")
+        assert in_a["address"] == "192.0.2.2"
+        assert in_b["address"] == "192.0.2.1"
+
+    asyncio.run(_go())
+
+
 def test_release_frees_ip_for_re_allocation(alloc_db):
     async def _go():
         first = await db_module.allocate_next_ip(subnet="10.20.0.0/30")
@@ -159,3 +230,140 @@ def test_list_pending_allocations_filters_by_state(alloc_db):
         assert a["id"] in released_ids
 
     asyncio.run(_go())
+
+
+SUBNET = "192.0.2.0/24"
+
+
+def _holders(admin, address: str, vrf: str) -> list[tuple[str, bool]]:
+    """(host name, still held) of each line of the address history in ``vrf``."""
+    resp = admin.get(f"/api/ipam/history/{address}", params={"vrf": vrf})
+    assert resp.status_code == 200, resp.text
+    return [(h["hostname"], h["ended_at"] is None) for h in resp.json()["history"]]
+
+
+def test_an_allocation_added_in_a_vrf_is_kept_in_that_vrf(monkeypatch, request):
+    """The drill-down's + Add IP Allocation in a VRF: the allocation and its
+    address history are in that VRF, and an address may be allocated once
+    per VRF."""
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    url = f"/api/ipam/subnets/{SUBNET}/allocations"
+    blue = admin.post(url, json={"address": "192.0.2.30", "hostname": "nas-blue", "vrf_name": " blue "})
+    assert blue.status_code == 201, blue.text
+    blue_row = blue.json()["allocation"]
+    assert blue_row["vrf_name"] == "blue"
+    # The same address in the global table is a second allocation.
+    plain = admin.post(url, json={"address": "192.0.2.30", "hostname": "nas-01"})
+    assert plain.status_code == 201, plain.text
+    assert plain.json()["allocation"]["vrf_name"] == "" and plain.json()["allocation"]["id"] != blue_row["id"]
+    assert _holders(admin, "192.0.2.30", "blue") == [("nas-blue", True)]
+    assert _holders(admin, "192.0.2.30", "") == [("nas-01", True)]
+    # A VRF named here gets a VRF record, as a subnet defined in one does.
+    assert "blue" in {v["name"] for v in admin.get("/api/ipam/vrfs").json()["vrfs"]}
+
+    # Each VRF's drill-down lists its own.
+    for vrf, hostname in (("blue", "nas-blue"), ("", "nas-01")):
+        detail = admin.get(f"/api/ipam/subnets/{SUBNET}", params={"vrf": vrf}).json()
+        assert [(a["ip_address"], a["hostname"], a["vrf_name"]) for a in detail["allocations"]] == [
+            ("192.0.2.30", hostname, vrf)
+        ]
+
+    # Removing blue's ends its history in blue only.
+    assert admin.delete(f"/api/ipam/allocations/{blue_row['id']}").status_code == 200
+    assert _holders(admin, "192.0.2.30", "blue") == [("nas-blue", False)]
+    assert _holders(admin, "192.0.2.30", "") == [("nas-01", True)]
+
+    # As long a VRF name as the drill-down's vrf takes, no longer.
+    assert admin.post(url, json={"address": "192.0.2.31", "vrf_name": "v" * 201}).status_code == 422
+
+
+def test_a_committed_next_address_keeps_its_vrf(monkeypatch, request):
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    resp = admin.post("/api/ipam/allocate", json={"subnet": "198.51.100.0/29", "vrf_name": "blue", "hostname": "app-b"})
+    assert resp.status_code == 201, resp.text
+    pending = resp.json()["allocation"]
+    resp = admin.post(f"/api/ipam/allocate/{pending['id']}/commit")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["ipam_allocation"]["vrf_name"] == "blue"
+    assert _holders(admin, pending["address"], "blue") == [("app-b", True)]
+    assert _holders(admin, pending["address"], "") == []
+
+
+def test_a_second_allocation_of_an_address_in_one_vrf_is_refused(monkeypatch, request):
+    """An address is allocated once per VRF: a second POST answers 409,
+    whatever the address's spelling, and the first allocation stays."""
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    url = f"/api/ipam/subnets/{SUBNET}/allocations"
+    assert admin.post(url, json={"address": "192.0.2.40", "hostname": "printer-01"}).status_code == 201
+    again = admin.post(url, json={"address": "192.0.2.40", "hostname": "printer-02"})
+    assert again.status_code == 409, again.text
+    assert "192.0.2.40 is already allocated in the global table" in again.text
+    assert admin.post(url, json={"address": "192.0.2.40", "vrf_name": "blue"}).status_code == 201
+    blue_again = admin.post(url, json={"address": "192.0.2.40", "vrf_name": "blue"})
+    assert blue_again.status_code == 409 and "in VRF blue" in blue_again.text
+    assert _holders(admin, "192.0.2.40", "") == [("printer-01", True)]
+
+    # The canonical text is stored, so another spelling is the same address.
+    v6_url = "/api/ipam/subnets/2001:db8:0:1::/64/allocations"
+    first = admin.post(v6_url, json={"address": "2001:DB8:0:1::0A", "hostname": "nas-v6"})
+    assert first.status_code == 201, first.text
+    assert first.json()["allocation"]["address"] == "2001:db8:0:1::a"
+    assert admin.post(v6_url, json={"address": "2001:db8:0:1::a"}).status_code == 409
+
+
+def test_committing_an_address_allocated_meanwhile_is_refused(monkeypatch, request):
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    resp = admin.post("/api/ipam/allocate", json={"subnet": "198.51.100.8/29", "hostname": "app-c"})
+    assert resp.status_code == 201, resp.text
+    pending = resp.json()["allocation"]
+    # Recorded by hand before the commit.
+    manual = admin.post(
+        "/api/ipam/subnets/198.51.100.8/29/allocations", json={"address": pending["address"], "hostname": "manual"}
+    )
+    assert manual.status_code == 201, manual.text
+    refused = admin.post(f"/api/ipam/allocate/{pending['id']}/commit")
+    assert refused.status_code == 409, refused.text
+    assert asyncio.run(db_module.get_pending_allocation(pending["id"]))["state"] == "pending"
+    assert _holders(admin, pending["address"], "") == [("manual", True)]
+
+
+def test_the_drill_down_preview_skips_addresses_next_ip_holds(monkeypatch, request):
+    """An address next-IP handed out and nobody committed yet is not offered
+    as free in the drill-down of its VRF, until the hold expires."""
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    subnet = "203.0.113.0/29"
+
+    def allocate(vrf: str) -> dict:
+        resp = admin.post("/api/ipam/allocate", json={"subnet": subnet, "vrf_name": vrf})
+        assert resp.status_code == 201, resp.text
+        return resp.json()["allocation"]
+
+    def preview(vrf: str) -> list[str]:
+        resp = admin.get(f"/api/ipam/subnets/{subnet}", params={"vrf": vrf})
+        assert resp.status_code == 200, resp.text
+        return resp.json()["available_preview"]
+
+    held = allocate("")
+    assert [allocate("blue")["address"], allocate("blue")["address"]] == ["203.0.113.1", "203.0.113.2"]
+    assert held["address"] == "203.0.113.1"
+    # Each VRF's holds only: blue's .2 is free in the global table.
+    assert preview("") == ["203.0.113.2", "203.0.113.3", "203.0.113.4", "203.0.113.5", "203.0.113.6"]
+    assert preview("blue") == ["203.0.113.3", "203.0.113.4", "203.0.113.5", "203.0.113.6"]
+
+    async def expire() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "UPDATE ipam_pending_allocations SET expires_at = '2000-01-01T00:00:00' WHERE id = ?", (held["id"],)
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(expire())
+    assert preview("")[0] == "203.0.113.1"

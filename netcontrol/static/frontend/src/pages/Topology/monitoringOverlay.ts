@@ -17,9 +17,11 @@ import type {
   TopologyNode,
   TopologyOverlayStatus,
 } from '@/api/topology';
+import { devicePath } from '@/lib/devicePath';
 import { normalizeSeverity, severityTone, type SeverityLevel, type Tone } from '@/lib/severity';
 import { topologyAvailabilityLink } from '@/pages/Dashboard/sourceHealth';
 import { hostAlertsLink } from '@/pages/Monitoring/helpers';
+import { topologyEntityPath } from '@/pages/Monitoring/topologyEntities';
 
 import type { TopoStatusColors } from './helpers';
 
@@ -44,6 +46,14 @@ export interface NodeMonitoringMark {
   alertsHref: string | null;
   /** The text of that link in the details pane. */
   alertsLabel: string;
+  /**
+   * Where the state mark and the details pane's first link lead: an
+   * inventory host's device page (its health header says why), an
+   * integration device's entity view on Availability & SLA > Integrations.
+   */
+  detailHref: string;
+  /** The text of that link in the details pane. */
+  detailLabel: string;
 }
 
 export interface LinkMonitoringMark {
@@ -144,6 +154,8 @@ export function hostMark(hostId: number, m: TopologyHostMonitoring | undefined):
     lines,
     alertsHref: badge || m.reachability !== 'up' ? hostAlertsLink(hostId) : null,
     alertsLabel: 'Open the alerts of this device',
+    detailHref: devicePath(hostId),
+    detailLabel: 'Open the device page: why it is flagged',
   };
 }
 
@@ -161,6 +173,13 @@ export function entityMark(e: TopologyEntityMonitoring | undefined): NodeMonitor
     lines,
     alertsHref: topologyAvailabilityLink({ provider: e.provider, orgRef: e.org_ref }, { entityType: 'device', state: 'problem' }),
     alertsLabel: 'Open the availability of this source',
+    detailHref: topologyEntityPath({
+      provider: e.provider || 'meraki',
+      org_ref: e.org_ref,
+      entity_type: 'device',
+      entity_id: e.entity_id,
+    }),
+    detailLabel: `Open ${e.name || 'this device'}: state, why and history`,
   };
 }
 
@@ -302,8 +321,8 @@ function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, badge: A
 }
 
 /**
- * Draw a node's marks; returns the clickable spots (the badge, and the
- * state mark) that lead to its alerts. `outline` is the map background: it
+ * Draw a node's marks; returns the clickable spots: the state mark opens
+ * the device page or entity view (why it is flagged), the badge its alerts. `outline` is the map background: it
  * rings each mark, so it stays apart from the node under it, and it is the
  * glyph colour on a filled mark, which reads on the status colours in every
  * theme (dark glyphs on dark themes' bright fills, light ones on light themes').
@@ -321,7 +340,7 @@ export function drawNodeMarks(
   ctx.save();
   if (mark.reach !== 'up') {
     drawStateMark(ctx, places.state.x, places.state.y, mark.reach, colors, outline);
-    if (mark.alertsHref) hits.push({ ...places.state, r: MARK_RADIUS + 2, href: mark.alertsHref });
+    hits.push({ ...places.state, r: MARK_RADIUS + 2, href: mark.detailHref });
   }
   if (mark.muted) drawMutedMark(ctx, places.muted.x, places.muted.y, colors, outline);
   if (mark.badge) {

@@ -28,5 +28,10 @@ export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'icmp_only', label: 'ICMP-only (ping liveness, no SNMP/SSH)' },
 ];
 
+/** The short name of a device type, without the label's note in brackets; an unlisted key as is. */
+export function deviceTypeName(value: string): string {
+  return DEVICE_TYPES.find((t) => t.value === value)?.label.split(' (')[0] ?? value;
+}
+
 /** The device type a new host gets when nothing says otherwise. */
 export const DEFAULT_DEVICE_TYPE = 'cisco_ios';

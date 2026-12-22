@@ -837,7 +837,9 @@ def py_symbols(text: str) -> dict[str, str] | None:
 
 def _blocks(lines: list[str], starts: list[tuple[int, str]]) -> dict[str, str]:
     """name -> digest of its lines up to the next name; TOP: the lines before the first."""
-    out = {TOP: _digest("\n".join(lines[: starts[0][0] if starts else len(lines)]))}
+    if not starts:  # a .ts of statements only, a .md without headings: one TOP block
+        return {TOP: _digest("\n".join(lines))}
+    out = {TOP: _digest("\n".join(lines[: starts[0][0]]))}
     for (i, name), (j, _next) in zip(starts, [*starts[1:], (len(lines), "")], strict=True):
         key, n = name, 2
         while key in out:  # a repeated heading or selector: number the later ones

@@ -2,17 +2,21 @@
 // records and how a recorded run is opened again. The server keeps each
 // user's last 30 of each (routes/tool_history).
 
+import { asUserText } from '@/lib/sourceUser';
+
 import type { NodeId, PathPick } from './paths';
 import { emptySummarizeForm, type SummarizeForm } from './summarizeHelpers';
 import { emptyFilters, emptyForm, type ReachabilityForm, type SweepEnd } from './sweep';
 
 // ── Path Mode ───────────────────────────────────────────────────────────────
 
-/** A path trace as kept: the picks in order and the traffic text. */
+/** A path trace as kept: the picks in order, the traffic text and the user. */
 export interface PathHistoryData {
   picks: PathPick[];
   /** As typed (`tcp/443`), empty for any traffic. */
   traffic: string;
+  /** The user the flow is from, as typed; absent (older traces) or empty for none. */
+  user?: string;
 }
 
 /** How long the picks must stay put before the trace is recorded, so the steps of building one are not each kept. */
@@ -23,15 +27,20 @@ export function historyWorthy(picks: PathPick[]): boolean {
   return picks.length >= 2;
 }
 
-/** What makes two traces the same: the picks' keys in order and the traffic (not the subnet records they carry). */
+/**
+ * What makes two traces the same: the picks' keys in order, the traffic and
+ * the user, case aside (not the subnet records they carry). A trace with no
+ * user keeps the key it had before traces had users.
+ */
 export function pathHistoryKey(data: PathHistoryData): string {
-  return JSON.stringify([data.picks.map((p) => p.key), data.traffic.trim().toLowerCase()]);
+  const user = (data.user ?? '').trim().toLowerCase();
+  return JSON.stringify([data.picks.map((p) => p.key), data.traffic.trim().toLowerCase(), ...(user ? [user] : [])]);
 }
 
-/** A trace as one line: its ends in order and, when given, the traffic. */
+/** A trace as one line: its ends in order and, when given, the traffic and the user. */
 export function pathHistoryLabel(data: PathHistoryData): string {
   const ends = (data.picks ?? []).map((p) => p.label).join(' → ');
-  return data.traffic ? `${ends} · ${data.traffic}` : ends;
+  return `${data.traffic ? `${ends} · ${data.traffic}` : ends}${asUserText(data.user)}`;
 }
 
 /**
@@ -71,7 +80,7 @@ export function reachabilityHistoryLabel(data: ReachabilityHistoryData): string 
   const form = data.form ?? emptyForm();
   const source = form.source?.trim() || 'source networks';
   const destination = form.destination?.trim() || 'destination networks';
-  return `${source} → ${destination} · ${form.traffic?.trim() || 'any traffic'}`;
+  return `${source} → ${destination} · ${form.traffic?.trim() || 'any traffic'}${asUserText(form.sourceUser)}`;
 }
 
 /** A kept sweep's form, with any field a later version added filled with its default. */

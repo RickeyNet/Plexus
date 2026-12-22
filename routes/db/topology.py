@@ -20,6 +20,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -83,6 +84,10 @@ __all__ = [
     "get_topology_positions",
     "save_topology_positions",
     "delete_topology_positions",
+    "TOPOLOGY_SAVED_VIEWS_MAX",
+    "list_topology_saved_views",
+    "save_topology_saved_view",
+    "delete_topology_saved_view",
     "create_config_baseline",
     "get_config_baseline",
     "get_config_baseline_for_host",
@@ -102,6 +107,8 @@ __all__ = [
     "get_config_drift_event_history",
     "get_config_drift_event",
     "get_config_drift_events_by_ids",
+    "get_host_config_change_marks",
+    "get_host_deployment_marks",
     "get_config_drift_events",
     "get_config_drift_summary",
     "update_config_drift_event_status",
@@ -120,6 +127,8 @@ __all__ = [
     "get_config_backups",
     "get_latest_config_backups_per_host",
     "get_latest_config_texts_for_hosts",
+    "get_config_backup_ids_as_of",
+    "get_config_texts_by_ids",
     "get_latest_config_backup_ids_for_hosts",
     "get_config_backup",
     "get_config_backup_encrypted_text",
@@ -434,30 +443,43 @@ async def upsert_interface_stat(
 
 _UPSERT_INTERFACE_STAT_SQL = """
     INSERT INTO interface_stats
-       (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, polled_at)
-       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+       (host_id, if_index, if_name, if_speed_mbps, in_octets, out_octets, polled_at, counter_source)
+       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)
        ON CONFLICT(host_id, if_index)
        DO UPDATE SET
            if_name = excluded.if_name,
            if_speed_mbps = CASE WHEN excluded.if_speed_mbps > 0
                                 THEN excluded.if_speed_mbps
                                 ELSE interface_stats.if_speed_mbps END,
-           prev_in_octets = interface_stats.in_octets,
-           prev_out_octets = interface_stats.out_octets,
-           prev_polled_at = interface_stats.polled_at,
+           prev_in_octets = CASE WHEN excluded.counter_source = interface_stats.counter_source
+                                 THEN interface_stats.in_octets END,
+           prev_out_octets = CASE WHEN excluded.counter_source = interface_stats.counter_source
+                                  THEN interface_stats.out_octets END,
+           prev_polled_at = CASE WHEN excluded.counter_source = interface_stats.counter_source
+                                 THEN interface_stats.polled_at END,
            in_octets = excluded.in_octets,
            out_octets = excluded.out_octets,
-           polled_at = excluded.polled_at
+           polled_at = excluded.polled_at,
+           counter_source = excluded.counter_source
 """
 
 
 async def upsert_interface_stats_batch(rows: list[tuple]) -> int:
-    """Batch upsert interface counters for one or more interfaces."""
+    """Batch upsert interface counters for one or more interfaces, shifting
+    the stored counters to ``prev_*``.
+
+    A row is ``(host_id, if_index, if_name, if_speed_mbps, in_octets,
+    out_octets)`` and optionally ``polled_at`` (when the counters were read,
+    as database time text; now when None) and ``counter_source`` (who read
+    them: ``metrics_engine.POLL_COUNTER_SOURCE`` or a topology source). A
+    write from another source than the stored one starts a new baseline
+    (``prev_*`` NULL): two writers' counters are never subtracted."""
     if not rows:
         return 0
+    params = [(*row, None, "") if len(row) == 6 else tuple(row) for row in rows]
     db = await _dbcore.get_db()
     try:
-        await db.executemany(_UPSERT_INTERFACE_STAT_SQL, rows)
+        await db.executemany(_UPSERT_INTERFACE_STAT_SQL, params)
         await db.commit()
         return len(rows)
     finally:
@@ -1294,6 +1316,72 @@ async def delete_topology_positions() -> int:
         await db.close()
 
 
+# ── Saved map views ──────────────────────────────────────────────────────────
+
+# How many saved map views one user may keep.
+TOPOLOGY_SAVED_VIEWS_MAX = 50
+
+
+async def list_topology_saved_views(user_id: int) -> list[dict]:
+    """A user's saved map views by name: ``id``, ``name``, ``state`` (the
+    decoded dict) and ``created_at``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id, name, state, created_at FROM topology_saved_views WHERE user_id = ? ORDER BY LOWER(name), id",
+            (int(user_id),),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    for row in rows:
+        try:
+            state = json.loads(row.get("state") or "{}")
+        except ValueError:
+            state = {}
+        row["state"] = state if isinstance(state, dict) else {}
+    return rows
+
+
+async def save_topology_saved_view(user_id: int, name: str, state: dict) -> int | None:
+    """Store a user's view under ``name``; one of the same name is replaced.
+    Returns its id, or None when the user already keeps
+    ``TOPOLOGY_SAVED_VIEWS_MAX`` others."""
+    text = json.dumps(state, sort_keys=True)
+    db = await _dbcore.get_db()
+    try:
+        # One statement, so two saves at once cannot both pass a check and then
+        # collide: a same-name view is replaced, a new name is added only while
+        # the user holds fewer than the cap (no row comes back when it is full).
+        cursor = await db.execute(
+            "INSERT INTO topology_saved_views (user_id, name, state) "
+            "SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM topology_saved_views WHERE user_id = ?) < ? "
+            "OR EXISTS (SELECT 1 FROM topology_saved_views WHERE user_id = ? AND name = ?) "
+            "ON CONFLICT(user_id, name) DO UPDATE SET state = excluded.state, created_at = datetime('now') "
+            "RETURNING id",
+            (int(user_id), name, text, int(user_id), TOPOLOGY_SAVED_VIEWS_MAX, int(user_id), name),
+        )
+        row = await cursor.fetchone()
+        await db.commit()
+        return int(row["id"]) if row else None
+    finally:
+        await db.close()
+
+
+async def delete_topology_saved_view(user_id: int, view_id: int) -> bool:
+    """Delete one of a user's saved views; False when the user has none with that id."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "DELETE FROM topology_saved_views WHERE id = ? AND user_id = ?",
+            (int(view_id), int(user_id)),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
 # ── Config Baselines ─────────────────────────────────────────────────────────
 
 
@@ -1656,6 +1744,111 @@ async def get_config_drift_events_by_ids(event_ids: list[int]) -> list[dict]:
             tuple(event_ids),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_host_config_change_marks(host_id: int, start: datetime, end: datetime, limit: int = 500) -> list[dict]:
+    """The config changes detected on one host from ``start`` to ``end``
+    (both kept; no zone: UTC), newest first: id, ``detected_at``, status and
+    the added and removed line counts, never the diff text. Filtered by host
+    in SQL, before the limit."""
+    from_sql, from_args = _time_compare("detected_at", ">=", start)
+    to_sql, to_args = _time_compare("detected_at", "<=", end)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT id, status, diff_lines_added, diff_lines_removed, detected_at
+               FROM config_drift_events
+               WHERE host_id = ? AND {from_sql} AND {to_sql}
+               ORDER BY detected_at DESC
+               LIMIT ?""",  # nosec B608 - fragments come from _time_compare on a trusted column name
+            (host_id, *from_args, *to_args, limit),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_host_deployment_marks(
+    host_id: int,
+    start: datetime,
+    end: datetime,
+    limit: int = 500,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The deployments that target one host and started from ``start`` to
+    ``end`` (both kept; no zone: UTC), newest first: id, name, status,
+    ``started_at`` and ``finished_at``. A deployment with no listed hosts
+    targets its whole group: it counts for the hosts its run recorded (checkpoints),
+    or, with none recorded, for each host now in that group.
+    ``group_ids`` (object scope): only
+    deployments whose group and every target host are in those groups."""
+    from_sql, from_args = _time_compare("d.started_at", ">=", start)
+    to_sql, to_args = _time_compare("d.started_at", "<=", end)
+    scope_sql, scope_args = deployment_scope_condition(group_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        host_cursor = await db.execute("SELECT group_id FROM hosts WHERE id = ?", (host_id,))
+        host_row = await host_cursor.fetchone()
+        host_group = host_row["group_id"] if host_row else None
+        # Narrow in SQL to the deployments that can target this host: its id as a
+        # whole number inside the stored list, or no listed hosts and its group.
+        # The exact check below still runs, so a rare false match is dropped.
+        # A whole-group deployment records each host it ran on as a checkpoint
+        # row, so a host that moved group since still matches (or stops
+        # matching) by what the run touched, not by today's group.
+        none_listed = "COALESCE(d.host_ids, '') IN ('', 'null', '[]')"
+        ran_on_host = "EXISTS (SELECT 1 FROM deployment_checkpoints c WHERE c.deployment_id = d.id AND c.host_id = ?)"
+        if host_group is None:
+            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND {ran_on_host}))"
+            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_id)
+        else:
+            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND (d.group_id = ? OR {ran_on_host})))"
+            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_group, host_id)
+        cursor = await db.execute(
+            f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
+               FROM deployments d
+               WHERE {from_sql} AND {to_sql} AND {host_sql}{" AND " + scope_sql if scope_sql else ""}
+               ORDER BY d.started_at DESC""",  # nosec B608 - fragments come from trusted helpers
+            (*from_args, *to_args, *host_args, *scope_args),
+        )
+        rows = await cursor.fetchall()
+        # Whole-group deployments that recorded hosts: only those hosts count.
+        whole = [r["id"] for r in rows if (r["host_ids"] or "[]").strip() in ("", "null", "[]")]
+        recorded: dict[int, bool] = {}
+        if whole:
+            ph = ",".join("?" for _ in whole)
+            cp_cursor = await db.execute(
+                f"""SELECT deployment_id, MAX(CASE WHEN host_id = ? THEN 1 ELSE 0 END) AS on_host
+                   FROM deployment_checkpoints
+                   WHERE host_id IS NOT NULL AND deployment_id IN ({ph})
+                   GROUP BY deployment_id""",  # nosec B608 - placeholders only
+                (host_id, *whole),
+            )
+            recorded = {r["deployment_id"]: bool(r["on_host"]) for r in await cp_cursor.fetchall()}
+        marks: list[dict] = []
+        for row in rows:
+            dep = dict(row)
+            group_id = dep.pop("group_id")
+            if dep["id"] in recorded:
+                if recorded[dep["id"]]:
+                    dep.pop("host_ids", None)
+                    marks.append(dep)
+                    if len(marks) >= limit:
+                        break
+                continue
+            try:
+                targets = json.loads(dep.pop("host_ids") or "[]")
+            except (json.JSONDecodeError, TypeError) as exc:
+                _LOGGER.debug("skipping deployment %s: bad host_ids JSON: %s", dep.get("id"), exc)
+                continue
+            if host_id in targets or (not targets and host_group is not None and group_id == host_group):
+                marks.append(dep)
+                if len(marks) >= limit:
+                    break
+        return marks
     finally:
         await db.close()
 
@@ -2332,6 +2525,42 @@ async def get_latest_config_backups_per_host(group_ids: Iterable[int] | None = N
         await db.close()
 
 
+async def get_config_backup_ids_as_of(host_ids: list[int], as_of: str) -> dict[int, int]:
+    """``host_id -> id of its successful backup in force at as_of`` (``YYYY-MM-DD
+    HH:MM:SS`` UTC): the newest one captured by then, since one is stored
+    only when it changed. A host with none that old is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT host_id, MAX(id) AS id FROM config_backups
+                WHERE status = 'success' AND host_id IN ({",".join("?" * len(wanted))}) AND captured_at <= ?
+                GROUP BY host_id""",  # nosec B608 - placeholders only
+            (*wanted, as_of),
+        )
+        return {int(row["host_id"]): int(row["id"]) for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_config_texts_by_ids(backup_ids: list[int]) -> dict[int, dict]:
+    """``host_id -> backup`` of these backups, one per host."""
+    if not backup_ids:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        marks = ",".join("?" * len(backup_ids))
+        cursor = await db.execute(
+            f"SELECT id, host_id, config_text, captured_at FROM config_backups WHERE id IN ({marks})",  # nosec B608 - placeholders only
+            tuple(backup_ids),
+        )
+        return {int(row["host_id"]): row for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
 async def get_latest_config_texts_for_hosts(host_ids: list[int]) -> dict[int, dict]:
     """``host_id -> newest successful backup`` (``id``, ``host_id``,
     ``config_text``, ``captured_at``) for many hosts in one query. A host
@@ -2728,16 +2957,18 @@ async def delete_config_backup(backup_id: int) -> None:
 
 async def delete_old_config_backups(days: int = 30) -> int:
     """Delete backups older than N days (retention cleanup)."""
-    # A host's newest successful backup is kept however old: it is the
-    # configuration the device still has (later captures matched it).
-    # Asked as "not a success, or a newer success of the host exists" so
-    # each chunk probes per host instead of aggregating the whole table.
+    # The newest of a host's successful backups that old is kept: it is
+    # the configuration the device had when the kept period starts (later
+    # captures matched it until the next one), which a path trace as of a
+    # past date reads. Asked as "not a success, or a newer success that old
+    # exists" so each chunk probes per host instead of aggregating the table.
     return await _dbcore.chunked_delete(
         "config_backups",
         "captured_at < datetime('now', ?)"
         " AND (status <> 'success' OR EXISTS (SELECT 1 FROM config_backups n"
-        " WHERE n.host_id = config_backups.host_id AND n.status = 'success' AND n.id > config_backups.id))",
-        (f"-{days} days",),
+        " WHERE n.host_id = config_backups.host_id AND n.status = 'success' AND n.id > config_backups.id"
+        " AND n.captured_at < datetime('now', ?)))",
+        (f"-{days} days", f"-{days} days"),
     )
 
 
@@ -3451,6 +3682,7 @@ async def create_deployment(
     host_ids: str = "[]",
     description: str = "",
     created_by: str = "",
+    state_checks: str = "",
 ) -> int:
     db = await _dbcore.get_db()
     try:
@@ -3458,8 +3690,8 @@ async def create_deployment(
             """INSERT INTO deployments
                (name, description, group_id, credential_id, change_type,
                 proposed_commands, template_id, risk_analysis_id, host_ids,
-                created_by, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                created_by, state_checks, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
             (
                 name,
                 description,
@@ -3471,6 +3703,7 @@ async def create_deployment(
                 risk_analysis_id,
                 host_ids,
                 created_by,
+                state_checks,
             ),
         )
         await db.commit()

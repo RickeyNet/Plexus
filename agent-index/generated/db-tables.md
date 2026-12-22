@@ -9,9 +9,12 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `access_group_scope_rules`: created in 0111_saml_and_scope_rules; used by db/object_scope
 - `access_groups`: created in base schema; used by db/object_scope, db/users
 - `aggregates`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
-- `alert_rules`: created in base schema; used by db/monitoring
+- `alert_escalation_steps`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
+- `alert_external_tickets`: created in base schema, 0208_alert_external_tickets; used by db/alert_tickets
+- `alert_rule_holds`: created in base schema, 0202_alert_rule_levels_and_holds; used by db/monitoring
+- `alert_rules`: created in base schema; used by db/escalation_policies, db/host_health, db/monitoring
 - `alert_suppressions`: created in base schema; used by db/monitoring
-- `arp_table`: created in base schema; used by db/mac_tracking
+- `arp_table`: created in base schema; used by db/ipam, db/mac_tracking
 - `audit_events`: created in base schema; used by db/audit, db/metrics
 - `audit_findings`: created in 0042_add_audit_report_tables
 - `audit_rule_overrides`: created in 0042_add_audit_report_tables
@@ -49,6 +52,9 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `cluster_hosts`: created in 0100_add_virtualization; used by db/virtualization
 - `cluster_types`: created in 0100_add_virtualization; used by db/virtualization
 - `clusters`: created in 0100_add_virtualization; used by db/virtualization
+- `command_run_hosts`: created in base schema, 0216_command_runs; used by db/command_runs
+- `command_run_outputs`: created in base schema, 0216_command_runs; used by db/command_runs
+- `command_runs`: created in base schema, 0216_command_runs; used by db/command_runs
 - `compliance_profile_assignments`: created in base schema; used by db/topology
 - `compliance_profiles`: created in base schema; used by db/credentials, db/meraki_compliance, db/reporting, db/topology
 - `compliance_scan_results`: created in base schema; used by db/reporting, db/topology
@@ -67,13 +73,14 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `custom_field_values`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/dynamic_groups
 - `custom_fields`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
 - `custom_oid_profiles`: created in base schema; used by db/metrics
+- `custom_oid_values`: created in base schema, 0212_custom_pollers; used by db/metrics
 - `cve_enrichment`: created in 0129_add_cve_enrichment; used by db/software
 - `dashboard_panels`: created in base schema; used by db/metrics
 - `dashboards`: created in base schema; used by db/metrics
 - `data_source_profiles`: created in base schema; used by db/graphs
 - `deployment_checkpoints`: created in base schema; used by db/topology
 - `deployment_snapshots`: created in base schema; used by db/topology
-- `deployments`: created in base schema; used by db/maintenance, db/metrics, db/topology
+- `deployments`: created in base schema; used by db/maintenance, db/metrics, db/state_captures, db/topology
 - `device_component_templates`: created in 0110_add_ipam_and_device_model_gaps; used by db/component_templates
 - `device_roles`: created in 0085_add_device_model; used by db/device_model, db/virtualization
 - `device_types`: created in 0085_add_device_model; used by db/component_templates, db/dcim, db/device_model, db/hardware_lifecycle
@@ -82,18 +89,29 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `dhcp_pools`: created in base schema, 0163_dhcp_pools; used by db/dhcp_pools
 - `dhcp_scopes`: created in base schema, 0024_add_dhcp_tables; used by db/ipam
 - `dhcp_servers`: created in base schema, 0024_add_dhcp_tables; used by db/dhcp_pools, db/ipam
+- `discovery_crawl_finds`: created in base schema, 0213_discovery_crawl; used by db/discovery_crawl
 - `dynamic_groups`: created in 0097_add_dynamic_groups; used by db/dynamic_groups, db/jobs
+- `escalation_policies`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
+- `event_saved_searches`: created in base schema, 0209_event_saved_searches; used by db/metrics
 - `export_templates`: created in 0112_add_export_templates; used by db/export_templates
 - `federation_peers`: created in base schema, 0014_add_federation_tables
 - `federation_snapshots`: created in base schema, 0014_add_federation_tables
+- `flow_alert_rules`: created in base schema, 0211_flow_depth; used by db/flows
+- `flow_app_definitions`: created in base schema, 0211_flow_depth; used by db/flows
+- `flow_applications`: created in base schema, 0211_flow_depth; used by db/flows
 - `flow_exporters`: created in base schema, 0036_add_flow_exporters; used by db/flows
+- `flow_hourly`: created in base schema, 0211_flow_depth; used by db/flows
 - `flow_interface_names`: created in 0121_add_flow_interface_names; used by db/flows
 - `flow_records`: created in base schema; used by db/flows
 - `flow_summaries`: created in base schema
 - `front_ports`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
-- `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geolocation, db/object_scope, db/organization
+- `geo_ap_alerts`: created in base schema, 0184_ap_planner_sources; used by db/geo_aps
+- `geo_ap_placements`: created in base schema, 0183_ap_planner; used by db/geo_aps, db/geolocation
+- `geo_ap_sources`: created in base schema, 0184_ap_planner_sources; used by db/geo_aps
+- `geo_floor_plans`: created in base schema, 0190_geo_floor_plans; used by db/geolocation
+- `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geo_aps, db/geolocation, db/object_scope, db/organization
 - `geo_placements`: created in base schema, 0020_add_geolocation_tables; used by db/geolocation, db/object_scope, db/organization
-- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geolocation, db/ipam_model, db/network_objects, db/organization, db/virtualization
+- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/host_health, db/incidents, db/ipam_model, db/monitoring, db/network_objects, db/organization, db/virtualization
 - `git_sources`: created in 0093_add_git_sources; used by db/git_sources
 - `graph_template_items`: created in base schema; used by db/graphs
 - `graph_templates`: created in base schema; used by db/graphs
@@ -110,34 +128,41 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `health_memory`: created in base schema, 0151_add_health_memory; used by db/health_memory
 - `host_dependencies`: created in base schema, 0159_down_root_cause; used by db/host_dependencies
 - `host_graphs`: created in base schema; used by db/graphs
-- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/flows, db/inventory
+- `host_health_transitions`: created in base schema, 0222_host_health_transitions; used by db/host_health
+- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/discovery_crawl, db/flows, db/inventory
 - `host_poller_assignments`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
+- `host_skipped_interfaces`: created in base schema, 0210_interface_choices; used by db/metrics
 - `host_statuses`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle, db/inventory
 - `host_template_graph_links`: created in base schema; used by db/graphs
 - `host_templates`: created in base schema; used by db/graphs
 - `host_vendor_status`: created in 0114_add_host_vendor_status; used by db/vendor_status
 - `host_vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/network_objects
-- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
+- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/command_runs, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/discovery_crawl, db/endpoint_tracking, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/host_health, db/incidents, db/intended_config, db/interface_history, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/running_checks, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
 - `intended_configs`: created in 0087_add_intended_configs; used by db/intended_config
 - `intended_remediation_ignores`: created in 0108_add_intended_remediation_ignores; used by db/intended_config
 - `interface_addresses`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/inventory, db/ipam, db/network_objects
 - `interface_error_events`: created in base schema, 0008_add_interface_error_tracking; used by db/metrics
 - `interface_error_stats`: created in base schema, 0008_add_interface_error_tracking; used by db/metrics
 - `interface_inventory`: created in 0042_add_audit_report_tables; used by db/intended_config, db/network_objects, db/topology
-- `interface_stats`: created in base schema; used by db/flows, db/routing, db/topology
-- `interface_ts`: created in base schema; used by db/billing, db/metrics, db/reporting
+- `interface_settings`: created in base schema, 0210_interface_choices; used by db/metrics
+- `interface_stats`: created in base schema; used by db/flows, db/inventory, db/routing, db/topology
+- `interface_ts`: created in base schema, 0200_interface_history_tiers; used by db/billing, db/interface_history, db/metrics, db/monitoring, db/reporting
 - `interface_ts_rollup_coverage`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_rollups`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
-- `inventory_groups`: created in base schema; used by db/credentials, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/software, db/tls_certificates, db/topology, db/vendor_status
+- `interface_ts_tier_coverage`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
+- `interface_ts_tiers`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
+- `inventory_groups`: created in base schema; used by db/command_runs, db/credentials, db/endpoint_tracking, db/host_dependencies, db/host_health, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/running_checks, db/software, db/state_captures, db/tls_certificates, db/topology, db/vendor_status
 - `ipam_allocations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam
 - `ipam_ip_history`: created in base schema, 0027_add_ipam_history; used by db/ipam
 - `ipam_namespaces`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects
 - `ipam_pending_allocations`: created in base schema, 0026_add_ipam_pending_allocations; used by db/ipam
 - `ipam_prefixes`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam, db/ipam_model, db/network_objects
+- `ipam_reach_rules`: created in base schema, 0182_ipam_reach_rules; used by db/ipam_reach
 - `ipam_reconciliation_diffs`: created in base schema, 0023_add_ipam_reconciliation; used by db/ipam
 - `ipam_reconciliation_runs`: created in base schema, 0023_add_ipam_reconciliation; used by db/ipam
 - `ipam_reservations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam
 - `ipam_sources`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam, db/ipam_model, db/network_objects
+- `ipam_subnet_alerts`: created in base schema, 0178_ipam_subnet_alerts; used by db/ipam
 - `ipam_subnet_utilization`: created in base schema, 0027_add_ipam_history; used by db/ipam
 - `job_events`: created in base schema; used by db/jobs
 - `jobs`: created in base schema; used by db/credentials, db/inventory, db/jobs, db/playbooks
@@ -148,27 +173,38 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `lab_runtime_events`: created in base schema, 0030_add_lab_runtime; used by db/lab
 - `lab_topologies`: created in base schema, 0031_add_lab_topologies; used by db/lab
 - `lab_topology_links`: created in base schema, 0031_add_lab_topologies; used by db/lab
-- `mac_address_table`: created in base schema; used by db/mac_tracking, db/meraki, db/reporting
+- `loop_heartbeats`: created in base schema, 0196_poller_health; used by db/poller_health
+- `mac_address_table`: created in base schema; used by db/endpoint_tracking, db/mac_tracking, db/meraki, db/reporting
+- `mac_known_addresses`: created in base schema, 0221_endpoint_tracking; used by db/endpoint_tracking, db/meraki
 - `mac_move_event_history`: created in base schema, 0041_add_mac_move_events; used by db/mac_tracking
 - `mac_move_events`: created in base schema, 0041_add_mac_move_events; used by db/mac_tracking
+- `mac_new_rules`: created in base schema, 0221_endpoint_tracking; used by db/endpoint_tracking
 - `mac_tracking_history`: created in base schema; used by db/mac_tracking
+- `mac_watches`: created in base schema, 0221_endpoint_tracking; used by db/endpoint_tracking
 - `maintenance_window_scopes`: created in base schema, 0039_add_maintenance_windows; used by db/maintenance
 - `maintenance_windows`: created in base schema, 0039_add_maintenance_windows; used by db/maintenance
 - `manufacturers`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle
 - `mcp_tokens`: created in 0082_add_mcp_tokens; used by db/mcp_tokens, db/users
-- `meraki_alerts`: created in 0081_add_meraki_alerts; used by db/meraki_alerts
-- `meraki_clients`: created in 0065_add_meraki_clients_table; used by db/meraki
+- `meraki_alerts`: created in 0081_add_meraki_alerts; used by db/meraki_alerts, db/monitoring
+- `meraki_clients`: created in 0065_add_meraki_clients_table; used by db/endpoint_tracking, db/ipam, db/meraki
 - `meraki_compliance_assignments`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
 - `meraki_compliance_results`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
-- `meraki_orgs`: created in 0064_add_meraki_topology_tables; used by db/meraki, db/meraki_compliance, db/topology_availability
-- `meraki_topology_snapshots`: created in 0064_add_meraki_topology_tables; used by db/meraki
+- `meraki_orgs`: created in 0064_add_meraki_topology_tables; used by db/geo_aps, db/meraki, db/meraki_compliance, db/topology_availability
+- `meraki_topology_snapshots`: created in 0064_add_meraki_topology_tables; used by db/geo_aps, db/meraki
 - `metric_baselines`: created in base schema; used by db/baselines
 - `metric_rollups`: created in base schema; used by db/metrics, db/qos
-- `metric_samples`: created in base schema; used by db/graphs, db/metrics, db/qos, db/server_agents
+- `metric_samples`: created in base schema; used by db/graphs, db/metrics, db/qos, db/running_checks, db/server_agents
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
-- `monitoring_alerts`: created in base schema; used by db/host_dependencies, db/metrics, db/monitoring, db/security_events, db/topology_overlay
-- `monitoring_polls`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
+- `monitoring_alert_notes`: created in base schema, 0205_alert_lifecycle; used by db/monitoring
+- `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
+- `monitoring_alert_reopens`: created in base schema, 0228_alert_reopens; used by db/monitoring
+- `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/reporting, db/syslog_rules, db/topology_overlay
+- `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
+- `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
+- `monitoring_polls`: created in base schema; used by db/geolocation, db/host_health, db/metrics, db/monitoring, db/reporting, db/services
+- `notification_outbox`: created in base schema, 0197_notification_outbox; used by db/notification_outbox
 - `object_changes`: created in 0095_add_object_changes; used by db/object_changes
+- `oncall_rotations`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
 - `opnsense_alias_tables`: created in 0123_add_opnsense_alias_tables; used by db/opnsense_alias_tables
 - `opnsense_filterlog_flows`: created in 0120_add_opnsense_filterlog_evidence; used by db/opnsense_filterlog
 - `opnsense_filterlog_hits`: created in 0120_add_opnsense_filterlog_evidence; used by db/opnsense_filterlog
@@ -180,9 +216,10 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `os_cve_settings`: created in base schema, 0174_os_cve_feeds; used by db/os_cves
 - `os_cve_tests`: created in base schema, 0174_os_cve_feeds; used by db/os_cves
 - `path_test_runs`: created in base schema, 0154_path_tests; used by db/path_tests
-- `path_tests`: created in base schema, 0154_path_tests; used by db/path_tests
+- `path_tests`: created in base schema, 0154_path_tests; used by db/path_tests, db/remote_pollers
 - `playbooks`: created in base schema; used by db/credentials, db/git_sources, db/jobs, db/playbooks
 - `plugin_schema_migrations`: created in runner
+- `poll_sweeps`: created in base schema, 0196_poller_health; used by db/poller_health
 - `power_feeds`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `power_outlets`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `power_panels`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
@@ -191,15 +228,16 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `qos_snapshots`: created in base schema, 0161_qos_snapshots; used by db/qos
 - `rack_reservations`: created in 0102_add_dcim; used by db/dcim
 - `rack_roles`: created in 0102_add_dcim; used by db/dcim
-- `racks`: created in 0102_add_dcim; used by db/dcim, db/object_scope
+- `racks`: created in 0102_add_dcim; used by db/dcim, db/geolocation, db/object_scope
 - `rear_ports`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `regions`: created in 0098_add_regions_and_tenancy; used by db/geolocation, db/ipam_model, db/organization
 - `relationship_links`: created in 0109_add_custom_data_everywhere; used by db/custom_fields
 - `relationships`: created in 0109_add_custom_data_everywhere; used by db/custom_fields
-- `remote_pollers`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
+- `remote_pollers`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/path_tests, db/remote_pollers, db/synthetic_probes
 - `report_artifacts`: created in base schema, 0010_add_report_artifacts_binary_payload; used by db/reporting
 - `report_definitions`: created in base schema; used by db/reporting
 - `report_runs`: created in base schema; used by db/reporting
+- `rest_pollers`: created in base schema, 0214_rest_pollers; used by db/metrics
 - `rirs`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `risk_analyses`: created in base schema; used by db/topology
 - `route_changes`: created in base schema, 0169_route_history; used by db/route_history
@@ -207,21 +245,27 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `route_targets`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `route_watches`: created in base schema, 0169_route_history; used by db/route_history
 - `routing_instances`: created in 0101_add_routing; used by db/routing
+- `running_check_results`: created in base schema, 0219_running_checks; used by db/running_checks
+- `running_checks`: created in base schema, 0219_running_checks; used by db/running_checks
 - `saml_assertion_ids`: created in 0111_saml_and_scope_rules; used by db/saml
+- `saved_path_runs`: created in base schema, 0220_saved_paths; used by db/saved_paths
+- `saved_paths`: created in base schema, 0220_saved_paths; used by db/saved_paths
 - `schema_migrations`: created in runner
 - `secret_variables`: created in base schema, 0003_add_secret_variables; used by db/credentials, db/secrets_providers
 - `secrets_providers`: created in 0106_add_secrets_providers; used by db/credentials, db/secrets_providers
 - `security_events`: created in 0126_add_security_events; used by db/meraki, db/security_events
 - `server_agents`: created in base schema, 0171_server_agents; used by db/server_agents
-- `service_members`: created in base schema, 0155_probes_and_services; used by db/services
+- `service_members`: created in base schema, 0155_probes_and_services; used by db/monitoring, db/services
 - `service_status_history`: created in base schema, 0155_probes_and_services; used by db/services
 - `services`: created in base schema, 0155_probes_and_services; used by db/services
 - `sla_metrics`: created in base schema; used by db/monitoring
-- `sla_target_status`: created in 0074_sla_rollups_and_target_status; used by db/monitoring
+- `sla_target_status`: created in 0074_sla_rollups_and_target_status; used by db/host_health, db/monitoring
 - `sla_target_status_history`: created in 0074_sla_rollups_and_target_status; used by db/monitoring
-- `sla_targets`: created in base schema; used by db/monitoring, db/topology_availability
+- `sla_targets`: created in base schema; used by db/host_health, db/monitoring, db/topology_availability
 - `snmp_data_sources`: created in base schema; used by db/graphs
 - `snmp_local_engine`: created in 0139_add_snmp_engine_state; used by db/snmp_engine
+- `snmp_mib_objects`: created in base schema, 0212_custom_pollers; used by db/metrics
+- `snmp_mibs`: created in base schema, 0212_custom_pollers; used by db/metrics
 - `snmpv3_replay_state`: created in 0139_add_snmp_engine_state; used by db/snmp_engine
 - `software_advisories`: created in 0067_add_software_tables; used by db/software
 - `software_alerts`: created in 0067_add_software_tables; used by db/software
@@ -230,37 +274,41 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `software_version_history`: created in 0067_add_software_tables; used by db/software
 - `software_versions`: created in 0067_add_software_tables; used by db/software
 - `source_status_reads`: created in 0168_source_status_reads; used by db/source_status, db/topology_availability
+- `state_capture_hosts`: created in base schema, 0218_state_captures; used by db/state_captures
+- `state_captures`: created in base schema, 0218_state_captures; used by db/state_captures
 - `stp_port_states`: created in base schema, 0006_add_stp_topology_tables; used by db/reporting, db/topology
 - `stp_root_policies`: created in base schema, 0007_add_stp_root_policies; used by db/topology
 - `stp_topology_events`: created in base schema, 0006_add_stp_topology_tables; used by db/topology
 - `support_contract_hosts`: created in 0103_add_hardware_lifecycle; used by db/hardware_lifecycle
 - `support_contracts`: created in 0103_add_hardware_lifecycle; used by db/hardware_lifecycle
+- `switch_port_use`: created in base schema, 0221_endpoint_tracking; used by db/endpoint_tracking
 - `sync_connections`: created in 0104_add_sync_framework; used by db/sync
 - `sync_jobs`: created in 0104_add_sync_framework; used by db/sync
 - `sync_run_entries`: created in 0104_add_sync_framework; used by db/sync
 - `sync_runs`: created in 0104_add_sync_framework; used by db/sync
 - `synthetic_probe_daily`: created in base schema, 0155_probes_and_services; used by db/synthetic_probes
 - `synthetic_probe_results`: created in base schema, 0155_probes_and_services; used by db/synthetic_probes
-- `synthetic_probes`: created in base schema, 0155_probes_and_services; used by db/services, db/synthetic_probes
+- `synthetic_probes`: created in base schema, 0155_probes_and_services; used by db/monitoring, db/remote_pollers, db/services, db/synthetic_probes
 - `syslog_alert_rules`: created in 0119_add_syslog_alert_rules; used by db/syslog_rules
-- `tag_assignments`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
-- `tags`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
+- `tag_assignments`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/monitoring
+- `tags`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/monitoring
 - `templates`: created in base schema; used by db/git_sources, db/playbooks
 - `tenant_groups`: created in 0098_add_regions_and_tenancy; used by db/organization
 - `tenants`: created in 0098_add_regions_and_tenancy; used by db/circuits, db/dcim, db/dcim_cables, db/device_model, db/geolocation, db/ipam, db/ipam_model, db/network_objects, db/organization, db/routing, db/virtualization
 - `tls_cert_scan_overrides`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
 - `tls_cert_scan_state`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
 - `tls_certificate_changes`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
-- `tls_certificates`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
+- `tls_certificates`: created in base schema, 0164_tls_certificates; used by db/host_health, db/tls_certificates
 - `tool_history`: created in 0107_add_tool_history; used by db/tool_history
 - `topology_availability_transitions`: created in 0075_add_topology_availability_tables; used by db/topology_availability
 - `topology_changes`: created in base schema; used by db/metrics, db/topology
 - `topology_entity_metric_daily`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_entity_metrics`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_entity_state`: created in 0075_add_topology_availability_tables; used by db/host_dependencies, db/topology_availability
-- `topology_links`: created in base schema; used by db/critical_interfaces, db/reporting, db/routing, db/topology
+- `topology_links`: created in base schema; used by db/critical_interfaces, db/endpoint_tracking, db/reporting, db/routing, db/topology
 - `topology_mutes`: created in 0084_add_topology_mutes; used by db/topology_availability
 - `topology_node_positions`: created in base schema; used by db/topology
+- `topology_saved_views`: created in base schema, 0226_topology_saved_views; used by db/topology
 - `topology_sla_target_status`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_sla_target_status_history`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_traffic_counters`: created in 0125_add_topology_traffic_counters; used by db/meraki, db/topology_traffic
@@ -275,7 +323,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `users`: created in base schema; used by db/chatops, db/mcp_tokens, db/users
 - `validation_rules`: created in 0096_add_validation_rules; used by db/validation_rules
 - `vendor_alert_feeds`: created in 0132_add_vendor_alerts; used by db/vendor_alerts
-- `vendor_alerts`: created in 0132_add_vendor_alerts; used by db/vendor_alerts
+- `vendor_alerts`: created in 0132_add_vendor_alerts; used by db/monitoring, db/vendor_alerts
 - `vendor_oid_registry`: created in base schema; used by db/metrics
 - `virtual_machines`: created in 0100_add_virtualization; used by db/virtualization
 - `vlan_definitions`: created in 0042_add_audit_report_tables; used by db/network_objects, db/topology
@@ -284,7 +332,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `vm_interface_addresses`: created in 0100_add_virtualization; used by db/virtualization
 - `vm_interfaces`: created in 0100_add_virtualization; used by db/virtualization
 - `vrf_route_targets`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
-- `vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam_model, db/network_objects, db/routing, db/virtualization
+- `vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam, db/ipam_model, db/network_objects, db/routing, db/virtualization
 - `webhook_deliveries`: created in 0092_add_webhooks; used by db/webhooks
 - `webhooks`: created in 0092_add_webhooks; used by db/webhooks
 - `wireless_ap_samples`: created in base schema, 0162_wireless_monitoring; used by db/wireless

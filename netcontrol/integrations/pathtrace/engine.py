@@ -8,8 +8,10 @@ and VNets (``cloud``) and the blocks built for inventory hosts
 
   1. destination NAT (a reply is translated back by the request's session)
   2. the rule sets applied to traffic coming in on that kind of interface
-  3. the route lookup: longest prefix, then connected, static,
-     policy-based, VPN and dynamic, default; then the lower metric
+  3. a policy-based route bound to the ingress interface
+     (``policy_routes``), else the route lookup: longest prefix, then
+     connected, static, policy-based, VPN and dynamic, default; then the
+     lower metric
   4. the rule sets applied on the way out, and those applied to all traffic
      (FTD access control, which matches the zones of both interfaces)
   5. source NAT; out into a device's own network that was not collected
@@ -22,7 +24,8 @@ and VNets (``cloud``) and the blocks built for inventory hosts
      (``Flow.src_unknown``), never the private source it came in with
   6. a policy-based VPN whose protected networks hold both ends, matched
      on the source as NAT left it (as on an ASA or FTD)
-  7. the link on the map to the next device (out of an interface with
+  7. the link on the map to the next device (a connected range that is a
+     VPC's or VNet's: the one the device is in, or the map links it to; out of an interface with
      ``behind_ip``: the device that answers on that public address, or the
      one that holds the placed address's subnet, with no link on the map)
 
@@ -31,12 +34,25 @@ each such hop with one unknown item. What a device applies that was not
 collected is listed: as unknown when the device would consult it for this
 flow, else as a note the direction's summary repeats.
 
+Where several routes cost the same, every one is walked (``_follow``, up
+to ``MAX_PATHS`` walks a direction). The direction shown is the path with
+the best verdict, and an item at the hop that has the choice says where the
+others lead: a worse one makes the verdict partial or unknown, since the
+device picks a path per connection.
+
 The replies are walked from the destination back, with the addresses the
 request left with. Stateful rule sets accept them when the request passed
 the same device; stateless ones are matched again. Comparing the two walks
 tells whether routing is asymmetric. A request that left with a local
 address that was not collected has no known reply address: the replies are
 not traced.
+
+A rule can name what a flow is for (applications, categories, domains) or
+who it is from (users and users groups, ``apps``). A trace that asks about
+neither reads such a rule by the addresses it resolves to, and as unknown
+where it resolves to none; one that asks about an application
+(``destination_app``) or a user (``source_user``) decides those criteria
+for it (``_names``, ``_source``), in the request only.
 
 Pure (no I/O): the API handler loads the graph, the snapshots, the cloud
 engines and the inventory blocks.
@@ -52,7 +68,12 @@ from typing import Any
 
 from netcontrol.integrations.cato import network_rules as cato_network_rules
 from netcontrol.integrations.meraki.subnets import site_gateways
-from netcontrol.integrations.pathtrace import apps as trace_apps, ports as port_sets
+from netcontrol.integrations.pathtrace import (
+    apps as trace_apps,
+    policy_routes,
+    ports as port_sets,
+    services as managed_services,
+)
 from netcontrol.integrations.pathtrace.cloud import CloudAdapter
 from netcontrol.integrations.pathtrace.model import (
     ACL,
@@ -78,6 +99,7 @@ from netcontrol.integrations.pathtrace.model import (
     contains,
     cover,
     dst_cover,
+    equal_routes,
     hop,
     is_default,
     is_public,
@@ -92,6 +114,9 @@ from netcontrol.integrations.pathtrace.model import (
 )
 
 MAX_HOPS = 32
+# How many equal-cost paths of one direction are walked.
+MAX_PATHS = 8
+EQUAL_COST = "Equal-cost paths"
 PROTOCOLS = ("tcp", "udp", "icmp")
 STATEFUL_REPLY = "Stateful: the reply of an allowed request is accepted."
 _DOWN = ("unreachable", "failed")
@@ -219,6 +244,10 @@ class Flow:
     # Why the destination is an internet address nobody resolved (``dst`` is
     # then every address, and ``app`` says what it is). ``""`` otherwise.
     dst_unknown: str = ""
+    # The user the flow is from, asked about by name or e-mail
+    # (``apps.user_key``): rules whose source names users or users groups
+    # are decided for it (``_source``). ``""`` when none was asked about.
+    user: str = ""
 
 
 @dataclass
@@ -233,6 +262,7 @@ class _Arrival:
     via_ip: str = ""  # the next-hop address the previous device sent it to
     interface: str = ""  # the ingress interface, when the way it arrives names it
     address: str = ""  # the previous device's address towards this hop
+    network: str = ""  # the id of the VPC or VNet a cloud gateway hands the flow to
     prev: Any = None
 
 
@@ -285,6 +315,20 @@ class _Walk:
     # walk goes on from, and that hop's node.
     placed_at: int | None = None
     placed_node: Any = None
+    # Equal-cost routes: which one to take at a choice (device, VRF, prefix),
+    # the first where nothing is said, and the choices met on the way.
+    picks: dict[tuple, int] = field(default_factory=dict)
+    choices: list[_Choice] = field(default_factory=list)
+
+
+@dataclass
+class _Choice:
+    """Several equal-cost routes at one hop of a walk."""
+
+    key: tuple
+    routes: list[dict]
+    taken: int
+    item: dict  # the hop's item, worded once the other paths are walked
 
 
 _public = is_public
@@ -349,6 +393,38 @@ def _names(rule: dict, flow: Flow, reply: bool) -> tuple[int, int, list[str], li
         matched += hit
         consumed.update(str(c.get("text") or "") for c in narrowing if isinstance(c, dict))
     return destination, application, reasons, matched, consumed
+
+
+def _source(rule: dict, flow: Flow, reply: bool) -> tuple[int, list[str], list[str], set[str]]:
+    """How a rule's source covers the flow: ``(source, reasons, matched_on,
+    consumed)``, as ``_names`` says them of the destination.
+
+    With no user asked about (or in the replies), the source is the rule's
+    ``src``, which holds the addresses the users it names have now, and the
+    users it cannot resolve stay in its ``unresolved`` list, as they always
+    were. With one (``Flow.user``), the users and users groups the rule
+    names (``src_names``) are alternatives to the addresses its other source
+    objects list (``src_cidrs``), each decided for that user
+    (``apps.source_cover``).
+
+    A rule's user field (``src_users``, as PAN-OS ``source-user``) is a
+    condition of its own beside the source addresses: with no user asked
+    about its entries stay in ``unresolved``; with one, the flow must match
+    one of them as well as the addresses (``apps.users_cover``)."""
+    asked = bool(flow.user) and not reply
+    names = rule.get("src_names")
+    if asked and isinstance(names, list) and names:
+        found, reasons, matched, consumed = trace_apps.source_cover(
+            names, flow.user, cover(rule.get("src_cidrs") or [], flow.src)
+        )
+    else:
+        found, reasons, matched, consumed = cover(rule.get("src"), flow.src), [], [], set()
+    users = rule.get("src_users")
+    if asked and isinstance(users, list) and users:
+        user, why, hit, texts = trace_apps.users_cover(users, flow.user)
+        found = min(found, user)
+        reasons, matched, consumed = [*reasons, *why], [*matched, *hit], consumed | texts
+    return found, reasons, matched, consumed
 
 
 def _applies(applies: str, classes: set, wan: bool | None) -> bool:
@@ -483,18 +559,46 @@ def _rule_name(rule: dict) -> str:
     return f"{label} ({detail})"
 
 
-def _may_match(rule: dict, flow: Flow, reasons: list[str], unresolved: list[str]) -> str:
+def _may_match(rule: dict, flow: Flow, reasons: list[str], unresolved: list[str], who: list[str] | None = None) -> str:
     """The text of a rule that matches the flow but for what cannot be
-    decided: the application criteria (``reasons``, see ``_names``) and what
-    else it matches on that Plexus cannot evaluate (``unresolved``)."""
+    decided: the identity criteria of its source (``who``, see ``_source``),
+    the application criteria (``reasons``, see ``_names``) and what else it
+    matches on that Plexus cannot evaluate (``unresolved``)."""
     also = ", ".join(unresolved)
-    if not reasons:
+    if not reasons and not who:
         return f"{_rule_name(rule)} also matches on {also}, which Plexus cannot evaluate."
-    name = flow.app.name if flow.app is not None else "the destination"
-    text = f"{_rule_name(rule)} may match {name}: {'; '.join(reasons)}."
+    clauses = [f"may match user {flow.user}: {'; '.join(who)}"] if who else []
+    if reasons:
+        name = flow.app.name if flow.app is not None else "the destination"
+        clauses.append(f"may match {name}: {'; '.join(reasons)}")
+    text = f"{_rule_name(rule)} {'. It '.join(clauses)}."
     if unresolved:
         text += f" It also matches on {also}, which Plexus cannot evaluate."
     return text
+
+
+# The verdicts as words within a sentence.
+_VERDICT_TEXT = {
+    ALLOWED: "allowed",
+    BLOCKED: "blocked",
+    UNREACHABLE: "no path",
+    UNKNOWN: "not decided",
+    PARTIAL: "allowed in part",
+}
+
+
+def _verdict_counts(verdicts: list[str]) -> str:
+    """``3 allowed, 1 blocked``, the best first."""
+    ranked = sorted(set(verdicts), key=lambda v: (_VERDICT_RANK[v], v))
+    return ", ".join(f"{verdicts.count(v)} {_VERDICT_TEXT[v]}" for v in ranked)
+
+
+def _way(route: dict) -> str:
+    """``via 10.0.0.4 on Vlan20``: where a route sends the flow."""
+    hop_ip, name = str(route.get("next_hop") or ""), str(route.get("interface") or "")
+    if not hop_ip:
+        return f"out of {name}" if name else "with no next hop"
+    return f"via {hop_ip}" + (f" on {name}" if name else "")
 
 
 def _translate(network: Network, original: list[str], translated: list[str], interface_ip: str) -> Network | None:
@@ -548,10 +652,12 @@ def _port_set(policy: dict, flow: Flow, in_zone: str, out_zone: str, reply: bool
         if not isinstance(rule, dict) or not rule.get("enabled", True):
             continue
         destination, application, reasons, _matched, consumed = _names(rule, flow, reply)
+        source, who, _by, identities = _source(rule, flow, reply)
+        consumed |= identities
         matches.append(
             port_sets.Match(
                 cover=min(
-                    cover(rule.get("src"), flow.src),
+                    source,
                     destination,
                     application,
                     _zones(rule.get("src_zones") or [], in_zone),
@@ -562,7 +668,7 @@ def _port_set(policy: dict, flow: Flow, in_zone: str, out_zone: str, reply: bool
                 ports=str(rule.get(service) or ""),
                 action=str(rule.get("action") or ""),
                 other_ports=str(rule.get(other) or ""),
-                unresolved=bool(reasons or [u for u in rule.get("unresolved") or [] if str(u) not in consumed]),
+                unresolved=bool(reasons or who or [u for u in rule.get("unresolved") or [] if str(u) not in consumed]),
             )
         )
     return port_sets.first_match(
@@ -596,6 +702,11 @@ def graph_refs(
         if isinstance(gid, int) or node.get("in_inventory"):
             graph_of.setdefault((INVENTORY_ORG_REF, str(gid)), gid)
     return graph_of, refs_of
+
+
+# The kinds of the subnet index only a cloud network (a VPC or VNet) has:
+# one of its subnets, and the private address of a machine or service in it.
+_CLOUD_SUBNET_KINDS = ("subnet", "host")
 
 
 class Tracer:
@@ -646,12 +757,16 @@ class Tracer:
 
         # Links that carry traffic, by pair, and the AutoVPN tunnels of each organization.
         self.between: dict[frozenset, list[dict]] = {}
+        self.linked: dict[Any, list[Any]] = {}  # node -> the nodes those links join it to
         self.adjacency: dict[Any, list[tuple[Any, int, dict]]] = {}
         self.tunnels: dict[int, dict[Any, list[tuple[Any, dict]]]] = {}
         for edge in graph.get("edges") or []:
             a, b = edge.get("from"), edge.get("to")
             if a == b or a not in self.nodes or b not in self.nodes or edge.get("protocol") in _NO_TRAFFIC:
                 continue
+            if _pair(a, b) not in self.between:
+                self.linked.setdefault(a, []).append(b)
+                self.linked.setdefault(b, []).append(a)
             self.between.setdefault(_pair(a, b), []).append(edge)
             if self._down(edge):
                 continue
@@ -768,36 +883,155 @@ class Tracer:
         return None
 
     def _cloud_holding(self, address: Any, near: Any = None) -> tuple[CloudAdapter, str] | None:
-        """The cloud whose collected subnets hold ``address``, and the graph
-        node of its VPC or VNet. For ``near``, a device that is an instance
-        in a cloud, its own VPC or VNet is looked in first: a range that
-        several VPCs use (every default VPC has the same subnets) is
-        ambiguous anywhere else."""
-        home = self._home_network(near) if near is not None else None
-        if home is not None:
-            adapter, network = home
-            try:
-                place = adapter.locate(address, adapter.network_id(network))
-            except ValueError:
-                place = {"subnet": None}
-            gid = self.graph_of.get((adapter.org_ref, network))
-            if place["subnet"] is not None and gid is not None:
-                return adapter, gid
+        """The cloud that holds ``address``, and the graph node of its VPC or
+        VNet. For ``near``, a device, the networks it is in or leads to come
+        first (``_own_networks``), by their whole range: one that has the
+        address keeps it, with or without a subnet for it. Else the one
+        whose collected subnets hold it. A range that several VPCs use
+        (every default VPC has the same one) is ambiguous anywhere else,
+        whichever of them has a subnet there: none of them is the answer."""
+        own = self._own_holding(address, near)
+        if own:
+            return own[0] if len(own) == 1 else None
+        network = net(address if isinstance(address, str) else show(address))
+        if network is None or len(self._networks_holding(network)) > 1:
+            return None
+        found: list[tuple[CloudAdapter, str]] = []
         for adapter in self.clouds.values():
             try:
                 place = adapter.locate(address)
             except ValueError:
                 continue
+            if place["ambiguous"]:
+                return None
             if place["subnet"] is not None:
                 gid = self.graph_of.get((adapter.org_ref, adapter.network_node(place)))
                 if gid is not None:
-                    return adapter, gid
-        return None
+                    found.append((adapter, gid))
+        return found[0] if len(found) == 1 else None
+
+    def _own_holding(self, address: Any, near: Any) -> list[tuple[CloudAdapter, Any]]:
+        """Those of the networks the device ``near`` is in or leads to that
+        have ``address``: the one it is in alone, when that has it."""
+        home = self._home_network(near) if near is not None else None
+        if home is not None:
+            adapter, node_id = home
+            gid = self.graph_of.get((adapter.org_ref, node_id))
+            if gid is not None and adapter.covers(address, adapter.network_id(node_id)):
+                return [(adapter, gid)]
+        return [
+            (adapter, gid)
+            for gid, (adapter, network, _gateway) in self._linked_networks(near).items()
+            if adapter.covers(address, network)
+        ]
+
+    def _own_networks(self, gid: Any) -> list[Any]:
+        """The VPCs and VNets the device ``gid`` is in or leads to."""
+        home = self._home_network(gid)
+        inside = self.graph_of.get((home[0].org_ref, home[1])) if home is not None else None
+        return list(dict.fromkeys([*([inside] if inside is not None else []), *self._linked_networks(gid)]))
+
+    def _linked_networks(self, gid: Any) -> dict[Any, tuple[CloudAdapter, str, Any]]:
+        """The VPCs and VNets the map links the device ``gid`` to, itself or
+        through a cloud gateway (the VPN gateway the tunnel of an IPsec site
+        ends on): ``{graph node: (cloud, network id, node it enters by)}``."""
+        found: dict[Any, tuple[CloudAdapter, str, Any]] = {}
+        for near in self.linked.get(gid, []):
+            cloud = self._cloud_of(near)
+            if cloud is None:
+                continue
+            for far in [near] if cloud[0].network_id(cloud[1]) else self.linked.get(near, []):
+                own = self._cloud_of(far)
+                network = own[0].network_id(own[1]) if own is not None else ""
+                if own is not None and network and own[0] is cloud[0]:
+                    found.setdefault(far, (own[0], network, near))
+        return found
+
+    def _network_asked(self, gid: Any, address: Network) -> Any:
+        """``gid`` when it is a VPC or VNet that has ``address``: the
+        network an end was placed in, which other networks with the same
+        range do not stand for. Else ``None``."""
+        cloud = self._cloud_of(gid)
+        network = cloud[0].network_id(cloud[1]) if cloud is not None else ""
+        return gid if cloud is not None and network and cloud[0].covers(address, network) else None
+
+    def _unnamed_here(self, flow: Flow, adapter: CloudAdapter, network: str) -> tuple[Any, str, str] | None:
+        """Why a flow to a server asked about by name does not end at that
+        server in the VPC or VNet ``network``, which has its address, as
+        ``(the network's graph node, status, text)``; ``None`` when nothing
+        says so. The name was looked up at a private address and no collected
+        service has it, though this cloud's collected services have names of
+        its zone (``ServiceIndex.akin``): the address alone led here, and
+        another network, one that is not collected, may use it too. Blocked
+        when a service with other names holds the address here, else unknown."""
+        domain = flow.app.domain if flow.app is not None else ""
+        if not domain or flow.dst_unknown or _public(flow.dst) or flow.dst.prefixlen != flow.dst.max_prefixlen:
+            return None
+        if any(each.services.holding(domain) for each in self.clouds.values()):
+            return None
+        if not adapter.services.akin(domain) or not adapter.covers(flow.dst, network):
+            return None
+        reached = self.graph_of.get((adapter.org_ref, adapter.node_of(network)))
+        if reached is None:
+            return None
+        shown, place = show(flow.dst), self._place_names([reached])
+        holder = adapter.locate(flow.dst, network).get("service")
+        if holder is not None and holder.endpoint_names:
+            text = (
+                f"Traffic to {shown} reaches {place}, where the address is {holder.label}, not the server asked "
+                f"about: {domain} is not one of its names, and no collected service has that name. Another network "
+                "that is not collected may use the same address."
+            )
+            return reached, BLOCKED, text
+        text = (
+            f"Traffic to {shown} reaches {place}, but no collected service has the name {domain}, though names "
+            "of its kind are collected here. Whether the server asked about is there is not known: another "
+            "network that is not collected may use the same address."
+        )
+        return reached, UNKNOWN, text
+
+    def _cato_sites_sharing(self, org_ref: int | None, route: dict, address: Network) -> str:
+        """The Cato sites that all have the range of ``route`` and lead to
+        different networks, named with the VPC or VNet behind each; ``""``
+        when the range is one site's, or every site of it leads to the same
+        place. Only a network the map ties to the site counts: where the
+        address is elsewhere says nothing about the site."""
+        if org_ref is None or (self.snapshots.get(org_ref) or {}).get("provider") != "cato":
+            return ""
+        prefix = net(route.get("prefix"))
+        sites: dict[Any, Any] = {}
+        for (ref, _site), node_id in self.gateways.items():
+            gid = self.graph_of.get((ref, node_id)) if ref == org_ref else None
+            routes = (self.forwarding(gid)[0] or {}).get("routes") or [] if gid is not None else []
+            if any(r.get("kind") == "connected" and net(r.get("prefix")) == prefix for r in routes):
+                own = self._own_holding(address, gid)
+                sites[gid] = own[0][1] if len(own) == 1 else None
+        if len(set(sites.values())) < 2:
+            return ""
+        return ", ".join(
+            sorted(
+                f"{self.label(gid)} ({self._place_names([network])})" if network is not None else self.label(gid)
+                for gid, network in sites.items()
+            )
+        )
 
     def label(self, gid: Any) -> str:
         if gid is None:
             return "Internet"
         return str((self.nodes.get(gid) or {}).get("label") or gid)
+
+    def _place_names(self, owners: list[Any]) -> str:
+        """The places an address may be at, to choose from: a VPC or VNet
+        with its account, as its name alone may be in several accounts."""
+        names = {gid: self.label(gid) for gid in owners}
+        for entry in self.subnets:
+            if entry.get("kind") not in _CLOUD_SUBNET_KINDS or not entry.get("site_name"):
+                continue
+            gid = self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or "")))
+            if gid in names:
+                account, site = str(entry.get("account") or ""), str(entry["site_name"])
+                names[gid] = site if not account or site.startswith(f"{account} / ") else f"{account} / {site}"
+        return ", ".join(sorted(names.values()))
 
     def _site(self, gid: Any) -> str:
         node = self.nodes.get(gid) or {}
@@ -820,12 +1054,22 @@ class Tracer:
 
     # ── Where an end is ────────────────────────────────────────────────────
 
-    def _locate(self, network: Network, given: Any) -> dict[str, Any]:
-        place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
+    def _node_id(self, given: Any) -> Any:
         if isinstance(given, str) and given.lstrip("-").isdigit() and given not in self.nodes:
-            given = int(given)  # an inventory host's id, as a query string carries it
+            return int(given)  # an inventory host's id, as a query string carries it
+        return given
+
+    def _locate(self, network: Network, given: Any, home: Any = None) -> dict[str, Any]:
+        """Where ``network`` is: on ``given``, the node the caller named,
+        else on ``home``, the network of the service whose DNS name was
+        typed, else wherever it is collected."""
+        place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
+        given = self._node_id(given)
         if given is not None and given in self.nodes:
             place["node"] = given
+            return place
+        if home is not None:
+            place["node"] = home
             return place
         owners = self._holders(network)
         if len(owners) > 1:
@@ -836,20 +1080,41 @@ class Tracer:
 
     def _holders(self, network: Network) -> list[Any]:
         """The devices whose collected subnets hold ``network`` (the longest
-        prefix wins), else, for an address, those that answer on it."""
+        prefix wins; on a tie a device that holds it beats one that only
+        has a static route to it, as a GlobalProtect pool's gateway beats
+        the branch that routes the pool to it), else, for an address, those
+        that answer on it.
+
+        Cloud networks (a VPC or VNet) are not ranked against one another:
+        each has an address space of its own, so a collected host in one
+        says nothing about the same address in another. When one of them
+        wins, every other that holds ``network`` is a holder too, after the
+        winners. A cloud host still beats the range a Cato or Meraki site or
+        a static route declares."""
         owners: list[Any] = []
+        routed: dict[Any, bool] = {}
         longest = -1
+        clouds: dict[Any, int] = {}  # cloud network -> its longest prefix that holds ``network``
         for entry in self.subnets:
             cidr = net(entry.get("cidr"))
             if cidr is None or not contains(cidr, network):
                 continue
             gid = self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or "")))
-            if gid is None or cidr.prefixlen < longest:
+            if gid is None:
+                continue
+            if entry.get("kind") in _CLOUD_SUBNET_KINDS:
+                clouds[gid] = max(clouds.get(gid, -1), cidr.prefixlen)
+            if cidr.prefixlen < longest:
                 continue
             if cidr.prefixlen > longest:
-                owners, longest = [], cidr.prefixlen
+                owners, routed, longest = [], {}, cidr.prefixlen
             if gid not in owners:
                 owners.append(gid)
+            routed[gid] = routed.get(gid, True) and entry.get("kind") == "static"
+        if any(routed.values()) and not all(routed.values()):
+            owners = [g for g in owners if not routed[g]]
+        if longest in clouds.values():
+            owners += [g for g in clouds if g not in owners]
         if not owners and network.prefixlen == network.max_prefixlen:
             owners = list(self.ip_owner.get(show(network), []))
             if not owners:
@@ -881,21 +1146,149 @@ class Tracer:
             self._app_catalog = trace_apps.catalog_of(self.snapshots.values())
         return trace_apps.target(text, self._app_catalog)
 
-    def _service_name(self, text: Any) -> tuple[str, str]:
+    def _service_name(self, text: Any, given: Any = None) -> tuple[str, str, Any, str]:
         """``text`` as an address: a DNS name a cloud collector reported for
-        a managed service (``services.ServiceIndex.named``) becomes the
-        first address it stands for, with a note saying so. Anything else
-        is returned as it is, with no note."""
+        a managed service (``services.ServiceIndex.named``) becomes an
+        address it stands for, with a note saying so, and the graph node of
+        that service's VPC or VNet, as other networks may use the address
+        too. ``given``, the node the caller named for the end, chooses among
+        the networks of a name several of them use; without one the last
+        value says so and asks which. Anything else is returned as it is."""
         raw = str(text or "").strip()
         if not raw or net(raw) is not None:
-            return raw, ""
-        found = [hit for adapter in self.clouds.values() for hit in adapter.services.named(raw)]
+            return raw, "", None, ""
+        found = [
+            (self.graph_of.get((adapter.org_ref, adapter.node_of(service.network))), service, address)
+            for adapter in self.clouds.values()
+            for service, address in adapter.services.named(raw)
+        ]
         if not found:
-            return raw, ""
-        service, address = found[0]
-        others = sorted({a for _s, a in found[1:] if a != address})
+            return raw, "", None, ""
+        given = self._node_id(given)
+        if given in self.nodes:
+            found = [hit for hit in found if hit[0] == given] or found
+        home, service, address = next((hit for hit in found if hit[0] is not None), found[0])
+        homes = {gid: f"{self.label(gid)} ({a})" for gid, _s, a in reversed(found) if gid is not None}
+        if len(homes) > 1 and given not in self.nodes:
+            where = ", ".join(sorted(homes.values()))
+            question = (
+                f"{raw} is the DNS name of services in several networks: {where}. "
+                "Which do you mean? Pick the subnet of that one."
+            )
+            return address, "", None, question
+        others = sorted({a for _g, _s, a in found if a != address})
         also = f" It also stands for {', '.join(others)}." if others else ""
-        return address, f"{raw} is the DNS name of {service.label}: traced to {address}, as collected.{also}"
+        note = f"{raw} is the DNS name of {service.label}: traced to {address}, as collected.{also}"
+        # A public address is one network's alone: it is placed as a typed one is.
+        return address, note, None if address in service.public else home, ""
+
+    def _service_ports(self, address: Network, gid: Any, domain: str = "") -> list[str]:
+        """The single ports the managed service at ``address`` on the graph
+        node ``gid`` is known to take (``services.single_ports``), ``[]`` when
+        there is no such service. ``domain`` is the server's name that was
+        looked up at ``address``: it finds a service collected without one."""
+        if address.prefixlen != address.max_prefixlen:
+            return []
+        for adapter in self.clouds.values():
+            frontend = adapter.services.frontends.get(show(address))
+            if frontend is not None:
+                return managed_services.single_ports(frontend, public=True)
+        named = [(adapter, s) for adapter in self.clouds.values() for s in adapter.services.holding(domain)]
+        if _public(address):
+            return managed_services.single_ports(named[0][1], public=True) if len(named) == 1 else []
+        cloud = self._cloud_of(gid)
+        network = cloud[0].network_id(cloud[1]) if cloud else ""
+        if cloud is None or not network:
+            return []
+        service = cloud[0].locate(address, network).get("service") or next(
+            (s for adapter, s in named if adapter is cloud[0] and s.network == network), None
+        )
+        return managed_services.single_ports(service) if service is not None else []
+
+    def _interface_networks(self, address: Network) -> dict[Any, str]:
+        """Graph node of each VPC with a collected network interface at the
+        private ``address`` -> what that interface is (``CloudAdapter.interfaces_at``)."""
+        found: dict[Any, str] = {}
+        for adapter in self.clouds.values():
+            for network, text in adapter.interfaces_at(address):
+                gid = self.graph_of.get((adapter.org_ref, adapter.node_of(network)))
+                if gid is not None:
+                    found.setdefault(gid, text)
+        return found
+
+    def _looked_up_name(self, domain: str, address: Network, given: Any = None) -> tuple[bool, str, Any, str]:
+        """What the address ``domain`` was looked up at says about it, as
+        ``(server, note, home, question)``. ``server``: it is a server's name,
+        not an internet application, as a collected cloud service has it or
+        the address is private. ``home`` is the graph node of that service's
+        VPC or VNet for a private address; ``question`` asks which when
+        services in several networks have the name and ``given``, the node
+        the caller named, is none of them.
+
+        A private address no collected service's name gives is placed by the
+        network interfaces collected at it (AWS): every address in use in a
+        VPC is an interface's, so the VPC with one there is where the server
+        is, whatever service it is; with several, ``question`` asks which."""
+        found = [
+            (self.graph_of.get((adapter.org_ref, adapter.node_of(service.network))), service)
+            for adapter in self.clouds.values()
+            for service in adapter.services.holding(domain)
+        ]
+        shown = show(address)
+        if not found:
+            if _public(address):
+                return False, "", None, ""
+            if self._node_id(given) not in self.nodes:
+                held = self._interface_networks(address)
+                if len(held) == 1:
+                    ((home, interface),) = held.items()
+                    note = (
+                        f"{domain} gives the private address {shown}, which network interface {interface} has in "
+                        f"{self._place_names([home])}: traced there."
+                    )
+                    return True, note, home, ""
+                if held:
+                    places = sorted((self._place_names([gid]), text) for gid, text in held.items())
+                    where = "; ".join(f"{text} in {place}" for place, text in places)
+                    question = (
+                        f"{domain} gives the private address {shown}, which a network interface has in each of "
+                        f"several networks: {where}. No collected service has the name {domain}, so which of "
+                        "them the server is in is not known. Pick the subnet of the one you mean."
+                    )
+                    return True, "", None, question
+            note = f"{domain} gives the private address {shown}, so it is not taken for an internet application."
+            # No collected service has the name, so nothing says which of the
+            # networks with this range the server is in: one of them having a
+            # subnet for the address does not make the server its own.
+            sharing = self._networks_holding(address)
+            if len(sharing) > 1 and self._node_id(given) not in self.nodes and len(self._holders(address)) < 2:
+                question = (
+                    f"{note} {shown} is in the range of several networks ({self._place_names(list(sharing))}), and no "
+                    f"collected service has the name {domain}, so which of them the server is in is not known. "
+                    "Pick the subnet of the one you mean."
+                )
+                return True, "", None, question
+            return True, note, None, ""
+        given = self._node_id(given)
+        if given in self.nodes:
+            found = [hit for hit in found if hit[0] == given] or found
+        home, service = next((hit for hit in found if hit[0] is not None), found[0])
+        homes = {gid: self.label(gid) for gid, _s in found if gid is not None}
+        if len(homes) > 1 and given not in self.nodes:
+            question = (
+                f"{domain} is the DNS name of services in several networks: {', '.join(sorted(homes.values()))}. "
+                "Which do you mean? Pick the subnet of that one."
+            )
+            return True, "", None, question
+        note = f"{domain} is the DNS name of {service.label}: traced to {shown}, as looked up."
+        known = [*service.private, *service.public]
+        if _public(address) and known and shown not in known:
+            note = (
+                f"{domain} is a name set on {service.label}, but DNS gives {shown}, "
+                "which is not one of its addresses: traced there, as looked up."
+            )
+        # A public address is one network's alone: it is placed as a typed one is.
+        return True, note, None if _public(address) else home, ""
 
     def trace(
         self,
@@ -907,10 +1300,19 @@ class Tracer:
         protocol: str = "",
         port: int | None = None,
         destination_app: str | None = None,
+        source_user: str | None = None,
     ) -> dict[str, Any]:
         """Trace ``protocol``/``port`` from ``source`` to ``destination``
         (addresses or networks) and the replies. ``protocol`` ``""`` asks
         about any traffic.
+
+        ``source_user`` names the user the flow is from (a name or an
+        e-mail, ``apps.user_key``): rules whose source names users or users
+        groups (Cato's) are decided for that user rather than by the
+        addresses those users hold now, and a rule's user field (Panorama's
+        ``source-user``) beside its addresses (``_source``); the result says
+        who was asked about (``source_user``). The replies are not decided
+        by user. ``None`` or ``""`` asks about none.
 
         ``destination_app`` names what the flow is for, an application or a
         domain (``pathtrace.apps``): rules that name applications,
@@ -919,15 +1321,24 @@ class Tracer:
         the address it was found at, or ``""`` when none was: the flow goes
         to an internet address that is not known (``Flow.dst_unknown``), so
         a rule that names destination addresses may match it in part, and
-        the replies are not traced."""
+        the replies are not traced. A domain that a collected cloud service
+        has, or that was found at a private address, is a server's name
+        (``_looked_up_name``): the result then carries ``destination_name``
+        in place of ``destination_app``.
+
+        Asked about any traffic to a managed service with known ports, the
+        result's ``destination`` lists them (``service_ports``), for the
+        caller to offer a trace of one."""
         protocol = str(protocol or "").strip().lower()
         protocol = "" if protocol in ("any", "all") else protocol
         if protocol and protocol not in PROTOCOLS:
             raise ValueError(f"protocol must be one of {', '.join(PROTOCOLS)}")
         app = self.app_target(destination_app) if destination_app is not None else None
         unknown = ""
-        source, named_source = self._service_name(source)
-        destination, named_destination = self._service_name(destination)
+        source, named_source, source_home, which_source = self._service_name(source, source_node)
+        destination, named_destination, destination_home, which_destination = self._service_name(
+            destination, destination_node
+        )
         src, dst = net(source), net(destination)
         if app is not None and not str(destination or "").strip() and src is not None:
             dst = ipaddress.ip_network("::/0" if src.version == 6 else "0.0.0.0/0")
@@ -941,16 +1352,25 @@ class Tracer:
             raise ValueError("source and destination must both be IPv4 or both be IPv6")
         ports = (port, port) if port is not None and protocol in ("tcp", "udp") else None
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
-        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown)
+        user = trace_apps.user_key(source_user)
+        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 
-        start = self._locate(src, source_node)
+        # A name that was looked up may be a server's own, not an internet
+        # application's: rules still read the name, the result does not call it one.
+        server, looked_up = False, ""
+        if app is not None and not unknown and trace_apps.host(destination_app):
+            server, looked_up, home, question = self._looked_up_name(app.domain, dst, destination_node)
+            destination_home = destination_home or home
+            which_destination = which_destination or question
+
+        start = self._locate(src, source_node, source_home)
         if app is not None and unknown:
             # Nowhere on the map, unless the page names the node it is for.
             end: dict[str, Any] = {"address": app.name, "node": None, "ambiguous": []}
             if destination_node is not None:
                 end["node"] = self._locate(dst, destination_node)["node"]
         else:
-            end = self._locate(dst, destination_node)
+            end = self._locate(dst, destination_node, destination_home)
         result: dict[str, Any] = {
             "applies": True,
             "traffic": "any traffic" if not protocol else protocol + (f"/{port}" if ports else ""),
@@ -962,13 +1382,22 @@ class Tracer:
             "request": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "reply": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "ports": None,
-            "notes": [n for n in (named_source, named_destination) if n],
+            "notes": [n for n in (named_source, named_destination, looked_up) if n],
         }
-        if app is not None:
+        if server:
+            assert app is not None
+            result["destination_name"] = {"name": app.name, "address": show(dst)}
+        elif app is not None:
             result["destination_app"] = app.summary(None if unknown else show(dst))
+        if user:
+            result["source_user"] = str(source_user).strip()
+        which = which_source or which_destination
+        if which:
+            result["summary"] = which
+            return result
         for place in (start, end):
             if place["ambiguous"]:
-                where = ", ".join(sorted(self.label(g) for g in place["ambiguous"]))
+                where = self._place_names(place["ambiguous"])
                 result["summary"] = (
                     f"{place['address']} is in several places ({where}). Pick the subnet of the one you mean."
                 )
@@ -976,17 +1405,23 @@ class Tracer:
         if start["node"] is None and end["node"] is None:
             result["applies"] = False
             result["summary"] = "Neither address is in a collected subnet or on a device of the map."
+            if looked_up:
+                # A result that does not apply shows its summary alone.
+                result["summary"] += f" {looked_up}"
             return result
         if start["node"] is None and not _public(src):
             result["summary"] = f"{start['address']} is not in a collected subnet, so the trace has no place to start."
             return result
+        if not protocol and not unknown:
+            service_ports = self._service_ports(dst, end["node"], app.domain if app is not None and server else "")
+            if service_ports:
+                result["destination"]["service_ports"] = service_ports
 
-        request = self._walk(
+        request, request_paths, result["request"] = self._follow(
             _Arrival(node=start["node"], first=True), flow, reply=False, dest=end["node"], sessions={}, passed=set()
         )
-        result["request"] = self._direction(request)
         if request.delivered and (request.source_unknown or unknown):
-            reply = None
+            reply: _Walk | None = None
             if request.source_unknown:
                 why = _sentence_item(request.source_text.rstrip(".")) or "the device's local address is not collected"
                 text = f"{why}, so where the replies go is not known."
@@ -996,7 +1431,7 @@ class Tracer:
             result["asymmetric"] = {"status": "unknown", "text": f"The replies were not traced: {text}"}
         elif request.delivered:
             back = Flow(request.flow.dst, request.flow.src, protocol, request.flow.dst_ports, ephemeral)
-            reply = self._walk(
+            reply, reply_paths, result["reply"] = self._follow(
                 _Arrival(node=request.hops[-1]["node"], first=True),
                 back,
                 reply=True,
@@ -1005,9 +1440,10 @@ class Tracer:
                 dest=start["node"] if request.placed_node is None else request.placed_node,
                 sessions=request.sessions,
                 passed={h["node"] for h in request.hops},
+                prefer=[h["node"] for h in reversed(request.hops)],
             )
-            result["reply"] = self._direction(reply)
             result["asymmetric"] = self._asymmetry(request, reply)
+            self._equal_cost_asymmetry(result["asymmetric"], request_paths, reply_paths)
         else:
             reply = None
             result["reply"]["summary"] = "Not traced: the request does not reach the destination."
@@ -1057,6 +1493,138 @@ class Tracer:
             names = list(dict.fromkeys(walk.not_checked))
             summary += " Not checked: " + ", ".join([names[0], *(_sentence_item(n) for n in names[1:])]) + "."
         return {"verdict": verdict, "summary": summary, "hops": walk.hops, "ports": self._direction_ports(walk)}
+
+    def _follow(
+        self,
+        start: _Arrival,
+        flow: Flow,
+        *,
+        reply: bool,
+        dest: Any,
+        sessions: dict,
+        passed: set,
+        prefer: list | None = None,
+    ) -> tuple[_Walk, list[_Walk], dict[str, Any]]:
+        """Walk a direction over every equal-cost route it meets: ``(the walk
+        shown, every walk, the direction)``. Every combination of routes is a
+        path of its own, since a device can decide by the interface a flow
+        comes in on and the one it leaves by: the choices form a tree, and
+        each walk adds the branches it passed by. Up to ``MAX_PATHS`` are
+        walked, those that take a route no walk took first; the branches
+        left are counted. Shown is the walk with the best verdict, then one that reaches the destination,
+        then one that passes the devices ``prefer`` (the request's, for the
+        replies), then the first found."""
+
+        def walk(picks: dict[tuple, int]) -> _Walk:
+            own = {gid: list(entries) for gid, entries in sessions.items()}
+            return self._walk(start, flow, reply=reply, dest=dest, sessions=own, passed=passed, picks=picks)
+
+        walks: list[_Walk] = []
+        taken: set[tuple[tuple, int]] = set()
+        # The picks of each path to walk, with the last one made.
+        pending: list[tuple[dict[tuple, int], tuple[tuple, int] | None]] = [({}, None)]
+        while pending and len(walks) < MAX_PATHS:
+            fresh = next((n for n, (_picks, last) in enumerate(pending) if last not in taken), 0)
+            picks, _last = pending.pop(fresh)
+            each = walk(picks)
+            walks.append(each)
+            made = dict(picks)
+            for choice in each.choices:
+                taken.add((choice.key, choice.taken))
+                if choice.key not in made:
+                    # Met for the first time, so its first route was taken.
+                    pending += [({**made, choice.key: n}, (choice.key, n)) for n in range(1, len(choice.routes))]
+                    made[choice.key] = choice.taken
+        skipped = len(pending)
+        directions = [self._direction(each) for each in walks]
+        if len(walks) == 1:
+            return walks[0], walks, directions[0]
+
+        def order(index: int) -> tuple:
+            nodes = [h["node"] for h in walks[index].hops]
+            rank = _VERDICT_RANK[directions[index]["verdict"]]
+            return (rank, not walks[index].delivered, prefer is not None and nodes != prefer, index)
+
+        best = min(range(len(walks)), key=order)
+        shown = walks[best]
+        for choice in shown.choices:
+            self._word_choice(choice, shown, walks, directions, directions[best]["verdict"], skipped)
+        ports = [directions[i]["ports"] for i in range(len(walks))]
+        direction = self._direction(shown)
+        asked = shown.asked
+        if asked is not None and all(p is not None for p in ports):
+            sets = [port_sets.from_json(p, asked) for p in ports if p is not None]
+            if skipped:
+                sets.append(port_sets.uniform(UNKNOWN, asked))
+            direction["ports"] = port_sets.to_json(port_sets.across(sets))
+        found = _verdict_counts([d["verdict"] for d in directions])
+        direction["summary"] += f" Equal-cost paths followed: {len(walks)} ({found})."
+        if skipped:
+            direction["summary"] += f" At least {skipped} more {'was' if skipped == 1 else 'were'} not followed."
+        direction["paths"] = [
+            {"label": self._path_label(walks[i]), **{k: directions[i][k] for k in ("verdict", "summary", "hops")}}
+            for i in range(len(walks))
+            if i != best
+        ]
+        return shown, walks, direction
+
+    def _path_label(self, walk: _Walk) -> str:
+        """``core-sw1 via 10.0.0.4 on Vlan20``: the routes a path takes at its
+        choices."""
+        return ", ".join(f"{self.label(c.key[0])} {_way(c.routes[c.taken])}" for c in walk.choices)
+
+    @staticmethod
+    def _word_choice(
+        choice: _Choice, shown: _Walk, walks: list[_Walk], directions: list[dict], verdict: str, skipped: int
+    ) -> None:
+        """The item of a choice on the path shown: each equal-cost route with
+        the worst verdict of the paths that take it. A route that does worse
+        than the path shown makes the item partial, one that is not decided
+        or was not followed unknown."""
+        parts, worse, undecided = [], False, bool(skipped)
+        for index, route in enumerate(choice.routes):
+            if index == choice.taken:
+                parts.append(f"{_way(route)} (the path shown)")
+                continue
+            found = [
+                directions[n]["verdict"]
+                for n, walk in enumerate(walks)
+                if walk is not shown and any(c.key == choice.key and c.taken == index for c in walk.choices)
+            ]
+            if not found:
+                undecided = True
+                parts.append(f"{_way(route)} (not followed)")
+                continue
+            worst_found = max(found, key=lambda v: _VERDICT_RANK[v])
+            if _VERDICT_RANK[worst_found] > _VERDICT_RANK[verdict]:
+                undecided = undecided or worst_found == UNKNOWN
+                worse = True
+            # One verdict, or how many of the paths over it came to each.
+            came_to = _verdict_counts(found) if len(set(found)) > 1 else _VERDICT_TEXT[worst_found]
+            parts.append(f"{_way(route)} ({came_to})")
+        text = (
+            f"{len(choice.routes)} routes to {choice.key[2]} cost the same, and the device picks one per connection: "
+        )
+        choice.item["text"] = text + "; ".join(parts) + "."
+        if skipped:
+            choice.item["text"] += " Not every path over them was followed."
+        if _VERDICT_RANK[verdict] < _VERDICT_RANK[BLOCKED]:
+            choice.item["status"] = UNKNOWN if undecided else PARTIAL if worse else INFO
+
+    @staticmethod
+    def _equal_cost_asymmetry(asymmetric: dict[str, str], request: list[_Walk], reply: list[_Walk]) -> None:
+        """Says that equal-cost paths through other devices leave open which
+        way a connection and its replies take."""
+        ways = [{tuple(h["node"] for h in walk.hops) for walk in walks} for walks in (request, reply)]
+        if all(len(found) == 1 for found in ways):
+            return
+        if asymmetric["status"] == "no":
+            asymmetric["status"] = "unknown"
+            asymmetric["text"] = "On the paths shown the replies take the same hops back."
+        asymmetric["text"] += (
+            " There are equal-cost paths through other devices, picked per connection and per direction, "
+            "so the request and the replies of one connection may pass different devices."
+        )
 
     @staticmethod
     def _direction_ports(walk: _Walk) -> dict[str, Any] | None:
@@ -1139,8 +1707,20 @@ class Tracer:
 
     # ── One direction ──────────────────────────────────────────────────────
 
-    def _walk(self, start: _Arrival, flow: Flow, *, reply: bool, dest: Any, sessions: dict, passed: set) -> _Walk:
-        walk = _Walk(reply=reply, dest=dest, flow=flow, sessions=sessions, request_nodes=passed)
+    def _walk(
+        self,
+        start: _Arrival,
+        flow: Flow,
+        *,
+        reply: bool,
+        dest: Any,
+        sessions: dict,
+        passed: set,
+        picks: dict[tuple, int] | None = None,
+    ) -> _Walk:
+        walk = _Walk(
+            reply=reply, dest=dest, flow=flow, sessions=sessions, request_nodes=passed, picks=dict(picks or {})
+        )
         walk.asked = _asked(flow, reply)
         seen: set[tuple[Any, str]] = set()
         arrival: _Arrival | None = start
@@ -1182,7 +1762,12 @@ class Tracer:
 
     # ── A device with forwarding data ──────────────────────────────────────
 
-    def _ingress(self, at: _Arrival, flow: Flow, interfaces: list[dict]) -> dict | None:
+    def _ingress(self, at: _Arrival, flow: Flow, interfaces: list[dict], routes: list[dict]) -> dict | None:
+        """The interface the flow comes in on. Where it starts, the one whose
+        subnet holds the source, or the interface of a connected route that
+        holds it more narrowly: a network attached to an interface without
+        being its subnet (a GlobalProtect pool on its tunnel interface)."""
+
         def named(name: str) -> dict | None:
             return next((i for i in interfaces if i.get("name") == name), None)
 
@@ -1199,13 +1784,21 @@ class Tracer:
             )
         if at.first:
             best: dict | None = None
+            longest = -1
             for interface in interfaces:
                 if interface.get("ip") and interface["ip"] == show(flow.src):
                     return interface
                 cidr = net(interface.get("cidr"))
-                if cidr is not None and contains(cidr, flow.src):
-                    if best is None or cidr.prefixlen > net(best["cidr"]).prefixlen:  # type: ignore[union-attr]
-                        best = interface
+                if cidr is not None and contains(cidr, flow.src) and cidr.prefixlen > longest:
+                    best, longest = interface, cidr.prefixlen
+            for entry in routes:
+                if not isinstance(entry, dict) or entry.get("kind") != "connected" or not entry.get("enabled", True):
+                    continue
+                prefix = net(entry.get("prefix"))
+                attached = named(str(entry.get("interface") or ""))
+                if prefix is not None and attached is not None and contains(prefix, flow.src):
+                    if prefix.prefixlen > longest:
+                        best, longest = attached, prefix.prefixlen
             return best
         return named(at.label)
 
@@ -1214,7 +1807,7 @@ class Tracer:
         current = self._new_hop(gid, at.edge)
         walk.hops.append(current)
         interfaces = [i for i in block.get("interfaces") or [] if isinstance(i, dict)]
-        ingress = self._ingress(at, walk.flow, interfaces)
+        ingress = self._ingress(at, walk.flow, interfaces, block.get("routes") or [])
         ctx = _Hop(
             hop=current,
             items=current["items"],
@@ -1256,7 +1849,7 @@ class Tracer:
             ctx.used.add(name)
             self._note(name, walk, items)
 
-        # 3. The route lookup.
+        # 3. Policy-based routes, then the route lookup.
         flow = walk.flow
         if flow.dst.prefixlen == flow.dst.max_prefixlen:
             own = next((i for i in interfaces if i.get("ip") == show(flow.dst)), None)
@@ -1268,8 +1861,23 @@ class Tracer:
                 self._leftover_notes(walk, ctx)
                 return None
         route_notes = [n for n in ctx.missing if _route_note(n)]
-        route, narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
+        chosen, vrf = self._policy_route(block, walk, ctx, interfaces, vrf)
         far = _dst_text(flow)
+        route: dict | None
+        narrower: list[dict] = []
+        if chosen:
+            route = chosen[0]
+        else:
+            route, narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
+            chosen = equal_routes(block.get("routes") or [], route, vrf) if route is not None else []
+        if len(chosen) > 1:
+            key = (gid, vrf, str(chosen[0].get("prefix")))
+            taken = min(walk.picks.get(key, 0), len(chosen) - 1)
+            route = chosen[taken]
+            text = f"{_way(route)}, one of {len(chosen)} routes to {key[2]} that cost the same."
+            choice = _Choice(key, chosen, taken, item(ROUTE, INFO, EQUAL_COST, text[0].upper() + text[1:]))
+            walk.choices.append(choice)
+            items.append(choice.item)
         if flow.dst_unknown:
             # Only a route to internet addresses may hold an address nobody resolved.
             narrower = [r for r in narrower if _dst([str(r.get("prefix") or "")], flow) != NONE]
@@ -1285,6 +1893,14 @@ class Tracer:
                 items.append(item(ROUTE, BLOCKED, "Route table", f"No route to {far}."))
             return self._stop(walk, ctx)
         source = str(route.get("source") or "Route table")
+        shared = "" if walk.reply or not route.get("peer") else self._cato_sites_sharing(org_ref, route, flow.dst)
+        if shared:
+            text = (
+                f"{route['prefix']} is a range of several Cato sites: {shared}. "
+                f"Which of them Cato sends {far} to is not collected."
+            )
+            items.append(item(ROUTE, UNKNOWN, "Network ranges", text))
+            return self._stop(walk, ctx)
         if route.get("kind") == "blackhole":
             items.append(item(ROUTE, BLOCKED, source, f"{route['prefix']} is a blackhole route: the flow is dropped."))
             return self._stop(walk, ctx)
@@ -1310,12 +1926,34 @@ class Tracer:
                 egress = next((i for i in interfaces if net(i.get("cidr")) == prefix), None)
             name = (egress or {}).get("name") or route.get("interface") or route["prefix"]
             cloud = self._cloud_holding(flow.dst, gid) if self._cloud_of(gid) is None else None
+            asked = None if walk.reply else self._network_asked(walk.dest, flow.dst)
+            behind = [] if walk.reply or self._cloud_of(gid) is not None else self._own_networks(gid)
+            elsewhere = cloud[1] if cloud is not None else asked
+            if behind and elsewhere not in (None, gid, *behind) and not self._own_holding(flow.dst, gid):
+                text = (
+                    f"{route['prefix']} is connected on {name}: the traffic reaches {self._place_names(behind)}, where no "
+                    f"collected range or subnet has {show(flow.dst)}. Whether it goes on to "
+                    f"{self._place_names([elsewhere])} is not known."
+                )
+                items.append(item(ROUTE, UNKNOWN, source, text))
+                return self._stop(walk, ctx)
             if cloud is not None and cloud[1] != gid:
                 text = f"{route['prefix']} is connected on {name}: {show(flow.dst)} is in {self.label(cloud[1])}, "
                 items.append(item(ROUTE, OK, source, text + "whose router takes it."))
                 self._route_info(route_notes, walk, ctx)
-                target = {"node": cloud[1], "out": name, "out_kind": "lan", "address": (egress or {}).get("ip") or ""}
+                adapter, network, gateway = self._linked_networks(gid).get(cloud[1], (None, "", cloud[1]))
+                target = {"node": gateway, "out": name, "out_kind": "lan", "address": (egress or {}).get("ip") or ""}
+                if adapter is not None:
+                    target["network"] = network
                 return self._leave(at, walk, block, ctx, egress, target, route)
+            if asked is not None and asked != gid:
+                text = (
+                    f"{route['prefix']} is connected on {name}, but which of the networks that use this address is "
+                    f"behind {self.label(gid)} is not known, so neither is whether the traffic reaches "
+                    f"{self._place_names([asked])}."
+                )
+                items.append(item(ROUTE, UNKNOWN, source, text))
+                return self._stop(walk, ctx)
             items.append(item(ROUTE, OK, source, f"{route['prefix']} is connected: delivered on {name}."))
             self._route_info(route_notes, walk, ctx)
             current["out"] = name
@@ -1351,6 +1989,93 @@ class Tracer:
                 lookup["text"] += f" No other route covers {show(flow.dst)}, a private address."
             self._route_info(route_notes, walk, ctx)
         return self._leave(at, walk, block, ctx, target.get("egress", egress), target, route)
+
+    def _policy_route(
+        self, block: dict, walk: _Walk, ctx: _Hop, interfaces: list[dict], vrf: str
+    ) -> tuple[list[dict], str]:
+        """The routes the route-map on the ingress interface sends the flow
+        by (several when it shares the load), none when the route table
+        decides, and the VRF the table is looked up in. Its notes become
+        items of the hop."""
+        flow, items = walk.flow, ctx.items
+        policies = [p for p in block.get("policy_routes") or [] if isinstance(p, dict)]
+        if not policies or flow.dst.version != 4:
+            return [], vrf
+        if ctx.ingress is None:
+            for policy in policies:
+                found = policy_routes.decide(policy, flow, walk.reply)
+                if found.entry is not None or any(status != INFO for status, _w, _t in found.notes):
+                    text = (
+                        f"It applies to traffic coming in on {policy.get('interface')}, and the interface this flow "
+                        "comes in on is not known: whether it sends the flow another way is not known."
+                    )
+                    items.append(item(ROUTE, UNKNOWN, f"Route-map {policy.get('map')}", text))
+            return [], vrf
+        bound = next((p for p in policies if self._iface_match(p.get("interface"), ctx.ingress)), None)
+        if bound is None:
+            return [], vrf
+        found = policy_routes.decide(bound, flow, walk.reply)
+        items.extend(item(ROUTE, status, where, text) for status, where, text in found.notes)
+        entry = found.entry
+        if entry is None:
+            return [], vrf
+        where = policy_routes.where_of(bound, entry)
+        if entry.get("vrf") is not None:
+            items.append(item(ROUTE, OK, where, f"Looks the flow up in VRF {entry['vrf'] or 'global'}."))
+            vrf = str(entry["vrf"])
+        hops, out = list(entry.get("next_hops") or []), str(entry.get("interface") or "")
+        if not hops and not out:
+            hops, out = list(entry.get("default_next_hops") or []), str(entry.get("default_interface") or "")
+            if not hops and not out:
+                return [], vrf
+            best, _narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
+            if best is not None and not is_default(best):
+                text = f"Its default next hop is not used: the route table holds {best['prefix']}."
+                items.append(item(ROUTE, INFO, where, text))
+                return [], vrf
+        if show(flow.dst) in hops:
+            return [], vrf  # the next hop is the destination: the connected route delivers it
+
+        def way(next_hop: str, name: str) -> dict:
+            kind = "blackhole" if name.lower().startswith("null") else "pbr"
+            return {
+                "prefix": show(flow.dst),
+                "kind": kind,
+                "next_hop": next_hop,
+                "interface": name,
+                "vrf": vrf,
+                "source": where,
+            }
+
+        usable = []
+        for next_hop in hops:
+            address = net(next_hop)
+            holder = next(
+                (
+                    i
+                    for i in interfaces
+                    if i.get("enabled", True)
+                    and address is not None
+                    and (cidr := net(i.get("cidr"))) is not None
+                    and contains(cidr, address)
+                ),
+                None,
+            )
+            if holder is not None or entry.get("recursive"):
+                usable.append(way(next_hop, str((holder or {}).get("name") or "")))
+        if usable:
+            if entry.get("tracks"):
+                text = f"Its next hop holds while track {', '.join(entry['tracks'])} is up, which is not read."
+                items.append(item(ROUTE, INFO, where, text))
+            return (usable if entry.get("load_share") else usable[:1]), vrf
+        if out:
+            return [way("", out)], vrf
+        text = (
+            f"Matches the flow, but next hop {', '.join(hops)} is on no connected network that is up: "
+            "the route table is followed instead."
+        )
+        items.append(item(ROUTE, UNKNOWN, where, text))
+        return [], vrf
 
     def _stop(self, walk: _Walk, ctx: _Hop) -> _Arrival | None:
         walk.ended = True
@@ -1432,7 +2157,7 @@ class Tracer:
                     "address": (egress or {}).get("ip") or hop_ip,
                     "egress": egress,
                 }
-            if is_default(route) and out_kind == "wan":
+            if (is_default(route) or (route.get("kind") == "pbr" and public_dst)) and out_kind == "wan":
                 items.append(item(ROUTE, OK, source, f"{text[:-1]}: to the internet."))
                 return {"internet": True, "out": out, "out_kind": "wan", "egress": egress}
             items.append(item(ROUTE, UNKNOWN, source, f"{text[:-1]}: next hop {hop_ip} is not a device on the map."))
@@ -1440,7 +2165,8 @@ class Tracer:
         behind = str((egress or {}).get("behind_ip") or "")
         if egress is not None and behind and (not is_default(route) or not public_dst):
             return self._behind(gid, prefix, egress, behind, items, source)
-        if egress is not None and egress.get("kind") == "wan" and is_default(route):
+        to_internet = is_default(route) or (route.get("kind") == "pbr" and public_dst)
+        if egress is not None and egress.get("kind") == "wan" and to_internet:
             items.append(item(ROUTE, OK, source, f"{prefix} out of {egress['name']}: to the internet."))
             return {"internet": True, "out": egress["name"], "out_kind": "wan", "egress": egress}
         where_to = f" out of {egress['name']}" if egress else ""
@@ -1684,6 +2410,7 @@ class Tracer:
             via_ip=target.get("via_ip", ""),
             interface=target.get("interface", ""),
             address=target.get("address", ""),
+            network=target.get("network", ""),
             prev=gid,
         )
 
@@ -1955,13 +2682,15 @@ class Tracer:
         icmp = flow.protocol.startswith("icmp")
         rules = [r for r in policy.get("rules") or [] if isinstance(r, dict)]
         matched_on: list[str] = []
+        matched_by: list[str] = []
         for rule in rules:
             if not rule.get("enabled", True):
                 continue
             destination, application, reasons, on, consumed = _names(rule, flow, reply)
+            source, who, by, identities = _source(rule, flow, reply)
             match = min(
                 protocol_match(rule.get("protocol"), flow.protocol),
-                cover(rule.get("src"), flow.src),
+                source,
                 destination,
                 application,
                 FULL if icmp else ports_match(rule.get("src_ports"), flow.src_ports),
@@ -1975,16 +2704,18 @@ class Tracer:
             if match == PART:
                 partly.append(rule)
                 continue
+            consumed |= identities
             unresolved = [str(u) for u in rule.get("unresolved") or [] if str(u) not in consumed]
-            if unresolved or reasons:
-                found.append(item(stage, UNKNOWN, name, _may_match(rule, flow, reasons, unresolved), rule.get("index")))
+            if unresolved or reasons or who:
+                text = _may_match(rule, flow, reasons, unresolved, who)
+                found.append(item(stage, UNKNOWN, name, text, rule.get("index")))
                 return found, "unknown"
             if rule.get("action") == "monitor":
                 found.append(
                     item(stage, INFO, name, f"{_rule_name(rule)}: logs it, and evaluation goes on.", rule.get("index"))
                 )
                 continue
-            decided, matched_on = rule, on
+            decided, matched_on, matched_by = rule, on, by
             break
 
         default = str(policy.get("default") or "unknown")
@@ -2020,6 +2751,8 @@ class Tracer:
             }
             status = BLOCKED if action == "deny" else OK if action in _ALLOWING else UNKNOWN
             text = f"{_rule_name(decided)}: {words.get(action, action)}."
+            if matched_by and flow.user:
+                text += f" It matches user {flow.user} on {_and(matched_by)}."
             if matched_on and flow.app is not None:
                 text += f" It matches {flow.app.name} on {_and(matched_on)}."
             found.append(item(stage, status, name, text, index))
@@ -2236,6 +2969,7 @@ class Tracer:
                 flow.dst_ports,
                 app=flow.app,
                 dst_unknown=bool(flow.dst_unknown),
+                user=flow.user,
             )
         for stage, status, where, text, index in decision["items"]:
             ctx.items.append(item(stage, status, where, text, index))
@@ -2284,12 +3018,49 @@ class Tracer:
             for org_ref, ref_node, _provider in self.refs_of.get(walk.dest, []):
                 if org_ref == adapter.org_ref:
                     dest_hint = adapter.network_id(ref_node)
+        entered = at.network or adapter.network_id(node_id)
+        # A flow into a network other than the one the server asked about was
+        # placed in (by a service's name or a network interface at its
+        # address) is said to reach the wrong one below, more surely than
+        # by the names collected here.
+        here = self.graph_of.get((adapter.org_ref, adapter.node_of(entered))) if entered else None
+        elsewhere = (
+            here is not None
+            and not at.first
+            and not walk.reply
+            and self._network_asked(walk.dest, walk.flow.dst) not in (None, here)
+            and adapter.covers(walk.flow.dst, entered)
+        )
+        stranger = None if walk.reply or not entered or elsewhere else self._unnamed_here(walk.flow, adapter, entered)
+        if stranger is not None:
+            self._ends_in(at, walk, stranger[0], item(ROUTE, stranger[1], "Destination", stranger[2]))
+            return None
+        if entered and not at.first and not walk.reply and adapter.covers(walk.flow.dst, entered):
+            # The network the flow came into has the address in its range: it
+            # stays there, and does not go on to another one with that range.
+            dest_hint = entered
+            reached = self.graph_of.get((adapter.org_ref, adapter.node_of(entered)))
+            asked = self._network_asked(walk.dest, walk.flow.dst)
+            if asked is not None and reached is not None and asked != reached:
+                text = (
+                    f"Several networks use this address range: traffic to {show(walk.flow.dst)} reaches "
+                    f"{self._place_names([reached])}, not the server asked about in {self._place_names([asked])}."
+                )
+                self._ends_in(at, walk, reached, item(ROUTE, BLOCKED, "Destination", text))
+                return None
+            if reached is not None and not adapter.holds(walk.flow.dst, entered):
+                text = (
+                    f"Traffic to {show(walk.flow.dst)} reaches {self._place_names([reached])}: the address is in its "
+                    "range, but in no collected subnet of it."
+                )
+                self._ends_in(at, walk, reached, item(ROUTE, UNKNOWN, "Destination", text))
+                return None
         result = adapter.cross(
             walk.flow,
             reply=walk.reply,
             first=at.first,
             entry_address=at.address,
-            entry_network=adapter.network_id(node_id),
+            entry_network=entered,
             src_network=adapter.network_id(node_id) if at.first else "",
             dst_network=dest_hint,
         )
@@ -2305,6 +3076,7 @@ class Tracer:
             last = self._new_hop(gid, edges[0].get("id") if edges else None)
             last["items"].extend(found)
             walk.hops.append(last)
+        walk.not_checked.extend(result.get("not_checked") or [])
         translated = net(result.get("translated_dst"))
         if translated is not None and not walk.reply:
             # A public address of an instance, delivered to its private one:
@@ -2348,6 +3120,11 @@ class Tracer:
                     return None
                 return _Arrival(node=device, edge=edge_id, via_ip=show(walk.flow.dst), prev=last["node"])
             walk.delivered = True
+            if not walk.reply and len(self._networks_holding(walk.flow.dst)) > 1:
+                where = self._place_names([last["node"]])
+                walk.notes.append(
+                    f"{show(walk.flow.dst)} is in the range of several networks: this traffic reaches {where}."
+                )
             return None
         if result["kind"] != "exit":
             walk.ended = True
@@ -2367,6 +3144,9 @@ class Tracer:
         if not passable:
             walk.ended = True
             return None
+        device = None if address else self._behind_peer(last["node"], target, walk)
+        if device is not None:
+            target, edge_id = device, self.between[_pair(last["node"], device)][0].get("id")
         return _Arrival(
             node=target,
             edge=edge_id,
@@ -2375,6 +3155,46 @@ class Tracer:
             via_ip=address,
             prev=last["node"],
         )
+
+    def _networks_holding(self, address: Network) -> set[Any]:
+        """The VPCs and VNets that have ``address`` in their range or in a
+        collected subnet."""
+        found = {
+            self.graph_of.get((adapter.org_ref, adapter.node_of(network)))
+            for adapter in self.clouds.values()
+            for network, ranges in adapter.ranges.items()
+            if any(contains(cidr, address) for cidr in ranges)
+        }
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr")) if entry.get("kind") in _CLOUD_SUBNET_KINDS else None
+            if cidr is not None and contains(cidr, address):
+                found.add(self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))))
+        return found - {None}
+
+    def _ends_in(self, at: _Arrival, walk: _Walk, reached: Any, why: dict) -> None:
+        """The end of a flow that came into the network ``reached`` (through
+        a cloud gateway, or not) and is not delivered there, with ``why``."""
+        current = self._new_hop(at.node, at.edge, at.label)
+        walk.hops.append(current)
+        if at.node != reached:
+            edges = self.between.get(_pair(at.node, reached), [])
+            current = self._new_hop(reached, edges[0].get("id") if edges else None)
+            walk.hops.append(current)
+        current["items"].append(why)
+        walk.ended = True
+
+    def _behind_peer(self, gateway: Any, peer: Any, walk: _Walk) -> Any:
+        """The device whose VPN tunnel ends on the cloud ``gateway``, when
+        the cloud knows the far end only as ``peer``, a node with nothing
+        collected: a Cato IPsec site, whose peer address is the PoP's. Only
+        when a single device is linked to the gateway (for the replies, of
+        those the request passed)."""
+        if self.forwarding(peer)[0] is not None or self._cloud_of(peer) is not None:
+            return None
+        devices = [g for g in self.linked.get(gateway, []) if self.forwarding(g)[0] is not None]
+        if walk.reply:
+            devices = [g for g in devices if g in walk.request_nodes]
+        return devices[0] if len(devices) == 1 else None
 
     def _public_reply(self, adapter: CloudAdapter, walk: _Walk, items: list[dict]) -> None:
         """A reply leaving a cloud to the internet from an instance whose
@@ -2539,6 +3359,11 @@ class Tracer:
         """A note when the node's snapshot was collected before forwarding data existed."""
         for org_ref, _node_id, provider in self.refs_of.get(gid, []):
             snapshot = self.snapshots.get(org_ref) or {}
+            if snapshot.get("not_kept"):
+                # A trace as of a past date (``routes.past_paths``).
+                if snapshot["not_kept"] not in walk.notes:
+                    walk.notes.append(snapshot["not_kept"])
+                continue
             kind = str(snapshot.get("provider") or provider or "meraki")
             if kind not in _PROVIDER_NAMES:
                 continue

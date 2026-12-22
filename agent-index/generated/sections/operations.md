@@ -4,13 +4,15 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Operations: build, deploy, configure, release: line 1, 150 lines, 14.0 KB
-- Image (`Dockerfile`): line 8, 14 lines, 1.4 KB
-- Compose: line 22, 16 lines, 1.6 KB
-- `deploy/`: line 38, 20 lines, 2.0 KB
-- In-app updates (`netcontrol/routes/admin_updates.py`): line 58, 11 lines, 0.9 KB
-- Environment variables (`.env.example`; names and purpose only): line 69, 19 lines, 2.4 KB
-- Key files: line 88, 10 lines, 0.8 KB
-- `scripts/` and `tools/`: line 98, 25 lines, 2.2 KB
-- Versioning and release notes: line 123, 15 lines, 1.2 KB
-- Gotchas: line 138, 13 lines, 0.9 KB
+- Operations: build, deploy, configure, release: line 1, 214 lines, 19.1 KB
+- Image (`Dockerfile`): line 8, 21 lines, 2.2 KB
+- Compose: line 29, 18 lines, 1.8 KB
+- `deploy/`: line 47, 20 lines, 2.0 KB
+- In-app updates (`netcontrol/routes/admin_updates.py`): line 67, 11 lines, 0.9 KB
+- Environment variables (`.env.example`; names and purpose only): line 78, 19 lines, 2.4 KB
+- Key files: line 97, 10 lines, 0.8 KB
+- `scripts/` and `tools/`: line 107, 45 lines, 3.5 KB
+  - Load tool (`tools/load_scratch.py`): line 133, 19 lines, 1.2 KB
+- Versioning and release notes: line 152, 15 lines, 1.2 KB
+- Outside consumers (rename with care): line 167, 35 lines, 2.9 KB
+- Gotchas: line 202, 13 lines, 0.9 KB

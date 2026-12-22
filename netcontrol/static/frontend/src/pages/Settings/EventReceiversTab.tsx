@@ -19,7 +19,7 @@ import { formatCount } from '@/lib/formatCount';
 
 import {
   filterlogSummary,
-  isStreamKind,
+  listenerError,
   RECEIVER_DEFAULT_PORT,
   RECEIVER_LABEL,
   RECEIVER_PROTOCOL,
@@ -86,7 +86,7 @@ export function EventReceiversTab() {
     const protocol = RECEIVER_PROTOCOL[kind];
     const error = errors[portKey];
     const enabledError = kind === 'syslog_tls' ? errors.syslog_tls_enabled : undefined;
-    const listenerError = isStreamKind(kind) ? live[`${kind}_error`] : '';
+    const notRunning = listenerError(live, kind);
     return (
       <Disclosure
         title={RECEIVER_LABEL[kind]}
@@ -96,10 +96,17 @@ export function EventReceiversTab() {
           </Badge>
         }
         summary={`${protocol} port ${live[portKey]}, ${formatCount(live[`${kind}_received`])} received`}
-        defaultOpen={live[enabledKey] || Boolean(listenerError)}
+        defaultOpen={live[enabledKey] || Boolean(notRunning)}
       >
         <div className="stack stack-sm">
-          {listenerError && <Callout tone="warning">{listenerError}</Callout>}
+          {notRunning && <Callout tone="warning">{notRunning}</Callout>}
+          {kind === 'telemetry' && (
+            <p className="text-muted">
+              Devices dial out model-driven telemetry over gRPC (Cisco IOS XE: a receiver with protocol grpc-tcp and
+              encoding encode-kvgpb). Streams are accepted from the sources allowed under Listener Sources, and samples
+              from inventory hosts join the poll&apos;s charts: interface counters, CPU and memory.
+            </p>
+          )}
           <form onSubmit={onSubmit}>
             <SettingList>
               <CheckboxField
@@ -174,12 +181,14 @@ export function EventReceiversTab() {
           {receiver('syslog_tcp')}
           {receiver('syslog_tls')}
           {receiver('trap')}
+          {receiver('telemetry')}
           <Callout tone="info" role="note">
             Saving starts, stops or rebinds each receiver right away, and enabled receivers start with Plexus.
             In Docker, a new port also needs the matching published port in docker-compose.yml (by default
             host 162 goes to 10162/udp for traps, 1514 to 1514/udp and 1514/tcp for syslog, and 6514 to 6514/tcp
-            for syslog over TLS; publish 514:1514/udp for devices that can only send syslog to port 514). Events
-            dropped because the write buffer was full since Plexus started: {formatCount(live.events_dropped)}.
+            for syslog over TLS, and 57500/tcp for streaming telemetry; publish 514:1514/udp for devices that can only send syslog to port 514). Dropped
+            because their write buffer was full since Plexus started: traps{' '}
+            {formatCount(live.trap_events_dropped ?? 0)}, syslog messages {formatCount(live.syslog_events_dropped ?? 0)}.
           </Callout>
         </div>
       </SectionCard>
@@ -196,7 +205,7 @@ export function EventReceiversTab() {
                   The source address of a UDP message can be forged. Off, syslog over UDP is still received and stored but
                   raises no alert and starts no backup, re-poll or re-collection; TCP and TLS messages act as before. Move
                   devices to TCP or TLS first: Received messages under{' '}
-                  <Link to="/monitoring/configure/syslog-rules">Monitoring &gt; Configure &gt; Syslog Rules</Link> shows the
+                  <Link to="/monitoring/configure?kind=syslog">Monitoring &gt; Configure &gt; Rules (syslog)</Link> shows the
                   hosts that still send over UDP.
                 </>
               }

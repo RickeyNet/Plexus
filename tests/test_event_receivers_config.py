@@ -112,6 +112,8 @@ def test_sanitize_clamps_ports_and_coerces_bools():
         "syslog_tls_match_client_cert": False,
         "syslog_udp_actions": True,
         "trap_alerts": True,
+        "telemetry_enabled": False,
+        "telemetry_port": 57500,
     }
     assert state._sanitize_event_receiver_config({"syslog_tls_match_client_cert": 1})["syslog_tls_match_client_cert"]
 
@@ -226,10 +228,38 @@ async def test_counters_track_messages_and_parse_errors(monkeypatch):
 
 
 def test_dropped_events_are_counted_since_start(monkeypatch):
-    monkeypatch.setattr(me, "_TRAP_EVENT_BUFFER_MAX", 0)
-    before = me.event_receiver_snapshot()["events_dropped"]
+    monkeypatch.setattr(me, "_SYSLOG_EVENT_BUFFER_MAX", 0)
+    monkeypatch.setattr(me, "_syslog_events_dropped_total", me._syslog_events_dropped_total)
+    before = me.event_receiver_snapshot()
     me._queue_trap_syslog_event("192.0.2.10", "syslog", "", "info", "", "dropped", "dropped")
-    assert me.event_receiver_snapshot()["events_dropped"] == before + 1
+    after = me.event_receiver_snapshot()
+    assert after["events_dropped"] == before["events_dropped"] + 1
+    assert after["syslog_events_dropped"] == before["syslog_events_dropped"] + 1
+    assert after["trap_events_dropped"] == before["trap_events_dropped"]
+
+
+def test_a_syslog_flood_never_drops_a_trap(monkeypatch):
+    """Traps and syslog queue in buffers of their own: a full syslog buffer
+    drops and counts syslog only, and a trap still queues."""
+    monkeypatch.setattr(me, "_SYSLOG_EVENT_BUFFER_MAX", 3)
+    monkeypatch.setattr(me, "_trap_event_buffer", [])
+    monkeypatch.setattr(me, "_syslog_event_buffer", [])
+    # A writer "running": nothing flushes the buffers under the test.
+    monkeypatch.setattr(me, "_trap_event_writer_task", type("_Running", (), {"done": lambda self: False})())
+    monkeypatch.setattr(me, "_trap_events_dropped", 0)
+    monkeypatch.setattr(me, "_syslog_events_dropped", 0)
+    monkeypatch.setattr(me, "_syslog_events_dropped_total", me._syslog_events_dropped_total)
+    before = me.event_receiver_snapshot()
+    for n in range(10):
+        me._queue_trap_syslog_event("192.0.2.10", "syslog", "", "info", "", f"line {n}", f"line {n}")
+    me._queue_trap_syslog_event("192.0.2.10", "trap", "", "critical", "1.3.6.1.6.3.1.1.5.3", "linkDown", "")
+    after = me.event_receiver_snapshot()
+    assert after["syslog_events_pending"] == 3 and after["trap_events_pending"] == 1
+    assert after["syslog_events_dropped"] == before["syslog_events_dropped"] + 7
+    assert after["trap_events_dropped"] == before["trap_events_dropped"]
+    batch = me._take_trap_event_batch()
+    assert [row[1] for row in batch] == ["trap", "syslog", "syslog", "syslog"]
+    assert me._trap_event_buffer == [] and me._syslog_event_buffer == []
 
 
 # ── Admin API ───────────────────────────────────────────────────────────────

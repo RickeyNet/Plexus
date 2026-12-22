@@ -13,6 +13,7 @@ without a host are. Outside the scope an AP answers 404.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,7 +22,7 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from netcontrol import wireless_health as wh
-from netcontrol.object_scope import readable_host_ids, require_host, scoped
+from netcontrol.object_scope import group_filter, readable_host_ids, require_host, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 
 router = APIRouter()
@@ -175,6 +176,66 @@ async def wireless_ap_history(
         "down_seconds": uptime["down_seconds"],
         "outages": [{"started_at": s, "ended_at": e} for s, e in uptime["outages"]],
     }
+
+
+def _client_entry(row: dict, ap: dict | None, wired: dict | None) -> dict[str, Any]:
+    """A Meraki wireless client with the AP it last used and, when MAC
+    tracking learned it on an access port, the wired port. ``signal_dbm`` is
+    the vendor-reported signal, ``None`` (unknown) when it gave none.
+    ``failures`` is its failed association, authentication and DHCP counts
+    at the last collection, ``None`` (unknown, not zero) when not read."""
+    return {
+        "mac_address": row.get("mac_address") or "",
+        "ip_address": row.get("ip_address") or "",
+        "ip6_address": row.get("ip6_address") or "",
+        "name": row.get("description") or "",
+        "manufacturer": row.get("manufacturer") or "",
+        "vlan": row.get("vlan") or 0,
+        "ssid": row.get("ssid") or "",
+        "status": row.get("status") or "",
+        "source": "meraki",
+        "org_ref": row.get("org_ref"),
+        "org_name": row.get("org_name") or "",
+        "network_name": row.get("network_name") or "",
+        "first_seen": row.get("first_seen") or "",
+        "last_seen": row.get("last_seen") or "",
+        "ap_serial": row.get("device_serial") or "",
+        "ap_name": (ap or {}).get("name") or row.get("device_name") or "",
+        "ap_id": (ap or {}).get("id"),
+        "ap_state": (ap or {}).get("state"),
+        "signal_dbm": row.get("signal_dbm"),
+        "failures": json.loads(row["onboarding_failures"]) if row.get("onboarding_failures") else None,
+        "wired": wired,
+    }
+
+
+@router.get("/api/monitoring/wireless/clients")
+@scoped("list")
+async def wireless_clients(
+    request: Request,
+    query: str = Query(default="", max_length=200),
+    limit: int = Query(default=200, ge=1, le=2000),
+):
+    """Wireless clients (Meraki, by MAC, IP, name, AP name or port; blank
+    lists the newest) each with the AP it last associated to and the wired
+    port MAC tracking found it on. Meraki clients belong to an organization,
+    not a host: a scoped caller sees none."""
+    if await readable_host_ids(request) is not None:
+        return {"clients": [], "total": 0, "query": query}
+    rows = await db.search_meraki_clients(query, limit, wireless_only=True)
+    org_refs = {int(r["org_ref"]) for r in rows if r.get("org_ref") is not None}
+    aps = await db.list_wireless_aps(org_refs=org_refs) if org_refs else []
+    by_serial = {(a.get("org_ref"), a.get("serial")): a for a in aps if a.get("serial")}
+    locations = await db.get_mac_endpoint_locations(
+        [r.get("mac_address") or "" for r in rows], **await group_filter(request)
+    )
+    clients = [
+        _client_entry(
+            r, by_serial.get((r.get("org_ref"), r.get("device_serial"))), locations.get(r.get("mac_address") or "")
+        )
+        for r in rows
+    ]
+    return {"clients": clients, "total": len(clients), "query": query}
 
 
 @router.delete("/api/monitoring/wireless/access-points/{ap_id}")

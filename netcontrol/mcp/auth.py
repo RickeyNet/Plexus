@@ -20,12 +20,12 @@ from datetime import UTC, date, datetime, timedelta
 
 import routes.database as db
 
-from netcontrol.object_scope import scope_for_user
+from netcontrol.object_scope import ObjectScope, scope_for_user
 from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.shared import unattended_refusal
 
 TOKEN_PREFIX = "plx_mcp_"  # nosec B105 - a public prefix, not a credential
-CATEGORIES = ("inventory", "configs", "compliance", "monitoring", "topology", "software", "traffic", "audit")
+CATEGORIES = ("inventory", "configs", "compliance", "monitoring", "topology", "software", "traffic", "ipam", "audit")
 
 # Lifetime of a new token in days: what a token created without an expiry
 # date gets, and the latest expiry date that is accepted.
@@ -51,6 +51,17 @@ class McpContext:
     # The owner is limited to selected inventory groups (object-level
     # permissions): such tokens are refused, since MCP tools do not enforce it.
     object_scoped: bool = False
+
+
+async def owner_scope(ctx: McpContext) -> ObjectScope:
+    """The object scope of the caller's owner as it is now
+    (``scope_for_user``), for a tool that reads records with an object
+    scope (an IPAM aggregate): it passes this where a route passes its
+    request (``require_row``, ``filter_rows``). A token of a scoped owner is
+    refused before any tool runs (``object_scoped``); the tool applies the
+    scope all the same, so it never shows more than the route would. An
+    owner that no longer exists gets ``NO_ACCESS``."""
+    return await scope_for_user(await db.get_user_by_id(ctx.owner_id))
 
 
 def hash_token(plaintext: str) -> str:

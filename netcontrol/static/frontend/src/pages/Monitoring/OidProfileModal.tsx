@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { groupLabel, useHostOptions, useInventoryGroupsFull } from '@/api/inventory';
 import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
@@ -8,10 +9,11 @@ import { QueryError } from '@/components/QueryError';
 import {
   useCreateOidProfile,
   useOidProfile,
+  useSnmpMibObjects,
   useUpdateOidProfile,
 } from '@/api/monitoring';
 
-import { oidMappingsError } from './oidProfiles';
+import { oidMappingsError, withMibEntry } from './oidProfiles';
 
 interface Props {
   mode: 'create' | 'edit' | null;
@@ -33,6 +35,12 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
   const [deviceType, setDeviceType] = useState('');
   const [description, setDescription] = useState('');
   const [oidsJson, setOidsJson] = useState(DEFAULT_OIDS);
+  const [hostIds, setHostIds] = useState<number[]>([]);
+  const [groupIds, setGroupIds] = useState<number[]>([]);
+  const [mibSearch, setMibSearch] = useState('');
+  const groups = useInventoryGroupsFull(true, isOpen);
+  const hosts = useHostOptions(isOpen);
+  const mibObjects = useSnmpMibObjects(isOpen ? mibSearch : '');
   const [nameError, setNameError] = useState('');
   const [jsonError, setJsonError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -51,6 +59,7 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
     setNameError(''); setJsonError(''); setSaveError('');
     if (mode === 'create') {
       setName(''); setVendor(''); setDeviceType(''); setDescription(''); setOidsJson(DEFAULT_OIDS);
+      setHostIds([]); setGroupIds([]); setMibSearch('');
     } else if (mode === 'edit' && profileQuery.data) {
       const p = profileQuery.data;
       setName(p.name ?? '');
@@ -58,6 +67,9 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
       setDeviceType(p.device_type ?? '');
       setDescription(p.description ?? '');
       setOidsJson(p.oids_json ?? '[]');
+      setHostIds(p.host_ids ?? []);
+      setGroupIds(p.group_ids ?? []);
+      setMibSearch('');
     }
   }
 
@@ -75,6 +87,8 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
       device_type: deviceType.trim(),
       description: description.trim(),
       oids_json: oidsJson.trim(),
+      host_ids: hostIds,
+      group_ids: groupIds,
     };
     const onError = (err: unknown) => { setSaveError((err as Error).message); };
     if (mode === 'edit' && profileId != null) {
@@ -91,7 +105,7 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
       isOpen={isOpen}
       onClose={onClose}
       title={mode === 'edit' ? 'Edit OID Profile' : 'New OID Profile'}
-      size="medium"
+      size="large"
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -135,14 +149,79 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
               <input id={`${formId}-device-type`} className="form-input" value={deviceType} onChange={(e) => setDeviceType(e.target.value)} />
             </div>
           </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${formId}-groups`}>Assigned groups</label>
+              <select
+                id={`${formId}-groups`}
+                className="form-select"
+                multiple
+                size={4}
+                value={groupIds.map(String)}
+                onChange={(e) => setGroupIds([...e.target.selectedOptions].map((o) => Number(o.value)))}
+              >
+                {(groups.data ?? []).map((g) => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${formId}-hosts`}>Assigned devices</label>
+              <select
+                id={`${formId}-hosts`}
+                className="form-select"
+                multiple
+                size={4}
+                value={hostIds.map(String)}
+                onChange={(e) => setHostIds([...e.target.selectedOptions].map((o) => Number(o.value)))}
+              >
+                {(hosts.data ?? []).map((h) => <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>)}
+              </select>
+            </div>
+          </div>
           <p className="text-muted" style={{ ...HINT_STYLE, marginTop: 0 }}>
-            With a device type (for example cisco_ios) the profile applies to the hosts whose device type contains it.
-            Without one, a vendor (for example Cisco, Juniper, Generic) applies it to the hosts whose built-in OIDs are
-            that vendor&apos;s. With neither it applies to every host polled over SNMP.
+            Assigned to groups or devices (Ctrl or Cmd and click to pick several), the profile applies to those devices
+            only, still narrowed by a device type or vendor when one is set. Otherwise, with a device type (for example
+            cisco_ios) it applies to the devices whose device type contains it; without one, a vendor (for example
+            Cisco, Juniper, Generic) applies it to the devices whose built-in OIDs are that vendor&apos;s; with neither
+            it applies to every device polled over SNMP.
           </p>
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-description`}>Description</label>
             <input id={`${formId}-description`} className="form-input" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${formId}-mib-search`}>Find an OID by name</label>
+            <input
+              id={`${formId}-mib-search`}
+              className="form-input"
+              value={mibSearch}
+              onChange={(e) => setMibSearch(e.target.value)}
+              placeholder="e.g. ifHCInOctets"
+            />
+            {mibSearch.trim().length >= 2 && mibObjects.data && (
+              mibObjects.data.objects.length === 0 ? (
+                <p className="text-muted" style={HINT_STYLE}>
+                  No object of an uploaded MIB matches. Upload its MIB under OID Profiles &gt; MIBs.
+                </p>
+              ) : (
+                <ul style={{ listStyle: 'none', padding: 0, margin: '0.25rem 0 0', maxHeight: '10rem', overflowY: 'auto' }}>
+                  {mibObjects.data.objects.map((o) => (
+                    <li key={`${o.module}::${o.name}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', padding: '0.15rem 0' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={() => { setOidsJson((t) => withMibEntry(t, o)); setJsonError(''); }}
+                      >
+                        Add
+                      </button>
+                      <span>
+                        <code>{o.module}::{o.name}</code>{' '}
+                        <span className="text-muted">{o.kind} {o.syntax} · {o.oid}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )
+            )}
           </div>
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-oid-mappings`}>OID Mappings (JSON)</label>
@@ -159,10 +238,16 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
             <p className="text-muted" style={HINT_STYLE}>
               A list of at most 50 entries, each{' '}
               <code>{'{"oid": "1.3.6.1.2.1.6.9.0", "metric_name": "tcp_estab", "label": "TCP connections", "type": "gauge"}'}</code>.
-              oid: a dotted numeric instance OID, read with a GET (never walked). metric_name: lower-case letters, digits
-              and underscores, starting with a letter, at most 48, once per profile; it is stored as
-              custom_&lt;metric_name&gt;. type: gauge stores the value read; counter stores its change per second
-              between two polls. A host reads at most 100 custom OIDs.
+              oid: a dotted numeric instance OID read with a GET, or a name of an uploaded MIB object
+              (IF-MIB::ifHCInOctets, sysUpTime.0). metric_name: lower-case letters, digits and underscores, starting
+              with a letter, at most 48, once per profile; it is stored as custom_&lt;metric_name&gt;. type: gauge stores
+              the value read; counter its change per second between two polls; enum a number with names
+              (<code>{'"enum": {"1": "up", "2": "down"}'}</code>, taken from the MIB when the OID is a name); text the text
+              read, shown on the device page. A table column: <code>{'"table": true'}</code>, each row walked (at most
+              200), named by <code>label_oid</code> (another column, such as ifDescr) or its index; an alert rule
+              compares the <code>aggregate</code> of the rows (max, min, sum or avg). transform: arithmetic on x for a
+              gauge or counter (<code>x / 100</code>, <code>x * 8 / 1000000</code>). A device reads at most 100 custom
+              OIDs, 10 of them tables.
             </p>
           </div>
         </form>

@@ -9,6 +9,7 @@ import {
   type ReachabilityRow,
   type TopologySource,
 } from '@/api/meraki';
+import { sourceUserError } from '@/lib/sourceUser';
 
 import { INVENTORY_ORG_REF, providerLabel, PROVIDER_INVENTORY, PROVIDER_ORDER } from './helpers';
 import { findNamedHosts, findSubnets, hostAddress, parseTraffic } from './paths';
@@ -109,6 +110,12 @@ export interface ReachabilityForm extends SweepFilters {
   destinationNodeId?: string;
   /** `tcp/445`, `udp 53`, `icmp`, empty for any traffic (Path Mode's syntax). */
   traffic: string;
+  /**
+   * The user every request is traced as (a name or an email), as typed;
+   * absent for none, so a sweep with no user keeps the history key it had
+   * before sweeps had users.
+   */
+  sourceUser?: string;
   /** The destination networks, used when `destination` is empty. */
   to: SweepFilters;
 }
@@ -320,16 +327,30 @@ function sourceParams(form: ReachabilityForm): Partial<ReachabilityQuery> {
   return params;
 }
 
+/** Why the form's User name cannot be sent (as the page shows it under the box), null when it can or is empty. */
+export function sweepUserError(form: Pick<ReachabilityForm, 'sourceUser'>): string | null {
+  const error = sourceUserError(form.sourceUser ?? '');
+  return error ? `User name: ${error}` : null;
+}
+
 /** The query of a form, or the reason it cannot be run. */
 export function buildReachabilityQuery(form: ReachabilityForm): { query: ReachabilityQuery } | { error: string } {
   const destination = form.destination.trim();
   const typedSource = isTypedSource(form);
   const traffic = parseTraffic(form.traffic);
   if (!traffic) return { error: 'Traffic must be like tcp/445, udp 53, icmp, or empty for any traffic.' };
+  const userError = sweepUserError(form);
+  if (userError) return { error: userError };
   // A typed source replaces the source filters, so they are neither checked nor sent.
   const sourceError = typedSource ? null : filtersError(form);
   if (sourceError) return { error: sourceError };
-  const base = { protocol: traffic.protocol, port: traffic.port, ...sourceParams(form) };
+  const user = (form.sourceUser ?? '').trim();
+  const base = {
+    protocol: traffic.protocol,
+    port: traffic.port,
+    ...sourceParams(form),
+    ...(user ? { source_user: user } : {}),
+  };
   if (!destination) {
     // Matrix mode: the `to` filters pick the destinations. One typed source
     // times every network stays within the limit, so only many sources need
@@ -463,7 +484,7 @@ export function pairRollup(rows: ReachabilityRow[]): PairRollup[] {
   );
 }
 
-/** The Path Mode trace of one row: its network to its destination. */
+/** The Path Mode trace of one row: its network to its destination, as the sweep's user when it had one. */
 export function rowTraceQuery(row: ReachabilityRow, report: ReachabilityReport, query: ReachabilityQuery): PathTraceQuery {
   const matrix = report.mode === 'matrix' || !report.destination;
   const destinationNode = row.destination_node ?? (matrix ? null : report.destination?.node);
@@ -474,5 +495,6 @@ export function rowTraceQuery(row: ReachabilityRow, report: ReachabilityReport, 
     destination_node: destinationNode === null || destinationNode === undefined ? undefined : destinationNode,
     protocol: query.protocol,
     port: query.port,
+    ...(query.source_user ? { source_user: query.source_user } : {}),
   };
 }

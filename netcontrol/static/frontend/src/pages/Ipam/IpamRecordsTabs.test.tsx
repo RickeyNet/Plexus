@@ -28,7 +28,14 @@ vi.mock('@/api/dcim', () => ({
   useSaveDcimRecord: () => mutation,
   useDeleteDcimRecord: () => mutation,
 }));
-vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { role: state.role } }) }));
+vi.mock('@/api/auth', () => ({
+  useAuthStatus: () => ({ data: { role: state.role } }),
+  useIsAdmin: () => state.role === 'admin',
+}));
+vi.mock('@/api/ipam', () => ({
+  useNextPrefix: () => query({ data: { parent: '198.51.100.0/24', length: 25, prefixes: ['198.51.100.128/25'] } }),
+  useDefineNextPrefix: () => mutation,
+}));
 vi.mock('@/api/floorPlan', () => ({ useGeoSites: () => ({ data: [{ id: 3, name: 'Branch 1' }] }) }));
 vi.mock('@/api/organization', () => ({ useRegions: () => ({ data: [{ id: 2, name: 'East' }] }) }));
 vi.mock('@/api/inventory', () => ({ useInventoryGroupsFull: () => ({ data: [] }) }));
@@ -88,6 +95,7 @@ describe('IPAM record tabs', () => {
     expect(html).toContain('Utilization of 198.51.100.0/24');
     expect(html).toContain('RIRs');
     expect(html).toContain('Yes');
+    expect(html).toContain('Select an aggregate to see its usage and the next free subnet.');
   });
 
   it('lists VLAN groups with their range and scope', () => {

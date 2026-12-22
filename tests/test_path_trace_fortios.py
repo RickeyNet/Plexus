@@ -8,6 +8,7 @@ forwarding block of an inventory host, which the tracer walks.
 
 from __future__ import annotations
 
+import pytest
 from netcontrol.integrations.meraki.forwarding import ANY, INTERFACE
 from netcontrol.integrations.pathtrace import fortios_config
 from netcontrol.integrations.pathtrace.engine import STATEFUL_REPLY
@@ -240,6 +241,44 @@ end
 config firewall service group
     edit "WEB"
         set member "HTTP" "HTTPS" "WEB-ALT"
+    next
+end
+config user local
+    edit "alice"
+        set type password
+        set email-to "alice@example.com"
+    next
+    edit "bob"
+        set type ldap
+        set ldap-server "corp-ldap"
+    next
+end
+config user ldap
+    edit "corp-ldap"
+        set server "192.0.2.50"
+        set cnid "sAMAccountName"
+        set dn "dc=example,dc=com"
+    next
+end
+config user group
+    edit "vpn-users"
+        set member "alice" "bob"
+    next
+    edit "ldap-staff"
+        set member "corp-ldap"
+        config match
+            edit 1
+                set server-name "corp-ldap"
+                set group-name "CN=Staff,OU=Groups,DC=example,DC=com"
+            next
+        end
+    next
+    edit "fsso-eng"
+        set group-type fsso-service
+        set member "CN=ENGINEERING,OU=GROUPS,DC=EXAMPLE,DC=COM"
+    next
+    edit "contractors"
+        set member "alice" "carol"
     next
 end
 config firewall policy
@@ -637,10 +676,14 @@ def test_policies_are_one_ordered_stateful_rule_set_ending_in_the_implicit_deny(
     [published] = by_seq[40]
     assert published.dst == ["172.16.0.10/32"] and published.src_zones == ["wan1"] and published.dst_ports == "443"
 
-    # "any" interface; a schedule and a user group are unresolved.
+    # "any" interface; a schedule and a user group are unresolved (the
+    # group is decided for a trace from a user: see the user tests).
     [rdp] = by_seq[45]
     assert rdp.src_zones == [] and rdp.dst == ["172.16.0.20/32"] and rdp.dst_ports == "3389"
-    assert rdp.unresolved == ["schedule office-hours", "users and groups (vpn-users)"]
+    assert rdp.unresolved == ["schedule office-hours", "user group vpn-users"]
+    assert [(c["kind"], c["text"], c["keys"]) for c in rdp.src_users] == [
+        ("users_group", "user group vpn-users", ["alice", "alice@example.com", "bob"])
+    ]
 
     [deny] = by_seq[50]
     assert deny.action == "deny" and deny.dst_zones == ["LAN"]
@@ -648,6 +691,61 @@ def test_policies_are_one_ordered_stateful_rule_set_ending_in_the_implicit_deny(
     # The zone's intrazone allow comes after the policies.
     [intrazone] = by_seq[None]
     assert intrazone.action == "allow" and intrazone.src_zones == ["LAN"] and intrazone.dst_zones == ["LAN"]
+
+
+def test_policy_users_and_groups_are_identity_criteria():
+    """A policy's users, user groups and FSSO groups are a condition beside
+    its source addresses (``src_users``), each also unresolved."""
+    users = FORTIGATE[FORTIGATE.index("config user local") : FORTIGATE.index("config firewall policy\n")]
+    policy = """\
+config firewall policy
+    edit 60
+        set name "Staff to DMZ"
+        set srcintf "LAN"
+        set dstintf "dmz"
+        set action accept
+        set srcaddr "all"
+        set dstaddr "all"
+        set schedule "always"
+        set service "ALL"
+        set users "alice" "dave"
+        set groups "vpn-users" "ldap-staff" "fsso-eng" "contractors" "missing"
+        set fsso-groups "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM"
+    next
+end
+"""
+    [entry] = parse_config(users + policy).policies[0].entries
+    assert (
+        entry.unresolved
+        == list(dict.fromkeys(c["text"] for c in entry.src_users))
+        == [
+            "user alice",
+            "user dave",
+            "user group vpn-users",
+            "user group ldap-staff",
+            "user group fsso-eng",
+            "user group contractors",
+            "user group missing",
+            "FSSO group CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM",
+        ]
+    )
+    found = [(c["kind"], c["value"], c["keys"], c.get("why"), c.get("email_unknown", False)) for c in entry.src_users]
+    assert found == [
+        # A local user is known by its name and e-mail; one the configuration
+        # does not define (a PKI user of a partial backup) by its name.
+        ("user", "alice", ["alice", "alice@example.com"], None, False),
+        ("user", "dave", ["dave"], None, True),
+        # A firewall group of local users is known by theirs (bob's e-mail is not known).
+        ("users_group", "vpn-users", ["alice", "alice@example.com", "bob"], None, True),
+        # Groups whose members the configuration does not hold may hold anyone...
+        ("users_group", "ldap-staff", None, "whose members on LDAP server corp-ldap are not collected", False),
+        ("users_group", "fsso-eng", None, "an FSSO group whose members are not collected", False),
+        # ...beside the local users they list.
+        ("users_group", "contractors", ["alice", "alice@example.com"], None, False),
+        ("users_group", "contractors", None, "whose member carol is not in the configuration", False),
+        ("users_group", "missing", None, "which is not in the configuration", False),
+        ("users_group", "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM", None, None, False),
+    ]
 
 
 def test_service_ports_source_ports_and_icmp_types():
@@ -885,6 +983,12 @@ config router static
 end
 """
     config = parse_config(text)
+    assert {r.priority for r in config.static_routes} == {1}
+    # A route over SD-WAN has the priority of each member.
+    backup = parse_config(
+        text.replace("set gateway 198.51.100.1\n", "set gateway 198.51.100.1\n            set priority 10\n")
+    )
+    assert [(r.interface, r.priority) for r in backup.static_routes] == [("wan1", 1), ("wan2", 10)]
     assert {i.name: i.zone for i in config.interfaces} == {"wan1": "virtual-wan-link", "wan2": "virtual-wan-link"}
     assert [(r.prefix, r.next_hop, r.interface) for r in config.static_routes] == [
         ("0.0.0.0/0", "203.0.113.1", "wan1"),
@@ -947,8 +1051,39 @@ def test_parse_routes_reads_every_vrf_ecmp_recursive_tunnel_and_blackhole_routes
     assert bgp["source"] == "BGP" and bgp["metric"] == 0
     ospf = next(r for r in routes if r["prefix"] == "10.70.0.0/16")
     assert ospf["source"] == "OSPF external type 2" and ospf["metric"] == 20
+    assert {r.get("priority") for r in routes if r["kind"] != "connected"} == {1}
+    assert not any("priority" in r for r in routes if r["kind"] == "connected")
     parsed, missing = parse_route_table(ROUTES, "fortinet")
     assert len(parsed) == len(routes) and missing == []
+
+
+def test_parse_routes_reads_the_priority_of_every_route_form():
+    routes = parse_routes(
+        [
+            "Routing table for VRF=0",
+            "S*      0.0.0.0/0 [10/0] via 203.0.113.1, wan1, [5/0]",
+            "                  [10/0] via 198.51.100.1, wan2, [10/50]",
+            "S       10.50.0.0/16 [10/0] is directly connected, VPN-A, [2/0]",
+            "                     [10/0] is directly connected, VPN-B, [3/0]",
+            "S       10.60.0.0/16 [10/0] via VPN-A tunnel 203.0.113.9, [4/0]",
+            "S       10.70.0.0/16 [10/0] via 10.1.1.1 (recursive via 203.0.113.1, wan1), [6/0]",
+            "S       10.80.0.0/16 [254/0] is a summary, Null, [7/0]",
+            # Priority 0, the default before FortiOS 7.0.3, is not printed.
+            "S       10.90.0.0/16 [10/0] via 203.0.113.1, wan1",
+            "C       203.0.113.0/24 is directly connected, wan1",
+        ]
+    )
+    assert [(r["prefix"], r["interface"], r["distance"], r.get("priority")) for r in routes] == [
+        ("0.0.0.0/0", "wan1", 10, 5),
+        ("0.0.0.0/0", "wan2", 10, 10),
+        ("10.50.0.0/16", "VPN-A", 10, 2),
+        ("10.50.0.0/16", "VPN-B", 10, 3),
+        ("10.60.0.0/16", "VPN-A", 10, 4),
+        ("10.70.0.0/16", "wan1", 10, 6),
+        ("10.80.0.0/16", "Null", 254, 7),
+        ("10.90.0.0/16", "wan1", 10, None),
+        ("203.0.113.0/24", "wan1", None, None),
+    ]
 
 
 # ── forwarding_for_host ──────────────────────────────────────────────────────
@@ -1044,15 +1179,15 @@ _NODES = [
 ]
 
 
-def _fortigate_and_router():
+def _fortigate_and_router(config: str = _E2E_CONFIG, capture: str = _E2E_CAPTURE):
     """fgt-edge1 (LAN zone, a DMZ, wan1) linked to isp-rtr, which holds a
     partner network. Every network of both is in the subnet index."""
     fortigate = forwarding_for_host(
         {"ip_address": "10.1.10.2", "device_type": "fortinet"},
         [],
-        {"id": 1, "routes_text": _E2E_CAPTURE},
+        {"id": 1, "routes_text": capture},
         [],
-        config_backup={"config_text": _E2E_CONFIG},
+        config_backup={"config_text": config},
     )
     router = forwarding_for_host(
         {"ip_address": "203.0.113.1", "device_type": "cisco_ios"},
@@ -1120,3 +1255,223 @@ def test_fortigate_policies_decide_translate_and_keep_state():
     unknown = next(i for i in fqdn["request"]["hops"][0]["items"] if i["status"] == "unknown")
     assert unknown["where"] == FIREWALL_POLICIES and unknown["rule"] == 20
     assert "fqdn address updates.example.com (updates.example.com)" in unknown["text"]
+
+
+# ── Static route priority ────────────────────────────────────────────────────
+
+_PRIMARY, _BACKUP = ("203.0.113.1", "wan1"), ("198.51.100.1", "wan2")
+_HEADER = "#config-version=FGT60F-{}-FW-build1639-240313:opmode=0:vdom=0:user=admin\n"
+
+
+def _two_uplinks(
+    *routes: tuple[tuple[str, str], str],
+    allowed: str = "wan1 wan2",
+    version: str = "7.2.8",
+    down: str = "",
+    capture: str | None = None,
+):
+    """A FortiGate known by its backup, with the static ``routes``
+    ((gateway, device), other settings) to one partner network, as listed,
+    and by its route table ``capture`` when given."""
+    lines = [_HEADER.format(version), "config system interface"]
+    for name, address in (("lan", "10.1.10.2"), ("wan1", "203.0.113.2"), ("wan2", "198.51.100.2")):
+        lines += [f'edit "{name}"', f"set ip {address} 255.255.255.0"]
+        lines += ["set status down", "next"] if name == down else ["next"]
+    lines += ["end", "config firewall policy", "edit 1", 'set srcintf "lan"', f"set dstintf {allowed}"]
+    lines += ["set action accept", 'set srcaddr "all"', 'set dstaddr "all"', 'set schedule "always"']
+    lines += ['set service "ALL"', "next", "end", "config router static"]
+    for number, ((gateway, device), settings) in enumerate(routes, 1):
+        lines += [f"edit {number}", "set dst 10.20.0.0 255.255.255.0", f"set gateway {gateway}"]
+        lines += [f'set device "{device}"', settings, "next"]
+    text = "\n".join([*lines, "end", ""])
+    host = {"ip_address": "10.1.10.2", "device_type": "fortinet"}
+    rows = None if capture is None else {"routes_text": capture}
+    block = forwarding_for_host(host, [], rows, [], config_backup={"config_text": text})
+    return _tracer({}, hosts={21: block}, extra_nodes=_NODES[:1], subnets=subnets_for_host(_NODES[0], block))
+
+
+def _partner(tracer) -> tuple[dict, dict, dict]:
+    """The request of a trace to the partner network, its FortiGate hop and
+    what the firewall policies decided there."""
+    request = tracer.trace("10.1.10.20", "10.20.0.10", source_node=21, protocol="tcp", port=443)["request"]
+    hop = request["hops"][0]
+    return request, hop, next(i for i in hop["items"] if i["where"] == FIREWALL_POLICIES)
+
+
+@pytest.mark.parametrize("primary_first", [True, False])
+@pytest.mark.parametrize(("allowed", "status"), [("wan1", "ok"), ("wan2", "blocked")])
+def test_the_static_route_of_lowest_priority_is_the_only_one_followed(primary_first, allowed, status):
+    routes = [(_PRIMARY, "set priority 5"), (_BACKUP, "set priority 10")]
+    tracer = _two_uplinks(*(routes if primary_first else routes[::-1]), allowed=allowed)
+    request, hop, policy = _partner(tracer)
+    assert hop["out"] == "wan1" and policy["status"] == status
+    assert (request["verdict"] == "blocked") == (status == "blocked")
+    assert not request.get("paths") and not any(i["where"] == "Equal-cost paths" for i in hop["items"])
+
+
+@pytest.mark.parametrize("primary_first", [True, False])
+@pytest.mark.parametrize("settings", ["", "set priority 5"])
+def test_static_routes_of_equal_priority_are_each_followed(primary_first, settings):
+    routes = [(_PRIMARY, settings), (_BACKUP, settings)]
+    request, hop, _policy = _partner(_two_uplinks(*(routes if primary_first else routes[::-1]), allowed="wan1"))
+    assert len(request["paths"]) == 1
+    assert {hop["out"], request["paths"][0]["hops"][0]["out"]} == {"wan1", "wan2"}
+    assert any(i["where"] == "Equal-cost paths" for i in hop["items"])
+
+
+def test_the_distance_decides_before_the_priority():
+    routes = [(_PRIMARY, "set priority 50"), (_BACKUP, "set distance 20\nset priority 1")]
+    request, hop, _policy = _partner(_two_uplinks(*routes))
+    assert hop["out"] == "wan1" and not request.get("paths")
+
+
+@pytest.mark.parametrize(("version", "paths"), [("6.4.15", 0), ("7.0.2", 0), ("7.0.3", 1), ("7.2.8", 1)])
+def test_a_route_without_a_priority_has_the_default_of_its_version(version, paths):
+    # 0 before FortiOS 7.0.3, so it beats priority 1; 1 since, so it ties.
+    request, hop, _policy = _partner(_two_uplinks((_BACKUP, "set priority 1"), (_PRIMARY, ""), version=version))
+    assert len(request.get("paths") or []) == paths
+    assert paths or hop["out"] == "wan1"
+
+
+def test_the_backup_route_takes_over_when_the_primary_interface_is_shut_down():
+    routes = [(_PRIMARY, "set priority 5"), (_BACKUP, "set priority 10")]
+    request, hop, policy = _partner(_two_uplinks(*routes, down="wan1"))
+    assert hop["out"] == "wan2" and policy["status"] == "ok" and not request.get("paths")
+
+
+def _captured(*routes: tuple[tuple[str, str], str], prefix: str = "10.20.0.0/24", **kwargs):
+    """``_two_uplinks`` with a capture listing ``routes`` ((gateway, device),
+    what follows the device) to ``prefix``. The backup has none of them."""
+    lines = ["Routing table for VRF=0"]
+    for number, ((gateway, device), ending) in enumerate(routes):
+        head = f"S       {prefix}" if number == 0 else " " * 20
+        lines.append(f"{head} [10/0] via {gateway}, {device}{ending}")
+    for network, device in (("10.1.10.0", "lan"), ("203.0.113.0", "wan1"), ("198.51.100.0", "wan2")):
+        lines.append(f"C       {network}/24 is directly connected, {device}")
+    return _two_uplinks(capture="\n".join(lines), **kwargs)
+
+
+@pytest.mark.parametrize("prefix", ["10.20.0.0/24", "0.0.0.0/0"])
+@pytest.mark.parametrize("primary_first", [True, False])
+@pytest.mark.parametrize(("allowed", "status"), [("wan1", "ok"), ("wan2", "blocked")])
+def test_a_captured_standby_route_is_not_followed(prefix, primary_first, allowed, status):
+    routes = [(_PRIMARY, ", [5/0]"), (_BACKUP, ", [10/0]")]
+    tracer = _captured(*(routes if primary_first else routes[::-1]), prefix=prefix, allowed=allowed)
+    request, hop, policy = _partner(tracer)
+    assert hop["out"] == "wan1" and policy["status"] == status
+    assert (request["verdict"] == "blocked") == (status == "blocked")
+    assert not request.get("paths") and not any(i["where"] == "Equal-cost paths" for i in hop["items"])
+
+
+@pytest.mark.parametrize("prefix", ["10.20.0.0/24", "0.0.0.0/0"])
+@pytest.mark.parametrize("primary_first", [True, False])
+@pytest.mark.parametrize("ending", ["", ", [1/0]", ", [5/0]"])
+def test_captured_routes_of_equal_priority_are_each_followed(prefix, primary_first, ending):
+    routes = [(_PRIMARY, ending), (_BACKUP, ending)]
+    tracer = _captured(*(routes if primary_first else routes[::-1]), prefix=prefix, allowed="wan1")
+    request, hop, _policy = _partner(tracer)
+    # The policies allow one path, whose next hop is not on the map, and block the other: the verdict names both.
+    [other] = request["paths"]
+    assert {hop["out"], other["hops"][0]["out"]} == {"wan1", "wan2"}
+    assert "Equal-cost paths followed: 2 (1 not decided, 1 blocked)." in request["summary"]
+    assert any(i["where"] == "Equal-cost paths" for i in hop["items"])
+
+
+_DMZ, _DISCARD = "via 172.16.0.99, dmz", "is a summary, Null"
+
+
+@pytest.mark.parametrize(
+    ("primary", "way", "second", "verdict"),
+    [
+        (1, _DMZ, 10, "allowed"),
+        (5, _DMZ, 5, "partial"),
+        (10, _DMZ, 1, "blocked"),
+        (1, _DISCARD, 10, "allowed"),
+        (10, _DISCARD, 1, "unreachable"),
+    ],
+)
+def test_the_verdict_follows_the_captured_priorities(primary, way, second, verdict):
+    # The second default route leads to the DMZ, where no policy allows the flow, or to nowhere.
+    both = f"wan1, [{primary}/0]\n                  [10/0] {way}, [{second}/0]\n"
+    tracer = _fortigate_and_router(capture=_E2E_CAPTURE.replace("wan1, [1/0]\n", both))
+    out = tracer.trace("10.1.10.0/24", "198.51.100.10", source_node=21, protocol="tcp", port=443)
+    assert out["verdict"] == verdict, out["summary"]
+    assert len(out["request"].get("paths") or []) == (verdict == "partial")
+
+
+def test_a_captured_route_without_a_priority_beats_one_that_prints_it():
+    request, hop, _policy = _partner(_captured((_BACKUP, ", [1/0]"), (_PRIMARY, "")))
+    assert hop["out"] == "wan1" and not request.get("paths")
+
+
+def test_the_captured_standby_takes_over_once_the_primary_left_the_table():
+    request, hop, policy = _partner(_captured((_BACKUP, ", [10/0]"), allowed="wan2"))
+    assert hop["out"] == "wan2" and policy["status"] == "ok" and not request.get("paths")
+
+
+# ── A trace from a user ─────────────────────────────────────────────────────
+
+
+def _with_users(*lines: str) -> str:
+    """The end-to-end configuration with ``lines`` added to policy 10 (the users to the DMZ web server)."""
+    anchor = '        set comments "Intranet"\n'
+    assert _E2E_CONFIG.count(anchor) == 1
+    return _E2E_CONFIG.replace(anchor, anchor + "".join(f"        {line}\n" for line in lines))
+
+
+def _web(tracer, user: str | None = None) -> tuple[str, str, str]:
+    """``(verdict, status, text)`` of fgt-edge1's policies for HTTPS from the LAN to the DMZ web server."""
+    result = tracer.trace("10.1.10.0/24", "172.16.0.10", source_node=21, protocol="tcp", port=443, source_user=user)
+    item = next(i for i in result["request"]["hops"][0]["items"] if i["where"] == FIREWALL_POLICIES)
+    return result["verdict"], item["status"], item["text"]
+
+
+def test_trace_from_a_user_decides_policy_users_and_groups():
+    tracer = _fortigate_and_router(_with_users('set groups "vpn-users"'))
+    # Asked about no user: the policy is unknown, as it always was.
+    verdict, status, text = _web(tracer)
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("also matches on user group vpn-users, which Plexus cannot evaluate.")
+
+    # A member, by name (with a domain or without) or by the e-mail its local user gives: allowed.
+    for user in ("alice", "Example\\Alice", "alice@example.com", "bob"):
+        verdict, status, text = _web(tracer, user)
+        assert (verdict, status) == ("allowed", "ok"), text
+        assert text.endswith(f"It matches user {user.lower()} on user group vpn-users.")
+
+    # Someone else is not in the group: no policy allows it.
+    verdict, status, text = _web(tracer, "carol")
+    assert (verdict, status, text) == ("blocked", "blocked", "No rule matches: the default action denies it.")
+
+    # bob's e-mail is not in the configuration: unknown, never no.
+    verdict, status, text = _web(tracer, "bob@example.com")
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("it names user group vpn-users, whose e-mail address is not collected.")
+
+
+def test_trace_from_a_user_named_policy_users_and_unresolved_groups():
+    users = _fortigate_and_router(_with_users('set users "alice"'))
+    assert _web(users, "alice")[0] == "allowed" and _web(users, "carol")[0] == "blocked"
+
+    # A group whose members a remote server decides may hold anyone.
+    remote = _fortigate_and_router(_with_users('set groups "ldap-staff"'))
+    verdict, _status, text = _web(remote, "carol")
+    assert verdict == "unknown" and text.endswith(
+        "may match user carol: it names user group ldap-staff, whose members on LDAP server corp-ldap are not collected."
+    )
+    # Beside it, a group that holds the user decides.
+    both = _fortigate_and_router(_with_users('set groups "ldap-staff" "vpn-users"'))
+    assert _web(both, "alice")[0] == "allowed"
+    # A group's local users decide even when another member is not read.
+    mixed = _fortigate_and_router(_with_users('set groups "contractors"'))
+    assert _web(mixed, "alice")[0] == "allowed"
+    verdict, _status, text = _web(mixed, "dave")
+    assert verdict == "unknown" and text.endswith(
+        "it names user group contractors, whose member carol is not in the configuration."
+    )
+
+    fsso = _fortigate_and_router(_with_users('set fsso-groups "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM"'))
+    verdict, _status, text = _web(fsso, "carol")
+    assert verdict == "unknown" and text.endswith(
+        "it names FSSO group CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM, whose members are not collected."
+    )

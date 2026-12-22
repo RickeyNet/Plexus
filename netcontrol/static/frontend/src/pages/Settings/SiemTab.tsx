@@ -54,6 +54,7 @@ const EMPTY_SINK: SiemSink = {
   max_retries: 5,
   backoff_base: 1.0,
   backoff_cap: 60.0,
+  sources: ['audit'],
 };
 
 interface EditorState {
@@ -254,6 +255,12 @@ function SinkEditor({ sink, dirty, existing, onChange, onClose, onSave, saving, 
   const fid = useId();
   const set = <K extends keyof SiemSink>(key: K, value: SiemSink[K]) =>
     onChange({ ...sink, [key]: value });
+  // Audit events, alerts or both; unticking both keeps audit events (the server's default).
+  const setSource = (source: 'audit' | 'alerts', on: boolean) => {
+    const current = sink.sources ?? ['audit'];
+    const next = (['audit', 'alerts'] as const).filter((s) => (s === source ? on : current.includes(s)));
+    set('sources', next.length ? next : ['audit']);
+  };
 
   const showHttps = sink.protocol === 'https';
   const showTls = sink.protocol === 'tls' || sink.protocol === 'https';
@@ -324,6 +331,18 @@ function SinkEditor({ sink, dirty, existing, onChange, onClose, onSave, saving, 
         </div>
         <CheckboxField inRow label="Enabled" checked={sink.enabled} onChange={(v) => set('enabled', v)} />
       </FormRow>
+      <CheckboxRow>
+        <CheckboxField
+          label="Audit events"
+          checked={(sink.sources ?? ['audit']).includes('audit')}
+          onChange={(v) => setSource('audit', v)}
+        />
+        <CheckboxField
+          label="Alerts (raised, escalated, resolved)"
+          checked={(sink.sources ?? ['audit']).includes('alerts')}
+          onChange={(v) => setSource('alerts', v)}
+        />
+      </CheckboxRow>
 
       {!showHttps && (
         <FormRow>

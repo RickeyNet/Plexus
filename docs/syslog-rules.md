@@ -21,9 +21,10 @@ gateway alarm, CARP transition, VPN tunnel up / down or configuration save
 starts a collection of the firewall's topology source within seconds (see
 [OPNsense re-collect trigger](#opnsense-re-collect-trigger)).
 
-The rules are set up under **Monitoring > Configure > Syslog Rules**. The
-same engine runs the SNMP trap rules (built-in and custom), listed in that
-tab below the syslog rules, as their own alert family: see
+The rules are set up under **Monitoring > Configure > Rules** (Kind **Syslog rules**,
+`/monitoring/configure?kind=syslog`), each with its open alerts. The
+same engine runs the SNMP trap rules (built-in and custom), listed there
+under Kind **Trap rules**, as their own alert family: see
 [SNMP Traps](snmp-traps.md). A Cisco syslog message sent as an SNMP trap
 goes through the syslog rules too (see
 [below](#cisco-syslog-messages-sent-as-snmp-traps)).
@@ -229,6 +230,8 @@ Click **+ New Syslog Rule** and fill in:
 | **Severity** | Info, Warning or Critical |
 | **Matches to raise** / **Within (seconds)** | The threshold: 1 raises on every match |
 | **Auto-resolve (min, 0 = off)** | Resolve after this long without a new match; 0 waits for a clear message |
+| **Scope: Group** / **Scope: Device** | Optional: raise only for the devices of that inventory group, or that one device (see [Scope and channels](#scope-and-channels)) |
+| **Notification Channels** | Optional: where its alerts go |
 
 Regex patterns run on RE2: matching takes time linear in the message, and
 lookarounds and backreferences are refused when the rule is saved. A group
@@ -251,11 +254,34 @@ needs **monitoring**), `POST` (create), `PUT /{id}` and `DELETE /{id}`
 **monitoring.write** and are audit logged. A user limited to selected
 inventory groups can read the rules but not change them.
 
+### Scope and channels
+
+Every syslog rule, built-in or custom, applies to every device unless it
+has a scope, and sends its alerts to the default channels unless it names
+channels:
+
+- **Scope.** One inventory group (`group_id`) or one device (`host_id`,
+  which overrides a group). A message from any other device does not raise
+  the rule's alert. A removed device or group leaves the rule matching no
+  device; it never widens it to all of them.
+- **Channels** (`channel_ids`). The rule's alerts, and their recovery and
+  escalation notices, go to these [notification channels](alert-notification-channels.md#routing)
+  instead of the default ones; [routing rules](alert-notification-channels.md#routing-rules)
+  can add more. A channel that is deleted is dropped from the rule when it
+  is next saved.
+
+A custom rule takes them in its editor (API: the same fields on `POST` and
+`PUT`; a `PUT` that leaves them out keeps them, `null` clears the scope). A
+built-in rule takes them from **Scope** on its row, or
+`PATCH /builtin/{key}` with `host_id`, `group_id` and `channel_ids` beside
+`enabled` and `severity` (a field left out keeps its value). The rule's row
+shows its scope and how many channels it names.
+
 ## Checking the rules against received traffic
 
 The built-in patterns follow the vendors' documentation; your devices may
 log other forms. The **Received messages** section of **Monitoring >
-Configure > Syslog Rules** shows what the rules did with the syslog
+Configure > Rules** (Kind **Syslog rules**) shows what the rules did with the syslog
 messages received in the last 24 hours (or up to 7 days):
 
 - **Matches per rule**: for each rule that matched at least once, how many
@@ -531,7 +557,7 @@ The recommended order:
    (and the TCP listener for devices that cannot send TLS).
 2. Move devices to TCP or TLS, one platform at a time.
 3. Watch the transport counts in **Received messages** (Monitoring >
-   Configure > Syslog Rules): it shows how many messages of inventory
+   Configure > Rules, Kind Syslog rules): it shows how many messages of inventory
    hosts arrived over each transport and how many hosts still send UDP.
 4. When no host you rely on sends UDP, turn **Act on UDP messages** off.
 
@@ -662,7 +688,7 @@ with `logging source-interface` on Cisco IOS.
   temperature, HA, Cisco FTD, IOS XR and Catalyst 4500 forms, were written
   from the vendors' log message references and checked against invented
   samples only. **Received messages** under Monitoring > Configure >
-  Syslog Rules shows whether your devices' messages match them (a **Tag
+  Rules (Kind Syslog rules) shows whether your devices' messages match them (a **Tag
   of** row means a known tag whose text did not match).
 - **Fortinet FortiOS**: the FortiOS Log Message Reference lists each log
   id with its `logdesc` and fields but not the text of its `msg`, so the

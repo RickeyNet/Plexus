@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
 
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
@@ -9,7 +8,6 @@ import { BarChart, TimeSeriesChart } from '@/lib/echart';
 import { useHostOptions } from '@/api/inventory';
 import {
   FLOW_RANGES,
-  FlowApplication,
   FlowConversation,
   FlowExporter,
   FlowStatus,
@@ -28,17 +26,24 @@ import { useTimeRange } from '@/lib/timeRange-context';
 import { clampPreset, toHours } from '@/lib/timeRangeMap';
 import { usePathTab } from '@/lib/usePathTab';
 
+import { FlowApplicationsTable } from './FlowApplicationsTable';
 import { FlowAsnAttribution, FlowTalkerAddress } from './FlowAsnDetails';
+import { AsView, CustomApplicationsCard, DscpView, FlowAlertRulesView } from './FlowDepthViews';
 import { formatBytes } from './formatting';
+import { DeviceLink } from '@/components/DeviceLink';
+import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
 
-type Tab = 'talkers' | 'applications' | 'conversations' | 'timeline' | 'exporters';
+type Tab = 'talkers' | 'applications' | 'conversations' | 'qos' | 'as' | 'timeline' | 'exporters' | 'alerts';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'talkers', label: 'Top Talkers' },
   { key: 'applications', label: 'Top Applications' },
   { key: 'conversations', label: 'Conversations' },
+  { key: 'qos', label: 'DSCP' },
+  { key: 'as', label: 'AS' },
   { key: 'timeline', label: 'Timeline' },
   { key: 'exporters', label: 'Exporters' },
+  { key: 'alerts', label: 'Alerts' },
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
 
@@ -49,7 +54,15 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   },
   applications: {
     title: 'Top Applications',
-    text: 'Traffic broken down by destination port + IP protocol. Well-known ports are mapped to service names (HTTP, SSH, etc.).',
+    text: 'Traffic by application: the name the exporter sends in its options data (NBAR and similar), else a custom application you define for a port range, else the destination port and protocol (well-known ports by service name).',
+  },
+  qos: {
+    title: 'Traffic by DSCP',
+    text: 'Traffic by the DSCP class marked on the packets (EF, AF41, CS0 and so on), to check that voice and video are marked as the QoS policy expects.',
+  },
+  as: {
+    title: 'Traffic by AS',
+    text: 'Traffic by the source and destination autonomous system numbers the exporter recorded (from its BGP table). 0 means none: local traffic, or an exporter that does not record AS numbers.',
   },
   conversations: {
     title: 'Top Conversations',
@@ -61,13 +74,17 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   },
   exporters: {
     title: 'Flow Exporters',
-    text: 'Devices that have sent flow records to the collector. Shows protocol (NetFlow / sFlow), packet count, sampling rate, and last-seen time.',
+    text: 'Devices that have sent flow records to the collector. Shows protocol (NetFlow / sFlow), packet count, sampling rate (from sFlow samples, NetFlow v9 / IPFIX sampler options or the v5 header; sampled traffic is scaled up by it), and last-seen time.',
+  },
+  alerts: {
+    title: 'Flow alerts',
+    text: 'Threshold alerts on a talker, an application or an exporter interface: the rate of their flow records over a window, checked every minute. Admins add and remove rules.',
   },
 };
 
 export function TrafficAnalysis() {
   // The window comes from the shell's shared time bar (App.tsx shows it on
-  // this tab); flow endpoints stop at 7d, so a longer range is clamped.
+  // this tab); past the raw records the views read the hourly summaries.
   const { range } = useTimeRange();
   const flowRange = clampPreset(range, FLOW_RANGES);
   const hours = toHours(flowRange);
@@ -122,8 +139,11 @@ export function TrafficAnalysis() {
           {tab === 'talkers' && <TopTalkersView hours={hours} hostId={hostId} />}
           {tab === 'applications' && <ApplicationsView hours={hours} hostId={hostId} />}
           {tab === 'conversations' && <ConversationsView hours={hours} hostId={hostId} />}
+          {tab === 'qos' && <DscpView hours={hours} hostId={hostId} />}
+          {tab === 'as' && <AsView hours={hours} hostId={hostId} />}
           {tab === 'timeline' && <TimelineView hours={hours} hostId={hostId} />}
           {tab === 'exporters' && <ExportersView />}
+          {tab === 'alerts' && <FlowAlertRulesView hours={hours} />}
         </div>
 
         {status.error && !status.data && (
@@ -220,42 +240,25 @@ function TalkerSection({ query, what }: { query: QueryShape<FlowTalker>; what: s
 function ApplicationsView({ hours, hostId }: { hours: number; hostId: number | null }) {
   const apps = useFlowTopApplications({ hours, hostId });
 
+  let body;
   if (apps.error && !apps.data) {
-    return <QueryError what="top applications" query={apps} />;
+    body = <QueryError what="top applications" query={apps} />;
+  } else if (apps.isPending) {
+    body = <Skeleton />;
+  } else if ((apps.data ?? []).length === 0) {
+    body = <NoData />;
+  } else {
+    body = (
+      <div className="glass-card card">
+        <h4 style={{ margin: '0 0 0.5rem' }}>Top Applications by Traffic</h4>
+        <FlowApplicationsTable rows={(apps.data ?? []).slice(0, 15)} />
+      </div>
+    );
   }
-  if (apps.isPending) return <Skeleton />;
-  const rows = (apps.data ?? []).slice(0, 15);
-  if (rows.length === 0) return <NoData />;
-
-  const labelFor = (r: FlowApplication) =>
-    `${r.service_name || `port-${r.port}`} (${r.protocol_name || r.protocol})`;
-  const categories = rows.map(labelFor);
-  const values = rows.map((r) => r.total_bytes);
-
   return (
-    <div className="glass-card card">
-      <h4 style={{ margin: '0 0 0.5rem' }}>Top Applications by Traffic</h4>
-      <BarChart categories={categories} values={values} valueFormatter={formatBytes} rotateLabels={45} height={260} />
-      <table className="data-table table-sm" style={{ marginTop: '0.5rem' }}>
-        <thead>
-          <tr>
-            <th>Service</th>
-            <th style={{ textAlign: 'right' }}>Port</th>
-            <th>Proto</th>
-            <th style={{ textAlign: 'right' }}>Traffic</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={`${r.port}-${r.protocol}-${i}`}>
-              <td>{r.service_name || '-'}</td>
-              <td style={{ textAlign: 'right' }}>{r.port}</td>
-              <td>{r.protocol_name || String(r.protocol)}</td>
-              <td style={{ textAlign: 'right' }}>{formatBytes(r.total_bytes)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="stack">
+      {body}
+      <CustomApplicationsCard />
     </div>
   );
 }
@@ -306,6 +309,7 @@ function ConversationsView({ hours, hostId }: { hours: number; hostId: number | 
 // ── Timeline tab ────────────────────────────────────────────────────────────
 
 function TimelineView({ hours, hostId }: { hours: number; hostId: number | null }) {
+  const deviceName = useDeviceName(hostId);
   const timeline = useFlowTimeline({ hours, hostId });
 
   if (timeline.error && !timeline.data) {
@@ -335,10 +339,12 @@ function TimelineView({ hours, hostId }: { hours: number; hostId: number | null 
   return (
     <div className="glass-card card">
       <h4 style={{ margin: '0 0 0.5rem' }}>Traffic over time</h4>
-      <TimeSeriesChart series={series} area yAxisName="bps" height={320} />
+      <TimeSeriesChart series={series} downloadName={`Flow traffic ${deviceName}`} area yAxisName="bps" height={320} />
       <div className="text-muted" style={{ fontSize: '0.78rem', marginTop: '0.25rem' }}>
         Bucket size: {bucketMinutes} min. Bytes are normalised to bps assuming a full bucket
-        - the last bucket may underestimate if it hasn't closed yet.
+        - the last bucket may underestimate if it hasn't closed yet. Windows past the raw records
+        (48 hours by default) come from the hourly summaries, which keep each hour&apos;s busiest
+        groups per exporter.
       </div>
     </div>
   );
@@ -403,7 +409,7 @@ function ExportersView() {
               <td>
                 {r.hostname ? (
                   r.host_id ? (
-                    <Link to={`/devices/${r.host_id}`}>{r.hostname}</Link>
+                    <DeviceLink hostId={r.host_id} name={r.hostname} />
                   ) : (
                     r.hostname
                   )

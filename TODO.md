@@ -61,7 +61,7 @@ auditors review every tool with credentials, and medical devices have unique net
 
 ### P2 - Scale, Depth, and Enterprise Hardening
 
-- [ ] **Distributed polling agents** - add lightweight remote poller component that can be deployed at each hospital campus/building; pollers collect SNMP/flow/syslog locally and forward metrics to the central Plexus instance via authenticated API; central instance aggregates and presents unified view. *Why: hospital campuses span multiple buildings, sometimes across a city. A single central poller can't reach devices behind WAN links reliably, and bandwidth for SNMP across WAN is wasteful.* *Partly done 2026-11-30: remote pollers poll the SNMP and ping part of the monitoring poll of the groups and hosts assigned to them and send the results to central over an authenticated HTTPS API, stored and alerted on as central polls, with a poller offline alert (`docs/remote-pollers.md`). Still open: flow (NetFlow / sFlow / IPFIX), syslog and trap collection at the poller; SSH / CLI reads from the poller (VPN sessions, route tables, DHCP pools); hardware components, custom OIDs, wireless controllers and QoS for remotely polled hosts; synthetic probes and path tests from a poller; the topology / API vendor collectors at a poller; buffered results stored at their own poll time (central keeps only the newest per host).*
+- [ ] **Distributed polling agents** - add lightweight remote poller component that can be deployed at each hospital campus/building; pollers collect SNMP/flow/syslog locally and forward metrics to the central Plexus instance via authenticated API; central instance aggregates and presents unified view. *Why: hospital campuses span multiple buildings, sometimes across a city. A single central poller can't reach devices behind WAN links reliably, and bandwidth for SNMP across WAN is wasteful.* *Partly done 2026-11-30: remote pollers poll the SNMP and ping part of the monitoring poll of the groups and hosts assigned to them and send the results to central over an authenticated HTTPS API, stored and alerted on as central polls, with a poller offline alert (`docs/remote-pollers.md`). Flow, syslog (UDP) and trap relay at the poller and probes and path tests from a poller: done 2026-12-14 (MP-12). Still open: SSH / CLI reads from the poller (VPN sessions, route tables, DHCP pools); hardware components, wireless controllers and QoS for remotely polled hosts; the topology / API vendor collectors at a poller; buffered results stored at their own poll time (central keeps only the newest per host).*
 - [ ] **HashiCorp Vault / external secrets integration** - add pluggable credential backend supporting HashiCorp Vault (KV v2), Azure Key Vault, and AWS Secrets Manager; rotate credentials on schedule; remove local Fernet-encrypted storage as default for production deployments. *Why: auditors will scrutinize how network device credentials (enable secrets, SNMP community strings) are stored. An external vault with rotation and access logging is the expected answer in regulated environments.*
 - [ ] **Service-level SLA dashboards** - add ability to define logical services (e.g., "Epic EHR network path," "PACS imaging backbone," "nurse call system") composed of multiple devices/interfaces; calculate and display service-level availability, latency, and packet loss; alert on service degradation, not just individual device failure. *Why: hospital leadership doesn't think in devices - they think in clinical services. "Is Epic reachable?" matters more than "is switch 3 in building B up?"* *Partly done 2026-11-30: services of hosts, interfaces and synthetic probes with required members and redundancy groups, a status evaluated on the server, persisted status periods, time-weighted uptime, probe latency and loss, a daily uptime series, an SLA per service and `service_down` / `service_degraded` / `sla_uptime` / `sla_latency` alerts (`docs/service-monitoring.md`). Still open: service alerts have no inventory host, so they are not on the Alerts tab (`monitoring_alerts.host_id` is NOT NULL) and send no recovery notification; latency and loss come from probe members only (not the poll's response times of host members); API-collected entities (Meraki, Cato, AWS, Azure links) cannot be members yet; no packet loss SLA target; the dashboard has no service panel.*
 - [ ] **Biomedical device profiles and safe polling defaults** - add device classification tags (IT infrastructure, biomedical, IoT, building management); ship default profiles for common medical device vendors (GE Healthcare, Philips, Siemens Healthineers, Baxter) with conservative polling intervals and limited OID sets; warn when adding biomedical devices to aggressive polling groups. *Why: biomedical devices run safety-critical firmware. Aggressive SNMP walks can cause IV pump communication drops or imaging system reboots. This is a patient-safety issue, not just an IT concern.*
@@ -98,11 +98,11 @@ auditors review every tool with credentials, and medical devices have unique net
   - [x] Phase 3 - `SecurityPostureRule` (six sub-checks: SNMPv2, default community, telnet, http, weak password, no AAA).
   - [x] Phase 4 - grouped/filterable findings UI (category sections + severity chips).
   - [x] Phase 5 - **scheduled runs** - the Phase-1 commit message claimed `audit_runs.schedule_id` already existed but it actually didn't, so migration 0043 lands both the column and a new `audit_schedules` table (`id`, `name`, `schedule`, `enabled`, `last_run_at`, `created_by`, `created_at`, `updated_at`) with a `(enabled, last_run_at)` index. Cadence strings reuse `reporting._parse_schedule_interval_seconds` exactly (`@hourly`/`@daily`/`@weekly`/`@monthly` or `N[s|m|h|d|w]`) - if the grammar drifts in one place a future ruff/tsc run will notice but the audit-side validator imports the parser directly so they can't diverge in practice. The existing `_audit_run_loop` is extended with a `_enqueue_due_scheduled_runs()` sweep that runs *before* the queue-claim each tick: it walks `audit_schedules`, filters with `_is_schedule_due` (enabled + parseable cadence + interval elapsed since `last_run_at`, or never-ran), advances `last_run_at` *before* enqueueing the run so a backed-up queue or slow execution can't double-fire the same schedule the next tick, and inserts an `audit_runs` row with `status='queued'`, `trigger='scheduled'`, `schedule_id=<id>`. The existing `_claim_queued_run` picks the row up unchanged - one execution path serves both manual and scheduled triggers. `_create_run` and `run_audit` grew an optional `schedule_id` parameter so the sync `POST /api/audit/runs` path can also stamp scheduled-trigger linkage if a future caller wants it. The schedule-sweep exception path is its own try/except inside the loop so a broken schedule row (e.g., malformed cadence after a manual DB edit) doesn't tank the queue-claim that runs the next line down. New endpoints: `GET /api/audit/schedules`, `GET /api/audit/schedules/{id}`, `POST /api/audit/schedules` (validates name length + cadence parseability), `PUT /api/audit/schedules/{id}` (validates the effective post-merge state, not just the deltas, so a partial PUT can't end up with a half-valid row), `DELETE /api/audit/schedules/{id}`, and `POST /api/audit/schedules/{id}/run-now` (inserts a queued row stamped with the schedule's id immediately, no cadence wait). `list_audit_runs` now also returns `schedule_id` so the runs grid can label scheduled rows. Frontend Audit page gains a Schedules card above Recent Runs: list with name / cadence / enabled badge / last-run / row actions (Run now / Pause-Resume / Edit / Delete), and an inline editor modal with name input, cadence-preset chips (Hourly / 6h / Daily / Weekly) plus a free-form cadence input for arbitrary `N[s|m|h|d|w]` values and an Enabled checkbox; the cadence input shows a hint line that doubles as a contract spec for the backend grammar. Pause/Resume is a single-field PUT so toggling a schedule off doesn't require typing the cadence again. 16-test coverage in `tests/test_audit_schedules.py` covering migration shape (audit_schedules columns + audit_runs.schedule_id), CRUD round-trip including partial-update semantics, all six `_is_schedule_due` branches (never-ran / interval-elapsed / interval-recent / disabled / unparseable / empty), the sweep happy path (one queued row with correct trigger + schedule_id, last_run_at advances, second immediate sweep is a no-op), the sweep disabled-skip path, end-to-end queue handoff (sweep → `_claim_queued_run` returns the right id and preserves schedule linkage on status flip), the explicit run-now path also stamps schedule_id, and the payload validator covering empty-name reject / unparseable-cadence reject / empty-cadence allow (paused / draft mode). Full sweep clean: 16 schedule tests + 9 audit-chain + 18 reporting (network-docs + IPAM) = 43 passed in 3.3s; ruff clean on the touched files; React `tsc --noEmit` clean.
-  - [ ] Phase 6 - **finding overrides** - `audit_rule_overrides` table exists but nothing reads/writes it. Add per-host mute / accept-risk / expiry, and have the engine filter overridden findings out of the report (still log them as suppressed so the count is auditable). Without this, a single chronic false positive pollutes every scheduled run forever.
+  - [x] Phase 6 - **finding overrides** - built: `audit_rule_overrides` is read and written (`/api/audit/overrides`, `netcontrol/routes/audit.py`), per host or global, mute or accept-risk, with an expiry; a run filters overridden findings out and keeps their counts (`suppressed_total`, by rule and by mode); the Audit page lists, adds and deletes overrides; `tests/test_audit_overrides.py`.
   - [ ] Phase 7 - **PDF/CSV export** - per-run export so findings can be handed to auditors as a compliance artifact. PDF should group by category + severity (matching the UI). Reuse the existing report-rendering machinery.
   - [ ] Phase 8 - **per-host drill-down** - new `/audit/host/:id` route showing every finding for one device across runs, with a sparkline of severity counts over time. Pure frontend on top of `findings?host_id=…`.
   - [ ] Phase 9 - **trending charts** - "findings count by severity over the last 30 days" panel on the `/audit` page, sourced from the existing `audit_runs` rows. Pairs with Phase 5 so scheduled runs actually produce a meaningful series.
-  - [ ] Phase 10 - **`config_templates` Jinja2 golden config** - the table is reserved for v2; build it out so `ConfigDriftRule` can compare a device against a templated baseline-by-role instead of one frozen capture per host. Lets the rule meaningfully grade a fleet that doesn't have hand-captured baselines yet.
+  - [ ] Phase 10 - **audit drift against the intended configuration** - the Jinja2 templates are built (`config_templates`, intended configuration: `docs/intended-config.md`). Left: `ConfigDriftRule` (`netcontrol/routes/audit.py`) still grades a host only against its captured baseline; a host with an intended configuration should be graded against that, so a fleet without hand-captured baselines is graded.
 
 ### SNMP Trap & Syslog Coverage Gaps (2026-11-23 review)
 
@@ -132,17 +132,32 @@ Found by comparing the built-in syslog rules (`netcontrol/syslog_rules.py`: link
 - [x] **TLS/SSL certificate expiry monitoring** - discover and track certificates on network device management interfaces (HTTPS, VPN PKI, RADIUS server certs); alert N days before expiry; display certificate chain details, issuer, and key strength; support manual certificate inventory entries for non-SNMP-discoverable certs. *Why: expired certificates cause VPN outages, management access failures, and 802.1X authentication breakdowns. Certificate expiry is one of the most common preventable outage causes in enterprise networks.* *Done 2026-11-30: scheduled TLS handshake to every inventory host's management address on configurable ports, chain, issuer, key and signature, trust, self-signed and name match, change history, expiry / weak / changed alerts, manual entries, the OPNsense certificates in the same list (`docs/certificate-monitoring.md`).*
 - [ ] **VPN PKI and RADIUS server certificates** - read the certificates no TLS handshake to the management address reaches: IKE (VPN PKI) certificates and trustpoints (for example over SSH or SNMP on Cisco), RADIUS / 802.1X EAP server certificates, cloud certificate stores (AWS Certificate Manager, Azure Key Vault) and FMC / FDM internal certificates. They are manual entries in the certificate inventory today. *Why: the TODO above asked for them and the handshake check cannot see them.*
 - [ ] **Power and environmental monitoring** - poll UPS status (battery charge, load, time remaining), PDU per-outlet power draw, and environmental sensors (temperature, humidity) via SNMP (RFC 3433 Entity Sensor MIB, APC PowerNet MIB, Liebert/Vertiv MIBs); alert on battery low, over-temperature, or humidity threshold violations; display environmental data in device detail and facility overview dashboards. *Why: network outages caused by power failures, overheating IDFs, or humidity damage are preventable with proactive environmental monitoring. Especially critical in data centers and remote sites without on-site staff.*
-- [ ] **Wireless: rogue APs, interference and AP map** - AP state, clients and channel utilization of Cisco WLC / Catalyst 9800 and ArubaOS controllers (SNMP) and Meraki MR (API) are monitored with AP down, busy channel and crowded AP alerts (Monitoring > Wireless, `docs/monitoring.md#wireless-access-points`). Still open: rogue AP detection and alerts, interference levels (Meraki non-Wi-Fi utilization is read, not alerted), an AP map overlay on the topology, Aruba Instant / Central, and a check against a live 9800. *Why: campus and hospital networks run heavy wireless. Wireless problems are the #1 helpdesk complaint category. Having wired and wireless visibility in one tool eliminates swivel-chair monitoring between platforms.*
+- [ ] **Wireless: rogue APs, interference and AP map** - AP state, clients and channel utilization of Cisco WLC / Catalyst 9800 and ArubaOS controllers (SNMP) and Meraki MR (API) are monitored with AP down, busy channel and crowded AP alerts (Monitoring > Devices > Wireless, `docs/monitoring.md#wireless-access-points`). Still open: rogue AP detection and alerts, interference levels (Meraki non-Wi-Fi utilization is read, not alerted), an AP map overlay on the topology, Aruba Instant / Central, and a check against a live 9800. *Why: campus and hospital networks run heavy wireless. Wireless problems are the #1 helpdesk complaint category. Having wired and wireless visibility in one tool eliminates swivel-chair monitoring between platforms.*
 - [ ] **DNS/DHCP scope monitoring** - remaining: DHCP lease churn (leases handed out per hour, a spike as a signal); ISC DHCP, Windows DHCP and Infoblox servers that are neither inventory hosts nor added under IPAM > DHCP; Cato site pool usage (the API has no lease counter); Fortinet, Juniper and Meraki switch DHCP servers; NX-OS / ASA `show dhcpd`. *Done 2026-11-30: DHCP pool utilization of Cisco IOS / IOS XE hosts (CLI in the poll), Meraki appliances, OPNsense ranges and IPAM DHCP servers, with history, exhaustion alerts (thresholds, free floor, hysteresis) and Monitoring > Capacity / device page views (`docs/monitoring.md#dhcp-pool-utilization`). DNS resolution latency and failures are the DNS synthetic probes (`docs/service-monitoring.md`).* *Why: DHCP exhaustion causes mysterious "can't connect" tickets. DNS failures cascade into application outages. Both are critical infrastructure that most NMS tools ignore.*
-- [ ] **Network path testing (traceroute/MTR as a service)** - run scheduled or on-demand traceroute/MTR between monitored endpoints; store hop-by-hop results over time; alert on path changes, new asymmetric routing, or latency increases at specific hops; display path overlay on topology map. *Why: "the network is slow" is the hardest complaint to troubleshoot. Stored traceroute history shows exactly when and where a path changed, turning a 2-hour investigation into a 2-minute lookup.* *Partly done 2026-11-30: path tests (`docs/path-tests.md`) run a scheduled or on-demand `icmp` / `udp` traceroute from the Plexus server, store every run with its hops (named after the inventory host that owns each address), confirm a path change over two runs and alert on an unreachable destination, a path change and the destination round trip time. Still open: runs only from the central server (no device-sourced traceroute, no path between two monitored endpoints); no asymmetric routing detection; no per-hop latency or loss alert; no path overlay on the topology map; alerts of a test with no inventory host do not appear on the Alerts tab and are not resolved, because `monitoring_alerts.host_id` is NOT NULL; no MTR-style continuous runs; no reverse DNS names for hops; Linux only (unprivileged ICMP datagram and UDP sockets; an `icmp` test needs the Plexus group inside `net.ipv4.ping_group_range`); the IPv6 engine path was not checked on a real network.*
-- [ ] **Synthetic monitoring probes** - schedule HTTP, ICMP, DNS, and TCP port checks from Plexus to critical endpoints (EHR portals, imaging servers, cloud services, VPN concentrators); measure reachability, latency, and certificate expiry from the network's perspective; integrate results into SLA dashboards. *Why: SNMP tells you the switch is up. Synthetic probes tell you the service behind the switch is actually reachable and responding. The distinction matters when troubleshooting application complaints.* *Partly done 2026-11-30: scheduled HTTP, TCP (with TLS), DNS and ICMP probes from the Plexus server, guarded by the outbound address check, with stored checks, daily rollups, certificate expiry, `probe_down` / `probe_latency` / `probe_cert_expiry` alerts and services that use them (`docs/service-monitoring.md`). Still open: alerts of a probe with no inventory host are not on the Alerts tab (`monitoring_alerts.host_id` is NOT NULL) and send no recovery notification; probes run from the central server only (no remote pollers); no HTTP authentication headers, custom headers or POST bodies; no DNSSEC or answer comparison beyond "contains"; the TLS certificate of a TCP or https target is read but its chain and name are only checked when `verify_tls` is on; no jitter.*
+- [ ] **Network path testing (traceroute/MTR as a service)** - run scheduled or on-demand traceroute/MTR between monitored endpoints; store hop-by-hop results over time; alert on path changes, new asymmetric routing, or latency increases at specific hops; display path overlay on topology map. *Why: "the network is slow" is the hardest complaint to troubleshoot. Stored traceroute history shows exactly when and where a path changed, turning a 2-hour investigation into a 2-minute lookup.* *Partly done 2026-11-30: path tests (`docs/path-tests.md`) run a scheduled or on-demand `icmp` / `udp` traceroute from the Plexus server, store every run with its hops (named after the inventory host that owns each address), confirm a path change over two runs and alert on an unreachable destination, a path change and the destination round trip time. Still open: runs only from the central server (no device-sourced traceroute, no path between two monitored endpoints); no asymmetric routing detection; no per-hop latency or loss alert; (path overlay on the topology map: done 2026-12-15, MP-06); no MTR-style continuous runs; no reverse DNS names for hops; Linux only (unprivileged ICMP datagram and UDP sockets; an `icmp` test needs the Plexus group inside `net.ipv4.ping_group_range`); the IPv6 engine path was not checked on a real network.*
+- [ ] **Synthetic monitoring probes** - schedule HTTP, ICMP, DNS, and TCP port checks from Plexus to critical endpoints (EHR portals, imaging servers, cloud services, VPN concentrators); measure reachability, latency, and certificate expiry from the network's perspective; integrate results into SLA dashboards. *Why: SNMP tells you the switch is up. Synthetic probes tell you the service behind the switch is actually reachable and responding. The distinction matters when troubleshooting application complaints.* *Partly done 2026-11-30: scheduled HTTP, TCP (with TLS), DNS and ICMP probes from the Plexus server, guarded by the outbound address check, with stored checks, daily rollups, certificate expiry, `probe_down` / `probe_latency` / `probe_cert_expiry` alerts and services that use them (`docs/service-monitoring.md`). Still open: probes run from the central server only (no remote pollers); no HTTP authentication headers, custom headers or POST bodies; no DNSSEC or answer comparison beyond "contains"; the TLS certificate of a TCP or https target is read but its chain and name are only checked when `verify_tls` is on; no jitter.*
 
 ### Later - Advanced Analytics
 
 - [ ] **Network path failure simulation (what-if analysis)** - model the impact of link, device, or circuit failures using discovered topology and routing data; answer "what happens if this link goes down?" by computing alternate paths and identifying single points of failure; display affected services and expected failover paths; support batch simulation for resilience audits. *Why: resilience testing today means pulling cables in maintenance windows. Simulation using live topology data lets operators validate redundancy designs without risking production traffic.*
-- [ ] **Alert lifecycle follow-ups (2026-11-30)** - baseline deviation alerts do not resolve when the value is back in its band (`check_baseline_deviation` answers the same for "in band" and "no baseline for this hour"; `baseline_alerting.py` reads the rule cooldown and does not use it); the SLA alerts of API-collected entities (`topology_sla.py`) do not resolve when the target is met; `resolve_security_event_alerts` is a third copy of the resolve statement; `_counter_delta` exists in both `metrics_engine.py` and `routes/topology.py`; `/api/metrics/names` and the metric pickers of graph templates and dashboards do not list `custom_<metric_name>` metrics; the alert rule `consecutive` count and the custom OID counter readings are per server process; the health checks' empty-table memory is not saved, so a check that merges an empty table with another raises and resolves nothing for three polls after a restart. *Why: the same rule for every alert source, and one copy of each helper.*
+- [ ] **Alert lifecycle follow-ups (2026-11-30)** - (narrowed 2026-12-12 by MC-16: baseline deviation and integration-entity SLA alerts resolve, one resolve statement, one `_counter_delta`.) Left: `/api/metrics/names` and the metric pickers of graph templates and dashboards do not list `custom_<metric_name>` metrics; the alert rule `consecutive` count and the custom OID counter readings are per server process; the health checks' empty-table memory is not saved, so a check that merges an empty table with another raises and resolves nothing for three polls after a restart; an SLA alert of an integration entity with no inventory device goes straight to the notification channels (`deliver_alert` without a subject), so it is not listed and its recovery sends nothing. *Why: the same rule for every alert source, and one copy of each helper.*
 - [ ] **Interface alert follow-ups (2026-11-30)** - per-interface rules and critical interfaces cover SNMP-polled inventory hosts only: the API-collected entities (Meraki ports and uplinks, Cato links, AWS / Azure network interfaces) have no per-interface rule metrics; an interface critical only through its neighbor link raises nothing when it leaves the interface table (the neighbor table may spell a port the table does not have); critical interface and interface alerts are not tied to a down neighbor host (`host_down` root cause); the per-interface streaks are kept in memory, so `consecutive` starts again after a restart; a new CDP / LLDP link is seen by the automatic mode only when the 5-minute cache expires; no per-interface baseline or percentile metric (only the rate of the last poll interval).
 - [ ] **User-defined alert correlation rules** - allow operators to define correlation rules (e.g., "if interface X goes down AND BGP peer Y drops within 5 minutes, create single incident instead of two alerts"); support suppression (child alerts suppressed when parent device is down) and deduplication windows. *Why: alert fatigue kills operational effectiveness. A single link failure can generate 50+ alerts across dependent devices. Correlation reduces noise so operators focus on root cause, not symptoms.* *Partly done 2026-11-30: a down host is one `host_down` alert on the root cause and quiet `host_unreachable` rows for the hosts behind it, from the stored CDP / LLDP / MAC-table links (`docs/monitoring.md#host-down-and-unreachable-hosts`). Done 2026-11-30 too: manual "depends on" parents of a host and of a group; root cause for API-collected entities over each vendor's hierarchy and the inventory host matched to an entity; the neighbors' routing / interface alerts tied to a dead device's host down alert in the alert correlation (`docs/monitoring.md#down-root-cause-of-collected-entities`). Still open: user-defined correlation rules; a host whose poll raises or times out keeps its last availability state; the vendor relations the snapshots do not hold (Known gap 12 of `docs/vendor-monitoring-coverage.md`).*
+
+---
+
+## Monitoring Parity Backlog (2026-12-12, from MC-22)
+
+MP-01 to MP-65 are done and moved to `DONE.md`, each with its `Done` note and
+`Left:`. Left over from them is named in those notes. What follows is not queued.
+
+### Not queued
+
+- [ ] **MP-66 [L each]: Vendor deep views** - F5, Cisco Catalyst SD-WAN,
+  ACI, Nexus vPC, Arista MLAG, ASA / FTD rule hit counts. Needs a choice of
+  vendor and its API reference first.
+- [ ] **MP-67 [S / L]: Time zone and languages** - a per-user time zone or
+  UTC switch (small); translated text (large, needs a decision).
 
 ---
 
@@ -170,7 +185,7 @@ Found by comparing the built-in syslog rules (`netcontrol/syslog_rules.py`: link
 
 ### Now - Operations Team Essentials
 
-- [ ] **Topology export (Visio/draw.io/SVG)** - export discovered network topology as editable diagrams in Visio (vsdx), draw.io (XML), and SVG formats; include device metadata (model, IP, role), link labels (speed, utilization), and VLAN annotations; support filtered exports (single group, single site, L2-only, L3-only). *Why: network teams live in Visio diagrams for documentation, presentations, and change planning. Auto-generated editable diagrams from live discovery data save hours of manual drawing and stay current with the actual network state.*
+- [ ] **Topology export (Visio, richer diagrams)** - built: the Topology page exports PNG, SVG and JSON (`pages/Topology/exporters.ts`), and the network documentation report saves an SVG and a draw.io diagram of one group (`netcontrol/routes/reporting.py`). Left: Visio (vsdx); device metadata (model, IP, role) and link labels (speed, utilization) in the exported diagrams; VLAN annotations; filtered exports by site, L2 only and L3 only. *Why: network teams live in Visio diagrams for documentation, presentations, and change planning. Auto-generated editable diagrams from live discovery data save hours of manual drawing and stay current with the actual network state.*
 - [ ] **NOC wall dashboard mode** - add full-screen, auto-rotating dashboard view optimized for large displays; show critical alerts, topology status, top talkers, and SLA summary; auto-refresh with configurable rotation interval; no interaction needed; support multiple display profiles (network ops, security, executive). *Why: every NOC has wall-mounted displays. If Plexus can't fill them, operators will keep their old tool running alongside Plexus just for the wall view. First-class NOC display support drives adoption.*
 - [ ] **Device and interface annotation notes** - let operators attach timestamped notes, ticket references, or "known issue" tags to devices and interfaces; display notes in inventory, topology, and device detail views; support filtering by annotation (e.g., "show all devices tagged 'pending-RMA'"). *Why: institutional knowledge lives in operators' heads and sticky notes. Structured annotations in the NMS make that knowledge searchable and persistent across shifts and staff turnover.*
 - [ ] **Shift handoff / operations log** - add structured log where NOC operators record events, actions taken, escalations, and pending items per shift; timestamped and searchable; link entries to devices, alerts, and jobs; support shift templates and handoff acknowledgment. *Why: shift handoff is where information gets lost. A structured ops log ensures the next shift knows what happened, what's in progress, and what needs attention. Reduces repeat troubleshooting and missed follow-ups.*
@@ -265,12 +280,11 @@ migration completed and the legacy files were deleted).
 Detailed security findings and remediation tracking are maintained privately.
 Their absence from this roadmap does not mean that every finding is resolved.
 
-- [ ] **Chart-axis timestamp shift** - `InterfaceTab`/`DeviceDetail` feed raw
-  naive-UTC strings into the time-series chart's `time:` field; the chart parses
-  them internally as local time, so axis/hover labels are offset. Series are
-  internally consistent (relative positions correct), so this is labels-only.
-  Fix means normalizing at the chart boundary (or teaching the chart wrapper to
-  parse backend timestamps) - touches many chart callers, so deferred.
+- [x] **Chart-axis timestamp shift** - fixed at the chart boundary: the
+  time-series chart turns every point and marker time into an instant with
+  `chartTime` (`lib/chartLayout.ts`, `parseBackendDate`: a naive server time
+  is UTC), so the axis and hover labels are local time for every caller;
+  `lib/chartLayout.test.ts`. No other chart has a time axis.
 - [ ] **Silent frontend mutation-failure feedback** - several destructive/bulk
   actions swallow errors with no UI feedback (Lab delete/destroy/remove, Drift
   bulk accept/resolve-all, CustomDashboards delete, ErrorTrending ack/resolve,
@@ -306,13 +320,7 @@ per-page **H** items.
 ### Dashboard
 
 - [ ] **L: Dashboards list** — delete button nested inside a link (`CustomDashboards.tsx:78`); switcher duplicates Manage; time-range bar shown where nothing is time-based.
-- [ ] **L: Device Health hostnames do not link to the device; Active Alerts stops at 20 with no "view all"**.
 - [ ] **L: Panel modal** — metric is free text; width/height snap back when cleared (`PanelModal.tsx:143`).
-
-### Monitoring
-
-- [ ] **M: SLA tab** — Trends shows only the first host; MTTR/MTTD shown twice (`SlaTab.tsx:233`).
-- [ ] **M: Suppressions accept an end before the start; Scheduled and Expired look the same** (`SuppressionsTab.tsx:105`).
 
 ### DeviceDetail
 
@@ -407,6 +415,7 @@ per-page **H** items.
 - [x] **L: Circuit create and edit forms differ** (`CircuitFormModal.tsx:95`, `:186`).
 - [x] **L: Code and JSON boxes use a proportional font while prose fields get monospace** (`Compliance/ProfileModals.tsx:410`, `RiskAnalysis/NewAnalysisModal.tsx:149`).
 - [ ] **L: Number fields snap back to a default when cleared** (`Compliance/ProfileModals.tsx:305`, `Software/SettingsModal.tsx:81`, `Reports/GenerateReportTab.tsx:86`).
+- [x] **M: Topology map device icons are squeezed sideways.** Reported 2026-12-18: on the live map (`/topology`) a device's icon is drawn narrower than its shape inside the node circle (seen on a firewall: a tall, thin shield), after map changes of the past few weeks. Find the change (node image sizing in `pages/Topology/Topology.tsx`, the icon files' aspect ratio, the Tidy tree restyle) and keep each icon's own proportions at every zoom level and in the HTML export.
 
 ## Performance Audit (2026-11-25)
 
@@ -504,3 +513,147 @@ sampled, not read in full.
 - [x] `flow_type LIKE 'cloud_%'` did fall back to a sequential scan under a collation other than C, the default of the Postgres image (113 ms against 15 ms over 30 days of test rows). *Done: the cloud flow views match the three cloud flow types by equality (`routes/db/flows.py` `_CLOUD_FLOW_TYPES_SQL`).*
 - [x] `get_ipam_overview` took 5.7 s on 19,900 hosts, most of it a rescan of every host per duplicate address and an `ip_network` per host. *Done: 0.39 s, same output.* `get_auth_setting` costs about 0.3 ms a call and runs only for MCP tool calls (two reads) and GraphQL (one); not cached, since the setting writes do not all pass one place that could drop it.
 - [x] Trap BER decode ran on the loop per datagram (`netcontrol/routes/metrics_engine.py`): 0.9 ms for a v2c trap with 5 varbinds, 3.9 ms with 30, so a burst of 1,000 traps a second held the loop. *Done 2026-11-29: a decode budget on the loop (0.2 s of each second, `_TRAP_DECODE_BUDGET_SECONDS`); past it, a bounded backlog decoded by a one-worker spawn process pool (`executors.run_in_process("trap_decode")`, codec in `netcontrol/snmp_trap_codec.py`), drops counted (`trap_decode_dropped`); a trap at a full event queue is not decoded. Loop share at 1,000 v2c traps a second from many sources: 85-91% to 10-11%. Left: one worker handles about 1,000 small (about 250 thirty-varbind) traps a second and the rest is dropped and counted; the batch being decoded when the receiver stops is lost uncounted; while a backlog exists an SNMPv3 datagram of a source can be queued ahead of its earlier deferred v2c traps; the bounded backlog with a batch drain repeats the flow collector's decode queue (`flow_collector._drain_loop`).*
+
+## Topology map at 7,000 devices
+
+Measured 2026-12-17 on a scratch database: an invented map of 70 inventory
+groups of 100 devices each (2 core, 8 distribution, 90 access), 7,000 nodes
+and 13,859 discovered links, tidy layout, monitoring off. Browser: headless
+Edge 159, 1600x900 window, device pixel ratio 1, the live page served by the
+Vite dev server (vis-network runs the same code as in the built bundle). One
+machine, so read the times as ratios. A frame is one redraw of the map, timed
+from inside the page; pan is a 60-step mouse drag, zoom 30 wheel steps.
+"Zoomed in" is about 80 devices in view in both. The live map's canvas was
+1268x487, the export's 1310x848 (the export draws more pixels).
+
+| | Live map (`/topology`) | HTML export |
+|---|---|---|
+| Server response | `/api/topology`: 507 ms cold, 20 ms cached; 4.42 MB (210 kB gzip) | `/api/topology/export.html`: 9.0-16.4 s; 11.1 MB |
+| Page load to first map frame | 2.3-2.5 s (data in at 1.2-1.4 s) | 0.5 s after the file is read |
+| Load to map settled (no redraw for 2 s) | 4.0-4.1 s | 0.5 s |
+| Longest task while loading | 1.05-1.08 s | 0.32 s |
+| Frame while panning, whole map (median / p95) | 56-79 / 70-96 ms (13 fps) | 2.6 / 3.9 ms |
+| Frame while zooming, whole map | 77-83 / 93-103 ms (11 fps) | 2.3 / 7.3 ms |
+| Frame while panning, zoomed in | 22-24 / 27-29 ms | 1.2 / 1.7 ms |
+| Frame while zooming, zoomed in | 22 / 24-30 ms | 1.5 / 2.4 ms |
+| JS heap after load | 94 MB | 37 MB |
+
+The same fixes tried on the running page (patched from the test script, no
+product change), frame medians in ms:
+
+| Variant | Pan, whole map | Zoom, whole map | Pan, zoomed in | Zoom, zoomed in |
+|---|---|---|---|---|
+| As shipped | 78.9 | 78.4 | 22.2 | 22.1 |
+| Off-screen links skipped | 78.7 | 80.5 | 3.3 | 4.8 |
+| + nodes drawn as plain dots | 49.7 | 46.5 | 3.1 | 4.3 |
+| + no links while moving (upper bound only) | 21.8 | 23.4 | 1.6 | 2.0 |
+
+### Causes
+
+1. **Every link is drawn on every frame, in view or not.** vis-network skips
+   nodes outside the view (`_drawNodes`,
+   `netcontrol/static/frontend/node_modules/vis-network/standalone/esm/vis-network.js:16562`)
+   but `_drawEdges` and `_drawArrows` (`:16607`, `:16623`) walk all 13,859
+   links, each time working out its style (`Edge.getFormattingValues`,
+   `getColor`, which parses the colour again) and its curve: the tidy layout
+   gives every link a `cubicBezier` or `curvedCW` curve
+   (`netcontrol/static/frontend/src/pages/Topology/Topology.tsx:977-984`).
+   Zoomed in, link drawing was about 70% of the profile; skipping the off-screen
+   ones took a frame from 22 ms to 3.3 ms. The export tests each link's box
+   against the view first (`netcontrol/integrations/meraki/viewer_template.html:549`, `:561`).
+2. **No lighter drawing when zoomed out.** At the whole-map scale (0.03)
+   every device is still a `circularImage` (`Topology.tsx:727-728`): a save,
+   clip, image draw and restore per node, 24% of the profile, and all links
+   are drawn although each is under a pixel wide. The export switches to
+   plain dots and leaves out the LAN links below scale 0.22
+   (`viewer_template.html:548`, `:557`, `:500-503`). Dots alone took the
+   whole-map frame from 79 ms to 50 ms.
+3. **vis-network has a per-node cost of its own.** With dots and no links,
+   7,000 nodes still took 22 ms a frame (style worked out per node per
+   frame, `vis-network.js:23778`, `:24037`) against 2.6 ms in the export.
+   Options cannot remove it: at that scale the map must draw the dots itself.
+4. **The first draw is one long task.** `renderGraph`
+   (`Topology.tsx:1028-1190`) works out the tidy tree, builds 7,000 vis
+   nodes and 13,859 edges and draws the first frame (160 ms) in one 1.05 s
+   task. 242 ms of it is `compareLabels` (`netcontrol/static/frontend/src/pages/Topology/layout.ts:161-166`):
+   `localeCompare` with options builds a new collator on every comparison.
+5. **The fit after loading costs 1.6 s.** The first fit is animated
+   (`Topology.tsx:1351`, 300 ms), and vis-network counts the animation in
+   frames, assuming 60 a second (`vis-network.js:39516`): 18-19 frames of
+   60-170 ms each before the map settles.
+6. **The export is slow on the server, not in the browser.** 8.0 s of its
+   9 s is the detail of each device read one host at a time
+   (`netcontrol/routes/meraki_topology.py:3490-3494`, `collected_sections`
+   in `netcontrol/integrations/meraki/enrich.py:81`: several queries per
+   host, 7,000 hosts in a row). The layout and page take under 1 s
+   (`graph_to_snapshot` 0.48 s, `render_topology_html` 0.23 s). The live
+   map's own API is not the bottleneck.
+
+### Reuse the export's drawing code?
+
+No, not the code; yes, its two ideas. `draw()` in `viewer_template.html`
+draws the export's own snapshot (kinds, site boxes, routes) and has its own
+hit testing, selection and search; the live page needs vis-network for
+dragging and pinning nodes, selection, tooltips, the hierarchical and physics
+layouts, the DataSet diffs of `networkSync.ts` and the Path Mode dimming.
+The template is a standalone file with no imports, so nothing can be shared
+as a module either. Bring its view test (skip what is off screen) and its
+zoomed-out level of detail (dots, no per-link styling) into the live map's
+renderer, a few dozen lines, as in the fixes below.
+
+### Fixes, in order (one change each)
+
+- [x] **Skip off-screen links.** For each new vis-network instance, replace
+  the renderer's `_drawEdges` and `_drawArrows` with the same loop that first
+  tests the link's box (its two ends, padded for the curve) against the view.
+  It is a private vis-network API: pin the version and cover it with a test.
+  Measured: zoomed-in frames 22 ms to 3.3 ms (pan), 22 to 4.8 ms (zoom).
+  Done 2026-12-17: `src/pages/Topology/edgeCulling.ts`, applied in
+  `networkSync.ts`; vis-network pinned to 10.1.5, and `edgeCulling.test.ts`
+  checks the installed copy still has the two loops. Pads the box by half the
+  link's span (curve), half its label width and 40 units. Same seed and
+  script, on the shipped page; "before" puts vis-network's own loops back on
+  the same instance, two rounds each, frame median / p95 in ms:
+
+  | | Pan, whole map | Zoom, whole map | Pan, zoomed in | Zoom, zoomed in |
+  |---|---|---|---|---|
+  | Before | 78.9-84.8 / 102-109 | 79.3-79.6 / 96-101 | 21.2-21.8 / 24-27 | 22.0-22.4 / 28-30 |
+  | After | 83.0-85.3 / 105-107 | 79.7-80.9 / 95-101 | 5.5-5.7 / 8-9 | 6.9-8.6 / 10-13 |
+
+  Zoomed in, 97-334 of 13,790 links are drawn a frame instead of all. The
+  whole map holds every link in view, so it is unchanged: the dots and
+  batched links below are its fixes. Screenshots with and without the patch
+  at nine views (three places, scales 0.25, 0.62, 1.5) match to within one
+  colour level on at most 36 pixels; selecting and dragging a node work.
+- [x] **Fit a large map without animation.** On the first draw of a map over
+  `LARGE_MAP_NODES`, call `fit` with no animation (`Topology.tsx:1351`).
+  Saves about 1.6 s before the map settles at 7,000 devices.
+  Done 2026-12-17: also covers a map over the link limit, and the fit after
+  a force or hierarchical layout. Same seed and script, three loads each;
+  "before" is the same tree with the animated fit put back:
+
+  | | Before | After |
+  |---|---|---|
+  | Page load to first map frame | 1.6-2.5 s | 1.7-2.2 s |
+  | Load to map settled (no redraw for 2 s) | 3.1-4.2 s | 2.0-2.6 s |
+  | Redraws while loading | 19 | 3 |
+
+  The first view is now the one the **Fit** button gives. The animated fit
+  ended zoomed in too far, with the bottom rows of devices outside the view.
+  A 200-device map still animates.
+- [ ] **One collator for label order.** `compareLabels` (`layout.ts:161`)
+  uses one shared `Intl.Collator({ numeric: true, sensitivity: 'base' })`.
+  About 240 ms off the 1.05 s first-draw task; same order.
+- [ ] **Dots when zoomed out.** On a large map below a scale threshold
+  (labels are not drawn there anyway), the renderer's node pass draws each
+  node as a filled circle in its status colour, batched by colour, and the
+  normal pass comes back above it. Measured with vis-network's own dots: 79
+  to 50 ms; drawing them directly removes the per-node cost of cause 3.
+- [ ] **Batched links when zoomed out.** Below the same threshold, draw the
+  links as straight segments, one path per colour, instead of one styled
+  curve each. Keeps the links on screen while moving (the choice noted at
+  `Topology.tsx:1118`) at a fraction of the cost; hiding them altogether
+  measured 50 to 22 ms, so expect close to that.
+- [ ] **Export: read device detail in bulk.** Replace the per-host
+  `collected_sections` loop with queries over all hosts at once (8.0 s of the
+  9 s export at 7,000 devices).

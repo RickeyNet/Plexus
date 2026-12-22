@@ -15,8 +15,10 @@ import {
 } from '@/api/software';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { toneColor } from '@/lib/severity';
+import { sourceUserError } from '@/lib/sourceUser';
 
 import {
+  checkedFromText,
   connectivityStatusLabel,
   connectivityTone,
   sourceAddressError,
@@ -131,8 +133,7 @@ export function ConnectivityResults({ report }: { report: ConnectivityReport }) 
     <div>
       <p className="text-muted" style={{ marginBottom: 4 }}>
         Checked {formatBackendDateTime(report.checked_at)}
-        {report.source_address ? ` from ${report.source_address}` : ' (no source address: path traces skipped)'}: {ok}{' '}
-        OK, {warn} with warnings, {fail} failed.
+        {checkedFromText(report)}: {ok} OK, {warn} with warnings, {fail} failed.
       </p>
       {report.sources.map((source) => (
         <SourceRow key={source.key} source={source} />
@@ -145,16 +146,19 @@ export function ConnectivityModal({ onClose }: Props) {
   const formId = useId();
   const settings = useSoftwareSettings(true);
   const check = useCheckSourceConnectivity();
-  // null until edited: the stored address shows until then (it may load after the dialog opens).
+  // null until edited: the stored address and user show until then (they may load after the dialog opens).
   const [draft, setDraft] = useState<string | null>(null);
+  const [userDraft, setUserDraft] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const address = draft ?? settings.data?.settings.connectivity_source_address ?? '';
+  const user = userDraft ?? settings.data?.settings.connectivity_source_user ?? '';
   const addressError = sourceAddressError(address);
+  const userError = sourceUserError(user);
 
   const run = () => {
     setTouched(true);
-    if (addressError) return;
-    check.mutate(address.trim());
+    if (addressError || userError) return;
+    check.mutate({ sourceAddress: address.trim(), sourceUser: user.trim() });
   };
 
   return (
@@ -196,6 +200,27 @@ export function ConnectivityModal({ onClose }: Props) {
             the traces.
           </div>
           <FieldError>{touched ? addressError : null}</FieldError>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${formId}-user`}>
+            User name (optional)
+          </label>
+          <input
+            id={`${formId}-user`}
+            className="form-input"
+            value={user}
+            placeholder="svc-plexus@example.com"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setUserDraft(e.target.value)}
+            aria-invalid={touched && !!userError}
+            aria-describedby={`${formId}-user-help`}
+          />
+          <div id={`${formId}-user-help`} className="form-help">
+            The identity the network knows the server&apos;s traffic by (a user&apos;s name or email as the firewalls know it, such as a Cato user or a User-ID name). Rules that
+            name users or user groups are decided for it; empty decides them by address only.
+          </div>
+          <FieldError>{touched ? userError : null}</FieldError>
         </div>
       </ModalForm>
       {check.isError && (

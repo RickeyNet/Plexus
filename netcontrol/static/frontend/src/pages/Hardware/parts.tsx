@@ -1,9 +1,9 @@
-import { Link } from 'react-router';
 
 import type { HardwareComponent, HardwareEvent } from '@/api/hardware';
 import { Badge } from '@/components/Badge';
 import { Dash } from '@/components/CatalogueParts';
 import { eventInfo, hardwareEventParts, statusInfo } from '@/lib/hardware';
+import { DeviceLink } from '@/components/DeviceLink';
 
 /** The component status pill: present, missing (not in the last read), removed. */
 export function ComponentStatusBadge({ status }: { status: string }) {
@@ -33,9 +33,7 @@ export function EventSentence({ event }: { event: HardwareEvent }) {
         typeof part === 'string' ? (
           <span key={i}>{part}</span>
         ) : part.hostId !== null ? (
-          <Link key={i} to={`/devices/${part.hostId}`}>
-            {part.hostname}
-          </Link>
+          <DeviceLink key={i} hostId={part.hostId} name={part.hostname} />
         ) : (
           <span key={i}>{part.hostname}</span>
         ),

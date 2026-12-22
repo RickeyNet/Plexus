@@ -203,7 +203,12 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             google_access=True,
             secondary=[{"rangeName": "pods", "ipCidrRange": "10.241.128.0/20"}],
         ),
-        _subnet("db", "prod-vpc", "10.241.20.0/24", google_access=True),
+        # A dual-stack subnet: an internal IPv6 range beside the primary one.
+        {
+            **_subnet("db", "prod-vpc", "10.241.20.0/24", google_access=True),
+            "stackType": "IPV4_IPV6",
+            "ipv6CidrRange": "2001:db8:241:20::/64",
+        },
         # The NAT range of the database service attachment.
         {**_subnet("psc-nat", "prod-vpc", "10.241.30.0/24"), "purpose": "PRIVATE_SERVICE_CONNECT"},
     ]

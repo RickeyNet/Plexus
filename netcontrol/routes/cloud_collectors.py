@@ -11,6 +11,7 @@ If SDK dependencies are unavailable, callers can fall back to sample mode.
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -462,6 +463,7 @@ _OPENSEARCH_DESCRIBE_MAX = 5
 AWS_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "subnets": ("Subnets", ("ec2:DescribeSubnets",)),
     "instances": ("EC2 instances", ("ec2:DescribeInstances",)),
+    "network_interfaces": ("Private addresses of every network interface", ("ec2:DescribeNetworkInterfaces",)),
     "customer_gateways": ("Customer gateways", ("ec2:DescribeCustomerGateways",)),
     "direct_connect_gateways": (
         "Direct Connect virtual interfaces and gateways",
@@ -503,7 +505,12 @@ AWS_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "msk_bootstrap_brokers": ("MSK bootstrap brokers", ("kafka:GetBootstrapBrokers",)),
     "msk_nodes": ("MSK broker addresses", ("kafka:ListNodes",)),
     "redshift_clusters": ("Redshift clusters", ("redshift:DescribeClusters",)),
+    "redshift_endpoints": ("Redshift-managed VPC endpoints", ("redshift:DescribeEndpointAccess",)),
     "redshift_serverless_workgroups": ("Redshift Serverless workgroups", ("redshift-serverless:ListWorkgroups",)),
+    "redshift_serverless_endpoints": (
+        "Redshift Serverless-managed VPC endpoints",
+        ("redshift-serverless:ListEndpointAccess",),
+    ),
     aws_link_metrics.SECTION: (aws_link_metrics.TITLE, aws_link_metrics.ACTIONS),
 }
 # The base sections: discovery fails without them (``ec2:DescribeRegions``
@@ -528,7 +535,7 @@ _MSK_NOT_READY = ("CREATING", "DELETING", "FAILED")
 # The progress steps of the map detail, in the order they are read; each is
 # one step of the progress bar (``_AWS_SECTIONS_PER_REGION``).
 _AWS_MAP_DETAIL_STEPS = (
-    "subnets, instances and network ACLs",
+    "subnets, instances, network interfaces and network ACLs",
     "FSx file systems",
     "RDS and Aurora databases",
     "load balancers",
@@ -550,10 +557,14 @@ def _collect_aws_map_detail(
     connections: list[dict],
     step: Callable[[str], None] | None = None,
 ) -> None:
-    """Detail the Topology map uses: subnets, instances, customer gateways,
-    how Direct Connect reaches a gateway, and the services whose endpoints
-    have DNS names (FSx, RDS / Aurora, load balancers, VPC endpoints, EFS,
-    ElastiCache, OpenSearch, MSK, Redshift) with their endpoints.
+    """Detail the Topology map uses: subnets, instances, the private
+    addresses of every network interface (one record per VPC, for the path
+    trace), customer gateways, how Direct Connect reaches a gateway, and the
+    services whose endpoints have DNS names (FSx, RDS / Aurora, load
+    balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift)
+    with their endpoints. The one unfiltered ``DescribeNetworkInterfaces``
+    read also gives FSx, the load balancers and the VPC endpoints their
+    interfaces; only when it fails are those asked for by filter.
 
     These sections were added after the base discovery and need permissions
     an existing read-only policy may lack (``ec2:DescribeInstances`` is not
@@ -589,11 +600,17 @@ def _collect_aws_map_detail(
     def add(*found: dict | None) -> None:
         resources.extend(r for r in found if r)
 
+    # Every ENI of the region, once ``every_network_interface`` has read them.
+    every_eni: dict[str, list[dict]] = {}
+
     def network_interfaces(section: str, filter_name: str, values) -> list[dict]:
-        """The ENIs whose ``filter_name`` is one of ``values``, in batches of
-        ``_AWS_FILTER_VALUES_MAX``; none when ``section`` is refused. A filter,
-        not ``NetworkInterfaceIds``: an ENI deleted since it was named would
-        fail the whole batch."""
+        """The ENIs whose ``filter_name`` is one of ``values``: from the one
+        unfiltered read of the region when it was made, else asked for in
+        batches of ``_AWS_FILTER_VALUES_MAX``; none when ``section`` is
+        refused. A filter, not ``NetworkInterfaceIds``: an ENI deleted since
+        it was named would fail the whole batch."""
+        if "all" in every_eni:
+            return aws_detail.network_interfaces_matching(every_eni["all"], filter_name, values)
         wanted = sorted({str(v).strip() for v in values if str(v or "").strip()})
         found: list[dict] = []
 
@@ -621,6 +638,13 @@ def _collect_aws_map_detail(
         for reservation in _aws_list_all(ec2, "describe_instances", "Reservations"):
             for instance in reservation.get("Instances") or []:
                 add(aws_detail.instance_resource(instance, region))
+
+    def every_network_interface() -> None:
+        # One read feeds the trace (each VPC's interface addresses) and the
+        # FSx, load balancer and VPC endpoint lookups below.
+        found = _aws_list_all(ec2, "describe_network_interfaces", "NetworkInterfaces")
+        every_eni["all"] = found
+        add(*aws_detail.vpc_network_interfaces_resources(found, region))
 
     def customer_gateways() -> None:
         for gateway in _aws_list_all(ec2, "describe_customer_gateways", "CustomerGateways"):
@@ -696,6 +720,7 @@ def _collect_aws_map_detail(
     def map_detail() -> None:
         optional("subnets", subnets)
         optional("instances", instances)
+        optional("network_interfaces", every_network_interface)
         optional("customer_gateways", customer_gateways)
         optional("direct_connect_gateways", direct_connect)
         optional("network_acls", network_acls)
@@ -922,8 +947,20 @@ def _collect_aws_map_detail(
             for workgroup in _aws_list_all(client("redshift-serverless"), "list_workgroups", "workgroups"):
                 add(aws_detail.redshift_workgroup_resource(workgroup, region))
 
-        optional("redshift_clusters", clusters)
-        optional("redshift_serverless_workgroups", workgroups)
+        def cluster_endpoints() -> None:
+            for item in _aws_list_all(client("redshift"), "describe_endpoint_access", "EndpointAccessList"):
+                add(aws_detail.redshift_endpoint_resource(item, region))
+
+        def workgroup_endpoints() -> None:
+            for item in _aws_list_all(client("redshift-serverless"), "list_endpoint_access", "endpoints"):
+                add(aws_detail.redshift_serverless_endpoint_resource(item, region))
+
+        # Asked for even with no cluster or workgroup read: an endpoint can
+        # lead to one of another account.
+        if optional("redshift_clusters", clusters) != UNAVAILABLE:
+            optional("redshift_endpoints", cluster_endpoints)
+        if optional("redshift_serverless_workgroups", workgroups) != UNAVAILABLE:
+            optional("redshift_serverless_endpoints", workgroup_endpoints)
 
     readers = (map_detail, fsx, rds, load_balancers, vpc_endpoints, efs, elasticache, opensearch, msk, redshift)
     for label, read in zip(_AWS_MAP_DETAIL_STEPS, readers, strict=True):
@@ -1309,7 +1346,23 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
                         region=region,
                         cidr=str(vpc.get("CidrBlock") or ""),
                         status=str(vpc.get("State") or ""),
-                        metadata={"is_default": bool(vpc.get("IsDefault", False))},
+                        metadata={
+                            "is_default": bool(vpc.get("IsDefault", False)),
+                            # Every IPv4 range of the VPC (CidrBlock is the primary one), for IPAM.
+                            "cidr_blocks": [
+                                str(item.get("CidrBlock") or "")
+                                for item in vpc.get("CidrBlockAssociationSet") or []
+                                if str((item.get("CidrBlockState") or {}).get("State") or "") == "associated"
+                                and item.get("CidrBlock")
+                            ],
+                            # Its IPv6 ranges, kept apart: the IPv4 blocks are what the map routes by.
+                            "ipv6_cidr_blocks": [
+                                str(item.get("Ipv6CidrBlock") or "")
+                                for item in vpc.get("Ipv6CidrBlockAssociationSet") or []
+                                if str((item.get("Ipv6CidrBlockState") or {}).get("State") or "") == "associated"
+                                and item.get("Ipv6CidrBlock")
+                            ],
+                        },
                     )
                 )
         except (BotoCoreError, ClientError) as exc:
@@ -1624,7 +1677,12 @@ _AZURE_SECTIONS = (
     "load balancers",
     "application gateways",
     "private endpoints",
+    "public DNS zones",
+    "private DNS zones",
 )
+# Sections that feed no tracked entity: a failed read does not hold back the
+# removal of what is gone (``azure_detail.warning_resource``).
+_AZURE_DNS_SECTIONS = ("public_dns_zones", "private_dns_zones", "private_dns_zone_links")
 # The best-effort sections of an Azure discovery: (title, Azure RBAC actions
 # it needs). A section that cannot be read is recorded as a
 # ``collection_warning`` with both, for the map's report.
@@ -1641,6 +1699,18 @@ AZURE_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "application_gateways": ("Application gateways", ("Microsoft.Network/applicationGateways/read",)),
     "private_endpoints": ("Private endpoints", ("Microsoft.Network/privateEndpoints/read",)),
     azure_link_metrics.SECTION: (azure_link_metrics.TITLE, azure_link_metrics.ACTIONS),
+    "public_dns_zones": (
+        "Public DNS zones and their records",
+        ("Microsoft.Network/dnsZones/read", "Microsoft.Network/dnsZones/recordsets/read"),
+    ),
+    "private_dns_zones": (
+        "Private DNS zones and their records",
+        ("Microsoft.Network/privateDnsZones/read", "Microsoft.Network/privateDnsZones/recordsets/read"),
+    ),
+    "private_dns_zone_links": (
+        "Networks linked to private DNS zones",
+        ("Microsoft.Network/privateDnsZones/virtualNetworkLinks/read",),
+    ),
 }
 
 # How many parent (base) policies of a firewall policy are read, at most.
@@ -1673,7 +1743,8 @@ def _collect_azure(account: dict, progress: ProgressCallback | None = None) -> t
     they cannot be read. The map detail (public IP addresses, NAT gateways,
     network interfaces, Azure Firewalls and the DNAT rules of their firewall
     policies, and the services with endpoints: load balancers, application
-    gateways, private endpoints) is best-effort:
+    gateways, private endpoints) and the public and private DNS zones with
+    their A, AAAA and CNAME records are best-effort:
     a section that cannot be read is skipped and recorded as a
     ``collection_warning`` resource with the RBAC actions it needs
     (``AZURE_OPTIONAL_SECTIONS``).
@@ -1727,7 +1798,39 @@ def _collect_azure(account: dict, progress: ProgressCallback | None = None) -> t
         def metrics_client_for(location: str):
             return MetricsClient(azure_link_metrics.regional_endpoint(location), credential)
 
-    return _collect_azure_network(network_client, subscription_id, list_resource_groups, progress, metrics_client_for)
+    # DNS zones (azure-mgmt-dns and azure-mgmt-privatedns, both optional).
+    dns_client = private_dns_client = None
+    skipped: list[dict] = []
+    try:
+        from azure.mgmt.dns import DnsManagementClient
+
+        dns_client = DnsManagementClient(credential, subscription_id)
+    except Exception as exc:  # noqa: BLE001 - optional SDK
+        skipped.append(_azure_dns_sdk_warning("public_dns_zones", "azure-mgmt-dns", exc))
+    try:
+        from azure.mgmt.privatedns import PrivateDnsManagementClient
+
+        private_dns_client = PrivateDnsManagementClient(credential, subscription_id)
+    except Exception as exc:  # noqa: BLE001 - optional SDK
+        skipped.append(_azure_dns_sdk_warning("private_dns_zones", "azure-mgmt-privatedns", exc))
+
+    resources, connections = _collect_azure_network(
+        network_client,
+        subscription_id,
+        list_resource_groups,
+        progress,
+        metrics_client_for,
+        dns_client,
+        private_dns_client,
+    )
+    return resources + skipped, connections
+
+
+def _azure_dns_sdk_warning(section: str, package: str, exc: BaseException) -> dict:
+    """The warning of a DNS section whose SDK package cannot be used."""
+    LOGGER.warning("azure collector: skipped %s, %s unavailable: %s", section, package, type(exc).__name__)
+    title = f"{AZURE_OPTIONAL_SECTIONS[section][0]} (needs the {package} package on the Plexus server)"
+    return azure_detail.warning_resource(section, exc, title=title, measurement=True)
 
 
 def _azure_resource_groups(list_resource_groups, resources: list[dict], public_ips: dict[str, str]) -> list[str]:
@@ -1810,6 +1913,8 @@ def _collect_azure_network(
     list_resource_groups=None,
     progress: ProgressCallback | None = None,
     metrics_client_for=None,
+    dns_client=None,
+    private_dns_client=None,
 ) -> tuple[list[dict], list[dict]]:
     """The discovery itself, on an initialised ``NetworkManagementClient``.
 
@@ -1819,6 +1924,8 @@ def _collect_azure_network(
     group, as the Network API offers no subscription-wide call for them.
     ``metrics_client_for`` makes the Azure Monitor metrics client of a
     region (``None`` when azure-monitor-query is not installed: no traffic).
+    ``dns_client`` and ``private_dns_client`` are the ``DnsManagementClient``
+    and ``PrivateDnsManagementClient`` (``None``: that kind of zone is not read).
     """
     resources: list[dict] = []
     connections: list[dict] = []
@@ -1827,6 +1934,8 @@ def _collect_azure_network(
     # Network interface ID (lower case) -> its record: the backends of a load
     # balancer and the interface of a private endpoint.
     interfaces: dict[str, dict] = {}
+    public_ip_models: list = []
+    nic_models: list = []
     step = _Steps(progress, "azure section", len(_AZURE_SECTIONS))
 
     def optional(section: str, read) -> None:
@@ -1835,10 +1944,15 @@ def _collect_azure_network(
         except Exception as exc:  # noqa: BLE001 - best-effort detail; discovery goes on
             LOGGER.warning("azure collector: skipped %s: %s", section, azure_detail.error_code(exc), exc_info=True)
             title, actions = AZURE_OPTIONAL_SECTIONS.get(section, ("", ()))
-            resources.append(azure_detail.warning_resource(section, exc, title=title, actions=actions))
+            resources.append(
+                azure_detail.warning_resource(
+                    section, exc, title=title, actions=actions, measurement=section in _AZURE_DNS_SECTIONS
+                )
+            )
 
     def public_ip_addresses() -> None:
-        public_ips.update(azure_detail.public_ip_table(network_client.public_ip_addresses.list_all()))
+        public_ip_models.extend(network_client.public_ip_addresses.list_all())
+        public_ips.update(azure_detail.public_ip_table(public_ip_models))
 
     # Gateways, NAT gateways, firewalls and NICs name their public IPs by ID.
     step("public IP addresses")
@@ -1956,9 +2070,9 @@ def _collect_azure_network(
                 connections.extend(azure_detail.nat_gateway_attachments(resource))
 
     def virtual_machines() -> None:
-        nics = list(network_client.network_interfaces.list_all())
-        resources.extend(azure_detail.vm_resources(nics, subscription_id, public_ips))
-        interfaces.update(azure_detail.interface_table(nics, public_ips))
+        nic_models.extend(network_client.network_interfaces.list_all())
+        resources.extend(azure_detail.vm_resources(nic_models, subscription_id, public_ips))
+        interfaces.update(azure_detail.interface_table(nic_models, public_ips))
 
     def firewalls() -> None:
         for firewall in network_client.azure_firewalls.list_all():
@@ -2021,6 +2135,8 @@ def _collect_azure_network(
     optional("nat_gateways", nat_gateways)
     step("network interfaces")
     optional("network_interfaces", virtual_machines)
+    # After the interfaces: they name the virtual machine that holds an address.
+    resources.extend(azure_detail.public_ip_resources(public_ip_models, nic_models, subscription_id))
     step("Azure Firewalls")
     optional("azure_firewalls", firewalls)
     step("firewall policy DNAT rules")
@@ -2031,6 +2147,50 @@ def _collect_azure_network(
     optional("application_gateways", application_gateways)
     step("private endpoints")
     optional("private_endpoints", private_endpoints)
+
+    def dns_records(zone: dict, record_sets) -> None:
+        for record_set in record_sets:
+            resource = azure_detail.dns_record_resource(record_set, zone)
+            if resource:
+                resources.append(resource)
+
+    def public_dns_zones() -> None:
+        for model in dns_client.zones.list():
+            zone = azure_detail.dns_zone_resource(model, subscription_id, private=False)
+            if not zone:
+                continue
+            resources.append(zone)
+            group = zone["metadata"]["resource_group"]
+            dns_records(zone, dns_client.record_sets.list_by_dns_zone(group, zone["name"]))
+
+    def linked_networks(zone: dict) -> None:
+        for link in private_dns_client.virtual_network_links.list(zone["metadata"]["resource_group"], zone["name"]):
+            network = azure_detail.dns_linked_network(link, subscription_id)
+            if network:
+                zone["metadata"]["linked_networks"].append(network)
+
+    def private_dns_zones() -> None:
+        links_denied = False
+        for model in private_dns_client.private_zones.list():
+            zone = azure_detail.dns_zone_resource(model, subscription_id, private=True)
+            if not zone:
+                continue
+            resources.append(zone)
+            group = zone["metadata"]["resource_group"]
+
+            # Refused links cost the networks only, not the records; warn once.
+            if not links_denied:
+                before = len(resources)
+                optional("private_dns_zone_links", functools.partial(linked_networks, zone))
+                links_denied = len(resources) > before
+            dns_records(zone, private_dns_client.record_sets.list(group, zone["name"]))
+
+    step("public DNS zones")
+    if dns_client is not None:
+        optional("public_dns_zones", public_dns_zones)
+    step("private DNS zones")
+    if private_dns_client is not None:
+        optional("private_dns_zones", private_dns_zones)
 
     # A partial snapshot must not silently replace the last known-good one; the
     # discover endpoint keeps the previous snapshot and surfaces this message on failure.
@@ -2408,6 +2568,7 @@ _PROVIDER_DEPENDENCIES: dict[str, dict[str, dict[str, str]]] = {
         "topology": {"azure.identity": "azure-identity", "azure.mgmt.network": "azure-mgmt-network"},
         "flow_logs": {"azure.storage.blob": "azure-storage-blob"},
         "traffic_metrics": {"azure.monitor.query": "azure-monitor-query"},
+        "dns_zones": {"azure.mgmt.dns": "azure-mgmt-dns", "azure.mgmt.privatedns": "azure-mgmt-privatedns"},
     },
     "gcp": {
         "topology": {"google.auth": "google-auth", "googleapiclient.discovery": "google-api-python-client"},

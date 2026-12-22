@@ -187,6 +187,43 @@ async def test_list_advisories():
         assert len(data["items"]) == count, args
 
 
+async def test_list_advisories_filters_by_bug_id_and_kind():
+    await _seed_software()
+    await db.upsert_software_advisory(
+        {
+            "advisory_id": "FN99001",
+            "kind": "field-notice",
+            "source": "manual",
+            "title": "Power supply may fail",
+            "severity": "medium",
+            "product_match": "C9300",
+            "affected_versions": ["*"],
+            "bug_ids": ["CSCzz00001"],
+            "enabled": True,
+        }
+    )
+    ctx = await db_ctx()
+    data, is_error = await call(ctx, "list_advisories", {})
+    assert is_error is False
+    rows = {row["id"]: row for row in data["items"]}
+    assert rows["FN99001"]["kind"] == "field-notice" and rows["FN99001"]["bug_ids"] == ["CSCzz00001"]
+    assert rows["example-sa-0001"]["kind"] == "advisory" and rows["example-sa-0001"]["bug_ids"] == []
+    # A field notice is no vulnerability source: the platform gaps are unchanged.
+    assert {g["platform"] for g in data["platforms_without_advisories"]} == {"cato-socket", "aws-ami"}
+
+    for args, ids in (
+        ({"bug_id": " csczz00001 "}, ["FN99001"]),
+        ({"bug_id": "CSCzz00002"}, []),
+        ({"kind": "field-notice"}, ["FN99001"]),
+        ({"kind": "advisory"}, ["example-sa-0001"]),
+        ({"kind": "advisory", "bug_id": "CSCzz00001"}, []),
+    ):
+        data, is_error = await call(ctx, "list_advisories", args)
+        assert is_error is False and [row["id"] for row in data["items"]] == ids, args
+    message, is_error = await call(ctx, "list_advisories", {"bug_id": "not-a-bug"})
+    assert is_error is True and "CSCwf67316" in message
+
+
 async def test_never_collected_software_is_no_data():
     ctx = await db_ctx()
     for name in ("list_software_versions", "list_advisories"):

@@ -31,7 +31,7 @@ A token is limited twice:
 
 1. **By category.** The administrator ticks the data categories the token may
    read: `inventory`, `configs`, `compliance`, `monitoring`, `topology`,
-   `software`, `traffic`, `audit`.
+   `software`, `traffic`, `ipam`, `audit`.
 2. **By its owner.** Each token acts as one Plexus user. It can use a
    category only if that user has the matching feature. Removing a feature
    from the user narrows the token on the next request.
@@ -45,6 +45,7 @@ A token is limited twice:
 | topology | `topology` |
 | software | `software` |
 | traffic | `mac-tracking` for `search_mac_or_ip`, `traffic-analysis` for `get_top_talkers` |
+| ipam | `ipam` |
 | audit | The owner must be an admin |
 
 An admin owner passes every feature check.
@@ -180,7 +181,7 @@ Regex patterns use RE2 syntax, at most 200 characters, tested line by line.
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `list_alerts` | `host`, `severity`, `state` (`active` or `all`), `source` (`meraki`, `cato`, `aws`, `azure`, `topology`), `search`, `since`, `until`, `limit`, `cursor` | Monitoring alerts and Meraki alerts; `source` keeps the alerts one integration raised (`topology`: the availability of what the integrations collect), `search` matches the device name, message or alert type |
+| `list_alerts` | `host`, `severity`, `state` (`active` or `all`), `source` (`meraki`, `cato`, `aws`, `azure`, `topology`), `search`, `since`, `until`, `limit`, `cursor` | Monitoring alerts, and the alert feeds' own records: Meraki alerts, Cato events, AWS and Azure alerts (each row's `source` is `inventory` or the integration). `source` keeps the alerts one integration raised (`topology`: the availability of what the integrations collect); `search` matches the device or entity name, site, message or alert type |
 | `get_device_health` | `host`, `hours` | Latest poll, minimum / average / maximum per metric over the window, failed polls, interface error counters |
 | `get_sla_status` | `target` | SLA targets, devices not meeting them, 30-day summary |
 | `list_outages` | `since`, `until`, `entity`, `limit`, `cursor` | Outages and up/down transitions across every tracked vendor |
@@ -192,7 +193,7 @@ Regex patterns use RE2 syntax, at most 200 characters, tested line by line.
 | `get_neighbors` | `host` | CDP / LLDP links of a device |
 | `get_interfaces` | `host`, `name` | Interfaces, VLANs and spanning-tree port states |
 | `list_topology_changes` | `since`, `until`, `limit`, `cursor` | Links that appeared or disappeared, spanning-tree events |
-| `trace_path` | `source`, `destination`, `protocol`, `port` | How traffic would be forwarded hop by hop, and the device and rule that blocks it |
+| `trace_path` | `source`, `destination`, `protocol`, `port`, `source_user` | How traffic would be forwarded hop by hop, and the device and rule that blocks it; with `source_user` (a user name or e-mail, up to 128 characters) as that user, so rules that name users or user groups are decided for it |
 
 `trace_path` uses the same engine as Path Mode on the Topology page
 ([path-trace.md](path-trace.md)) against stored data. It sends nothing on the
@@ -203,7 +204,7 @@ network, so its answer is as current as the last collection.
 | Tool | Arguments | Answers |
 |---|---|---|
 | `list_software_versions` | `vendor`, `version`, `host`, `changed_since`, `limit`, `cursor` | Version per tracked device from every source, version changes, open advisory count |
-| `list_advisories` | `severity`, `cve`, `host`, `limit`, `cursor` | Advisories and CVEs with affected devices and fixed versions; `platforms_without_advisories` names platforms that have devices but nothing to check them against |
+| `list_advisories` | `severity`, `cve`, `bug_id`, `kind` (`advisory`, `field-notice`), `known_exploited`, `host`, `limit`, `cursor` | Advisories, Cisco field notices and CVEs with affected devices, fixed versions and Cisco bug IDs; `bug_id` keeps the entries naming that bug ID (`CSCwf67316`). `platforms_without_advisories` names platforms that have devices but nothing to check them against (a field notice does not count) |
 
 **traffic**
 
@@ -211,6 +212,25 @@ network, so its answer is as current as the last collection.
 |---|---|---|
 | `search_mac_or_ip` | `query`, `history` | Where a MAC or IP address was seen: switch and port, or Meraki device, network and SSID |
 | `get_top_talkers` | `kind` (`talkers`, `applications`, `conversations`), `exporter`, `direction`, `hours`, `limit` | Traffic ranked by bytes from stored flow records |
+
+**ipam**
+
+| Tool | Arguments | Answers |
+|---|---|---|
+| `ipam_next_prefix` | `length`, `parent` or `aggregate_id`, `vrf`, `namespace_id`, `count` (1 to 32, default 1) | The first free blocks of that prefix length in a range or an IPAM aggregate, lowest first, each aligned to its length |
+
+`ipam_next_prefix` gives the answer of `GET /api/ipam/next-prefix`, the
+lookup behind **Next free block in a range** on the IPAM page
+([ipam.md](ipam.md#take-the-next-free-block-of-a-range)): the `parent`,
+`aggregate_id`, `length`, `vrf` and `namespace_id` it used and `prefixes`,
+empty when no block is left. Give one of `parent` (a range in CIDR form)
+and `aggregate_id`. With `parent`, the subnets IPAM knows in that VRF and
+namespace take space; with `aggregate_id`, every subnet inside the
+aggregate does. An aggregate the owner may not read answers
+"Aggregate not found", like one that does not exist, and the route's
+other errors come back with its message. The tool finds blocks and
+reserves nothing: to define the block as a subnet, automation calls
+`POST /api/ipam/next-prefix` with an admin session or the API token.
 
 **audit** (admin owner only)
 
@@ -313,7 +333,8 @@ are logged too. See them on the audit page, or ask the AI with
   listing its address in `APP_CORS_ORIGINS`.
 - **Tokens without an end date.** Every token expires, at most 365 days
   after it was created or its expiry was last changed.
-- **Write actions.** No tool changes configuration, inventory or settings.
+- **Write actions.** No tool changes configuration, inventory, IPAM or
+  settings.
 - **Live checks.** No ping, SNMP poll, show command or re-collection. Answers
   come from stored data.
 

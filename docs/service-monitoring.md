@@ -32,6 +32,7 @@ shown.
 | `severity` | `critical` (default) or `warning`: the severity of the probe's down alert |
 | `latency_warn_ms` | Optional latency threshold in milliseconds |
 | `options` | Per type, below. A key left out takes its default; an unknown key is refused |
+| `poller_id` | Optional remote poller that runs the probe from its site (**Run from** in the form, shown once a poller exists); `null` (default): this Plexus server. See [Probes and path tests from a poller](remote-pollers.md#probes-and-path-tests-from-a-poller) |
 
 ### Options by type
 
@@ -80,7 +81,9 @@ unless `APP_SSRF_BLOCK_PRIVATE=true`; a name that does not resolve is
 refused unless it is in `APP_SSRF_ALLOW`. The traffic goes to the address the
 check approved, so a second DNS answer cannot move it elsewhere. For a DNS
 probe the check covers the DNS server; the name looked up is only sent to
-it.
+it. A probe a remote poller runs is checked at the poller's site, by the
+poller's own check (its `APP_SSRF_*` settings) at every check, and not when
+it is saved here: its target may be a name only the site's DNS knows.
 
 ### Status and schedule
 
@@ -99,7 +102,26 @@ The scheduler wakes every 5 seconds while monitoring is enabled and runs the
 probes that are due (enabled, last run at least `interval_seconds` ago), at
 most 20 at once, each in a task of its own: a slow or failing probe does not
 hold up the others. With several Plexus processes on one database each check
-is claimed by one of them.
+is claimed by one of them. A probe that names a remote poller is left to
+that poller (or, while the poller is offline, to its failover: this server,
+its backup poller, or nobody). Changing the poller starts the probe's state
+over.
+
+### The probe list and its detail
+
+Each row of **Monitoring > Services > Probes** says why the probe is flagged
+under its status: down since when, the last check's error and the failed
+checks in a row against `failures_to_alert`; a latency above its warning; a
+certificate expired or expiring. The probe's host links to its device page.
+A click on the row opens the probe's detail, which has its own URL
+(`/monitoring/services/probes?probe=<id>`, Back closes it): the same reason,
+the device, a link to its alerts in the Alerts list (those about this
+probe by its id, `?subject_kind=probe&subject_ref=<id>`, every state; a
+rename or a look-alike name changes nothing), and the checks of a period.
+**Trace path** (users with the `topology` feature) opens the topology map with
+the way from where the probe runs to what it checks, hop by hop
+([The URL of a trace](path-trace.md#the-url-of-a-trace)); a DNS probe that
+names no DNS server has none.
 
 ## Services
 
@@ -112,7 +134,7 @@ interface of a host, or a probe. Members with an empty `group_name` are
 
 | Member | `up` | `down` | `unknown` |
 |---|---|---|---|
-| Host | The host's stored availability state is up | It is down (or unreachable behind a host that is down) | Never polled |
+| Host | The host's stored availability state is up | It is down (or unreachable behind a host that is down), also once it is no longer polled | Never polled (`not polled yet`), or an up host no longer polled (`not polled`, see [A poll that did not happen](monitoring.md#a-poll-that-did-not-happen)) |
 | Interface | The newest interface table the poll stored for the host lists it up | Down or admin down, or the host is down | Not in the table, or no table stored |
 | Probe | The probe is up | The probe is down | Never checked, or disabled |
 
@@ -131,6 +153,18 @@ Interface names are compared the way the critical interfaces are
 The status of every service is evaluated about once a minute while
 monitoring is enabled (and right after a service is created or changed). A
 new row is written to the status history only when the status changes.
+
+Each row of **Monitoring > Services** says what brought the service down or
+degraded it: each required member that is down, and each redundancy group
+with all or some of its members down (`Redundancy group wan: 2 of 2 members
+down (edge-rtr-1, edge-rtr-2)`). The list keeps its period in the URL
+(`?days=`). A click on the row opens the service's detail, which has its own
+URL (`/monitoring/services?service=<id>`, Back closes it): the same causes,
+a link to the service's alerts in the Alerts list (those about it by its id,
+`?subject_kind=service&subject_ref=<id>`),
+and its members by redundancy group, each linked to what it is: a host to
+its device page, an interface to its row on the device page, a probe to the
+probe's detail.
 
 ### Uptime, latency and loss
 
@@ -170,15 +204,36 @@ without a value. The SLA of every enabled service is evaluated at most every
   alert suppressions and the monitoring cooldown, and resolve on their own
   when the condition clears (a check passes, the latency falls back, a
   renewed certificate is read).
-- A probe without a host, and every service alert, goes straight to the
-  notification channels. There is no alert row, so it is not listed on the
-  Alerts tab and no recovery message is sent.
+- A probe without a host raises a monitoring alert with no host, about the
+  probe: it is listed on the Alerts tab under the probe's name (for users
+  not limited to inventory groups, who are the ones that see the probe) and
+  resolves on its own like one on a host. A probe alert's resolve, with or
+  without a host, sends a recovery notice to the channels.
+- A service alert is a monitoring alert with no host, about the service:
+  it is listed on the Alerts tab as "Service <name>" (a link to the
+  service), can be acknowledged, and is counted like any other. A user
+  limited to inventory groups sees it when they see the service (every
+  member on a device of their groups) and acknowledges it when they can
+  change the service; others get "Alert not found".
 - Each alert is raised once per episode: a probe that stays down does not
-  notify again until it has been up. A service alert is sent when the status
-  gets worse than what was sent (degraded, then down) and can be sent again
-  after the service was up.
-- An SLA alert is sent when a metric's status gets worse than at the last
-  evaluation (to `warn`, or to `breach`).
+  notify again until it has been up. A service alert is raised when the
+  status gets worse than what was sent: degraded raises a warning; down
+  closes that warning (without a notice) and raises a critical alert. A
+  service back `up` resolves its status alert (`auto-resolved (service
+  up)`) and the channels get a recovery notice; it can alert again after
+  that. A service whose status turns `unknown` (disabled, no member data)
+  or that is deleted closes its alerts without a notice.
+- An active global alert suppression (no host or group) of the alert's
+  metric (`service_down`, `service_degraded`, `sla_uptime`, `sla_latency`)
+  or of every metric silences a service alert. A status alert silenced so
+  is sent at the first evaluation after the suppression ends if the status
+  lasts; an SLA alert is sent at the next status that gets worse.
+- An SLA alert is raised when a metric's status gets worse than at the
+  last evaluation (to `warn`, or to `breach`); a warning that turns into a
+  breach is escalated to critical (one escalation notice). It resolves
+  (`auto-resolved (target met)`) with a recovery notice at the first
+  evaluation that finds the target met again; a target removed closes it
+  without a notice; no data resolves nothing.
 
 ## Retention
 
@@ -225,7 +280,7 @@ invalid bodies `400` with a `detail` saying what to fix, duplicate names
 | `POST /api/monitoring/probes` | Admin | Create (`201`); at most 500 probes |
 | `PUT /api/monitoring/probes/{id}` | Admin | Change any writable field |
 | `DELETE /api/monitoring/probes/{id}` | Admin | Delete; resolves its open alerts |
-| `POST /api/monitoring/probes/{id}/run` | Admin | Check now; the result is stored and alerts are evaluated. `409` for a disabled probe |
+| `POST /api/monitoring/probes/{id}/run` | Admin | Check now; the result is stored and alerts are evaluated. `409` for a disabled probe, and for one a remote poller runs (it checks at its interval; use the test to check from here) |
 | `POST /api/monitoring/probes/test` | Admin | Check the probe in the body once: `{"status", "latency_ms", "packet_loss_pct", "detail", "cert_expires_at"}`; nothing is stored |
 | `GET /api/monitoring/probes/{id}/results?hours=24` | `monitoring` | The checks of the last `hours` (1 to 720), oldest first, at most the newest 2000, and a `summary` of the whole period (`checks`, `up_checks`, `uptime_pct`, `latency_avg_ms`, `latency_max_ms`, `packet_loss_avg_pct`) |
 | `GET /api/monitoring/services?days=30` | `monitoring` | `{"services": [...]}` by name, each with its members and their state, `sla`, `sla_status` and the `availability` of the last `days` (1 to 365) |
@@ -272,10 +327,8 @@ A member is `{"member_type", "host_id", "if_name", "probe_id", "group_name"}`
 
 ## Limits
 
-- Probes run from the central Plexus server only, not from remote pollers.
+- **Test** always checks from this Plexus server, also for a probe a remote
+  poller runs.
 - HTTP probes send no authentication headers.
-- Alerts of a probe without an inventory host and of services are not
-  listed on the Alerts tab and send no recovery message (an alert row needs
-  a host).
 - A service's latency and loss come from its probe members only; host
   members contribute their availability, not the poll's response times.

@@ -4,28 +4,45 @@ import {
   type Annotation,
   type DashboardPanel,
   type MetricSample,
+  DASHBOARD_REFRESH_MS,
   useAnnotations,
+  useDashboard,
+  useExtraMetricsQueries,
   useMetricsQuery,
 } from '@/api/dashboard';
+import { useMonitoringAlerts } from '@/api/monitoring';
+import { Badge, SeverityBadge } from '@/components/Badge';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
-import { formatBackendDateTime, formatBackendTime } from '@/lib/datetime';
+import { formatBackendDateTime, formatBackendTime, formatRelativeTime } from '@/lib/datetime';
 import { BarChart, GaugeChart, HeatmapChart, TimeSeriesChart } from '@/lib/echart';
-import type { TimeRangePreset } from '@/lib/timeRange-context';
+import type { TimeRange } from '@/lib/timeRange-context';
+import { alertDetailLink } from '@/pages/Monitoring/helpers';
 
-import { MIN_PANEL_ROWS, meanSampleValue, parsePanelQuery, sampleValue } from './helpers';
+import { CountLink } from './CountLink';
 
-function resolveVariables(value: string | undefined, vars: Record<string, string>): string {
-  if (!value) return '';
-  return value.replace(/\$([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, name) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : `$${name}`,
-  );
-}
+import {
+  HEALTH_COLORS,
+  HEALTH_LABELS,
+  MIN_PANEL_ROWS,
+  alertListQuery,
+  meanSampleValue,
+  panelExtraMetrics,
+  panelHosts,
+  parsePanelQuery,
+  rankHosts,
+  resolvePanelValue,
+  sampleValue,
+  statusPanelDevices,
+  textPanelText,
+  type HealthStatus,
+} from './helpers';
 
 interface PanelProps {
   panel: DashboardPanel;
   variables: Record<string, string>;
-  range: TimeRangePreset;
+  range: TimeRange;
   editing: boolean;
   onEdit: (panel: DashboardPanel) => void;
   onDelete: (panel: DashboardPanel) => void;
@@ -33,25 +50,49 @@ interface PanelProps {
 
 export function Panel({ panel, variables, range, editing, onEdit, onDelete }: PanelProps) {
   const raw = parsePanelQuery(panel.metric_query_json);
-  const metric = resolveVariables(raw.metric ?? 'cpu_percent', variables) || 'cpu_percent';
-  const host = resolveVariables(raw.host ?? '*', variables) || '*';
-  const group = raw.group ? resolveVariables(raw.group, variables) : null;
+  const metric = resolvePanelValue(raw.metric, variables, 'cpu_percent');
+  const host = resolvePanelValue(raw.host, variables, '*');
+  const group = raw.group ? resolvePanelValue(raw.group, variables, '*') : null;
   const groupNum = group && group !== '*' ? Number(group) : null;
 
+  const isAlertList = panel.chart_type === 'alertlist';
+  const isStatus = panel.chart_type === 'status';
+  const isText = panel.chart_type === 'text';
   const query = useMetricsQuery({
     metric,
     host,
     range,
     group: groupNum != null && Number.isFinite(groupNum) ? groupNum : null,
+    // An alert list reads alerts and a status panel device health, not samples.
+    enabled: !isAlertList && !isStatus && !isText,
+    // A custom panel refreshes on the Dashboard's interval.
+    refetchInterval: DASHBOARD_REFRESH_MS,
   });
 
   // Legacy parity: deployment/config/alert markers only overlay line charts.
-  const isLine = !['gauge', 'bar', 'heatmap', 'table'].includes(panel.chart_type);
+  const isLine = !['gauge', 'bar', 'heatmap', 'table', 'toplist', 'alertlist', 'status', 'text'].includes(panel.chart_type);
   const annotationsQuery = useAnnotations({
     host,
     range,
     enabled: isLine,
+    refetchInterval: isLine ? DASHBOARD_REFRESH_MS : false,
   });
+
+  // Further metrics are drawn on a line chart only; any other type keeps its one metric.
+  const extraMetrics = isLine ? panelExtraMetrics(raw) : [];
+  const extraQueries = useExtraMetricsQueries(extraMetrics, {
+    host,
+    range,
+    group: groupNum != null && Number.isFinite(groupNum) ? groupNum : null,
+    enabled: extraMetrics.length > 0,
+    refetchInterval: DASHBOARD_REFRESH_MS,
+  });
+  const extras = extraMetrics.map((m, i) => ({
+    metric: m,
+    items: extraQueries[i]?.data?.data ?? [],
+    isPending: extraQueries[i]?.isPending ?? false,
+    error: extraQueries[i]?.error ?? null,
+  }));
 
   const items = query.data?.data ?? [];
 
@@ -85,15 +126,44 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
         )}
       </div>
       <div className="panel-chart-container">
-        <PanelBody
-          chartType={panel.chart_type}
-          metric={metric}
-          items={items}
-          isPending={query.isPending}
-          error={query.error}
-          annotations={annotationsQuery.data}
-        />
+        {isText ? (
+          // Text is a React child, never HTML or a variable, so markup in it stays inert.
+          <div aria-label="Panel text" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', overflow: 'auto', height: '100%' }}>
+            {textPanelText(raw.text)}
+          </div>
+        ) : isAlertList ? (
+          <AlertListPanelBody host={host} raw={raw} />
+        ) : isStatus ? (
+          <StatusPanelBody host={host} group={group} limit={raw.limit} />
+        ) : (
+          <PanelBody
+            chartType={panel.chart_type}
+            metric={metric}
+            items={items}
+            isPending={query.isPending}
+            error={query.error}
+            annotations={annotationsQuery.data}
+            extras={extras}
+            limit={raw.limit}
+            order={raw.order}
+            title={panel.title || metric}
+          />
+        )}
       </div>
+      {/* The server's row cap cut the oldest samples: averages and rankings cover a shorter span than the range. */}
+      {query.data?.truncated && !isAlertList && !isStatus && !isText && (
+        <div className="text-muted" role="note" style={{ fontSize: '0.75rem' }}>
+          Too many samples for this range: the oldest were left out, so averages and rankings cover a shorter span. Pick a shorter range or fewer hosts.
+        </div>
+      )}
+      {/* A chart of hosts names each under it, a link to its device page (rule 1); a table links its rows. */}
+      {['line', 'bar', 'heatmap'].includes(isLine ? 'line' : panel.chart_type) && items.length > 0 && (
+        <div className="panel-hosts" aria-label="Hosts charted">
+          {panelHosts(items).map((h) => (
+            <DeviceLink key={h.name} hostId={h.hostId} name={h.name} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -105,21 +175,38 @@ interface PanelBodyProps {
   isPending: boolean;
   error: unknown;
   annotations?: Annotation[];
+  extras?: { metric: string; items: MetricSample[]; isPending?: boolean; error?: unknown }[];
+  limit?: unknown;
+  order?: string;
+  /** Names the saved chart image. */
+  title: string;
 }
 
-function PanelBody({ chartType, metric, items, isPending, error, annotations }: PanelBodyProps) {
-  if (isPending) {
-    return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
-  }
-  if (error) {
+function PanelBody({ chartType, metric, items, isPending, error, annotations, extras = [], limit, order, title }: PanelBodyProps) {
+  // With several metrics the panel is empty, loading or failed only when every metric is.
+  const all = [{ metric, items, isPending, error }, ...extras];
+  const hasData = all.some((m) => m.items.length > 0);
+  // One metric: a failed refresh shows the error even over rows already loaded.
+  if (!extras.length && error && !isPending) {
     return (
       <div className="panel-state" style={{ color: 'var(--danger)' }}>
         Failed to load: {(error as Error).message}
       </div>
     );
   }
-  // One empty state for every chart type, rather than blank axes or a zero gauge.
-  if (!items.length) {
+  if (!hasData) {
+    if (all.some((m) => m.isPending)) {
+      return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
+    }
+    const failed = all.find((m) => m.error);
+    if (failed) {
+      return (
+        <div className="panel-state" style={{ color: 'var(--danger)' }}>
+          Failed to load: {(failed.error as Error).message}
+        </div>
+      );
+    }
+    // One empty state for every chart type, rather than blank axes or a zero gauge.
     return (
       <div className="panel-state">
         <EmptyState compact message="No data" description="No samples for this metric in the selected range." />
@@ -151,21 +238,151 @@ function PanelBody({ chartType, metric, items, isPending, error, annotations }: 
     return <HeatmapPanelBody items={items} />;
   }
 
+  if (chartType === 'toplist') {
+    return <TopListPanelBody items={items} limit={limit} order={order} />;
+  }
+
   if (chartType === 'table') {
     return <TablePanelBody items={items} metric={metric} />;
   }
 
-  // Default: line
-  const grouped = groupByHost(items);
-  const series = Object.entries(grouped).map(([hostname, pts]) => ({
-    name: hostname,
-    data: pts.flatMap((d) => {
-      const value = sampleValue(d);
-      return value == null ? [] : [{ time: d.sampled_at ?? d.period_start ?? '', value }];
-    }),
-  }));
+  // Default: line. With several metrics each series is named host and metric.
+  const toSeries = (rows: MetricSample[], suffix: string) =>
+    Object.entries(groupByHost(rows)).map(([hostname, pts]) => ({
+      name: suffix ? `${hostname} · ${suffix}` : hostname,
+      data: pts.flatMap((d) => {
+        const value = sampleValue(d);
+        return value == null ? [] : [{ time: d.sampled_at ?? d.period_start ?? '', value }];
+      }),
+    }));
+  const series = extras.length
+    ? [toSeries(items, metric), ...extras.map((e) => toSeries(e.items, e.metric))].flat()
+    : toSeries(items, '');
+  const chart = <TimeSeriesChart series={series} downloadName={title} area annotations={annotations} height="100%" />;
+  // A metric that failed or is still loading is named rather than silently left out.
+  const missing = all.filter((m) => m.error || (m.isPending && !m.items.length));
+  if (!missing.length) return chart;
   return (
-    <TimeSeriesChart series={series} area annotations={annotations} height="100%" />
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ flex: 1, minHeight: 0 }}>{chart}</div>
+      <div className="text-muted" role="note" style={{ fontSize: '0.75rem' }}>
+        {missing.map((m) => (m.error ? `${m.metric}: failed to load` : `${m.metric}: loading`)).join('; ')}
+      </div>
+    </div>
+  );
+}
+
+function AlertListPanelBody({ host, raw }: { host: string; raw: ReturnType<typeof parsePanelQuery> }) {
+  const params = alertListQuery(raw, host);
+  const query = useMonitoringAlerts({
+    host_id: params.host_id,
+    severity: params.severity,
+    state: params.state,
+    limit: params.limit,
+  });
+  if (query.isPending) return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
+  // A failed refresh keeps the rows already shown; the error is for a first load only.
+  if (query.error && !query.data) {
+    return (
+      <div className="panel-state" style={{ color: 'var(--danger)' }}>
+        Failed to load: {(query.error as Error).message}
+      </div>
+    );
+  }
+  const alerts = query.data?.alerts ?? [];
+  if (!alerts.length) {
+    return (
+      <div className="panel-state">
+        <EmptyState compact message="No alerts" description="No alert matches this panel's severity, state and host." />
+      </div>
+    );
+  }
+  return (
+    <div style={{ overflow: 'auto', height: '100%' }}>
+      <ul className="alertlist" aria-label="Alerts" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {alerts.map((a) => {
+          const about = a.hostname || a.subject_name || 'alert';
+          return (
+            <li key={a.id} className="dashboard-alert-item">
+              <SeverityBadge severity={(a.severity ?? 'info').toLowerCase()} size="sm" />
+              <span className="dashboard-alert-host">
+                {a.host_id != null ? <DeviceLink hostId={a.host_id} name={a.hostname} /> : about}
+              </span>
+              <CountLink to={alertDetailLink(a.id)} label={`Open the alert on ${about}: ${a.message || a.metric}`} className="dashboard-alert-link">
+                <span className="dashboard-alert-msg">{a.message || a.metric}</span>
+              </CountLink>
+              <span className="dashboard-alert-time">{a.created_at ? formatRelativeTime(a.created_at) : ''}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {query.data && query.data.total > alerts.length && (
+        <div className="text-muted" style={{ fontSize: '0.85em', padding: '0.25rem 0' }}>
+          Showing {alerts.length} of {query.data.total}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusPanelBody({ host, group, limit }: { host: string; group: string | null; limit?: unknown }) {
+  const query = useDashboard();
+  const devices = query.data?.device_health;
+  const unpolled = query.data?.unpolled_devices;
+  const view = useMemo(
+    () => statusPanelDevices([...(devices ?? []), ...(unpolled ?? [])], host, group, limit),
+    [devices, unpolled, host, group, limit],
+  );
+  if (query.isPending) return <div className="skeleton skeleton-card" style={{ height: '100%' }} />;
+  // A failed refresh keeps the devices already shown; the error is for a first load only.
+  if (query.error && !query.data) {
+    return (
+      <div className="panel-state" style={{ color: 'var(--danger)' }}>
+        Failed to load: {(query.error as Error).message}
+      </div>
+    );
+  }
+  // The server leaves device_health out when the account lacks the monitoring feature.
+  if (!devices) {
+    return (
+      <div className="panel-state">
+        <EmptyState compact message="No device health" description="Your account may not be allowed to see device health." />
+      </div>
+    );
+  }
+  if (!view.total) {
+    return (
+      <div className="panel-state">
+        <EmptyState compact message="No devices" description="No device matches this panel's host and group." />
+      </div>
+    );
+  }
+  const order: HealthStatus[] = ['down', 'critical', 'warning', 'unknown', 'reachable', 'healthy'];
+  return (
+    <div style={{ overflow: 'auto', height: '100%' }}>
+      <div aria-label="Devices per status" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1rem', paddingBottom: '0.5rem' }}>
+        {order.map((s) => (
+          <span key={s} style={{ color: view.counts[s] ? HEALTH_COLORS[s] : 'var(--text-muted)' }}>
+            {HEALTH_LABELS[s]} <strong>{view.counts[s]}</strong>
+          </span>
+        ))}
+      </div>
+      <ul aria-label="Device status" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {view.rows.map(({ device, status }) => (
+          <li key={device.host_id ?? `${device.hostname}-${device.ip_address}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', padding: '0.25rem 0' }}>
+            <Badge tone={status === 'healthy' ? 'success' : status === 'reachable' ? 'info' : status === 'warning' ? 'warning' : status === 'unknown' ? 'neutral' : 'danger'} size="sm">
+              {HEALTH_LABELS[status]}
+            </Badge>
+            <DeviceLink hostId={device.host_id} name={device.hostname ?? device.ip_address ?? 'unknown'} />
+          </li>
+        ))}
+      </ul>
+      {view.total > view.rows.length && (
+        <div className="text-muted" style={{ fontSize: '0.85em', padding: '0.25rem 0' }}>
+          Showing {view.rows.length} of {view.total}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -206,6 +423,33 @@ function HeatmapPanelBody({ items }: { items: MetricSample[] }) {
   return <HeatmapChart xLabels={xLabels} yLabels={yLabels} data={data} height="100%" />;
 }
 
+function TopListPanelBody({ items, limit, order }: { items: MetricSample[]; limit?: unknown; order?: string }) {
+  const ranked = useMemo(() => rankHosts(items, limit, order), [items, limit, order]);
+  if (!ranked.length) return <NoValuesState />;
+  // Bars are scaled to the largest value shown; a negative value gets no bar.
+  const max = Math.max(...ranked.map((r) => r.value), 0);
+  return (
+    <ol className="toplist" aria-label="Ranked hosts" style={{ listStyle: 'none', margin: 0, padding: 0, overflow: 'auto', height: '100%' }}>
+      {ranked.map((r, i) => (
+        <li
+          key={r.name}
+          style={{ display: 'grid', gridTemplateColumns: '1.5rem minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'center', padding: '0.25rem 0' }}
+        >
+          <span className="text-muted">{i + 1}</span>
+          <span style={{ minWidth: 0 }}>
+            <DeviceLink hostId={r.hostId} name={r.name} />
+            <span
+              aria-hidden="true"
+              style={{ display: 'block', height: 4, marginTop: 2, borderRadius: 2, background: 'var(--primary)', width: `${max > 0 && r.value > 0 ? Math.round((r.value / max) * 100) : 0}%` }}
+            />
+          </span>
+          <span>{(Math.round(r.value * 100) / 100).toLocaleString()}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function TablePanelBody({ items, metric }: { items: MetricSample[]; metric: string }) {
   return (
     <div style={{ overflow: 'auto', height: '100%' }}>
@@ -220,7 +464,9 @@ function TablePanelBody({ items, metric }: { items: MetricSample[]; metric: stri
         <tbody>
           {items.map((d, i) => (
             <tr key={`${d.host_id ?? d.hostname ?? '-'}-${d.sampled_at ?? d.period_start ?? i}`}>
-              <td>{d.hostname ?? `host-${d.host_id ?? '?'}`}</td>
+              <td>
+                <DeviceLink hostId={d.host_id} name={d.hostname ?? `host-${d.host_id ?? '?'}`} />
+              </td>
               <td>
                 {formatBackendDateTime(d.sampled_at ?? d.period_start)}
               </td>

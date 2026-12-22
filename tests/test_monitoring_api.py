@@ -1,9 +1,13 @@
 """HTTP-level tests for the monitoring routes.
 
 Covers:
-  * alert rules CRUD + validation (name/metric required, operator allowlist)
+  * alert rules CRUD + validation (name/metric required, operator allowlist),
+    compound conditions, site / tag / device type scope and the schedule
   * alert suppressions CRUD + active_only filtering
-  * alert acknowledge / bulk-acknowledge
+  * alert acknowledge / bulk-acknowledge / acknowledge-matching
+  * the alert lifecycle: resolve, an acknowledgement that expires, owner,
+    notes, the state and owner filters (and their object scope)
+  * the alert detail (its host, source link and rule; object scope)
   * auth gate on the router
 
 Complements tests/test_monitoring.py, which exercises the poll-cycle logic
@@ -16,8 +20,11 @@ import asyncio
 
 import netcontrol.app as app_module
 import pytest
+import routes.database as db
+from netcontrol import monitored_hosts
 
 import pg_raw
+from mcp_helpers import user_client
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -269,6 +276,199 @@ def test_rule_update_rejects_bad_fields(monkeypatch, request):
     assert client.get(f"/api/monitoring/rules/{rule_id}").json()["name"] == "strict"
 
 
+def test_rule_refuses_an_unknown_metric_severity_or_type(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    base = {"name": "strict", "metric": "cpu", "value": 85}
+    bad = (
+        ("metric", "cpu_pct"),
+        ("severity", "urgent"),
+        ("escalate_to", "page"),
+        ("rule_type", "anomaly"),
+    )
+    for field, value in bad:
+        resp = client.post("/api/monitoring/rules", json={**base, field: value})
+        assert resp.status_code == 400 and field in resp.json()["error"]["message"]
+    created = client.post(
+        "/api/monitoring/rules",
+        json={**base, "metric": "route_count", "severity": "info", "escalate_to": "warning", "rule_type": "threshold"},
+    )
+    assert created.status_code == 201
+    rule_id = created.json()["id"]
+    for metric in ("if_utilization_pct", "ups_runtime_minutes", "fw_pf_states", "module_down", "bgp_peer_down"):
+        assert client.put(f"/api/monitoring/rules/{rule_id}", json={"metric": metric}).status_code == 200, metric
+    for field, value in bad:
+        resp = client.put(f"/api/monitoring/rules/{rule_id}", json={field: value})
+        assert resp.status_code == 400 and field in resp.json()["error"]["message"]
+    rule = client.get(f"/api/monitoring/rules/{rule_id}").json()
+    assert (rule["metric"], rule["severity"], rule["escalate_to"]) == ("bgp_peer_down", "info", "warning")
+
+
+def test_rule_levels_reset_and_duration_are_saved_and_checked(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    base = {"name": "two levels", "metric": "cpu", "operator": ">=", "value": 80}
+    resp = client.post(
+        "/api/monitoring/rules", json={**base, "critical_value": 95, "reset_value": 70, "duration_minutes": 10}
+    )
+    assert resp.status_code == 201
+    rule_id = resp.json()["id"]
+    rule = client.get(f"/api/monitoring/rules/{rule_id}").json()
+    assert (rule["critical_value"], rule["reset_value"], rule["duration_minutes"]) == (95.0, 70.0, 10)
+    # A critical level below the trigger, a reset above it, a level on a no-data rule.
+    for bad in ({"critical_value": 60}, {"reset_value": 85}, {"rule_type": "no_data"}):
+        assert client.put(f"/api/monitoring/rules/{rule_id}", json=bad).status_code == 400, bad
+    # Cleared levels: one level again.
+    cleared = client.put(f"/api/monitoring/rules/{rule_id}", json={"critical_value": None, "reset_value": ""})
+    assert cleared.status_code == 200
+    assert (cleared.json()["critical_value"], cleared.json()["reset_value"]) == (None, None)
+    no_data = client.post("/api/monitoring/rules", json={**base, "name": "silent", "rule_type": "no_data"})
+    assert no_data.status_code == 201
+
+
+def test_rule_test_replays_the_stored_samples(monkeypatch, request):
+    from datetime import UTC, datetime, timedelta
+
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> int:
+        group_id = await db.create_group("replay")
+        host_id = await db.add_host(group_id, "core-1", "192.0.2.20")
+        start = datetime.now(UTC) - timedelta(minutes=60)
+        for i, value in enumerate([50, 85, 85, 97, 60, 50]):
+            at = (start + timedelta(minutes=5 * i)).isoformat()
+            await db.create_metric_samples_batch([(host_id, "cpu_percent", "{}", float(value))], sampled_at=at)
+        return host_id
+
+    host_id = asyncio.run(_seed())
+    rule = {"metric": "cpu", "operator": ">=", "value": 80, "critical_value": 95, "consecutive": 2, "host_id": host_id}
+    resp = client.post("/api/monitoring/rules/test", json={**rule, "hours": 2})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["firing_hosts"] == 1 and body["firings"] == 1
+    [host] = body["hosts"]
+    assert host["hostname"] == "core-1" and host["samples"] == 6
+    [firing] = host["firings"]
+    assert firing["severity"] == "critical" and firing["peak"] == 97.0 and firing["ended_at"]
+    # Nothing was stored or raised.
+    assert client.get("/api/monitoring/rules").json() == []
+    # A no-data rule over the same history: the hour after the last sample.
+    silent = client.post(
+        "/api/monitoring/rules/test", json={"metric": "cpu", "rule_type": "no_data", "host_id": host_id, "hours": 2}
+    ).json()
+    assert silent["hosts"][0]["firings"] and silent["hosts"][0]["firings"][-1]["ended_at"] is None
+    # A bad window, a per-interface metric, levels that do not fit.
+    for bad in (
+        {**rule, "hours": 49},
+        {**rule, "metric": "if_utilization_pct"},
+        {**rule, "critical_value": 10},
+    ):
+        assert client.post("/api/monitoring/rules/test", json=bad).status_code == 400, bad
+
+
+def test_rule_compound_conditions_scope_and_schedule_are_saved_and_checked(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> tuple[int, int]:
+        site = await db.create_geo_site("Site Bravo")
+        tag = await db.create_tag(name="edge")
+        return site["id"], tag["id"]
+
+    site_id, tag_id = asyncio.run(_seed())
+    conditions = {
+        "match": "all",
+        "groups": [{"match": "any", "conditions": [{"metric": "memory", "operator": ">=", "value": "90"}]}],
+    }
+    body = {
+        "name": "busy edge",
+        "metric": "cpu",
+        "operator": ">=",
+        "value": 80,
+        "conditions": conditions,
+        "site_id": site_id,
+        "tag_id": tag_id,
+        "device_type": "cisco_ios",
+        "schedule_days": 31,
+        "schedule_start": "8:00",
+        "schedule_end": "18:00",
+        "schedule_time_zone": "Europe/Amsterdam",
+    }
+    resp = client.post("/api/monitoring/rules", json=body)
+    assert resp.status_code == 201, resp.text
+    rule_id = resp.json()["id"]
+    rule = client.get(f"/api/monitoring/rules/{rule_id}").json()
+    assert rule["conditions"]["groups"][0]["conditions"][0] == {"metric": "memory", "operator": ">=", "value": 90.0}
+    assert (rule["site_name"], rule["tag_name"], rule["device_type"]) == ("Site Bravo", "edge", "cisco_ios")
+    assert (rule["schedule_days"], rule["schedule_start"], rule["schedule_end"]) == (31, "08:00", "18:00")
+    assert rule["schedule_time_zone"] == "Europe/Amsterdam"
+    # An update of one schedule field keeps the others; clearing works.
+    resp = client.put(f"/api/monitoring/rules/{rule_id}", json={"schedule_end": "20:00"})
+    assert resp.status_code == 200 and resp.json()["schedule_start"] == "08:00"
+    cleared = client.put(
+        f"/api/monitoring/rules/{rule_id}",
+        json={
+            "conditions": None,
+            "site_id": None,
+            "tag_id": "",
+            "device_type": "",
+            "schedule_start": "",
+            "schedule_end": "",
+        },
+    ).json()
+    assert cleared["conditions"] is None and cleared["site_id"] is None and cleared["tag_id"] is None
+    assert (cleared["device_type"], cleared["schedule_start"], cleared["schedule_end"]) == ("", "", "")
+    for bad in (
+        {"site_id": 999999},
+        {"tag_id": 999999},
+        {"device_type": "Cisco IOS!"},
+        {"schedule_start": "09:00"},
+        {"schedule_time_zone": "Nowhere/Town", "schedule_start": "09:00", "schedule_end": "10:00"},
+        {"conditions": {"groups": [{"conditions": [{"metric": "nope", "operator": ">", "value": 1}]}]}},
+        {"conditions": conditions, "reset_value": 70},
+    ):
+        assert client.put(f"/api/monitoring/rules/{rule_id}", json=bad).status_code == 400, bad
+
+
+def test_rule_test_replays_compound_conditions_and_the_narrowed_scope(monkeypatch, request):
+    from datetime import UTC, datetime, timedelta
+
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> tuple[int, int]:
+        group_id = await db.create_group("compound")
+        host_id = await db.add_host(group_id, "core-2", "192.0.2.21")
+        other_id = await db.add_host(group_id, "core-3", "192.0.2.22", device_type="arista_eos")
+        start = datetime.now(UTC) - timedelta(minutes=60)
+        for i, (cpu, memory) in enumerate([(90, 50), (90, 95), (90, 95), (90, 50), (90, 50)]):
+            at = start + timedelta(minutes=5 * i)
+            for hid in (host_id, other_id):
+                await db.create_metric_samples_batch(
+                    [(hid, "cpu_percent", "{}", float(cpu))], sampled_at=at.isoformat()
+                )
+                await db.create_metric_samples_batch(
+                    [(hid, "memory_percent", "{}", float(memory))], sampled_at=(at - timedelta(seconds=5)).isoformat()
+                )
+        return group_id, host_id
+
+    group_id, host_id = asyncio.run(_seed())
+    rule = {
+        "metric": "cpu",
+        "operator": ">=",
+        "value": 80,
+        "group_id": group_id,
+        "device_type": "cisco_ios",
+        "conditions": {"groups": [{"conditions": [{"metric": "memory", "operator": ">=", "value": 90}]}]},
+        "hours": 2,
+    }
+    body = client.post("/api/monitoring/rules/test", json=rule).json()
+    # Only the cisco_ios host, and one stretch: while memory was high too.
+    [host] = body["hosts"]
+    assert host["host_id"] == host_id
+    [firing] = host["firings"]
+    assert firing["ended_at"] and firing["polls"] == 2
+    # Without the condition the rule holds the whole hour.
+    plain = client.post("/api/monitoring/rules/test", json={**rule, "conditions": None}).json()
+    assert plain["hosts"][0]["firings"][0]["ended_at"] is None
+
+
 def test_rule_update_missing_returns_404(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
     assert client.put("/api/monitoring/rules/99999", json={"value": 1}).status_code == 404
@@ -375,6 +575,60 @@ def test_availability_transitions_filter_by_group_and_days(monkeypatch, request)
     assert [t["hostname"] for t in in_b] == ["avail-b"]
 
 
+def test_availability_transitions_start_and_end_compare_as_times(monkeypatch, request):
+    """``transition_at`` holds the ``NOW()`` default's text
+    (``2026-01-02 10:00:00.5+00``); ``start`` and ``end`` are times in any
+    ISO 8601 form, so a row on the boundary day is kept or left out by its
+    time, not by how the two texts sort."""
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> int:
+        conn = await pg_raw.connect()
+        try:
+            group_id = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('avail-window') RETURNING id")
+            host_id = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'avail-window', '192.0.2.21') RETURNING id",
+                group_id,
+            )
+            for at, state in (
+                ("2026-01-01 23:30:00.25+00", "down"),
+                ("2026-01-02 10:00:00.5+00", "up"),
+                ("2026-01-03 01:00:00.75+00", "down"),
+            ):
+                await conn.execute(
+                    """INSERT INTO availability_transitions (host_id, entity_type, old_state, new_state, transition_at)
+                       VALUES ($1, 'host', 'unknown', $2, $3)""",
+                    host_id,
+                    state,
+                    at,
+                )
+            return host_id
+        finally:
+            await conn.close()
+
+    host_id = asyncio.run(_seed())
+
+    def times(**window: str) -> list[str]:
+        resp = client.get("/api/availability/transitions", params={"host_id": host_id, **window})
+        assert resp.status_code == 200, resp.text
+        return [t["transition_at"][:10] for t in resp.json()["transitions"]]
+
+    # The boundary day is inside a start at its midnight, with a T and a Z.
+    assert times(start="2026-01-02T00:00:00Z") == ["2026-01-03", "2026-01-02"]
+    assert times(end="2026-01-02T23:59:59Z") == ["2026-01-02", "2026-01-01"]
+    # An offset counts: 11:00+02:00 is 09:00 UTC, before the 10:00 row.
+    assert times(start="2026-01-02T11:00:00+02:00") == ["2026-01-03", "2026-01-02"]
+    assert times(end="2026-01-02T11:00:00+02:00") == ["2026-01-01"]
+    assert times(start="2026-01-02T13:00:00+02:00", end="2026-01-03T00:00:00Z") == []
+    # A space for the T, and no offset (UTC).
+    assert times(start="2026-01-02 09:00:00", end="2026-01-02 11:00:00") == ["2026-01-02"]
+
+    for name in ("start", "end"):
+        resp = client.get("/api/availability/transitions", params={"host_id": host_id, name: "yesterday"})
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"]["message"] == f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"
+
+
 def test_suppression_active_only_filter(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
     active = client.post(
@@ -398,6 +652,66 @@ def test_suppression_active_only_filter(monkeypatch, request):
     active_only = {s["id"] for s in client.get("/api/monitoring/suppressions?active_only=true").json()}
     assert active in active_only
     assert expired not in active_only
+
+
+def test_repeating_suppression_api(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    resp = client.post(
+        "/api/monitoring/suppressions",
+        json={
+            "name": "monthly patching",
+            "starts_at": "2000-01-01 02:00:00",
+            "ends_at": "2000-01-01 04:00:00",
+            "recurrence": "monthly",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    sup_id = resp.json()["id"]
+    # Its first occurrence is long over, yet it still repeats.
+    active_only = {s["id"]: s for s in client.get("/api/monitoring/suppressions?active_only=true").json()}
+    assert active_only[sup_id]["recurrence"] == "monthly"
+    assert "is_active" in active_only[sup_id]
+
+    bad = (
+        ({"recurrence": "yearly", "starts_at": "2099-01-01 00:00:00"}, "recurrence must be one of"),
+        ({"recurrence": "weekly", "starts_at": "2099-01-01 00:00:00"}, "weekday_mask"),
+        ({"recurrence": "daily"}, "starts_at is required"),
+    )
+    for extra, message in bad:
+        resp = client.post(
+            "/api/monitoring/suppressions",
+            json={"name": "bad", "ends_at": "2099-01-01 01:00:00", **extra},
+        )
+        assert resp.status_code == 400, resp.text
+        assert message in resp.json()["error"]["message"]
+
+
+def test_maintenance_window_silence_and_sla_flags_api(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    resp = client.post(
+        "/api/maintenance-windows",
+        json={
+            "name": "quarterly reload",
+            "start_at": "2099-01-15T01:00:00Z",
+            "end_at": "2099-01-15T03:00:00Z",
+            "recurrence": "monthly",
+            "policy": "allow_changes",
+            "silence_alerts": True,
+            "exclude_from_sla": True,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    window_id = resp.json()["id"]
+    window = client.get(f"/api/maintenance-windows/{window_id}").json()
+    assert (window["silence_alerts"], window["exclude_from_sla"], window["recurrence"]) == (1, 1, "monthly")
+
+    assert client.put(f"/api/maintenance-windows/{window_id}", json={"silence_alerts": False}).status_code == 200
+    window = client.get(f"/api/maintenance-windows/{window_id}").json()
+    assert (window["silence_alerts"], window["exclude_from_sla"]) == (0, 1)
+
+    # A schedule change is checked as it will be stored.
+    resp = client.put(f"/api/maintenance-windows/{window_id}", json={"recurrence": "weekly"})
+    assert resp.status_code == 400
 
 
 # ── Alert acknowledge ────────────────────────────────────────────────────────
@@ -433,6 +747,88 @@ def test_bulk_acknowledge(monkeypatch, request):
     assert resp.json()["acknowledged"] == 1
 
 
+def test_alert_lifecycle_acknowledge_resolve_owner_and_notes(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    alert_id = _seed_alert()
+
+    resp = client.post(
+        f"/api/monitoring/alerts/{alert_id}/acknowledge", json={"expires_minutes": 120, "note": "Checking the uplink."}
+    )
+    assert resp.status_code == 200 and resp.json()["acknowledged"] is True
+    alert = client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]
+    assert alert["state"] == "acknowledged" and alert["ack_expires_at"]
+    assert client.get("/api/monitoring/alerts?state=acknowledged").json()[0]["id"] == alert_id
+    assert client.get("/api/monitoring/alerts?state=open").json() == []
+
+    # Owner: an existing user, or none; anyone else is refused.
+    assert client.put(f"/api/monitoring/alerts/{alert_id}/owner", json={"owner": "admin"}).json()["owner"] == "admin"
+    assert client.put(f"/api/monitoring/alerts/{alert_id}/owner", json={"owner": "nobody-here"}).status_code == 400
+    assert [a["id"] for a in client.get("/api/monitoring/alerts?owner=admin").json()] == [alert_id]
+    assert client.get("/api/monitoring/alerts?owner=").json() == []
+
+    # Notes: kept oldest first, in the detail too.
+    resp = client.post(f"/api/monitoring/alerts/{alert_id}/notes", json={"body": "Carrier ticket opened."})
+    assert resp.status_code == 200 and resp.json()["author"] == "admin"
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/notes", json={"body": ""}).status_code == 422
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/notes", json={"body": "   "}).status_code == 400
+    bodies = [n["body"] for n in client.get(f"/api/monitoring/alerts/{alert_id}/notes").json()]
+    assert bodies == ["Checking the uplink.", "Carrier ticket opened."]
+    assert [n["body"] for n in client.get(f"/api/monitoring/alerts/{alert_id}").json()["notes"]] == bodies
+
+    # Resolve: resolved by the operator; acknowledging it again changes nothing.
+    resp = client.post(f"/api/monitoring/alerts/{alert_id}/resolve", json={"note": "Fixed at the carrier."})
+    assert resp.status_code == 200 and resp.json()["resolved"] is True
+    alert = client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]
+    assert alert["state"] == "resolved" and alert["resolved_by"] == "admin" and alert["ack_expires_at"] is None
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/acknowledge").json()["acknowledged"] is False
+    assert client.get("/api/monitoring/alerts?state=unresolved").json() == []
+    assert len(client.get(f"/api/monitoring/alerts/{alert_id}/notes").json()) == 3
+
+    # Bad input and unknown alerts.
+    assert client.get("/api/monitoring/alerts?state=snoozed").status_code == 422
+    too_long = {"expires_minutes": 30 * 24 * 60 + 1}
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/acknowledge", json=too_long).status_code == 422
+    assert client.post("/api/monitoring/alerts/987654/resolve").status_code == 404
+    assert client.put("/api/monitoring/alerts/987654/owner", json={"owner": ""}).status_code == 404
+    assert client.get("/api/monitoring/alerts/987654/notes").status_code == 404
+
+
+def test_bulk_resolve_and_bulk_acknowledge_with_expiry(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    alert_id = _seed_alert()
+    resp = client.post("/api/monitoring/alerts/bulk-acknowledge", json={"alert_ids": [alert_id], "expires_minutes": 30})
+    assert resp.json()["acknowledged"] == 1
+    assert client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]["ack_expires_at"]
+    bad = {"alert_ids": [alert_id], "expires_minutes": "soon"}
+    assert client.post("/api/monitoring/alerts/bulk-acknowledge", json=bad).status_code == 400
+
+    assert client.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": []}).status_code == 400
+    assert client.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": ["x"]}).status_code == 400
+    resp = client.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": [alert_id]})
+    assert resp.status_code == 200 and resp.json()["resolved"] == 1
+    assert client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]["state"] == "resolved"
+
+
+def test_alert_lifecycle_changes_follow_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _match_world()
+    reader = user_client(
+        admin, "life-east-reader", features=["monitoring", "monitoring.write"], read_groups=[w["east"]]
+    )
+    alert = w["a1"]
+    # Readable, not writable: 403 on every change; notes can be read.
+    assert reader.post(f"/api/monitoring/alerts/{alert}/resolve").status_code == 403
+    assert reader.put(f"/api/monitoring/alerts/{alert}/owner", json={"owner": ""}).status_code == 403
+    assert reader.post(f"/api/monitoring/alerts/{alert}/notes", json={"body": "x"}).status_code == 403
+    assert reader.get(f"/api/monitoring/alerts/{alert}/notes").status_code == 200
+    # Another group's alert: the same 404 as an unknown one.
+    assert reader.get(f"/api/monitoring/alerts/{w['a6']}/notes").status_code == 404
+    assert reader.post(f"/api/monitoring/alerts/{w['a6']}/resolve").status_code == 404
+    # Bulk resolve skips what the caller cannot change.
+    assert reader.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": [alert]}).json()["resolved"] == 0
+    assert _alert_rows()[alert]["acknowledged"] == 0
+
+
 def test_bulk_acknowledge_requires_ids(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
     resp = client.post("/api/monitoring/alerts/bulk-acknowledge", json={"alert_ids": []})
@@ -444,6 +840,288 @@ def test_monitoring_summary_shape(monkeypatch, request):
     resp = client.get("/api/monitoring/summary")
     assert resp.status_code == 200
     assert isinstance(resp.json(), dict)
+
+
+# ── Acknowledge every matching alert ─────────────────────────────────────────
+
+
+def _alert_rows() -> dict[int, dict]:
+    rows = asyncio.run(pg_raw.fetch("SELECT id, acknowledged, acknowledged_by, acknowledged_at FROM monitoring_alerts"))
+    return {int(r["id"]): dict(r) for r in rows}
+
+
+def _match_world() -> dict[str, int]:
+    """Groups east and west; hosts core-sw and branch-sw (east) and
+    west-sw (west); alerts a1..a6 of every filter kind, a4 acknowledged by
+    an operator already."""
+
+    async def _seed() -> dict[str, int]:
+        w: dict[str, int] = {}
+        w["east"] = await db.create_group("match-east")
+        w["west"] = await db.create_group("match-west")
+        w["core"] = await db.add_host(w["east"], "core-sw.example.com", "192.0.2.31")
+        w["branch"] = await db.add_host(w["east"], "branch-sw.example.com", "192.0.2.32")
+        w["westhost"] = await db.add_host(w["west"], "west-sw.example.com", "198.51.100.33")
+        alerts = {
+            "a1": ("core", "cpu", "warning", "CPU at 91%"),
+            "a2": ("core", "memory", "critical", "Memory at 97%"),
+            "a3": ("branch", "meraki wireless", "warning", "Access point offline"),
+            "a4": ("branch", "cpu", "warning", "CPU at 93%"),
+            "a5": ("branch", "route_churn", "info", "Route table changed by 40 routes"),
+            "a6": ("westhost", "cpu", "warning", "CPU at 92%"),
+        }
+        for key, (host, metric, severity, message) in alerts.items():
+            w[key] = await db.create_monitoring_alert(
+                w[host], None, "threshold", metric, message, severity, dedup_key=f"match:{key}", notify=False
+            )
+        await db.acknowledge_monitoring_alert(w["a4"], "night-shift")
+        return w
+
+    return asyncio.run(_seed())
+
+
+_OPEN_KEYS = {"a1", "a2", "a3", "a5", "a6"}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"severity": "critical"}, {"a2"}),
+        ({"source": "meraki"}, {"a3"}),
+        ({"metric": "route_churn"}, {"a5"}),
+        ({"q": "core-sw"}, {"a1", "a2"}),
+        ({"q": "offline"}, {"a3"}),
+        ({"host_id": "branch"}, {"a3", "a5"}),
+        ({"severity": "warning", "metric": "cpu"}, {"a1", "a6"}),
+        ({}, _OPEN_KEYS),
+    ],
+)
+def test_acknowledge_matching_honours_each_filter(monkeypatch, request, body, expected):
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    if "host_id" in body:
+        body = {**body, "host_id": w[body["host_id"]]}
+    before = _alert_rows()
+
+    resp = client.post("/api/monitoring/alerts/acknowledge-matching", json=body)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"ok": True, "acknowledged": len(expected)}
+
+    after = _alert_rows()
+    for key in ("a1", "a2", "a3", "a4", "a5", "a6"):
+        row = after[w[key]]
+        if key in expected:
+            assert row["acknowledged"] == 1 and row["acknowledged_by"] == "admin", key
+        else:
+            # Not matched, or acknowledged before: untouched.
+            assert row == before[w[key]], key
+    assert after[w["a4"]]["acknowledged_by"] == "night-shift"
+
+
+def test_acknowledge_matching_covers_more_than_one_page_and_the_bulk_limit(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    alert_id = _seed_alert()
+
+    async def _more() -> None:
+        conn = await pg_raw.connect()
+        try:
+            host_id = await conn.fetchval("SELECT host_id FROM monitoring_alerts WHERE id = $1", alert_id)
+            await conn.execute(
+                """INSERT INTO monitoring_alerts
+                   (host_id, alert_type, metric, message, severity, original_severity, dedup_key)
+                   SELECT $1, 'threshold', 'cpu', 'cpu high ' || g, 'warning', 'warning', 'many:' || g
+                   FROM generate_series(1, 1204) g""",
+                host_id,
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_more())
+    page = client.get("/api/monitoring/alerts?acknowledged=false&with_total=true").json()
+    assert page["total"] == 1205 and len(page["alerts"]) == 200
+
+    resp = client.post("/api/monitoring/alerts/acknowledge-matching", json={"metric": "cpu"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["acknowledged"] == 1205
+    assert client.get("/api/monitoring/alerts?acknowledged=false&with_total=true").json()["total"] == 0
+    # Nothing left to acknowledge: the count is exact.
+    assert client.post("/api/monitoring/alerts/acknowledge-matching", json={}).json()["acknowledged"] == 0
+
+
+def test_acknowledge_matching_refuses_bad_filters(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    assert (
+        client.post("/api/monitoring/alerts/acknowledge-matching", json={"source": "Not A Source"}).status_code == 422
+    )
+    assert client.post("/api/monitoring/alerts/acknowledge-matching", json={"q": "x" * 201}).status_code == 422
+
+
+def test_acknowledge_matching_skips_hosts_the_caller_cannot_change(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _match_world()
+    writer = user_client(
+        admin, "match-east-writer", features=["monitoring", "monitoring.write"], write_groups=[w["east"]]
+    )
+    reader = user_client(
+        admin, "match-east-reader", features=["monitoring", "monitoring.write"], read_groups=[w["east"]]
+    )
+
+    # Read-only on east, nothing writable: nothing acknowledged.
+    resp = reader.post("/api/monitoring/alerts/acknowledge-matching", json={})
+    assert resp.status_code == 200 and resp.json()["acknowledged"] == 0
+
+    resp = writer.post("/api/monitoring/alerts/acknowledge-matching", json={"metric": "cpu"})
+    assert resp.status_code == 200 and resp.json()["acknowledged"] == 1
+    rows = _alert_rows()
+    assert rows[w["a1"]]["acknowledged_by"] == "match-east-writer"
+    # The west host's cpu alert is outside the writer's groups: left open.
+    assert rows[w["a6"]]["acknowledged"] == 0
+    # A filter on a host outside the scope matches nothing.
+    resp = writer.post("/api/monitoring/alerts/acknowledge-matching", json={"host_id": w["westhost"]})
+    assert resp.json()["acknowledged"] == 0 and _alert_rows()[w["a6"]]["acknowledged"] == 0
+
+
+# ── Alert detail ─────────────────────────────────────────────────────────────
+
+
+def _detail_world() -> dict[str, int]:
+    """Groups east and west. edge-linked (east) is linked to a Cato site
+    with a stored state, edge-plain (east) has no link, edge-west (west).
+    A global rule and a rule on the west group; alerts on each host."""
+
+    async def _seed() -> dict[str, int]:
+        w: dict[str, int] = {}
+        w["east"] = await db.create_group("detail-east")
+        w["west"] = await db.create_group("detail-west")
+        w["linked"] = await db.add_host(w["east"], "edge-linked.example.com", "192.0.2.21")
+        w["plain"] = await db.add_host(w["east"], "edge-plain.example.com", "192.0.2.22")
+        w["westhost"] = await db.add_host(w["west"], "edge-west.example.com", "198.51.100.23")
+        await db.set_host_source_link(w["linked"], "cato", 9, "site:41")
+        await db.apply_topology_entity_states(
+            "cato",
+            9,
+            [{"entity_type": "device", "entity_id": "site:41", "name": "Branch 41", "state": "up"}],
+            org_name="Example account",
+        )
+        w["rule"] = await db.create_alert_rule("CPU high", "cpu", operator=">=", value=85, severity="critical")
+        w["west_rule"] = await db.create_alert_rule("West memory", "memory", value=90, group_id=w["west"])
+        w["ruled"] = await db.create_monitoring_alert(
+            w["linked"],
+            None,
+            "threshold",
+            "cpu",
+            "Rule 'CPU high': cpu = 92.0 >= 85.0",
+            "critical",
+            value=92.0,
+            threshold=85.0,
+            rule_id=w["rule"],
+            dedup_key="detail:ruled",
+            notify=False,
+        )
+        w["plain_alert"] = await db.create_monitoring_alert(
+            w["plain"], None, "status", "host_down", "Host is down", "critical", dedup_key="detail:down", notify=False
+        )
+        w["west_ruled"] = await db.create_monitoring_alert(
+            w["plain"],
+            None,
+            "threshold",
+            "memory",
+            "memory high",
+            rule_id=w["west_rule"],
+            dedup_key="detail:west",
+            notify=False,
+        )
+        w["west_alert"] = await db.create_monitoring_alert(
+            w["westhost"], None, "threshold", "cpu", "cpu high", dedup_key="detail:westhost", notify=False
+        )
+        return w
+
+    return asyncio.run(_seed())
+
+
+def test_alert_detail_gives_the_alert_its_host_and_its_rule(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _detail_world()
+
+    resp = client.get(f"/api/monitoring/alerts/{w['ruled']}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["alert"]["id"] == w["ruled"] and body["alert"]["hostname"] == "edge-linked.example.com"
+    assert body["alert"]["value"] == 92.0 and body["alert"]["threshold"] == 85.0
+    assert body["rule"] == {
+        "id": w["rule"],
+        "name": "CPU high",
+        "metric": "cpu",
+        "operator": ">=",
+        "value": 85.0,
+        "severity": "critical",
+        "rule_type": "threshold",
+        "critical_value": None,
+        "reset_value": None,
+        "duration_minutes": 0,
+        "conditions": None,
+    }
+    host = body["host"]
+    assert host["host_id"] == w["linked"] and host["ip_address"] == "192.0.2.21"
+    assert host["group_id"] == w["east"] and host["group_name"] == "detail-east"
+    # A full-mode host keeps its source link: shown whatever the mode.
+    assert host["monitoring_mode"] is None and host["effective_monitoring_mode"] == "full"
+    assert host["monitoring_mode_source"] == "group" and host["monitored_by"] == "poll"
+    assert host["source_linked"] is True and host["poller"] is None
+    source = host["source"]
+    assert source["provider"] == "cato" and source["org_name"] == "Example account"
+    assert source["device_id"] == "site:41" and source["name"] == "Branch 41" and source["state"] == "up"
+
+    # A host with no link, an alert with no rule.
+    body = client.get(f"/api/monitoring/alerts/{w['plain_alert']}").json()
+    assert body["rule"] is None and body["alert"]["metric"] == "host_down"
+    assert body["host"]["source_linked"] is False and body["host"]["source"] is None
+
+    # A deleted rule clears the alert's rule_id: no rule.
+    asyncio.run(db.delete_alert_rule(w["rule"]))
+    assert client.get(f"/api/monitoring/alerts/{w['ruled']}").json()["rule"] is None
+
+
+def test_alert_detail_survives_a_failed_source_state_read(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _detail_world()
+
+    async def boom(_keys):
+        raise RuntimeError("entity store offline")
+
+    monkeypatch.setattr(monitored_hosts, "entity_states", boom)
+    resp = client.get(f"/api/monitoring/alerts/{w['ruled']}")
+    assert resp.status_code == 200, resp.text
+    host = resp.json()["host"]
+    assert host["source_linked"] is True and host["source"] is None
+
+
+def test_alert_detail_of_an_unknown_alert_is_404(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    resp = client.get("/api/monitoring/alerts/987654")
+    assert resp.status_code == 404
+    assert "Alert not found" in resp.text
+    assert client.get("/api/monitoring/alerts/not-a-number").status_code == 422
+
+
+def test_alert_detail_follows_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _detail_world()
+    scoped = user_client(admin, "detail-east-reader", features=["monitoring"], read_groups=[w["east"]])
+
+    # A host outside the caller's groups: the same 404 as an unknown alert.
+    hidden = scoped.get(f"/api/monitoring/alerts/{w['west_alert']}")
+    unknown = scoped.get("/api/monitoring/alerts/987654")
+    assert hidden.status_code == unknown.status_code == 404
+    assert hidden.json() == unknown.json()
+
+    # Its own host: shown; a rule on a group it cannot read is left out.
+    resp = scoped.get(f"/api/monitoring/alerts/{w['west_ruled']}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["alert"]["rule_id"] == w["west_rule"] and resp.json()["rule"] is None
+    assert admin.get(f"/api/monitoring/alerts/{w['west_ruled']}").json()["rule"]["name"] == "West memory"
+    # A global rule is read by everyone.
+    assert scoped.get(f"/api/monitoring/alerts/{w['ruled']}").json()["rule"]["name"] == "CPU high"
 
 
 # ── One fleet poll at a time ─────────────────────────────────────────────────
@@ -488,6 +1166,85 @@ def test_manual_poll_while_a_sweep_runs_answers_409(monkeypatch, request):
         assert client.post(url).status_code == 200, url
         assert not lock.locked(), url
     assert calls == [True, True]
+
+
+def test_one_device_poll_checks_write_and_object_access(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    elsewhere = asyncio.run(db.create_group("poll-elsewhere"))
+    lock = _fresh_fleet_lock(monkeypatch)
+    calls: list[tuple[bool, frozenset | None]] = []
+
+    async def fake_once(*, force=False, host_ids=None):
+        calls.append((force, host_ids))
+        return {"enabled": True, "hosts_polled": 1, "alerts_created": 2, "errors": 0}
+
+    monkeypatch.setattr(monitoring, "_run_monitoring_poll_once", fake_once)
+    url = f"/api/monitoring/hosts/{w['one']}/poll-now"
+
+    # Read-only on its group, no monitoring write, another group, an unknown host.
+    read_only = user_client(admin, "poll-reader", features=["monitoring", "monitoring.write"], read_groups=[w["group"]])
+    assert read_only.post(url).status_code == 403
+    no_write = user_client(admin, "poll-nowrite", features=["monitoring"], write_groups=[w["group"]])
+    assert no_write.post(url).status_code == 403
+    other = user_client(admin, "poll-other", features=["monitoring", "monitoring.write"], write_groups=[elsewhere])
+    assert other.post(url).status_code == 404
+    assert admin.post("/api/monitoring/hosts/999999/poll-now").status_code == 404
+    assert calls == []
+
+    # A writer of the group polls that one device, even while a fleet sweep runs.
+    writer = user_client(admin, "poll-writer", features=["monitoring", "monitoring.write"], write_groups=[w["group"]])
+    asyncio.run(lock.acquire())
+    resp = writer.post(url)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["host_id"] == w["one"] and body["hosts_polled"] == 1 and body["message"] == ""
+    assert calls == [(True, frozenset({w["one"]}))]
+    assert lock.locked()
+
+
+def test_one_device_poll_says_why_it_was_not_polled(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+
+    async def fake_once(*, force=False, host_ids=None):
+        return {
+            "enabled": True,
+            "hosts_polled": 0,
+            "alerts_created": 0,
+            "errors": 0,
+            "remote_message": "Polled by Remote A.",
+        }
+
+    monkeypatch.setattr(monitoring, "_run_monitoring_poll_once", fake_once)
+    resp = admin.post(f"/api/monitoring/hosts/{w['one']}/poll-now")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["message"] == "Polled by Remote A."
+
+
+def test_one_device_poll_failure_and_plain_fallback_messages(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    answers = [
+        {"enabled": True, "hosts_polled": 0, "alerts_created": 0, "errors": 1},
+        {"enabled": True, "hosts_polled": 0, "alerts_created": 0, "errors": 0},
+    ]
+
+    async def fake_once(*, force=False, host_ids=None):
+        return answers.pop(0)
+
+    monkeypatch.setattr(monitoring, "_run_monitoring_poll_once", fake_once)
+    url = f"/api/monitoring/hosts/{w['one']}/poll-now"
+    failed = admin.post(url).json()["message"]
+    assert "failed or timed out" in failed and "no SNMP" not in failed
+    assert "application log" in failed and "Poll history" not in failed
+    assert "no SNMP or ping monitoring" in admin.post(url).json()["message"]
 
 
 def test_fleet_poll_lock_is_released_when_the_poll_fails(monkeypatch, request):
@@ -631,13 +1388,17 @@ def _sweep_fakes(monkeypatch, poll) -> dict[str, list]:
     async def nothing(*args, **kwargs):
         return None
 
+    async def claim_all(gaps, now, *, force=False):
+        # A fleet of hosts not in the database: this server claims them all.
+        return set(gaps)
+
     monkeypatch.setattr(monitoring, "_HOST_POLLS_RUNNING", {})
+    monkeypatch.setattr(monitoring.db, "claim_poll_hosts", claim_all)
     monkeypatch.setattr(monitoring, "_build_poll_targets", targets)
     monkeypatch.setattr(monitoring, "_poll_host_monitoring", poll)
     monkeypatch.setattr(monitoring, "_process_poll_result", store)
     monkeypatch.setattr(monitoring, "_poll_backoff_record", lambda host_id, ok: seen["backoff"].append((host_id, ok)))
     monkeypatch.setattr(monitoring, "_poll_backoff_should_skip", lambda host_id: False)
-    monkeypatch.setattr(monitoring, "_run_retention_cleanup_throttled", nothing)
     monkeypatch.setattr(monitoring, "_audit", nothing)
     monkeypatch.setattr(monitoring.db, "get_alert_rules", empty)
     monkeypatch.setattr(monitoring.db, "get_active_alert_suppressions", empty)
@@ -755,3 +1516,149 @@ async def test_a_sweep_does_not_store_a_reading_another_sweep_took(monkeypatch):
     result = await monitoring._run_monitoring_poll_once(force=True)
     assert (result["hosts_polled"], result["alerts_created"]) == (1, 2)
     assert polls == [7] and seen == {"stored": [7], "backoff": [(7, True)]}
+
+
+# ── Alert marks of one device ────────────────────────────────────────────────
+
+
+def _alert_marks_world() -> dict[str, int]:
+    """Two hosts. Host one: an alert raised inside the window and cleared
+    after it, one raised before and cleared inside it, one wholly before, one
+    wholly after. Host two: an alert inside the window, plus 600 newer ones."""
+
+    async def _seed() -> dict[str, int]:
+        conn = await pg_raw.connect()
+        try:
+            group = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('marks') RETURNING id")
+            w = {"group": group}
+            for key, name, ip in (("one", "marks-one", "192.0.2.31"), ("two", "marks-two", "192.0.2.32")):
+                w[key] = await conn.fetchval(
+                    "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, $2, $3) RETURNING id",
+                    group,
+                    name,
+                    ip,
+                )
+
+            async def alert(host: int, metric: str, created: str, cleared: str | None, n: int = 0) -> None:
+                await conn.execute(
+                    """INSERT INTO monitoring_alerts (host_id, alert_type, metric, message, severity, dedup_key,
+                                                      created_at, cleared_at)
+                       VALUES ($1, 'threshold', $2, $2 || ' high', 'warning', $3, $4, $5)""",
+                    host,
+                    metric,
+                    f"{host}:{metric}:{n}",
+                    created,
+                    cleared,
+                )
+
+            await alert(w["one"], "inside", "2026-01-02 10:00:00", "2026-01-03 09:00:00")
+            await alert(w["one"], "clears_inside", "2026-01-01 23:00:00", "2026-01-02 11:00:00")
+            await alert(w["one"], "before", "2026-01-01 01:00:00", "2026-01-01 02:00:00")
+            await alert(w["one"], "after", "2026-01-02 13:00:00", None)
+            await alert(w["one"], "at_edge", "2026-01-02 12:00:00", None)
+            await alert(w["two"], "other_host", "2026-01-02 10:30:00", None)
+            for i in range(600):
+                await alert(w["two"], f"busy{i}", "2026-01-02 11:30:00", None, i)
+            return w
+        finally:
+            await conn.close()
+
+    return asyncio.run(_seed())
+
+
+def test_host_alert_marks_return_only_that_hosts_alerts_in_the_window(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    window = {"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"}
+
+    resp = client.get(f"/api/monitoring/hosts/{w['one']}/alert-marks", params=window)
+    assert resp.status_code == 200, resp.text
+    metrics = sorted(a["metric"] for a in resp.json()["alerts"])
+    # Raised in the window, cleared in it, and on the end edge; never before, after, or host two's.
+    assert metrics == ["at_edge", "clears_inside", "inside"]
+
+    other = client.get(f"/api/monitoring/hosts/{w['two']}/alert-marks", params=window).json()["alerts"]
+    assert len(other) == 500 and "inside" not in {a["metric"] for a in other}
+
+    assert (
+        client.get(f"/api/monitoring/hosts/{w['one']}/alert-marks", params={**window, "start": "soon"}).status_code
+        == 400
+    )
+    assert client.get("/api/monitoring/hosts/987654/alert-marks", params=window).json() == {"alerts": []}
+
+
+def test_host_alert_marks_follow_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+    elsewhere = asyncio.run(db.create_group("marks-elsewhere"))
+    scoped = user_client(admin, "marks-reader", features=["monitoring"], read_groups=[elsewhere])
+    resp = scoped.get(
+        f"/api/monitoring/hosts/{w['one']}/alert-marks",
+        params={"start": "2026-01-02T00:00:00Z", "end": "2026-01-02T12:00:00Z"},
+    )
+    assert resp.status_code == 404
+
+
+def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _alert_marks_world()
+
+    async def _seed() -> dict[str, int]:
+        hidden_group = await db.create_group("neighbors-hidden")
+        conn = await pg_raw.connect()
+        try:
+            hidden = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'hidden-sw', '192.0.2.77') RETURNING id",
+                hidden_group,
+            )
+        finally:
+            await conn.close()
+        # one -> two (resolved), one -> hidden (other group), one -> phone (not in inventory),
+        # hidden -> one (seen from the other side), two lists one back.
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/1", w["two"], "192.0.2.32", "marks-two", "Gi0/2", "cdp"
+        )
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/3", hidden, "192.0.2.77", "hidden-sw", "Gi0/9", "cdp"
+        )
+        await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/4", None, "192.0.2.90", "phone-1", "eth0", "lldp")
+        await db.upsert_topology_link(
+            hidden, "192.0.2.77", "Gi0/8", w["one"], "192.0.2.31", "marks-one", "Gi0/5", "cdp"
+        )
+        await db.upsert_topology_link(
+            w["two"], "192.0.2.32", "Gi0/2", w["one"], "192.0.2.31", "marks-one", "Gi0/1", "cdp"
+        )
+        # never resolved to a host, but it is the hidden device (by name / by address)
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/6", None, "192.0.2.150", "Hidden-SW", "Gi0/7", "cdp"
+        )
+        await db.upsert_topology_link(w["one"], "192.0.2.31", "Gi0/10", None, "192.0.2.77", "other-name", "e1", "lldp")
+        # the hidden device again, announcing its name with a domain
+        await db.upsert_topology_link(
+            w["one"], "192.0.2.31", "Gi0/11", None, "192.0.2.151", "Hidden-SW.example.com", "Gi0/12", "lldp"
+        )
+        return {"hidden": hidden}
+
+    ids = asyncio.run(_seed())
+    url = f"/api/monitoring/hosts/{w['one']}/neighbors"
+
+    rows = admin.get(url).json()["neighbors"]
+    by_name = {r["neighbor_name"]: r for r in rows}
+    assert set(by_name) == {"marks-two", "hidden-sw", "phone-1", "Hidden-SW", "other-name", "Hidden-SW.example.com"}
+    assert by_name["marks-two"]["neighbor_host_id"] == w["two"]
+    assert by_name["marks-two"]["local_interface"] == "Gi0/1" and by_name["marks-two"]["neighbor_interface"] == "Gi0/2"
+    assert by_name["phone-1"]["neighbor_host_id"] is None
+    assert len(rows) == 7
+
+    reader = user_client(admin, "neighbors-reader", features=["monitoring"], read_groups=[w["group"]])
+    scoped_rows = reader.get(url).json()["neighbors"]
+    assert {r["neighbor_name"] for r in scoped_rows} == {"marks-two", "phone-1"}
+    assert ids["hidden"] not in {r["neighbor_host_id"] for r in scoped_rows}
+    assert "192.0.2.77" not in reader.get(url).text
+    assert "idden-" not in reader.get(url).text and "other-name" not in reader.get(url).text
+
+    other = user_client(
+        admin, "neighbors-other", features=["monitoring"], read_groups=[asyncio.run(db.create_group("nb-else"))]
+    )
+    assert other.get(url).status_code == 404
+    assert admin.get("/api/monitoring/hosts/999999/neighbors").status_code == 404

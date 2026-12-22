@@ -178,16 +178,19 @@ interface RetrySettings {
 
 /**
  * The collapsible queue / retry / backoff fields. `noun` names what is
- * queued ("alert", "audit event"). Ranges match the backend's clamps.
+ * queued ("alert", "audit event"); `queueHelp` replaces the queue size's
+ * help. Ranges match the backend's clamps.
  */
 export function RetryFields({
   value,
   onChange,
   noun,
+  queueHelp,
 }: {
   value: RetrySettings;
   onChange: (key: keyof RetrySettings, v: number) => void;
   noun: string;
+  queueHelp?: string;
 }) {
   return (
     <Disclosure title="Advanced (queue, retry, backoff)">
@@ -199,7 +202,7 @@ export function RetryFields({
           max={100000}
           value={value.queue_size}
           onChange={(v) => onChange('queue_size', v)}
-          help={`Pending ${noun}s held in memory. When full, the oldest is dropped.`}
+          help={queueHelp ?? `Pending ${noun}s held in memory. When full, the oldest is dropped.`}
         />
         <NumberField
           label="Max retries"
