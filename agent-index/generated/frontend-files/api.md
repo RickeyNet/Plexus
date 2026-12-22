@@ -95,7 +95,7 @@
 - `systemHealth.ts`: exports PollLoopState, PollSweep, LoopHeartbeat, ReceiverCounters, DeliveryQueue, SystemHealth, useSystemHealth
 - `toolHistory.ts`: exports ToolKind, ToolHistoryEntry, useToolHistory, useRecordToolHistory, useDeleteToolHistory
 - `topology.ts`: Topology API hooks - graph data, positions, discovery, STP, changes, util.
-- `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, useUpgradeImages, uploadUpgradeImage (+27)
+- `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, UpgradeDeviceSupport, UpgradeDeviceTypes (+30)
 - `validationRules.ts`: Data validation rules (admin only): checks the server runs on host, group, IPAM prefix and address, VLAN and VRF writes.
 - `vendorAlerts.ts`: Vendor alert feeds (the Cato events feed, AWS, Azure): the alert list (monitoring access) and the admin-only settings and Poll Now of each…
 - `virtualization.ts`: Virtualization under /api/virtualization (docs/virtualization.md): cluster types, cluster groups, clusters with their hypervisor hosts, vir…

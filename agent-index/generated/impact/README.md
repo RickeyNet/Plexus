@@ -34,6 +34,6 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [s-z-3.md](s-z-3.md) | Tables from s to z (part 3 of 8) | 15.8 |
 | [s-z-4.md](s-z-4.md) | Tables from s to z (part 4 of 8) | 15.3 |
 | [s-z-5.md](s-z-5.md) | Tables from s to z (part 5 of 8) | 15.0 |
-| [s-z-6.md](s-z-6.md) | Tables from s to z (part 6 of 8) | 15.8 |
-| [s-z-7.md](s-z-7.md) | Tables from s to z (part 7 of 8) | 15.7 |
-| [s-z-8.md](s-z-8.md) | Tables from s to z (part 8 of 8) | 9.6 |
+| [s-z-6.md](s-z-6.md) | Tables from s to z (part 6 of 8) | 15.0 |
+| [s-z-7.md](s-z-7.md) | Tables from s to z (part 7 of 8) | 15.8 |
+| [s-z-8.md](s-z-8.md) | Tables from s to z (part 8 of 8) | 10.4 |

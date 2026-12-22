@@ -396,3 +396,50 @@ export function commitWaitText(
     tone: left < WARN_WITHIN_MS ? 'warning' : 'neutral',
   };
 }
+
+// ── What a device type can do (the server reads it from the drivers) ───────
+
+interface DeviceSupport {
+  steps: string[];
+  image_platform: string;
+  refusal: string;
+}
+
+export interface DeviceTypeSupport {
+  default_device_type: string;
+  device_types: Record<string, DeviceSupport>;
+}
+
+/** A host's support; a type with no driver has none. Null while not loaded. */
+export function deviceSupport(
+  deviceType: string | null | undefined,
+  support: DeviceTypeSupport | undefined,
+): DeviceSupport | null {
+  if (!support) return null;
+  return (
+    support.device_types[deviceType || support.default_device_type] || {
+      steps: [],
+      image_platform: '',
+      refusal: 'Activate not supported on this platform',
+    }
+  );
+}
+
+/** The images that fit at least one of the chosen devices; all of them when none is known. */
+export function imagesForDevices<T extends { platform?: string | null }>(
+  images: T[],
+  deviceTypes: (string | null | undefined)[],
+  support: DeviceTypeSupport | undefined,
+): T[] {
+  const wanted = new Set(
+    deviceTypes.map((t) => deviceSupport(t, support)).flatMap((s) => (s?.steps.length ? [s.image_platform] : [])),
+  );
+  return wanted.size ? images.filter((img) => wanted.has(img.platform || 'iosxe')) : images;
+}
+
+/** Whether a campaign step applies to any of the devices. A server that does
+ * not report the steps keeps every button. */
+export function campaignSupportsStep(devices: { upgrade_steps?: string[] }[], step: string): boolean {
+  if (!devices.some((d) => d.upgrade_steps)) return true;
+  return devices.some((d) => !d.upgrade_steps || d.upgrade_steps.includes(step));
+}

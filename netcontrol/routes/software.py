@@ -883,11 +883,15 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
         alerts = await evaluate_software_alerts(notify=True)
         if errors:
             status = "partial"
-        message = f"{len(targets)} version(s) checked, {found} advisory match(es)"
+        parts: list[str] = []
+        # Skipped Cisco version queries are left out: "0 checked" reads as a failure.
+        if cisco_versions:
+            parts.append(f"{len(targets)} version(s) checked, {found} advisory match(es)")
         if meraki_queries:
-            message += f", {len(meraki_queries)} Meraki family search(es), {meraki_found} Meraki advisory record(s)"
+            parts.append(f"{len(meraki_queries)} Meraki family search(es), {meraki_found} Meraki advisory record(s)")
         if errors:
-            message += f", {len(errors)} query failure(s)"
+            parts.append(f"{len(errors)} query failure(s)")
+        message = ", ".join(parts) or "No Meraki devices to check"
         result = {
             "versions_checked": len(targets),
             "advisories": found,

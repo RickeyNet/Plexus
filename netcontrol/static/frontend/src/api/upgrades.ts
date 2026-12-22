@@ -95,6 +95,26 @@ export interface UploadImageResult {
   platform?: string;
 }
 
+export interface UpgradeDeviceSupport {
+  steps: string[];
+  image_platform: string;
+  // Why the type cannot be upgraded; empty when it can.
+  refusal: string;
+}
+
+export interface UpgradeDeviceTypes {
+  default_device_type: string;
+  device_types: Record<string, UpgradeDeviceSupport>;
+}
+
+export function useUpgradeDeviceTypes() {
+  return useQuery({
+    queryKey: ['upgrade-device-types'],
+    queryFn: ({ signal }) => apiRequest<UpgradeDeviceTypes>('/upgrades/device-types', { signal }),
+    staleTime: Infinity,
+  });
+}
+
 export function useUpgradeImages() {
   return useQuery({
     queryKey: ['upgrade-images'],
@@ -245,6 +265,8 @@ export interface UpgradeDevice {
   // False when the CPLD step does not apply to the device; absent from
   // older servers.
   cpld_applies?: boolean | null;
+  // The campaign steps this device's type supports.
+  upgrade_steps?: string[];
   error_message?: string | null;
   // APC Smart-UPS devices: the UPS ID read from the NMC, and who confirmed
   // the manual Logic Reset a Smart-UPS Ultra (UPS ID 1226/1227) needs.

@@ -28,6 +28,11 @@ class _AuthClient:
         kw["headers"].update(self._headers())
         return self._client.post(url, **kw)
 
+    def patch(self, url, **kw):
+        kw.setdefault("headers", {})
+        kw["headers"].update(self._headers())
+        return self._client.patch(url, **kw)
+
     def delete(self, url, **kw):
         kw.setdefault("headers", {})
         kw["headers"].update(self._headers())
