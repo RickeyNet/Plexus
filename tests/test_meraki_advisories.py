@@ -170,6 +170,17 @@ def test_firmware_names_and_families():
     assert families_in_text("Latency 100 ms") == []
 
 
+def test_advisory_naming_meraki_without_a_family_is_for_the_unknown_family_platform():
+    from netcontrol.integrations.software.meraki_advisories import families_or_unknown
+
+    assert families_or_unknown("Cisco Meraki CW9166 Access Points") == ["meraki"]
+    assert families_or_unknown("Cisco Meraki MX64") == ["meraki-mx"]
+    assert families_or_unknown("Latency 100 ms") == []
+    result = meraki_affected({"product_names": ["Cisco Meraki CW9166 Access Points"]})
+    assert result["platforms"]["meraki"]["affected_versions"] == ["*"]
+    assert result["match_confidence"] == "unconfirmed"
+
+
 def _fetch(handler, advisory=None):
     transport = httpx.MockTransport(handler)
     return asyncio.run(fetch_csaf(advisory or ADVISORY, transport=transport))

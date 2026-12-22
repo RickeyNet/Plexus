@@ -24,6 +24,7 @@ MX_ID = "cisco-sa-meraki-example-0001"
 MR_ID = "cisco-sa-meraki-example-0002"
 BOTH_ID = "cisco-sa-meraki-example-0003"
 MS_ID = "cisco-sa-meraki-example-0004"
+CW_ID = "cisco-sa-meraki-example-0005"
 
 
 def _raw(advisory_id: str, products: list[str], sir: str = "High") -> dict:
@@ -41,6 +42,7 @@ RAW = [
     _raw(MR_ID, ["Cisco Meraki MR Series"]),
     _raw(BOTH_ID, ["Cisco Meraki MX Series", "Cisco Meraki MR Series"], "Medium"),
     _raw(MS_ID, ["Cisco Meraki MS Series"]),
+    _raw(CW_ID, ["Cisco Meraki CW9166 Access Points"]),
 ]
 
 
@@ -182,6 +184,23 @@ def test_meraki_match_fixed_release_and_unconfirmed_match(api, monkeypatch):
     assert ("mr-1", MX_ID) not in alerts and ("mx-old", MR_ID) not in alerts
     # Only the confirmed alert reaches the channels, though the floor is info.
     assert [e["dedup_key"] for e in fake.sent] == [f"software:meraki:1:mx-old:{MX_ID}"]
+
+
+def test_advisory_without_a_family_matches_devices_of_unknown_family(api, monkeypatch):
+    fake = _setup(api, monkeypatch)
+    asyncio.run(
+        db_module.replace_software_versions(
+            [_entry("mx-old", "meraki-mx", "18.107.1"), _entry("cw-1", "meraki", "30.1")]
+        )
+    )
+    assert _sync(api)["status"] == "completed"
+    assert sorted(fake.product_calls) == ["Meraki", "Meraki MX"]
+    stored = {a["advisory_id"]: a for a in api.get("/api/software/advisories").json()["advisories"]}
+    # Only the advisory naming no family is kept for the unknown-family search.
+    assert stored[CW_ID]["platform"] == "meraki" and MR_ID not in stored
+    alert = _alerts()[("cw-1", CW_ID)]
+    assert alert["match_confidence"] == "unconfirmed" and alert["severity"] == "info"
+    assert ("mx-old", CW_ID) not in _alerts()
 
 
 def test_meraki_rerun_after_an_interrupted_sync_does_not_duplicate(api, monkeypatch):

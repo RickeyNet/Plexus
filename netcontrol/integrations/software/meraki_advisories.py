@@ -97,6 +97,13 @@ def families_in_text(text: Any) -> list[str]:
     return found
 
 
+def families_or_unknown(text: Any) -> list[str]:
+    """``families_in_text``, or ``["meraki"]`` (the family-unknown platform)
+    for a text that names Meraki without any product family, such as the CW
+    access points and gateways."""
+    return families_in_text(text) or (["meraki"] if "meraki" in str(text or "").lower() else [])
+
+
 # ── Version text ─────────────────────────────────────────────────────────────
 
 
@@ -349,7 +356,7 @@ def meraki_affected(advisory: dict[str, Any] | None, csaf: Any = None) -> dict[s
                 "match_confidence": UNCONFIRMED,
             }
     for name in _list(advisory.get("product_names")):
-        for platform in families_in_text(name):
+        for platform in families_or_unknown(name):
             platforms.setdefault(
                 platform,
                 {"affected_versions": [EVERY_VERSION], "fixed_versions": [], "match_confidence": UNCONFIRMED},

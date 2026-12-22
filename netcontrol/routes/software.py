@@ -66,7 +66,7 @@ from netcontrol.integrations.software.meraki_advisories import (
     FAMILY_PLATFORMS,
     NvdVersionSource,
     advisory_with_meraki_versions,
-    families_in_text,
+    families_or_unknown,
     fill_ranges_from_nvd,
 )
 from netcontrol.integrations.software.psirt import OS_TYPES, PsirtApiError, PsirtClient
@@ -665,9 +665,10 @@ def _psirt_targets(devices: list[dict]) -> list[tuple[str, str]]:
 
 def _meraki_queries(devices: list[dict]) -> list[tuple[str, str]]:
     """``(platform, search text)`` for each Meraki family with a tracked version."""
-    letters = {platform: family.upper() for family, platform in FAMILY_PLATFORMS.items()}
-    tracked = sorted({d["platform"] for d in devices if d.get("platform") in letters and d.get("version")})
-    return [(platform, f"Meraki {letters[platform]}") for platform in tracked]
+    texts = {platform: f"Meraki {family.upper()}" for family, platform in FAMILY_PLATFORMS.items()}
+    texts["meraki"] = "Meraki"  # devices whose family is unknown (CW and newer types)
+    tracked = sorted({d["platform"] for d in devices if d.get("platform") in texts and d.get("version")})
+    return [(platform, texts[platform]) for platform in tracked]
 
 
 async def _store_meraki_advisory(
@@ -748,8 +749,9 @@ async def _sync_meraki_advisories(
                 break
             continue
         for advisory in advisories:
-            # The search is a wildcard: keep what names this family.
-            named = [platform in families_in_text(name) for name in advisory.get("product_names") or []]
+            # The search is a wildcard: keep what names this family (or, for the
+            # family-unknown search, names Meraki with no family).
+            named = [platform in families_or_unknown(name) for name in advisory.get("product_names") or []]
             if not any(named) or advisory["advisory_id"] in seen:
                 continue
             seen.add(advisory["advisory_id"])
