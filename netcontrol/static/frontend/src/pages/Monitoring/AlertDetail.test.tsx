@@ -449,6 +449,19 @@ describe('AlertDetail', () => {
     expect(html).toContain('Back to Alerts');
   });
 
+  it('links the alert\'s device to the map, except for a user who may not open it or an alert with no device', () => {
+    expect(render()).toContain('href="/topology?host=7"');
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('/topology?host=');
+    auth.current = { role: 'admin' };
+    state.result = ok({
+      ...DETAIL,
+      host: null,
+      alert: { ...DETAIL.alert, host_id: null, hostname: null, subject_kind: 'probe', subject_ref: '5', subject_name: 'Intranet portal', metric: 'probe_down' },
+    });
+    expect(render()).not.toContain('/topology?host=');
+  });
+
   it('shows no Acknowledge or Suppress to a read-only user', () => {
     auth.current = READ_ONLY;
     const html = render();

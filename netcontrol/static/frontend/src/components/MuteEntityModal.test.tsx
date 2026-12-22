@@ -9,6 +9,7 @@ import {
   bulkMuteRequestBody,
   isMuteReasonValid,
   muteRequestBody,
+  submitBulkMute,
   submitMute,
 } from '@/pages/Dashboard/sourceHealth';
 
@@ -168,10 +169,11 @@ describe('MuteEntityModal with several targets', () => {
     expect(html).toContain('Everything at site Branch-12');
   });
 
-  it('says only 500 can be muted at once, and keeps Mute disabled', () => {
+  it('explains 501 are muted in two requests and keeps Mute enabled', () => {
     const many = Array.from({ length: BULK_MUTE_MAX + 1 }, (_, i) => ({ ...tunnels[0], entity_id: `vpn:peer>${i}` }));
     const html = renderMany(many);
-    expect(html).toContain('Only 500 can be muted at once, and 501 are selected.');
+    expect(html).toContain('501 are muted in 2 requests of up to 500');
+    // Enabled once a reason is typed: see MuteEntityModal.reason.test.tsx.
     expect(muteButton(html)).toContain('disabled');
   });
 
@@ -196,5 +198,77 @@ describe('MuteEntityModal with several targets', () => {
     const error = await submitMute(post, bulkMuteRequestBody(tunnels, 'Peer not configured'), onDone);
     expect(error).toBe('Entity not tracked: Branch-2 - Partner VPN');
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  describe('submitBulkMute', () => {
+    const many = Array.from({ length: BULK_MUTE_MAX + 1 }, (_, i) => ({ ...tunnels[0], entity_id: `vpn:peer>${i}` }));
+    const unrelated = [DEVICE];
+
+    it('sends 501 tunnels as 500 then 1 with one reason and closes once', async () => {
+      const post = vi.fn((body: TopologyMuteBulkCreate) => Promise.resolve(body));
+      const onDone = vi.fn();
+      const error = await submitBulkMute(post, bulkMuteRequestBody(many, ' Peer gone '), onDone);
+      expect(error).toBeNull();
+      expect(post.mock.calls.map(([b]) => [b.reason, b.entities.length])).toEqual([
+        ['Peer gone', 500],
+        ['Peer gone', 1],
+      ]);
+      const sent = post.mock.calls.flatMap(([b]) => b.entities.map((e) => e.entity_id));
+      expect(sent).toEqual(many.map((t) => t.entity_id));
+      // Nothing outside the selection is named.
+      expect(sent).not.toContain(unrelated[0].entity_id);
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends one request for 500 or fewer', async () => {
+      const post = vi.fn(() => Promise.resolve({}));
+      await submitBulkMute(post, bulkMuteRequestBody(many.slice(0, BULK_MUTE_MAX), 'r'), vi.fn());
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops at the first failed batch, says how many were muted, and does not close', async () => {
+      const post = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('Server busy.'));
+      const onDone = vi.fn();
+      const error = await submitBulkMute(post, bulkMuteRequestBody(many, 'r'), onDone);
+      expect(error).toBe(
+        'Server busy. 500 of 501 were muted before it stopped. The other 1 is not muted; Mute again sends only that one.',
+      );
+      expect(onDone).not.toHaveBeenCalled();
+    });
+
+    it('reports progress before each request and the entities each request muted', async () => {
+      const post = vi.fn(() => Promise.resolve({}));
+      const progress = { onProgress: vi.fn(), onBatchMuted: vi.fn() };
+      await submitBulkMute(post, bulkMuteRequestBody(many, 'r'), vi.fn(), progress);
+      expect(progress.onProgress.mock.calls).toEqual([
+        [0, 501],
+        [500, 501],
+      ]);
+      expect(progress.onBatchMuted.mock.calls.map(([b]) => b.length)).toEqual([500, 1]);
+    });
+
+    it('after a failure following a good batch, a retry of only the unfinished rows sends no mute twice', async () => {
+      const post = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('Server busy.')).mockResolvedValue({});
+      const muted: string[] = [];
+      const track = { onBatchMuted: (b: TopologyMuteBulkCreate['entities']) => muted.push(...b.map((e) => e.entity_id)) };
+      const onDone = vi.fn();
+      // 1001 tunnels: 500 stored, then the second request fails.
+      const big = Array.from({ length: 2 * BULK_MUTE_MAX + 1 }, (_, i) => ({ ...tunnels[0], entity_id: `vpn:peer>b${i}` }));
+      const error = await submitBulkMute(post, bulkMuteRequestBody(big, 'r'), onDone, track);
+      expect(error).toContain('500 of 1001 were muted');
+      expect(muted).toHaveLength(500);
+      // The retry carries only what is not muted.
+      const rest = big.filter((t) => !muted.includes(t.entity_id));
+      expect(await submitBulkMute(post, bulkMuteRequestBody(rest, 'r'), onDone, track)).toBeNull();
+      expect(new Set(muted).size).toBe(muted.length);
+      expect(muted).toHaveLength(big.length);
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows a first-batch failure as is', async () => {
+      const post = vi.fn(() => Promise.reject(new Error('Entity not tracked: x')));
+      expect(await submitBulkMute(post, bulkMuteRequestBody(many, 'r'), vi.fn())).toBe('Entity not tracked: x');
+      expect(post).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -12,7 +12,7 @@
 import type { Network } from 'vis-network/standalone';
 
 /** The vis-network version the patched loops were copied from. */
-export const VIS_NETWORK_VERSION = '10.1.5';
+export const VIS_NETWORK_VERSION = '10.1.7';
 
 // Screen pixels around the view, as vis-network's own node test.
 const VIEW_MARGIN_PX = 20;

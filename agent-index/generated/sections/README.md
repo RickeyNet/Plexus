@@ -6,7 +6,7 @@ One map per hand-written guide: every heading with its first line, length and si
 
 | Guide | KB | Map |
 |-------|----|-----|
-| `agent-index/README.md` | 15.1 | [agent-index-readme](agent-index-readme.md) |
+| `agent-index/README.md` | 15.5 | [agent-index-readme](agent-index-readme.md) |
 | `agent-index/agent-workflow.md` | 7.8 | [agent-workflow](agent-workflow.md) |
 | `agent-index/backend/app-and-auth.md` | 12.9 | [backend-app-and-auth](backend-app-and-auth.md) |
 | `agent-index/backend/database.md` | 10.4 | [backend-database](backend-database.md) |
@@ -16,9 +16,19 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/other-subsystems.md` | 18.1 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
 | `agent-index/frontend/monitoring-ux.md` | 19.9 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
-| `agent-index/frontend/overview.md` | 18.2 | [frontend-overview](frontend-overview.md) |
+| `agent-index/frontend/new-ui-checklist-assets.md` | 12.6 | [frontend-new-ui-checklist-assets](frontend-new-ui-checklist-assets.md) |
+| `agent-index/frontend/new-ui-checklist-change.md` | 12.1 | [frontend-new-ui-checklist-change](frontend-new-ui-checklist-change.md) |
+| `agent-index/frontend/new-ui-checklist-monitoring.md` | 16.7 | [frontend-new-ui-checklist-monitoring](frontend-new-ui-checklist-monitoring.md) |
+| `agent-index/frontend/new-ui-checklist-observe.md` | 13.8 | [frontend-new-ui-checklist-observe](frontend-new-ui-checklist-observe.md) |
+| `agent-index/frontend/new-ui-checklist-settings.md` | 10.7 | [frontend-new-ui-checklist-settings](frontend-new-ui-checklist-settings.md) |
+| `agent-index/frontend/new-ui-checklist.md` | 10.3 | [frontend-new-ui-checklist](frontend-new-ui-checklist.md) |
+| `agent-index/frontend/new-ui.md` | 9.0 | [frontend-new-ui](frontend-new-ui.md) |
+| `agent-index/frontend/overview.md` | 18.8 | [frontend-overview](frontend-overview.md) |
 | `agent-index/frontend/shared-ui.md` | 19.3 | [frontend-shared-ui](frontend-shared-ui.md) |
-| `agent-index/known-issues.md` | 10.0 | [known-issues](known-issues.md) |
-| `agent-index/operations.md` | 17.7 | [operations](operations.md) |
+| `agent-index/known-issues.md` | 13.5 | [known-issues](known-issues.md) |
+| `agent-index/operations.md` | 19.1 | [operations](operations.md) |
+| `agent-index/server-sizing-polling.md` | 4.8 | [server-sizing-polling](server-sizing-polling.md) |
+| `agent-index/server-sizing-raw.md` | 5.3 | [server-sizing-raw](server-sizing-raw.md) |
+| `agent-index/server-sizing.md` | 17.5 | [server-sizing](server-sizing.md) |
 | `agent-index/testing-and-ci.md` | 19.9 | [testing-and-ci](testing-and-ci.md) |
 | `AGENTS.md` | 10.9 | [agents](agents.md) |

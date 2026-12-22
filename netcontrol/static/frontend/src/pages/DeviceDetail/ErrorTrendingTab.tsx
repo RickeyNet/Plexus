@@ -128,7 +128,7 @@ export function ErrorsQosSummary({
 }
 
 /** One interface's error counts in the range, its error chart and its error events. */
-export function InterfaceErrors({ hostId, range, ifIndex }: { hostId: number; range: TimeRange; ifIndex: number }) {
+export function InterfaceErrors({ hostId, range, ifIndex, ifName }: { hostId: number; range: TimeRange; ifIndex: number; ifName?: string }) {
   const days = toDays(clampPreset(range, TIME_RANGE_PRESETS));
   const summary = useInterfaceErrorSummary(hostId, days);
   const events = useInterfaceErrorEvents(hostId);
@@ -152,7 +152,7 @@ export function InterfaceErrors({ hostId, range, ifIndex }: { hostId: number; ra
           </span>
         ))}
       </div>
-      <ErrorChart hostId={hostId} ifIndex={ifIndex} />
+      <ErrorChart hostId={hostId} ifIndex={ifIndex} ifName={ifName} />
       {active.length > 0 && (
         <>
           <div style={{ fontWeight: 600, color: 'var(--danger)' }}>Active error events</div>

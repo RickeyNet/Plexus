@@ -112,7 +112,7 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
               {series[0].data.length === 0 ? (
                 <EmptyState compact message="No latency measured in this period." />
               ) : (
-                <TimeSeriesChart series={series} unit=" ms" yAxisName="ms" yMin={0} height={220} />
+                <TimeSeriesChart series={series} downloadName={`Latency ${probe.name}`} unit=" ms" yAxisName="ms" yMin={0} height={220} />
               )}
             </div>
 

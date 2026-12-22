@@ -59,6 +59,24 @@ error and discard counts, and flows. It is part of the page address
 (`?compare=previous`) and is not remembered in your browser; turning it on or
 off does not add a step to **Back**.
 
+**Download as PNG.** A line chart that has data shows a **PNG** button in its
+top right corner. It saves the chart as it is drawn now, on the page's
+background colour and at twice the screen size, as `<name>.png`. If the image
+cannot be made, hovering the button says so and a click tries again.
+
+**Download as CSV.** Next to **PNG**, a **CSV** button saves the series the
+chart shows as `<name>.csv`: a `Time (UTC)` column in ISO 8601 form (earliest
+first), then one column per series. A time one series has and another lacks
+leaves that cell blank, not 0. Two series with the same name get `(2)`, `(3)`
+after it. With **Compare with previous** on, the previous period's columns are headed "<name> (previous) - time moved forward": their times are the original ones moved forward by the length of the range so they line up with the current period, not when the samples were taken. The file opens in a spreadsheet as UTF-8, and a series name that
+starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
+
+**Statistics.** A **Stats** button next to **CSV** opens a table over the bottom of the chart with the minimum, average, maximum and 95th percentile (nearest rank) of each series, in the chart's own units. Samples that are not numbers are skipped; a series with no samples shows "No data". Click **Stats** again to hide it.
+
+**Drag zoom.** Drag across a line chart to zoom the time axis to that stretch. **Reset zoom** (top right, shown while zoomed) goes back to the time range the page selected; the page's range, its URL and the other charts are not changed, and a refresh of the data keeps the zoom. A drag shorter than a second is ignored.
+
+**Alert marks.** The line charts on a device's Overview and Interfaces tabs and on an interface's page draw a dashed line at the time each alert of that device was raised and, once it has cleared, at the time it cleared, inside the plotted time range (the page's range, custom dates included), labelled "Raised" or "Cleared" with the alert's metric and severity. The marks refresh each minute. Alerts of other devices are not marked, and a mark before the first or after the last plotted sample is left out. **Config change marks and deployment marks.** The same charts also mark, inside the plotted range, each config change detected on that device (a line at the time Config Drift found it, labelled with the lines added and removed) and each deployment that targeted that device, including one aimed at the device's whole group (a line at the time it started, labelled with its name and status). Other devices' changes and deployments are not marked, and a user without Config Drift or Deployments access sees no marks of that kind.
+
 ## The panels, top to bottom
 
 | Panel | What it shows | Data source |
@@ -296,21 +314,88 @@ not by a total, so a missed poll does not change the order. An interface
 with no error in the range is not listed. A name opens the device page;
 the interface errors are on its **Errors** tab.
 
+## Header search
+
+The box at the top of every page finds devices by name, IP address or model, interfaces by name, IP addresses
+(the addresses of a device's interfaces and the ARP entries its switches and routers learned) and MAC addresses
+(at least two characters; a MAC address needs four hex digits, written with or without `:`, `-` or `.`),
+alerts (by message, metric, type, device name or the name of what the alert is about, such as a probe or service), sites (by name, description or address) and integration entities (the devices, sites, uplinks and other entities
+Meraki, Cato, OPNsense and the other integrations track, by name, site, model or id; cloud accounts by name or
+account identifier; and the resources discovered in them by name, resource id or CIDR).
+An alert opens its alert page. An interface opens its device's Interfaces tab, a device address opens the device, and an ARP or MAC address opens
+the MAC Tracking search for it. A tracked entity opens its detail under Monitoring > Availability > Integrations. A site opens Organization > Sites, a cloud account opens Cloud Visibility >
+Accounts and a cloud resource opens its Topology tab. A site shows only its region and address, never a device
+count or tenant.
+Press **Ctrl+K** (**Cmd+K** on a Mac), or **/** when no text field has focus, to jump into it. Type, move through
+the matches with the **Up** and **Down** arrow keys, press **Enter** to open the device, or **Esc** to close the list.
+Matches that start with what you typed come first; the list shows at most eight of each kind.
+
+You see only what you may read: a user limited to some inventory groups never gets a device, interface, address
+or MAC address of a device in another group. Each kind also needs its feature: Inventory for devices and device
+addresses, Monitoring for interfaces and alerts, MAC Tracking for ARP and MAC addresses, Organization for sites, Monitoring for tracked
+entities and Cloud Visibility for cloud accounts. A tracked entity is listed only when it is matched to a device you
+may read. Sites are limited to those your access groups let you read; cloud accounts
+are hidden from a user limited to some inventory groups, as on the Cloud Visibility page. An alert is listed only when you may read it: the alert of a device you may read, and an alert with no device (such as one about a service) only for a user with no inventory group limit; unresolved alerts come before resolved ones.
+
+## Top lists
+
+**Observe > Top Lists** (feature `dashboard`) ranks the interfaces of the devices you may read by their **average utilization percent** (the busier direction's share of the link speed, as each poll stores it) over the last 1, 6 or 24 hours. **Show** picks how many to list: 5, 10, 20, 50 or 100. The table gives the rank, device, interface, link speed and the average and peak percent; equal averages sort by device and interface. The count and period are the `count=` and `period=` values of the address, so a copied link shows the same list; a value that is not offered falls back to 10 and 6 hours. An interface with no stored utilization (no link speed, or no rate yet) is not listed. A user limited to selected inventory groups sees only interfaces of devices in those groups.
+
+Two more tables rank **devices** with the same count and period. **Devices by packet loss** orders them by the average packet loss percent of their polls (peak beside it); a device whose average is 0%, or whose polls measured no loss at all, is not listed. **Devices by response time** orders them by the average poll response time (peak beside it), shown in milliseconds, or in seconds from 1000 ms. A poll that did not measure the value is skipped, not counted as 0, so a device never polled, or polled only without a measurement, is left out. Equal averages sort by device. Devices of other inventory groups are left out for a limited user. **Flapping interfaces** ranks interfaces by how many times they changed between up and down in the period (from the up/down changes each poll records; an interface's first sighting is not a change), with the time of the last change, and the interface name when a sample of the period carries it. **Devices with the most alerts** ranks devices by the alerts raised in the period, whatever their state now, with how many are open and how many are critical; alerts of no device (a probe or a path test) are not counted. Equal counts sort by the latest change, or by open alerts, then by device. CSV export is not on the page yet.
+
+## Compare Metrics
+
+**Observe > Compare Metrics** puts the metrics of several devices and interfaces
+on one timeline. Choose a device and a metric (CPU, Memory, Response time,
+Packet loss, or an interface's in, out or utilization) and select **Add to
+chart**; select a series' name to remove it. Up to 12 series. Devices sampled
+at different times share the time axis, each drawn at its own sample times.
+Values in different units (percent, milliseconds, bits per second) are drawn
+in separate charts, one per unit. Pointing at one chart marks the same time
+(cursor and tooltip) on the others, and all charts share one time window. When
+exactly two units are chosen, **Draw both units on one chart with a second
+axis** puts the second unit on a right-hand axis (`axes=2` in the address;
+ignored for one unit or three). The series and the time range are in the
+address, so a copied link shows the same lines; a series in the link that is
+not known is left out. A series that is known but cannot be read stays in the
+list, with an error box naming it and a way to retry, and draws no line.
+
+Each chart also marks, as dashed lines, the alerts raised or cleared, the
+configuration changes and the deployments of the devices it draws (the same
+marks as on a device's charts), each labelled with its device. Only events
+inside the time the chart plots are marked, and a deployment or config change
+shows only to a user who may see those features.
+
+**Compare metrics** opens the page already filled from a device (its CPU,
+memory and response time), from an interface's detail (its in, out and
+utilization) and from an alert (the metric the alert is on, or the device's CPU
+and memory when the page does not offer that metric). A link to a device that
+was removed still opens: the other lines are drawn, and the series that cannot
+be read is named with an error.
+
 ## Custom dashboards
 
 The dashboard switcher in the header (**Overview**, your dashboards, and
-**Manage dashboards…**) and the **Manage** button open your own dashboards.
+**Manage dashboards…**) and the **Manage** button open your own dashboards
+and those shared with you.
 
 1. On **Dashboards**, click **+ New Dashboard**.
 2. In **Create Dashboard**, enter a **Name**, an optional **Description**,
    and tick the **Template Variables** you want: `$group` and `$host`.
    **Create** opens the new dashboard.
 3. Click **Edit**, then **+ Add Panel**. Fill in **Panel Title**, **Chart
-   Type** (Line, Bar, Gauge, Heatmap, Table), **Metric** (for example
-   `cpu_percent`), **Host (ID, "\*", or "$host")**, **Width (1-12)** and
+   Type** (Line, Bar, Gauge, Heatmap, Table, Top list, Alert list, Status, Text), **Metric** (picked from a list of readable names such as
+   CPU usage (%), plus your custom OID and REST metrics; a panel saved with another metric keeps it in the list; a Line panel can also chart up to three more metrics with **Also chart metric 2** to **4**, each series named by host and metric, and panels saved earlier keep their one metric), **Host (ID, "\*", or "$host")**, **Host group** (an
+   ID, `$group`, or blank for all), for a Top list **Hosts shown (1-25)** and
+   **Rank** (Highest first or Lowest first), for an Alert list **Severity**,
+   **Alerts** (state) and **Alerts shown (1-25)** (it has no metric or host
+   group), for a Status panel **Devices shown (1-25)** (it has no metric), for a Text panel the **Text** (up to 2000 characters; it has no metric, host or group), **Width (1-12)** and
    **Height (rows, 2-12)**, then **Add Panel**.
 4. Click **Done** to leave edit mode. In edit mode each panel has **Edit**
    and **Remove**, and the header has **Delete Dashboard**.
+5. To let others view it, click **Share**, tick **Every user** or the access
+   groups, and click **Save sharing**. See
+   [Share a dashboard](#share-a-dashboard).
 
 | Chart type | Shows |
 |---|---|
@@ -319,6 +404,10 @@ The dashboard switcher in the header (**Overview**, your dashboards, and
 | Gauge | The average of all samples |
 | Heatmap | Hosts against time |
 | Table | Every sample: host, time, value |
+| Top list | The hosts ranked by their average over the range, highest or lowest first, cut to **Hosts shown**; each opens its device page |
+| Status | The current health of the devices of the chosen host and group, as the Devices panel rates them: a count per status (Healthy, Reachable, Warning, Critical, Down, Unknown) and the worst devices first, cut to **Devices shown**; a polled device with no ping reply and no SNMP health is **Unknown**; a device not polled yet is not listed |
+| Text | A note you type, shown exactly as typed with its line breaks. It is plain text: HTML or markup in it is shown as written and does nothing, and a `$host` or `$group` in it is not replaced. Text past 2000 characters is cut |
+| Alert list | The newest alerts of the chosen severity and state (open and acknowledged, open only, acknowledged only, or resolved), for one host or every host; each shows its severity, device, message and age, and opens its alert page. Only alerts the account may see are listed, as on Monitoring > Alerts |
 
 The metric names are the ones the monitoring poller records; see
 [Metrics collected](monitoring.md#metrics-collected). With a `$host`
@@ -335,6 +424,57 @@ markers with them, like the Dashboard itself.
 
 There is no drag-and-drop layout: each panel has a width and height on a
 12-column grid and the panels fill the grid one after another.
+
+### Share a dashboard
+
+A new dashboard is yours alone. **Share** in its header (shown to its owner
+and to admins) sets who else may view it:
+
+- **Every user (role: user)**: everyone with the `dashboard` feature.
+- **Access group**: the members of that group who have the `dashboard`
+  feature. You can pick the groups you belong to; an admin can pick any.
+- Nothing ticked: nobody but you and admins. Untick everything to stop sharing.
+
+People it is shared with find it in their dashboard list as **Shared by** its
+owner, and can only view it: the owner and admins keep **Share**, **Edit** and
+**Delete**. They see its name, description, panel titles and text notes as
+you wrote them. Panel data is read as the person viewing: each panel shows
+only the devices that person may see, and needs the `monitoring` feature.
+
+### Export and import a dashboard
+
+**Export** in a dashboard's header (shown to everyone who may open it) saves
+the dashboard as a `.json` file: its name, description, variables, layout and
+panels with their queries, options and positions. The file holds no ids,
+owner or sharing.
+
+**Import** on the Dashboards list reads such a file and makes a new dashboard
+that is yours alone (not shared), then opens it. Importing the same file twice
+makes two dashboards. The file is checked whole before anything is stored:
+if any part is refused (wrong format or version, a blank name, a panel type
+that does not exist, a position out of range, more than 100 panels or about
+1 MB) you get a message naming each field and no dashboard is created. A panel
+that points at a device or host group by its number is accepted only when that
+device or group exists here and you may see it; a number that does not exist
+and one you may not see get the same answer. A file exported from another
+Plexus therefore usually needs those panels set to **All hosts** first, since
+device numbers differ between installations.
+
+### Wall mode
+
+**Wall** in a dashboard's header shows that dashboard full screen with only its
+title and panels, for a screen on a wall. Where the browser refuses full
+screen the dashboard fills the window instead. Pick **Rotate dashboards** to
+move on to the next dashboard every 15 s to 5 min; it steps through the custom
+dashboards you may open (your own and those shared with you), wraps round, and
+goes to the first when the one shown is deleted or no longer shared. With one
+dashboard, or **No rotation**, it stays put. Panels keep refreshing as usual.
+**Exit wall** or Esc leaves it; a reload also leaves it, and rotation is not
+saved.
+
+Leaving an access group, or deleting the group, ends the access. Changes of
+sharing are recorded in the audit log. If the owner's account is deleted, the
+dashboard stays shared until an admin changes it.
 
 ## Rules worth knowing
 
@@ -363,11 +503,12 @@ There is no drag-and-drop layout: each panel has a width and height on a
   longer range selected they show their longest and say so.
 - **Metric resolution.** Custom dashboard panels read raw samples for ranges
   up to 2 hours, hourly rollups up to 2 days, and daily rollups beyond.
-- **Custom dashboards are personal.** A non-admin user sees and changes only
-  the dashboards they created. An admin sees all of them. Deleting a
+- **Custom dashboards are personal until shared.** A non-admin user sees the
+  dashboards they created and those [shared](#share-a-dashboard) with them,
+  and changes only their own. An admin sees and changes all of them. Deleting a
   dashboard deletes its panels. A dashboard created with the API token, or
   created before Plexus recorded the creator, has no owner and only admins
-  can open it.
+  can open it, unless an admin shares it.
 - **Panel data needs `monitoring`.** Custom dashboard panels read
   `/api/metrics/query`, which needs the `monitoring` feature.
 
@@ -389,7 +530,10 @@ There is no drag-and-drop layout: each panel has a width and height on a
 | See the access points that need a location (Needs attention) | The `floor-plan` feature; the floors of your object scope |
 | Add source, most setup steps | Admin |
 | Create a custom dashboard | The `dashboard` feature |
-| View, change or delete a custom dashboard | Its owner, or an admin |
+| View a custom dashboard | Its owner, an admin, or the `dashboard` feature and a role or access group it is shared with |
+| Export a custom dashboard | Anyone who may view it |
+| Import a dashboard file | The `dashboard` feature; each device or host group the file names must be one you may see |
+| Change, share or delete a custom dashboard | Its owner, or an admin |
 | See data in custom dashboard panels | The `monitoring` feature |
 
 ## API
@@ -402,11 +546,17 @@ API. The full list is in [API reference](api-reference.md).
 | `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring` (with `interface_down_alert_scope`, the setting), `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`, and `if_down_alert_count`: the down interfaces that setting counts, `if_down_count` or only the critical ones), `open_alerts` (the newest 50 unacknowledged, each with its `id`), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
 | `GET /api/dashboard/top-interfaces?range=6h&limit=5` | Busiest interfaces with their samples; `range` 1h, 6h, 24h or 7d; `limit` 1-20 |
 | `GET /api/dashboard/top-interface-errors?range=6h&limit=5` | The interfaces with the highest average error rate (in plus out, per second); `range` 1h, 6h or 24h; `limit` 1-20 |
+| `GET /api/dashboard/top-interface-utilization?range=6h&limit=10` | The interfaces with the highest average utilization percent (the Top lists page); `range` 1h, 6h or 24h; `limit` 1-100 |
+| `GET /api/dashboard/top-device-loss?range=6h&limit=10` and `GET /api/dashboard/top-device-response-time?range=6h&limit=10` | The devices with the highest average packet loss percent (0% left out) and poll response time in milliseconds (the Top lists page); `range` 1h, 6h or 24h; `limit` 1-100 |
+| `GET /api/dashboard/top-interface-flaps?range=6h&limit=10` and `GET /api/dashboard/top-device-alerts?range=6h&limit=10` | The interfaces with the most up/down changes and the devices with the most alerts raised in the range (the Top lists page); `range` 1h, 6h or 24h; `limit` 1-100 |
 | `GET /api/geo/aps/pending` | The imported access points that need a location, per site (the Needs attention rows); needs `floor-plan`. See [AP planner](ap-planner.md#api) |
 | `GET /api/dashboard/checks` | Counts per state of services, synthetic probes and path tests, SLA compliance by host, and devices with open advisories. A section whose feature the caller lacks (`monitoring`; `software`) is left out |
 | `POST /api/monitoring/alerts/{alert_id}/acknowledge` | Acknowledge one alert (**Acknowledge** in Active Alerts) |
 | `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers. `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
-| `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards |
+| `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards. Each has `can_edit`, and for those who may change it `shared_with`: `{"roles": ["user"], "groups": [3]}` (access group ids; both empty: shared with nobody). Set `shared_with` with `PUT`; leaving it out keeps the sharing. A role that does not exist, or a group you may not share with, is a `422` |
+| `GET /api/dashboards/{id}/export` | The dashboard as a file: `format` `plexus-dashboard`, `version` 1, `name`, `description`, `variables`, `layout` and `panels` (`title`, `chart_type`, `metric_query`, `options`, `grid` x, y, w, h); anyone who may open it |
+| `POST /api/dashboards/import` | Body: an exported file. Makes a private dashboard owned by the caller and answers `201` with it; `422` with `detail.fields` (one entry per failing field) and nothing stored when the file is malformed or names a host or group the caller may not read |
+| `GET /api/dashboards/{id}/share-options` | The access groups you may share it with (`id`, `name`); its owner or an admin |
 | `POST /api/dashboards/{id}/panels`, `PUT/DELETE /api/dashboards/{id}/panels/{panel_id}` | Panels |
 | `GET /api/metrics/query?metric=&host=&range=&step=&group=` | The data of a panel. `start` and `end` (ISO 8601, both) replace `range` |
 

@@ -41,7 +41,7 @@ export function ChangeLogTab() {
   const debouncedUser = useDebouncedValue(user.trim());
 
   return (
-    <div className="card card-sm stack">
+    <div className="card card-sm stack change-log-filters">
       <FormRow>
         <div className="form-group" style={{ flex: '0 1 200px' }}>
           <label className="form-label" htmlFor={`${fid}-type`}>

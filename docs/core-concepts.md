@@ -42,6 +42,17 @@ beside the groups. The panel stays in view while the groups scroll, and holds:
 - **Open device page**, **Show on map** and **Edit**. **Show on map** opens
   the Topology map zoomed in on the device with its details pane open
   (`/topology?host=<id>`); a device the map's filters leave out is reported.
+  The map keeps its inventory group, layout, overlays and the device whose
+  details are open in the address (`?group=`, `?layout=`, `?overlay=util,stp,status`,
+  `?host=`), so a reload or a copied link opens the same view; `/topology?host=<id>&neighbors=1`
+  (the device page's **Show on map**) also lights the device and the devices linked to it on
+  the drawn map and dims the rest (**Clear** removes it; a device with no drawn link says so,
+  and one the account cannot see or the filters leave out is reported, nothing is lit); a group you may
+  not see, or a value the map does not know, opens the default. **Save view**
+  keeps the current group, layout and overlays under a name for your account only
+  (pick it from **Saved views** to apply it, delete it with the bin button; up to 50, the
+  same name replaces one); nobody else sees or changes your views. Dragged node
+  positions stay one shared layout under every view.
 - Its monitoring state (**OK**, **Warning**, **Critical**, **Down**,
   **Unreachable**), for users with monitoring: the badge opens the device
   page, whose health header lists every reason it is flagged, and the worst

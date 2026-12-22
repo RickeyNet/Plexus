@@ -24,6 +24,12 @@ Modules imported mostly by `pages-devices` files (part 1 of 4). Each exported `s
 - `useSaveCircuit`: `POST /api/circuits/circuits` → `netcontrol/routes/circuits.py:create_circuit`; `PUT /api/circuits/circuits/{id}` → `netcontrol/routes/circuits.py:update_circuit` · used by `pages/Circuits/CircuitModal.tsx`
 - `useDeleteCircuit`: `DELETE /api/circuits/circuits/{id}` → `netcontrol/routes/circuits.py:delete_circuit` · used by `pages/Circuits/CircuitsTab.tsx`
 
+## netcontrol/static/frontend/src/api/client.ts
+
+- Request helpers (the URL comes from the caller): `apiRequest`
+- `isSessionExpired`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
+- `refreshCsrfToken`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
+
 ## netcontrol/static/frontend/src/api/cloud.ts
 
 - `useCloudProviders`: `GET /api/cloud/providers` → `netcontrol/routes/cloud_visibility.py:cloud_providers_api` · used by `pages/CloudVisibility/CloudVisibility.tsx`

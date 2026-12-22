@@ -424,6 +424,24 @@ def test_alert_detail_names_the_interface_of_a_per_interface_alert(admin):
     assert _ok(admin.get(f"/api/monitoring/alerts/{ids['cpu_alert']}"))["interface"] is None
 
 
+def test_alert_detail_gives_the_index_of_the_interface_from_its_last_poll(admin):
+    """The Compare metrics link needs the SNMP index: given when the host's
+    last poll lists the interface, None for an unlisted one or another alert."""
+    ids = admin.raw.portal.call(_world)
+    url = f"/api/monitoring/alerts/{ids['if_alert']}"
+    assert _ok(admin.get(url))["interface_index"] is None
+
+    async def _poll_lists_interfaces():
+        await db.upsert_interface_stats_batch(
+            [(ids["core"], 0, "Gi0/1", 1000, 1, 1), (ids["core"], 7, "Gi0/2", 1000, 1, 1)]
+        )
+
+    admin.raw.portal.call(_poll_lists_interfaces)
+    assert _ok(admin.get(url))["interface"] == "Gi0/2"
+    assert _ok(admin.get(url))["interface_index"] == 7
+    assert _ok(admin.get(f"/api/monitoring/alerts/{ids['cpu_alert']}"))["interface_index"] is None
+
+
 def test_problems_only_lists_the_flagged_hosts_and_counts_them(admin):
     ids = admin.raw.portal.call(_world)
     page = _ok(admin.get(POLLS, params={"problems": "true", "with_total": "true"}))

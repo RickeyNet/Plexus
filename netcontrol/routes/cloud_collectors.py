@@ -463,6 +463,7 @@ _OPENSEARCH_DESCRIBE_MAX = 5
 AWS_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "subnets": ("Subnets", ("ec2:DescribeSubnets",)),
     "instances": ("EC2 instances", ("ec2:DescribeInstances",)),
+    "network_interfaces": ("Private addresses of every network interface", ("ec2:DescribeNetworkInterfaces",)),
     "customer_gateways": ("Customer gateways", ("ec2:DescribeCustomerGateways",)),
     "direct_connect_gateways": (
         "Direct Connect virtual interfaces and gateways",
@@ -534,7 +535,7 @@ _MSK_NOT_READY = ("CREATING", "DELETING", "FAILED")
 # The progress steps of the map detail, in the order they are read; each is
 # one step of the progress bar (``_AWS_SECTIONS_PER_REGION``).
 _AWS_MAP_DETAIL_STEPS = (
-    "subnets, instances and network ACLs",
+    "subnets, instances, network interfaces and network ACLs",
     "FSx file systems",
     "RDS and Aurora databases",
     "load balancers",
@@ -556,10 +557,14 @@ def _collect_aws_map_detail(
     connections: list[dict],
     step: Callable[[str], None] | None = None,
 ) -> None:
-    """Detail the Topology map uses: subnets, instances, customer gateways,
-    how Direct Connect reaches a gateway, and the services whose endpoints
-    have DNS names (FSx, RDS / Aurora, load balancers, VPC endpoints, EFS,
-    ElastiCache, OpenSearch, MSK, Redshift) with their endpoints.
+    """Detail the Topology map uses: subnets, instances, the private
+    addresses of every network interface (one record per VPC, for the path
+    trace), customer gateways, how Direct Connect reaches a gateway, and the
+    services whose endpoints have DNS names (FSx, RDS / Aurora, load
+    balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift)
+    with their endpoints. The one unfiltered ``DescribeNetworkInterfaces``
+    read also gives FSx, the load balancers and the VPC endpoints their
+    interfaces; only when it fails are those asked for by filter.
 
     These sections were added after the base discovery and need permissions
     an existing read-only policy may lack (``ec2:DescribeInstances`` is not
@@ -595,11 +600,17 @@ def _collect_aws_map_detail(
     def add(*found: dict | None) -> None:
         resources.extend(r for r in found if r)
 
+    # Every ENI of the region, once ``every_network_interface`` has read them.
+    every_eni: dict[str, list[dict]] = {}
+
     def network_interfaces(section: str, filter_name: str, values) -> list[dict]:
-        """The ENIs whose ``filter_name`` is one of ``values``, in batches of
-        ``_AWS_FILTER_VALUES_MAX``; none when ``section`` is refused. A filter,
-        not ``NetworkInterfaceIds``: an ENI deleted since it was named would
-        fail the whole batch."""
+        """The ENIs whose ``filter_name`` is one of ``values``: from the one
+        unfiltered read of the region when it was made, else asked for in
+        batches of ``_AWS_FILTER_VALUES_MAX``; none when ``section`` is
+        refused. A filter, not ``NetworkInterfaceIds``: an ENI deleted since
+        it was named would fail the whole batch."""
+        if "all" in every_eni:
+            return aws_detail.network_interfaces_matching(every_eni["all"], filter_name, values)
         wanted = sorted({str(v).strip() for v in values if str(v or "").strip()})
         found: list[dict] = []
 
@@ -627,6 +638,13 @@ def _collect_aws_map_detail(
         for reservation in _aws_list_all(ec2, "describe_instances", "Reservations"):
             for instance in reservation.get("Instances") or []:
                 add(aws_detail.instance_resource(instance, region))
+
+    def every_network_interface() -> None:
+        # One read feeds the trace (each VPC's interface addresses) and the
+        # FSx, load balancer and VPC endpoint lookups below.
+        found = _aws_list_all(ec2, "describe_network_interfaces", "NetworkInterfaces")
+        every_eni["all"] = found
+        add(*aws_detail.vpc_network_interfaces_resources(found, region))
 
     def customer_gateways() -> None:
         for gateway in _aws_list_all(ec2, "describe_customer_gateways", "CustomerGateways"):
@@ -702,6 +720,7 @@ def _collect_aws_map_detail(
     def map_detail() -> None:
         optional("subnets", subnets)
         optional("instances", instances)
+        optional("network_interfaces", every_network_interface)
         optional("customer_gateways", customer_gateways)
         optional("direct_connect_gateways", direct_connect)
         optional("network_acls", network_acls)

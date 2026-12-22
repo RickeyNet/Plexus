@@ -98,7 +98,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_ghsa.py`: `_withdraw`, `sync`
 - Routes (8): `GET /api/software/advisories`, `POST /api/software/advisories`, `POST /api/software/advisories/import`, `DELETE /api/software/advisories/{advisory_id}`, `PUT /api/software/advisories/{advisory_id}`, `GET /api/software/alerts` (+2)
 - Requested by (5): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useImportSoftwareAdvisories`, `api/software.ts:useSaveSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_conditional_responses.py` (+2)
+- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_conditional_responses.py` (+3)
 
 ## `software_alerts`
 
@@ -112,7 +112,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_eol.py`: `sync_lifecycle_advisories`
 - Routes (4): `DELETE /api/software/advisories/{advisory_id}`, `GET /api/software/alerts`, `POST /api/software/alerts/{alert_id}/acknowledge`, `GET /api/software/history`
 - Requested by (3): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_app_monitors.py` (+3)
+- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_seeded_app_extras.py` (+4)
 
 ## `software_eol_entries`
 
@@ -177,7 +177,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software.py:run_psirt_sync` uses `list_software_versions`
   - `netcontrol/routes/software.py:software_history_api` uses `list_software_versions` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory` (used by `pages/Software/DeviceHistoryModal.tsx`)
   - `netcontrol/routes/software_eol.py:sync_lifecycle_advisories` uses `list_software_versions`
-- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_cve_enrichment.py`, `tests/test_dashboard_checks.py` (+3)
+- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_seeded_app_extras.py`, `tests/test_software_lifecycle.py`, `tests/test_app_monitors.py`, `tests/test_cve_enrichment.py` (+4)
 
 ## `source_status_reads`
 

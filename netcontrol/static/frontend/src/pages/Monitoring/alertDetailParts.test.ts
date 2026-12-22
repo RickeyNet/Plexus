@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AlertNotification, MonitoringAlert } from '@/api/monitoring';
 
-import { alertChartRange, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
+import { alertChartRange, alertCompareTo, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 
 const ALERT: MonitoringAlert = {
   id: 42,
@@ -182,5 +182,18 @@ describe('alertTimeline', () => {
       'Escalated to critical',
       'Cleared: its source resolved it',
     ]);
+  });
+});
+
+describe('alertCompareTo', () => {
+  it('opens the comparison on the sample an alert is measured by', () => {
+    expect(alertCompareTo({ host_id: 7, metric: 'cpu' })).toBe('/metric-compare?s=m:7:cpu_percent');
+    expect(alertCompareTo({ host_id: 7, metric: 'response_time' })).toBe('/metric-compare?s=m:7:response_time_ms');
+    expect(alertCompareTo({ host_id: 7, metric: 'host_down' })).toBe('/metric-compare?s=m:7:packet_loss_pct');
+  });
+
+  it('falls back to CPU and memory for a metric the page does not offer, and has no link without a device', () => {
+    expect(alertCompareTo({ host_id: 7, metric: 'interface_down' })).toBe('/metric-compare?s=m:7:cpu_percent&s=m:7:memory_percent');
+    expect(alertCompareTo({ host_id: null, metric: 'cpu' })).toBeNull();
   });
 });

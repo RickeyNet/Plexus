@@ -31,6 +31,7 @@ import { FlowAsnAttribution, FlowTalkerAddress } from './FlowAsnDetails';
 import { AsView, CustomApplicationsCard, DscpView, FlowAlertRulesView } from './FlowDepthViews';
 import { formatBytes } from './formatting';
 import { DeviceLink } from '@/components/DeviceLink';
+import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
 
 type Tab = 'talkers' | 'applications' | 'conversations' | 'qos' | 'as' | 'timeline' | 'exporters' | 'alerts';
 
@@ -308,6 +309,7 @@ function ConversationsView({ hours, hostId }: { hours: number; hostId: number | 
 // ── Timeline tab ────────────────────────────────────────────────────────────
 
 function TimelineView({ hours, hostId }: { hours: number; hostId: number | null }) {
+  const deviceName = useDeviceName(hostId);
   const timeline = useFlowTimeline({ hours, hostId });
 
   if (timeline.error && !timeline.data) {
@@ -337,7 +339,7 @@ function TimelineView({ hours, hostId }: { hours: number; hostId: number | null 
   return (
     <div className="glass-card card">
       <h4 style={{ margin: '0 0 0.5rem' }}>Traffic over time</h4>
-      <TimeSeriesChart series={series} area yAxisName="bps" height={320} />
+      <TimeSeriesChart series={series} downloadName={`Flow traffic ${deviceName}`} area yAxisName="bps" height={320} />
       <div className="text-muted" style={{ fontSize: '0.78rem', marginTop: '0.25rem' }}>
         Bucket size: {bucketMinutes} min. Bytes are normalised to bps assuming a full bucket
         - the last bucket may underestimate if it hasn't closed yet. Windows past the raw records

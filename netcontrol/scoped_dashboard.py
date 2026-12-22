@@ -31,6 +31,7 @@ DASHBOARD_KEY_FEATURES: dict[str, str] = {
     "groups": "inventory",
     "monitoring": "monitoring",
     "device_health": "monitoring",
+    "unpolled_devices": "monitoring",
     "open_alerts": "monitoring",
     "critical_open_alerts": "monitoring",
     "topology": "monitoring",
@@ -103,6 +104,13 @@ async def _scoped_stats(scope: ObjectScope, username: str) -> dict:
     }
 
 
+def split_unpolled(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split ``get_latest_monitoring_polls(all_hosts=True)`` rows into the
+    hosts with a poll and the hosts never polled (poll columns NULL)."""
+    polled = [r for r in rows if r.get("id") is not None]
+    return polled, [r for r in rows if r.get("id") is None]
+
+
 async def scoped_dashboard_data(scope: ObjectScope, username: str) -> dict:
     """The dashboard keys for a scoped caller. ``recent_jobs`` holds only the
     jobs ``username`` launched within the scope (a scoped account is never an
@@ -114,18 +122,20 @@ async def scoped_dashboard_data(scope: ObjectScope, username: str) -> dict:
         db.get_all_jobs(limit=5, group_ids=groups, launched_by=username, only_launched_by=username),
         db.get_all_groups(),
         db.get_monitoring_summary(group_ids=groups),
-        db.get_latest_monitoring_polls(limit=None, group_ids=groups),
+        db.get_latest_monitoring_polls(limit=None, group_ids=groups, all_hosts=True),
         asyncio.gather(
             db.get_monitoring_alerts(acknowledged=False, limit=50, group_ids=groups),
             critical_open_alert_count(groups),
         ),
     )
+    latest_polls, unpolled = split_unpolled(latest_polls)
     return {
         "stats": stats,
         "recent_jobs": recent_jobs,
         "groups": scope.filter_groups(all_groups),
         "monitoring": monitoring,
         "device_health": latest_polls,
+        "_unpolled": unpolled,
         "open_alerts": alerts,
         "critical_open_alerts": critical_alerts,
     }

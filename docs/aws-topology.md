@@ -123,7 +123,7 @@ refuses skips only the piece that needs it.
 | Direct Connect | `directconnect:DescribeVirtualInterfaces`, `directconnect:DescribeDirectConnectGateways`, `directconnect:DescribeDirectConnectGatewayAssociations` | Optional | Direct Connect stops at the connection |
 | EC2 | `ec2:DescribeNetworkAcls` | Optional | The AWS check of a path reports the ACLs as not collected |
 | EC2 | `ec2:DescribeTransitGatewayRouteTables`, `ec2:SearchTransitGatewayRoutes` | Optional | The AWS check of a path reports the transit gateway routes as not collected |
-| EC2 | `ec2:DescribeNetworkInterfaces` | Optional | FSx (Lustre, Windows), load balancers and VPC endpoints are listed without their private addresses |
+| EC2 | `ec2:DescribeNetworkInterfaces` | Optional | FSx (Lustre, Windows), load balancers and VPC endpoints are listed without their private addresses, and Path Mode cannot place a server named only by DNS (one whose service is not collected) in its VPC by the network interface at its address |
 | EC2 | `ec2:DescribeVpcEndpoints` | Optional | No VPC endpoints |
 | FSx | `fsx:DescribeFileSystems` | Optional | No FSx file systems |
 | FSx | `fsx:DescribeStorageVirtualMachines` | Optional | No ONTAP storage virtual machines |
@@ -556,6 +556,7 @@ check.
 | Network ACLs | `DescribeNetworkAcls` |
 | Transit gateway route tables with their active and blackhole routes (up to 1000 per table) and the table each attachment is associated with | `DescribeTransitGatewayRouteTables`, `SearchTransitGatewayRoutes`, `DescribeTransitGatewayAttachments` |
 | Instances and their network interfaces | `DescribeInstances` |
+| The private addresses of every network interface of each VPC, whatever made it (an instance, a load balancer, a Redshift cluster, a Lambda function), with the interface's id, subnet, description, interface type and the service that manages it: one unfiltered call per region, which also gives FSx, the load balancers and the VPC endpoints their interfaces. Stored as one compact record per VPC (resource type `vpc_network_interfaces`), read only by Path Mode (see [Path trace](path-trace.md#internet-applications-and-domains)); nothing is drawn or counted twice from it | `DescribeNetworkInterfaces` |
 | Customer gateways | `DescribeCustomerGateways` |
 | Amazon FSx file systems and ONTAP storage virtual machines with their endpoints, and the addresses of the file systems' network interfaces | `fsx:DescribeFileSystems`, `fsx:DescribeStorageVirtualMachines`, `ec2:DescribeNetworkInterfaces` |
 | RDS / Aurora DB instances (endpoint and port, subnet group, engine and version, Multi-AZ, public access, cluster), clusters (writer, reader and custom endpoints) and proxies | `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:DescribeDBSubnetGroups` (only for a cluster with no instance read), `rds:DescribeDBProxies` |

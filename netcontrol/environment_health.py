@@ -356,6 +356,17 @@ async def settle_optics(items: list[dict[str, Any]], get: sh.Get) -> None:
     for item in down:
         item["if_index"] = ports.get(str(item["index"]), "")
     await sh.interface_details(down, get, lambda i: i["if_index"], rename=False, link_down=TRANSITIONAL)
+    # The alert's message is what ties it to an interface's detail: a sensor
+    # named without its port ("Optic 22") gets the port's name added.
+    placed = sorted({i["if_index"] for i in down if i["if_index"]}, key=oid_sort_key)
+    names = await sh.get_all(get, [f"{sh.IF_NAME}.{n}" for n in placed]) if placed else None
+    for item in down:
+        port = sh.text((names or {}).get(f"{sh.IF_NAME}.{item['if_index']}"))
+        label = str(item["name"]) or f"{OPTICS.noun} {item['index']}"
+        if port and port.lower() not in label.lower():
+            label = f"{label} on {port}"
+        if port:
+            item["name"] = label
 
 
 # ── Cisco: CISCO-ENTITY-SENSOR-MIB thresholds ───────────────────────────────
@@ -752,7 +763,7 @@ FG_HW_SENSOR_ALARM = "1.3.6.1.4.1.12356.101.4.3.2.1.4"
 FG_ALARM_STATES: dict[int, tuple[str, str]] = {0: ("normal", OK), 1: ("in alarm", DOWN)}
 
 # The table gives a name, a reading and an alarm flag per sensor, and no
-# type: the kind of a sensor in alarm is told from its name. A fan sensor
+# type, because the kind of a sensor in alarm is told from its name. A fan sensor
 # of a power supply ("PS1 Fan 1") is a fan; voltage and other sensors are
 # none of the three.
 _FG_FAN = re.compile(r"\bfan", re.IGNORECASE)

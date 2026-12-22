@@ -7,32 +7,29 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `dashboard_panels`
 
 - Created in: base schema
-- Queries (4):
-  - `routes/db/metrics.py`: `create_dashboard_panel`, `delete_dashboard_panel`, `get_dashboard`, `update_dashboard_panel`
-- Callers (6):
-  - `netcontrol/routes/dashboards.py:create_panel_api` uses `create_dashboard_panel`, `get_dashboard` · `POST /api/dashboards/{dashboard_id}/panels` ← `api/dashboard.ts:useCreatePanel` (used by `pages/Dashboard/PanelModal.tsx`)
-  - `netcontrol/routes/dashboards.py:delete_dashboard_api` uses `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useDeleteCustomDashboard` (used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardViewer.tsx`)
-  - `netcontrol/routes/dashboards.py:delete_panel_api` uses `delete_dashboard_panel`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useDeletePanel` (used by `pages/Dashboard/DashboardViewer.tsx`)
-  - `netcontrol/routes/dashboards.py:get_dashboard_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useCustomDashboard` (used by `pages/Dashboard/DashboardViewer.tsx`)
-  - `netcontrol/routes/dashboards.py:update_dashboard_api` uses `get_dashboard` · `PUT /api/dashboards/{dashboard_id}`
-  - `netcontrol/routes/dashboards.py:update_panel_api` uses `get_dashboard`, `update_dashboard_panel` · `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useUpdatePanel` (used by `pages/Dashboard/PanelModal.tsx`)
-- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_batch_b_authz.py`
+- Queries (5):
+  - `routes/db/metrics.py`: `create_dashboard_panel`, `delete_dashboard_panel`, `get_dashboard`, `import_dashboard`, `update_dashboard_panel`
+- Callers (8):
+  - `netcontrol/routes/dashboards.py:create_panel_api` uses `create_dashboard_panel`, `get_dashboard` · `POST /api/dashboards/{dashboard_id}/panels` ← `api/dashboard.ts:useCreatePanel`
+  - `netcontrol/routes/dashboards.py:dashboard_share_options_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}/share-options` ← `api/dashboard.ts:useDashboardShareOptions`
+  - `netcontrol/routes/dashboards.py:delete_dashboard_api` uses `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useDeleteCustomDashboard`
+  - `netcontrol/routes/dashboards.py:delete_panel_api` uses `delete_dashboard_panel`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useDeletePanel`
+  - `netcontrol/routes/dashboards.py:get_dashboard_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useCustomDashboard`
+  - `netcontrol/routes/dashboards.py:import_dashboard_api` uses `import_dashboard` · `POST /api/dashboards/import` ← `api/dashboard.ts:useImportDashboard`
+  - `netcontrol/routes/dashboards.py:update_dashboard_api` uses `get_dashboard` · `PUT /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useShareDashboard`
+  - `netcontrol/routes/dashboards.py:update_panel_api` uses `get_dashboard`, `update_dashboard_panel` · `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useUpdatePanel`
+- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_dashboard_import_export.py`, `tests/test_dashboard_sharing.py`, `tests/test_batch_b_authz.py`
 
 ## `dashboards`
 
 - Created in: base schema
-- Queries (8):
-  - `routes/db/metrics.py`: `create_dashboard`, `create_dashboard_panel`, `delete_dashboard`, `delete_dashboard_panel`, `get_dashboard`, `list_dashboards`, `update_dashboard`, `update_dashboard_panel`
-- Callers (8):
-  - `netcontrol/routes/dashboards.py:create_dashboard_api` uses `create_dashboard` · `POST /api/dashboards` ← `api/dashboard.ts:useCreateCustomDashboard`
-  - `netcontrol/routes/dashboards.py:create_panel_api` uses `create_dashboard_panel`, `get_dashboard` · `POST /api/dashboards/{dashboard_id}/panels` ← `api/dashboard.ts:useCreatePanel`
-  - `netcontrol/routes/dashboards.py:delete_dashboard_api` uses `delete_dashboard`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useDeleteCustomDashboard`
-  - `netcontrol/routes/dashboards.py:delete_panel_api` uses `delete_dashboard_panel`, `get_dashboard` · `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useDeletePanel`
-  - `netcontrol/routes/dashboards.py:get_dashboard_api` uses `get_dashboard` · `GET /api/dashboards/{dashboard_id}` ← `api/dashboard.ts:useCustomDashboard`
-  - `netcontrol/routes/dashboards.py:list_dashboards_api` uses `list_dashboards` · `GET /api/dashboards` ← `api/dashboard.ts:useCustomDashboards`
-  - `netcontrol/routes/dashboards.py:update_dashboard_api` uses `get_dashboard`, `update_dashboard` · `PUT /api/dashboards/{dashboard_id}`
-  - `netcontrol/routes/dashboards.py:update_panel_api` uses `get_dashboard`, `update_dashboard_panel` · `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` ← `api/dashboard.ts:useUpdatePanel`
-- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_batch_b_authz.py`, `tests/test_postgres_compat.py`
+- Queries (9):
+  - `routes/db/metrics.py` (9): `create_dashboard`, `create_dashboard_panel`, `delete_dashboard` (+6)
+- Callers (10 in 1 files):
+  - `netcontrol/routes/dashboards.py` (10): `create_dashboard_api`, `create_panel_api`, `dashboard_share_options_api` (+7)
+- Routes (10): `GET /api/dashboards`, `POST /api/dashboards`, `POST /api/dashboards/import`, `DELETE /api/dashboards/{dashboard_id}`, `GET /api/dashboards/{dashboard_id}`, `PUT /api/dashboards/{dashboard_id}` (+4)
+- Requested by (10): `api/dashboard.ts:useCreateCustomDashboard`, `api/dashboard.ts:useCreatePanel`, `api/dashboard.ts:useCustomDashboard`, `api/dashboard.ts:useCustomDashboards`, `api/dashboard.ts:useDashboardShareOptions`, `api/dashboard.ts:useDeleteCustomDashboard` (+4)
+- Candidate tests: `tests/test_dashboard_panels.py`, `tests/test_dashboard_import_export.py`, `tests/test_dashboard_sharing.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_batch_b_authz.py`, `tests/test_postgres_compat.py`
 
 ## `data_source_profiles`
 
@@ -51,9 +48,9 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `deployment_checkpoints`
 
 - Created in: base schema
-- Queries (3):
-  - `routes/db/topology.py`: `create_deployment_checkpoint`, `get_deployment_checkpoints`, `update_deployment_checkpoint`
-- Callers (7):
+- Queries (4):
+  - `routes/db/topology.py`: `create_deployment_checkpoint`, `get_deployment_checkpoints`, `get_host_deployment_marks`, `update_deployment_checkpoint`
+- Callers (8):
   - `netcontrol/routes/deployments.py:_capture_state_before` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:_run_deployment_job` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:_run_post_deployment_verification` uses `create_deployment_checkpoint`, `get_deployment_checkpoints`, `update_deployment_checkpoint`
@@ -61,7 +58,8 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/deployments.py:_verify_state` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_deployment_checkpoints` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_detail` uses `get_deployment_checkpoints` · `GET /api/deployments/{deployment_id}` ← `api/deployments.ts:useDeployment` (used by `pages/Deployments/DeploymentDetailModal.tsx`)
-- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_correlation_windows.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py`, `tests/test_personal_credential_deferred_targets.py` (+2)
+  - `netcontrol/routes/deployments.py:host_deployment_marks` uses `get_host_deployment_marks` · `GET /api/deployments/hosts/{host_id}/marks` ← `api/dashboard.ts:hostDeploymentMarksQuery`, `api/dashboard.ts:useHostDeploymentMarks` (used by `pages/DeviceDetail/HostChart.tsx`), `api/metricCompare.ts:useCompareMarks` (used by `pages/MetricCompare/MetricCompare.tsx`)
+- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_host_change_marks.py`, `tests/test_api_token_credential_routes.py`, `tests/test_correlation_windows.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py` (+3)
 
 ## `deployment_snapshots`
 
@@ -77,20 +75,20 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `deployments`
 
 - Created in: base schema
-- Queries (12):
+- Queries (13):
   - `routes/db/credentials.py`: `_usage_sources`
   - `routes/db/maintenance.py`: `set_deployment_approval`
   - `routes/db/metrics.py`: `get_annotations_in_range`, `get_deployments_for_host_in_range`
   - `routes/db/state_captures.py`: `_captures`
-  - `routes/db/topology.py` (7): `claim_deployment_for_execute`, `create_deployment`, `delete_deployment` (+4)
-- Callers (18 in 4 files):
+  - `routes/db/topology.py` (8): `claim_deployment_for_execute`, `create_deployment`, `delete_deployment` (+5)
+- Callers (19 in 4 files):
   - `netcontrol/routes/dashboards.py`: `get_annotations_api`
-  - `netcontrol/routes/deployments.py` (15): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+12)
+  - `netcontrol/routes/deployments.py` (16): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+13)
   - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
-- Routes (11): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}`, `POST /api/deployments/{deployment_id}/approve` (+5)
-- Requested by (9): `api/dashboard.ts:useAnnotations`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment`, `api/deployments.ts:useDeploymentSummary`, `api/deployments.ts:useDeployments` (+3)
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+14)
+- Routes (12): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/hosts/{host_id}/marks`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}` (+6)
+- Requested by (12): `api/dashboard.ts:hostDeploymentMarksQuery`, `api/dashboard.ts:useAnnotations`, `api/dashboard.ts:useHostDeploymentMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment` (+6)
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+16)
 
 ## `device_component_templates`
 

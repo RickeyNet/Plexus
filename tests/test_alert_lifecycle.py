@@ -248,6 +248,37 @@ async def test_an_alert_back_within_the_cooldown_reopens(monkeypatch, _quiet):
     assert len(await _alerts(host_id)) == 2 and len(_quiet) == 2
 
 
+async def test_a_reopened_alert_keeps_each_clear_and_return_for_the_chart_marks(monkeypatch, _quiet):
+    group_id, host_id = await _host()
+    monkeypatch.setitem(state.MONITORING_CONFIG, "default_cooldown_minutes", 15)
+    await _evaluate(host_id, group_id, cpu_percent=95.0)
+    await _evaluate(host_id, group_id, cpu_percent=30.0)
+    await _evaluate(host_id, group_id, cpu_percent=95.0)
+    [alert] = await _alerts(host_id)
+    window = (datetime.now(UTC) - timedelta(days=1), datetime.now(UTC) + timedelta(days=1))
+
+    # Raised, cleared, raised again: two spells, the first closed, the second open.
+    spells = await db_module.get_host_alert_marks(host_id, *window)
+    assert len(spells) == 2 and {s["id"] for s in spells} == {alert["id"]}
+    open_spell = next(s for s in spells if s["cleared_at"] is None)
+    closed = next(s for s in spells if s["cleared_at"] is not None)
+    assert closed["created_at"] == alert["created_at"]
+    assert open_spell["created_at"] != alert["created_at"] or open_spell["created_at"] >= closed["cleared_at"]
+
+    # Cleared once more: the second spell ends with the row's own clear.
+    await _evaluate(host_id, group_id, cpu_percent=30.0)
+    spells = await db_module.get_host_alert_marks(host_id, *window)
+    assert len(spells) == 2 and all(s["cleared_at"] is not None for s in spells)
+
+
+async def test_an_alert_never_reopened_is_one_spell(_quiet):
+    group_id, host_id = await _host()
+    await _evaluate(host_id, group_id, cpu_percent=95.0)
+    window = (datetime.now(UTC) - timedelta(days=1), datetime.now(UTC) + timedelta(days=1))
+    [spell] = await db_module.get_host_alert_marks(host_id, *window)
+    assert spell["cleared_at"] is None
+
+
 async def test_cooldown_zero_opens_a_new_alert_every_time(_quiet):
     group_id, host_id = await _host()
     await _evaluate(host_id, group_id, cpu_percent=95.0)

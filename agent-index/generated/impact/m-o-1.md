@@ -7,24 +7,25 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
 ## `mac_address_table`
 
 - Created in: base schema
-- Queries (17):
+- Queries (19):
   - `routes/db/endpoint_tracking.py`: `get_mac_locations`, `list_switch_links`, `list_switches_with_macs`
-  - `routes/db/mac_tracking.py` (12): `_search_mac_tracking_scoped`, `cleanup_stale_mac_entries`, `enrich_mac_ip` (+9)
+  - `routes/db/mac_tracking.py` (14): `_search_mac_tracking_scoped`, `cleanup_stale_mac_entries`, `enrich_mac_ip` (+11)
   - `routes/db/meraki.py`: `get_meraki_client_stats`
   - `routes/db/reporting.py`: `generate_network_documentation_report_data`
-- Callers (18 in 9 files):
+- Callers (19 in 10 files):
   - `netcontrol/endpoint_watch.py`: `locate`
   - `netcontrol/mcp/tools/traffic.py`: `search_mac_or_ip`
   - `netcontrol/routes/endpoint_tracking.py`: `free_port_switches`
+  - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/mac_tracking.py` (8): `_collect_mac_arp_tables`, `cleanup_stale_entries`, `get_host_mac_arp` (+5)
   - `netcontrol/routes/opnsense_collection.py`: `_store_neighbours`
   - `netcontrol/routes/path_details.py`: `_end_access`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_network_documentation_csv`, `export_network_documentation_pdf`
   - `netcontrol/routes/topology.py`: `_correlate_fdb_topology`
   - `netcontrol/routes/wireless.py`: `wireless_clients`
-- Routes (9): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+3)
-- Requested by (6): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `api/wireless.ts:useWirelessClients`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py`, `tests/test_reporting_network_docs.py` (+11)
+- Routes (10): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+4)
+- Requested by (7): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `api/search.ts:useGlobalSearch`, `api/wireless.ts:useWirelessClients` (+1)
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_global_search.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py` (+12)
 
 ## `mac_known_addresses`
 

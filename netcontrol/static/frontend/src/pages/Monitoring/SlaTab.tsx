@@ -9,6 +9,7 @@ import { QueryError } from '@/components/QueryError';
 import {
   useSlaCompliance,
   useSlaComplianceHistory,
+  slaExportPath,
   useSlaHostDetail,
   useSlaSummary,
   type SlaComplianceCounts,
@@ -73,6 +74,14 @@ export function SlaTab() {
           <option value={365}>Last 365 days</option>
           {![7, 30, 90, 365].includes(days) && <option value={days}>Last {days} days</option>}
         </select>
+        <a
+          className="btn"
+          href={slaExportPath(days, hostQuery)}
+          download="sla.csv"
+          title="Download the devices of this period, narrowed by the search, as a CSV file"
+        >
+          Export CSV
+        </a>
       </div>
 
       {summary.error && !summary.data ? (
@@ -348,6 +357,7 @@ function SlaChart({
       ) : (
         <TimeSeriesChart
           series={series}
+          downloadName={`SLA daily ${label}`}
           area
           unit={unit}
           yAxisName={unit.trim()}

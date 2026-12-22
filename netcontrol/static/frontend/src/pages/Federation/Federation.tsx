@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { StatusBadge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
+import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
@@ -222,7 +223,7 @@ function PeerTable({
     );
   }
   return (
-    <table className="data-table">
+    <DataTable>
       <thead>
         <tr>
           <th>Name</th>
@@ -239,7 +240,7 @@ function PeerTable({
           <PeerRow key={p.id} peer={p} onEdit={() => onEdit(p)} />
         ))}
       </tbody>
-    </table>
+    </DataTable>
   );
 }
 

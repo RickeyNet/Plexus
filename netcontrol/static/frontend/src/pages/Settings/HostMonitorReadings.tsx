@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useMetricsQuery } from '@/api/dashboard';
+import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
 import type { CveCheck, PackagesCheck } from '@/api/hostMonitor';
 import type { DockerReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
 import { Badge } from '@/components/Badge';
@@ -129,6 +130,7 @@ export function PackageInventory({ packages }: { packages?: PackagesCheck }) {
 
 /** Package CVEs and pending updates over time, one sample per posture report. */
 export function PostureHistory({ hostId }: { hostId: number }) {
+  const deviceName = useDeviceName(hostId);
   const [range, setRange] = useState('7d');
   const opts = { host: String(hostId), range, refetchInterval: 300_000 } as const;
   const critical = useMetricsQuery({ ...opts, metric: 'server_cves_critical' });
@@ -148,7 +150,7 @@ export function PostureHistory({ hostId }: { hostId: number }) {
       {failed && <QueryError what="posture history" query={failed} />}
       {!failed && queries.some((query) => query.isLoading) && <LoadingState />}
       {queries.some((query) => !!query.data?.count) ? (
-        <TimeSeriesChart yMin={0} series={[
+        <TimeSeriesChart yMin={0} downloadName={`Posture ${deviceName}`} series={[
           { name: 'Critical CVEs', data: points(critical.data?.data ?? []) },
           { name: 'High CVEs', data: points(high.data?.data ?? []) },
           { name: 'Pending updates', data: points(updates.data?.data ?? []) },

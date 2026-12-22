@@ -127,14 +127,9 @@ export function selectionActions(rows: readonly TopologyAvailabilityEntity[]): S
   return { toMute, toUnmute, muteIds: [...new Set(toUnmute.map((e) => e.mute.id))] };
 }
 
-/** Why Mute selected or Unmute selected cannot run with this many, or null when both can. */
-export function bulkLimitNote(actions: Pick<SelectionActions, 'toMute' | 'muteIds'>): string | null {
+/** Why Unmute selected cannot run with this many, or null when it can. Mute selected has no limit: it sends batches. */
+export function bulkLimitNote(actions: Pick<SelectionActions, 'muteIds'>): string | null {
   const notes: string[] = [];
-  if (actions.toMute.length > BULK_MUTE_MAX) {
-    notes.push(
-      `Only ${BULK_MUTE_MAX} can be muted at once; ${formatCount(actions.toMute.length)} selected are not muted.`,
-    );
-  }
   if (actions.muteIds.length > BULK_MUTE_MAX) {
     notes.push(
       `Only ${BULK_MUTE_MAX} mutes can be removed at once; the selection is covered by ${formatCount(actions.muteIds.length)}.`,

@@ -195,6 +195,9 @@ class _FakeEc2:
     def describe_vpc_endpoints(self):
         return {"VpcEndpoints": []}
 
+    def describe_network_interfaces(self, Filters=None):
+        return {"NetworkInterfaces": []}
+
     def describe_transit_gateway_route_tables(self):
         return {"TransitGatewayRouteTables": [{"TransitGatewayRouteTableId": "tgw-rtb-1", "TransitGatewayId": "tgw-1"}]}
 
@@ -421,21 +424,26 @@ def test_fsx_storage_virtual_machine_resource_keeps_endpoints_not_the_service_ac
 
 
 class _FsxEc2(_FakeEc2):
-    """EC2 that answers the network interfaces of FSx, or is denied them."""
+    """EC2 that answers the network interfaces of FSx, or is denied them.
+    Not ``whole``: only the unfiltered read of every interface is denied,
+    so FSx asks for its own by filter."""
 
-    def __init__(self, *, deny: bool = False):
+    def __init__(self, *, deny: bool = False, whole: bool = True):
         self.deny = deny
+        self.whole = whole
         self.batches: list[list[str]] = []
 
-    def describe_network_interfaces(self, Filters):
-        if self.deny:
+    def describe_network_interfaces(self, Filters=None):
+        if self.deny or (Filters is None and not self.whole):
             raise _Denied()
-        assert Filters[0]["Name"] == "network-interface-id"
-        self.batches.append(list(Filters[0]["Values"]))
         known = {
             "eni-w1": {"NetworkInterfaceId": "eni-w1", "SubnetId": "subnet-1", "PrivateIpAddress": "10.0.1.70"},
             "eni-o1": {"NetworkInterfaceId": "eni-o1", "SubnetId": "subnet-1", "PrivateIpAddress": "10.0.1.50"},
         }
+        if Filters is None:
+            return {"NetworkInterfaces": list(known.values())}
+        assert Filters[0]["Name"] == "network-interface-id"
+        self.batches.append(list(Filters[0]["Values"]))
         return {"NetworkInterfaces": [known[i] for i in Filters[0]["Values"] if i in known]}
 
 
@@ -448,7 +456,8 @@ def _fsx_detail(ec2: _FakeEc2, fsx: _FakeFsx) -> list[dict]:
 def test_map_detail_reads_fsx_file_systems_their_interfaces_and_svms(monkeypatch):
     # One interface ID per filter, so both batches are seen.
     monkeypatch.setattr(collectors_module, "_AWS_FILTER_VALUES_MAX", 1)
-    ec2 = _FsxEc2()
+    # The unfiltered read of every interface is denied: FSx asks for its own.
+    ec2 = _FsxEc2(whole=False)
     fsx = _FakeFsx(
         describe_file_systems={"FileSystems": [_WINDOWS_FS, _ONTAP_FS]},
         describe_storage_virtual_machines={"StorageVirtualMachines": [_SVM]},
@@ -459,9 +468,17 @@ def test_map_detail_reads_fsx_file_systems_their_interfaces_and_svms(monkeypatch
     assert by_uid["aws:fsx_file_system:fs-0w1n"]["metadata"]["interfaces"][0]["private_ips"] == ["10.0.1.70"]
     # The SVM is placed in its file system's VPC.
     assert by_uid["aws:fsx_storage_virtual_machine:svm-1"]["metadata"]["vpc_id"] == "vpc-1"
-    # Only the instances are denied by the fake EC2.
-    assert [r["name"] for r in resources if r["resource_type"] == collect.WARNING_TYPE] == ["instances"]
+    # Only the instances and the unfiltered read are denied by the fake EC2.
+    warnings = [r["name"] for r in resources if r["resource_type"] == collect.WARNING_TYPE]
+    assert warnings == ["instances", "network_interfaces"]
     assert "TOP-SECRET" not in json.dumps(resources)
+    # With that read allowed, FSx takes its interfaces from it: no lookup of its own.
+    ec2 = _FsxEc2()
+    resources = _fsx_detail(ec2, fsx)
+    by_uid = {r["resource_uid"]: r for r in resources}
+    assert ec2.batches == []
+    assert by_uid["aws:fsx_file_system:fs-0w1n"]["metadata"]["interfaces"][0]["private_ips"] == ["10.0.1.70"]
+    assert [r["name"] for r in resources if r["resource_type"] == collect.WARNING_TYPE] == ["instances"]
 
 
 def test_map_detail_keeps_fsx_it_cannot_fully_read():

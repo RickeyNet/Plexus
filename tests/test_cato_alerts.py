@@ -11,6 +11,7 @@ the Cato API is an ``httpx.MockTransport``, so nothing touches the network.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import netcontrol.routes.cato_alerts as cato_routes
@@ -252,9 +253,14 @@ async def test_info_events_are_listed_never_raised(notifications):
 async def test_one_shot_alerts_expire_and_resolved_alerts_are_purged(notifications):
     org = await _source()
     (failover,) = _alerts(org["id"], sample.feed_event("Socket Fail-Over"))
-    await db_module.apply_vendor_alert_events("cato", [failover], now=T0)
-    assert await db_module.expire_vendor_alerts("cato", 24, now=T1) == []
-    expired = await db_module.expire_vendor_alerts("cato", 1, now=T1)
+    # The purge reads the real clock, so the alert is raised and expired at
+    # times near it: a fixed date would pass the retention after 30 days.
+    current = datetime.now(UTC)
+    seen = (current - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+    later = current.strftime("%Y-%m-%d %H:%M:%S")
+    await db_module.apply_vendor_alert_events("cato", [failover], now=seen)
+    assert await db_module.expire_vendor_alerts("cato", 24, now=later) == []
+    expired = await db_module.expire_vendor_alerts("cato", 1, now=later)
     assert [r["alert_key"] for r in expired] == [failover["key"]]
     assert await db_module.purge_vendor_alerts(30) == 0
     db = await db_module.get_db()

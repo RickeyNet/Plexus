@@ -46,7 +46,7 @@ import ipaddress
 import re
 from typing import Any
 
-from netcontrol.integrations.aws.normalize import SERVICE_TYPES, _meta, _rid, _text
+from netcontrol.integrations.aws.normalize import NETWORK_INTERFACES_TYPE, SERVICE_TYPES, _meta, _rid, _text
 from netcontrol.integrations.meraki.forwarding import is_public_address
 from netcontrol.integrations.pathtrace import ports as port_sets
 
@@ -72,6 +72,20 @@ def _net(raw: Any) -> _Network | None:
         return ipaddress.ip_network(_text(raw), strict=False)
     except ValueError:
         return None
+
+
+def interface_text(interface: dict) -> str:
+    """A network interface record of ``NETWORK_INTERFACES_TYPE`` in a few
+    words: ``eni-0abc (RedshiftNetworkInterface, requested by amazon-redshift)``,
+    its id alone when AWS gave nothing else."""
+    details = [
+        _text(interface.get("description")),
+        f"type {_text(interface.get('type'))}" if _text(interface.get("type")) not in ("", "interface") else "",
+        f"requested by {_text(interface.get('requester'))}" if _text(interface.get("requester")) else "",
+    ]
+    shown = ", ".join(d for d in details if d)
+    eni = _text(interface.get("id")) or "with no id"
+    return f"{eni} ({shown})" if shown else eni
 
 
 def _is_host(net: _Network) -> bool:
@@ -266,6 +280,21 @@ class Reachability:
                 self._interface_owner[_text(interface.get("id"))] = instance
                 for address in interface.get("private_ips") or []:
                     self._address_owner[(vpc_id, _text(address))] = (instance, interface)
+
+        # Private address -> [(VPC, interface)]: every network interface of
+        # every VPC, whatever made it (``interfaces_at``). Kept apart from
+        # ``_address_owner``, so no trace that finds an instance or a service
+        # changes.
+        self._interfaces_at: dict[str, list[tuple[str, dict]]] = {}
+        for record in by_type.get(NETWORK_INTERFACES_TYPE, {}).values():
+            vpc_id = _text(record["meta"].get("vpc_id"))
+            for interface in record["meta"].get("network_interfaces") or []:
+                if not vpc_id or not isinstance(interface, dict):
+                    continue
+                for address in interface.get("ips") or []:
+                    parsed = _net(address)
+                    if parsed is not None and _is_host(parsed):
+                        self._interfaces_at.setdefault(_show(parsed), []).append((vpc_id, interface))
 
         self._tgw_tables = by_type.get("transit_gateway_route_table", {})
         self._attachments: list[dict] = []
@@ -876,6 +905,21 @@ class Reachability:
         ``locate`` reads, for the public addresses of the instances
         (``pathtrace.cloud.public_addresses``)."""
         return self._address_owner
+
+    def interfaces_at(self, address: str) -> list[tuple[str, str]]:
+        """``(VPC id, what the interface is)`` of every collected network
+        interface that has the private ``address``, each VPC once (its first
+        interface there): the VPCs the server at that address can be in,
+        whatever service made the interface. ``[]`` when none has it, or the
+        network interfaces were not collected."""
+        net = _net(address)
+        if net is None or not _is_host(net):
+            return []
+        found: dict[str, str] = {}
+        for vpc_id, interface in self._interfaces_at.get(_show(net), []):
+            if vpc_id not in found:
+                found[vpc_id] = interface_text(interface)
+        return list(found.items())
 
     def network_ranges(self) -> dict[str, list[str]]:
         """VPC id -> every range of it, which hold more than its subnets do."""
