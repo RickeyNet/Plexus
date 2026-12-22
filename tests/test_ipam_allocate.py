@@ -685,6 +685,45 @@ def test_allocate_jumps_past_a_huge_reserved_range(alloc_db):
     asyncio.run(_go())
 
 
+def test_subnet_detail_compares_a_huge_reserved_range(alloc_db):
+    async def _go():
+        # 2**63 addresses, and a second range inside the first: counted once.
+        await db_module.create_ipam_reservation("2001:db8::/64", start_ip="2001:db8::1", end_ip="2001:db8::8000:0:0:0")
+        await db_module.create_ipam_reservation("2001:db8::/64", start_ip="2001:db8::5", end_ip="2001:db8::9")
+        gid = await db_module.create_group("v6-hosts")
+        await db_module.add_host(gid, "held", "2001:db8::2")
+        await db_module.add_host(gid, "free", "2001:db8::8000:0:0:2")
+        started = time.perf_counter()
+        detail = await db_module.get_ipam_subnet_detail("2001:db8::/64")
+        assert time.perf_counter() - started < 1
+        summary = detail["summary"]
+        assert summary["reserved_address_count"] == 2**63
+        assert summary["allocated_address_count"] == 1
+        # Usable less the reserved range and the one host outside it.
+        assert summary["available_address_count"] == summary["usable_address_count"] - 2**63 - 1
+        assert {row["ip_address"]: row["is_reserved"] for row in detail["allocations"]} == {
+            "2001:db8::2": True,
+            "2001:db8::8000:0:0:2": False,
+        }
+        assert [r["address_count"] for r in detail["reservations"]] == [2**63, 5]
+        # The preview starts past the range and passes over the host.
+        assert detail["available_preview"][:2] == ["2001:db8::8000:0:0:1", "2001:db8::8000:0:0:3"]
+
+    asyncio.run(_go())
+
+
+def test_subnet_detail_ignores_a_reserved_range_it_cannot_read(alloc_db):
+    async def _go():
+        for start, end in (("", ""), ("pool-a", "192.0.2.6"), ("192.0.2.6", "192.0.2.1"), ("192.0.2.1", "2001:db8::6")):
+            await db_module.create_ipam_reservation("192.0.2.0/29", start_ip=start, end_ip=end)
+        await db_module.create_ipam_reservation("192.0.2.0/29", start_ip="192.0.2.2", end_ip="192.0.2.3")
+        detail = await db_module.get_ipam_subnet_detail("192.0.2.0/29")
+        assert detail["summary"]["reserved_address_count"] == 2
+        assert detail["available_preview"] == ["192.0.2.1", "192.0.2.4", "192.0.2.5", "192.0.2.6"]
+
+    asyncio.run(_go())
+
+
 def test_allocate_ignores_a_reserved_range_it_cannot_read(alloc_db):
     async def _go():
         # Rows an earlier release could store: blank, reversed, mixed versions.

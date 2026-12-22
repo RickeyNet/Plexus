@@ -2060,22 +2060,15 @@ async def get_ipam_subnet_detail(
         else:
             usable = net.num_addresses - 2  # exclude network + broadcast
 
-        # Count IPs covered by reservations
-        reserved_ips: set[str] = set()
-        reserved_values: set[int] = set()
-        for rsv in raw_reservations:
-            try:
-                start = ipaddress.ip_address(rsv["start_ip"])
-                end = ipaddress.ip_address(rsv["end_ip"])
-                cur_ip = start
-                while cur_ip <= end:
-                    reserved_ips.add(str(cur_ip))
-                    reserved_values.add(int(cur_ip))
-                    cur_ip += 1
-            except ValueError:
-                continue
+        # The addresses reservations cover, as merged ranges: a range is
+        # compared, never listed (it can hold a whole IPv6 /64).
+        reserved_spans = _merge_spans(_reserved_spans(net, raw_reservations))
 
-        reserved_count = len(reserved_ips)
+        def _is_reserved(ip_text: str) -> bool:
+            addr = _parse_address(ip_text)
+            return addr is not None and addr.version == net.version and _in_spans(int(addr), reserved_spans)
+
+        reserved_count = sum(last - first + 1 for first, last in reserved_spans)
 
         # Unique inventory IPs in subnet
         inv_unique_ips: set[str] = {h["ip"] for h in inv_in_subnet}
@@ -2090,15 +2083,16 @@ async def get_ipam_subnet_detail(
                 continue
 
         # Allocated = unique IPs from all sources NOT already counted as reserved
-        allocated_ips = (inv_unique_ips | ext_unique_ips) - reserved_ips
+        allocated_ips = {ip for ip in inv_unique_ips | ext_unique_ips if not _is_reserved(ip)}
         allocated_count = len(allocated_ips)
 
         # ── Addresses seen live (ARP rows of the VRF; leases, Meraki, cloud: global)
         seen = await _seen_details(db, net, group_ids=group_ids, vrf=vrf)
         await _with_locations(seen.values(), group_ids=group_ids, mac_details=mac_details)
         in_use_values = {int(ipaddress.ip_address(ip)) for ip in inv_unique_ips | ext_unique_ips} | seen.keys()
-        unrecorded = sorted(v for v in seen if v not in recorded_values and v not in reserved_values)
-        available_count = max(0, usable - reserved_count - len(in_use_values - reserved_values))
+        unrecorded = sorted(v for v in seen if v not in recorded_values and not _in_spans(v, reserved_spans))
+        in_use_unreserved = sum(1 for v in in_use_values if not _in_spans(v, reserved_spans))
+        available_count = max(0, usable - reserved_count - in_use_unreserved)
 
         # ── Build allocations list ──────────────────────────────────────────
         allocations_out: list[dict] = []
@@ -2113,7 +2107,7 @@ async def get_ipam_subnet_detail(
                     "hostname": h["hostname"],
                     "group_name": h["group"],
                     "description": "",
-                    "is_reserved": ip_s in reserved_ips,
+                    "is_reserved": _is_reserved(ip_s),
                     "allocation_id": None,
                     # The VRF the address history of the row is kept under.
                     "vrf_name": h["vrf"],
@@ -2135,7 +2129,7 @@ async def get_ipam_subnet_detail(
                     # The source's status ("reserved" for a DHCP reservation
                     # an OPNsense collection read; NetBox's statuses).
                     "status": ea.get("status") or "",
-                    "is_reserved": ip_s in reserved_ips,
+                    "is_reserved": _is_reserved(ip_s),
                     "allocation_id": ea.get("id"),
                     "tenant_id": ea.get("tenant_id"),
                     "tenant_name": ea.get("tenant_name"),
@@ -2207,10 +2201,12 @@ async def get_ipam_subnet_detail(
         # A live address is not free, whatever the records say, nor one
         # next-IP holds for a caller that has not committed it yet, nor a
         # device's interface address (next-IP passes over all three).
-        occupied = reserved_ips | inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
+        # Reserved and DHCP dynamic ranges are stepped over whole.
+        occupied = inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
         occupied |= await _interface_addresses_in(db, net, vrf)
+        skipped = sorted([*reserved_spans, *await _dhcp_dynamic_spans(db, net, vrf)])
         available_preview: list[str] = []
-        for addr in _hosts_outside(net, await _dhcp_dynamic_spans(db, net, vrf)):
+        for addr in _hosts_outside(net, skipped):
             if len(available_preview) >= 20:
                 break
             if str(addr) not in occupied and int(addr) not in seen:
@@ -3491,6 +3487,20 @@ def _reserved_spans(net: _Network, rows: Iterable[dict]) -> list[tuple[int, int]
     return sorted(spans)
 
 
+def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` (sorted by first value) with overlapping and adjoining
+    ranges joined, so each address counts once; an empty one is dropped."""
+    merged: list[tuple[int, int]] = []
+    for lo, hi in spans:
+        if lo > hi:
+            continue
+        if merged and lo <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
 async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
     """Return the set of single IPs already taken in this subnet+vrf.
 
@@ -4067,15 +4077,9 @@ def _utilization_counts(
 
     # Reserved ranges as merged integer intervals clamped to the usable
     # space: a range is never enumerated.
-    merged: list[tuple[int, int]] = []
-    for start, end in _reserved_spans(net, reservations):
-        lo, hi = max(start, usable_first), min(end, usable_last)
-        if lo > hi:
-            continue
-        if merged and lo <= merged[-1][1] + 1:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
-        else:
-            merged.append((lo, hi))
+    merged = _merge_spans(
+        (max(start, usable_first), min(end, usable_last)) for start, end in _reserved_spans(net, reservations)
+    )
     # An address in use is not counted again as reserved.
     reserved_total = sum(hi - lo + 1 for lo, hi in merged)
     reserved = max(0, reserved_total - sum(1 for v in used_ints if _in_spans(v, merged)))
