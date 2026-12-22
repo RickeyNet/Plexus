@@ -44,6 +44,7 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 - `GET /api/upgrades/campaigns/{campaign_id}/events` → `get_campaign_events` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/campaigns/{campaign_id}` → `get_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/campaigns` → `list_campaigns` · deps: `require_auth`, `require_feature_method('upgrades')`
+- `GET /api/upgrades/device-types` → `list_upgrade_device_types` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/images/{image_id}` → `get_image` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/images` → `list_images` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `PATCH /api/upgrades/campaigns/{campaign_id}` → `update_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`

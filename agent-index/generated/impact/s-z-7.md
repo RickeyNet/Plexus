@@ -4,6 +4,16 @@
 
 Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `user_inventory_group_order`
+
+- Created in: base schema, 0028_add_user_inventory_group_order
+- Queries (3):
+  - `routes/db/inventory.py`: `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user`, `set_user_group_order`
+- Callers (2):
+  - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
+  - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
+- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+87)
+
 ## `users`
 
 - Created in: base schema
@@ -171,14 +181,3 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 - Routes (7): `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces`, `DELETE /api/virtualization/virtual-machines/{vm_id}/interfaces/{interface_id}` (+1)
 - Requested by (5): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
 - Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`
-
-## `vrf_route_targets`
-
-- Created in: 0110_add_ipam_and_device_model_gaps
-- Queries (3):
-  - `routes/db/ipam_model.py`: `get_route_targets_by_vrf_ids`, `list_route_target_vrfs`, `set_vrf_route_targets`
-- Callers (3):
-  - `netcontrol/graphql_api/context.py:GraphQLContext.vrf_route_targets` uses `get_route_targets_by_vrf_ids`
-  - `netcontrol/routes/ipam_model.py:get_route_target` uses `list_route_target_vrfs` · `GET /api/ipam/route-targets/{rt_id}` ← `api/dcim.ts:useDcimRecord` (used by `pages/Ipam/IpamRecordsTabs.tsx`)
-  - `netcontrol/routes/ipam_model.py:set_vrf_route_targets` uses `set_vrf_route_targets` · `PUT /api/ipam/vrfs/{vrf_id}/route-targets` ← `api/networkObjects.ts:useSetVrfRouteTargets` (used by `pages/Ipam/VrfRouteTargetsModal.tsx`)
-- Candidate tests: `tests/test_graphql_models.py`

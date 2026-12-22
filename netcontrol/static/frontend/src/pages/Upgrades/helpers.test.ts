@@ -24,6 +24,9 @@ import {
   planCommit,
   stateReasons,
   upgradeStepCopy,
+  campaignSupportsStep,
+  deviceSupport,
+  imagesForDevices,
 } from './helpers';
 
 describe('liveStreamStatus', () => {
@@ -301,5 +304,33 @@ describe('isLockedInEdit', () => {
     expect(isLockedInEdit({ phase: 'committing' })).toBe(true);
     expect(isLockedInEdit({ phase: 'transfer', transfer_status: 'running' })).toBe(true);
     expect(isLockedInEdit({ phase: 'verified', activate_status: 'completed' })).toBe(false);
+  });
+});
+
+describe('device type support', () => {
+  const support = {
+    default_device_type: 'xe',
+    device_types: {
+      xe: { steps: ['activate', 'issu'], image_platform: 'iosxe', refusal: '' },
+      ups: { steps: ['activate'], image_platform: 'ups', refusal: '' },
+    },
+  };
+
+  it('treats a host with no type as the default, and an unlisted type as unsupported', () => {
+    expect(deviceSupport('', support)?.steps).toContain('issu');
+    expect(deviceSupport('other', support)?.steps).toEqual([]);
+    expect(deviceSupport('other', undefined)).toBeNull();
+  });
+
+  it('offers the images that fit the chosen devices', () => {
+    const images = [{ platform: 'iosxe' }, { platform: 'ups' }];
+    expect(imagesForDevices(images, ['ups'], support)).toEqual([{ platform: 'ups' }]);
+    expect(imagesForDevices(images, [], support)).toEqual(images);
+  });
+
+  it('keeps a step button only when some device supports it', () => {
+    expect(campaignSupportsStep([{ upgrade_steps: [] }], 'activate')).toBe(false);
+    expect(campaignSupportsStep([{ upgrade_steps: [] }, { upgrade_steps: ['activate'] }], 'activate')).toBe(true);
+    expect(campaignSupportsStep([{}], 'activate')).toBe(true);
   });
 });

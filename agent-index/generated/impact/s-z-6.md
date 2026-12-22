@@ -89,7 +89,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (16): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+13)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/commit` (+3)
 - Requested by (8): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase` (+2)
-- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py` (+13)
+- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py` (+14)
 
 ## `upgrade_devices`
 
@@ -101,7 +101,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (29): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+26)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+3)
 - Requested by (9): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useReadUpgradeInstallState` (+3)
-- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_state_view.py`, `tests/test_apc_ups_upgrade_api.py` (+15)
+- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_state_view.py`, `tests/test_apc_ups_upgrade_api.py` (+16)
 
 ## `upgrade_events`
 
@@ -119,14 +119,15 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (6):
   - `routes/db/baselines.py`: `create_upgrade_image`, `delete_upgrade_image`, `get_all_upgrade_images`, `get_upgrade_image`, `get_upgrade_image_by_filename`, `update_upgrade_image`
-- Callers (6):
+- Callers (7):
   - `netcontrol/integrations/apc/upgrade.py:_library_files` uses `get_all_upgrade_images`
+  - `netcontrol/routes/upgrades.py:_run_phase` uses `get_all_upgrade_images`
   - `netcontrol/routes/upgrades.py:_store_uploaded_image` uses `create_upgrade_image`, `delete_upgrade_image`, `get_upgrade_image_by_filename`
   - `netcontrol/routes/upgrades.py:delete_image` uses `delete_upgrade_image`, `get_upgrade_image` · `DELETE /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useDeleteUpgradeImage` (used by `pages/Upgrades/ImagesTab.tsx`)
   - `netcontrol/routes/upgrades.py:get_image` uses `get_upgrade_image` · `GET /api/upgrades/images/{image_id}`
   - `netcontrol/routes/upgrades.py:list_images` uses `get_all_upgrade_images` · `GET /api/upgrades/images` ← `api/upgrades.ts:useUpgradeImages` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`)
   - `netcontrol/routes/upgrades.py:update_image` uses `update_upgrade_image` · `PATCH /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useUpdateUpgradeImage` (used by `pages/Upgrades/EditImageModal.tsx`)
-- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_apc_ups_upgrade.py`
+- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_apc_ups_upgrade.py`, `tests/test_upgrades_device_support.py`
 
 ## `upgrade_operations`
 
@@ -161,13 +162,3 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
 - Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
 - Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+43)
-
-## `user_inventory_group_order`
-
-- Created in: base schema, 0028_add_user_inventory_group_order
-- Queries (3):
-  - `routes/db/inventory.py`: `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user`, `set_user_group_order`
-- Callers (2):
-  - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
-  - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+87)

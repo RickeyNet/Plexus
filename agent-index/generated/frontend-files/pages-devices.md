@@ -140,6 +140,8 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 
 - `BackupsTab.tsx`: exports BackupsTab
 - `CampaignFormModal.tsx`: exports CampaignFormModal
+- `CampaignFormModal.tsx`: exports CampaignFormModal
+- `CampaignFormModal.tsx`: exports CampaignFormModal
 - `CampaignViewerModal.tsx` **[large: ~1k lines]**: exports CampaignViewerModal
 - `CampaignsTab.tsx`: exports CampaignsTab
 - `DeviceUpgradeLogModal.tsx`: exports DeviceUpgradeLogModal
@@ -149,7 +151,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `PhaseConfirmModal.tsx`: exports PhaseConfirmModal
 - `UpgradeStateSection.tsx`: What a device held before the reload and holds after it, and what it lost.
 - `Upgrades.tsx`: exports UpgradesContent
-- `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, UpgradeStepCopy, upgradeStepCopy (+21)
+- `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, UpgradeStepCopy, upgradeStepCopy (+25)
 
 ## netcontrol/static/frontend/src/pages/Virtualization/
 
