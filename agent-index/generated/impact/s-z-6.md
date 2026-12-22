@@ -161,4 +161,4 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/scope_rules.py`: `_require_access_group`
 - Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
 - Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+43)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+44)

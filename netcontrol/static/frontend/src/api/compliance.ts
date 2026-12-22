@@ -1,4 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  hashKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+  type UseQueryOptions,
+} from '@tanstack/react-query';
 
 import { ApiError, apiRequest } from './client';
 
@@ -284,15 +292,23 @@ export function useCredentials() {
 
 // ── Mutations ──────────────────────────────────────────────────────────────
 
-export function invalidateCompliance(qc: ReturnType<typeof useQueryClient>) {
-  qc.invalidateQueries({ queryKey: ['compliance-summary'] });
-  qc.invalidateQueries({ queryKey: ['compliance-profiles'] });
-  qc.invalidateQueries({ queryKey: ['compliance-assignments'] });
-  qc.invalidateQueries({ queryKey: ['compliance-results'] });
-  qc.invalidateQueries({ queryKey: ['compliance-host-status'] });
+/**
+ * Marks every compliance list stale. `except` names one query to leave alone:
+ * a job poll passes its own key, since a query that invalidates itself from
+ * its own fetch cancels that fetch and starts over, and never settles.
+ */
+export function invalidateCompliance(qc: QueryClient, except?: QueryKey) {
+  const exceptHash = except ? hashKey(except) : null;
+  const predicate = (query: { queryHash: string }) => query.queryHash !== exceptHash;
+  qc.invalidateQueries({ queryKey: ['compliance-summary'], predicate });
+  qc.invalidateQueries({ queryKey: ['compliance-profiles'], predicate });
+  qc.invalidateQueries({ queryKey: ['compliance-assignments'], predicate });
+  qc.invalidateQueries({ queryKey: ['compliance-results'], predicate });
+  qc.invalidateQueries({ queryKey: ['compliance-host-status'], predicate });
   // The hosts failing a rule (fixing findings); not the fix job polls themselves.
-  qc.invalidateQueries({ queryKey: ['compliance-remediation', 'hosts'] });
-  qc.invalidateQueries({ queryKey: ['compliance-meraki'] });
+  qc.invalidateQueries({ queryKey: ['compliance-remediation', 'hosts'], predicate });
+  // Holds the Meraki scan job polls too (['compliance-meraki', 'scan-job', id]).
+  qc.invalidateQueries({ queryKey: ['compliance-meraki'], predicate });
 }
 
 export interface ProfilePayload {
@@ -463,22 +479,31 @@ export function scanJobPollInterval(state: {
  * One failed poll does not end it: a transient failure is retried and the
  * poll goes on, slower. It also runs while the tab is hidden, since a job
  * record is kept only a few minutes after the job ends. When the job settles
- * it has written results, so every compliance list is refreshed.
+ * it has written results, so every compliance list is refreshed: all but
+ * the poll itself, which would otherwise cancel its own fetch and loop.
  */
-export function useScanJobPoll<J extends { status: string }>(queryKey: readonly unknown[], path: string | null) {
-  const qc = useQueryClient();
-  return useQuery<J>({
+export function scanJobPollOptions<J extends { status: string }>(
+  qc: QueryClient,
+  queryKey: QueryKey,
+  path: string | null,
+): UseQueryOptions<J> {
+  return {
     queryKey,
     queryFn: async ({ signal }) => {
       const job = await apiRequest<J>(path as string, { signal });
-      if (job.status !== 'running') invalidateCompliance(qc);
+      if (job.status !== 'running') invalidateCompliance(qc, queryKey);
       return job;
     },
     enabled: path != null,
     refetchInterval: (query) => scanJobPollInterval(query.state),
     refetchIntervalInBackground: true,
     retry: (failureCount, error) => !scanJobPollIsFinal(error) && failureCount < 2,
-  });
+  };
+}
+
+export function useScanJobPoll<J extends { status: string }>(queryKey: QueryKey, path: string | null) {
+  const qc = useQueryClient();
+  return useQuery<J>(scanJobPollOptions<J>(qc, queryKey, path));
 }
 
 export function useComplianceScanJob(jobId: string | null) {
