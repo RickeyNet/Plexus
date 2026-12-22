@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Software: with **Check Meraki devices against Cisco advisories** on in **Settings → Meraki advisories**, Meraki devices are checked against Cisco's security advisories by product family (MX, MS, MR, MG, MV, MT), and each advisory gives the firmware it affects where Cisco's document states it. An advisory that states no affected firmware is shown as unconfirmed, matched to every device of its family, and never sent to a notification channel. Meraki's known-issue lists in its firmware release notes are not read, since the Dashboard API does not provide them.
 - Software: Meraki devices now raise an alert when their network is behind the latest stable firmware, runs a beta or candidate release, or has an upgrade scheduled, and the alert resolves when the network catches up. A device's page shows its **Firmware status**; a key that cannot read firmware status gives one informational collection warning.
 - Tools: `tools/load_scratch.py` fills an empty scratch database with an invented company of any size and keeps polls, syslog messages and flow records coming, to size a server before a rollout. It refuses a database whose name does not have the word `scratch` in it.
 - Settings: **Try the new interface** on **Settings > Appearance** switches the app to a top-bar layout in this browser, in place of the sidebar, with each section's pages in a row under it. Pages, tabs and permissions are unchanged, and clearing the box returns the sidebar. Off by default. See [Administration](docs/administration.md#appearance).

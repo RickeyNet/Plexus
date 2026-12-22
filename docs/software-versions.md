@@ -204,7 +204,7 @@ cve.org) and bug IDs, the ones the search names first.
 The **Sync ▾** menu on the Software page (admin) runs one source now, or
 **Sync all sources**: the GitHub advisories, then Cisco PSIRT, then the NVD
 / CISA KEV enrichment once the PSIRT sync has finished, so the advisories it
-added are scored in the same pass. A source that is not set up in Settings
+added are scored in the same pass. The Cisco PSIRT step also runs the Meraki family searches and the Meraki NVD second source (see Cisco PSIRT openVuln) when their settings are on, and its result line counts them. A source that is not set up in Settings
 is skipped (and its menu entry is disabled with the reason). Each run shows
 its progress and result on the page; the line under the toolbar gives the
 time of each source's last run.
@@ -221,7 +221,7 @@ addresses set in Settings), the Cisco PSIRT sign-in (`id.cisco.com`) and API
 (`sec.cloudapps.cisco.com`, on only with **Check Meraki devices against Cisco
 advisories**), and the GitHub advisories API (`api.github.com`). Turning on
 that setting and the Meraki NVD setting also turns on the Cisco sign-in, API
-and NVD rows.
+and NVD rows. The Meraki Dashboard address that firmware status is read from is not in this list; the Meraki source reads through its own address.
 
 Enter the Plexus server's address on its network, as the map knows it (for
 example `192.0.2.10`), and **Run Check**. The address is saved with the run
@@ -291,7 +291,7 @@ use it:
 
 A sync asks Cisco about every distinct version of every tracked Cisco
 platform that openVuln covers: IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
-and FXOS (Meraki is not covered by a version query). One request is sent
+and FXOS (Meraki is not in that query; see Meraki families below). One request is sent
 per version, paced to stay inside Cisco's rate limits, so a fleet with
 twenty distinct Cisco versions takes about a minute. Every advisory Cisco
 answers with is stored with source **Cisco PSIRT**, the exact version it
@@ -307,6 +307,10 @@ reported.
 
 The credentials only ever reach `id.cisco.com` (the OAuth2 token) and
 `apix.cisco.com` (the API); redirects are not followed.
+
+**Meraki families.** With **Check Meraki devices against Cisco advisories** on (**Settings → Meraki advisories**), the sync also searches the product list once for each Meraki family that a tracked device of that family has a firmware version for: `Meraki MX`, `Meraki MS`, `Meraki MR`, `Meraki MG`, `Meraki MV` and `Meraki MT`. Each search reads up to **Pages per Meraki search** pages of 100 advisories (default 5, 1 to 20) and stops at a short page. The search is a wildcard, so an advisory is kept only when one of its product names says Meraki and that family: an MX search does not keep an MR-only advisory. A failed search skips its family and is reported; an answer of 401 or 403 stops the Meraki searches. For each kept advisory Plexus reads Cisco's CSAF document (on `sec.cloudapps.cisco.com`, or the advisory's own Cisco link when it has one) for the affected and first fixed firmware of each family. A family the document gives no usable version for is stored as unconfirmed (see Alerts), and a document that cannot be read leaves every family it names unconfirmed. With **Take missing firmware ranges from the NVD** on (and CVE enrichment on), a family still without a range takes the versions NVD lists for the advisory's CVEs; a per-model NVD entry with no version only narrows the match to that model and leaves it unconfirmed. An advisory that names Meraki and another Cisco platform keeps its own record for each: the Meraki part is stored under the advisory ID with the family added (`<ID>:meraki-mx`, for example).
+
+**Known issues in firmware release notes.** Meraki's known-issue lists in its firmware release notes are not available through the API, so Plexus does not read them and raises no alert for a known issue in a firmware version.
 
 ### GitHub advisories (Home Assistant, Jellyfin)
 
@@ -462,6 +466,8 @@ the CVSS score as the value and a dedup key of
 version, the advisory, the first fixed versions and up to three bug IDs; a
 field notice reads "affected by field notice FN74035: ...".
 
+**Meraki and firmware alerts.** An advisory that states no affected firmware for a Meraki family is **unconfirmed**: it matches every device of that family whose version is not already at or above the fix of its own release train, its severity is **info**, the alert shows an **Unconfirmed** marker ("Affected version not stated by Cisco"), and it is never sent to a notification channel. A later sync that gets a range replaces the unconfirmed match. Firmware status findings (see Meraki firmware status) are alerts of severity info or low and follow the severity floor like any other alert, so at the default (high) they are not sent.
+
 ## Software end of life
 
 Besides the advisories, every tracked device has an end-of-life status for
@@ -566,7 +572,7 @@ acknowledged like any other advisory's without anyone opening the page:
 **Settings → Meraki advisories** has three controls: **Check Meraki devices
 against Cisco advisories** (a Cisco PSIRT product search per Meraki family in
 use; the PSIRT client ID and secret above are needed), **Take missing
-firmware ranges from the NVD** (only with the first one on), and **Pages per
+firmware ranges from the NVD** (only with the first one on, and CVE enrichment on), and **Pages per
 Meraki search** (a whole number from 1 to 20, default 5). Meraki advisory
 rows show the source **Cisco PSIRT (Meraki)**. An advisory that states no
 affected firmware carries an **Unconfirmed** marker ("Affected version not
