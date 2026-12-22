@@ -304,7 +304,7 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
 
         <h4 style={{ margin: '1rem 0 0.5rem' }}>Meraki advisories</h4>
         <p className="text-muted" style={{ fontSize: '0.88em', marginTop: 0 }}>
-          Searches Cisco PSIRT for each Meraki product family in use (the client ID and secret above are needed). An
+          Searches Cisco PSIRT for each Meraki product family in use (the client ID and secret above are needed). It runs on the scheduled Cisco sync even when the Cisco PSIRT sync above is off; the per-version Cisco queries then stay off. An
           advisory that states no affected firmware is shown as Unconfirmed and matched to every device of the family;
           it never sends a notification. Firmware status findings (behind the latest stable release, a beta, an upgrade
           scheduled) come from the Meraki Dashboard and need no Cisco credentials; turn them off below to skip those

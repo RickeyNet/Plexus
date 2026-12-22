@@ -798,9 +798,11 @@ async def _meraki_nvd_source(raw: dict[str, str], stack: AsyncExitStack, errors:
     return NvdVersionSource(client.fetch, budget)
 
 
-async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
+async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True) -> dict[str, Any]:
     """Ask Cisco PSIRT about every tracked Cisco version and store the
-    advisories it answers with, then re-evaluate the alerts."""
+    advisories it answers with, then re-evaluate the alerts. With
+    ``cisco_versions`` off only the Meraki product searches run (the scheduled
+    pass when the Cisco PSIRT sync itself is switched off)."""
     global _psirt_running
     _psirt_running = True
     started = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
@@ -813,7 +815,7 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
     try:
         client_id, secret = await _psirt_credentials()
         devices = await db.list_software_versions()
-        targets = _psirt_targets(devices)
+        targets = _psirt_targets(devices) if cisco_versions else []
         raw_settings = await _settings()
         if _true(raw_settings.get("meraki_advisories_enabled")):
             meraki_queries = _meraki_queries(devices)
@@ -944,7 +946,9 @@ async def _software_refresh_loop() -> None:
                 MAX_REFRESH_INTERVAL,
             )
             await refresh_software(notify=True)
-            if _true(raw.get("psirt_enabled")) and raw.get("psirt_client_id") and not _psirt_running:
+            psirt_on = _true(raw.get("psirt_enabled"))
+            # The Meraki advisory check rides on the same scheduled sync.
+            if (psirt_on or _true(raw.get("meraki_advisories_enabled"))) and raw.get("psirt_client_id") and not _psirt_running:
                 due_after = _clamp(
                     raw.get("psirt_interval_seconds"),
                     DEFAULT_PSIRT_INTERVAL,
@@ -958,7 +962,7 @@ async def _software_refresh_loop() -> None:
                     last_at = None
                 if last_at is None or (datetime.now(UTC) - last_at).total_seconds() >= due_after:
                     job = background_jobs.create_job(_JOB_KIND, {"phase": "starting", "scheduled": True})
-                    await run_psirt_sync(job["job_id"], "scheduler")
+                    await run_psirt_sync(job["job_id"], "scheduler", cisco_versions=psirt_on)
             if software_ghsa.scheduled_run_due(await _settings()):
                 try:
                     await software_ghsa.sync(evaluate_software_alerts)

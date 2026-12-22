@@ -381,3 +381,38 @@ def test_moving_a_meraki_record_keeps_its_exploited_fields_and_acknowledged_aler
     alert = _alerts()[("mx-old", f"{MX_ID}:meraki-mx")]
     assert alert["id"] == before["id"] and alert["acknowledged_at"]
     assert not [e for e in fake.sent[sent_before:] if "mx-old" in e["dedup_key"]]
+
+
+def test_scheduled_pass_runs_meraki_searches_when_cisco_sync_is_off(api, monkeypatch):
+    """Meraki advisories on, Cisco PSIRT sync off, credentials stored: one
+    scheduled pass searches the Meraki families and asks no OS-type query."""
+    fake = _setup(api, monkeypatch)
+    ios_entry = {**_entry("sw-1", "ios-xe", "17.9.4"), "device_key": "inventory:1", "source": "inventory"}
+    asyncio.run(
+        db_module.replace_software_versions(
+            [_entry("mx-old", "meraki-mx", "18.107.1"), _entry("mr-1", "meraki-mr", "30.5"), ios_entry]
+        )
+    )
+    assert api.get("/api/software/settings").json()["settings"]["psirt_enabled"] is False
+
+    async def _no_refresh(*, notify: bool = True) -> dict:
+        return {}
+
+    monkeypatch.setattr(software_routes, "refresh_software", _no_refresh)
+    monkeypatch.setattr(software_routes, "INITIAL_REFRESH_DELAY", 0)
+
+    async def _one_pass() -> None:
+        task = asyncio.create_task(software_routes._software_refresh_loop())
+        try:
+            for _ in range(200):
+                raw = await db_module.get_software_settings()
+                if raw.get("psirt_last_sync_status"):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(_one_pass())
+    assert sorted(fake.product_calls) == ["Meraki MR", "Meraki MX"]  # no OSType query
+    assert (asyncio.run(db_module.get_software_settings())).get("psirt_last_sync_status") == "completed"

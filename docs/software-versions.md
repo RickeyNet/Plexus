@@ -571,7 +571,9 @@ acknowledged like any other advisory's without anyone opening the page:
 
 **Settings → Meraki advisories** has four controls: **Check Meraki devices
 against Cisco advisories** (a Cisco PSIRT product search per Meraki family in
-use; the PSIRT client ID and secret above are needed), **Take missing
+use; the PSIRT client ID and secret above are needed; it runs on the scheduled
+sync even with the Cisco PSIRT sync itself off, and then only the Meraki searches
+run), **Take missing
 firmware ranges from the NVD** (only with the first one on, and CVE enrichment on), **Read Meraki
 firmware status from the Dashboard** (on by default), and **Pages per
 Meraki search** (a whole number from 1 to 20, default 5). Meraki advisory
