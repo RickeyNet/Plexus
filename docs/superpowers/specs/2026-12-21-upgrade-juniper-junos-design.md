@@ -45,9 +45,14 @@ of `issu=True`.
 
 **Release format.** The vendor writes releases as `m.nZb.s`: main release,
 minor release, type letter (`R`, `B`, `I`, `S`, `X`), build and spin, such as
-`24.2R1.13`. Service releases are also written `23.4R2-S4.11` (**unconfirmed**:
-not on the page read). One helper, `junos_release(text)`, in the driver matches
-`\d+\.\d+[RBISX]\d+(-S\d+)?(\.\d+)?` with an optional `-EVO`.
+`24.2R1.13`. Service releases are also written `23.4R2-S4.11`, and X releases
+carry a `-D` part that tells one release from another, such as `15.1X49-D75.5`
+and `15.1X49-D100.6` (both forms **unconfirmed**: not on the page read). One
+helper, `junos_release(text)`, in the driver matches
+`\d+\.\d+(X\d+-D\d+|[RBIS]\d+(-S\d+)?)(\.\d+)?(-EVO)?(?![-.]?[A-Z]?\d)`,
+ignoring case. The last group stops a release being cut short: an X release with
+no `-D` part, or a release followed by a further number this pattern does not
+know, gives no release.
 
 - **From the file:** `junos-install-ex-x86-64-23.4R2.13.tgz` gives `23.4R2.13`.
   The driver gets `parse_image_version(name)`; the default stays
@@ -346,7 +351,8 @@ Local runs cover only these files; the full suite is left to CI. Fixtures use
 invented names (`lab-sw-01`) and `192.0.2.0/24` addresses.
 
 - `tests/test_drivers.py`: `junos_release` and `parse_image_version` for `R`,
-  `-S` and `-EVO` names and a name with none; exact match (`23.4R2` against
+  `-S`, `X…-D` and `-EVO` names and a name with none; two X releases that differ
+  only in the `-D` part are not the same; an X release without it gives none; exact match (`23.4R2` against
   `23.4R2-S4.11`); the activate command with and without `no-validate`; the
   destination path check; `issu=True` raises.
 - `tests/test_device_state_areas.py`: each Junos area parsed from lab-captured
