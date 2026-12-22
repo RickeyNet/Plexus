@@ -370,3 +370,16 @@ def test_stack_members_parsed_by_one_shared_function():
     text = "*1  Active  0000.5e00.5344  15  V02  Ready\n 2  Standby 0000.5e00.5345  14  V02  Version Mismatch\n"
     assert parse_stack_members(text) == {"1": "Ready", "2": "Version Mismatch"}
     assert parse_stack_members("") == {}
+
+
+def test_module_loss_counts_idle_in_chassis_standby_as_healthy():
+    worse = ds._module_worse
+    # A quad-supervisor standby idling as Provisioned is flagged when it goes.
+    assert worse("C9400-SUP-1 Provisioned inchassis-standby", None)
+    assert worse("C9400-SUP-1 Provisioned inchassis-standby", "C9400-SUP-1 Faulty")
+    assert not worse("C9400-SUP-1 Provisioned inchassis-standby", "C9400-SUP-1 Provisioned inchassis-standby")
+    # Without the role (older captures, other modules) Provisioned is not healthy.
+    assert not worse("C9400-SUP-1 Provisioned", None)
+    assert worse("C9400-LC-48 ok", None)
+    assert not worse("C9400-LC-48 ok", "C9400-LC-48 booting")
+    assert not worse("C9400-LC-48 ok", "C9400-LC-48 ok")

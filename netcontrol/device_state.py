@@ -629,7 +629,12 @@ def _modules(text: str) -> dict[str, str]:
         name = f"slot {module['slot']}"
         if module["chassis"] is not None:
             name = f"switch {module['chassis']} {name}"
-        items[name] = f"{module['model'] or '-'} {module['status'] or '-'}"
+        value = f"{module['model'] or '-'} {module['status'] or '-'}"
+        # An in-chassis standby supervisor idles as Provisioned; the role
+        # rides along so the loss check can tell that from a fault.
+        if str(module.get("role") or "").startswith("inchassis"):
+            value += f" {module['role']}"
+        items[name] = value
     return items
 
 
@@ -852,12 +857,22 @@ def _channel_worse(before: str, after: str | None) -> bool:
     return any(flag == "P" and now.get(name) not in ("P", "w") for name, flag in _MEMBER.findall(" ".join(old[2:])))
 
 
+def _module_healthy(value: str) -> bool:
+    """The upgrade route's rule on a ``model status [role]`` value: ``ok``,
+    or ``Provisioned`` on an in-chassis standby supervisor."""
+    from netcontrol.routes.upgrades import _module_status_ok
+
+    parts = value.split()
+    role = parts.pop() if len(parts) > 2 and parts[-1].startswith("inchassis") else None
+    return _module_status_ok({"status": " ".join(parts[1:]), "role": role})
+
+
 def _module_worse(before: str, after: str | None) -> bool:
-    """A module that was ``ok`` and is gone or not; one still ``booting`` is
-    settling."""
-    if not before.endswith(" ok"):
+    """A module that was healthy (``ok``, or an in-chassis standby idling as
+    ``Provisioned``) and is gone or not; one still ``booting`` is settling."""
+    if not _module_healthy(before):
         return False
-    return after is None or not (after.endswith((" ok", " booting")))
+    return after is None or not (_module_healthy(after) or "booting" in after.split())
 
 
 def _stack_worse(before: str, after: str | None) -> bool:
