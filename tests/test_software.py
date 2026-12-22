@@ -1124,6 +1124,25 @@ def _wait(api, job_id: str) -> dict:
     raise AssertionError("PSIRT sync did not finish")
 
 
+def test_api_psirt_sync_ends_only_once_its_status_is_stored(api, monkeypatch):
+    # The page reads the last-sync status as soon as the job ends.
+    monkeypatch.setattr(software_routes, "_PSIRT_TRANSPORT", httpx.MockTransport(_FakePsirt().handler))
+    api.put("/api/software/settings", json={"psirt_client_id": "client", "psirt_client_secret": "wrong"})
+    store = software_routes.db.set_software_settings
+    seen: list[str] = []
+
+    async def slow_store(values):
+        if "psirt_last_sync_status" in values:
+            await asyncio.sleep(0.2)
+            seen.extend(job["status"] for job in software_routes.background_jobs._jobs.values() if job["kind"] == software_routes._JOB_KIND)
+        await store(values)
+
+    monkeypatch.setattr(software_routes.db, "set_software_settings", slow_store)
+    job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
+    assert job["status"] == "failed" and seen[-1] == "running"
+    assert api.get("/api/software/settings").json()["settings"]["psirt_last_sync_status"] == "failed"
+
+
 def test_api_psirt_secret_that_cannot_be_decrypted_is_a_400(api):
     # A secret stored under another encryption key: the error names the
     # fix (enter it again) instead of an unhandled 500.

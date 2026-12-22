@@ -883,11 +883,15 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
         alerts = await evaluate_software_alerts(notify=True)
         if errors:
             status = "partial"
-        message = f"{len(targets)} version(s) checked, {found} advisory match(es)"
+        parts: list[str] = []
+        # Skipped Cisco version queries are left out: "0 checked" reads as a failure.
+        if cisco_versions:
+            parts.append(f"{len(targets)} version(s) checked, {found} advisory match(es)")
         if meraki_queries:
-            message += f", {len(meraki_queries)} Meraki family search(es), {meraki_found} Meraki advisory record(s)"
+            parts.append(f"{len(meraki_queries)} Meraki family search(es), {meraki_found} Meraki advisory record(s)")
         if errors:
-            message += f", {len(errors)} query failure(s)"
+            parts.append(f"{len(errors)} query failure(s)")
+        message = ", ".join(parts) or "No Meraki devices to check"
         result = {
             "versions_checked": len(targets),
             "advisories": found,
@@ -896,26 +900,29 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
             "alerts": alerts,
             "message": message,
         }
-        background_jobs.finish_job(job_id, status, result=result)
     except HTTPException as exc:
         status, message = "failed", str(exc.detail)
         result = {"message": message, "errors": [message]}
-        background_jobs.finish_job(job_id, "failed", error=message)
     except PsirtApiError as exc:
         status, message = "failed", _psirt_error_message(exc)
         result = {"message": message, "errors": [message]}
-        background_jobs.finish_job(job_id, "failed", error=message)
     except Exception as exc:  # noqa: BLE001 - the job must reach a terminal state
         status, message = "failed", "Cisco PSIRT sync failed; see the server log for details"
         result = {"message": message, "errors": [message]}
         LOGGER.exception("software: PSIRT sync crashed: %s", type(exc).__name__)
-        background_jobs.finish_job(job_id, "failed", error=message)
     finally:
         _psirt_running = False
-    await db.set_software_settings(
-        {"psirt_last_sync_at": started, "psirt_last_sync_status": status, "psirt_last_sync_message": message}
-    )
-    _overview_changed()
+    try:
+        await db.set_software_settings(
+            {"psirt_last_sync_at": started, "psirt_last_sync_status": status, "psirt_last_sync_message": message}
+        )
+        _overview_changed()
+    finally:
+        # Last: whoever sees the job end then reads this sync's status, not the one before.
+        if status == "failed":
+            background_jobs.finish_job(job_id, "failed", error=message)
+        else:
+            background_jobs.finish_job(job_id, status, result=result)
     await _audit("software", "psirt_sync", user=user, detail=f"status={status} {message}")
     return result
 
