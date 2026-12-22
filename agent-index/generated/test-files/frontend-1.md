@@ -261,6 +261,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Ipam/
 
 - `AddressHistoryModal.test.tsx`
+- `AllocationEditForm.test.tsx`: @vitest-environment jsdom
 - `DefineSubnetModal.test.tsx`
 - `IpamRecordsTabs.test.tsx`
 - `IpamSourceModal.test.tsx`

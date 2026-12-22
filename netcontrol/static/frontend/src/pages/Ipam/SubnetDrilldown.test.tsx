@@ -153,6 +153,15 @@ describe('SubnetDrilldown address rows', () => {
     expect(drilldown()).not.toContain('Take next free IP');
   });
 
+  it('offers Edit on local allocation rows to an admin only', () => {
+    const html = drilldown();
+    expect(html).toContain('aria-label="Edit allocation 192.0.2.30"');
+    expect(html).not.toContain('aria-label="Edit allocation 192.0.2.20"');
+    expect(html).not.toContain('aria-label="Edit allocation 192.0.2.4"');
+    state.role = 'user';
+    expect(drilldown()).not.toContain('aria-label="Edit allocation');
+  });
+
   it('has a Utilization trend section', () => {
     expect(drilldown()).toContain('Utilization trend');
   });

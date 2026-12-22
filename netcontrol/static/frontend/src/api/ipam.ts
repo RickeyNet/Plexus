@@ -1070,6 +1070,25 @@ export function useDeleteIpamAllocation() {
   });
 }
 
+/** Changes the host name and description of a local allocation; the address and its history stay. */
+export function useUpdateIpamAllocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: number;
+      payload: { hostname: string; description: string };
+    }) => apiRequest(`/ipam/allocations/${id}`, { method: 'PATCH', body: payload }),
+    // A new host name is a line of the address history.
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.history });
+    },
+  });
+}
+
 /** A next-IP hold (`/ipam/allocate`): nobody else is handed the address until `expires_at`. */
 export interface IpamPendingAllocation {
   id: number;

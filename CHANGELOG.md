@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPAM: admins can **Edit** a local IP allocation on the subnet drilldown to correct its host name or description, instead of removing and adding it again, which broke the address's history. The address keeps its history. See [IPAM](docs/ipam.md#change-an-allocation).
 - IPAM: the API can change the host name and description of a local IP allocation (`PATCH /api/ipam/allocations/{id}`), and a new host name is added to the address history, also when a CSV import changes it. Allocations from external sources refuse the two fields, since the next sync would undo them. See [IPAM](docs/ipam.md#change-an-allocation).
 - IPAM: the subnet drilldown lists the addresses next-IP is holding in that subnet and VRF (**Held Addresses**: address, host name, who took it, when it expires), and admins can **Allocate** or **Give back** each one, so a hold is not lost when the drilldown is closed. `GET /api/ipam/allocate/pending` takes `subnet` and `vrf` filters. See [IPAM](docs/ipam.md#take-the-next-free-address).
 - IPAM: admins can take the next free address from the subnet drilldown. **Take next free IP** under **Allocations** holds the address and shows it, then **Allocate** records it or **Give back** frees it. See [IPAM](docs/ipam.md#take-the-next-free-address).

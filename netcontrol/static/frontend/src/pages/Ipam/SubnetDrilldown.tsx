@@ -39,6 +39,7 @@ import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraf
 import { StatGrid, StatTile } from '@/components/StatTile';
 
 import { AddressHistoryModal } from './AddressHistoryModal';
+import { AllocationEditForm } from './AllocationEditForm';
 import { historyVrf, vrfLabel } from './addressHistory';
 import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
 import { NextIp } from './NextIp';
@@ -587,6 +588,8 @@ function AllocationsSection({
   const shown = useMemo(() => filterAllocations(allocations, filter), [allocations, filter]);
   // The address whose History dialog is open.
   const [historyOf, setHistoryOf] = useState<{ address: string; vrf: string } | null>(null);
+  // The local allocation whose host name and description are being edited.
+  const [editingId, setEditingId] = useState<number | null>(null);
   const carriers = useMemo(() => interfacesByAddress(interfaces), [interfaces]);
   const allocated = new Set(allocations.map((a) => a.ip_address ?? ''));
   const untracked = interfaces.filter((i) => !allocated.has(i.address));
@@ -774,6 +777,17 @@ function AllocationsSection({
                       History
                     </button>
                   )}
+                  {isAdmin && item.source_type === 'local' && item.allocation_id && editingId !== item.allocation_id && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      title="Change the host name and description; the address keeps its history"
+                      aria-label={`Edit allocation ${item.ip_address || ''}`.trim()}
+                      onClick={() => setEditingId(item.allocation_id!)}
+                    >
+                      Edit
+                    </button>
+                  )}
                   {item.source_type === 'local' && item.allocation_id && (
                     <DeleteButton
                       size="xs"
@@ -785,6 +799,17 @@ function AllocationsSection({
                   )}
                 </div>
               </div>
+              {item.source_type === 'local' && item.allocation_id && editingId === item.allocation_id && (
+                <AllocationEditForm
+                  key={item.allocation_id}
+                  allocationId={item.allocation_id}
+                  address={item.ip_address || ''}
+                  hostname={item.hostname || ''}
+                  description={item.description || ''}
+                  onSaved={onChanged}
+                  onDone={() => setEditingId(null)}
+                />
+              )}
             </div>
           ))}
         </div>

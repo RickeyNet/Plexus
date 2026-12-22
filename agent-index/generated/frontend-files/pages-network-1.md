@@ -23,6 +23,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 ## netcontrol/static/frontend/src/pages/Ipam/
 
 - `AddressHistoryModal.tsx`: The subnet drill-down's History dialog: who held an address, newest first, who held it at a chosen time, and every address a host name has…
+- `AllocationEditForm.tsx`: Edits the host name and description of a local IP allocation on its row of the subnet drilldown.
 - `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
 - `DhcpCard.tsx`: exports DhcpCard
 - `DhcpServerModal.tsx`: exports DhcpServerModal

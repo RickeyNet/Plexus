@@ -62,7 +62,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/export_templates.py`: `_addresses`, `_prefixes`
   - (+8 files)
 - Routes (16): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export` (+10)
-- Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+8)
+- Requested by (15): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+9)
 - Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_organization.py` (+21)
 
 ## `ipam_subnet_alerts`

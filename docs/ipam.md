@@ -428,9 +428,15 @@ the allocation ended.
 
 ### Change an allocation
 
-The API changes the host name and description of a local allocation
-(`PATCH /api/ipam/allocations/{allocation_id}`, admins only); the page has no
-control for it. Send `hostname`, `description`, `tenant_id` or several of
+Admins can change the host name and description of a local allocation on the
+drill-down: select **Edit** on its row (only rows with the `local` badge have
+it), change the **Hostname / Label** or **Description**, and select **Save
+changes**. **Cancel** keeps the row as it was. A save that a validation rule
+refuses keeps the form open with the reason, and nothing is saved. The address
+does not change, so its history stays.
+
+The API does the same with `PATCH /api/ipam/allocations/{allocation_id}`, admins
+only. Send `hostname`, `description`, `tenant_id` or several of
 them: a field left out stays as it is, `""` clears a host name or
 description, and `"tenant_id": null` clears the tenant. A new host name is
 added to the [address history](#address-history).
