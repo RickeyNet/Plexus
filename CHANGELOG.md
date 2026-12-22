@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: a sync of an Infoblox source no longer stores the free addresses of a network as IP allocations. Infoblox lists every address of a network and marks a free one with the status `UNUSED`; Plexus looked for that word in the address instead of the status, so free addresses counted as allocated, and a DHCP lease on one counted as known in **Lease Correlation**. The allocations already stored this way go at the source's next sync.
 - Fixed: IPAM: leases synced from a Kea DHCP server now show when they expire. Kea reports when a lease was last renewed and how long it lasts, not its end time, and Plexus stored no end time, so the **Leases** list of a Kea server showed no expiry. A lease with an unlimited lifetime still shows none; the leases already stored get their expiry at the server's next sync.
 - Fixed: IPAM: searching DHCP leases for part of a MAC address written with separators (`53:0c`) no longer also finds leases where those digits straddle two bytes (`05:30:c0`). The separators now have to fall where they do in a MAC written that way; a part with no separator still matches anywhere. See [IPAM](docs/ipam.md#searching-dhcp-leases).
 - Fixed: IPAM: the audit log now names the user who added, edited, deleted or manually synced a DHCP server, and a new server records who created it. Before, these audit entries had no user and the creator was left blank.
