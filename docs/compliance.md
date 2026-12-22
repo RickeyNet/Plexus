@@ -158,10 +158,12 @@ A `config_check` rule names a ready-made check instead of a pattern:
 | `ospf_authentication` | Every interface in OSPF (version 2), and every virtual link | `ip ospf authentication` on the interface, or `area N authentication` in its process (for a virtual link: its own, or that of area 0). A key alone does not turn authentication on, and `authentication null` turns it off. | Loopbacks, and interfaces that are shut down or passive |
 | `eigrp_authentication` | Every interface in EIGRP | An MD5 mode and a key chain, both for the AS of the interface; or in named mode HMAC-SHA-256 | Loopbacks, and interfaces that are shut down or passive |
 | `snmp_community_acl` | Every SNMP community | An access list: `RO 10`, or on NX-OS `use-acl` | None |
+| `vty_access_class` | Every `line vty` block | `access-class <name> in` (or `ipv6 access-class <name> in`) naming an access list defined in the config | None |
 
-The five built-in rules **BGP neighbor password set**, **Prefix lists or route
+The six built-in rules **BGP neighbor password set**, **Prefix lists or route
 maps on BGP**, **OSPF authentication configured**, **EIGRP authentication
-configured** and **SNMP community with ACL restriction** use them.
+configured**, **SNMP community with ACL restriction** and **VTY access-class
+applied** use them.
 
 - They read Cisco IOS and IOS-XE, NX-OS, IOS-XR and ASA, and Arista EOS
   (IOS-XR EIGRP is not read). What a check cannot read fails.
