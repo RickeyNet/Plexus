@@ -2270,6 +2270,29 @@ class Tracer:
                 )
                 items.append(item(ROUTE, UNKNOWN, source, text))
                 return {"node": None, "out": out, "out_kind": out_kind, "egress": egress}
+            if len(owners) == 1 and not near:
+                # An address match alone: no link on the map, no shared site.
+                name = self.label(owners[0])
+                subnet, hop_net = net((egress or {}).get("cidr")), net(hop_ip)
+                if egress is not None and subnet is not None and hop_net is not None and not contains(subnet, hop_net):
+                    text = (
+                        f"{text[:-1]}: {hop_ip} is an address of {name}, but the map does not link that device "
+                        f"to this one, and {show(subnet)}, the subnet of {egress['name']}, does not hold {hop_ip}. "
+                        "Whether that device is the next hop is not known."
+                    )
+                    items.append(item(ROUTE, UNKNOWN, source, text))
+                    return {"node": None, "out": out, "out_kind": out_kind, "egress": egress}
+                items.append(item(ROUTE, OK, source, text))
+                # A note, so the route item stays the last of its stage for the lookup text.
+                text = f"Next hop {hop_ip} was matched to {name} by its address only: no link on the map joins them."
+                items.append(item(NOTE, INFO, "Next hop", text))
+                return {
+                    "node": owners[0],
+                    "out": out,
+                    "out_kind": out_kind,
+                    "via_ip": hop_ip,
+                    "egress": egress,
+                }
             if owners:
                 items.append(item(ROUTE, OK, source, text))
                 return {

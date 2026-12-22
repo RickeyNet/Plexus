@@ -509,7 +509,16 @@ note, with or without a subnet for it.
 A connected route that holds the destination delivers the flow there. A
 next hop whose address several devices have is followed to the one the map
 links to this device, or one of its site; when unrelated devices share the
-address and none is linked, the hop is *unknown* and names them. A
+address and none is linked, the hop is *unknown* and names them. A next
+hop that only one device has, which the map does not link to this device
+and which is not of its site, is matched by its address alone. The trace
+follows it, and a **Next hop** note on the hop names the device: "Next hop
+198.51.100.2 was matched to Core 01 by its address only: no link on the map
+joins them." Check that the two devices really are neighbors: another
+network may use the same address. When the route names the interface the
+flow leaves by and that interface's subnet does not hold the next hop, the
+match is too weak to follow: the route is *unknown*, names the device, and
+the trace stops at that hop. A
 next hop that is none of the above is *unknown*, and the trace stops at that
 hop after its egress rules and NAT. A device reached twice with the same
 destination is a routing loop and blocks the flow; a trace stops after 32

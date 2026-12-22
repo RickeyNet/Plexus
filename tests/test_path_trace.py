@@ -3946,3 +3946,93 @@ def test_api_lists_and_sweeps_an_inventory_hosts_vlans(api):
     hit = next(r for r in found if r["org_ref"] == -4)
     assert hit["node_id"] == str(host_id) and hit["label"] == "core-sw1"
     assert hit["snippet"] == "HQ-inventory · Subnets: 10.1.10.0/24 VLAN 10 Users"
+
+
+# ── A next hop matched by its address only ───────────────────────────────────
+
+
+def _two_routers(*, via: str = "", same_site: bool = False, linked: bool = False) -> Tracer:
+    """Two routers whose transit addresses are in one /30. Edge 01 routes the
+    far LAN to Core 01's transit address, out of ``via`` when given."""
+    edge, core = new_block(), new_block()
+    edge["interfaces"] += [
+        interface("Lan", "lan", ip="192.0.2.1", cidr="192.0.2.0/25"),
+        interface("Transit", "lan", ip="198.51.100.1", cidr="198.51.100.0/30"),
+    ]
+    edge["routes"] += [
+        route("192.0.2.0/25", "connected", interface="Lan", source="Connected"),
+        route("198.51.100.0/30", "connected", interface="Transit", source="Connected"),
+        route("203.0.113.0/24", "static", next_hop="198.51.100.2", interface=via, source="Static route"),
+    ]
+    core["interfaces"] += [
+        interface("Transit", "lan", ip="198.51.100.2", cidr="198.51.100.0/30"),
+        interface("Lan", "lan", ip="203.0.113.1", cidr="203.0.113.0/24"),
+    ]
+    core["routes"] += [
+        route("198.51.100.0/30", "connected", interface="Transit", source="Connected"),
+        route("203.0.113.0/24", "connected", interface="Lan", source="Connected"),
+        route("192.0.2.0/25", "static", next_hop="198.51.100.1", interface="Transit", source="Static route"),
+    ]
+    nodes = [
+        _node("d:EDGE", "appliance", "S1", "Edge 01", edge),
+        _node("d:CORE", "appliance", "S1" if same_site else "S2", "Core 01", core),
+    ]
+    edges = [_edge("e1", "d:EDGE", "d:CORE", kind="lan", status="active")] if linked else []
+    subnets = [
+        {"org_ref": 1, "node_id": "d:EDGE", "cidr": "192.0.2.0/25"},
+        {"org_ref": 1, "node_id": "d:CORE", "cidr": "203.0.113.0/24"},
+    ]
+    snapshot = _snapshot("Example Org", nodes, edges, {"S1": "Site 01", "S2": "Site 02"})
+    return _tracer({1: snapshot}, subnets=subnets)
+
+
+def _address_only_notes(hop: dict) -> list[dict]:
+    return [i for i in hop["items"] if i["where"] == "Next hop"]
+
+
+def test_a_next_hop_matched_by_its_address_only_is_followed_with_a_note_that_names_the_device():
+    result = _two_routers().trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+    request = result["request"]
+    assert _labels(request) == ["Edge 01", "Core 01"]
+    first = request["hops"][0]
+    routed = next(i for i in first["items"] if i["stage"] == "route")
+    assert routed["status"] == "ok" and routed["text"] == "203.0.113.0/24 via 198.51.100.2 on Transit."
+    (note,) = _address_only_notes(first)
+    assert note["status"] == "info"
+    assert note["text"] == (
+        "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
+    )
+    # The replies meet the same match on the way back, at the other device.
+    (back,) = _address_only_notes(result["reply"]["hops"][0])
+    assert "198.51.100.1 was matched to Edge 01" in back["text"]
+
+
+def test_an_address_only_next_hop_outside_the_subnet_of_the_egress_interface_is_unknown_and_ends_the_trace():
+    result = _two_routers(via="Lan").trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+    request = result["request"]
+    assert result["verdict"] == "unknown", result["summary"]
+    assert _labels(request) == ["Edge 01"]
+    first = request["hops"][0]
+    routed = next(i for i in first["items"] if i["stage"] == "route")
+    assert routed["status"] == "unknown"
+    assert routed["text"] == (
+        "203.0.113.0/24 via 198.51.100.2 on Lan: 198.51.100.2 is an address of Core 01, but the map does not link "
+        "that device to this one, and 192.0.2.0/25, the subnet of Lan, does not hold 198.51.100.2. Whether that "
+        "device is the next hop is not known."
+    )
+    assert not _address_only_notes(first)
+
+
+@pytest.mark.parametrize("related", [{"linked": True}, {"same_site": True}])
+def test_a_next_hop_on_a_linked_or_same_site_device_is_followed_without_the_address_only_note(related):
+    # Linked or of the same site, the owner is followed as before, even
+    # out of an interface whose subnet does not hold the next hop.
+    for via in ("", "Lan"):
+        result = _two_routers(via=via, **related).trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+        request = result["request"]
+        assert _labels(request) == ["Edge 01", "Core 01"]
+        assert not any(_address_only_notes(hop) for hop in [*request["hops"], *result["reply"]["hops"]])
+        assert all(i["status"] != "unknown" for i in request["hops"][0]["items"] if i["stage"] == "route")
