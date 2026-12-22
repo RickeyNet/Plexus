@@ -209,7 +209,7 @@ export function CreateSuppressionModal({
           <label className="form-label" htmlFor={`${formId}-name`}>Name</label>
           <input id={`${formId}-name`} className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Maintenance Window" required />
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div className="suppression-window-row" style={{ display: 'flex', gap: '0.5rem' }}>
           <div className="form-group" style={{ flex: 1 }}>
             <label className="form-label" htmlFor={`${formId}-starts-at`}>Starts At</label>
             <input

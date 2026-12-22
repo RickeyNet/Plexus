@@ -8335,9 +8335,10 @@ code {
 }
 
 /* Create Alert Suppression on a phone: Starts At and Ends At sat side by side and the
-   second date field ran past the dialog edge; stack them. */
+   second date field ran past the dialog edge; stack them. The row carries its own class so
+   no other form with a date-time field in a flex row is restacked. */
 @media (max-width: 640px) {
-  [data-ui="next"] form[id] > div[style*="display: flex"]:has(input[type="datetime-local"]) {
+  [data-ui="next"] .suppression-window-row {
     flex-direction: column;
   }
 }
