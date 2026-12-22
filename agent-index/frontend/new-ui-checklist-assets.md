@@ -72,6 +72,7 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] link: subnet drilldown with Utilization trend (Record this subnet)
 - [x] filter: drilldown address filter "Filter the addresses of this subnet" and Clear filter
 - [x] action: drilldown + Add IP Allocation and + Add Reservation; Remove local allocation
+- [x] action: drilldown Take next free IP, then Allocate or Give back (admin; not for a /32 or /128)
 - [x] action: drilldown Edit tags and custom fields
 - [x] dialog: Address history (every holder of an address, every address of a host)
 - [x] action: VRFs Add VRF and Import; Edit route targets

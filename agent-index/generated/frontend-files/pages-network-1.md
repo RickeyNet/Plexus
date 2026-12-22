@@ -38,6 +38,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
 - `SourcesCard.tsx`: exports SourcesCard
 - `SubnetDrilldown.tsx`: exports SubnetDrilldown
+- `TakeNextIp.tsx`: Takes the next free address of the subnet: the server holds it, then the admin allocates it or gives it back.
 - `UtilizationTrend.tsx`: The subnet drill-down's Utilization trend: the percent used of each snapshot of the subnet in its VRF over time, and (admins) Take snapshot.
 - `VlansTab.tsx`: The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes.
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.

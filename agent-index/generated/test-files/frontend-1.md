@@ -270,6 +270,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `ReachRulesTab.test.tsx`
 - `SnapshotScheduleBar.test.tsx`
 - `SubnetDrilldown.test.tsx`
+- `TakeNextIp.test.tsx`: @vitest-environment jsdom
 - `VlansTab.test.tsx`
 - `VrfsTab.test.tsx`
 - `addressHistory.test.ts`

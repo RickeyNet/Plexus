@@ -426,6 +426,23 @@ badge have it: inventory hosts, external IPAM allocations and seen
 addresses are removed at their source. The address history records when
 the allocation ended.
 
+### Take the next free address
+
+1. In the drill-down, under **Allocations**, select **Take next free IP**.
+2. Optionally enter a **Host name** and a **Description**, then select
+   **Take address**.
+3. Plexus shows the first free address of the subnet in the drill-down's
+   VRF and holds it for 15 minutes, so nobody else is handed it.
+4. Select **Allocate** to record it as a local allocation, or **Give back**
+   to free it again.
+
+When the subnet has no free address, or the allocation is refused (the hold
+ran out, or the address is already allocated), the server's message says so.
+An address you neither allocate nor give back, for example because you
+reloaded the page or selected another subnet, is freed when the hold runs
+out. The action is shown to admins only, and not for a /32 or /128. It uses
+the next-IP routes of the [API](#api).
+
 ### Address history
 
 Select **History** on an address row. The dialog lists who held the

@@ -41,6 +41,7 @@ import { StatGrid, StatTile } from '@/components/StatTile';
 import { AddressHistoryModal } from './AddressHistoryModal';
 import { historyVrf, vrfLabel } from './addressHistory';
 import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
+import { TakeNextIp } from './TakeNextIp';
 import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
@@ -577,6 +578,7 @@ function AllocationsSection({
   initialFilter = '',
 }: AllocationsSectionProps) {
   const fid = useId();
+  const isAdmin = useAuthStatus().data?.role === 'admin';
   // The typed filter, kept only while the list search that seeded it stands:
   // another subnet or search starts from its own seed again.
   const seed = `${subnet}|${vrf}|${initialFilter}`;
@@ -899,6 +901,8 @@ function AllocationsSection({
           + Add IP Allocation
         </button>
       )}
+      {/* Keyed: an address held in one subnet or VRF is not offered under another. */}
+      {isAdmin && <TakeNextIp key={`${subnet}|${vrf}`} subnet={subnet} vrf={vrf} onChanged={onChanged} />}
       {historyOf && (
         <AddressHistoryModal
           key={`${historyOf.address}|${historyOf.vrf}`}

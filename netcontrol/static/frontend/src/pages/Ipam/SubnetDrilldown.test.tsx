@@ -42,6 +42,9 @@ vi.mock('@/api/ipam', async (importOriginal) => ({
   useIpamUtilization: () => state.utilization,
   useIpamSnapshotConfig: () => state.snapshotConfig,
   useTakeUtilizationSnapshot: () => mutation,
+  useTakeNextIp: () => mutation,
+  useCommitNextIp: () => mutation,
+  useReleaseNextIp: () => mutation,
 }));
 vi.mock('@/api/organization', () => ({ useSetIpamTenant: () => mutation }));
 // The object change list has its own tests.
@@ -141,6 +144,12 @@ describe('SubnetDrilldown address rows', () => {
     expect(html).toContain('Seen ');
     expect(html).toContain('aria-label="Remove allocation 192.0.2.30"');
     expect(html).not.toContain('aria-label="Remove allocation 192.0.2.20"');
+  });
+
+  it('offers Take next free IP to an admin only', () => {
+    expect(drilldown()).toContain('Take next free IP');
+    state.role = 'user';
+    expect(drilldown()).not.toContain('Take next free IP');
   });
 
   it('has a Utilization trend section', () => {

@@ -4,6 +4,17 @@
 
 Tables from i to l (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `ipam_reconciliation_diffs`
+
+- Created in: base schema, 0023_add_ipam_reconciliation
+- Queries (4):
+  - `routes/db/ipam.py`: `get_reconciliation_diff`, `insert_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`
+- Callers (3):
+  - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`)
+  - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
+  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `insert_reconciliation_diff`
+- Candidate tests: `tests/test_ipam_reconciliation.py`
+
 ## `ipam_reconciliation_runs`
 
 - Created in: base schema, 0023_add_ipam_reconciliation
@@ -24,7 +35,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/chatops/commands.py:_ip` uses `get_ipam_subnet_detail`
   - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
   - `netcontrol/routes/ipam.py:_read_overview` uses `get_ipam_overview`
-  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate`
+  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate` ← `api/ipam.ts:useTakeNextIp`
   - `netcontrol/routes/ipam.py:create_ipam_reservation_api` uses `create_ipam_reservation` · `POST /api/ipam/subnets/{subnet:path}/reservations` ← `api/ipam.ts:useCreateIpamReservation`
   - `netcontrol/routes/ipam.py:delete_ipam_reservation_api` uses `delete_ipam_reservation` · `DELETE /api/ipam/reservations/{reservation_id}` ← `api/ipam.ts:useDeleteIpamReservation`
   - `netcontrol/routes/ipam.py:ipam_address_context_api` uses `get_ipam_overview` · `GET /api/ipam/address/{ip}` ← `api/deviceDetail.ts:useIpamAddressContext`
@@ -51,7 +62,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/export_templates.py`: `_addresses`, `_prefixes`
   - (+8 files)
 - Routes (15): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}` (+9)
-- Requested by (11): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource`, `api/ipam.ts:useDeleteIpamSource` (+5)
+- Requested by (13): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource` (+7)
 - Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_secret_destination_rule.py` (+21)
 
 ## `ipam_subnet_alerts`

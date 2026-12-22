@@ -1069,6 +1069,49 @@ export function useDeleteIpamAllocation() {
   });
 }
 
+/** A next-IP hold (`/ipam/allocate`): nobody else is handed the address until `expires_at`. */
+export interface IpamPendingAllocation {
+  id: number;
+  address: string;
+  /** Naive UTC. */
+  expires_at?: string | null;
+}
+
+/** Holds the next free address of a subnet in a VRF ('' none; admins). A 409 says why there is none. */
+export function useTakeNextIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { subnet: string; vrf_name: string; hostname: string; description: string }) =>
+      apiRequest<{ ok: boolean; allocation: IpamPendingAllocation }>('/ipam/allocate', {
+        method: 'POST',
+        body: payload,
+      }),
+    // A held address leaves the drill-down's available preview.
+    onSuccess: () => invalidateOverview(qc),
+  });
+}
+
+/** Turns a held address into a local allocation. A 409 says why not. */
+export function useCommitNextIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/ipam/allocate/${id}/commit`, { method: 'POST' }),
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.history });
+    },
+  });
+}
+
+/** Gives a held address back. */
+export function useReleaseNextIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/ipam/allocate/${id}/release`, { method: 'POST' }),
+    onSuccess: () => invalidateOverview(qc),
+  });
+}
+
 /** Takes a utilization snapshot of a subnet in a VRF ('' none; admins), then refreshes the trend. */
 export function useTakeUtilizationSnapshot() {
   const qc = useQueryClient();

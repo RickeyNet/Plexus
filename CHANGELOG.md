@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPAM: admins can take the next free address from the subnet drilldown. **Take next free IP** under **Allocations** holds the address and shows it, then **Allocate** records it or **Give back** frees it. See [IPAM](docs/ipam.md#take-the-next-free-address).
 - Fixed: IPAM: on the Subnets tab the **Reconciliation** and **DHCP Servers** tables now scroll inside their cards instead of spilling out and widening the page, a long source address wraps, and at phone width the two columns stack.
 - Fixed: IPAM: a next-IP hold that ran out of time can no longer be committed (the request gets `409`, since the address may be in use by someone else by then), and the hourly retention pass now marks such holds `released` instead of leaving them `pending`. See [IPAM](docs/ipam.md#api).
 - Fixed: IPAM: next-IP no longer stalls on a very large reserved range (a whole IPv6 /64, for example): it passes over the range and gives the first free address after it. See [IPAM](docs/ipam.md#api).

@@ -4,16 +4,16 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- New interface feature checklist: Assets: line 1, 247 lines, 12.6 KB
-- Assets: line 5, 243 lines, 12.4 KB
+- New interface feature checklist: Assets: line 1, 248 lines, 12.7 KB
+- Assets: line 5, 244 lines, 12.5 KB
   - Inventory (`/inventory`): line 7, 29 lines, 1.7 KB
   - Hardware (`/hardware/:tab?`): line 36, 9 lines, 0.3 KB
-  - IPAM (`/ipam/:tab?`): line 45, 39 lines, 2.3 KB
-  - Virtualization (`/virtualization/:tab?`): line 84, 21 lines, 1.1 KB
-  - Organization (`/organization/:tab?`): line 105, 16 lines, 0.7 KB
-  - Routing (`/routing/:tab?`): line 121, 19 lines, 1.1 KB
-  - Circuits (`/circuits/:tab?`): line 140, 18 lines, 0.8 KB
-  - DCIM (`/dcim/:tab?`): line 158, 22 lines, 1.0 KB
-  - Sync (`/sync/:tab?`): line 180, 16 lines, 0.7 KB
-  - Software (`/software/:tab?`): line 196, 43 lines, 2.5 KB
-  - Federation (`/federation`): line 239, 9 lines, 0.3 KB
+  - IPAM (`/ipam/:tab?`): line 45, 40 lines, 2.4 KB
+  - Virtualization (`/virtualization/:tab?`): line 85, 21 lines, 1.1 KB
+  - Organization (`/organization/:tab?`): line 106, 16 lines, 0.7 KB
+  - Routing (`/routing/:tab?`): line 122, 19 lines, 1.1 KB
+  - Circuits (`/circuits/:tab?`): line 141, 18 lines, 0.8 KB
+  - DCIM (`/dcim/:tab?`): line 159, 22 lines, 1.0 KB
+  - Sync (`/sync/:tab?`): line 181, 16 lines, 0.7 KB
+  - Software (`/software/:tab?`): line 197, 43 lines, 2.5 KB
+  - Federation (`/federation`): line 240, 9 lines, 0.3 KB

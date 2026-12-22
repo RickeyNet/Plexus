@@ -70,7 +70,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology.py`: `_build_topology`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_ip_addresses`
 - Routes (13): `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `DELETE /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/sources` (+7)
-- Requested by (10): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+4)
+- Requested by (12): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources` (+6)
 - Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_organization.py` (+21)
 
 ## `ipam_ip_history`
@@ -115,10 +115,10 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam.py`: `_pending_addresses`, `allocate_next_ip`, `capture_subnet_utilization`, `expire_stale_pending_allocations`, `get_pending_allocation`, `list_pending_allocations`, `snapshot_subnet_utilization`, `update_pending_allocation_state`
 - Callers (7):
   - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
-  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate`
-  - `netcontrol/routes/ipam.py:commit_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/commit`
+  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate` ← `api/ipam.ts:useTakeNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
+  - `netcontrol/routes/ipam.py:commit_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/commit` ← `api/ipam.ts:useCommitNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
   - `netcontrol/routes/ipam.py:list_pending_allocations_api` uses `list_pending_allocations` · `GET /api/ipam/allocate/pending`
-  - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release`
+  - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release` ← `api/ipam.ts:useReleaseNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot` (used by `pages/Ipam/UtilizationTrend.tsx`)
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `expire_stale_pending_allocations`
 - Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_reporting.py` (+1)
@@ -140,7 +140,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_prefixes`, `PlexusAdapter._load_vrfs`
   - (+10 files)
 - Routes (22): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}` (+16)
-- Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+8)
+- Requested by (15): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+9)
 - Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+29)
 
 ## `ipam_reach_rules`
@@ -155,14 +155,3 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py:list_reach_rules` uses `list_ipam_reach_rules` · `GET /api/ipam/reach-rules` ← `api/ipamReach.ts:useReachRules` (used by `pages/Ipam/ReachRulesTab.tsx`)
   - `netcontrol/routes/ipam_model.py:update_reach_rule` uses `get_ipam_reach_rule`, `update_ipam_reach_rule` · `PUT /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useUpdateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
 - Candidate tests: `tests/test_ipam_reach_rules.py`
-
-## `ipam_reconciliation_diffs`
-
-- Created in: base schema, 0023_add_ipam_reconciliation
-- Queries (4):
-  - `routes/db/ipam.py`: `get_reconciliation_diff`, `insert_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`
-- Callers (3):
-  - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`)
-  - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
-  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `insert_reconciliation_diff`
-- Candidate tests: `tests/test_ipam_reconciliation.py`
