@@ -47,8 +47,9 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
   active page on a soft primary background. Plugin pages, Help, and every feature gate and per-user
   hidden-page rule the sidebar applies must apply here too. Dashboard and Settings have no row when
   they hold a single page.
-- **Page area**: centred, at most 1280px wide for form and dashboard pages; full width for tables,
-  maps and canvases. Background is the theme background with a faint 48px grid drawn at about 30%
+- **Page area**: centred, at most 1280px wide for form pages (Dashboards, Settings, Help,
+  Credentials); full width, inside the page's side padding, for the Dashboard (`/`), tables, maps
+  and canvases (`pageWidth` in `App.tsx`). Background is the theme background with a faint 48px grid drawn at about 30%
   of the border colour.
 - **Phone width (375px)**: the sections collapse behind one menu button, the section row scrolls
   sideways, nothing overflows the page.
@@ -59,7 +60,7 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
 |---|---|
 | Page header | Title 30px semibold, a muted one-line summary beside it, actions on the right |
 | Dashboard header | One bar: title and the ? help button left; Updated, Refresh, Add source, the selector, Manage and the time range right (`PageHeader` `help`; the shell band is not drawn on `/`) |
-| Dashboard panels | Two columns above 900px: Site beside Device Type Health, Availability beside Response Time, Busiest Interfaces beside Top Talkers, Backups beside Recent Events; a lone panel takes the row; Needs attention, alerts, Network Health, the top five lists and Devices stay full width; one column on phones (`PanelPair`, `.dashboard-pair`) |
+| Dashboard panels | Span the full page area at every width (no 1280px limit). Two columns above 900px: Site beside Device Type Health, Availability beside Response Time, Busiest Interfaces beside Top Talkers, Backups beside Recent Events; a lone panel takes the row; Needs attention, alerts, Network Health, the top five lists and Devices stay full width; one column on phones (`PanelPair`, `.dashboard-pair`) |
 | Tabs | Text tabs on a bottom line, 2px primary underline on the active tab, 44px tall |
 | Tables | Card background, 1px border, 10px radius, header row in 12px muted semibold, 12px by 16px cells, row hover, numbers right-aligned in the mono font |
 | Cards | Card background, 1px border, 10px radius, no shadow |
