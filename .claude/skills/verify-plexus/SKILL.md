@@ -14,7 +14,8 @@ your own database name, note every PID you start, never touch another's.
 
 1. Start a Postgres (run-tests-locally skill, steps 6-7); create
    `plexus_verify_<topic>` (no `_test` suffix).
-   Sweep data: `seeded_app.py start|stop`.
+   Sweep data: `seeded_app.py start|stop|list` before the backend's
+   first start; no Docker: `--pg-server <url>`.
 2. Backend, repo root, in the background:
    `PYTHONUTF8=1 PYTHONIOENCODING=utf-8 APP_DB_ENGINE=postgres APP_ENV=dev APP_DATABASE_URL=postgresql://plexus@127.0.0.1:<pg>/<db> APP_SECRET_KEY=<random 40+ chars> .venv/Scripts/python.exe templates/run.py --port <api> > <scratch>/backend.log 2>&1`.
    Ready at `Uvicorn running on` in the log (migrations run first). A fresh
@@ -56,5 +57,4 @@ your ports are free. Never kill by process name.
 
 ## Helpers
 
-drive.py here, run with the repo `.venv` Python: `doctor`, `run`;
-`--keep-browser`, then `--attach <port>`, reuses one browser. Finish with `python tools/verify.py`.
+`--keep-browser`, `--attach <port>` reuse one browser. Finish with `python tools/verify.py`.
