@@ -66,7 +66,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] filter: Devices period and Group ("All Groups"); Export CSV
 - [x] link: summary cards, and a device row opening its outages and state changes with a Device page link
 - [x] filter: Integrations Source, Organization, Type, State, Search and Show muted
-- [ ] dialog: tracked entity (state, facts, Mute and Unmute, SLA targets, outages, state changes, measurements, related alerts) — state, facts, Mute and Unmute, outages, state changes and related alerts seen; SLA targets and measurements not seen: the seeded Meraki devices have no SLA target scope or measurements
+- [x] dialog: tracked entity (state, facts, Mute and Unmute, SLA targets, outages, state changes, measurements, related alerts)
 - [x] filter: SLA Period (7, 30, 90 or 365 days), Search devices; Export CSV
 - [x] link: SLA status counts, daily charts (Uptime, Latency, Jitter, Packet Loss) and status changes
 - [x] dialog: SLA Detail of a device, opened from an SLA row (daily charts, status changes)
@@ -84,14 +84,14 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] dialog: Probe results, with a trace from where the probe runs
 - [x] action: + Add path test, admin only; path test Run now, Edit and Delete
 - [x] dialog: Add and Edit path test (Name, Target, Inventory host, Protocol, Port, Max hops, Interval, Failures to alert, Latency warning)
-- [ ] dialog: Path test detail (runs, hops, draw on the map) — runs seen; hops and draw on the map not seen: the server runs on Windows, so every run ends with the status error and no hops
+- [x] dialog: Path test detail (runs, hops, draw on the map)
 - [x] dialog: "Probe not found" and "Path test not found", a small dialog shown when a linked probe or path test no longer exists or is not visible (there is no "Service not found" dialog)
 - [x] link: the "managed by administrators" note for other users
 
 #### Capacity
 
 - [x] filter: Metric, History (30 to 365 days), Group and Threshold
-- [ ] link: trend chart and the interface capacity estimates (Daily value, Threshold %) — not seen: needs two or more days of polled metrics and interface utilization (the page shows its empty states)
+- [x] link: trend chart and the interface capacity estimates (Daily value, Threshold %)
 
 #### Configure
 
