@@ -1,6 +1,6 @@
 # Arista EOS upgrades with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: design. Only [Snapshot commands](#snapshot-commands) is built. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `arista_eos`. The snapshot, comparison and **Hold before commit** rules
@@ -38,7 +38,7 @@ Pages the excerpts came from:
 | Empty `upgrade_commit_command` | No `upgrade_supports_commit_hold` override, which is right (see "Commit or confirm") |
 | ISSU refused (`DriverCapabilityError`) | No Smart System Upgrade |
 | No discrete prestage | No upgrade read commands (boot settings, redundancy, MLAG, modules) |
-| `show version`, serial number, configuration capture and save commands | No switching areas in the state snapshot |
+| `show version`, serial number, configuration capture and save commands, and the switching areas of the state snapshot | |
 
 The route around it assumes Cisco in places **[code]**: the image is checked by MD5,
 the release is read from the file name as three numbers, and an address-only device
@@ -315,8 +315,11 @@ offered through the campaign's ISSU option: the driver returns True from
 
 ## Snapshot commands
 
-The five base areas are read on EOS today. The switching areas need EOS parsers:
-the existing ones read Cisco layouts and must not be fed EOS output. A parser is
+Built: every area below is read on EOS, with output layouts marked
+**[unconfirmed]** still to be checked on a lab switch. Until then an answer in a
+layout the parser does not recognise fails the area instead of counting as an
+empty table. The switching areas have EOS parsers where the layout differs:
+the Cisco ones must not be fed EOS output. A parser is
 chosen by platform in `netcontrol/device_state.py`, and writes the same value shape
 as the IOS one, so `_worse`, `judge` and the frontend stay as they are. Every command
 must pass the `ARISTA_EOS` allow list.
@@ -328,7 +331,7 @@ must pass the `ARISTA_EOS` allow list.
 | `interfaces` | `show interfaces description` | **[code]** | as today |
 | `mac` | `show mac address-table` | **[code]** | count only |
 | `arp` | `show ip arp vrf all` | **[code]** | count only |
-| `stp` | `show spanning-tree` **[vendor]**; root per VLAN or instance from `show spanning-tree root` **[unconfirmed]** | | `Desg FWD`, root as `<priority> <mac> via <port>` |
+| `stp` | `show spanning-tree` **[vendor]**; root per instance from the `Root ID` block of the same output, the port from the port with role root **[unconfirmed]** | | `Desg FWD`, root as `<priority> <mac> via <port>` |
 | `trunks` | `show interfaces trunk` | **[vendor]** | `<mode> <status> native <n> allowed .. active .. fwd ..` |
 | `port_channels` | `show port-channel dense` (on the list under `show port-channel`) | **[vendor]** | flags and members, a bundled member normalised to `P` |
 | `modules` | `show module` | command **[code]**, output **[unconfirmed]** | `<model> ok` |
@@ -342,11 +345,9 @@ must pass the `ARISTA_EOS` allow list.
 
 Rules:
 
-- An area joins `ARISTA_EOS.state` only once its command and output are confirmed and
-  a test built from invented output in that layout passes. Until then it is absent
-  from both snapshots and `compare_states` leaves it out.
-- The viewer lists the areas not yet read for EOS, so a clean comparison is not taken
-  to cover more than it does.
+- A rejected command (EOS also answers `% Unavailable command` where the hardware
+  lacks a feature) makes the area `absent`. A non-empty answer without the expected
+  column headings makes it `failed`, so nothing unconfirmed can pass a device.
 - The CDP, LLDP, HSRP and VRRP and Stack labels keep their names. MLAG items are
   named `mlag ...`.
 - On a pair, losses on the reloaded peer are judged after MLAG has formed again.

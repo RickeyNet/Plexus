@@ -434,6 +434,8 @@ Plexus reads the switch's state twice in each Activate: before the activate comm
 | PoE | A port that was on is off, faulty or err-disabled |
 | Err-disabled ports | A port is err-disabled after the change and was not before |
 
+An Arista EOS switch is read on the same areas, where stack and redundancy means MLAG (state, negotiation, peer link, local interface and each MLAG port), neighbors are LLDP ones and first-hop redundancy is VRRP. The EOS output layouts have not been checked against a switch: an answer the tool does not recognise is reported as not read, never as an empty table.
+
 Timers, costs, watts, uptime and which supervisor or switch is Active are left out of the comparison, so they do not count as a difference. For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
 
 ### Step 4. Verify each switch

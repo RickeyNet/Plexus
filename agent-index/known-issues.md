@@ -10,6 +10,11 @@ privately.
 
 ## Bugs and parity gaps
 
+- The state snapshot's Arista EOS readers for the switching areas
+  (`netcontrol/device_state.py`) were written from documented column names and
+  invented output, never a switch. An answer without the expected headings shows
+  as not read; a different row layout under them would read as no items. Check
+  each against a lab switch.
 | Area | Issue | Where |
 |------|-------|-------|
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
