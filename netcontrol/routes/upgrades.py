@@ -5354,6 +5354,7 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                         )
                         return
                     await db.update_upgrade_device(dev_id, state_verdict="passed", state_reasons="[]")
+                    await _emit_device_status(campaign_id, dev_id, state_verdict="passed", state_reasons="[]")
                     await _emit(campaign_id, dev_id, "success", "State matches the snapshot before Activate", host=ip)
 
                     if _hold_before_commit(options):

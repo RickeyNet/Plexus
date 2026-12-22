@@ -263,6 +263,8 @@ async def test_successful_commit_and_reverify_marks_verified(monkeypatch: pytest
     assert any(w.get("phase") == "verified" for w in _patched["db"])
     # The verified version goes to the inventory host, once.
     assert _patched["shared"] == ["17.15.05"]
+    # The passed state comparison reaches open viewers, not only the database.
+    assert {"state_verdict": "passed", "state_reasons": "[]"} in _patched["status"]
 
 
 class _ClosingConn(_FakeConn):
