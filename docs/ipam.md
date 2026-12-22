@@ -344,6 +344,16 @@ do not link to a site or a VLAN record. The CIDR and VRF cannot be changed
 no **Edit subnet** button, because its next sync would undo the change:
 change it in that system.
 
+### Delete a subnet
+
+Admins can delete a subnet defined in Plexus. In the drill-down, under
+**Prefix records**, select **Delete subnet** on its Plexus record and
+confirm; the dialog names the subnet. Its IP allocations and reserved ranges
+stay, and the subnet stays in the list while a device, a cloud account or
+another source still holds it. A subnet of an external source has no
+**Delete subnet** button, because its next sync would bring it back: delete
+it in that system.
+
 ## Inspect a subnet
 
 Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
@@ -1273,7 +1283,7 @@ After each scheduled pass Plexus also reads the addresses
 | List allocations that may be free to reclaim | The `ipam` feature |
 | See the next free blocks of a range or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
-| Define and edit subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
+| Define, edit and delete subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
 | Change a local allocation's host name and description; set or clear an allocation's tenant | Admin |
 | Take a utilization snapshot | Admin |
 | See the snapshot schedule and fill alert thresholds | The `ipam` feature |
@@ -1311,6 +1321,7 @@ GET    /api/ipam/live-conflicts
 GET    /api/ipam/reclaimable[?days=]        days 1 to 30, default 30 or the current limit
 POST   /api/ipam/prefixes
 PATCH  /api/ipam/prefixes/{id}              {description?, site?, vlan?, tenant_id?}
+DELETE /api/ipam/prefixes/{id}              admin; {"ok": true}, 404 for an unknown prefix
 POST   /api/ipam/subnets/{subnet}/reservations
 DELETE /api/ipam/reservations/{reservation_id}
 POST   /api/ipam/subnets/{subnet}/allocations  {address, hostname?, description?, tenant_id?, vrf_name?}

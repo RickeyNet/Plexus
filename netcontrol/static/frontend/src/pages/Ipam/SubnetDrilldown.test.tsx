@@ -37,6 +37,7 @@ vi.mock('@/api/ipam', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/ipam')>()),
   useCreateIpamAllocation: () => mutation,
   useUpdateIpamPrefix: () => mutation,
+  useDeleteIpamPrefix: () => mutation,
   useDeleteIpamAllocation: () => mutation,
   useCreateIpamReservation: () => mutation,
   useDeleteIpamReservation: () => mutation,
@@ -300,5 +301,12 @@ describe('SubnetDrilldown prefix records', () => {
     expect(html()).toContain('Site Example Lab · VLAN 120');
     state.role = 'viewer';
     expect(html()).not.toContain('Edit subnet');
+  });
+
+  it('offers Delete subnet to an admin on the Plexus record only', () => {
+    state.role = 'admin';
+    expect(html().match(/Delete subnet/g)).toHaveLength(1);
+    state.role = 'viewer';
+    expect(html()).not.toContain('Delete subnet');
   });
 });

@@ -48,6 +48,7 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useDeleteIpamAllocation`: `DELETE /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_allocation_api` · used by `pages/Ipam/PossiblyUnused.tsx`, `pages/Ipam/SubnetDrilldown.tsx`
 - `useUpdateIpamAllocation`: `PATCH /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:update_ipam_allocation_api` · used by `pages/Ipam/AllocationEditForm.tsx`
 - `useUpdateIpamPrefix`: `PATCH /api/ipam/prefixes/{id}` → `netcontrol/routes/ipam.py:update_ipam_prefix_api` · used by `pages/Ipam/PrefixEditForm.tsx`
+- `useDeleteIpamPrefix`: `DELETE /api/ipam/prefixes/{id}` → `netcontrol/routes/ipam.py:delete_ipam_prefix_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `usePendingNextIps`: `GET /api/ipam/allocate/pending` → `netcontrol/routes/ipam.py:list_pending_allocations_api` · used by `pages/Ipam/NextIp.tsx`
 - `useTakeNextIp`: `POST /api/ipam/allocate` → `netcontrol/routes/ipam.py:allocate_ip_api` · used by `pages/Ipam/TakeNextIp.tsx`
 - `useCommitNextIp`: `POST /api/ipam/allocate/{id}/commit` → `netcontrol/routes/ipam.py:commit_allocation_api` · used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`

@@ -1315,6 +1315,15 @@ export function useUpdateIpamPrefix() {
   });
 }
 
+/** Deletes a subnet defined in Plexus; its IP allocations and reserved ranges stay. */
+export function useDeleteIpamPrefix() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/ipam/prefixes/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidatePrefixes(qc),
+  });
+}
+
 /** A next-IP hold (`/ipam/allocate`): nobody else is handed the address until `expires_at`. */
 export interface IpamPendingAllocation {
   id: number;

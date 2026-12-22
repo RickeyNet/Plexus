@@ -141,7 +141,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_prefixes`, `PlexusAdapter._load_vrfs`
   - (+10 files)
 - Routes (21): `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}`, `PATCH /api/ipam/prefixes/{prefix_id}` (+15)
-- Requested by (15): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useSyncIpamSource` (+9)
+- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamPrefix`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+10)
 - Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+30)
 
 ## `ipam_reach_rules`

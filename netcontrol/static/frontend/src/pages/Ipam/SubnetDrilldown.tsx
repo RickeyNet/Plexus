@@ -21,6 +21,7 @@ import {
   useCreateIpamAllocation,
   useCreateIpamReservation,
   useDeleteIpamAllocation,
+  useDeleteIpamPrefix,
   useDeleteIpamReservation,
 } from '@/api/ipam';
 import type { InterfaceAddress } from '@/api/networkObjects';
@@ -141,7 +142,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
         onChanged={onRefresh}
       />
 
-      {(detail.prefixes ?? []).length > 0 && <PrefixTenantsSection prefixes={detail.prefixes ?? []} onChanged={onRefresh} />}
+      {(detail.prefixes ?? []).length > 0 && <PrefixTenantsSection subnet={subnet} prefixes={detail.prefixes ?? []} onChanged={onRefresh} />}
 
       <AllocationsSection
         subnet={subnet}
@@ -509,13 +510,37 @@ function ReservationsSection({
 }
 
 /** The prefix records of the subnet with their tenant; an admin can change it in place. */
-function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRecord[]; onChanged: () => void }) {
+function PrefixTenantsSection({
+  subnet,
+  prefixes,
+  onChanged,
+}: {
+  subnet: string;
+  prefixes: IpamPrefixRecord[];
+  onChanged: () => void;
+}) {
   const fid = useId();
   const isAdmin = useAuthStatus().data?.role === 'admin';
   const setTenant = useSetIpamTenant();
-  const { alert } = useDialogs();
+  const removePrefix = useDeleteIpamPrefix();
+  const { confirm, alert } = useDialogs();
   // The Plexus prefix whose description, site and VLAN are being edited.
   const [editingId, setEditingId] = useState<number | null>(null);
+  const handleDelete = async (p: IpamPrefixRecord) => {
+    const name = `${subnet}${p.vrf ? ` in VRF ${p.vrf}` : ''}`;
+    if (
+      !(await confirm({
+        title: 'Delete subnet',
+        message: `Delete the subnet ${name} defined in Plexus? Its IP allocations and reserved ranges stay.`,
+        confirmLabel: 'Delete subnet',
+      }))
+    )
+      return;
+    removePrefix.mutate(p.id, {
+      onSuccess: () => onChanged(),
+      onError: (e) => void alert({ message: `The subnet was not deleted: ${(e as Error).message} Try again.`, variant: 'error' }),
+    });
+  };
   const change = (id: number, tenantId: number | null) =>
     setTenant.mutate(
       { kind: 'prefixes', id, tenantId },
@@ -547,9 +572,19 @@ function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRec
               (editingId === p.id ? (
                 <PrefixEditForm prefix={p} onSaved={onChanged} onDone={() => setEditingId(null)} />
               ) : (
-                <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: '0.4rem' }} onClick={() => setEditingId(p.id)}>
-                  Edit subnet
-                </button>
+                <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: '0.4rem' }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingId(p.id)}>
+                    Edit subnet
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={removePrefix.isPending}
+                    onClick={() => void handleDelete(p)}
+                  >
+                    Delete subnet
+                  </button>
+                </div>
               ))}
           </div>
         ))}
