@@ -33,7 +33,7 @@ import json
 import xml.etree.ElementTree as ElementTree  # nosec B405 - types only; parsing goes through safe_xml
 from typing import Any
 
-from netcontrol.integrations.dhcp_pools import covering_network, holding_addresses, range_scope
+from netcontrol.integrations.dhcp_pools import covering_network, holding_addresses, pool_bounds, range_scope
 from netcontrol.integrations.opnsense.names import _interface_label, _on, _set, _text
 from netcontrol.integrations.pathtrace.opnsense_config import parse_xml
 
@@ -88,18 +88,6 @@ def _isc(root: ElementTree.Element) -> list[dict[str, Any]]:
     return [r for r in found if r]
 
 
-def _pool_bounds(text: str) -> tuple[str, str] | None:
-    text = text.strip()
-    if "-" in text:
-        start, _, end = text.partition("-")
-        return start.strip(), end.strip()
-    try:
-        network = ipaddress.ip_network(text, strict=False)
-    except ValueError:
-        return None
-    return str(network[0]), str(network[-1])
-
-
 def _kea(root: ElementTree.Element) -> list[dict[str, Any]]:
     model = root.find("OPNsense/Kea/dhcp4")
     if model is None or not _on(model, "general/enabled"):
@@ -109,7 +97,7 @@ def _kea(root: ElementTree.Element) -> list[dict[str, Any]]:
         cidr = _text(subnet, "subnet")
         name = _text(subnet, "description") or cidr
         for part in _text(subnet, "pools").replace(",", "\n").splitlines():
-            bounds = _pool_bounds(part) if part.strip() else None
+            bounds = pool_bounds(part) if part.strip() else None
             if bounds:
                 found.append(_range(BACKEND_KEA, name, name, cidr, *bounds))
     return [r for r in found if r]

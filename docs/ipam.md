@@ -1026,6 +1026,13 @@ nearest end. The schedule is saved and survives a restart. A new interval applie
 scheduled sync (or from the start of the app before the first one): when that
 much time has already passed, the sync runs right away.
 
+A Kea subnet with several pools is listed as one scope for each pool: the first
+has the subnet's used and free counts, each further one its range alone (its
+counts show 0, so no address is counted twice). A pool written as a CIDR is the
+range of that whole prefix. Every pool's range is kept out of
+[next-IP](#take-the-next-free-address) and checked for
+[fixed addresses](#fixed-addresses-in-a-dynamic-range).
+
 An OPNsense firewall added as a Map source appears here on its own, as a
 server of provider **OPNsense** named `<source name> (OPNsense)`: every
 collection of the source replaces its leases (ISC, Kea and Dnsmasq) and its

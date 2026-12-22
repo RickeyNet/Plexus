@@ -117,6 +117,63 @@ def test_kea_adapter_normalizes_scopes_and_leases():
     assert leases_by_addr["10.0.0.11"]["mac_address"] == "aa:bb:cc:dd:ee:02"
 
 
+def _kea_snapshot(subnets: list[dict], leases: list[dict] | None = None) -> dict:
+    server = {"provider": "kea", "base_url": "http://kea.example/", "auth_type": "none", "verify_tls": 1}
+
+    async def _fake_fetch(url, *, method="GET", headers=None, params=None, json_body=None, auth=None, verify=True):
+        if (json_body or {}).get("command") == "config-get":
+            return [{"result": 0, "arguments": {"Dhcp4": {"subnet4": subnets}}}]
+        return [{"result": 0, "arguments": {"leases": leases or []}}]
+
+    return asyncio.run(collect_dhcp_snapshot(server, {}, fetch_json=_fake_fetch))
+
+
+def test_kea_adapter_stores_every_pool_of_a_subnet():
+    snapshot = _kea_snapshot(
+        [
+            {
+                "id": 7,
+                "subnet": "192.0.2.0/24",
+                "comment": "branch",
+                "pools": [
+                    {"pool": "192.0.2.10 - 192.0.2.19"},
+                    {"pool": "192.0.2.64/28"},
+                    {"pool": "not a pool"},
+                    {"pool": "192.0.2.90-192.0.2.80"},
+                    "192.0.2.200-192.0.2.210",
+                    {"pool": "192.0.2.100-192.0.2.109"},
+                ],
+            },
+            # A pool written as a CIDR, alone: the scope's own range.
+            {"id": 8, "subnet": "198.51.100.0/24", "pools": [{"pool": "198.51.100.128/25"}]},
+            {"id": 9, "subnet": "203.0.113.0/24"},
+        ],
+        [{"ip-address": "192.0.2.70", "subnet-id": 7, "state": 0}],
+    )
+    rows = [
+        (s["external_id"], s["subnet"], s["range_start"], s["range_end"], s["total_addresses"], s["used_addresses"])
+        for s in snapshot["scopes"]
+    ]
+    assert rows == [
+        ("7", "192.0.2.0/24", "192.0.2.10", "192.0.2.19", 254, 1),
+        # The further pools: their range alone, so no count is doubled.
+        ("7:pool2", "192.0.2.0/24", "192.0.2.64", "192.0.2.79", 0, 0),
+        ("7:pool3", "192.0.2.0/24", "192.0.2.100", "192.0.2.109", 0, 0),
+        ("8", "198.51.100.0/24", "198.51.100.128", "198.51.100.255", 254, 0),
+        ("9", "203.0.113.0/24", "", "", 254, 0),
+    ]
+    assert {s["name"] for s in snapshot["scopes"][:3]} == {"branch"}
+    assert snapshot["scopes"][1]["metadata"] == {"pool_of": "7", "pool": 2}
+    # Only the subnet's first row is a pool to the utilization alerts.
+    from netcontrol.dhcp_pools import scope_pools
+
+    assert [p["key"] for p in scope_pools(snapshot["scopes"])] == [
+        "192.0.2.0/24:7",
+        "198.51.100.0/24:8",
+        "203.0.113.0/24:9",
+    ]
+
+
 def test_windows_adapter_calculates_utilization_from_inuse_free():
     server = {"provider": "windows", "base_url": "https://winsrv.example", "auth_type": "none", "verify_tls": 1}
 

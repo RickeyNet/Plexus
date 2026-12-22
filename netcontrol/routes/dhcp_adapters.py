@@ -22,6 +22,7 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.integrations.dhcp_pools import pool_bounds
 from netcontrol.sync.transport import canonical_address, canonical_subnet, coerce_list, request_json
 
 _HTTP_TIMEOUT_SECONDS = 30.0
@@ -193,6 +194,24 @@ def _kea_subnet_total(subnet: str) -> int:
     return max(0, net.num_addresses - 2)
 
 
+def _kea_pool_ranges(pools: object) -> list[tuple[str, str]]:
+    """The (first, last) addresses of every pool of a Kea subnet, in the
+    order given: a pool is ``<first> - <last>`` or a CIDR. One that is
+    neither, or whose ends are no ascending pair of one family, is left out."""
+    found: list[tuple[str, str]] = []
+    for pool in pools if isinstance(pools, list) else []:
+        bounds = pool_bounds(str(pool.get("pool") or "")) if isinstance(pool, dict) else None
+        if not bounds:
+            continue
+        try:
+            first, last = ipaddress.ip_address(bounds[0]), ipaddress.ip_address(bounds[1])
+        except ValueError:
+            continue
+        if first.version == last.version and int(first) <= int(last):
+            found.append((str(first), str(last)))
+    return found
+
+
 async def _collect_kea(server: dict, auth_config: dict, fetch_json) -> dict:
     base_url = str(server.get("base_url") or "").strip().rstrip("/")
     if not base_url:
@@ -285,21 +304,15 @@ async def _collect_kea(server: dict, auth_config: dict, fetch_json) -> dict:
         total = _kea_subnet_total(subnet_text)
         used = used_by_subnet.get(subnet_text, 0)
         total_n, used_n, free_n = _scope_utilization(total, used)
-        pools = sub.get("pools") if isinstance(sub.get("pools"), list) else []
-        range_start = ""
-        range_end = ""
-        if pools and isinstance(pools[0], dict):
-            pool_text = str(pools[0].get("pool") or "")
-            if "-" in pool_text:
-                parts = [p.strip() for p in pool_text.split("-", 1)]
-                if len(parts) == 2:
-                    range_start = parts[0]
-                    range_end = parts[1]
+        ranges = _kea_pool_ranges(sub.get("pools"))
+        range_start, range_end = ranges[0] if ranges else ("", "")
+        external_id = str(sub.get("id") or subnet_text)
+        name = str(sub.get("comment") or "").strip()
         scopes.append(
             {
-                "external_id": str(sub.get("id") or subnet_text),
+                "external_id": external_id,
                 "subnet": subnet_text,
-                "name": str(sub.get("comment") or "").strip(),
+                "name": name,
                 "range_start": range_start,
                 "range_end": range_end,
                 "total_addresses": total_n,
@@ -309,6 +322,26 @@ async def _collect_kea(server: dict, auth_config: dict, fetch_json) -> dict:
                 "metadata": sub,
             }
         )
+        # A scope row holds one range, so each further pool of the subnet is
+        # a row of its own: every reader of the ranges (next-IP, the fixed
+        # addresses inside a dynamic range) then sees all of them. The
+        # subnet's counts stay on its first row alone, so no sum counts them
+        # twice and a row without a size is no pool to the utilization alerts.
+        for number, (start, end) in enumerate(ranges[1:], start=2):
+            scopes.append(
+                {
+                    "external_id": f"{external_id}:pool{number}",
+                    "subnet": subnet_text,
+                    "name": name,
+                    "range_start": start,
+                    "range_end": end,
+                    "total_addresses": 0,
+                    "used_addresses": 0,
+                    "free_addresses": 0,
+                    "state": "active",
+                    "metadata": {"pool_of": external_id, "pool": number},
+                }
+            )
     return {"scopes": scopes, "leases": leases}
 
 

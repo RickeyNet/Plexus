@@ -562,6 +562,33 @@ async def _preview(subnet: str, vrf: str | None = None) -> list[str]:
 DHCP_ONLY = "the only free ones are in a DHCP server's dynamic range"
 
 
+def test_next_ip_skips_every_pool_of_a_kea_subnet(alloc_db):
+    """A Kea subnet with a range pool and a CIDR pool, synced as the adapter
+    reads it: next-IP hands out no address of either."""
+    from netcontrol.routes.dhcp_adapters import collect_dhcp_snapshot
+
+    subnet4 = [
+        {"id": 1, "subnet": "192.0.2.0/28", "pools": [{"pool": "192.0.2.1 - 192.0.2.4"}, {"pool": "192.0.2.8/30"}]}
+    ]
+
+    async def _fake_fetch(url, *, json_body=None, **_kwargs):
+        if (json_body or {}).get("command") == "config-get":
+            return [{"result": 0, "arguments": {"Dhcp4": {"subnet4": subnet4}}}]
+        return [{"result": 0, "arguments": {"leases": []}}]
+
+    async def _go():
+        server = await db_module.create_dhcp_server("kea", "dhcp-pools")
+        kea = {"provider": "kea", "base_url": "http://dhcp.example.com/", "auth_type": "none", "verify_tls": 1}
+        snapshot = await collect_dhcp_snapshot(kea, {}, fetch_json=_fake_fetch)
+        await db_module.replace_dhcp_server_snapshot(server["id"], snapshot["scopes"], snapshot["leases"])
+        assert len(await db_module.list_dhcp_scopes(server_id=server["id"])) == 2
+        assert [await _next("192.0.2.0/28") for _ in range(6)] == [f"192.0.2.{n}" for n in (5, 6, 7, 12, 13, 14)]
+        with pytest.raises(ValueError, match=DHCP_ONLY):
+            await _next("192.0.2.0/28")
+
+    asyncio.run(_go())
+
+
 def test_next_ip_and_preview_skip_dhcp_ranges(alloc_db):
     async def _go():
         # Two overlapping ranges, and one that starts below the subnet.
