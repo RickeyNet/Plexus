@@ -216,7 +216,7 @@ export function SourcesCard({
             >
               <div>
                 <div style={{ fontWeight: 600 }}>{src.name}</div>
-                <div className="text-muted" style={{ fontSize: '0.85em' }}>
+                <div className="text-muted" style={{ fontSize: '0.85em', overflowWrap: 'anywhere' }}>
                   {isCollectionFed(src.provider)
                     ? `${providerLabel(src.provider)} names and DHCP reservations · ${src.base_url}`
                     : `${src.provider} · ${src.base_url}`}
@@ -241,7 +241,7 @@ export function SourcesCard({
             </div>
             <div
               className="text-muted"
-              style={{ fontSize: '0.82em', margin: '0.3rem 0' }}
+              style={{ fontSize: '0.82em', margin: '0.3rem 0', overflowWrap: 'anywhere' }}
             >
               {formatBackendDateTime(src.last_sync_at, 'Never')}
               {src.last_sync_message ? ` · ${src.last_sync_message}` : ''}

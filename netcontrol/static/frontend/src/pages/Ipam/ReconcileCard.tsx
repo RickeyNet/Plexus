@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 
+import { DataTable } from '@/components/DataTable';
 import { StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -104,7 +105,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
             >
               Recent Runs
             </div>
-            <table className="data-table table-sm">
+            <DataTable compact>
               <thead>
                 <tr>
                   <th>Source</th>
@@ -130,7 +131,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                   );
                 })}
               </tbody>
-            </table>
+            </DataTable>
           </>
         )}
       </div>
@@ -152,7 +153,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
           >
             Open Drifts ({diffs.length})
           </div>
-          <table className="data-table table-sm">
+          <DataTable compact>
             <thead>
               <tr>
                 <th>Address</th>
@@ -227,7 +228,7 @@ export function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: R
                 );
               })}
             </tbody>
-          </table>
+          </DataTable>
         </>
       )}
     </div>

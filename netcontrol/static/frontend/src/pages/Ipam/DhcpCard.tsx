@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 
+import { DataTable } from '@/components/DataTable';
 import { StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -111,7 +112,7 @@ export function DhcpCard({
             utilization and lease data.
           </div>
         ) : (
-          <table className="data-table" style={{ margin: 0 }}>
+          <DataTable>
             <thead>
               <tr>
                 <th>Provider</th>
@@ -176,7 +177,7 @@ export function DhcpCard({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         )}
       </div>
 
@@ -186,7 +187,7 @@ export function DhcpCard({
           <div style={{ fontWeight: 600, marginBottom: '0.4rem' }}>
             Scope Utilization Alerts
           </div>
-          <table className="data-table" style={{ margin: 0 }}>
+          <DataTable>
             <thead>
               <tr>
                 <th>Subnet</th>
@@ -233,7 +234,7 @@ export function DhcpCard({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
 
@@ -256,7 +257,7 @@ export function DhcpCard({
           </div>
         ) : (
           <>
-            <table className="data-table" style={{ margin: 0 }}>
+            <DataTable>
               <thead>
                 <tr>
                   <th>Address</th>
@@ -279,7 +280,7 @@ export function DhcpCard({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
             {unknown.length > 25 && (
               <div
                 className="text-muted"

@@ -455,7 +455,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
         </div>
       )}
 
-      <div style={splitGridStyle(wide)}>
+      <div className="ipam-split" style={splitGridStyle(wide)}>
         <div className="card" ref={listRef} style={{ overflow: 'auto', scrollMarginTop: 'var(--space-4)' }}>
           <div
             style={{

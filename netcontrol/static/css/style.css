@@ -5368,6 +5368,14 @@ code {
     overflow-x: auto;
 }
 
+/* IPAM Subnets: on a phone the 320px side column left the subnet list a sliver
+   and widened the page, so the two columns stack, list first. */
+@media (max-width: 768px) {
+    .ipam-split {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
 @media (max-width: 768px) {
     .data-table {
         font-size: var(--text-sm);

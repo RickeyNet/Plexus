@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: on the Subnets tab the **Reconciliation** and **DHCP Servers** tables now scroll inside their cards instead of spilling out and widening the page, a long source address wraps, and at phone width the two columns stack.
 - Fixed: IPAM: a next-IP hold that ran out of time can no longer be committed (the request gets `409`, since the address may be in use by someone else by then), and the hourly retention pass now marks such holds `released` instead of leaving them `pending`. See [IPAM](docs/ipam.md#api).
 - Fixed: IPAM: next-IP no longer stalls on a very large reserved range (a whole IPv6 /64, for example): it passes over the range and gives the first free address after it. See [IPAM](docs/ipam.md#api).
 - Fixed: IPAM: next-IP and the drill-down's **Available Address Preview** no longer offer an address from the dynamic range of an enabled DHCP server, which the server could lease to another device later. A scope has no VRF, so this applies to the global table only. When the only free addresses are in such a range, next-IP says so. See [IPAM](docs/ipam.md#api).
