@@ -22,7 +22,10 @@ from the repo root with the repo's ``.venv`` Python.
            compliance profile and its assignment, and one invented login for the assignment.
            That login belongs to the dev admin (made here when missing) and is the default
            credential. It adds a second sign-in, limited / invented-limited, a user whose one access group
-           (Invented no monitoring: dashboard, inventory, topology) leaves `monitoring` out, for gate checks.
+           (Invented no monitoring: dashboard, inventory, topology) leaves `monitoring` out, for gate checks,
+           and three more: readonly / invented-readonly (`monitoring` without `monitoring.write`),
+           graphs / invented-graphs (`graph-templates` alone of the Monitoring page's features) and
+           operator / invented-operator (`monitoring` and `monitoring.write`, no admin).
            It adds the stand-in device inv-cli-1 (192.0.2.70) with one open CPU alert.
            It also adds one invented row set each for the IPAM (subnets and a DHCP server with a scope), Software
            (a version and an advisory match), Sync, Changes, Delegator and Lab pages.
@@ -263,6 +266,25 @@ ADMIN = "admin"  # the dev admin's name (APP_ENV=dev)
 LIMITED = ("limited", "invented-limited")
 LIMITED_GROUP = "Invented no monitoring"
 LIMITED_FEATURES = ["dashboard", "inventory", "topology"]
+# Three more, for the gates of the Monitoring page: one who reads `monitoring` and may change nothing
+# (no `monitoring.write`), one who has `graph-templates` alone of the page's features, and one who may
+# modify `monitoring` and is no admin (what stays admin only is refused to them).
+READ_ONLY = ("readonly", "invented-readonly")
+READ_ONLY_GROUP = "Invented read-only monitoring"
+READ_ONLY_FEATURES = ["dashboard", "inventory", "monitoring"]
+GRAPHS_ONLY = ("graphs", "invented-graphs")
+GRAPHS_ONLY_GROUP = "Invented graphs only"
+GRAPHS_ONLY_FEATURES = ["dashboard", "graph-templates"]
+OPERATOR = ("operator", "invented-operator")
+OPERATOR_GROUP = "Invented monitoring operator"
+OPERATOR_FEATURES = ["dashboard", "inventory", "monitoring", "monitoring.write"]
+# (sign-in, access group, the group's features, display name): each user is in its one group.
+GATE_USERS = (
+    (LIMITED, LIMITED_GROUP, LIMITED_FEATURES, "Invented limited user"),
+    (READ_ONLY, READ_ONLY_GROUP, READ_ONLY_FEATURES, "Invented read-only user"),
+    (GRAPHS_ONLY, GRAPHS_ONLY_GROUP, GRAPHS_ONLY_FEATURES, "Invented graphs user"),
+    (OPERATOR, OPERATOR_GROUP, OPERATOR_FEATURES, "Invented operator"),
+)
 
 PAGE_ROWS = ["ipam", "software", "sync", "changes", "delegator", "lab"]
 
@@ -356,18 +378,20 @@ async def add_login() -> int:
     return credential_id
 
 
-async def add_limited_user() -> None:
-    """The user without `monitoring`: every device is theirs to read (the group's scope is all), so
-    what the app refuses them is refused by the feature alone."""
+async def add_gate_users() -> None:
+    """The users of the gate checks (GATE_USERS): without `monitoring`, with read-only `monitoring`,
+    with `graph-templates` alone, with modify access to `monitoring`. Every device is theirs to read
+    (each group's scope is all), so what the app refuses them is refused by the feature or the role alone."""
     import routes.database as db
     from netcontrol.password_hashing import hash_password
 
-    salt = secrets.token_hex(16)
-    user_id = await db.create_user(
-        LIMITED[0], hash_password(LIMITED[1], salt), salt, display_name="Invented limited user", role="user"
-    )
-    group_id = await db.create_access_group(LIMITED_GROUP, "Invented: no monitoring", LIMITED_FEATURES)
-    await db.set_user_groups(user_id, [group_id])
+    for (name, password), group, features, display_name in GATE_USERS:
+        salt = secrets.token_hex(16)
+        user_id = await db.create_user(
+            name, hash_password(password, salt), salt, display_name=display_name, role="user"
+        )
+        group_id = await db.create_access_group(group, f"{group}: for gate checks", features)
+        await db.set_user_groups(user_id, [group_id])
 
 
 async def add_extras() -> dict:
@@ -395,7 +419,7 @@ async def add_extras() -> dict:
     ]
     profile_id = await db.create_compliance_profile(PROFILE_NAME, "Invented rules", json.dumps(rules), "medium", "seed")
     credential_id = await add_login()
-    await add_limited_user()
+    await add_gate_users()
     out = []
     assigned: dict[int, int] = {}
     for number, host in enumerate(hosts, start=1):
@@ -454,6 +478,7 @@ async def add_extras() -> dict:
         "pages": PAGE_ROWS,
         "device": name,
         "limited_user": LIMITED[0],
+        "gate_users": [user[0][0] for user in GATE_USERS],
     }
 
 

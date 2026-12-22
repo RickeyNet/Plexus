@@ -146,6 +146,29 @@ async def test_extras_add_a_second_user_who_signs_in_and_has_no_monitoring():
 
 
 @pytest.mark.asyncio
+async def test_extras_add_the_users_of_the_monitoring_gates():
+    from netcontrol.password_hashing import hash_password, stored_hash_matches
+
+    await _two_devices()
+    assert (await seeded.add_extras())["gate_users"] == ["limited", "readonly", "graphs", "operator"]
+    found = {}
+    for (name, password), _group, features, _display in seeded.GATE_USERS:
+        user = await db.get_user_by_username(name)
+        assert user["role"] == "user" and not user["must_change_password"]
+        assert stored_hash_matches(hash_password(password, user["salt"]), user["password_hash"])
+        assert (await db.get_user_object_scope(user["id"]))["unrestricted"]
+        found[name] = await db.get_user_effective_features(user["id"])
+        assert found[name] == sorted(features)  # its one group's features, no default set
+    # Reads monitoring, may change nothing on it; and no graphs, so Configure shows without Graphs.
+    assert "monitoring" in found["readonly"] and "monitoring.write" not in found["readonly"]
+    assert "graph-templates" not in found["readonly"]
+    # Opens the Monitoring page by graph-templates alone.
+    assert "graph-templates" in found["graphs"] and not [f for f in found["graphs"] if f.startswith("monitoring")]
+    # May modify monitoring and is no admin: what the app keeps for admins is refused by the role alone.
+    assert {"monitoring", "monitoring.write"} <= set(found["operator"])
+
+
+@pytest.mark.asyncio
 async def test_extras_keep_an_admin_the_app_already_made():
     await db.create_user("admin", "hash", "salt", display_name="Theirs", role="admin")
     before = await db.get_user_by_username("admin")

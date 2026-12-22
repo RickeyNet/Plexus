@@ -119,7 +119,10 @@ unless a contrast check needs one.
    The login, Invented login, belongs to the dev admin and is the default credential. For gate rows there is
    a second sign-in, `limited` / `invented-limited`: a user whose one access group (Invented no monitoring)
    holds only `dashboard`, `inventory` and `topology` (`drive.py run --user limited --password
-   invented-limited`; the journey is in verify-plexus `features/seeded-pages.md`). One device,
+   invented-limited`), and three more for the Monitoring gates, each in one access group: `readonly`
+   (`monitoring` without modify access), `graphs` (`graph-templates` alone of the page's features) and
+   `operator` (`monitoring` with modify access, no admin), password `invented-<name>`; the journeys are
+   in verify-plexus `features/seeded-pages.md`. One device,
    `inv-cli-1`, has an open CPU alert and answers SSH when the backend is started with
    `seeded_app.py backend --port <api> [--id <id>]` in place of `templates/run.py` (same UTF-8 variables and log
    redirect; from the checkout `start` ran in): Run Show Commands on that alert's

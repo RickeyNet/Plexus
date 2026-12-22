@@ -6,7 +6,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 
 ### Monitoring (`/monitoring/:tab?/:sub?`)
 
-- [ ] gate: needs any of `monitoring`, `graph-templates`; a tab shows only when its own feature allows it — not seen: only the admin account exists, so a user without `monitoring` or a tab feature was never signed in
+- [x] gate: the navigation entry needs any of `monitoring`, `graph-templates`; a tab shows only when its own feature allows it (with `graph-templates` alone: Configure > Graphs only). No page block of its own: an address typed without the feature shows no tab and the views load nothing (403)
 - [x] link: page help "Real-Time Device Monitoring"
 - [x] tab: Devices (default), needs `monitoring`
 - [x] tab: Alerts, needs `monitoring`
@@ -16,7 +16,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] tab: Capacity, needs `monitoring`
 - [x] tab: Configure, shown when any of its sub-tabs is
 - [x] link: the old paths /monitoring/routes, /rules, /suppressions and /oid-profiles open the matching view, and /graph-templates opens the Graphs tab
-- [ ] gate: write actions on this page (Poll Now, Acknowledge, Resolve, rule, suppression and certificate edits) need modify access to `monitoring`; probes, path tests, OID profiles, SLA targets and feed settings are admin only — not seen: only the admin account exists, so no user without modify access was signed in
+- [ ] gate: write actions on this page (Poll Now, Acknowledge, Resolve, rule, suppression, certificate and SLA target edits, the Cato checks' Run Check) need modify access to `monitoring`; probes, path tests, OID profiles, REST pollers, Evaluate Now and feed settings are admin only — seen with the seeded users `readonly` and `operator`: the server refuses every one (403), a read-only user is offered no Poll Now, Acknowledge, Resolve, rule, suppression or certificate edit, and a user with modify access is offered none of the admin-only ones; not working: a read-only user is still offered + New Target and Run Check ([known-issues.md](../known-issues.md))
 
 #### Devices
 
