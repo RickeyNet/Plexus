@@ -44,6 +44,18 @@ against an instance you launched with `../SKILL.md`; each one signs in by itself
   no longer matches the app is fixed here, a broken app is reported, not
   papered over.
 
+## Phone width
+
+Add `--viewport 375x812` to `drive.py run`. Prove it once per sweep with
+`--eval "window.innerWidth"`, which must give 375: a bare headless window
+stops near 490px, so a narrow window alone is not a phone.
+
+## Evidence folder
+
+Each run writes a folder under the system temp `plexus-verify` folder: a PNG
+and a TXT per shot, and `result.json` with the console and HTTP errors.
+`--out` or `PLEXUS_VERIFY_EVIDENCE` moves it; never into the repo.
+
 ## When Vite refuses to start
 
 "Found another Vite dev process for this project" is another session's server

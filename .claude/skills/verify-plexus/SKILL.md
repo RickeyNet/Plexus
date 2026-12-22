@@ -36,8 +36,7 @@ version equal to `VERSION`, dev admin sign-in, Vite proxying to that backend.
 (`--help` lists steps): its own headless browser signs in and runs the
 steps, stopping at the first failure. Copy the journey from the feature file.
 
-Phone width: `--viewport 375x812`; prove it once per sweep with
-`--eval "window.innerWidth"` = 375 (a bare headless window stops near 490px).
+Phone width: `--viewport 375x812`; see the map's "Phone width".
 
 ## Evidence
 
@@ -46,8 +45,7 @@ Phone width: `--viewport 375x812`; prove it once per sweep with
   dialog text, row); check side effects with `--fetch` or `psql` too.
 - A missing precondition fails the journey: note it under the feature's
   Gotchas; never weaken a journey.
-- Each run writes a folder under the system temp `plexus-verify` folder
-  (`--out`/`PLEXUS_VERIFY_EVIDENCE` moves it, never into the repo): PNG and TXT per shot, `result.json` with console and HTTP errors. Report the path.
+- Each run writes an evidence folder (the map's "Evidence folder"). Report the path.
 
 ## Cleanup
 
