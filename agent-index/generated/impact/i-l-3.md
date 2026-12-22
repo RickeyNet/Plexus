@@ -35,7 +35,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/chatops/commands.py`: `_ip`
   - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
   - `netcontrol/routes/dhcp.py`: `dhcp_range_conflicts_api`
-  - `netcontrol/routes/ipam.py` (9): `_read_overview`, `allocate_ip_api`, `create_ipam_reservation_api` (+6)
+  - `netcontrol/routes/ipam.py` (9): `allocate_ip_api`, `create_ipam_reservation_api`, `delete_ipam_reservation_api` (+6)
   - `netcontrol/routes/topology.py`: `_build_topology`
 - Routes (7): `GET /api/dhcp/range-conflicts`, `POST /api/ipam/allocate`, `DELETE /api/ipam/reservations/{reservation_id}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/subnets/{subnet:path}/reservations`, `POST /api/ipam/subnets/{subnet:path}/reservations` (+1)
 - Requested by (6): `api/ipam.ts:useCreateIpamReservation`, `api/ipam.ts:useDeleteIpamReservation`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useTakeNextIp`, `api/ipam.ts:useTakeUtilizationSnapshot`
@@ -49,7 +49,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam_model.py`: `get_aggregate_detail`, `get_namespace_detail`
   - `routes/db/network_objects.py`: `get_vrf_detail`
 - Callers (42 in 15 files):
-  - `netcontrol/routes/ipam.py` (17): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+14)
+  - `netcontrol/routes/ipam.py` (17): `allocate_ip_api`, `commit_allocation_api`, `create_ipam_allocation_api` (+14)
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`, `GraphQLContext.prefixes`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._builtin_source_id`, `PlexusAdapter._load_ip_addresses`, `PlexusAdapter._load_prefixes`
   - `netcontrol/app.py`: `_ipam_sync_pass`, `lifespan`

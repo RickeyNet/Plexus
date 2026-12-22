@@ -328,6 +328,7 @@ READ_ONLY_TOOLS = frozenset(
         "get_top_talkers",
         "ipam_address_lookup",
         "ipam_next_prefix",
+        "ipam_subnets",
         "list_advisories",
         "list_alerts",
         "list_compliance_results",

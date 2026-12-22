@@ -1,5 +1,5 @@
-"""IPAM tools: the next free subnet of a range or an aggregate, and what
-IPAM knows about one address.
+"""IPAM tools: the next free subnet of a range or an aggregate, what
+IPAM knows about one address, and the subnets by how full they are.
 
 ``ipam_next_prefix`` gives the answer of ``GET /api/ipam/next-prefix``
 through the same function (``netcontrol.routes.ipam_model.find_next_prefixes``),
@@ -15,6 +15,13 @@ the same way (``netcontrol.routes.ipam.find_address_context``): the subnets,
 interfaces and sightings of the owner's scope only. The MAC address and
 switch port of a seen address need the ``mac-tracking`` feature on the
 owner, as on the route.
+
+``ipam_subnets`` lists the subnets of ``GET /api/ipam/overview`` through
+the same function (``netcontrol.routes.ipam.read_overview``) with the
+route's defaults: cloud, topology and external subnets are in it, guessed
+ones are not, and an owner limited by object scope gets the subnets of its
+inventory groups and tenants only (no cloud or topology subnet), as on the
+route. The filters, the order and the limit are the tool's own.
 """
 
 from __future__ import annotations
@@ -79,6 +86,58 @@ async def ipam_address_lookup(ctx: McpContext, args: dict[str, Any]) -> dict[str
         )
     except HTTPException as exc:
         raise _route_error(exc) from None
+
+
+SUBNETS_LIMIT_DEFAULT = 25
+SUBNETS_LIMIT_MAX = 100
+
+
+def _subnet_row(row: dict[str, Any]) -> dict[str, Any]:
+    """One overview subnet as the tool lists it: ``used`` is the addresses
+    in use (hosts, allocations and seen addresses, each once), ``free`` the
+    usable addresses neither in use nor reserved, ``percent`` the share of
+    the usable addresses in use."""
+    return {
+        "subnet": row.get("subnet") or "",
+        "vrf": row.get("vrf_name") or "",
+        "holders": list(row.get("used_by") or []),
+        "used": int(row.get("in_use_address_count") or 0),
+        "free": int(row.get("available_address_count") or 0),
+        "usable": int(row.get("total_count") or 0),
+        "percent": float(row.get("utilization_pct") or 0.0),
+    }
+
+
+async def ipam_subnets(ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
+    from netcontrol.routes.ipam import read_overview
+
+    try:
+        overview, _cloud, _topology = await read_overview(
+            await owner_scope(ctx),
+            None,
+            include_cloud=True,
+            include_external=True,
+            include_topology=True,
+            include_inferred=False,
+        )
+    except HTTPException as exc:
+        raise _route_error(exc) from None
+    rows = [_subnet_row(row) for row in overview.get("subnets", [])]
+
+    text = str(args.get("text") or "").strip().casefold()
+    if text:
+        rows = [r for r in rows if any(text in part.casefold() for part in (r["subnet"], r["vrf"], *r["holders"]))]
+    holder = str(args.get("holder") or "").strip().casefold()
+    if holder:
+        rows = [r for r in rows if any(holder == name.casefold() for name in r["holders"])]
+    min_percent = float(args.get("min_percent") or 0)
+    if min_percent > 0:
+        rows = [r for r in rows if r["percent"] >= min_percent]
+
+    # Fullest first; the overview's own order (by address) breaks a tie.
+    rows.sort(key=lambda r: -r["percent"])
+    limit = min(SUBNETS_LIMIT_MAX, max(1, int(args.get("limit") or SUBNETS_LIMIT_DEFAULT)))
+    return {"total": len(rows), "limit": limit, "subnets": rows[:limit]}
 
 
 register(
@@ -162,5 +221,49 @@ register(
             required=("ip",),
         ),
         handler=ipam_address_lookup,
+    )
+)
+
+register(
+    Tool(
+        name="ipam_subnets",
+        description=(
+            "Lists the subnets Plexus IPAM knows, fullest first: subnet, vrf (empty for the global "
+            "table), holders (who holds it: On-prem, a cloud or vendor such as AWS or Meraki, Plexus, "
+            "an external IPAM system), used (addresses in use), free (usable addresses neither in use "
+            "nor reserved), usable and percent (the share of the usable addresses in use). text keeps "
+            "the subnets whose subnet, VRF or a holder contains it; holder those a holder of exactly "
+            "that name holds; min_percent those at least that full. total counts every matching "
+            "subnet, subnets holds the first limit of them."
+        ),
+        category="ipam",
+        input_schema=schema(
+            {
+                "text": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Part of a subnet (198.51.100.), a VRF name or a holder name. Case is ignored.",
+                },
+                "holder": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "description": "A holder by its whole name, as holders gives it: On-prem, Plexus, Meraki. "
+                    "Case is ignored.",
+                },
+                "min_percent": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Only subnets at least this percent full: 80 for 80% and above.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": SUBNETS_LIMIT_MAX,
+                    "description": f"How many subnets to list. Default {SUBNETS_LIMIT_DEFAULT}.",
+                },
+            },
+        ),
+        handler=ipam_subnets,
     )
 )

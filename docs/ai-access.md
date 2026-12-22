@@ -219,6 +219,7 @@ network, so its answer is as current as the last collection.
 |---|---|---|
 | `ipam_next_prefix` | `length`, `parent` or `aggregate_id`, `vrf`, `namespace_id`, `count` (1 to 32, default 1) | The first free blocks of that prefix length in a range or an IPAM aggregate, lowest first, each aligned to its length |
 | `ipam_address_lookup` | `ip`, `vrf` | For one IPv4 or IPv6 address: the subnet that holds it, the device interfaces that carry it, when it was last seen on the network and by what name, and whether two inventory hosts conflict on it |
+| `ipam_subnets` | `text`, `holder`, `min_percent` (0 to 100), `limit` (1 to 100, default 25) | The subnets IPAM knows, fullest first: each with its VRF, who holds it, the addresses in use and free, and the percent used; `total` counts every match |
 
 `ipam_next_prefix` gives the answer of `GET /api/ipam/next-prefix`, the
 lookup behind **Next free block in a range** on the IPAM page
@@ -256,6 +257,30 @@ empty. Text that is not one IP address (a host name, a CIDR) answers
 the `mac-tracking` feature; otherwise they are empty, as on the route. The
 tool reads the subnets, devices and sightings of the owner's object scope
 only.
+
+`ipam_subnets` lists the subnets of `GET /api/ipam/overview`, the list
+behind the **Subnets** tab ([ipam.md](ipam.md#read-the-subnet-list)), with
+the fullest first. Each row has:
+
+- `subnet` and `vrf` (`""` is the global table).
+- `holders`: who holds the subnet, by the names of the **Used by** column:
+  `On-prem`, a cloud or vendor (`AWS`, `Meraki`), `Plexus`, an external
+  IPAM system.
+- `used`: the addresses in use (inventory hosts, IPAM allocations and
+  addresses seen on the network, each once); `free`: the usable addresses
+  neither in use nor reserved; `usable`: the usable addresses.
+- `percent`: the share of the usable addresses in use.
+
+`text` keeps the subnets whose subnet, VRF or a holder name contains it
+(`198.51.100.`, `blue`). `holder` keeps those held by a holder of exactly
+that name (`Meraki`). Both ignore case. `min_percent` keeps the subnets at
+least that full (`80`). The filters apply together. `total` is the number
+of subnets that match and `subnets` the first `limit` of them, so a `total`
+above `limit` means the list was cut. Cloud, vendor topology and external
+IPAM subnets are in the list; the /24 guessed for a host no subnet holds is
+not. An owner limited by object scope gets the subnets of their inventory
+groups and tenants only, without cloud and topology subnets, as on the
+route.
 
 **audit** (admin owner only)
 

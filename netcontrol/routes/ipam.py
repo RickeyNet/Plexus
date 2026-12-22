@@ -411,14 +411,14 @@ async def ipam_overview_api(
     Each subnet carries its ``tags`` and ``custom_fields``; ``tag=`` and
     ``cf.<key>=`` keep only the matching subnets. The summary counts are
     those of the whole address space, whatever narrows the list."""
-    overview, _cloud, _topology = await _read_overview(
+    overview, _cloud, _topology = await read_overview(
         request, group_id, include_cloud, include_external, include_topology, include_inferred
     )
     return overview
 
 
-async def _read_overview(
-    request: Request,
+async def read_overview(
+    caller: ObjectScope | Request,
     group_id: int | None,
     include_cloud: bool,
     include_external: bool,
@@ -429,7 +429,9 @@ async def _read_overview(
     holder: str = "",
     holder_only: bool = False,
 ) -> tuple[dict, bool, bool]:
-    """The IPAM overview the caller may read, its subnets narrowed to
+    """The IPAM overview ``caller`` may read (the request, or the
+    ``ObjectScope`` of a caller without one: the MCP tool ``ipam_subnets``,
+    which has no ``tag=`` / ``cf.<key>=`` filters), its subnets narrowed to
     those with hosts or device interfaces of ``group_id`` and by the request's ``tag=`` /
     ``cf.<key>=`` filters, each with who holds it (``used_by``), its tags
     and custom fields; and whether cloud and topology subnets are in it
@@ -439,8 +441,8 @@ async def _read_overview(
     with ``holder_only``, those no other holder holds."""
     if group_id is not None and group_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid inventory group id")
-    keys = await matching_keys("prefix", request.query_params)
-    filters = await overview_filters(request)
+    keys = None if isinstance(caller, ObjectScope) else await matching_keys("prefix", caller.query_params)
+    filters = await overview_filters(caller)
     if filters:
         # Cloud and topology subnets belong to no inventory group or tenant.
         include_cloud = include_topology = False
@@ -495,7 +497,7 @@ async def export_ipam_subnets_api(
     picker of the IPAM page does; with ``used_by_only``, those no other
     holder holds. A scoped caller gets the subnets of their scope."""
     holder = used_by_name.strip()
-    overview, include_cloud, include_topology = await _read_overview(
+    overview, include_cloud, include_topology = await read_overview(
         request,
         group_id,
         include_cloud,
@@ -719,7 +721,7 @@ async def ipam_subnet_detail_api(
         filters.update(group_ids=frozenset(), allocation_scope=("1 = 0", ()), reservations=False)
     if view is not None:
         # Cloud subnets belong to no inventory group or tenant: a scoped
-        # caller reads none, as in the overview (``_read_overview``).
+        # caller reads none, as in the overview (``read_overview``).
         include_cloud = False
     mac_visible = await sees_mac_tracking(request)
     try:

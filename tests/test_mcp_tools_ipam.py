@@ -10,6 +10,11 @@ through the same function for a known, an unknown and an invalid address;
 the MAC address only with ``mac-tracking``; an owner limited to inventory
 groups gets what the route gives that user.
 
+``ipam_subnets``: the subnets of ``GET /api/ipam/overview`` fullest first;
+the text, holder and minimum percent filters; the limit (default 25, at
+most 100) beside the total; an owner limited by scope rules gets the
+subnets the route gives that user.
+
 Every name, address and MAC below is invented test data."""
 
 from __future__ import annotations
@@ -361,3 +366,170 @@ def test_a_scoped_owner_looks_up_only_what_its_groups_hold(admin, network):
     assert (is_error, data) == (False, _ok(scoped.get(f"{ADDRESS}/192.0.2.20")))
     assert _ok(admin.get(f"{ADDRESS}/192.0.2.20"))["is_conflict"] is True
     assert (data["is_conflict"], data["conflict_groups"]) == (False, [])
+
+
+# ── ipam_subnets ─────────────────────────────────────────────────────────────
+
+SUBNETS = "ipam_subnets"
+OVERVIEW = f"{API}/overview"
+
+
+async def _interface(host_id: int, name: str, address: str, network: str) -> None:
+    """A device interface address: the host holds ``network`` (On-prem)."""
+    conn = await db.get_db()
+    try:
+        await conn.execute(
+            """INSERT INTO interface_addresses
+               (host_id, interface, interface_key, address, prefix_length, network, vrf_name, role, protocol, svi_vid)
+               VALUES (?, ?, ?, ?, ?, ?, '', 'primary', 'ipv4', 0)""",
+            (host_id, name, name.lower(), address, int(network.split("/")[1]), network),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+def _listed(client: CsrfClient) -> list[dict]:
+    """The route's subnets as the tool lists them, fullest first."""
+    rows = [
+        {
+            "subnet": s["subnet"],
+            "vrf": s["vrf_name"],
+            "holders": s["used_by"],
+            "used": s["in_use_address_count"],
+            "free": s["available_address_count"],
+            "usable": s["total_count"],
+            "percent": s["utilization_pct"],
+        }
+        for s in _ok(client.get(OVERVIEW))["subnets"]
+    ]
+    return sorted(rows, key=lambda r: -r["percent"])
+
+
+def _names(data: dict) -> list[tuple[str, str]]:
+    return [(row["subnet"], row["vrf"]) for row in data["subnets"]]
+
+
+FULL, HALF, SIXTH, EMPTY = (
+    ("203.0.113.0/30", ""),
+    ("192.0.2.0/30", ""),
+    ("198.51.100.0/29", ""),
+    ("198.51.100.64/26", "blue"),
+)
+
+
+@pytest.fixture
+def space(admin) -> dict[str, int]:
+    """Four subnets: 203.0.113.0/30 defined in Plexus with both addresses
+    on hosts (full), 192.0.2.0/30 held by a switch interface (half),
+    198.51.100.0/29 defined in Plexus with one host (a sixth), and
+    198.51.100.64/26 of tenant east-co in VRF blue (empty)."""
+    east = _tenant(admin, "east-co")
+    _define(admin, "203.0.113.0/30")
+    _host(admin, "edge-a", "edge-rtr-01", "203.0.113.1")
+    _host(admin, "edge-b", "edge-rtr-02", "203.0.113.2")
+    _, core = _host(admin, "core-site", "core-sw-01", "192.0.2.1")
+    asyncio.run(_interface(core, "Vlan10", "192.0.2.1", "192.0.2.0/30"))
+    _define(admin, "198.51.100.0/29")
+    _host(admin, "lab-site", "lab-sw-01", "198.51.100.1")
+    _define(admin, "198.51.100.64/26", vrf="blue", tenant_id=east)
+    return {"east": east}
+
+
+def test_the_subnets_are_listed_fullest_first(admin, space):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    data, is_error = _tool(ctx, {}, SUBNETS)
+    assert is_error is False, data
+    assert data == {"total": 4, "limit": 25, "subnets": _listed(admin)}
+    assert _names(data) == [FULL, HALF, SIXTH, EMPTY]
+    assert data["subnets"][0] == {
+        "subnet": "203.0.113.0/30",
+        "vrf": "",
+        "holders": ["Plexus"],
+        "used": 2,
+        "free": 0,
+        "usable": 2,
+        "percent": 100.0,
+    }
+    assert [row["percent"] for row in data["subnets"]] == [100.0, 50.0, 16.7, 0.0]
+    assert data["subnets"][1]["holders"] == ["On-prem"]
+    assert (data["subnets"][3]["used"], data["subnets"][3]["free"]) == (0, 62)
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        # Text: part of a subnet, of a VRF name, of a holder name; case ignored.
+        ({"text": "198.51.100."}, [SIXTH, EMPTY]),
+        ({"text": "BLU"}, [EMPTY]),
+        ({"text": "on-prem"}, [HALF]),
+        ({"text": "no-such-thing"}, []),
+        # Holder: the whole name, case ignored; part of one is no match.
+        ({"holder": "Plexus"}, [FULL, SIXTH, EMPTY]),
+        ({"holder": "on-prem"}, [HALF]),
+        ({"holder": "Plex"}, []),
+        # Minimum percent: at least that full.
+        ({"min_percent": 50}, [FULL, HALF]),
+        ({"min_percent": 16.7}, [FULL, HALF, SIXTH]),
+        ({"min_percent": 50.1}, [FULL]),
+        ({"min_percent": 0}, [FULL, HALF, SIXTH, EMPTY]),
+        # Together: every filter must match.
+        ({"text": "198.51.100.", "holder": "plexus", "min_percent": 10}, [SIXTH]),
+    ],
+)
+def test_each_filter_narrows_the_subnets(admin, space, args, expected):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    data, is_error = _tool(ctx, args, SUBNETS)
+    assert is_error is False, data
+    assert (_names(data), data["total"]) == (expected, len(expected))
+
+
+def test_the_limit_cuts_the_list_and_the_total_counts_every_match(admin, space):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    data, _ = _tool(ctx, {"limit": 2}, SUBNETS)
+    assert (_names(data), data["total"], data["limit"]) == ([FULL, HALF], 4, 2)
+    data, _ = _tool(ctx, {"limit": 1, "holder": "Plexus", "min_percent": 10}, SUBNETS)
+    assert (_names(data), data["total"]) == ([FULL], 2)
+
+    # 26 more subnets, 30 in all: 25 by default, all of them when asked.
+    for third in range(26):
+        _define(admin, f"203.0.113.{64 + 4 * third}/30")
+    data, _ = _tool(ctx, {}, SUBNETS)
+    assert (len(data["subnets"]), data["total"], data["limit"]) == (25, 30, 25)
+    assert _names(data)[:3] == [FULL, HALF, SIXTH]
+    data, _ = _tool(ctx, {"limit": 100}, SUBNETS)
+    assert (len(data["subnets"]), data["total"]) == (30, 30)
+    assert data["subnets"] == _listed(admin)
+
+    # More than 100, less than 1 and a percent out of range are refused.
+    for args in ({"limit": 101}, {"limit": 0}, {"min_percent": 101}, {"min_percent": -1}, {"group": "core-site"}):
+        _, is_error = _tool(ctx, args, SUBNETS)
+        assert is_error is True, args
+
+
+def test_the_subnet_list_needs_the_ipam_category_and_feature(admin, space):
+    unknown = (f"Unknown tool: {SUBNETS}", True)
+    assert _tool(_ctx(create_token(admin, categories=("inventory",), name="inv-bot")), {}, SUBNETS) == unknown
+    owner = create_user(admin, "no-ipam", features=["inventory"])
+    assert (
+        _tool(_ctx(create_token(admin, owner=owner, categories=("ipam",), name="no-ipam-bot")), {}, SUBNETS) == unknown
+    )
+
+
+def test_a_scoped_owner_lists_only_the_subnets_in_its_scope(admin, space):
+    # Limited to the prefixes of tenant east-co: the other tenants' subnets
+    # and the hosts and interfaces of every inventory group are out of reach.
+    rules = [{"model": "ipam_prefix", "attribute": "tenant", "value_id": space["east"]}]
+    scoped = scope_rule_client(admin, "east-reader", rules)
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "east-reader"), categories=("ipam",), name="east-bot"))
+    assert ctx.object_scoped is True
+    assert _tool(ctx, {}, SUBNETS) == (MCP_SCOPED_DETAIL, True)
+
+    # The tool applies the owner's scope itself: shown with that refusal lifted.
+    lifted = dataclasses.replace(ctx, object_scoped=False)
+    data, is_error = _tool(lifted, {}, SUBNETS)
+    assert (is_error, data) == (False, {"total": 1, "limit": 25, "subnets": _listed(scoped)})
+    assert _names(data) == [EMPTY]
+    # A filter cannot reach past the scope.
+    for args in ({"text": "203.0.113."}, {"holder": "On-prem"}, {"min_percent": 50}):
+        assert _tool(lifted, args, SUBNETS) == ({"total": 0, "limit": 25, "subnets": []}, False), args

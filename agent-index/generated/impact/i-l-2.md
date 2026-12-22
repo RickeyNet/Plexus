@@ -64,7 +64,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
   - `netcontrol/routes/dhcp.py`: `_readable_records`
   - `netcontrol/routes/export_templates.py`: `_addresses`
-  - `netcontrol/routes/ipam.py` (16): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+13)
+  - `netcontrol/routes/ipam.py` (16): `allocate_ip_api`, `commit_allocation_api`, `create_ipam_allocation_api` (+13)
   - `netcontrol/routes/ipam_push.py`: `push_inventory_host_allocation`
   - `netcontrol/routes/ipam_reconciliation.py`: `resolve_diff`, `run_reconciliation`
   - `netcontrol/routes/opnsense_collection.py`: `_names_source`, `store_names`
@@ -133,7 +133,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/network_objects.py` (4): `_scoped_vrf_counts`, `get_vrf`, `get_vrf_detail` (+1)
   - `routes/db/organization.py`: `set_prefix_tenant`
 - Callers (49 in 16 files):
-  - `netcontrol/routes/ipam.py` (14): `_read_overview`, `allocate_ip_api`, `define_local_prefix` (+11)
+  - `netcontrol/routes/ipam.py` (14): `allocate_ip_api`, `define_local_prefix`, `delete_ipam_prefix_api` (+11)
   - `netcontrol/routes/ipam_model.py` (6): `get_aggregate`, `get_namespace`, `get_vrf_route_targets` (+3)
   - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.apply` (+2)
   - `netcontrol/routes/network_objects.py` (4): `delete_vrf`, `get_vrf`, `list_vrfs` (+1)
@@ -150,7 +150,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Queries (5):
   - `routes/db/ipam_reach.py`: `create_ipam_reach_rule`, `delete_ipam_reach_rule`, `get_ipam_reach_rule`, `list_ipam_reach_rules`, `update_ipam_reach_rule`
 - Callers (5):
-  - `netcontrol/routes/ipam.py:_read_overview` uses `list_ipam_reach_rules`
+  - `netcontrol/routes/ipam.py:read_overview` uses `list_ipam_reach_rules`
   - `netcontrol/routes/ipam_model.py:create_reach_rule` uses `create_ipam_reach_rule` · `POST /api/ipam/reach-rules` ← `api/ipamReach.ts:useCreateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
   - `netcontrol/routes/ipam_model.py:delete_reach_rule` uses `delete_ipam_reach_rule` · `DELETE /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useDeleteReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
   - `netcontrol/routes/ipam_model.py:list_reach_rules` uses `list_ipam_reach_rules` · `GET /api/ipam/reach-rules` ← `api/ipamReach.ts:useReachRules` (used by `pages/Ipam/ReachRulesTab.tsx`)

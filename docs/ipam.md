@@ -612,6 +612,12 @@ more specific subnet aside: the list counts it in that subnet only). The
 allocated count under its **In use** tile is the inventory host and
 allocation addresses outside the reserved ranges.
 
+AI clients read the same list, fullest first, from the read-only MCP tool
+`ipam_subnets` (a token with the `ipam` category): each subnet with its
+VRF, who holds it, the addresses in use and free and the percent used,
+filtered by text, holder or a minimum percent. See
+[AI access](ai-access.md#tool-reference).
+
 ### Addresses seen on the network
 
 An address is **seen** when, in the last 7 days, an inventory device's ARP
