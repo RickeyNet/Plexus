@@ -61,7 +61,7 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/flow_collector.py:evaluate_flow_alert_rules` uses `get_flow_rule_bytes`
   - `netcontrol/routes/flow_collector.py:flow_aggregation_cycle` uses `cleanup_old_flow_records`, `summarize_flow_hours`
   - `netcontrol/routes/flow_collector.py:ingest_relayed_flows` uses `create_flow_records_batch`
-- Candidate tests: `tests/test_flow_depth.py`, `tests/test_flow_collector.py`, `tests/test_flow_summary_reads.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_opnsense_netflow.py`, `tests/test_remote_poller_checks.py` (+1)
+- Candidate tests: `tests/test_flow_depth.py`, `tests/test_flow_collector.py`, `tests/test_flow_summary_reads.py`, `tests/test_load_scratch.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_opnsense_netflow.py` (+2)
 
 ## `flow_summaries`
 

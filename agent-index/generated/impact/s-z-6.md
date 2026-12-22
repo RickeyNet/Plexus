@@ -76,7 +76,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/trap_rules.py`: `_restore_counters`
 - Routes (7): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/export`, `GET /api/metrics/events/{event_id}` (+1)
 - Requested by (6): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:syslogEventsExportPath`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
-- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+6)
+- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+7)
 
 ## `upgrade_campaigns`
 
@@ -169,4 +169,4 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
   - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+85)
+- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+87)

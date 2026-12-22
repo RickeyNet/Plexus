@@ -360,6 +360,211 @@ button.card {
         0 0 24px rgba(98, 199, 255, 0.16);
 }
 
+/* Vibrant dark themes: Ion, Plasma, Pulse, Lime */
+[data-theme="ion"] {
+    color-scheme: dark;
+    --primary: #4cc9ff;
+    --primary-dark: #1ea7ff;
+    --primary-light: #b5e6ff;
+    --on-primary: #00213a;
+    --secondary: #8aa3c4;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9aa8;
+    --bg: #070c14;
+    --bg-secondary: #0b1322;
+    --bg-dark: #03060c;
+    --card-bg: #0d1520;
+    --card-bg-hover: #121d2c;
+    --text: #e9f2fc;
+    --text-light: #c9dcf2;
+    --text-muted: #94a6bf;
+    --border: #182536;
+    --border-light: #2a3c55;
+    --primary-soft: rgba(76, 201, 255, 0.14);
+    --primary-soft-strong: rgba(76, 201, 255, 0.25);
+    --primary-glow: rgba(76, 201, 255, 0.3);
+    --overlay: rgba(4, 8, 20, 0.82);
+    --topo-accent-rgb: 76, 201, 255;
+    --info: #7db4ff;
+    --violet: #ba91ff;
+
+    --topo-cisco-bg: #0d3560;       --topo-cisco-border: #4cc9ff;
+    --topo-cisco-hi-bg: #17508a;    --topo-cisco-hi-border: #b5e6ff;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #1a2a42;     --topo-unknown-border: #94a6bf;
+    --topo-unknown-hi-bg: #253d5c; --topo-unknown-hi-border: #c9dcf2;
+
+    --topo-edge-cdp: #4cc9ff;       --topo-edge-cdp-hi: #b5e6ff;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #ba91ff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(76, 201, 255, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
+[data-theme="plasma"] {
+    color-scheme: dark;
+    --primary: #b18cff;
+    --primary-dark: #8b5cf6;
+    --primary-light: #dccbff;
+    --on-primary: #1a0b3d;
+    --secondary: #a398c9;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9aa8;
+    --bg: #0b0914;
+    --bg-secondary: #110e1f;
+    --bg-dark: #06040d;
+    --card-bg: #131022;
+    --card-bg-hover: #191531;
+    --text: #efeaff;
+    --text-light: #d4c9f2;
+    --text-muted: #a39cc0;
+    --border: #221d3a;
+    --border-light: #352d57;
+    --primary-soft: rgba(177, 140, 255, 0.14);
+    --primary-soft-strong: rgba(177, 140, 255, 0.25);
+    --primary-glow: rgba(177, 140, 255, 0.3);
+    --overlay: rgba(8, 5, 20, 0.82);
+    --topo-accent-rgb: 177, 140, 255;
+    --info: #7db4ff;
+    --violet: #d19cff;
+
+    --topo-cisco-bg: #2f1a63;       --topo-cisco-border: #b18cff;
+    --topo-cisco-hi-bg: #432a85;    --topo-cisco-hi-border: #dccbff;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #241f42;     --topo-unknown-border: #a39cc0;
+    --topo-unknown-hi-bg: #322b58; --topo-unknown-hi-border: #d4c9f2;
+
+    --topo-edge-cdp: #b18cff;       --topo-edge-cdp-hi: #dccbff;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #d19cff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(177, 140, 255, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
+[data-theme="pulse"] {
+    color-scheme: dark;
+    --primary: #ff6ec7;
+    --primary-dark: #f03ea8;
+    --primary-light: #ffc2e6;
+    --on-primary: #3a0528;
+    --secondary: #c29cbb;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9f8a;
+    --bg: #100912;
+    --bg-secondary: #160d18;
+    --bg-dark: #08040a;
+    --card-bg: #19101b;
+    --card-bg-hover: #211523;
+    --text: #fbeaf7;
+    --text-light: #efd2e8;
+    --text-muted: #b7a0b5;
+    --border: #2a1c2d;
+    --border-light: #422c46;
+    --primary-soft: rgba(255, 110, 199, 0.14);
+    --primary-soft-strong: rgba(255, 110, 199, 0.25);
+    --primary-glow: rgba(255, 110, 199, 0.3);
+    --overlay: rgba(16, 6, 18, 0.82);
+    --topo-accent-rgb: 255, 110, 199;
+    --info: #7db4ff;
+    --violet: #c58cff;
+
+    --topo-cisco-bg: #5a1544;       --topo-cisco-border: #ff6ec7;
+    --topo-cisco-hi-bg: #7a2060;    --topo-cisco-hi-border: #ffc2e6;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #2b1c30;     --topo-unknown-border: #b7a0b5;
+    --topo-unknown-hi-bg: #3d2842; --topo-unknown-hi-border: #efd2e8;
+
+    --topo-edge-cdp: #ff6ec7;       --topo-edge-cdp-hi: #ffc2e6;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #c58cff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(255, 110, 199, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
+[data-theme="lime"] {
+    color-scheme: dark;
+    --primary: #b6f24a;
+    --primary-dark: #8fd91f;
+    --primary-light: #defaa6;
+    --on-primary: #1a2900;
+    --secondary: #9fb08a;
+    --success: #6de0b1;
+    --warning: #ffcf7a;
+    --danger: #ff9aa8;
+    --bg: #0a0d08;
+    --bg-secondary: #0f130b;
+    --bg-dark: #050703;
+    --card-bg: #12160e;
+    --card-bg-hover: #171d12;
+    --text: #eef4e6;
+    --text-light: #d6e3c6;
+    --text-muted: #a0ab93;
+    --border: #1f2618;
+    --border-light: #323d27;
+    --primary-soft: rgba(182, 242, 74, 0.14);
+    --primary-soft-strong: rgba(182, 242, 74, 0.25);
+    --primary-glow: rgba(182, 242, 74, 0.3);
+    --overlay: rgba(6, 9, 4, 0.82);
+    --topo-accent-rgb: 182, 242, 74;
+    --info: #7db4ff;
+    --violet: #ba91ff;
+
+    --topo-cisco-bg: #2a4410;       --topo-cisco-border: #b6f24a;
+    --topo-cisco-hi-bg: #3b5a18;    --topo-cisco-hi-border: #defaa6;
+    --topo-juniper-bg: #103f2f;     --topo-juniper-border: #6de0b1;
+    --topo-juniper-hi-bg: #1a5942;  --topo-juniper-hi-border: #a6f0d0;
+    --topo-arista-bg: #5b3a08;      --topo-arista-border: #f5be67;
+    --topo-arista-hi-bg: #785113;   --topo-arista-hi-border: #ffd792;
+    --topo-fortinet-bg: #5a1733;    --topo-fortinet-border: #ff6f91;
+    --topo-fortinet-hi-bg: #772144; --topo-fortinet-hi-border: #ff9eb5;
+    --topo-unknown-bg: #1e261a;     --topo-unknown-border: #a0ab93;
+    --topo-unknown-hi-bg: #2b3624; --topo-unknown-hi-border: #d6e3c6;
+
+    --topo-edge-cdp: #b6f24a;       --topo-edge-cdp-hi: #defaa6;
+    --topo-edge-lldp: #6de0b1;      --topo-edge-lldp-hi: #a6f0d0;
+    --topo-edge-ospf: #f5be67;      --topo-edge-ospf-hi: #ffd792;
+    --topo-edge-bgp: #ba91ff;       --topo-edge-bgp-hi: #d3b6ff;
+
+    --topo-path-glow: rgba(182, 242, 74, 0.65);
+    --topo-dim-bg: rgba(8, 12, 24, 0.42);
+    --topo-dim-border: rgba(40, 40, 60, 0.42);
+    --topo-dim-edge: rgba(90, 90, 120, 0.22);
+    --topo-dim-edge-hi: rgba(105, 105, 135, 0.34);
+}
+
 [data-theme="void"] {
     --primary: #00e5ff;
     --primary-dark: #00b8d4;
@@ -5154,8 +5359,11 @@ code {
     color: var(--text-muted);
 }
 
-/* Horizontal scroll for wide tables (DataTable wraps its table in this). */
+/* Horizontal scroll for wide tables (DataTable wraps its table in this).
+   Positioned, so visually hidden labels inside a scrolled table stay in it
+   instead of widening the whole page on a phone. */
 .table-scroll {
+    position: relative;
     max-width: 100%;
     overflow-x: auto;
 }
@@ -6821,3 +7029,1428 @@ code {
     margin-top: 0;
     padding-left: calc(1rem + var(--space-2));
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   New interface (data-ui="next") - START
+   Everything the "Try the new interface" switch changes, and nothing else:
+   every rule here starts with [data-ui="next"], and no rule outside this
+   section is edited for it. Plan: agent-index/frontend/new-ui.md.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Top bar (TopBar.tsx) ─────────────────────────────────────────────────── */
+
+[data-ui="next"] .app-container {
+    flex-direction: column;
+}
+
+/* Above .main-content (z-index 1), so the search results open over the page. */
+[data-ui="next"] .topbar {
+    position: relative;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 2.5rem;
+    background: var(--card-bg);
+    border-bottom: 1px solid var(--border);
+}
+
+[data-ui="next"] .topbar .nav-brand {
+    flex-shrink: 0;
+    padding: var(--space-3) var(--space-2) var(--space-3) 0;
+    /* The orb's glow is wider than the orb. */
+    overflow: visible;
+}
+
+/* 1998 colours the brand for the sidebar's blue title bar; here it is on grey. */
+[data-ui="next"][data-theme="1998"] .topbar .nav-brand-text {
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-sections {
+    display: flex;
+    align-self: stretch;
+    flex-shrink: 0;
+}
+
+[data-ui="next"] .topbar-section {
+    display: flex;
+    align-items: center;
+    min-height: 3.5rem;
+    padding: 3px var(--space-3) 0;
+    border-bottom: 3px solid transparent;
+    color: var(--text-muted);
+    font-size: var(--text-base);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+[data-ui="next"] .topbar-section:hover {
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-section.active {
+    border-bottom-color: var(--primary);
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-section:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+[data-ui="next"] .topbar .header-search {
+    min-width: 8rem;
+}
+
+[data-ui="next"] .topbar-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+
+[data-ui="next"] .topbar-action-label {
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+    [data-ui="next"] .topbar {
+        padding: 0 var(--space-5);
+    }
+
+    /* Icons only; the buttons keep their names for screen readers and tooltips. */
+    [data-ui="next"] .topbar-action-label {
+        display: none;
+    }
+}
+
+/* No room for one row: the sections take a second one and scroll sideways. */
+@media (max-width: 900px) {
+    [data-ui="next"] .topbar {
+        flex-wrap: wrap;
+        row-gap: 0;
+        padding: 0 var(--space-4);
+    }
+
+    [data-ui="next"] .topbar .header-search {
+        flex: 1 1 8rem;
+    }
+
+    [data-ui="next"] .topbar-sections {
+        order: 1;
+        flex: 1 0 100%;
+        min-width: 0;
+        overflow-x: auto;
+    }
+
+    [data-ui="next"] .topbar-section {
+        min-height: 2.75rem;
+    }
+}
+
+/* The menu button only exists at phone width. */
+[data-ui="next"] .btn.topbar-menu {
+    display: none;
+    flex-shrink: 0;
+    align-items: center;
+}
+
+/* Phone: the sections collapse behind the menu button and open as a column. */
+@media (max-width: 768px) {
+    [data-ui="next"] .btn.topbar-menu {
+        display: inline-flex;
+    }
+
+    [data-ui="next"] .topbar .header-search {
+        min-width: 0;
+        /* A zero basis lets the search box take whatever the row has left. */
+        flex: 1 1 0;
+    }
+
+    /* Tighter chrome so brand orb, menu, search and both buttons share one
+       row at 375px with a search box wide enough to type in. */
+    [data-ui="next"] .topbar {
+        gap: var(--space-2);
+        padding: 0 var(--space-3);
+    }
+
+    [data-ui="next"] .topbar .nav-brand {
+        padding-right: 0;
+    }
+
+    [data-ui="next"] .topbar .nav-brand-text {
+        display: none;
+    }
+
+    [data-ui="next"] .topbar .btn.topbar-menu,
+    [data-ui="next"] .topbar .btn.topbar-action {
+        padding-left: var(--space-2);
+        padding-right: var(--space-2);
+    }
+
+    [data-ui="next"] .topbar-sections {
+        display: none;
+        flex-direction: column;
+        align-self: auto;
+        overflow-x: visible;
+    }
+
+    [data-ui="next"] .topbar-sections.open {
+        display: flex;
+    }
+
+    [data-ui="next"] .topbar-section {
+        min-height: 2.75rem;
+        padding: 0 var(--space-3);
+        border-bottom: 0;
+        border-left: 3px solid transparent;
+    }
+
+    [data-ui="next"] .topbar-section.active {
+        border-left-color: var(--primary);
+    }
+}
+
+/* ── Section row (TopBar.tsx) ─────────────────────────────────────────────── */
+
+[data-ui="next"] .topbar-pages {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) 2.5rem;
+    background: var(--card-bg);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+}
+
+[data-ui="next"] .topbar-page {
+    flex-shrink: 0;
+    padding: var(--space-1) var(--space-3);
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+[data-ui="next"] .topbar-page:hover {
+    color: var(--text);
+}
+
+[data-ui="next"] .topbar-page.active {
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
+[data-ui="next"] .topbar-page:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+@media (max-width: 1280px) {
+    [data-ui="next"] .topbar-pages {
+        padding-left: var(--space-5);
+        padding-right: var(--space-5);
+    }
+}
+
+@media (max-width: 900px) {
+    [data-ui="next"] .topbar-pages {
+        padding-left: var(--space-4);
+        padding-right: var(--space-4);
+    }
+}
+
+/* ── Page area ────────────────────────────────────────────────────────────── */
+
+/* A faint 48px grid over the theme's own background. */
+@media screen {
+    [data-ui="next"] .main-content {
+        background-image:
+            linear-gradient(to right, rgba(from var(--border) r g b / 0.3) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(from var(--border) r g b / 0.3) 1px, transparent 1px);
+        background-size: 48px 48px;
+    }
+}
+
+/* Form and dashboard pages (data-page-width set in App.tsx) sit in a centred
+   column at most 1280px wide. The grid stays on the full page area, and the
+   top band keeps its full width. Tables, maps and canvases run full width. */
+[data-ui="next"] .main-content[data-page-width="narrow"] > :not(.shell-topbar) {
+    max-width: 1280px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* No menu button floats over the page, so it needs no room. */
+@media (max-width: 768px) {
+    [data-ui="next"] .main-content {
+        padding-top: var(--space-4);
+    }
+
+    [data-ui="next"] .breadcrumb-bar {
+        margin-left: 0;
+    }
+}
+
+/* ── Page header ──────────────────────────────────────────────────────────── */
+
+/* Title 30px semibold in the plain text colour, a muted one-line summary
+   beside it, the actions at the right end. */
+[data-ui="next"] .page-header {
+    align-items: baseline;
+    column-gap: var(--space-4);
+}
+
+[data-ui="next"] .page-title {
+    font-size: 1.875rem;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0;
+    background: none;
+    animation: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    color: var(--text);
+    /* Themes add a glow or capitals to the old title; the plain one has neither. */
+    text-shadow: none;
+    text-transform: none;
+}
+
+/* The summary line belongs to the new interface; the old one never styled it. */
+.page-header-summary {
+    display: none;
+}
+
+[data-ui="next"] .page-header-summary {
+    display: block;
+    flex: 1 1 14rem;
+    min-width: 0;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+[data-ui="next"] .page-header-actions {
+    align-self: center;
+}
+
+@media (max-width: 768px) {
+    [data-ui="next"] .page-title {
+        font-size: var(--text-2xl);
+    }
+
+    [data-ui="next"] .page-header-summary {
+        flex-basis: 100%;
+        white-space: normal;
+    }
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────────────────── */
+
+/* Text tabs on a bottom line, a 2px primary underline on the active tab,
+   44px tall. Covers the shared <TabBar> and the Rack face switch. */
+[data-ui="next"] .tab-bar {
+    gap: var(--space-1);
+    border-bottom: 1px solid var(--border);
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn,
+[data-ui="next"] .tab-bar .page-tab-btn:hover:not(:disabled),
+[data-ui="next"] .tab-bar .page-tab-btn.active,
+[data-ui="next"] .tab-bar .page-tab-btn.active:hover:not(:disabled) {
+    min-height: 44px;
+    margin-bottom: -1px;
+    padding: 0 var(--space-4);
+    display: inline-flex;
+    align-items: center;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 1.2;
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn:hover:not(:disabled) {
+    color: var(--text);
+    border-bottom-color: var(--border-light);
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn.active,
+[data-ui="next"] .tab-bar .page-tab-btn.active:hover:not(:disabled) {
+    color: var(--text);
+    font-weight: 600;
+    border-bottom-color: var(--primary);
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+[data-ui="next"] .tab-bar .page-tab-btn.active .tab-bar-badge {
+    background: rgba(from var(--text) r g b / 0.12);
+}
+
+/* ── Tables ───────────────────────────────────────────────────────────────── */
+
+/* Card background, 1px border, 10px radius, header row in 12px muted
+   semibold, 12px by 16px cells, row hover, numbers right-aligned in the mono
+   font. Covers <DataTable> and bare .data-table; an existing right-aligned
+   cell (inline text-align) or a .num cell counts as a number. */
+[data-ui="next"] .data-table {
+    border: 1px solid var(--border);
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: 10px;
+    background: var(--card-bg);
+    font-size: var(--text-base);
+}
+
+[data-ui="next"] .data-table th,
+[data-ui="next"] .data-table td {
+    height: auto;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+[data-ui="next"] .data-table th {
+    background: transparent;
+    border-bottom-width: 1px;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+/* The 1998 theme draws column headers as raised bevelled buttons with a black
+   rule, and its selector is more specific than the rule above. Reset it so a
+   table header looks the same in every theme. */
+[data-ui="next"][data-theme="1998"] .data-table th {
+    background: transparent;
+    border-bottom: 1px solid var(--border);
+    box-shadow: none;
+}
+
+[data-ui="next"] .data-table.table-sticky th {
+    background: var(--card-bg);
+}
+
+[data-ui="next"] .data-table thead tr:first-child th:first-child {
+    border-top-left-radius: 9px;
+}
+
+[data-ui="next"] .data-table thead tr:first-child th:last-child {
+    border-top-right-radius: 9px;
+}
+
+[data-ui="next"] .data-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+[data-ui="next"] .data-table tbody tr:last-child td:first-child {
+    border-bottom-left-radius: 9px;
+}
+
+[data-ui="next"] .data-table tbody tr:last-child td:last-child {
+    border-bottom-right-radius: 9px;
+}
+
+[data-ui="next"] .data-table tbody tr:hover > td {
+    background: var(--card-bg-hover);
+}
+
+[data-ui="next"] .data-table tbody tr.row-selected > td {
+    background: var(--primary-soft);
+}
+
+/* Compact tables (dialogs, dense lists) stay denser than the 12px by 16px
+   default: smaller type and 8px by 12px cells. */
+[data-ui="next"] .data-table.table-sm {
+    font-size: var(--text-sm);
+}
+
+[data-ui="next"] .data-table.table-sm th,
+[data-ui="next"] .data-table.table-sm td {
+    height: auto;
+    padding: var(--space-2) var(--space-3);
+}
+
+/* Phone: keep the smaller table type the base rule sets at this width. */
+@media (max-width: 768px) {
+    [data-ui="next"] .data-table,
+    [data-ui="next"] .data-table.table-sm {
+        font-size: var(--text-sm);
+    }
+}
+
+[data-ui="next"] .data-table th.num,
+[data-ui="next"] .data-table td.num,
+[data-ui="next"] .data-table th[style*="text-align: right"],
+[data-ui="next"] .data-table td[style*="text-align: right"] {
+    text-align: right;
+}
+
+[data-ui="next"] .data-table td.num,
+[data-ui="next"] .data-table td[style*="text-align: right"]:not(:has(button, a, input, select, textarea, [class*="badge"], [class*="btn"])) {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── Cards ────────────────────────────────────────────────────────────────── */
+
+/* Card background, 1px border, 10px radius, no shadow, no blur. Covers
+   .card, the Dashboard .stat-card tiles and the flat .card-inset block. */
+[data-ui="next"] .card,
+[data-ui="next"] .stat-card {
+    background: var(--card-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: none;
+}
+
+[data-ui="next"] .card-inset {
+    border-radius: 10px;
+}
+
+[data-ui="next"] .card-clickable:hover {
+    background: var(--card-bg-hover);
+    border-color: var(--primary);
+    box-shadow: none;
+}
+
+[data-ui="next"] .card-title,
+[data-ui="next"] .stat-card .stat-label {
+    text-shadow: none;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────────── */
+
+/* 40px tall, 6px radius; primary filled with the primary colour, the rest
+   outlined. .btn-sm and .btn-xs stay compact for table rows and toolbars. */
+[data-ui="next"] .btn {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid var(--border-light);
+    box-shadow: none;
+    color: var(--text);
+}
+
+[data-ui="next"] .btn:hover:not(:disabled) {
+    background: var(--card-bg-hover);
+    border-color: var(--primary);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-sm {
+    min-height: 32px;
+}
+
+[data-ui="next"] .btn-xs {
+    min-height: var(--target-min);
+}
+
+[data-ui="next"] .btn-primary,
+[data-ui="next"] .btn-primary:hover:not(:disabled) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-primary:hover:not(:disabled) {
+    background: var(--primary-light);
+    border-color: var(--primary-light);
+}
+
+[data-ui="next"] .btn-primary::after {
+    display: none;
+}
+
+[data-ui="next"] .btn-secondary,
+[data-ui="next"] .btn-secondary:hover:not(:disabled) {
+    background: transparent;
+    border-color: var(--border-light);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-secondary:hover:not(:disabled) {
+    background: var(--card-bg-hover);
+    border-color: var(--primary);
+}
+
+/* A toggle button marked active (filter chips) keeps its filled look; the
+   rules above would otherwise flatten it. Tab buttons are styled elsewhere. */
+[data-ui="next"] .btn.active:not(.page-tab-btn),
+[data-ui="next"] .btn.active:not(.page-tab-btn):hover:not(:disabled) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
+    box-shadow: none;
+}
+
+[data-ui="next"] .btn-danger,
+[data-ui="next"] .btn-danger:hover:not(:disabled) {
+    background: transparent;
+    border-color: var(--danger);
+    color: var(--danger);
+    box-shadow: none;
+    transform: none;
+}
+
+[data-ui="next"] .btn-danger:hover:not(:disabled) {
+    background: rgba(from var(--danger) r g b / 0.12);
+}
+
+[data-ui="next"] .btn-ghost,
+[data-ui="next"] .btn-link {
+    border-color: transparent;
+}
+
+/* A link-style button keeps its link colour and its text height, whatever
+   size class it carries. */
+[data-ui="next"] .btn-link,
+[data-ui="next"] .btn-link:hover:not(:disabled) {
+    min-height: 0;
+    padding: 0;
+    background: none;
+    color: var(--primary-light);
+}
+
+[data-ui="next"] .btn-link:hover:not(:disabled) {
+    color: var(--primary);
+}
+
+[data-ui="next"] .btn:disabled {
+    opacity: 0.5;
+}
+
+/* ── Status chips ─────────────────────────────────────────────────────────── */
+
+/* A small filled label that carries a word (UP, WARN, DOWN): a tinted fill
+   with a matching border, so the colour never stands alone. */
+[data-ui="next"] .badge {
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-weight: 600;
+}
+
+/* The "+N more" chip keeps its outline. */
+[data-ui="next"] .badge.tag-chip-more {
+    border-color: var(--border);
+}
+
+[data-ui="next"] .badge-success:not(.badge-solid) {
+    background: rgba(from var(--success) r g b / 0.18);
+    border-color: rgba(from var(--success) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-warning:not(.badge-solid) {
+    background: rgba(from var(--warning) r g b / 0.18);
+    border-color: rgba(from var(--warning) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-danger:not(.badge-solid) {
+    background: rgba(from var(--danger) r g b / 0.18);
+    border-color: rgba(from var(--danger) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-info:not(.badge-solid) {
+    background: rgba(from var(--info) r g b / 0.18);
+    border-color: rgba(from var(--info) r g b / 0.4);
+}
+
+[data-ui="next"] .badge-solid {
+    border-color: transparent;
+}
+
+/* ── Fields ───────────────────────────────────────────────────────────────── */
+
+/* 40px tall, visible label above, 1px border, 6px radius. The small toolbar
+   variants stay level with .btn-sm. Checkboxes keep their size and take the
+   same border and radius family. */
+[data-ui="next"] .form-label {
+    margin-bottom: var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+[data-ui="next"] .form-input,
+[data-ui="next"] .form-select {
+    min-height: 40px;
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    background: var(--card-bg);
+}
+
+[data-ui="next"] select.form-select:not([multiple]):not([size]) {
+    height: 40px;
+}
+
+[data-ui="next"] .form-textarea {
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    background: var(--card-bg);
+}
+
+[data-ui="next"] .form-input-sm,
+[data-ui="next"] .form-select-sm {
+    min-height: 32px;
+}
+
+[data-ui="next"] select.form-select-sm:not([multiple]):not([size]) {
+    height: 32px;
+}
+
+[data-ui="next"] .form-input:hover:not(:disabled):not(:focus):not([aria-invalid="true"]),
+[data-ui="next"] .form-select:hover:not(:disabled):not(:focus):not([aria-invalid="true"]),
+[data-ui="next"] .form-textarea:hover:not(:disabled):not(:focus):not([aria-invalid="true"]) {
+    border-color: var(--text-muted);
+}
+
+/* Search inputs get the older secondary background from a more specific rule;
+   give them the card background like every other field. */
+[data-ui="next"] input[type="search"].form-input:not(:disabled) {
+    background-color: var(--card-bg);
+}
+
+[data-ui="next"] .form-input:focus,
+[data-ui="next"] .form-select:focus,
+[data-ui="next"] .form-textarea:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+    background: var(--card-bg);
+}
+
+[data-ui="next"] .form-input[aria-invalid="true"],
+[data-ui="next"] .form-select[aria-invalid="true"],
+[data-ui="next"] .form-textarea[aria-invalid="true"] {
+    border-color: var(--danger);
+}
+
+[data-ui="next"] .form-input:disabled,
+[data-ui="next"] .form-select:disabled,
+[data-ui="next"] .form-textarea:disabled {
+    background: var(--bg);
+}
+
+/* The 1998 theme keeps its white sunken fields: the rules above would
+   otherwise replace its background and transparent border (same weight,
+   later in the file). */
+[data-theme="1998"][data-ui="next"] .form-input,
+[data-theme="1998"][data-ui="next"] .form-select,
+[data-theme="1998"][data-ui="next"] .form-textarea,
+[data-theme="1998"][data-ui="next"] input[type="search"].form-input:not(:disabled) {
+    background: var(--w98-field);
+    border-color: transparent;
+    box-shadow: var(--w98-sunken);
+}
+
+[data-theme="1998"][data-ui="next"] .form-input:focus,
+[data-theme="1998"][data-ui="next"] .form-select:focus,
+[data-theme="1998"][data-ui="next"] .form-textarea:focus {
+    background: var(--w98-field);
+    border-color: var(--primary);
+    box-shadow: var(--w98-sunken);
+}
+
+[data-theme="1998"][data-ui="next"] .form-input[aria-invalid="true"],
+[data-theme="1998"][data-ui="next"] .form-select[aria-invalid="true"],
+[data-theme="1998"][data-ui="next"] .form-textarea[aria-invalid="true"] {
+    border-color: var(--danger);
+}
+
+[data-theme="1998"][data-ui="next"] .form-input:disabled,
+[data-theme="1998"][data-ui="next"] .form-select:disabled,
+[data-theme="1998"][data-ui="next"] .form-textarea:disabled {
+    background: var(--card-bg);
+}
+
+[data-ui="next"] input[type="checkbox"] {
+    border: 1px solid var(--border-light);
+    border-radius: 4px;
+    background: var(--card-bg);
+}
+
+[data-ui="next"] input[type="checkbox"]:checked {
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+[data-ui="next"] input[type="checkbox"]:checked::after {
+    border-color: var(--on-primary);
+}
+
+[data-ui="next"] input[type="checkbox"]:hover:not(:disabled) {
+    border-color: var(--primary);
+}
+
+[data-ui="next"] .form-check {
+    min-height: 40px;
+    font-size: var(--text-base);
+    color: var(--text);
+}
+
+/* Compact layouts keep their own height: the shared 40px minimum above would
+   otherwise win by coming later at equal specificity. */
+[data-ui="next"] .time-range-custom .form-input {
+    min-height: var(--control-h-sm);
+}
+
+[data-ui="next"] .ap-radio-head .form-check {
+    min-height: 0;
+}
+
+/* ── Dialogs ──────────────────────────────────────────────────────────────── */
+
+/* Card background, 1px border, 12px radius, no shadow or glass blur. The
+   header, body and footer keep their layout and take the same lines; the
+   buttons and fields inside already follow the shared rules above. */
+[data-ui="next"] .modal {
+    background: var(--card-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: none;
+}
+
+[data-ui="next"] .modal-overlay {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+[data-ui="next"] .modal-header h3 {
+    font-size: var(--text-lg);
+    font-weight: 600;
+}
+
+[data-ui="next"] .modal-close {
+    border-radius: 6px;
+}
+
+/* The 1998 theme keeps its raised window frame, title bar text and square
+   close button under the new interface: the rules above would otherwise win
+   on order and flatten them. */
+[data-theme="1998"][data-ui="next"] .modal {
+    border: 1px solid transparent;
+    border-radius: 0;
+    box-shadow: var(--w98-window);
+}
+
+[data-theme="1998"][data-ui="next"] .modal-header h3 {
+    font-size: var(--text-base);
+    font-weight: 700;
+}
+
+[data-theme="1998"][data-ui="next"] .modal-close {
+    border-radius: 0;
+}
+
+/* ── Dashboard headline ───────────────────────────────────────────────────── */
+
+[data-ui="next"] .dashboard-headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin-bottom: var(--space-4);
+    padding: var(--space-4) var(--space-5);
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--danger);
+    border-radius: var(--radius-lg);
+}
+
+[data-ui="next"] .dashboard-headline-clear {
+    border-left-color: var(--success);
+}
+
+[data-ui="next"] .dashboard-headline-text {
+    margin: 0;
+    min-width: 0;
+    color: var(--text);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+[data-ui="next"] .dashboard-headline-skeleton {
+    height: 4.5rem;
+    margin-bottom: var(--space-4);
+    border-radius: var(--radius-lg);
+}
+
+/* ── Sweep: Dashboard, custom dashboards, Top lists, Compare metrics ───────── */
+
+/* The section row sat under the particle canvas, so its links were washed out
+   (Light) or hidden (Astral). Keep it above the canvas, below the top bar menus. */
+[data-ui="next"] .topbar-pages {
+    position: relative;
+    z-index: 50;
+}
+
+/* Buttons that are links (Manage, Edit) read as buttons, not underlined text. */
+[data-ui="next"] a.btn {
+    text-decoration: none;
+}
+
+/* Filter rows on Top lists and Compare metrics: room under the help banner and
+   the action button on the same baseline as the fields. */
+[data-ui="next"] .page-help + .filter-bar {
+    margin-top: var(--space-4);
+}
+
+[data-ui="next"] .filter-bar > .form-group {
+    margin-bottom: 0;
+}
+
+/* Active Alerts rows: the Mute button no longer pushes the page wider than a phone. */
+@media (max-width: 640px) {
+    [data-ui="next"] .dashboard-alert-item {
+        flex-wrap: wrap;
+        align-items: flex-start;
+    }
+
+    [data-ui="next"] .dashboard-alert-item .dashboard-alert-link {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+    }
+
+    [data-ui="next"] .dashboard-alert-item .dashboard-alert-msg {
+        flex-basis: 100%;
+    }
+}
+
+/* ── Sweep: Monitoring ─────────────────────────────────────────────────────── */
+
+/* Plain tables inside a card (Built-in Vendor OIDs) have no scroll wrapper: let
+   long values such as OIDs wrap so the table never pushes the page wider. */
+[data-ui="next"] .card > table.data-table td {
+    overflow-wrap: anywhere;
+}
+
+/* Phone: a bare table (the Events list) has no scroll wrapper and its fixed
+   column widths pushed the page to 948px at 375px. Let it scroll on its own. */
+@media (max-width: 768px) {
+    [data-ui="next"] :not(.table-scroll) > table.data-table {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+    }
+    /* With the wrap rule above a card table squeezed to one character per
+       line instead of scrolling (SLA Detail targets). Wrap at spaces only. */
+    [data-ui="next"] .card > table.data-table td {
+        overflow-wrap: normal;
+    }
+    /* A probe URL in a scrolling table broke every few characters; keep it on
+       one line and let the table scroll. */
+    [data-ui="next"] .data-table td code {
+        overflow-wrap: normal;
+        word-break: normal;
+        white-space: nowrap;
+    }
+}
+
+/* Syslog and trap rule tables: the Patterns cell shrank to a few characters
+   and made every row several screens tall. Give it a readable width. */
+[data-ui="next"] table[aria-label="Syslog rules"] td:nth-child(2),
+[data-ui="next"] table[aria-label="SNMP trap rules"] td:nth-child(2) {
+    min-width: 16rem;
+}
+
+/* Phone: a toolbar label sits above its field instead of dangling at the end of
+   the previous row (Availability > Integrations Period, Source, Organization).
+   Only a label that sits beside its field: a label that wraps its own checkbox
+   or input (IPAM snapshot bar, Hardware tab, alert feed panels) stays inline,
+   or the negative margin would pull the next row up over it. */
+@media (max-width: 640px) {
+    [data-ui="next"] .toolbar > label.text-muted:not(:has(input, select, textarea)) {
+        flex: 1 0 100%;
+        margin-bottom: calc(var(--space-2) * -1);
+    }
+
+    [data-ui="next"] .toolbar > select.form-select {
+        flex: 1 1 100%;
+        max-width: 100%;
+    }
+}
+
+/* ── Device page (pages/DeviceDetail) ─────────────────────────────────────── */
+
+/* The section tabs sit straight on the page background; the page-colour
+   backing for this strip is declared with the Delegator strips further down. */
+
+/* Phone width: seven tabs wrap onto two rows; keep one row and scroll it
+   sideways like the section row above. */
+@media (max-width: 640px) {
+    [data-ui="next"] .tab-bar[aria-label="Device sections"] {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: thin;
+    }
+
+    [data-ui="next"] .tab-bar[aria-label="Device sections"] .page-tab-btn {
+        flex: none;
+        white-space: nowrap;
+    }
+}
+
+/* Overview chart grids pack three narrow charts in a row at 1280px, and the
+   time axis labels run together ("06:0012:0018:00"). Keep each chart at least
+   440px wide (the grid sets its columns inline). */
+[data-ui="next"] .device-chart-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) !important;
+}
+
+/* ── Sweep: Inventory, Hardware ───────────────────────────────────────────── */
+
+/* A group's name took what the profile picker and Sync left (one word or one
+   letter per line) on a phone and beside the open host panel. It keeps room
+   for 14rem and the controls wrap under it when there is not enough. */
+[data-ui="next"] .inventory-group-header {
+    flex: 1 1 14rem !important;
+}
+
+/* Links in table cells carried no class, so they took the browser's blue and
+   purple (hard to read on Astral, harsh on Light). Only the Inventory and
+   Hardware tables also keep a device name on one line (it broke at the hyphen
+   on a phone); other tables let a long link wrap. */
+[data-ui="next"] .data-table td a:not([class]) {
+    color: var(--primary);
+}
+
+[data-ui="next"] .data-table.table-nowrap-links td a:not([class]) {
+    white-space: nowrap;
+}
+
+/* ── Sweep: IPAM, Routing, Circuits and DCIM ──────────────────────────────── */
+
+/* The list-and-details pages (Circuits, Providers, VLANs, VRFs, Routing, DCIM
+   and the IPAM records) set their two columns inline: the list gets 2.1fr and
+   the details at least 320px (the selectors match that pair, so the card grids
+   with an auto-fill 320px column keep their layout). At phone width that leaves the list a sliver, so
+   the two stack, list first. */
+@media (max-width: 768px) {
+    [data-ui="next"] [style*="2.1fr) minmax(320px, 1fr)"] {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+/* A record section (RIRs, Rack roles...) sits in the card of a split layout
+   without a card of its own: no second border and padding inside the first,
+   and a gap above the section that follows it. */
+[data-ui="next"] [style*="2.1fr) minmax(320px, 1fr)"] > .card > .card {
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+}
+
+[data-ui="next"] [style*="2.1fr) minmax(320px, 1fr)"] + .card {
+    margin-top: var(--space-4);
+}
+
+/* Page header actions that wrap under the title (the IPAM Source filter and
+   Export, Refresh) get a row gap and sit at the right like the other pages. */
+[data-ui="next"] .page-header {
+    row-gap: var(--space-3);
+}
+
+[data-ui="next"] .page-header-actions {
+    column-gap: var(--space-4);
+    row-gap: var(--space-2);
+}
+
+/* A count with its unit ("0 sites") stays on one line in a right-aligned cell. */
+[data-ui="next"] .data-table td[style*="text-align: right"]:not(:has(button, a, input, select, textarea)) {
+    white-space: nowrap;
+}
+
+/* Help banners with a long title (Software Versions & Vulnerability Alerts) wrap
+   on a phone instead of pushing the page wider than the screen. */
+@media (max-width: 640px) {
+    [data-ui="next"] .page-help-content strong,
+    [data-ui="next"] .page-help-guide {
+        white-space: normal;
+    }
+
+    [data-ui="next"] .page-help-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+/* Cloud Visibility: the Provider and Account filters beside the tabs use the
+   small field text for their labels, and on a phone they take their own row
+   so the Account select no longer pushes the page wider than the screen. */
+[data-ui="next"] .tab-bar-trailing label {
+    font-size: var(--text-sm);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+    /* Controls beside the tabs take their own row: buttons, a search box or a
+       segmented control wrap at their natural size. */
+    [data-ui="next"] .tab-bar-trailing {
+        flex-wrap: wrap;
+        width: 100%;
+        margin-left: 0;
+        padding: var(--space-2) 0;
+    }
+
+    /* Label and field pairs stack one pair per row, so a long account name
+       gets the whole row instead of being cut off at the screen edge. */
+    [data-ui="next"] .tab-bar-trailing:has(> label) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    [data-ui="next"] .tab-bar-trailing .form-select,
+    [data-ui="next"] .tab-bar-trailing .form-input {
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+    }
+}
+
+/* Device, Delegator and Configuration (and its Backups sub-tabs): these strips
+   sat straight on Astral's star photo, so the muted tab names were hard to
+   read. Back them with the page colour and lift the inactive names a step
+   toward the main text colour. Scoped to these four strips: strips inside
+   cards and dialogs keep the card colour behind them. */
+[data-ui="next"] .tab-bar[aria-label="Device sections"],
+[data-ui="next"] .tab-bar[aria-label="Delegator sections"],
+[data-ui="next"] .tab-bar[aria-label="Configuration sections"],
+[data-ui="next"] .tab-bar[aria-label="Backups sections"] {
+    background: rgba(from var(--bg) r g b / 0.82);
+    padding-inline: var(--space-2);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+[data-ui="next"] .tab-bar[aria-label="Delegator sections"] .page-tab-btn:not(.active),
+[data-ui="next"] .tab-bar[aria-label="Configuration sections"] .page-tab-btn:not(.active),
+[data-ui="next"] .tab-bar[aria-label="Backups sections"] .page-tab-btn:not(.active) {
+    color: color-mix(in srgb, var(--text-muted) 70%, var(--text));
+}
+
+/* Compliance, Changes and Lab sweep. Scoped to those pages through their own
+   tab strips and layout class, so no other page changes. */
+
+/* Compliance and Changes tab strips: same backing as the Delegator strip above,
+   so inactive tab names stay readable on Astral's star photo. */
+[data-ui="next"] .tab-bar[aria-label="Compliance sections"],
+[data-ui="next"] .tab-bar[aria-label="Change management sections"] {
+    background: rgba(from var(--bg) r g b / 0.82);
+    padding-inline: var(--space-2);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+[data-ui="next"] .tab-bar[aria-label="Compliance sections"] .page-tab-btn:not(.active),
+[data-ui="next"] .tab-bar[aria-label="Change management sections"] .page-tab-btn:not(.active) {
+    color: color-mix(in srgb, var(--text-muted) 70%, var(--text));
+}
+
+/* Empty-state text and outlined buttons sat straight on the star photo. */
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Compliance sections"]) .empty-state,
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Change management sections"]) .empty-state {
+    color: color-mix(in srgb, var(--text-muted) 60%, var(--text));
+}
+
+/* Only buttons sitting straight on the page get the card colour. Buttons in
+   cards, tables and dialogs already sit on a surface, and the hover colour
+   stays (this rule is more specific than the base hover rule). */
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Compliance sections"]) .btn-secondary:not(.page-tab-btn):not(:hover:not(:disabled)):not(:is(.card, .data-table, table, .modal) *),
+[data-ui="next"] .main-content:has(.tab-bar[aria-label="Change management sections"]) .btn-secondary:not(.page-tab-btn):not(:hover:not(:disabled)):not(:is(.card, .data-table, table, .modal) *) {
+    background: var(--card-bg);
+}
+
+/* Lab: the environment list and the detail panel sit side by side; on a phone
+   they stack, or the page scrolls sideways. */
+@media (max-width: 768px) {
+    [data-ui="next"] .lab-layout {
+        flex-direction: column;
+        align-items: stretch !important;
+    }
+
+    [data-ui="next"] .lab-layout > div {
+        min-width: 0 !important;
+        width: 100%;
+    }
+
+    /* Change Log filters: fields fill the row instead of keeping fixed widths. */
+    [data-ui="next"] .change-log-filters .form-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    [data-ui="next"] .change-log-filters .form-row > * {
+        flex: 1 1 auto !important;
+        width: 100%;
+        min-width: 0;
+    }
+}
+
+/* Maintenance window scope groups: the unselected ones were borderless text
+   and did not read as something to press. */
+[data-ui="next"] .maintenance-scope-chip.btn-ghost {
+    border: 1px solid var(--border-light);
+    color: var(--text);
+}
+
+/* Settings: inline code in help text (Lab Images allowlist examples) is one
+   long unbroken token and pushed the page sideways at phone width. */
+[data-ui="next"] .settings-panel code {
+    overflow-wrap: anywhere;
+}
+
+/* Plugin pages: the description sat directly on the first card. */
+[data-ui="next"] .page-header + p.text-muted + .stack {
+    margin-top: var(--space-4);
+}
+
+/* Dashboard viewer: the group and host filters held their long option labels
+   at full width and pushed the page sideways at phone width. */
+[data-ui="next"] .dashboard-variables {
+    flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
+}
+
+[data-ui="next"] .dashboard-variables .form-select {
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* Software > Versions: the one-column layout keeps its track at the column width,
+   so a wide advisory row cannot push the whole page sideways on a phone. */
+[data-ui="next"] .software-layout-col {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+/* Reports: its tables sit in the page card, so on a phone the card scrolls
+   sideways instead of the page being pushed wide. Only this page: the other
+   pages' tables keep their normal layout, and the table keeps its full-width
+   rows. */
+@media (max-width: 768px) {
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) > .card {
+        overflow-x: auto;
+    }
+
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) > .card table.data-table {
+        width: max-content;
+        min-width: 100%;
+    }
+
+    /* A table in a scrolling wrapper (Reachability results, Reports) keeps its
+       words whole instead of breaking letter by letter; the !important beats the
+       inline wrap those pages set on their cells. */
+    [data-ui="next"] [style*="overflow-x"] > table.data-table th,
+    [data-ui="next"] [style*="overflow-x"] > table.data-table td,
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) table.data-table th,
+    [data-ui="next"] div:has(> [aria-label="Reports sections"]) table.data-table td {
+        overflow-wrap: break-word !important;
+    }
+}
+
+/* Monitoring Alerts: the row actions (Details, Map, Acknowledge, Resolve) wrap on a phone
+   instead of running past the card edge. */
+@media (max-width: 640px) {
+  [data-ui="next"] .card-sm div[style*="gap: 0.4rem"] {
+    flex-wrap: wrap;
+  }
+}
+
+/* Create Alert Suppression on a phone: Starts At and Ends At sat side by side and the
+   second date field ran past the dialog edge; stack them. */
+@media (max-width: 640px) {
+  [data-ui="next"] form[id] > div[style*="display: flex"]:has(input[type="datetime-local"]) {
+    flex-direction: column;
+  }
+}
+
+/* Instruction set card on a phone: the title column had a zero flex basis, so the four
+   action buttons took the whole row and the title was squeezed under them; give the title a
+   basis so the buttons wrap below it. */
+@media (max-width: 640px) {
+  [data-ui="next"] .card-sm > div[style*="justify-content: space-between"] > div[style*="min-width: 0"] {
+    flex: 1 1 12rem !important;
+  }
+}
+
+/* Configuration Config Drift on a phone: the four action buttons (Capture Snapshot, Set
+   Baseline, Accept All Open, Resolve All Open) sat on one non-wrapping row and ran past the
+   card edge; let them wrap onto the next line. */
+@media (max-width: 640px) {
+  [data-ui="next"] .toolbar > div[style*="margin-left: auto"] {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
+
+/* Intended Ignore rules form on a phone: the Driver select took the width of its longest
+   option and pushed the page 150px wider than the screen; keep each field within the card. */
+@media (max-width: 640px) {
+  [data-ui="next"] .toolbar > .form-group {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  [data-ui="next"] .toolbar > .form-group > select.form-select {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+/* IPAM header on a phone: the Source select took the width of its longest option (an inventory
+   group name) and pushed the page 30px wider than the screen; keep it within the screen. */
+@media (max-width: 640px) {
+  [data-ui="next"] .page-header-actions > label:has(> select.form-select) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
+  }
+
+  [data-ui="next"] .page-header-actions > label > select.form-select {
+    min-width: 0;
+    max-width: calc(100vw - 7rem);
+  }
+}
+
+/* IPAM Reconciliation (open drifts, recent runs): the table sits in a card or a plain div with no
+   scroll wrapper, and at 1280px ran past the right edge of the page. Let its holder scroll it sideways. */
+[data-ui="next"] .card:has(> table.data-table.table-sm),
+[data-ui="next"] .card > div:has(> table.data-table.table-sm) {
+  overflow-x: auto;
+}
+
+/* Dashboard header bar: title and the ? help button on the left; Updated,
+   Refresh, Add source, the dashboard selector, Manage and the time range on
+   the right. The bar spans the page area, the same edges as the cards. An
+   opened help banner takes its own full row under the bar. */
+[data-ui="next"] .page-header > .page-help {
+    flex: 1 0 100%;
+    order: 3;
+    margin: 0;
+}
+
+[data-ui="next"] .page-header > .page-help.page-help-collapsed {
+    flex: 0 0 auto;
+    order: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
+[data-ui="next"] .page-header-actions .time-range-bar {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    gap: var(--space-2);
+}
+
+/* Tighter gaps keep title, controls and range on one row at 1280px. */
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-end;
+    column-gap: var(--space-2);
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions .form-select {
+    width: 8rem;
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) {
+    column-gap: var(--space-2);
+}
+
+[data-ui="next"] .page-header-actions .time-range-btn {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+}
+
+[data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions .btn {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+}
+
+[data-ui="next"] .page-header > .page-help.page-help-collapsed {
+    margin-right: auto;
+}
+
+/* On a phone the title and ? stay on one row and the controls take the next
+   ones, left-aligned, wrapping inside the page width. */
+@media (max-width: 768px) {
+    [data-ui="next"] .page-header:has(.time-range-bar) {
+        flex-direction: row;
+        align-items: center;
+    }
+
+    [data-ui="next"] .page-header:has(.time-range-bar) .page-header-actions {
+        flex: 1 1 100%;
+        justify-content: flex-start;
+    }
+}
+
+/* A checkbox list row (CheckList.tsx) lets a long name shrink beside its box
+   instead of dropping to a line of its own on a phone. */
+[data-ui="next"] [role="group"] > label:has(> input[type="checkbox"]) > input + span {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+/* Phone: a one-column grid built inline in a card (the CIS Audit findings, a
+   table per category) grew to its widest table and pushed the page to 892px
+   at 375px. Pin its column to the card so the tables scroll on their own. */
+@media (max-width: 768px) {
+    [data-ui="next"] .card > div[style*="display: grid"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Phone: the header of a collapsible group in a card (CIS Audit category with
+   its severity badges) wraps instead of running past the card edge. */
+@media (max-width: 768px) {
+    [data-ui="next"] .card div[aria-expanded][style*="display: flex"] {
+        flex-wrap: wrap;
+    }
+}
+
+/* ═══ New interface (data-ui="next") - END ═══ */

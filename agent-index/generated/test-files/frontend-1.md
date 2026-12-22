@@ -36,14 +36,19 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `DeviceLink.test.tsx`: The one link to a device page, rendered without a DOM; invented names.
 - `InterfaceAddressesTable.test.tsx`
 - `ModalForm.test.tsx`
+- `MuteEntityModal.reason.test.tsx`: @vitest-environment jsdom The reason typed into the dialog like a person would: past 500 targets the Mute button must still enable (static…
 - `MuteEntityModal.test.tsx`
 - `ObjectDataPanel.test.tsx`
+- `PageHeader.test.tsx`
 - `PollIntervalField.test.tsx`
 - `RequireFeature.test.tsx`
 - `TagPicker.test.tsx`
+- `TopBar.legacy.test.tsx`: @vitest-environment jsdom
+- `TopBar.test.tsx`: @vitest-environment jsdom
 - `UpdateBanner.test.tsx`
 - `menuNav.test.ts`
 - `modalFocus.test.ts`
+- `navItems.test.tsx`
 - `navVisibility.test.ts`
 
 ## netcontrol/static/frontend/src/lib/
@@ -51,6 +56,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `accessGroups.test.ts`
 - `addSource.test.ts`
 - `alertMarks.test.ts`
+- `appearance.test.ts`: @vitest-environment jsdom
 - `baselineBand.test.ts`: The learned normal band laid over a time chart: each UTC hour held to the band of its weekday and hour, runs of equal hours merged.
 - `breadcrumbs.test.ts`
 - `bulkImport.test.ts`
@@ -164,6 +170,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Dashboard/
 
 - `AlertsSection.test.tsx`: The Dashboard's Active Alerts card, rendered without a DOM: each alert row's device opens its page and its message the alert's detail page,…
+- `DashboardHeadline.test.tsx`: The Dashboard's one-sentence opener, rendered without a DOM: the loading placeholder, the sentence with its action link, the all-clear word…
 - `NetworkHealthPanel.test.tsx`: The Dashboard's Network Health panel, rendered without a DOM with invented data: the figure, a changing trend, and missing history.
 - `PanelModal.form.test.tsx`: @vitest-environment jsdom The new-panel form typed into like a person would: the group, Hosts shown and Rank fields reach the saved query (…
 - `SiteHealthPanel.test.tsx`: The Dashboard's Site Health and Device Type Health panels and their flagged-device list, rendered without a DOM with invented data.
@@ -175,6 +182,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `dashboardLinks.test.ts`
 - `dashboardSharing.test.tsx`: Sharing a custom dashboard, rendered without a DOM with invented data: a viewer gets no control that changes it, its owner does.
 - `deviceReason.test.ts`
+- `headline.test.ts`
 - `helpers.test.ts`
 - `integrationCards.test.ts`
 - `openAlerts.test.ts`

@@ -39,7 +39,7 @@ Tables from p to r (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/risk_analysis.py:require_risk_analysis` uses `get_risk_analysis`
   - `netcontrol/routes/risk_analysis.py:run_offline_risk_analysis` uses `create_risk_analysis` · `POST /api/risk-analysis/analyze-offline` ← `api/riskAnalysis.ts:useRunOfflineRiskAnalysis`
   - `netcontrol/routes/risk_analysis.py:run_risk_analysis` uses `create_risk_analysis` · `POST /api/risk-analysis/analyze` ← `api/riskAnalysis.ts:useRunRiskAnalysis`
-- Candidate tests: `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_feature_write_permissions.py`, `tests/test_pagination_limits.py`
+- Candidate tests: `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_feature_write_permissions.py`, `tests/test_pagination_limits.py` (+1)
 
 ## `route_changes`
 
@@ -67,7 +67,7 @@ Tables from p to r (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/past_paths.py:_hosts` uses `get_route_snapshot_ids_as_of`, `get_route_snapshots_by_ids`
   - `netcontrol/routes/route_capture.py:store_route_snapshot` uses `create_route_snapshot`, `get_latest_route_snapshot`
   - `netcontrol/routes/route_monitoring.py:get_host_routes` uses `get_latest_route_snapshot` · `GET /api/monitoring/hosts/{host_id}/routes` ← `api/routeMonitor.ts:useHostRoutes` (used by `pages/DeviceDetail/RoutesTab.tsx`)
-- Candidate tests: `tests/test_opnsense_live_trace.py`, `tests/test_saved_paths.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_forwarding_cache.py`, `tests/test_retention_latest_rows.py`, `tests/test_monitoring.py` (+2)
+- Candidate tests: `tests/test_opnsense_live_trace.py`, `tests/test_saved_paths.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_forwarding_cache.py`, `tests/test_retention_latest_rows.py`, `tests/test_monitoring.py` (+3)
 
 ## `route_targets`
 

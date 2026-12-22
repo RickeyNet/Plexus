@@ -100,7 +100,7 @@ export function ChangesTab() {
             />
           }
         >
-          <DataTable compact aria-label="Hardware changes">
+          <DataTable compact className="table-nowrap-links" aria-label="Hardware changes">
             <thead>
               <tr>
                 <th>Time</th>

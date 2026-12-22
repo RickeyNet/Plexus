@@ -1,5 +1,6 @@
-// Sidebar visibility rules, kept apart from Sidebar.tsx so they can be unit
-// tested (Sidebar.tsx may only export components).
+// Navigation visibility rules, kept apart from Sidebar.tsx so they can be unit
+// tested (Sidebar.tsx may only export components). The shared page list in
+// navItems.tsx calls them to decide which entries a user sees.
 
 /** The gating fields of a sidebar entry. */
 export interface NavGate {
