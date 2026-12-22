@@ -62,6 +62,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_report_csv_exports.py`: The availability and interface CSV exports answer with rows, with and without their group and host filters.
 - `test_show_version_parser.py`: The shared ``show version`` parser and OS classifier (netcontrol/drivers/show_version.py), from sample device output.
 - `test_snmpv3_playbook.py`: Tests for the vendor-neutral SNMPv3 configurator playbook.
+- `test_state_capture_upgrade_links.py`: State captures linked to upgrade devices and config backups (migration 0229): the storage, the query functions, what deleting a campaign, a…
 - `test_syslog_config.py`: defines test_sanitize_syslog_config_normalizes_values, test_configure_syslog_logging_attaches_and_removes_handler, test_admin_update_syslog_config_persists_and_applies, test_syslog_handler_refuses_a_guarded_host, test_admin_update_syslog_config_refuses_a_guarded_host
 - `test_template_resolution.py`: Tests for Phase 12 - per-device_type template resolution.
 - `test_topology_availability.py`: Tests for availability tracking of topology (API-collected) entities.

@@ -39,7 +39,8 @@ Tables:
     deployment_checkpoints - pre/post deployment validation checks
     deployment_snapshots   - per-host config snapshots captured before/after deployment
     state_captures    - running state of devices before and after a deployment or on demand, with
-                        state_capture_hosts (what each device held; migration 0218)
+                        state_capture_hosts (what each device held; migration 0218;
+                        linked to upgrade devices and config backups by migration 0229)
     host_health_transitions - each change of a host's health state with its top reason then (migration 0222)
     running_checks    - checks of running state against an expected value, with running_check_results
                         (the newest result per device; migration 0219)
@@ -990,6 +991,7 @@ CREATE TABLE IF NOT EXISTS state_captures (
     name            TEXT    NOT NULL DEFAULT '',
     group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
     deployment_id   INTEGER REFERENCES deployments(id) ON DELETE CASCADE,
+    upgrade_device_id INTEGER REFERENCES upgrade_devices(id) ON DELETE CASCADE,
     phase           TEXT    NOT NULL DEFAULT '',
     status          TEXT    NOT NULL DEFAULT 'running',
     created_by      TEXT    NOT NULL DEFAULT '',
@@ -1010,6 +1012,7 @@ CREATE TABLE IF NOT EXISTS state_capture_hosts (
     error           TEXT    NOT NULL DEFAULT '',
     summary_json    TEXT    NOT NULL DEFAULT '{}',
     state_json      TEXT    NOT NULL DEFAULT '{}',
+    config_backup_id INTEGER REFERENCES config_backups(id) ON DELETE SET NULL,
     finished_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_capture ON state_capture_hosts (capture_id);
@@ -2986,6 +2989,12 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     verify_status   TEXT    NOT NULL DEFAULT 'pending',
     cpld_status     TEXT    NOT NULL DEFAULT 'pending',
     error_message   TEXT    NOT NULL DEFAULT '',
+    state_verdict   TEXT    NOT NULL DEFAULT '',
+    state_reasons   TEXT    NOT NULL DEFAULT '[]',
+    commit_deadline TEXT,
+    held_at         TEXT,
+    commit_override_by     TEXT NOT NULL DEFAULT '',
+    commit_override_reason TEXT NOT NULL DEFAULT '',
     started_at      TEXT,
     completed_at    TEXT,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),

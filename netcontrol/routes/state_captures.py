@@ -21,6 +21,7 @@ runner (``command_runs.py``), whose parts this module uses.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import routes.database as db
@@ -43,7 +44,7 @@ from netcontrol.routes.command_runs import (
     skip_reason,
     target_hosts,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _read_show_commands, caller_is_admin
+from netcontrol.routes.shared import _audit, _corr_id, _read_show_commands, _send_show_commands, caller_is_admin
 from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
@@ -67,13 +68,39 @@ class StateCaptureCreate(BaseModel):
     credential_id: int | None = None
 
 
-async def _read_host(host: dict, credential: dict) -> tuple[str, str, dict[str, Any]]:
-    """One host's status, error and state (empty when no session opened)."""
-    device_type = host.get("device_type")
+def _read_plan(
+    device_type: str | None,
+) -> tuple[tuple[str, ...], Callable[[dict[str, tuple[str, str]]], tuple[str, ...]]]:
+    """The commands to send first and the function naming the ones to send
+    after them from the first answers: only what the driver's allow list
+    passes. The one place a capture's commands are chosen."""
     allowed = get_driver(device_type).show_commands
 
     def then(outputs: dict[str, tuple[str, str]]) -> tuple[str, ...]:
         return tuple(command for command in route_commands(device_type, outputs) if allowed.allows(command))
+
+    return tuple(command for command in first_commands(device_type) if allowed.allows(command)), then
+
+
+def read_on_session(conn: Any, device_type: str | None) -> dict[str, tuple[str, str]]:
+    """Blocking: send a capture's commands on a session the caller already
+    holds (no login, no disconnect) and return ``{command: (output, error
+    type)}``. Run it with ``asyncio.to_thread``."""
+    commands, then = _read_plan(device_type)
+    return _send_show_commands(conn, commands, read_timeout=READ_TIMEOUT_SECONDS, then=then)
+
+
+def _outcome(state: dict[str, Any]) -> tuple[str, str]:
+    read = {area["status"] for area in state.values()}
+    if "ok" not in read:
+        return "failed", "Nothing could be read from the device's answers"
+    return ("partial" if "failed" in read else "success"), ""
+
+
+async def _read_host(host: dict, credential: dict) -> tuple[str, str, dict[str, Any]]:
+    """One host's status, error and state (empty when no session opened)."""
+    device_type = host.get("device_type")
+    commands, then = _read_plan(device_type)
 
     try:
         outputs = await run_long_blocking(
@@ -81,7 +108,7 @@ async def _read_host(host: dict, credential: dict) -> tuple[str, str, dict[str, 
             _read_show_commands,
             host,
             credential,
-            tuple(command for command in first_commands(device_type) if allowed.allows(command)),
+            commands,
             read_timeout=READ_TIMEOUT_SECONDS,
             then=then,
             # The commands are the inventory type's: no other is tried.
@@ -92,10 +119,8 @@ async def _read_host(host: dict, credential: dict) -> tuple[str, str, dict[str, 
     except Exception as exc:  # noqa: BLE001 - one device must not end the capture
         LOGGER.warning("state capture: host %s not read: %s", host.get("id"), type(exc).__name__)
         return "failed", failure_text(exc), {}
-    read = {area["status"] for area in state.values()}
-    if "ok" not in read:
-        return "failed", "Nothing could be read from the device's answers", state
-    return ("partial" if "failed" in read else "success"), "", state
+    status, error = _outcome(state)
+    return status, error, state
 
 
 async def _heartbeat(capture_id: int) -> None:
@@ -150,6 +175,41 @@ async def capture_for_deployment(
     login = {**credential, "secret": credential.get("secret") or ""}
     await execute_capture(capture_id, [(rows[int(h["id"])], h) for h in hosts if not h["skip"]], login)
     return {int(row["host_id"]): row for row in await db.get_state_capture_states(capture_id)}
+
+
+async def capture_for_upgrade(
+    upgrade_device_id: int,
+    phase: str,
+    conn: Any,
+    device_type: str | None,
+    host_row: dict,
+    *,
+    user: str = "",
+    config_backup_id: int | None = None,
+) -> dict[str, Any]:
+    """Take and store an upgrade device's capture ``before`` or ``after`` its
+    reload on the session ``conn`` the caller holds (``read_on_session``: no
+    second login). ``host_row`` is the inventory row, or one with no ``id``
+    for a device added by address only; ``config_backup_id`` the backup taken
+    on the same session (``None``: none, as for a device not in the
+    inventory). Returns ``status``, ``error`` and ``state``; a read that
+    fails is stored as failed, not raised."""
+    host = {**host_row, "device_type": device_type or host_row.get("device_type"), "config_backup_id": config_backup_id}
+    capture_id, rows = await db.create_state_capture(
+        name="", group_id=None, created_by=user, hosts=[host], upgrade_device_id=upgrade_device_id, phase=phase
+    )
+    row_id = next(iter(rows.values()))
+    state: dict[str, Any] = {}
+    try:
+        outputs = await asyncio.to_thread(read_on_session, conn, device_type)
+        state = await asyncio.to_thread(parse_state, device_type, outputs)
+        status, error = _outcome(state)
+    except Exception as exc:  # noqa: BLE001 - a failed read must not stop the upgrade
+        LOGGER.warning("state capture: upgrade device %s not read: %s", upgrade_device_id, type(exc).__name__)
+        status, error = "failed", failure_text(exc)
+    await db.finish_state_capture_host(row_id, status, error, summarise(state), state)
+    await db.finish_state_capture(capture_id)
+    return {"capture_id": capture_id, "status": status, "error": error, "state": state}
 
 
 def compare_hosts(before: list[dict], after: list[dict]) -> list[dict[str, Any]]:
