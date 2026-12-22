@@ -147,6 +147,13 @@ request system software add /var/tmp/<package> reboot
   a `warn`, when the running release is below `21.2R1` and the target is `21.2R1`
   or later, where the vendor says plain `validate` cannot be used
   (which platforms this applies to is **unconfirmed**).
+- A QFX crossing that boundary is sent the same
+  `request system software add /var/tmp/<package> no-validate reboot`. The
+  vendor's QFX syntax lists neither `validate` nor `no-validate`, and its QFX
+  install guide does not cover the boundary; the choice rests on the command
+  page's 21.2R1 text, which is not limited to a platform. That a QFX accepts
+  `no-validate` is **unconfirmed**. If it is rejected, the device fails, and
+  Plexus does not retry without it.
 - `no-copy`, `unlink`, `force` and `best-effort-load` are not sent, except
   `no-copy` in the SRX300-series case below.
 - Whether any confirmation prompt appears is **unconfirmed**. An unknown prompt
@@ -379,8 +386,8 @@ invented names (`lab-sw-01`) and `192.0.2.0/24` addresses.
   `netcontrol/drivers/CLAUDE.md` if its rules change, and the changelog. The
   driver's comment that Junos cannot stage without activating is corrected.
 - Before release, on lab devices: a standalone EX, a two-member Virtual Chassis
-  with and without GRES, and an SRX300-series firewall, settling every
-  **unconfirmed** item.
+  with and without GRES, a QFX crossing 21.2R1, and an SRX300-series firewall,
+  settling every **unconfirmed** item.
 
 ## Vendor pages read
 
@@ -395,7 +402,7 @@ unless a full path is given.
 - `cli-reference/other-topics/other-command/request-system-software-rollback-security.html`
 - `junos-install-upgrade/topics/topic-map/`: `install-software-on-routing-engines.html`,
   `software-install-and-upgrade-overview.html`, `backing-up-install-using-snapshot.html`,
-  `upgrading-and-downgrading-to-upgraded-bsd.html`
+  `upgrading-and-downgrading-to-upgraded-bsd.html`, `install-software-on-qfx.html`
 - `junos-install-upgrade-evo/topics/topic-map/evo-install-software.html`,
   `junos-install-upgrade-evo/topics/task/evo-rollback-software.html`
 - `high-availability/topics/topic-map/issu-performing.html`,
