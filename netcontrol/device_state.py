@@ -33,6 +33,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
+from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.integrations.pathtrace.inventory import parse_route_table
 from netcontrol.integrations.pathtrace.route_tables import route_entry
@@ -632,16 +633,11 @@ def _modules(text: str) -> dict[str, str]:
     return items
 
 
-_STACK_MEMBER = re.compile(
-    r"^\s*\*?(\d+)\s+\S+\s+.*?(Ready|Removed|Progressing|Provisioned|Invalid|Added|Syncing|Version Mismatch)\s*$"
-)
-
-
 def _stack(text: str) -> dict[str, str]:
     """The stack members of ``show switch`` (their state; which one is
     Active moves on a reload) and the operating mode and peer state of
     ``show redundancy``."""
-    items = {f"switch {m[1]}": m[2] for line in text.splitlines() if (m := _STACK_MEMBER.match(line))}
+    items = {f"switch {number}": state for number, state in parse_stack_members(text).items()}
     redundancy = get_driver("cisco_xe").parse_redundancy_state(text)
     if redundancy["operating_mode"] or redundancy["peer_state"]:
         items["redundancy"] = f"{redundancy['operating_mode'] or '-'} {(redundancy['peer_state'] or '-').upper()}"

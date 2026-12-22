@@ -362,3 +362,11 @@ def test_a_state_stored_before_the_areas_existed_still_compares():
 @pytest.mark.parametrize("text", ["", REFUSED, "garbage\n"])
 def test_a_module_reader_gives_nothing_for_text_that_is_not_a_module_table(text):
     assert ds.parse_state("cisco_xe", {"show module": (text, "")})["modules"]["items"] in ({}, None)
+
+
+def test_stack_members_parsed_by_one_shared_function():
+    from netcontrol.drivers.cisco_xe import parse_stack_members
+
+    text = "*1  Active  0000.5e00.5344  15  V02  Ready\n 2  Standby 0000.5e00.5345  14  V02  Version Mismatch\n"
+    assert parse_stack_members(text) == {"1": "Ready", "2": "Version Mismatch"}
+    assert parse_stack_members("") == {}

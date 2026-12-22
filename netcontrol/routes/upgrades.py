@@ -37,6 +37,7 @@ import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER, UNKNOWN_USER, former_user_name
 from netcontrol.device_state import AREAS, UPGRADE_STATE_RULE, StateRule, compare_states, judge
 from netcontrol.drivers import DriverCapabilityError, get_driver
+from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
 from netcontrol.integrations.software.versions import version_tokens
@@ -2948,22 +2949,6 @@ async def _module_gate(conn, campaign_id, dev_id, ip, device_type, issu, options
     )
 
 
-# ``show switch`` stack member rows: ``*1  Active  0000.5e00.5344  15  V02  Ready``.
-_STACK_MEMBER_LINE = re.compile(
-    r"\s*\*?(\d+)\s+\S+\s+.*?(Ready|Removed|Progressing|Provisioned|Invalid|Added|Syncing|Version Mismatch)"
-)
-
-
-def _stack_member_states(output: str) -> dict[str, str]:
-    """Member number -> state from ``show switch`` ({} when not a stack)."""
-    members: dict[str, str] = {}
-    for line in (output or "").splitlines():
-        match = _STACK_MEMBER_LINE.match(line)
-        if match:
-            members[match.group(1)] = match.group(2)
-    return members
-
-
 async def _read_stack_members(conn) -> dict[str, str] | None:
     """``show switch`` member states; None when the read failed."""
     try:
@@ -2971,7 +2956,7 @@ async def _read_stack_members(conn) -> dict[str, str] | None:
     except Exception as exc:
         LOGGER.debug("show switch failed: %s", exc)
         return None
-    return _stack_member_states(output)
+    return parse_stack_members(output)
 
 
 async def _environment_problems(conn, device_type) -> list[str]:
