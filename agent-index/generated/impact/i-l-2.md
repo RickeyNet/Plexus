@@ -72,7 +72,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_ip_addresses`
 - Routes (13): `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `DELETE /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/prefixes/{prefix_id}`, `GET /api/ipam/sources` (+7)
 - Requested by (13): `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+7)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+23)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_ipam_allocate.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_history.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+23)
 
 ## `ipam_ip_history`
 

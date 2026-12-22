@@ -3515,8 +3515,10 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
         net = ipaddress.ip_network(subnet, strict=False)
     except ValueError:
         return set()
-    occupied: set[str] = set()
     only = vrf_name or None
+    # Read before the allocations: a commit saves the allocation, then closes
+    # its hold, so a hold committed during these reads is seen in one of them.
+    occupied = await _pending_addresses(db, net, only)
 
     cursor = await db.execute(
         "SELECT ip_address, vrf_name FROM hosts WHERE ip_address != '' AND ip_address IS NOT NULL"
@@ -3542,7 +3544,6 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
         if ip_s:
             occupied.add(ip_s)
 
-    occupied |= await _pending_addresses(db, net, only)
     occupied |= await _interface_addresses_in(db, net, only)
 
     # A lease, a Meraki client or a cloud resource has no VRF (""), so it

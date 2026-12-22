@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import time
 
 import pytest
@@ -501,6 +502,42 @@ def test_allocate_next_ip_at_once_fills_the_subnet_once(alloc_db):
         addresses = sorted(r["address"] for r in results if isinstance(r, dict))
         assert addresses == [f"203.0.113.{n}" for n in range(1, 7)]
         assert sum(isinstance(r, ValueError) for r in results) == 4
+
+    asyncio.run(_go())
+
+
+def test_next_ip_skips_a_hold_committed_while_it_reads(alloc_db, monkeypatch):
+    """A hold another request commits between next-IP's reads of the holds
+    and of the allocations (the allocation is saved, then the hold closed)
+    still takes its address."""
+
+    async def _go():
+        held = await db_module.allocate_next_ip(subnet="203.0.113.16/29")
+        source = await db_module.get_or_create_builtin_ipam_source()
+
+        async def _commit_hold():
+            assert await db_module.create_local_ipam_allocation(
+                source_id=int(source["id"]), subnet=held["subnet"], address=held["address"], return_existing=False
+            )
+            await db_module.update_pending_allocation_state(held["id"], state="committed")
+
+        conn_type = db_module._PostgresConnectionCompat
+        real_execute = conn_type.execute
+        commits: list[asyncio.Task] = []
+
+        async def _execute(self, query, params=()):
+            result = await real_execute(self, query, params)
+            reads = "FROM ipam_pending_allocations" in query or "FROM ipam_allocations" in query
+            if reads and not commits and query.lstrip().startswith("SELECT"):
+                # After the first of the two reads, on a connection of its own.
+                commits.append(asyncio.create_task(_commit_hold(), context=contextvars.Context()))
+                await commits[0]
+            return result
+
+        monkeypatch.setattr(conn_type, "execute", _execute)
+        second = await db_module.allocate_next_ip(subnet="203.0.113.16/29")
+        assert commits
+        assert held["address"] == "203.0.113.17" and second["address"] == "203.0.113.18"
 
     asyncio.run(_go())
 
