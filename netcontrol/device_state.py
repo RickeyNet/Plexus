@@ -728,18 +728,21 @@ _FHRP_WORDS = frozenset(state.lower() for state in _HSRP_STATES)
 def _fhrp(text: str) -> dict[str, str]:
     """The groups of ``show standby brief`` (HSRP) and ``show vrrp brief``:
     state and virtual IP. Priorities, the preempt flag, timers and the
-    active and standby router addresses are left out."""
+    active and standby router addresses are left out. A VRRP group address
+    printed alone under its row is the virtual IP."""
     vrrp = re.search(r"(group|master)[ -]addr", text, re.IGNORECASE)
     protocol = "hsrp" if "Virtual IP" in text else "vrrp" if vrrp else ""
     items: dict[str, str] = {}
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for line, below in zip(lines, [*lines[1:], ""]):
         tokens = line.split()
         if not protocol or len(tokens) < 5 or not tokens[1].isdigit() or tokens[0] == "Interface":
             continue
         state = next((t for t in tokens[2:] if t.lower() in _FHRP_WORDS), "")
         if state:
             family = " ipv6" if "ipv6" in (t.lower() for t in tokens) else ""  # AOS-CX: one VRID per family
-            items[f"{protocol} {tokens[0]} {tokens[1]}{family}"] = f"{state.capitalize()} {tokens[-1].lower()}"
+            address = (protocol == "vrrp" and _address(below.strip())) or tokens[-1].lower()
+            items[f"{protocol} {tokens[0]} {tokens[1]}{family}"] = f"{state.capitalize()} {address}"
     return items
 
 
@@ -947,7 +950,9 @@ def _cx_stack(text: str) -> dict[str, str]:
     return items
 
 
-_CX_POWER_ROW = re.compile(r"^\s*(?P<unit>\d+/\d+(?:/\d+)?)\s+(?P<rest>.+)$")
+# A supply or fan is ``1/1`` or ``1/1/1``, and on some models a fan is
+# ``System-1/1/1`` or ``LC1-1L``.
+_CX_POWER_ROW = re.compile(r"^\s*(?P<unit>(?:[A-Za-z]+-?)?\d+(?:[/-]\d+[LR]?)+)\s+(?P<rest>.+)$")
 _CX_POWER_STATUS = re.compile(
     r"(?<![\w-])(ok|ready|absent|empty|not present|input fault|output fault|fault(?:y|ed)?|fail(?:ed|ure)?"
     r"|warning|unsupported|uninitialized|unknown)(?![\w-])",

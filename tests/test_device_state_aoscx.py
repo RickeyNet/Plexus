@@ -1,5 +1,5 @@
-"""The state snapshot of an HPE Aruba AOS-CX switch. Every output is
-invented."""
+"""The state snapshot of an HPE Aruba AOS-CX switch. Every value is
+invented, and no output was captured from a switch."""
 
 from __future__ import annotations
 
@@ -348,3 +348,78 @@ def test_a_loss_is_found(area, command, old, new):
 )
 def test_noise_is_not_a_change(command, old, new):
     assert {row["total"] for row in _changed(command, old, new).values()} == {0}
+
+
+# The tests below use the column layouts HPE and its users have published, with
+# invented values.
+
+
+@pytest.mark.parametrize(
+    ("table", "units"),
+    [
+        (
+            """Fan information
+------------------------------------------------------------------------------
+Location-      Product  Serial Number  Speed   Direction      Status  RPM
+Mbr/Slot/Fan   Name
+------------------------------------------------------------------------------
+System-1/1/1   N/A      N/A            slow    left-to-back   ok      4104
+System-1/1/3   N/A      N/A            N/A     left-to-back   ok      N/A
+""",
+            ("System-1/1/1", "System-1/1/3"),
+        ),
+        (
+            """Fan           Serial Number  Speed   Direction      Status        RPM
+------------------------------------------------------------------------
+LC1-1L        N/A            normal  front-to-back  ok            9600
+LC1-1R        N/A            normal  front-to-back  ok            8100
+""",
+            ("LC1-1L", "LC1-1R"),
+        ),
+    ],
+)
+def test_a_fan_named_by_its_location_is_read(table, units):
+    state = _state({"show environment fan": table})
+    assert state["environment"]["items"] == {
+        "PS 1/1": "ok",
+        "PS 1/2": "input fault",
+        **{f"fan {unit}": "ok" for unit in units},
+    }
+    failed = _state({"show environment fan": table.replace("ok ", "fault ", 1)})
+    rows = {row["area"]: row for row in ds.compare_states(state, failed)}
+    assert rows["environment"]["lost"] == 1
+
+
+def test_a_vrrp_group_address_under_its_row_is_the_virtual_ip():
+    table = """Interface  Grp  A-F   Pri  Time  Owner  Pre  State   Active addr/Group addr
+---------------------------------------------------------------------------------
+1/1/1      1    IPv4  100  0     N      Y    ACTIVE  192.0.2.2(local)
+                                                     192.0.2.254
+1/1/2      2    IPv4  100  0     N      Y    INIT
+                                                     198.51.100.254
+"""
+    assert _state({"show vrrp brief": table})["fhrp"]["items"] == {
+        "vrrp 1/1/1 1": "Active 192.0.2.254",
+        "vrrp 1/1/2 2": "Init 198.51.100.254",
+    }
+
+
+def test_the_published_poe_columns_are_read():
+    table = """          PoE   Pwr      Pre-std Alloc  Alloc  PSE Pwr PD Pwr  PoE Port    PD    PD
+Port      Enab  Priority Detect  Cfg    Actual Rsrvd   Draw    Status      Class Type
+------------------------------------------------------------------------------------
+1/1/1     Yes   low      off     usage  usage  0.0 W   0.0 W   Searching   0     -
+1/1/2     Yes   low      off     usage  class  25.5 W  12.1 W  Delivering  4     2
+"""
+    assert _state({"show power-over-ethernet brief": table})["poe"]["items"] == {
+        "1/1/1": "searching 0",
+        "1/1/2": "on 4",
+    }
+
+
+def test_a_cdp_table_without_a_port_column_keeps_the_device():
+    table = """Port      Device ID               Platform               Capability
+----------------------------------------------------------------------
+1/1/5     phone-101.example.com   Example Phone          H P
+"""
+    assert _state({"show cdp neighbor-info": table})["cdp_lldp"]["items"]["cdp 1/1/5"] == "phone-101"
