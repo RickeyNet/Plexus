@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: the audit log now names the user who added, edited, deleted or manually synced a DHCP server, and a new server records who created it. Before, these audit entries had no user and the creator was left blank.
 - IPAM: admins can **Delete subnet** on the subnet drilldown to remove a subnet defined in Plexus, after confirming; before, only the API (`DELETE /api/ipam/prefixes/{id}`) could, though the guide said to delete a subnet to change its CIDR or VRF. Its IP allocations and reserved ranges stay, and subnets from external sources are deleted in their own system. See [IPAM](docs/ipam.md#delete-a-subnet).
 - Fixed: IPAM: pressing **Edit** on a local IP allocation now moves keyboard focus to the **Hostname / Label** field of the form that opens. Before, the button went away and focus was lost, so a keyboard or screen reader user had to find the form again.
 - Fixed: IPAM: the API now refuses a host name longer than 255 characters when it adds or changes an IP allocation (`POST /api/ipam/subnets/{subnet}/allocations`, `PATCH /api/ipam/allocations/{id}`) or takes the next free address (`POST /api/ipam/allocate`), with `422`. Before, it stored a host name of any length, while the CSV import and the page's form stopped at 255. Longer host names already stored stay as they are. See [IPAM](docs/ipam.md#change-an-allocation).

@@ -571,6 +571,37 @@ def test_a_cato_server_is_collection_fed(monkeypatch, request):
     assert [s["name"] for s in listed] == ["Demo (Cato)"]
 
 
+def test_dhcp_server_changes_are_audited_under_the_signed_in_user(monkeypatch, request):
+    """Adding, editing, syncing and deleting a server each name the user in
+    the audit log, and a new server records who created it."""
+    from mcp_helpers import admin_client
+    from pg_raw import fetchval
+
+    async def _snapshot(server, auth_config):
+        return {"summary": {"scope_count": 0, "lease_count": 0}, "scopes": [], "leases": []}
+
+    monkeypatch.setattr(dhcp_routes, "collect_dhcp_snapshot", _snapshot)
+    admin = admin_client(monkeypatch, request)
+    made = admin.post(
+        "/api/dhcp/servers", json={"provider": "kea", "name": "kea-audit", "base_url": "http://kea.example.com:8000"}
+    )
+    assert made.status_code == 200, made.text
+    server_id = made.json()["id"]
+    assert asyncio.run(fetchval("SELECT created_by FROM dhcp_servers WHERE id = $1", server_id)) == "admin"
+    assert admin.patch(f"/api/dhcp/servers/{server_id}", json={"notes": "edited"}).status_code == 200
+    assert admin.post(f"/api/dhcp/servers/{server_id}/sync").status_code == 200
+    assert admin.delete(f"/api/dhcp/servers/{server_id}").status_code == 200
+
+    events = [e for e in asyncio.run(db_module.get_audit_events(limit=50)) if e["category"] == "dhcp"]
+    users = {e["action"]: e["user"] for e in events}
+    assert users == {
+        "server_create": "admin",
+        "server_update": "admin",
+        "server_sync": "admin",
+        "server_delete": "admin",
+    }
+
+
 # ── The sync schedule ─────────────────────────────────────────────────────────
 
 

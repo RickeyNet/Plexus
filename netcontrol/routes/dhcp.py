@@ -44,7 +44,7 @@ from netcontrol.routes.dhcp_adapters import (
     is_collection_fed,
     normalize_dhcp_provider,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user, admin_session
 from netcontrol.schedule_wake import ScheduleWake
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
 
@@ -204,7 +204,6 @@ async def create_dhcp_server_api(
     request: Request,
     _admin=Depends(admin_session),
 ):
-    session = _get_session(request)
     try:
         provider = normalize_dhcp_provider(body.provider)
     except ValueError:
@@ -221,14 +220,14 @@ async def create_dhcp_server_api(
         notes=body.notes or "",
         enabled=bool(body.enabled),
         verify_tls=bool(body.verify_tls),
-        created_by=(session or {}).get("username", ""),
+        created_by=_session_user(request),
     )
     if not row:
         raise HTTPException(status_code=500, detail="create_failed")
     await _audit(
         "dhcp",
         "server_create",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={row['id']} provider={provider} name={name}",
         correlation_id=_corr_id(request),
     )
@@ -255,7 +254,6 @@ async def update_dhcp_server_api(
     existing = await db.get_dhcp_server(server_id)
     if not existing:
         raise HTTPException(status_code=404, detail="not_found")
-    session = _get_session(request)
     update_kwargs = body.model_dump(exclude_unset=True)
     if is_collection_fed(existing.get("provider")) and "provider" in update_kwargs:
         # Its provider is fixed: the collection that feeds it finds it by it.
@@ -279,7 +277,7 @@ async def update_dhcp_server_api(
     await _audit(
         "dhcp",
         "server_update",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={server_id} fields={list(update_kwargs.keys())}",
         correlation_id=_corr_id(request),
     )
@@ -299,11 +297,10 @@ async def delete_dhcp_server_api(
     ok = await db.delete_dhcp_server(server_id)
     if not ok:
         raise HTTPException(status_code=500, detail="delete_failed")
-    session = _get_session(request)
     await _audit(
         "dhcp",
         "server_delete",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={server_id} provider={existing.get('provider')}",
         correlation_id=_corr_id(request),
     )
@@ -346,12 +343,11 @@ async def sync_dhcp_server_api(
     request: Request,
     _admin=Depends(admin_session),
 ):
-    session = _get_session(request)
     result = await sync_dhcp_server(server_id, triggered_by="manual")
     await _audit(
         "dhcp",
         "server_sync",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={server_id} {result.get('message', '')}",
         correlation_id=_corr_id(request),
     )
