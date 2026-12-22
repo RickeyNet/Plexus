@@ -323,6 +323,9 @@ def _read_csaf(document: dict[str, Any]) -> dict[str, dict[str, list[str]]]:
 # ── Result ───────────────────────────────────────────────────────────────────
 
 
+NO_CSAF_NOTE = "no CSAF document"  # the document could not be had (a failed fetch)
+
+
 def meraki_affected(advisory: dict[str, Any] | None, csaf: Any = None) -> dict[str, Any]:
     """The affected-version specifications of one Meraki advisory.
 
@@ -338,7 +341,7 @@ def meraki_affected(advisory: dict[str, Any] | None, csaf: Any = None) -> dict[s
     note = ""
     read: dict[str, dict[str, list[str]]] = {}
     if csaf is None:
-        note = "no CSAF document"
+        note = NO_CSAF_NOTE
     elif not isinstance(csaf, dict):
         note = "CSAF document is not a JSON object"
     else:

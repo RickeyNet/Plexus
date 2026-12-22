@@ -64,6 +64,7 @@ from netcontrol.integrations.software.lifecycle import (
 )
 from netcontrol.integrations.software.meraki_advisories import (
     FAMILY_PLATFORMS,
+    NO_CSAF_NOTE,
     NvdVersionSource,
     advisory_with_meraki_versions,
     families_or_unknown,
@@ -684,6 +685,9 @@ async def _store_meraki_advisory(
         # Second source: only families the CSAF left without a range.
         found = await fill_ranges_from_nvd(found, advisory, nvd)
     platforms = found["platforms"]
+    # No document (a timeout, a 5xx): what is stored from an earlier good fetch
+    # stays, rather than being rewritten with every version affected.
+    fetch_failed = found.get("note") == NO_CSAF_NOTE
     wanted: dict[str, str] = {}
     # The plain ID belongs to a record of another source (an advisory that
     # also covers IOS XE, say) when one exists: never replace it.
@@ -695,14 +699,26 @@ async def _store_meraki_advisory(
             continue
         existing = stored.get(advisory_id)
         fixed = item["fixed_versions"] or ([] if advisory_id != base else advisory.get("fixed_versions") or [])
+        affected = item["affected_versions"]
+        product_match = item.get("product_match") or ""
+        if (
+            fetch_failed
+            and existing
+            and existing.get("source") == MERAKI_ADVISORY_SOURCE
+            and existing.get("affected_versions") not in ([], [EVERY_VERSION])
+            and item.get("match_confidence") == UNCONFIRMED
+        ):
+            affected = existing["affected_versions"]
+            fixed = existing.get("fixed_versions") or fixed
+            product_match = existing.get("product_match") or product_match
         record = await db.upsert_software_advisory(
             {
                 **advisory,
                 "advisory_id": advisory_id,
                 "source": MERAKI_ADVISORY_SOURCE,
                 "platform": platform,
-                "product_match": item.get("product_match") or "",
-                "affected_versions": item["affected_versions"],
+                "product_match": product_match,
+                "affected_versions": affected,
                 "fixed_versions": fixed,
                 "bug_ids": normalize_bug_ids(advisory.get("bug_ids") or [])[0],
                 "severity_source": "vendor",
@@ -712,10 +728,12 @@ async def _store_meraki_advisory(
         )
         if record:
             stored[advisory_id] = record
-    # A record of an earlier run under the other spelling of the ID is stale.
+    # A record of an earlier run under the other spelling of the ID is stale
+    # (not judged on a failed fetch, which cannot say which families it names).
     for advisory_id, record in list(stored.items()):
         if (
-            record.get("source") == MERAKI_ADVISORY_SOURCE
+            not fetch_failed
+            and record.get("source") == MERAKI_ADVISORY_SOURCE
             and (advisory_id == base or advisory_id.startswith(f"{base}:"))
             and advisory_id not in wanted
         ):

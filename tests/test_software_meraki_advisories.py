@@ -73,6 +73,7 @@ class _Fake:
     def __init__(self) -> None:
         self.product_calls: list[str] = []
         self.refuse: set[str] = set()
+        self.csaf_status = 0  # when set, the document host answers with this status
 
     def psirt(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "id.cisco.com":
@@ -87,6 +88,8 @@ class _Fake:
         return httpx.Response(200, json={"advisories": rows})
 
     def csaf(self, request: httpx.Request) -> httpx.Response:
+        if self.csaf_status:
+            return httpx.Response(self.csaf_status)
         if MX_ID in request.url.path:
             return httpx.Response(200, json=_csaf_mx())
         return httpx.Response(404)
@@ -222,6 +225,25 @@ def test_meraki_rerun_after_an_interrupted_sync_does_not_duplicate(api, monkeypa
     assert again["status"] == "completed" and again["result"]["alerts"]["new"] == 0
     assert sorted(a["advisory_id"] for a in api.get("/api/software/advisories").json()["advisories"]) == sorted(after)
     assert len(asyncio.run(db_module.list_software_alerts(include_resolved=True))) == alerts_before
+
+
+def test_meraki_rerun_keeps_versions_when_the_document_cannot_be_fetched(api, monkeypatch):
+    fake = _setup(api, monkeypatch)
+    assert _sync(api)["status"] == "completed"
+    before = asyncio.run(db_module.get_software_advisory(MX_ID))
+    assert before["affected_versions"] != ["*"]
+    assert _alerts()[("mx-old", MX_ID)]["match_confidence"] == "confirmed"
+
+    fake.csaf_status = 503
+    assert _sync(api)["status"] == "completed"
+    after = asyncio.run(db_module.get_software_advisory(MX_ID))
+    assert after["affected_versions"] == before["affected_versions"]
+    assert after["fixed_versions"] == before["fixed_versions"]
+    alerts = _alerts()
+    assert alerts[("mx-old", MX_ID)]["match_confidence"] == "confirmed"
+    assert ("mx-fixed", MX_ID) not in alerts
+    # An advisory never read before still has no versions to keep.
+    assert asyncio.run(db_module.get_software_advisory(MR_ID))["affected_versions"] == ["*"]
 
 
 def test_meraki_rerun_keeps_an_administrators_switch_off(api, monkeypatch):
