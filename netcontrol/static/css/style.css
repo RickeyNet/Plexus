@@ -2664,6 +2664,20 @@ body {
     white-space: nowrap;
 }
 
+/* Help banners with a long title (Software Versions & Vulnerability Alerts) wrap
+   on a phone instead of pushing the page wider than the screen. */
+@media (max-width: 640px) {
+    .page-help-content strong,
+    .page-help-guide {
+        white-space: normal;
+    }
+
+    .page-help-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
 .page-help-icon {
     width: 18px;
     height: 18px;
@@ -8106,20 +8120,6 @@ code {
 /* A count with its unit ("0 sites") stays on one line in a right-aligned cell. */
 [data-ui="next"] .data-table td[style*="text-align: right"]:not(:has(button, a, input, select, textarea)) {
     white-space: nowrap;
-}
-
-/* Help banners with a long title (Software Versions & Vulnerability Alerts) wrap
-   on a phone instead of pushing the page wider than the screen. */
-@media (max-width: 640px) {
-    [data-ui="next"] .page-help-content strong,
-    [data-ui="next"] .page-help-guide {
-        white-space: normal;
-    }
-
-    [data-ui="next"] .page-help-text {
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
 }
 
 /* Cloud Visibility: the Provider and Account filters beside the tabs use the

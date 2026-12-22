@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: with the new interface off, a page whose help banner has a long title (IPAM's **Address Space, Utilization & Conflicts**) no longer scrolls sideways on a phone. The title now wraps, as it already did in the new interface.
 - Fixed: IPAM: the utilization history of an IPv6 subnet is now recorded when its reserved ranges hold 2^63 addresses or more (half of a /64). Before, the snapshot of that subnet failed to save, and the scheduled pass that snapshots every subnet failed with it. The stored reserved count is capped like the total and free counts; the percent used is still the true share.
 - Fixed: IPAM: **Take next free IP** (and `POST /api/ipam/allocate`) no longer hands out an address of a Kea DHCP pool when the subnet has several pools or a pool written as a CIDR. Before, only the first pool of a Kea subnet was stored, and only when written `first - last`. After the next sync each further pool is listed as a scope of its own with its range (its counts stay on the subnet's first scope), and **Fixed addresses in a DHCP range** covers every pool. See [IPAM](docs/ipam.md#dhcp-servers).
 - Fixed: IPAM: **Take next free IP** (and `POST /api/ipam/allocate`) can no longer hand out an address whose hold is allocated at the same moment. Before, a request that read the allocations just before the hold was allocated, and the holds just after, saw the address in neither and could give it to a second device. See [IPAM](docs/ipam.md#take-the-next-free-address).

@@ -122,7 +122,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release` ← `api/ipam.ts:useReleaseNextIp` (used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`)
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot` (used by `pages/Ipam/UtilizationTrend.tsx`)
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `expire_stale_pending_allocations`
-- Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_reporting.py` (+1)
+- Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_snapshot.py`, `tests/test_hot_handler_json_path.py` (+1)
 
 ## `ipam_prefixes`
 
