@@ -1251,6 +1251,31 @@ async def _run_show_command(
     return await asyncio.to_thread(_do_run)
 
 
+def _send_show_commands(
+    conn: Any,
+    commands: tuple[str, ...],
+    *,
+    read_timeout: float = 30,
+    then: Callable[[dict[str, tuple[str, str]]], tuple[str, ...]] | None = None,
+) -> dict[str, tuple[str, str]]:
+    """Blocking: every show command on a session that is already open,
+    best-effort per command, as :func:`_read_show_commands` returns them.
+    The session is left open for the caller."""
+    outputs: dict[str, tuple[str, str]] = {}
+
+    def send(batch: tuple[str, ...]) -> None:
+        for command in batch:
+            try:
+                outputs[command] = (str(conn.send_command(command, read_timeout=read_timeout)), "")
+            except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
+                outputs[command] = ("", type(exc).__name__)
+
+    send(commands)
+    if then is not None:
+        send(then(outputs))
+    return outputs
+
+
 def _read_show_commands(
     host: dict,
     credentials: dict,
@@ -1268,25 +1293,13 @@ def _read_show_commands(
     (``autodetect``, ``enable_optional``, ``conn_timeout`` ...) go to
     :func:`_open_netmiko_session`. Run it off the event loop."""
     conn, _resolved = _open_netmiko_session(host, credentials, **session_options)
-    outputs: dict[str, tuple[str, str]] = {}
-
-    def send(batch: tuple[str, ...]) -> None:
-        for command in batch:
-            try:
-                outputs[command] = (str(conn.send_command(command, read_timeout=read_timeout)), "")
-            except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
-                outputs[command] = ("", type(exc).__name__)
-
     try:
-        send(commands)
-        if then is not None:
-            send(then(outputs))
+        return _send_show_commands(conn, commands, read_timeout=read_timeout, then=then)
     finally:
         try:
             conn.disconnect()
         except Exception:  # noqa: BLE001 - best-effort teardown
             LOGGER.debug("disconnect after show commands failed for %s", host.get("ip_address"))
-    return outputs
 
 
 def _run_show_commands(

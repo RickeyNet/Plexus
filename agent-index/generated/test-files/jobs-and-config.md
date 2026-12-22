@@ -62,6 +62,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_report_csv_exports.py`: The availability and interface CSV exports answer with rows, with and without their group and host filters.
 - `test_show_version_parser.py`: The shared ``show version`` parser and OS classifier (netcontrol/drivers/show_version.py), from sample device output.
 - `test_snmpv3_playbook.py`: Tests for the vendor-neutral SNMPv3 configurator playbook.
+- `test_state_capture_upgrade_links.py`: State captures linked to upgrade devices and config backups (migration 0229): the storage, the query functions, what deleting a campaign, a…
 - `test_syslog_config.py`: defines test_sanitize_syslog_config_normalizes_values, test_configure_syslog_logging_attaches_and_removes_handler, test_admin_update_syslog_config_persists_and_applies, test_syslog_handler_refuses_a_guarded_host, test_admin_update_syslog_config_refuses_a_guarded_host
 - `test_template_resolution.py`: Tests for Phase 12 - per-device_type template resolution.
 - `test_topology_availability.py`: Tests for availability tracking of topology (API-collected) entities.
@@ -73,6 +74,8 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_upgrades_cancel.py`: defines test_all_cancelled_phase_derives_cancelled_campaign_status, test_all_failed_phase_derives_failed_campaign_status, test_run_phase_skips_devices_cancelled_before_worker_starts, test_cancel_campaign_devices_marks_selected_activate_devices, test_execute_phase_resets_cancelled_devices_before_running
 - `test_upgrades_chassis_health.py`: Upgrade safety gates for modular and stacked IOS-XE chassis.
 - `test_upgrades_cpld.py`: The upgrade campaign's Firmware (CPLD) phase on a Catalyst 9400 chassis.
+- `test_upgrades_cpld_applies.py`: ``cpld_applies`` in the campaign answer matches what Firmware (CPLD) would skip.
+- `test_upgrades_hold_commit.py`: Commit of a device Activate held before ``install commit``.
 - `test_upgrades_images.py`: Tests for upgrade software image upload and delete endpoints.
 - `test_upgrades_operations.py`: defines test_update_upgrade_campaign_persists_scheduled_at, test_run_phase_updates_operation_with_terminal_counts, test_cancel_campaign_marks_running_operation_cancelled, test_scheduled_execute_failure_is_recorded, test_execute_validates_credential_against_campaign_creator, test_resolve_campaign_credential_explicit, test_resolve_campaign_credential_falls_back_to_service, test_resolve_campaign_credential_uses_sole_service_credential
 - `test_upgrades_prestage.py`: Tests for the multi-vendor short-circuit in `_run_install_add_prestage`.

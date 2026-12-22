@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError, apiRequest, getCsrfToken } from './client';
 import { invalidateHostFacts } from './inventory';
+import type { StateCapture, StateHostDiff } from './stateCaptures';
 
 /**
  * Refetches what a campaign websocket event says the server changed.
@@ -241,12 +242,26 @@ export interface UpgradeDevice {
   // Firmware (CPLD) phase: 'skipped' when it does not apply to the device,
   // 'manual' when the switchover is left to the operator.
   cpld_status?: string | null;
+  // False when the CPLD step does not apply to the device; absent from
+  // older servers.
+  cpld_applies?: boolean | null;
   error_message?: string | null;
   // APC Smart-UPS devices: the UPS ID read from the NMC, and who confirmed
   // the manual Logic Reset a Smart-UPS Ultra (UPS ID 1226/1227) needs.
   ups_id?: string | null;
   logic_reset_confirmed_by?: string | null;
   logic_reset_confirmed_at?: string | null;
+  // Hold before commit: the timer text kept when no deadline is known.
+  phase_detail?: string | null;
+  // 'passed', or anything else when the before/after comparison did not pass.
+  state_verdict?: string | null;
+  // Why it did not pass: a list, or JSON text of one.
+  state_reasons?: string[] | string | null;
+  // When the held switch rolls back on its own, and when the device was held.
+  commit_deadline?: string | null;
+  held_at?: string | null;
+  commit_override_by?: string | null;
+  commit_override_reason?: string | null;
 }
 
 export interface UpgradeOperation {
@@ -277,7 +292,8 @@ export interface UpgradeCampaignOptions {
   skip_backup?: boolean;
   skip_md5?: boolean;
   skip_health_check?: boolean;
-  verify_upgrade?: boolean;
+  // Wait for an operator's Commit after the reload and every check pass.
+  hold_before_commit?: boolean;
   // In-service upgrade (install activate issu) - dual-sup chassis / SVL only.
   issu?: boolean;
   // Run install commit first when the running version was activated but
@@ -439,6 +455,74 @@ export function useCancelUpgradeDevices() {
         queryKey: ['upgrade-campaign', vars.campaignId],
       });
     },
+  });
+}
+
+// Commit the devices Activate held. No ids: every device that waits. A device
+// whose comparison did not pass needs a typed override reason.
+export function useCommitUpgradeDevices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      campaignId,
+      deviceIds,
+      overrideReason,
+    }: {
+      campaignId: number;
+      deviceIds: number[];
+      overrideReason?: string;
+    }) =>
+      apiRequest<{ ok: boolean; phase: string; device_count: number; skipped: number[] }>(
+        `/upgrades/campaigns/${campaignId}/commit`,
+        {
+          method: 'POST',
+          body: { device_ids: deviceIds, override_reason: overrideReason?.trim() || null },
+        },
+      ),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['upgrade-campaigns'] });
+      qc.invalidateQueries({ queryKey: ['upgrade-campaign', vars.campaignId] });
+      qc.invalidateQueries({ queryKey: ['upgrade-device-state', vars.campaignId] });
+    },
+  });
+}
+
+// Read the held switch's auto-abort timer again; nothing changes on the switch.
+export function useReadUpgradeInstallState() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ campaignId, deviceId }: { campaignId: number; deviceId: number }) =>
+      apiRequest<{ commit_deadline: string | null; phase_detail?: string | null }>(
+        `/upgrades/campaigns/${campaignId}/devices/${deviceId}/install-state`,
+        { method: 'POST' },
+      ),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['upgrade-campaign', vars.campaignId] });
+      qc.invalidateQueries({ queryKey: ['upgrade-device-state', vars.campaignId, vars.deviceId] });
+    },
+  });
+}
+
+/** A device's state before and after the reload, compared. */
+export interface UpgradeDeviceState {
+  before: StateCapture | null;
+  after: StateCapture | null;
+  hosts: StateHostDiff[];
+  verdict: string;
+  reasons: string[];
+  commit_deadline: string | null;
+  override: { by: string; reason: string } | null;
+  /** Config backups taken with the two captures, as file names (empty: none). */
+  before_backup: string | null;
+  after_backup: string | null;
+}
+
+export function useUpgradeDeviceState(campaignId: number, deviceId: number, enabled: boolean) {
+  return useQuery<UpgradeDeviceState>({
+    queryKey: ['upgrade-device-state', campaignId, deviceId],
+    queryFn: ({ signal }) =>
+      apiRequest(`/upgrades/campaigns/${campaignId}/devices/${deviceId}/state`, { signal }),
+    enabled,
   });
 }
 
