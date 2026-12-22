@@ -86,6 +86,7 @@
 - `sample.py`: Bundled demo Cato account, in the shape ``collector.collect_account`` returns.
 - `shared_host_check.py`: Cato shared hosts vs Azure: can the Azure virtual machines a Cato account's Shared Hosts rules name reach a Cato Socket with their per-user…
 - `site_config.py`: Cato site and network configuration - per-site settings and account DHCP/DNS.
+- `snmp.py`: Cato Socket state over SNMP (the Cato private MIB).
 
 ## netcontrol/integrations/cisco_fdm/
 

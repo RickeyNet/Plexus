@@ -111,6 +111,11 @@ that constant is the RFC 7860 SHA-256 with a 192-bit digest; confirm Cato's
 - Alerts: only on values the page defines as a state (for example a Cloud
   tunnel not connected); thresholds come with the confirmed object list. None
   is raised on an unconfirmed field.
+- TODO: `netcontrol/integrations/cato/snmp.py` is written and wired into the poll
+  but its OID tables (`SCALAR_OIDS`, `WAN_LINK_ENTRY_OID`, `WAN_LINK_COLUMNS`) are
+  empty, because no private OID is confirmed. Fill them from Cato's OID page or
+  a live walk; then add `socket_metric_samples`, `metric_value`, `alert_checks`,
+  `cleared_alerts`, `alert_dedup_key` and the alert/metric lookups.
 - Tests: parse fixtures with invented values, a reader test with fake
   `get` / `walk`, and the "no answer returns `{}`" case.
 
