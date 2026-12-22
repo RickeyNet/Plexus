@@ -12,6 +12,7 @@ privately.
 
 | Area | Issue | Where |
 |------|-------|-------|
+| Upgrades | Upgrading NX-OS does not work: nothing answers the `(y/n)` question of `install all`, a running version such as `10.6(2)` is not recognised, and the shared flow sends IOS-XE commands. Listed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md`. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
 | Settings | A non-admin who holds `credentials` sees the Secret variables section under Authentication, but its list call is admin only, so it shows "Failed to load secret variables: 403 Admin access required". The section should be hidden for non-admins. | `netcontrol/static/frontend/src/pages/Settings/DeviceCredentialsSections.tsx`, `netcontrol/routes/secret_variables.py` |
 | Remote pollers | A new poll result key is dropped by the central server unless it is added to `extra_result_keys()` (or `_CORE_KEYS`). Not a bug today; a trap for new metrics. | `netcontrol/remote_poller_protocol.py` |
