@@ -55,7 +55,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
 - Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+5)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_ipam_reclaimable.py`, `tests/test_opnsense_carp.py` (+6)
 
 ## `monitoring_alert_notes`
 

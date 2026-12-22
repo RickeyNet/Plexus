@@ -129,7 +129,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/virtualization.py`: `tenant_choices`
 - Routes (10): `GET /api/circuits/choices`, `GET /api/organization/tenant-groups`, `POST /api/organization/tenant-groups`, `DELETE /api/organization/tenant-groups/{group_id}`, `PUT /api/organization/tenant-groups/{group_id}`, `GET /api/organization/tenants` (+4)
 - Requested by (9): `api/circuits.ts:useCircuitChoices`, `api/organization.ts:useDeleteTenantGroup`, `api/organization.ts:useDeleteTenant`, `api/organization.ts:useSaveTenantGroup`, `api/organization.ts:useSaveTenant`, `api/organization.ts:useTenantGroups` (+3)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`, `tests/test_ipam.py`, `tests/test_ipam_model_gaps.py`, `tests/test_ipam_next_prefix.py` (+1)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`, `tests/test_ipam.py`, `tests/test_ipam_model_gaps.py`, `tests/test_ipam_next_prefix.py` (+2)
 
 ## `tenants`
 
@@ -152,7 +152,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - (+11 files)
 - Routes (62): `GET /api/circuits/choices`, `GET /api/circuits/circuits`, `POST /api/circuits/circuits`, `PUT /api/circuits/circuits/{circuit_id}`, `GET /api/circuits/hosts/{host_id}/circuits`, `GET /api/dcim/cables` (+56)
 - Requested by (41): `api/circuits.ts:useCircuitChoices`, `api/circuits.ts:useCircuits`, `api/circuits.ts:useHostCircuits`, `api/circuits.ts:useSaveCircuit`, `api/dcim.ts:useCables`, `api/dcim.ts:useDcimList` (+35)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_virtualization.py`, `tests/test_network_objects_db.py` (+32)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_virtualization.py`, `tests/test_ipam_reclaimable.py` (+33)
 
 ## `tls_cert_scan_overrides`
 

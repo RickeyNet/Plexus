@@ -20,7 +20,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `audit_rule_overrides`: created in 0042_add_audit_report_tables
 - `audit_runs`: created in 0042_add_audit_report_tables
 - `audit_schedules`: created in 0043_add_audit_schedules
-- `auth_settings`: created in base schema; used by db/users
+- `auth_settings`: created in base schema; used by db/meraki, db/users
 - `autonomous_systems`: created in 0101_add_routing; used by db/routing
 - `availability_transitions`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
 - `baseline_alert_rules`: created in base schema; used by db/baselines
@@ -129,7 +129,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_dependencies`: created in base schema, 0159_down_root_cause; used by db/host_dependencies
 - `host_graphs`: created in base schema; used by db/graphs
 - `host_health_transitions`: created in base schema, 0222_host_health_transitions; used by db/host_health
-- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/discovery_crawl, db/flows, db/inventory
+- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/discovery_crawl, db/flows, db/inventory, db/ipam
 - `host_poller_assignments`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
 - `host_skipped_interfaces`: created in base schema, 0210_interface_choices; used by db/metrics
 - `host_statuses`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle, db/inventory

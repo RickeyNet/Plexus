@@ -457,6 +457,45 @@ An allocation of an external IPAM source takes only `tenant_id`: a request
 with `hostname` or `description` gets `400` and saves nothing, since the
 source's next sync would undo the change. Change them in that source.
 
+### Find allocations to reclaim
+
+`GET /api/ipam/reclaimable?days=30` lists the local allocations that may be free
+to reclaim: recorded more than `days` days ago, while no source has
+[seen the address](#addresses-seen-on-the-network) in that time and no
+inventory host or device interface has it. Interface addresses come from a
+device's stored configuration and from what discovery read over SNMP.
+
+**This is a hint, not proof that an address is free.** A device that is
+switched off, answers only now and then, or is somewhere Plexus does not look
+is listed too. Check with the owner before you remove an allocation.
+
+Each of `allocations` has its `id`, `address`, `subnet`, `vrf_name`, `hostname`,
+`description`, `tenant_id` and `allocated_at` (UTC). `total` counts them.
+Allocations from external IPAM sources are never listed.
+
+- **Silent subnets are left out.** When nothing at all was seen in the subnet
+  and VRF an allocation is recorded in, Plexus may have no view of it, so its
+  allocations are not listed. `silent_subnets` is how many subnets were left
+  out for this reason.
+- **`days` has a limit.** It can be 1 to 30 (`max_days` in the answer), since
+  the MAC tracking cleanup (`POST /api/mac-tracking/cleanup`) removes Meraki
+  clients not seen for 30 days by default. After a cleanup that kept fewer
+  days, the limit drops to what is left and grows back day by day. More days than that
+  gets `400` with the limit.
+- **Leases and cloud resources are known only as of the last sync**
+  (`current_only` in the answer): a DHCP lease that ended, or a cloud resource
+  that was deleted, before that leaves no trace, even within `days`. What a
+  device saw is also forgotten when the device is removed from the inventory,
+  and a Meraki client that changes its address loses the old one.
+- **VRFs.** An address in use in another VRF does not count, unless the VRF of
+  either record is blank: then the allocation is not listed. An interface
+  address read over SNMP has no VRF.
+
+Users limited to some inventory groups or tenants get the allocations of their
+tenants. Whether an address is in use is judged by every device and source,
+also those they cannot see, so an address in use elsewhere is not listed as
+free. The answer does not say what uses it.
+
 ### Take the next free address
 
 1. In the drill-down, under **Allocations**, select **Take next free IP**.
@@ -1158,6 +1197,7 @@ After each scheduled pass Plexus also reads the addresses
 | See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
 | See the MAC address and switch port (or Meraki device) of a seen address | The `ipam` and `mac-tracking` features |
 | List addresses two devices answer on | The `ipam` feature; their MAC addresses need `mac-tracking` too |
+| List allocations that may be free to reclaim | The `ipam` feature |
 | See the next free blocks of a range or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
 | Define and edit subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
@@ -1194,6 +1234,7 @@ GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topo
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
 GET    /api/ipam/live-conflicts
+GET    /api/ipam/reclaimable[?days=]        days 1 to 30, default 30
 POST   /api/ipam/prefixes
 PATCH  /api/ipam/prefixes/{id}              {description?, site?, vlan?, tenant_id?}
 POST   /api/ipam/subnets/{subnet}/reservations

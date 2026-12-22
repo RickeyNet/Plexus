@@ -22,6 +22,7 @@ from netcontrol.integrations.cloud_addresses import ADDRESS_HOLDER_TYPES, held_a
 from netcontrol.integrations.cloud_alerts import utc_text
 from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES, usable_span
 from netcontrol.integrations.meraki.clients import search_entry as _meraki_client_entry
+from netcontrol.integrations.pathtrace.route_tables import interface_key
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
 from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID
 from netcontrol.prefix_index import PrefixIndex
@@ -68,6 +69,8 @@ __all__ = [
     "delete_ipam_allocation",
     "list_ipam_allocations_for_source",
     "list_ipam_allocation_records",
+    "list_reclaimable_allocations",
+    "seen_days_kept",
     "list_ipam_prefix_records",
     "allocate_next_ip",
     "get_pending_allocation",
@@ -197,7 +200,6 @@ def _ip_in_reservation(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, rsv:
 # detail, the address context and the utilization snapshots count them
 # alike, each address once however many rows, sources or spellings name it.
 SEEN_WINDOW_DAYS = 7
-_SEEN_WINDOW = (f"-{SEEN_WINDOW_DAYS}",)
 _FREE_LEASE_STATES = tuple(sorted(FREE_LEASE_STATES))
 _ARP_LIVE = "a.last_seen >= datetime('now', ? || ' days')"
 _LEASE_LIVE = (
@@ -244,10 +246,10 @@ def _address_pattern(net: _Network) -> str:
     return "".join(f"{octet}." for octet in fixed) + "%"
 
 
-def _client_cutoff() -> str:
-    """The oldest ``meraki_clients.last_seen`` still in the seen window, in
+def _client_cutoff(days: int) -> str:
+    """The oldest ``meraki_clients.last_seen`` of the last ``days`` days, in
     the column's own UTC text form."""
-    return _days_ago(SEEN_WINDOW_DAYS).strftime(_CLIENT_STAMP)
+    return _days_ago(days).strftime(_CLIENT_STAMP)
 
 
 def _json_address_pattern(net: _Network) -> str:
@@ -277,8 +279,14 @@ class _SeenFilters(NamedTuple):
     cloud: _SeenQuery | None
 
 
-def _seen_filters(group_ids: Iterable[int] | None, network: _Network | None, vrf: str | None = None) -> _SeenFilters:
-    """The query of each source of live addresses. ``group_ids`` (object
+def _seen_filters(
+    group_ids: Iterable[int] | None,
+    network: _Network | None,
+    vrf: str | None = None,
+    days: int = SEEN_WINDOW_DAYS,
+) -> _SeenFilters:
+    """The query of each source of the addresses seen in the last ``days``
+    days (at most ``seen_days_kept``). ``group_ids`` (object
     scope; ``None``: every device) keeps the ARP rows of the devices in
     those inventory groups; a scoped caller sees no lease, no Meraki client
     and no cloud resource, since neither a DHCP server (scope model
@@ -292,12 +300,13 @@ def _seen_filters(group_ids: Iterable[int] | None, network: _Network | None, vrf
     is the global table ("")."""
     scope_sql, scope_params = _group_ids_condition("h.group_id", group_ids)
     arp_sql = (" JOIN hosts h ON h.id = a.host_id" if scope_sql else "") + " WHERE " + _ARP_LIVE
-    arp_params: list = [*_SEEN_WINDOW]
+    window = f"-{int(days)}"
+    arp_params: list = [window]
     lease_sql = " WHERE " + _LEASE_LIVE
-    lease_params: list = [*_SEEN_WINDOW, *_FREE_LEASE_STATES]
+    lease_params: list = [window, *_FREE_LEASE_STATES]
     client_sql = " WHERE " + _CLIENT_LIVE
-    client_params: list = [_client_cutoff()]
-    cloud_window, cloud_window_params = _time_compare("cr.updated_at", ">=", _days_ago(SEEN_WINDOW_DAYS))
+    client_params: list = [_client_cutoff(days)]
+    cloud_window, cloud_window_params = _time_compare("cr.updated_at", ">=", _days_ago(days))
     cloud_sql = f" WHERE lower(cr.resource_type) IN ({_CLOUD_HOLDER_MARKS}) AND {cloud_window}"
     cloud_params: list = [*ADDRESS_HOLDER_TYPES, *cloud_window_params]
     if network is None:
@@ -345,20 +354,36 @@ def _parse_address(text: object, network: _Network | None = None) -> _Address | 
 
 
 async def _seen_addresses(
-    db, *, group_ids: Iterable[int] | None = None, network: _Network | None = None, vrf: str | None = None
+    db,
+    *,
+    group_ids: Iterable[int] | None = None,
+    network: _Network | None = None,
+    vrf: str | None = None,
+    days: int = SEEN_WINDOW_DAYS,
+    interface_vrfs: Mapping[tuple[int, str], str] | None = None,
 ) -> list[tuple[str, _Address]]:
-    """The distinct ``(vrf, address)`` pairs seen live (``SEEN_WINDOW_DAYS``),
+    """The distinct ``(vrf, address)`` pairs seen in the last ``days`` days,
     of ``network`` only when it is given, of ``vrf`` only when it is not
     ``None`` (``_seen_filters``); an address several rows or spellings name
-    is one pair. One query per table."""
-    filters = _seen_filters(group_ids, network, vrf)
+    is one pair. One query per table. Collectors store no VRF with an ARP
+    row: with ``interface_vrfs`` (``(host_id, interface_key)`` -> VRF) such
+    a row is in the VRF of the interface it was learned on."""
+    filters = _seen_filters(group_ids, network, vrf, days)
     texts: dict[tuple[str, str], None] = {}
+    columns = "a.vrf, a.ip_address" + ("" if interface_vrfs is None else ", a.host_id, a.interface_name")
     cursor = await db.execute(
-        "SELECT DISTINCT a.vrf, a.ip_address FROM arp_table a" + filters.arp.sql,  # nosec B608 - fixed fragments, placeholders only
+        f"SELECT DISTINCT {columns} FROM arp_table a" + filters.arp.sql,  # nosec B608 - fixed fragments, placeholders only
         filters.arp.params,
     )
+    keys: dict[str, str] = {}
     for row in rows_to_list(await cursor.fetchall()):
-        texts[(_vrf_of(row, "vrf"), str(row.get("ip_address") or ""))] = None
+        row_vrf = _vrf_of(row, "vrf")
+        if interface_vrfs is not None and not row_vrf:
+            name = str(row.get("interface_name") or "")
+            if name not in keys:
+                keys[name] = interface_key(name)
+            row_vrf = interface_vrfs.get((int(row["host_id"]), keys[name]), "")
+        texts[(row_vrf, str(row.get("ip_address") or ""))] = None
     if filters.lease is not None:
         cursor = await db.execute(
             "SELECT DISTINCT l.address FROM dhcp_leases l" + filters.lease.sql,  # nosec B608 - fixed fragments, placeholders only
@@ -456,7 +481,7 @@ async def get_meraki_client_location(org_ref: int, network_id: str, address: str
             + f" WHERE {_CLIENT_LIVE} AND c.org_ref = ? AND c.network_id = ? AND c.{column} = ?"
             + _CLIENT_NEWEST_FIRST
             + " LIMIT 1",
-            (_client_cutoff(), org_ref, network_id, str(addr)),
+            (_client_cutoff(SEEN_WINDOW_DAYS), org_ref, network_id, str(addr)),
         )
         rows = rows_to_list(await cursor.fetchall())
     finally:
@@ -3007,6 +3032,8 @@ async def list_ipam_allocation_records(
     prefix_subnets: list[str] | None = None,
     address: str | None = None,
     vrf_name: str | None = None,
+    provider: str | None = None,
+    allocated_before: datetime | None = None,
     scope_condition: tuple[str, tuple] = ("", ()),
     limit: int | None = None,
     offset: int = 0,
@@ -3015,8 +3042,9 @@ async def list_ipam_allocation_records(
     ``source_name`` (never ``metadata_json``), by address and id: those of
     the given ``prefix_subnets`` (``[]``: none), only ``address`` when it
     is given, only those of VRF ``vrf_name`` (``""``: no VRF), every one
-    when none is. ``scope_condition``: an object scope SQL condition on
-    alias ``a`` (``object_scope.sql_condition("ipam_allocation", ...)``).
+    when none is; only those of a source of ``provider``, and only those
+    recorded before ``allocated_before``, when given. ``scope_condition``:
+    an object scope SQL condition on alias ``a`` (``object_scope.sql_condition("ipam_allocation", ...)``).
     ``limit``/``offset`` page after every condition (not with
     ``prefix_subnets``)."""
     if prefix_subnets is not None and not prefix_subnets:
@@ -3031,6 +3059,13 @@ async def list_ipam_allocation_records(
     if vrf_name is not None:
         clauses.append("COALESCE(a.vrf_name, '') = ?")
         params.append(vrf_name)
+    if provider is not None:
+        clauses.append("s.provider = ?")
+        params.append(provider)
+    if allocated_before is not None:
+        older, older_params = _time_compare("a.discovered_at", "<", allocated_before)
+        clauses.append(older)
+        params.extend(older_params)
     if scope_condition[0]:
         clauses.append(scope_condition[0])
         params.extend(scope_condition[1])
@@ -3056,6 +3091,129 @@ async def list_ipam_allocation_records(
     finally:
         await db.close()
     return out
+
+
+# ── Allocations that may be free to reclaim ──────────────────────────────────
+# How far back each source of ``_seen_filters`` can answer:
+#   - arp_table: one row per device, VRF and address with its newest
+#     ``last_seen``; no age limit, a row goes only with its device.
+#   - meraki_clients: refreshed in place, until an admin runs the MAC tracking
+#     cleanup (``cleanup_stale_meraki_clients``, 30 days unless told another
+#     number), which records what it removed up to.
+#   - dhcp_leases and cloud_resources: only what the last sync or discovery of
+#     each server or account found (``SEEN_CURRENT_ONLY``). A lease that ended
+#     before it left no trace, whatever the window, so no limit in days could
+#     make up for that: callers are told instead.
+# So nothing is promised beyond the 30 days a cleanup keeps by default (one
+# that ran before Plexus recorded it is unknown), and less after a shorter one.
+SEEN_KEPT_DAYS = 30
+SEEN_CURRENT_ONLY = ("dhcp", "cloud")
+
+
+async def seen_days_kept() -> int:
+    """The longest window, in whole days, for which no sighting has been
+    pruned (at least 1)."""
+    from routes.db.meraki import CLIENTS_REMOVED_BEFORE
+
+    stored = await _dbcore.get_auth_setting(CLIENTS_REMOVED_BEFORE)
+    if not stored:
+        return SEEN_KEPT_DAYS
+    removed_before = datetime.strptime(stored["before"], _CLIENT_STAMP).replace(tzinfo=UTC)
+    return max(1, min(SEEN_KEPT_DAYS, (datetime.now(UTC) - removed_before).days))
+
+
+def _vrfs_by_address(pairs: Iterable[tuple[str, _Address]]) -> dict[_Address, set[str]]:
+    found: dict[_Address, set[str]] = {}
+    for vrf, addr in pairs:
+        found.setdefault(addr, set()).add(vrf)
+    return found
+
+
+def _may_be_in_vrf(vrf: str, vrfs: Iterable[str]) -> bool:
+    """Whether a record in one of ``vrfs`` may be the address of ``vrf``: a
+    blank VRF on either side is often one nobody recorded, so only two
+    different names keep them apart."""
+    return any(not vrf or not other or other == vrf for other in vrfs)
+
+
+async def list_reclaimable_allocations(days: int, *, scope_condition: tuple[str, tuple] = ("", ())) -> dict:
+    """``allocations``: the local allocations (the built-in source's)
+    recorded more than ``days`` days ago whose address no source saw in that
+    time (``_seen_filters``) and no inventory host or device interface has,
+    by address; and ``silent_subnets``, how many subnets of such allocations
+    were left out because nothing at all was seen in them (in their VRF):
+    there Plexus may simply not be looking. ``current_only``:
+    ``SEEN_CURRENT_ONLY``.
+
+    ``scope_condition`` (as for ``list_ipam_allocation_records``) picks the
+    allocations listed. They are judged by every device and sighting, in
+    scope or not: an address in use elsewhere must not look free."""
+    candidates = await list_ipam_allocation_records(
+        provider="plexus", allocated_before=_days_ago(days), scope_condition=scope_condition
+    )
+    if not candidates:
+        return {"allocations": [], "silent_subnets": 0, "current_only": list(SEEN_CURRENT_ONLY)}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT host_id, interface, address, vrf_name FROM interface_addresses")
+        interfaces = rows_to_list(await cursor.fetchall())
+        cursor = await db.execute(
+            "SELECT ip_address, vrf_name FROM hosts WHERE ip_address != '' AND ip_address IS NOT NULL"
+        )
+        hosts = rows_to_list(await cursor.fetchall())
+        # The other addresses of a device, learned over SNMP: all there is of
+        # one without a stored configuration. They have no VRF.
+        cursor = await db.execute("SELECT ip_address FROM host_ip_aliases")
+        hosts += rows_to_list(await cursor.fetchall())
+        interface_vrfs = {(int(r["host_id"]), interface_key(str(r["interface"]))): _vrf_of(r) for r in interfaces}
+        seen_pairs = await _seen_addresses(db, days=days, interface_vrfs=interface_vrfs)
+    finally:
+        await db.close()
+    taken = [*seen_pairs]
+    for row, column in [*((r, "address") for r in interfaces), *((r, "ip_address") for r in hosts)]:
+        addr = _parse_address(str(row.get(column) or "").strip().split("/")[0])
+        if addr is not None:
+            taken.append((_vrf_of(row), addr))
+    in_use = _vrfs_by_address(taken)
+    seen = _SeenIndex(seen_pairs)
+
+    silent: dict[tuple[_Network, str], bool] = {}
+    found: list[tuple[tuple[int, int], dict]] = []
+    for row in candidates:
+        addr = _parse_address(row.get("address"))
+        if addr is None:
+            continue
+        vrf = _vrf_of(row)
+        if _may_be_in_vrf(vrf, in_use.get(addr, ())):
+            continue
+        # A row without a usable subnet is judged by the one guessed for it.
+        net = _network_of(row.get("prefix_subnet")) or ipaddress.ip_network(_guess_subnet(addr))
+        if (net, vrf) not in silent:
+            first, last = int(net.network_address), int(net.broadcast_address)
+            silent[(net, vrf)] = not seen.within(net.version, first, last, vrf)
+        if silent[(net, vrf)]:
+            continue
+        found.append(
+            (
+                (addr.version, int(addr)),
+                {
+                    "id": row["id"],
+                    "address": str(addr),
+                    "subnet": str(net),
+                    "vrf_name": vrf,
+                    "hostname": row.get("dns_name") or "",
+                    "description": row.get("description") or "",
+                    "tenant_id": row.get("tenant_id"),
+                    "allocated_at": utc_text(row.get("discovered_at")),
+                },
+            )
+        )
+    found.sort(key=lambda item: (item[0], item[1]["vrf_name"], item[1]["id"]))
+    return {
+        "allocations": [item for _key, item in found],
+        "silent_subnets": sum(silent.values()),
+        "current_only": list(SEEN_CURRENT_ONLY),
+    }
 
 
 async def get_ipam_allocation(allocation_id: int) -> dict | None:

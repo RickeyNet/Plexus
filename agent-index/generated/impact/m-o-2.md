@@ -71,7 +71,7 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg`
   - `netcontrol/routes/path_details.py:_end_access` uses `get_meraki_client_location`
   - `netcontrol/routes/wireless.py:wireless_clients` uses `search_meraki_clients` · `GET /api/monitoring/wireless/clients` ← `api/wireless.ts:useWirelessClients`
-- Candidate tests: `tests/test_meraki_topology.py`, `tests/test_ipam_seen.py`, `tests/test_endpoint_tracking.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_path_trace_paths.py`, `tests/test_ap_planner.py` (+32)
+- Candidate tests: `tests/test_meraki_topology.py`, `tests/test_ipam_seen.py`, `tests/test_endpoint_tracking.py`, `tests/test_ipam_reclaimable.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_path_trace_paths.py` (+33)
 
 ## `meraki_compliance_assignments`
 
@@ -120,7 +120,7 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
   - (+9 files)
 - Routes (21): `GET /api/compliance/meraki/assignments`, `DELETE /api/compliance/meraki/assignments/{assignment_id}`, `PUT /api/compliance/meraki/assignments/{assignment_id}`, `POST /api/compliance/meraki/assignments/{assignment_id}/scan-now`, `GET /api/compliance/meraki/export`, `GET /api/compliance/meraki/orgs` (+15)
 - Requested by (22): `api/apPlanner.ts:apPlannerApi.merakiNetworks`, `api/apPlanner.ts:useMerakiFloorNetworks`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useDeleteMerakiAssignment`, `api/compliance.ts:useDeleteMerakiResult`, `api/compliance.ts:useMerakiAssignments` (+16)
-- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_schedule.py`, `tests/test_ap_planner.py`, `tests/test_aws_topology.py` (+39)
+- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_schedule.py`, `tests/test_ap_planner.py`, `tests/test_aws_topology.py` (+40)
 
 ## `meraki_topology_snapshots`
 
