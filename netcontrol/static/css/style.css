@@ -8345,9 +8345,10 @@ code {
 
 /* Instruction set card on a phone: the title column had a zero flex basis, so the four
    action buttons took the whole row and the title was squeezed under them; give the title a
-   basis so the buttons wrap below it. */
+   basis so the buttons wrap below it. The title column carries a class so the rule does not
+   depend on the card's inline styles (which still set flex, hence !important). */
 @media (max-width: 640px) {
-  [data-ui="next"] .card-sm > div[style*="justify-content: space-between"] > div[style*="min-width: 0"] {
+  [data-ui="next"] .card-sm .template-card-title {
     flex: 1 1 12rem !important;
   }
 }
