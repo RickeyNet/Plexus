@@ -262,8 +262,11 @@ two places.
 The platform's own report wins: where it says whether a site advertises a
 range into the VPN (a Meraki network's site-to-site VPN settings), that is
 the range's reach, whatever a rule says. A **reach rule** fills in where the
-platform says nothing: firewall ranges, VPN address pools, and sites whose
-VPN settings were not collected.
+platform says nothing: firewall ranges, VPN address pools, sites whose VPN
+settings were not collected, and cloud networks (VPCs and VNets), whose
+reach no cloud account reports. A site range that overlaps a VPC or VNet is
+**Overlap** until a rule sets the network's reach (and the site's, when the
+platform does not report it).
 
 For a Meraki network the reach comes from its site-to-site VPN, hub or
 spoke alike: the local networks of its VPN settings, each in or out of the
@@ -289,8 +292,8 @@ while it is unknown), and the count of each reach for a range several
 hold. **Reach** above the list keeps the subnets of one reach (see
 [Filter the list](#filter-the-list)).
 
-A rule names a subnet, **Every site** or one site, and the reach (**Local**
-or **Routed**):
+A rule names a subnet, **Every site**, one site or one cloud network, and
+the reach (**Local** or **Routed**):
 
 - A rule covers its subnet and every range inside it, so one rule on the
   template's larger range (`192.0.2.0/24`) covers every VLAN in it
@@ -298,7 +301,12 @@ or **Routed**):
 - A rule for every site is the template default; a rule naming a site is
   that site's exception. Of the rules that cover a range, one naming the
   site wins over one for every site, then the one with the most specific
-  subnet.
+  subnet. A cloud network counts as a site here, so a rule for every site
+  covers its ranges too.
+- A rule for a cloud network covers the network's own ranges inside its
+  subnet: to set the reach of the VNet `198.51.100.0/24`, name that range
+  or a larger one, not one of its subnets. (A GCP network's ranges are
+  those of its subnets.)
 - One rule per subnet and site.
 
 For example, `192.0.2.0/24` **Local** for every site and `192.0.2.64/26`
@@ -311,18 +319,19 @@ note. An admin selects **Add reach rule** and enters:
 - **Subnet**: a network in CIDR form. Host bits are dropped
   (`192.0.2.5/24` is saved as `192.0.2.0/24`); one address (a `/32` or
   `/128`) is refused.
-- **Site**: **Every site**, or a site of the latest Topology collections
-  (Meraki networks, Cato sites, firewalls ...). The rule keeps the site's
-  name from when it was saved, and a site that leaves the collections keeps
-  its rules.
+- **Site**: **Every site**, a site of the latest Topology collections
+  (Meraki networks, Cato sites, firewalls ...), or, under **Cloud
+  networks**, a VPC or VNet of the latest cloud discoveries, with its
+  account's name. The rule keeps the name from when it was saved, and a site
+  or network that is no longer listed keeps its rules.
 - **Reach**: **Local** or **Routed**.
 - **Note** (optional).
 
 **Edit** changes a rule; **Delete** asks first, naming the rule. Seeing the
 rules needs the `ipam` feature; adding, changing and deleting them needs an
 admin. An account limited to selected inventory groups sees only the rules
-for every site: topology sites belong to no inventory group, and the subnet
-list leaves their subnets out for such an account too.
+for every site: topology sites and cloud networks belong to no inventory
+group, and the subnet list leaves their subnets out for such an account too.
 
 ### Edit a subnet
 
@@ -1593,8 +1602,8 @@ POST /api/ipam/reach-rules
 }
 ```
 
-`site_key` is a site's key from `/api/ipam/reach-rules/sites`, or empty
-(left out) for every site; `site_label` is the name shown for it (left out:
+`site_key` is a key from `/api/ipam/reach-rules/sites` (a site's, or a cloud
+network's, which starts `cloud:`), or empty (left out) for every site; `site_label` is the name shown for it (left out:
 the site's current name). `reach` is `routed` or `local`. The subnet is
 saved in canonical form (host bits dropped). Create answers `201` with the
 rule, update (every field again) the rule, delete `{"ok": true}`. A subnet

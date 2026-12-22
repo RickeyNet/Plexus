@@ -43,6 +43,7 @@ from routes.db.network_objects import ensure_vrfs
 __all__ = [
     "find_subnet_overlaps",
     "get_ipam_overview",
+    "list_ipam_cloud_networks",
     "get_ipam_subnet_detail",
     "get_seen_addresses",
     "get_meraki_client_location",
@@ -906,6 +907,54 @@ def _cloud_network_uid(provider: str, metadata: Mapping[str, Any]) -> str:
     return f"{prefix}{network_id}" if network_id else ""
 
 
+def _cloud_network_owner(row: Mapping[str, Any]) -> tuple[str, str] | None:
+    """The owner key and name of the cloud network whose ranges a
+    ``cloud_resources`` row gives: the network itself (a VPC, a VNet), or,
+    for a subnet of a provider whose networks have no range of their own
+    (GCP), the subnet's network. ``None`` for any other row."""
+    resource_type = str(row.get("resource_type") or "").lower()
+    provider = str(row.get("provider") or "")
+    if resource_type in _CLOUD_CONTAINER_TYPES:
+        name = str(row.get("name") or row.get("resource_uid") or "").strip()
+        return ipam_reach.cloud_owner_key(provider, str(row.get("resource_uid") or name)), name
+    if resource_type != "subnet" or provider not in _CLOUD_SUBNETS_HOLD_RANGES:
+        return None
+    metadata = _row_metadata(row)
+    network_uid = _cloud_network_uid(provider, metadata)
+    if not network_uid:
+        return None
+    name = str(metadata.get("network_name") or network_uid.rsplit(":", 1)[-1])
+    return ipam_reach.cloud_owner_key(provider, network_uid), name
+
+
+async def list_ipam_cloud_networks() -> list[dict[str, str]]:
+    """The cloud networks (VPCs, VNets) the overlap check of the overview
+    holds ranges for, each once: ``owner_key``, ``name``, ``provider`` and
+    ``account_name``. What a reach rule may name."""
+    db = await _dbcore.get_db()
+    try:
+        rows = await _cloud_subnet_resources(db)
+    finally:
+        await db.close()
+    networks: dict[str, dict[str, str]] = {}
+    for row in rows:
+        owner = _cloud_network_owner(row)
+        cidr = str(row.get("cidr") or "").strip()
+        if owner is None or _network_of(cidr) is None or not _cloud_ranges(cidr, _row_metadata(row)):
+            continue
+        key, name = owner
+        networks.setdefault(
+            key,
+            {
+                "owner_key": key,
+                "name": name,
+                "provider": str(row.get("provider") or ""),
+                "account_name": str(row.get("account_name") or ""),
+            },
+        )
+    return list(networks.values())
+
+
 class _CloudNetworks:
     """The cloud networks (VPCs, VNets) of the overlap check by owner key,
     each with its ranges and its subnets, and the ranges every owner holds
@@ -1461,7 +1510,7 @@ async def get_ipam_overview(
                         cloud_providers.setdefault(k, set()).add(provider)
                 account = str(row.get("account_name") or "")
                 if resource_type in _CLOUD_CONTAINER_TYPES:
-                    owner = ipam_reach.cloud_owner_key(provider, str(row.get("resource_uid") or name))
+                    owner, _ = _cloud_network_owner(row)
                     if provider in _CLOUD_NETWORK_OF_SUBNET and provider not in _CLOUD_SUBNETS_HOLD_RANGES:
                         cloud_networks.setdefault(owner, {"ranges": [], "subnets": []})["ranges"].extend(ranges)
                     owned_ranges.extend(
@@ -1474,7 +1523,7 @@ async def get_ipam_overview(
                         # The network has no range of its own: it holds the
                         # ranges of its subnets (a GCP subnet's primary and
                         # secondary ranges).
-                        network_name = str(metadata.get("network_name") or network_uid.rsplit(":", 1)[-1])
+                        _, network_name = _cloud_network_owner(row)
                         cloud_networks.setdefault(owner, {"ranges": [], "subnets": []})["ranges"].extend(ranges)
                         owned_ranges.extend(_cloud_held_ranges(ranges, owner, network_name, account, provider, "vpc"))
             for owner, ranges, name in subnets_of_networks:

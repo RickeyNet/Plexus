@@ -41,7 +41,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 - `OverlapsCard.tsx`: The Overlapping Ranges panel of the IPAM page: range groups, nested ranges, shared local ranges and the site ranges inside cloud networks.
 - `PossiblyUnused.tsx`: Local allocations not seen for a while; admins remove them one at a time.
 - `PrefixEditForm.tsx`: Edits the description, site and VLAN of a Plexus subnet.
-- `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site, for the sources that do not report…
+- `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site or cloud network, for the sources th…
 - `ReconcileCard.tsx`: exports ReconcileCard
 - `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
 - `SourcesCard.tsx`: exports SourcesCard
