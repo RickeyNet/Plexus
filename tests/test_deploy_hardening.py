@@ -527,6 +527,17 @@ def test_postgres_settings_are_sized_and_overridable():
         assert settings[name] == f"${{{var}:-{default}}}", name
         assert _default(settings[name]) == default
         assert var in env_example, var
+    # The container memory limits follow the same rule: one default in both files.
+    services = yaml.safe_load(_read(ROOT / "docker-compose.yml"))["services"]
+    limits = {
+        "plexus": ("PLEXUS_APP_MEMORY_LIMIT", "3g"),
+        "postgres": ("POSTGRES_MEMORY_LIMIT", "2g"),
+        "nginx": ("NGINX_MEMORY_LIMIT", "256m"),
+    }
+    for service, (var, default) in limits.items():
+        value = services[service]["deploy"]["resources"]["limits"]["memory"]
+        assert value == f"${{{var}:-{default}}}", service
+        assert re.search(rf"^#?\s*{var}={re.escape(default)}\s*$", env_example, re.M), var
     # max_connections stays at the Postgres default the app pool is sized for.
     assert "max_connections" not in " ".join(command)
     assert postgres["image"].startswith("postgres:16-alpine@sha256:")

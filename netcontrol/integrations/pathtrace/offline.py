@@ -52,6 +52,7 @@ MODULES = (
     "netcontrol/integrations/link_metrics.py",
     "netcontrol/integrations/meraki/__init__.py",
     "netcontrol/integrations/meraki/dhcp_subnets.py",
+    "netcontrol/integrations/meraki/firmware.py",
     "netcontrol/integrations/meraki/forwarding.py",
     "netcontrol/integrations/meraki/normalize.py",
     "netcontrol/integrations/meraki/radios.py",
@@ -66,6 +67,9 @@ MODULES = (
     "netcontrol/integrations/pathtrace/policy_routes.py",
     "netcontrol/integrations/pathtrace/ports.py",
     "netcontrol/integrations/pathtrace/services.py",
+    "netcontrol/integrations/provider_keys.py",
+    "netcontrol/integrations/software/__init__.py",
+    "netcontrol/integrations/software/versions.py",
     "netcontrol/integrations/traffic.py",
     "netcontrol/prefix_index.py",
 )

@@ -34,6 +34,18 @@ export function liveStreamStatus(state: LiveStreamState): {
   }
 }
 
+/** Whether a campaign's devices wait for Commit after the reload: the
+ * stored option, or for a campaign saved before it existed, the retired
+ * "Verify upgrade after reboot" turned off (the server reads it the same
+ * way). */
+export function holdBeforeCommit(options: {
+  hold_before_commit?: boolean;
+  verify_upgrade?: boolean;
+}): boolean {
+  if (typeof options.hold_before_commit === 'boolean') return options.hold_before_commit;
+  return options.verify_upgrade === false;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -90,6 +102,19 @@ export function isUpsCampaign(
   return images.length > 0 && images.every(isUpsFirmwareFile);
 }
 
+// The Firmware (CPLD) column and step show only when the campaign has a
+// device the step applies to. A UPS campaign never shows it. An answer
+// without the cpld_applies field (an older server) keeps showing it.
+export function campaignShowsCpld(
+  devices: { cpld_applies?: boolean | null }[],
+  ups: boolean,
+): boolean {
+  if (ups) return false;
+  if (!devices.some((d) => d.cpld_applies !== undefined && d.cpld_applies !== null)) return true;
+  // null = not known yet (model not read), so the step may still apply.
+  return devices.some((d) => d.cpld_applies !== false);
+}
+
 export interface UpgradeStepCopy {
   prestage: string;
   transfer: string;
@@ -142,7 +167,8 @@ export type UpgradePhase =
   | 'activate'
   | 'verify'
   | 'verify_prestage'
-  | 'cpld';
+  | 'cpld'
+  | 'commit';
 
 export function phaseLabel(phase: UpgradePhase | string): string {
   const labels: Record<string, string> = {
@@ -153,6 +179,7 @@ export function phaseLabel(phase: UpgradePhase | string): string {
     // Phase key kept for stored history; it is the read-only status check.
     verify_prestage: 'Check Status',
     cpld: 'Firmware (CPLD)',
+    commit: 'Commit',
   };
   return (
     labels[phase] ||
@@ -257,4 +284,115 @@ export function phaseStatusLabel(status: string): string {
 // Whether a per-device phase status counts towards the step's done total.
 export function phaseStatusDone(status: string | null | undefined): boolean {
   return status === 'completed' || status === 'skipped';
+}
+
+// ── Hold before commit ─────────────────────────────────────────────────────
+
+/** A device Activate held: reloaded and checked, waiting for an operator's Commit. */
+export function isAwaitingCommit(device: { phase?: string | null }): boolean {
+  return device.phase === 'awaiting_commit';
+}
+
+/** Why a device's state comparison did not pass (stored as JSON text or a list). */
+export function stateReasons(value: string[] | string | null | undefined): string[] {
+  if (Array.isArray(value)) return value.filter((r) => typeof r === 'string' && r);
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((r): r is string => typeof r === 'string' && r !== '') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Whether Commit needs an override reason: anything but a passed comparison, including one never made. */
+export function commitNeedsOverride(device: { state_verdict?: string | null }): boolean {
+  return device.state_verdict !== 'passed';
+}
+
+export const OVERRIDE_REASON_MIN = 10;
+export const OVERRIDE_REASON_MAX = 500;
+
+/** What is wrong with a typed override reason, or undefined when it is fine (the server counts it trimmed). */
+export function overrideReasonError(text: string): string | undefined {
+  const n = text.trim().length;
+  if (n < OVERRIDE_REASON_MIN) return `Give a reason of at least ${OVERRIDE_REASON_MIN} characters.`;
+  if (n > OVERRIDE_REASON_MAX) return `Keep the reason to ${OVERRIDE_REASON_MAX} characters or fewer.`;
+  return undefined;
+}
+
+export interface CommitPlan {
+  /** Devices to send. */
+  ids: number[];
+  /** The ones whose comparison did not pass, with their reasons. */
+  failed: { id: number; reasons: string[] }[];
+  /** The dialog asks for a reason and its button reads "Commit anyway". */
+  needsOverride: boolean;
+}
+
+/** What a Commit click covers: the given devices, or every device waiting, keeping only those still waiting. */
+export function planCommit(
+  devices: {
+    id: number;
+    phase?: string | null;
+    state_verdict?: string | null;
+    state_reasons?: string[] | string | null;
+  }[],
+  onlyIds?: number[],
+): CommitPlan {
+  const wanted = onlyIds ? new Set(onlyIds) : null;
+  const waiting = devices.filter((d) => isAwaitingCommit(d) && (!wanted || wanted.has(d.id)));
+  const failed = waiting
+    .filter(commitNeedsOverride)
+    .map((d) => ({ id: d.id, reasons: stateReasons(d.state_reasons) }));
+  return { ids: waiting.map((d) => d.id), failed, needsOverride: failed.length > 0 };
+}
+
+export interface CommitWait {
+  text: string;
+  tone: 'neutral' | 'warning' | 'danger';
+}
+
+const WARN_WITHIN_MS = 30 * 60 * 1000;
+
+function clock(date: Date): string {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** "1 h 52 min", "35 min", "under 1 min". */
+export function formatTimeLeft(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'under 1 min';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+
+/**
+ * What a held row says about the switch's auto-abort timer. `deadline` is
+ * when the switch rolls back (a backend timestamp), `readAt` when it was
+ * read; with no deadline the stored timer text is shown.
+ */
+export function commitWaitText(
+  deadline: string | null | undefined,
+  readAt: string | null | undefined,
+  storedText: string | null | undefined,
+  now: number,
+): CommitWait {
+  const end = parseBackendDate(deadline);
+  if (!end) {
+    return { text: storedText?.trim() || 'The auto-abort time is not known. Use Read timer.', tone: 'neutral' };
+  }
+  const left = end.getTime() - now;
+  if (left <= 0) {
+    return {
+      text: 'The auto-abort time has passed: the switch has probably rolled back. Run Verify to read it.',
+      tone: 'danger',
+    };
+  }
+  const read = parseBackendDate(readAt);
+  return {
+    text: `Rolls back at ${clock(end)} (in ${formatTimeLeft(left)})${read ? `, read at ${clock(read)}` : ''}`,
+    tone: left < WARN_WITHIN_MS ? 'warning' : 'neutral',
+  };
 }

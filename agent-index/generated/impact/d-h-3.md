@@ -142,7 +142,7 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/geolocation.py:delete_geo_site_api` uses `list_geo_floor_image_files` · `DELETE /api/geo/sites/{site_id}` ← `api/organization.ts:useDeleteSite`
   - `netcontrol/routes/geolocation.py:get_geo_site_api` uses `list_geo_floors` · `GET /api/geo/sites/{site_id}` ← `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useGeoSite`
   - `netcontrol/routes/geolocation.py:update_floor_plan_api` uses `update_geo_floor_plan` · `PUT /api/geo/floors/{floor_id}/plans/{plan_id}` ← `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+4)
-- Candidate tests: `tests/test_geolocation.py`, `tests/test_ap_planner.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_body_limit.py`
+- Candidate tests: `tests/test_geolocation.py`, `tests/test_ap_planner.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_body_limit.py`, `tests/test_device_state_areas.py`
 
 ## `geo_floors`
 

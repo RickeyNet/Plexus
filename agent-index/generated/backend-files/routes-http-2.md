@@ -6,6 +6,7 @@
 
 ## netcontrol/routes/ (continued)
 
+- `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
 - `source_status.py`: Status-only reads of the topology sources.
 - `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
 - `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").

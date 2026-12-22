@@ -36,7 +36,9 @@
 
 - `__init__.py`: Software version tracking: version parsing, platform classification, advisory matching and the Cisco PSIRT openVuln client.
 - `cve_enrichment.py`: CVE enrichment of software advisories - NVD scores and the CISA KEV flag.
+- `firmware_findings.py`: Firmware status findings of a device, as generated advisories, with no I/O.
 - `lifecycle.py`: Software end of life: the release series of a version and whether that series still gets security fixes, with no I/O.
+- `meraki_advisories.py`: Meraki advisories: affected-version specifications per ``meraki-*`` platform.
 - `psirt.py`: Cisco PSIRT openVuln API client - paced, read-only.
 - `versions.py`: Software versions: parsing, ordering, platform classification and advisory matching.
 

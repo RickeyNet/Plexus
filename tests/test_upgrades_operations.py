@@ -398,3 +398,37 @@ async def test_resolve_campaign_credential_none_configured(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await upgrades._resolve_campaign_credential(None, "alice")
     assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_campaign_device_counts_treat_every_successful_ending_as_done() -> None:
+    campaign = await db_module.create_upgrade_campaign("c-counts", "", {}, {}, "admin")
+    endings = {
+        "verified-sw": {"verify_status": "completed", "phase": "verified"},
+        "completed-sw": {"verify_status": "completed", "phase": "completed"},
+        "cpld-skipped-sw": {
+            "verify_status": "completed",
+            "cpld_status": "skipped",
+            "phase": "cpld_not_applicable",
+        },
+        "failed-sw": {"verify_status": "failed", "phase": "failed"},
+        # Verified, but the firmware (CPLD) step failed: not done, counts as failed.
+        "cpld-failed-sw": {
+            "verify_status": "completed",
+            "cpld_status": "failed",
+            "phase": "verified",
+        },
+        # Verified, firmware (CPLD) step still running: neither done nor failed.
+        "cpld-running-sw": {
+            "verify_status": "completed",
+            "cpld_status": "running",
+            "phase": "verified",
+        },
+    }
+    for i, (name, fields) in enumerate(endings.items(), start=1):
+        dev_id = await db_module.add_upgrade_device(campaign, None, f"192.0.2.{i}", name)
+        await db_module.update_upgrade_device(dev_id, **fields)
+
+    counts = (await db_module.get_upgrade_device_counts())[campaign]
+
+    assert counts == {"device_count": 6, "devices_completed": 3, "devices_failed": 2}

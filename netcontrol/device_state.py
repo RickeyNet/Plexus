@@ -11,7 +11,8 @@ output into ``{area: {"status", "error", "count", "items"}}`` for ``AREAS``:
   usable, ``error`` says why); ``absent`` (the platform has no such table).
 * ``items``: what is compared, a text per name: a route's protocol and next
   hops, a neighbor's state, an interface's state. ``None`` where only the
-  count is kept: MAC and ARP, and a route table of more than ``MAX_ROUTES``.
+  count is kept: MAC and ARP, and a route table or any other table area of more
+  than ``MAX_ROUTES`` items (a switch with hundreds of VLANs on many trunks).
 
 Ages, timers, metrics and prefix counts are left out: they differ between
 any two reads of a network nothing happened to.
@@ -26,11 +27,13 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
+from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.integrations.pathtrace.inventory import parse_route_table
 from netcontrol.integrations.pathtrace.route_tables import route_entry
@@ -44,7 +47,26 @@ AREAS: dict[str, str] = {
     "interfaces": "Interfaces",
     "mac": "MAC addresses",
     "arp": "ARP entries",
+    "stp": "Spanning tree",
+    "trunks": "Trunks",
+    "port_channels": "Port-channels",
+    "modules": "Modules",
+    "stack": "Stack and redundancy",
+    "environment": "Power supplies and fans",
+    "cdp_lldp": "CDP and LLDP neighbors",
+    "fhrp": "HSRP and VRRP",
+    "vlans": "VLANs",
+    "poe": "PoE",
+    "err_disabled": "Err-disabled ports",
 }
+# The five areas every capture reads, and the eleven only a capture on demand
+# or an upgrade's snapshot reads: a deployment's capture keeps the five, so its
+# timing and its stored rule do not change.
+BASE_AREAS: tuple[str, ...] = ("routes", "neighbors", "interfaces", "mac", "arp")
+UPGRADE_AREAS: tuple[str, ...] = tuple(area for area in AREAS if area not in BASE_AREAS)
+ALL_AREAS: tuple[str, ...] = (*BASE_AREAS, *UPGRADE_AREAS)
+# Areas a deployment's rule can limit; the others are shown, not judged.
+_JUDGED = ("routes", "neighbors", "interfaces", "mac", "arp")
 _PROTOCOLS = {"bgp": "BGP", "ospf": "OSPF", "isis": "IS-IS", "eigrp": "EIGRP"}
 
 # A larger route table is compared by its size only.
@@ -70,6 +92,39 @@ class StateRule(BaseModel):
     routes_lost_pct: int | None = Field(default=10, ge=0, le=100)
     mac_drop_pct: int | None = Field(default=50, ge=0, le=100)
     arp_drop_pct: int | None = Field(default=50, ge=0, le=100)
+    # The switching areas: ``None`` (the default) leaves one unjudged, so a
+    # stored deployment rule judges exactly what it did before they existed.
+    stp_changes: int | None = Field(default=None, ge=0, le=10_000)
+    trunk_losses: int | None = Field(default=None, ge=0, le=10_000)
+    port_channel_losses: int | None = Field(default=None, ge=0, le=10_000)
+    modules_lost: int | None = Field(default=None, ge=0, le=10_000)
+    stack_losses: int | None = Field(default=None, ge=0, le=10_000)
+    environment_losses: int | None = Field(default=None, ge=0, le=10_000)
+    cdp_lldp_lost: int | None = Field(default=None, ge=0, le=10_000)
+    fhrp_losses: int | None = Field(default=None, ge=0, le=10_000)
+    vlans_lost: int | None = Field(default=None, ge=0, le=10_000)
+    poe_lost: int | None = Field(default=None, ge=0, le=10_000)
+    err_disabled_new: int | None = Field(default=None, ge=0, le=10_000)
+
+
+# What an upgrade accepts: every loss in the switching areas is something the
+# new release broke. A reload clears every MAC and ARP entry and quiet hosts
+# stay out of the tables for minutes, so those two are shown, not judged.
+UPGRADE_STATE_RULE = StateRule(
+    mac_drop_pct=None,
+    arp_drop_pct=None,
+    stp_changes=0,
+    trunk_losses=0,
+    port_channel_losses=0,
+    modules_lost=0,
+    stack_losses=0,
+    environment_losses=0,
+    cdp_lldp_lost=0,
+    fhrp_losses=0,
+    vlans_lost=0,
+    poe_lost=0,
+    err_disabled_new=0,
+)
 
 
 def stored_rule(text: str | None) -> StateRule:
@@ -93,15 +148,23 @@ def _route_table(device_type: str | None) -> RouteTableCommands | None:
         return None
 
 
-def first_commands(device_type: str | None) -> tuple[str, ...]:
-    """The commands of a capture but for the route table itself, its summary
-    first. Empty for a platform whose state is not read."""
+def _area_of(read: str) -> str:
+    return "neighbors" if read in _PROTOCOLS else read
+
+
+def first_commands(device_type: str | None, areas: Iterable[str] = ALL_AREAS) -> tuple[str, ...]:
+    """The commands of a capture of ``areas`` but for the route table itself,
+    its summary first. Empty for a platform whose state is not read."""
     reads = get_driver(device_type).show_commands.state
     if not reads:
         return ()
+    wanted = set(areas)
     table = _route_table(device_type)
-    summary = (table.summary,) if table and table.summary else ()
-    return (*summary, *(command for commands in reads.values() for command in commands))
+    summary = (table.summary,) if table and table.summary and "routes" in wanted else ()
+    return (
+        *summary,
+        *(command for read, commands in reads.items() if _area_of(read) in wanted for command in commands),
+    )
 
 
 def _neighbor_reads(device_type: str | None, protocol: str) -> dict[str, tuple[str, ...]]:
@@ -423,17 +486,321 @@ def _entries(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tu
     return _area("ok", count=count)
 
 
-def parse_state(device_type: str | None, outputs: dict[str, tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    """The state of a device from ``{command: (output, error type)}``."""
+def _tables(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]], parse) -> dict[str, Any]:
+    """An area read from tables the commands print: ``parse`` turns one
+    answer into items. A command the device refuses is skipped; every one
+    refused: the platform has no such table."""
+    if not reads.get(read):
+        return _area("absent")
+    items: dict[str, str] = {}
+    answered = 0
+    for command in reads[read]:
+        text, error = outputs.get(command, ("", "NotRead"))
+        if error:
+            return _unread(error)
+        if not command_rejected(text):
+            answered += 1
+            items.update(parse(text))
+    if not answered:
+        return _area("absent")
+    # A table too large to store item by item is compared by its size only.
+    return _area("ok", count=len(items)) if len(items) > MAX_ROUTES else _area("ok", items=items)
+
+
+_STP_ROOT = re.compile(
+    r"^(?P<vlan>(?:VLAN|MST)\d+)\s+(?P<prio>\d+)\s+(?P<mac>[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})"
+    r"(?:\s+\d+){4}(?:\s+(?P<port>\S+))?\s*$",
+    re.IGNORECASE,
+)
+_STP_HEADING = re.compile(r"^(?P<vlan>(?:VLAN|MST)\d+)\s*$", re.IGNORECASE)
+_STP_PORT = re.compile(
+    r"^(?P<name>\S+)\s+(?P<role>Root|Desg|Altn|Back|Mstr|Boun)\s+(?P<state>FWD|BLK|BKN|LRN|LIS|DIS)\*?\s",
+    re.IGNORECASE,
+)
+
+
+def _stp(text: str) -> dict[str, str]:
+    """The root of each VLAN (``show spanning-tree root``) and the role and
+    state of each port (``show spanning-tree``). Costs, priorities, timers
+    and the port type are left out."""
+    items: dict[str, str] = {}
+    vlan = ""
+    for line in text.splitlines():
+        root = _STP_ROOT.match(line.strip())
+        if root:
+            items[f"{root['vlan'].upper()} root"] = f"{root['prio']} {root['mac'].lower()} via {root['port'] or '-'}"
+            continue
+        heading = _STP_HEADING.match(line.strip())
+        if heading:
+            vlan = heading["vlan"].upper()
+            continue
+        port = _STP_PORT.match(line)
+        if port and vlan:
+            items[f"{vlan} {port['name']}"] = f"{port['role'].capitalize()} {port['state'].upper()}"
+    return items
+
+
+def _vlan_ranges(text: str) -> str:
+    """A VLAN list as ranges in order (``1,3,2`` is ``1-3``); ``none`` when
+    it holds nothing."""
+    ids: set[int] = set()
+    for part in text.replace(" ", "").split(","):
+        low, _, high = part.partition("-")
+        if low.isdigit() and (not high or high.isdigit()):
+            ids.update(range(int(low), int(high or low) + 1))
+    spans: list[list[int]] = []
+    for vlan in sorted(ids):
+        if spans and vlan == spans[-1][1] + 1:
+            spans[-1][1] = vlan
+        else:
+            spans.append([vlan, vlan])
+    return ",".join(str(low) if low == high else f"{low}-{high}" for low, high in spans) or "none"
+
+
+_TRUNK_HEADS = {
+    "Mode": "modes",
+    "Vlans allowed on trunk": "allowed",
+    "Vlans allowed and active": "active",
+    "Vlans in spanning tree forwarding": "fwd",
+}
+
+
+def _trunks(text: str) -> dict[str, str]:
+    """The trunks of ``show interfaces trunk``: its four tables joined per
+    port. The encapsulation column is left out. A long VLAN list continues
+    on the next line."""
+    tables: dict[str, dict[str, str]] = {"modes": {}, "allowed": {}, "active": {}, "fwd": {}}
+    table, port = "", ""
+    for line in text.splitlines():
+        words = line.split()
+        if not words:
+            port = ""
+            continue
+        if words[0] == "Port":
+            heading = " ".join(words[1:])
+            table = next((name for head, name in _TRUNK_HEADS.items() if heading.startswith(head)), "")
+            port = ""
+        elif not table:
+            continue
+        elif line[0].isspace() and port and table != "modes":
+            tables[table][port] += "," + "".join(words)
+        elif table == "modes" and len(words) >= 5:
+            port = words[0]
+            tables["modes"][port] = f"{words[1]} {words[3]} native {words[4]}"
+        elif table != "modes" and len(words) >= 2:
+            port = words[0]
+            tables[table][port] = "".join(words[1:])
+    return {
+        name: f"{mode} allowed {_vlan_ranges(tables['allowed'].get(name, ''))}"
+        f" active {_vlan_ranges(tables['active'].get(name, ''))} fwd {_vlan_ranges(tables['fwd'].get(name, ''))}"
+        for name, mode in tables["modes"].items()
+    }
+
+
+_CHANNEL = re.compile(r"^\s*\d+\s+(?P<name>Po\d+)\((?P<flags>\w+)\)\s*(?P<rest>.*)$", re.IGNORECASE)
+_MEMBER = re.compile(r"(\S+)\((\w+)\)")
+
+
+def _port_channels(text: str) -> dict[str, str]:
+    """The port-channels of ``show etherchannel summary``: bundle flags,
+    protocol and each member with its flags. The group number is left out;
+    a long member list continues on the next line."""
+    items: dict[str, tuple[str, str, list[str]]] = {}
+    current = ""
+    for line in text.splitlines():
+        found = _CHANNEL.match(line)
+        if found:
+            current = found["name"].capitalize()
+            rest = found["rest"].split(None, 1)
+            protocol = rest[0] if rest and "(" not in rest[0] else "-"
+            members = rest[1] if protocol != "-" and len(rest) > 1 else (found["rest"] if protocol == "-" else "")
+            items[current] = (found["flags"], protocol, [f"{n}({f})" for n, f in _MEMBER.findall(members)])
+        elif current and line[:1].isspace() and _MEMBER.search(line) and not line.strip().startswith("-"):
+            items[current][2].extend(f"{n}({f})" for n, f in _MEMBER.findall(line))
+    return {name: " ".join((flags, protocol, *sorted(members))) for name, (flags, protocol, members) in items.items()}
+
+
+def _modules(text: str) -> dict[str, str]:
+    """The modules of ``show module``, read by the IOS-XE driver's own
+    parser: model and status per slot (``switch 2 slot 3`` in a StackWise
+    Virtual pair). Uptimes, MAC ranges and software versions are left out."""
+    items: dict[str, str] = {}
+    for module in get_driver("cisco_xe").parse_module_state(text).get("modules", []):
+        name = f"slot {module['slot']}"
+        if module["chassis"] is not None:
+            name = f"switch {module['chassis']} {name}"
+        value = f"{module['model'] or '-'} {module['status'] or '-'}"
+        # An in-chassis standby supervisor idles as Provisioned; the role
+        # rides along so the loss check can tell that from a fault.
+        if str(module.get("role") or "").startswith("inchassis"):
+            value += f" {module['role']}"
+        items[name] = value
+    return items
+
+
+def _stack(text: str) -> dict[str, str]:
+    """The stack members of ``show switch`` (their state; which one is
+    Active moves on a reload) and the operating mode and peer state of
+    ``show redundancy``."""
+    items = {f"switch {number}": state for number, state in parse_stack_members(text).items()}
+    redundancy = get_driver("cisco_xe").parse_redundancy_state(text)
+    if redundancy["operating_mode"] or redundancy["peer_state"]:
+        items["redundancy"] = f"{redundancy['operating_mode'] or '-'} {(redundancy['peer_state'] or '-').upper()}"
+    return items
+
+
+_PS_NAME = re.compile(r"^PS\d+$", re.IGNORECASE)
+_FAN_LINE = re.compile(r"^(?P<name>(?:Switch\s+\d+\s+)?FAN\b.*?)\s+is\s+(?P<status>.+?)\s*$", re.IGNORECASE)
+_FAN_TRAY = re.compile(r"^(FM\d+)\s+(\S.*?)\s*$", re.IGNORECASE)
+
+
+def _environment(text: str) -> dict[str, str]:
+    """Power supplies and fans from ``show environment`` (classic IOS),
+    ``show environment status`` (a modular chassis) and ``show environment
+    all`` (a stackable): a status word each. Temperatures, watts, RPM and
+    voltages are left out."""
+    items: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        columns = re.split(r"\s{2,}", line)
+        fan = _FAN_LINE.match(" ".join(line.split()))
+        tray = _FAN_TRAY.match(line)
+        if fan:
+            items[fan["name"].lower()] = fan["status"].lower()
+        elif tray:
+            items[f"fan {tray[1].upper()}"] = tray[2].lower()
+        elif _PS_NAME.match(columns[0]) and len(columns) >= 5:  # PS1  model  ac  3200 W  active  good  good
+            if columns[4].lower() != "n.a.":
+                items[columns[0].upper()] = columns[4].lower()
+        elif re.match(r"^\d+[A-Z]$", columns[0]) and len(columns) >= 4:  # 1A  PWR-C1-715WAC  serial  OK  Good ...
+            items[f"PS {columns[0]}"] = columns[3].lower()
+    return items
+
+
+_SHORT_NAME = re.compile(r"^([A-Za-z]{2})[A-Za-z-]*\s?(\d[\d/.:]*)$")
+_CAPABILITIES = re.compile(r"^(?:[A-Z](?:,[A-Z])*|-)$")
+
+
+def _short_name(name: str) -> str:
+    """An interface as ``show interfaces trunk`` spells it: ``Gig 1/0/48``
+    and ``GigabitEthernet1/0/48`` are ``Gi1/0/48``."""
+    found = _SHORT_NAME.match(name)
+    return f"{found[1].capitalize()}{found[2]}" if found else name
+
+
+def _layer2_neighbors(text: str) -> dict[str, str]:
+    """The neighbors of ``show cdp neighbors`` and ``show lldp neighbors``:
+    the neighbor's device ID (without its domain) and port for each local
+    port. Holdtimes, capabilities and the neighbor's platform are left out;
+    a device ID too long for its column is printed alone on the line before."""
+    protocol = "cdp" if "Local Intrfce" in text else "lldp" if "Local Intf" in text else ""
+    found: dict[str, list[str]] = {}
+    device = ""
+    for raw in text.splitlines():
+        tokens = re.sub(r"\b([A-Za-z]{2,})\s(\d+(?:/\d+)+)", r"\1\2", raw).split()
+        at = next(
+            (
+                i
+                for i in range(1, len(tokens))
+                if tokens[i].isdigit() and re.match(r"[A-Za-z]+\d+[\d/.:]*$", tokens[i - 1])
+            ),
+            0,
+        )
+        if not protocol or not tokens or raw.startswith(("Device ID", "Capability", "Total", "(")):
+            continue
+        if not at:
+            device = tokens[0] if len(tokens) == 1 else ""
+            continue
+        name = tokens[0] if at >= 2 else device
+        tail = [t for t in tokens[at + 1 :] if not _CAPABILITIES.match(t)]
+        if name and tail:
+            found.setdefault(f"{protocol} {_short_name(tokens[at - 1])}", []).append(
+                f"{name.split('.')[0].lower()} {_short_name(tail[-1])}"
+            )
+    return {key: ", ".join(sorted(values)) for key, values in found.items()}
+
+
+_HSRP_STATES = ("Active", "Standby", "Init", "Listen", "Speak", "Learn", "Disabled", "Master", "Backup")
+_FHRP_WORDS = frozenset(state.lower() for state in _HSRP_STATES)
+
+
+def _fhrp(text: str) -> dict[str, str]:
+    """The groups of ``show standby brief`` (HSRP) and ``show vrrp brief``:
+    state and virtual IP. Priorities, the preempt flag, timers and the
+    active and standby router addresses are left out."""
+    protocol = "hsrp" if "Virtual IP" in text else "vrrp" if "Group addr" in text or "Master addr" in text else ""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        tokens = line.split()
+        if not protocol or len(tokens) < 5 or not tokens[1].isdigit() or tokens[0] == "Interface":
+            continue
+        state = next((t for t in tokens[2:] if t.lower() in _FHRP_WORDS), "")
+        if state:
+            items[f"{protocol} {tokens[0]} {tokens[1]}"] = f"{state.capitalize()} {tokens[-1].lower()}"
+    return items
+
+
+_VLAN_ROW = re.compile(
+    r"^(?P<id>\d+)\s+(?P<name>\S.*?)\s+(?P<status>active|act/lshut|act/unsup|suspended|sus/lshut|sus/unsup)(?:\s|$)"
+)
+
+
+def _vlans(text: str) -> dict[str, str]:
+    """The VLANs of ``show vlan brief``: name and status. The ports column
+    is left out (the trunks and interfaces areas cover ports)."""
+    return {m["id"]: f"{m['name']} {m['status']}" for line in text.splitlines() if (m := _VLAN_ROW.match(line))}
+
+
+_POE_ROW = re.compile(r"^(?P<port>\S+)\s+(?:auto|static|never)\s+(?P<oper>\S+)\s")
+
+
+def _poe(text: str) -> dict[str, str]:
+    """The ports of ``show power inline``: operating state and class. Watts,
+    the device text and the budget lines are left out."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        found = _POE_ROW.match(line)
+        tokens = line.split()
+        if found and len(tokens) >= 6:
+            items[found["port"]] = f"{found['oper'].lower()} {tokens[-2].lower()}"
+    return items
+
+
+_ERR_DISABLED = re.compile(r"^(?P<port>\S+)\s+(?:.*?\s+)?err-disabled\s+(?P<reason>\S+)")
+
+
+def _err_disabled(text: str) -> dict[str, str]:
+    """The ports of ``show interfaces status err-disabled`` and why."""
+    return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
+
+
+def parse_state(
+    device_type: str | None, outputs: dict[str, tuple[str, str]], areas: Iterable[str] = ALL_AREAS
+) -> dict[str, dict[str, Any]]:
+    """The state of a device from ``{command: (output, error type)}``: the
+    ``areas`` asked for only (the others are left out, not ``absent``)."""
     reads = get_driver(device_type).show_commands.state
     plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
-    return {
+    state = {
         "routes": _routes(str(device_type or ""), plain),
         "neighbors": _neighbors(reads, plain),
         "interfaces": _interfaces(reads, plain),
         "mac": _entries("mac", reads, plain),
         "arp": _entries("arp", reads, plain),
+        "stp": _tables("stp", reads, plain, _stp),
+        "trunks": _tables("trunks", reads, plain, _trunks),
+        "port_channels": _tables("port_channels", reads, plain, _port_channels),
+        "modules": _tables("modules", reads, plain, _modules),
+        "stack": _tables("stack", reads, plain, _stack),
+        "environment": _tables("environment", reads, plain, _environment),
+        "cdp_lldp": _tables("cdp_lldp", reads, plain, _layer2_neighbors),
+        "fhrp": _tables("fhrp", reads, plain, _fhrp),
+        "vlans": _tables("vlans", reads, plain, _vlans),
+        "poe": _tables("poe", reads, plain, _poe),
+        "err_disabled": _tables("err_disabled", reads, plain, _err_disabled),
     }
+    wanted = set(areas)
+    return {area: read for area, read in state.items() if area in wanted}
 
 
 def summarise(state: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -446,11 +813,141 @@ def summarise(state: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
 _GOOD = {"neighbors": ("Established", "Full", "2-Way", "Up"), "interfaces": ("up",)}
 
 
+def _stp_worse(before: str, after: str | None) -> bool:
+    if " via " in before:  # the root bridge or root port of a VLAN
+        return after != before
+    if not before.endswith("FWD"):
+        return False
+    return after is None or after.split()[-1] not in ("FWD", "LRN", "LIS")  # learning and listening are settling
+
+
+def _vlan_set(text: str) -> set[int]:
+    ids: set[int] = set()
+    for part in text.split(","):
+        low, _, high = part.partition("-")
+        if low.isdigit():
+            ids.update(range(int(low), int(high or low) + 1))
+    return ids
+
+
+def _trunk_worse(before: str, after: str | None) -> bool:
+    """A trunk that is gone or no longer trunking, a VLAN that left the
+    forwarding list, or another native VLAN."""
+    if after is None:
+        return True
+    old, new = before.split(), after.split()
+    if len(old) < 10 or len(new) < 10:
+        return False
+    return (
+        (old[1] == "trunking" and new[1] != "trunking")
+        or old[3] != new[3]
+        or bool(_vlan_set(old[-1]) - _vlan_set(new[-1]))
+    )
+
+
+def _channel_worse(before: str, after: str | None) -> bool:
+    """A channel that was up and is not, or a member that was bundled
+    (``P``) and is now neither bundled nor still joining (``w``)."""
+    if after is None:
+        return True
+    old, new = before.split(), after.split()
+    if "U" in old[0] and "U" not in new[0]:
+        return True
+    now = {name: flag for name, flag in _MEMBER.findall(" ".join(new[2:]))}
+    return any(flag == "P" and now.get(name) not in ("P", "w") for name, flag in _MEMBER.findall(" ".join(old[2:])))
+
+
+def _module_healthy(value: str) -> bool:
+    """The upgrade route's rule on a ``model status [role]`` value: ``ok``,
+    or ``Provisioned`` on an in-chassis standby supervisor."""
+    from netcontrol.routes.upgrades import _module_status_ok
+
+    parts = value.split()
+    role = parts.pop() if len(parts) > 2 and parts[-1].startswith("inchassis") else None
+    return _module_status_ok({"status": " ".join(parts[1:]), "role": role})
+
+
+def _module_worse(before: str, after: str | None) -> bool:
+    """A module that was healthy (``ok``, or an in-chassis standby idling as
+    ``Provisioned``) and is gone or not; one still ``booting`` is settling."""
+    if not _module_healthy(before):
+        return False
+    return after is None or not (_module_healthy(after) or "booting" in after.split())
+
+
+def _stack_worse(before: str, after: str | None) -> bool:
+    """A member that was ``Ready`` and is gone or not (``Progressing`` and
+    ``Syncing`` are settling); the redundancy mode that fell from SSO or a
+    peer that is no longer ``STANDBY HOT`` (``STANDBY COLD`` is still
+    syncing)."""
+    if " " in before and before.split()[0].islower():  # "sso STANDBY HOT"
+        mode, _, peer = before.partition(" ")
+        if after is None:
+            return True
+        now_mode, _, now_peer = after.partition(" ")
+        return (mode == "sso" and now_mode != "sso") or (
+            peer == "STANDBY HOT" and now_peer != "STANDBY HOT" and not now_peer.startswith("STANDBY COLD")
+        )
+    return before == "Ready" and (after is None or after not in ("Ready", "Progressing", "Syncing"))
+
+
+_GOOD_POWER = ("good", "ok", "active")
+
+
+def _environment_worse(before: str, after: str | None) -> bool:
+    """A power supply or fan that was good and is gone or not."""
+    return before.split()[-1] in _GOOD_POWER and (after is None or after.split()[-1] not in _GOOD_POWER)
+
+
+def _neighbor_worse(before: str, after: str | None) -> bool:
+    """A neighbor that is gone from its local port (another one on the port
+    does not make up for it)."""
+    return after is None or bool(set(before.split(", ")) - set(after.split(", ")))
+
+
+def _fhrp_worse(before: str, after: str | None) -> bool:
+    """A group that is gone, has fallen to ``Init``, ``Listen`` or ``Speak``,
+    or has another virtual IP. Active to Standby is a change, not a loss."""
+    if before.split()[0] not in ("Active", "Standby", "Master", "Backup"):
+        return False
+    if after is None:
+        return True
+    return after.split()[0] in ("Init", "Listen", "Speak", "Disabled") or after.split()[-1] != before.split()[-1]
+
+
+def _vlan_lost(before: str, after: str | None) -> bool:
+    return before.endswith(" active") and (after is None or not after.endswith(" active"))
+
+
+def _poe_worse(before: str, after: str | None) -> bool:
+    """A port that was ``on`` is not (``searching`` is settling)."""
+    return before.startswith("on ") and (after is None or after.split()[0] not in ("on", "searching"))
+
+
+_AREA_WORSE = {
+    "stp": _stp_worse,
+    "trunks": _trunk_worse,
+    "port_channels": _channel_worse,
+    "modules": _module_worse,
+    "stack": _stack_worse,
+    "environment": _environment_worse,
+    "cdp_lldp": _neighbor_worse,
+    "fhrp": _fhrp_worse,
+    "vlans": _vlan_lost,
+    "poe": _poe_worse,
+}
+
+
 def _worse(area: str, before: str | None, after: str | None) -> bool:
     """Whether a difference is a loss: a route that is gone, a neighbor or
-    an interface that was up and no longer is."""
+    an interface that was up and no longer is, and what the three
+    switching areas call one."""
     if area == "routes":
         return after is None
+    if area == "err_disabled":  # a port that is err-disabled now and was not before
+        return before is None and after is not None
+    if area in _AREA_WORSE:
+        return before is not None and _AREA_WORSE[area](before, after)
     good = _GOOD[area]
     return before in good and after not in good
 
@@ -463,6 +960,8 @@ def compare_states(before: dict[str, dict] | None, after: dict[str, dict] | None
     the first ``MAX_LISTED`` of them, losses first."""
     rows: list[dict[str, Any]] = []
     for area, label in AREAS.items():
+        if area not in _JUDGED and (before or after) and area not in (before or {}) and area not in (after or {}):
+            continue  # states stored before the area existed
         old = (before or {}).get(area) or _area("failed", error="Not read")
         new = (after or {}).get(area) or _area("failed", error="Not read")
         row: dict[str, Any] = {
@@ -524,10 +1023,21 @@ def judge(rows: list[dict[str, Any]], rule: StateRule) -> list[str]:
         "interfaces": rule.interfaces_down,
         "mac": rule.mac_drop_pct,
         "arp": rule.arp_drop_pct,
+        "stp": rule.stp_changes,
+        "trunks": rule.trunk_losses,
+        "port_channels": rule.port_channel_losses,
+        "modules": rule.modules_lost,
+        "stack": rule.stack_losses,
+        "environment": rule.environment_losses,
+        "cdp_lldp": rule.cdp_lldp_lost,
+        "fhrp": rule.fhrp_losses,
+        "vlans": rule.vlans_lost,
+        "poe": rule.poe_lost,
+        "err_disabled": rule.err_disabled_new,
     }
     reasons: list[str] = []
     for row in rows:
-        area, limit = row["area"], limits[row["area"]]
+        area, limit = row["area"], limits.get(row["area"])
         if limit is None or row["result"] in ("same", "not_compared"):
             continue
         if row["result"] == "unread":
@@ -538,6 +1048,9 @@ def judge(rows: list[dict[str, Any]], rule: StateRule) -> list[str]:
             reasons.append(f"Interfaces down ({row['lost']}, limit {limit}){_named(row)}")
         elif area == "routes" and row["default_route_lost"]:
             reasons.append("The default route is lost")
+        elif area in _AREA_WORSE or area == "err_disabled":
+            if row["lost"] > limit:
+                reasons.append(f"{row['label']}: {row['lost']} lost (limit {limit}){_named(row)}")
         elif area in ("routes", "mac", "arp"):
             small = area != "routes" and row["before"] < MIN_JUDGED_COUNT
             if not small and row["lost"] * 100 > limit * row["before"]:

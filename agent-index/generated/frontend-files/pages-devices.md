@@ -134,21 +134,22 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `Software.tsx`: exports Software
 - `SoftwareEol.tsx`: Software end of life per release series (not the hardware lifecycle of the Lifecycle tab): the chip of a device's series status, and the ca…
 - `connectivity.ts`: Helpers of the feed connectivity check dialog (ConnectivityModal.tsx).
-- `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, isFieldNotice, advisoryKindLabel, AdvisoryKindFilter, ADVISORY_KIND_FILTERS, matchesAdvisoryKind (+22)
+- `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, isFieldNotice, advisoryKindLabel, AdvisoryKindFilter, ADVISORY_KIND_FILTERS, matchesAdvisoryKind (+29)
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 
 - `BackupsTab.tsx`: exports BackupsTab
 - `CampaignFormModal.tsx`: exports CampaignFormModal
-- `CampaignViewerModal.tsx`: exports CampaignViewerModal
+- `CampaignViewerModal.tsx` **[large: ~1k lines]**: exports CampaignViewerModal
 - `CampaignsTab.tsx`: exports CampaignsTab
 - `DeviceUpgradeLogModal.tsx`: exports DeviceUpgradeLogModal
 - `EditImageModal.tsx`: exports EditImageModal
 - `ImagesTab.tsx`: exports ImagesTab
 - `NewImageModal.tsx`: exports NewImageModal
 - `PhaseConfirmModal.tsx`: exports PhaseConfirmModal
+- `UpgradeStateSection.tsx`: What a device held before the reload and holds after it, and what it lost.
 - `Upgrades.tsx`: exports UpgradesContent
-- `helpers.ts`: exports LiveStreamState, liveStreamStatus, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, UpgradeStepCopy, upgradeStepCopy, formatEta, UpgradePhase (+7)
+- `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, UpgradeStepCopy, upgradeStepCopy (+20)
 
 ## netcontrol/static/frontend/src/pages/Virtualization/
 
