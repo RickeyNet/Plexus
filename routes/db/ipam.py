@@ -3108,18 +3108,36 @@ def _hosts_outside(net: _Network, spans: list[tuple[int, int]]) -> Iterator[_Add
         value = max(value, end + 1)
 
 
+def _reserved_spans(net: _Network, rows: Iterable[dict]) -> list[tuple[int, int]]:
+    """The reserved ranges of ``rows`` (``ipam_reservations``) as sorted
+    (first, last) address values of ``net``'s version. A range is never
+    enumerated: it can hold a whole IPv6 /64. An invalid one is ignored."""
+    spans: list[tuple[int, int]] = []
+    for row in rows:
+        try:
+            start = ipaddress.ip_address(row["start_ip"])
+            end = ipaddress.ip_address(row["end_ip"])
+        except ValueError:
+            continue
+        if start.version == end.version == net.version and start <= end:
+            spans.append((int(start), int(end)))
+    return sorted(spans)
+
+
 async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
-    """Return the set of IPs already taken in this subnet+vrf.
+    """Return the set of single IPs already taken in this subnet+vrf.
 
     Combines:
       - inventory hosts (filtered to subnet, matching vrf if non-empty)
       - external/local IPAM allocations under this prefix (matching vrf when set)
-      - reservations (start..end ranges)
       - active pending allocations that have not expired
       - addresses seen live on the network (``SEEN_WINDOW_DAYS``: an ARP or
         NDP row of the vrf when it is set, a DHCP lease, a Meraki client or
         a cloud resource for the global table), so next-IP never hands out
         an address a device answers on
+
+    Reserved ranges are not in the set: ``_reserved_spans`` has them as
+    ranges.
 
     A row's VRF is ``_vrf_of``'s, as for the subnet detail. With no
     ``vrf_name`` every VRF's rows take an address; an allocation with no
@@ -3155,21 +3173,6 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
         ip_s = (row.get("address") or "").strip()
         if ip_s:
             occupied.add(ip_s)
-
-    cursor = await db.execute(
-        "SELECT start_ip, end_ip FROM ipam_reservations WHERE subnet = ?",
-        (str(net),),
-    )
-    for row in rows_to_list(await cursor.fetchall()):
-        try:
-            start = ipaddress.ip_address(row["start_ip"])
-            end = ipaddress.ip_address(row["end_ip"])
-            cur_ip = start
-            while cur_ip <= end:
-                occupied.add(str(cur_ip))
-                cur_ip += 1
-        except ValueError:
-            continue
 
     occupied |= await _pending_addresses(db, net, only)
 
@@ -3227,12 +3230,18 @@ async def allocate_next_ip(
             )
         occupied = await _occupied_ips_for_subnet(db, str(net), vrf_name)
 
+        cursor = await db.execute(
+            "SELECT start_ip, end_ip FROM ipam_reservations WHERE subnet = ?",
+            (str(net),),
+        )
+        reserved = _reserved_spans(net, rows_to_list(await cursor.fetchall()))
         dynamic = await _dhcp_dynamic_spans(db, net, vrf_name)
-        chosen = next((str(a) for a in _hosts_outside(net, dynamic) if str(a) not in occupied), None)
+        taken = sorted(reserved + dynamic)
+        chosen = next((str(a) for a in _hosts_outside(net, taken) if str(a) not in occupied), None)
 
         if chosen is None:
             reason = f"No available addresses in {net}"
-            if dynamic and any(str(a) not in occupied for a in _hosts_outside(net, [])):
+            if dynamic and any(str(a) not in occupied for a in _hosts_outside(net, reserved)):
                 reason += ": the only free ones are in a DHCP server's dynamic range"
             raise ValueError(reason)
 
@@ -3679,20 +3688,11 @@ def _utilization_counts(
 
     # Reserved ranges as merged integer intervals clamped to the usable
     # space: a range is never enumerated.
-    raw_intervals: list[tuple[int, int]] = []
-    for row in reservations:
-        try:
-            start = ipaddress.ip_address(row["start_ip"])
-            end = ipaddress.ip_address(row["end_ip"])
-        except ValueError:
-            continue
-        if start.version != net.version or end.version != net.version:
-            continue
-        lo, hi = max(int(start), usable_first), min(int(end), usable_last)
-        if lo <= hi:
-            raw_intervals.append((lo, hi))
     merged: list[tuple[int, int]] = []
-    for lo, hi in sorted(raw_intervals):
+    for start, end in _reserved_spans(net, reservations):
+        lo, hi = max(start, usable_first), min(end, usable_last)
+        if lo > hi:
+            continue
         if merged and lo <= merged[-1][1] + 1:
             merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
         else:

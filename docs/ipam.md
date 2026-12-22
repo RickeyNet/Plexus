@@ -1221,7 +1221,8 @@ allocation holds it, or when it was seen on the network in the last 7 days
 (see [Addresses seen on the network](#addresses-seen-on-the-network)).
 Without a `vrf_name`, nor is an address in the dynamic range of an enabled
 [DHCP server](#dhcp-servers), leased or not (a scope with a blank or invalid
-range is ignored). With
+range is ignored). A reserved
+range is passed over whole, however many addresses it holds. With
 a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
 not count, nor does a DHCP lease, a Meraki client or a cloud resource (they have no VRF); an allocation with no VRF
 counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: IPAM: next-IP no longer stalls on a very large reserved range (a whole IPv6 /64, for example): it passes over the range and gives the first free address after it. See [IPAM](docs/ipam.md#api).
 - Fixed: IPAM: next-IP and the drill-down's **Available Address Preview** no longer offer an address from the dynamic range of an enabled DHCP server, which the server could lease to another device later. A scope has no VRF, so this applies to the global table only. When the only free addresses are in such a range, next-IP says so. See [IPAM](docs/ipam.md#api).
 - Fixed: IPAM: next-IP requests made at the same moment for one subnet and VRF no longer get the same address. They now take turns, also across several app processes. See [IPAM](docs/ipam.md#api).
 - Monitoring: the 60-second status poll shares one SNMP engine between its SNMPv1 and v2c devices instead of building one per device, so a poll round of a few hundred such devices ends in time on one CPU core. SNMPv3 devices keep their own engine.

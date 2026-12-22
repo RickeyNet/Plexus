@@ -19,11 +19,12 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 
 - Created in: base schema, 0018_add_ipam_sync_tables
 - Queries (8):
-  - `routes/db/ipam.py`: `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_ipam_reservation`, `delete_ipam_reservation`, `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_reservations`, `snapshot_subnet_utilization`
-- Callers (11):
+  - `routes/db/ipam.py`: `allocate_next_ip`, `capture_subnet_utilization`, `create_ipam_reservation`, `delete_ipam_reservation`, `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_reservations`, `snapshot_subnet_utilization`
+- Callers (12):
   - `netcontrol/chatops/commands.py:_ip` uses `get_ipam_subnet_detail`
   - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
   - `netcontrol/routes/ipam.py:_read_overview` uses `get_ipam_overview`
+  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate`
   - `netcontrol/routes/ipam.py:create_ipam_reservation_api` uses `create_ipam_reservation` · `POST /api/ipam/subnets/{subnet:path}/reservations` ← `api/ipam.ts:useCreateIpamReservation`
   - `netcontrol/routes/ipam.py:delete_ipam_reservation_api` uses `delete_ipam_reservation` · `DELETE /api/ipam/reservations/{reservation_id}` ← `api/ipam.ts:useDeleteIpamReservation`
   - `netcontrol/routes/ipam.py:ipam_address_context_api` uses `get_ipam_overview` · `GET /api/ipam/address/{ip}` ← `api/deviceDetail.ts:useIpamAddressContext`
@@ -32,7 +33,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
   - `netcontrol/routes/ipam.py:subnet_scope` uses `get_ipam_overview`
   - `netcontrol/routes/topology.py:_build_topology` uses `get_ipam_overview`
-- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam.py`, `tests/test_ipam_history.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_snapshot.py`, `tests/test_network_objects_api.py` (+11)
+- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_snapshot.py` (+11)
 
 ## `ipam_sources`
 
@@ -158,21 +159,3 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 - Routes (19): `DELETE /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}`, `PATCH /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}/runs`, `POST /api/lab/devices/{device_id}/simulate`, `GET /api/lab/drift/runs/{run_id}` (+13)
 - Requested by (14): `api/lab.ts:useCloneHost`, `api/lab.ts:useCreateDevice`, `api/lab.ts:useCreateEnvironment`, `api/lab.ts:useCreateTopology`, `api/lab.ts:useDeleteDevice`, `api/lab.ts:useDeleteEnvironment` (+8)
 - Candidate tests: `tests/test_lab.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_runtime.py`, `tests/test_deployment_lab_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_lab_drift.py` (+8)
-
-## `lab_runs`
-
-- Created in: base schema, 0029_add_lab_environments
-- Queries (5):
-  - `routes/db/lab.py`: `create_lab_run`, `get_lab_run`, `list_lab_devices`, `list_lab_runs`, `update_lab_run_status`
-- Callers (10):
-  - `netcontrol/routes/lab.py:apply_run_to_device` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/apply-to-device`
-  - `netcontrol/routes/lab.py:delete_environment` uses `list_lab_devices` · `DELETE /api/lab/environments/{env_id}` ← `api/lab.ts:useDeleteEnvironment` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:get_environment` uses `list_lab_devices` · `GET /api/lab/environments/{env_id}` ← `api/lab.ts:useEnvironment` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:get_run` uses `get_lab_run` · `GET /api/lab/runs/{run_id}` ← `api/lab.ts:useRun` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:list_devices` uses `list_lab_devices` · `GET /api/lab/environments/{env_id}/devices`
-  - `netcontrol/routes/lab.py:list_environments` uses `list_lab_devices` · `GET /api/lab/environments` ← `api/lab.ts:useEnvironments` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:list_runs` uses `list_lab_runs` · `GET /api/lab/devices/{device_id}/runs` ← `api/lab.ts:useRuns` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:promote_run` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/promote`
-  - `netcontrol/routes/lab.py:simulate` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate` ← `api/lab.ts:useSimulate` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_runtime.py:simulate_live_endpoint` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate-live` ← `api/lab.ts:useSimulateLive` (used by `pages/Lab.tsx`)
-- Candidate tests: `tests/test_lab.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_runtime.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_drift.py` (+7)

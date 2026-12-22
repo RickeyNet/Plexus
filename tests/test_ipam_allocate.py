@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 import routes.database as db_module
@@ -501,3 +502,25 @@ def test_the_409_says_when_only_dhcp_addresses_are_left(monkeypatch, request):
     resp = admin.post("/api/ipam/allocate", json={"subnet": "203.0.113.0/29"})
     assert resp.status_code == 409, resp.text
     assert DHCP_ONLY in resp.text
+
+
+def test_allocate_jumps_past_a_huge_reserved_range(alloc_db):
+    async def _go():
+        # 2**63 addresses: far too many to walk or list one by one.
+        await db_module.create_ipam_reservation("2001:db8::/64", start_ip="2001:db8::1", end_ip="2001:db8::8000:0:0:0")
+        started = time.perf_counter()
+        address = await _next("2001:db8::/64")
+        assert time.perf_counter() - started < 1
+        assert address == "2001:db8::8000:0:0:1"
+
+    asyncio.run(_go())
+
+
+def test_allocate_ignores_a_reserved_range_it_cannot_read(alloc_db):
+    async def _go():
+        # Rows an earlier release could store: blank, reversed, mixed versions.
+        for start, end in (("", ""), ("pool-a", "192.0.2.6"), ("192.0.2.6", "192.0.2.1"), ("192.0.2.1", "2001:db8::6")):
+            await db_module.create_ipam_reservation("192.0.2.0/29", start_ip=start, end_ip=end)
+        assert await _next("192.0.2.0/29") == "192.0.2.1"
+
+    asyncio.run(_go())
