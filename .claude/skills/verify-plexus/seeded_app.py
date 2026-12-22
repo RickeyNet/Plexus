@@ -306,9 +306,11 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
         "Invented NTP change", group_id, credential_id, "commands", "ntp server 192.0.2.123",
         risk_analysis_id=analysis_id, host_ids=json.dumps([int(host["id"])]), description="Invented", created_by="seed",
     )  # fmt: skip
-    # Delegator: a playbook and a queued job.
+    # Delegator: a playbook and a finished job. A job left queued is started by the app's queue at startup,
+    # against the invented devices.
     playbook_id = await db.create_playbook("Invented playbook", "invented.py", "Invented", content="print('x')")
-    await db.create_job(playbook_id, group_id, credential_id, launched_by="seed")
+    job_id = await db.create_job(playbook_id, group_id, credential_id, launched_by="seed")
+    await db.finish_job(job_id, "success", hosts_ok=1)
     # Lab: an environment with a device.
     environment_id = await db.create_lab_environment("Invented lab", "Invented environment", shared=True)
     await db.create_lab_device(environment_id, "inv-lab-1", "192.0.2.50", "cisco_ios", "Invented-48")

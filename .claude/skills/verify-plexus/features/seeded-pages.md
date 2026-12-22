@@ -16,7 +16,7 @@ Source of the rows: `seeded_app.py` (`add_page_rows`). Pages:
 | Software | `/software` | "Software sections" | `load-rtr-000001`, model Invented-48, version 15.2(1) |
 | Sync | `/sync`, `/sync/connections` | "Sync sections" | job Invented import, connection Invented NetBox |
 | Changes | `/change-management`, `/change-management/deployments` | "Change management sections" | a risk analysis of `load-rtr-000001`, deployment Invented NTP change |
-| Delegator | `/jobs`, `/tasks` | "Delegator sections" | a queued job of Invented playbook, the task itself |
+| Delegator | `/jobs`, `/tasks` | "Delegator sections" | a finished job (success) of Invented playbook, the task itself |
 | Lab | `/lab` | none | environment Invented lab, device `inv-lab-1` (`192.0.2.50`) |
 | Monitoring > Capacity | `/monitoring/capacity`, `?pool=<id>` | "Monitoring sections" | DHCP pool Invented users (`198.51.100.0/24`), 40 / 191, 21.0%, OK |
 

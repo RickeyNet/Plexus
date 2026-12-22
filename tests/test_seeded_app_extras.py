@@ -96,7 +96,9 @@ async def test_extras_fill_the_ipam_software_sync_changes_delegator_and_lab_page
     assert len(await sync_db.list_jobs()) == 1
     assert len(await db.get_deployments()) == 1
     assert len(await db.get_risk_analyses()) == 1
-    assert len(await db.get_all_jobs()) == 1
+    jobs = await db.get_all_jobs()
+    assert [j["status"] for j in jobs] == ["success"]  # finished: the app's queue starts a queued job at startup
+    assert await db.get_queued_jobs() == []
     environments = await db.list_lab_environments(is_admin=True)
     assert len(environments) == 1
     assert len(await db.list_lab_devices(environments[0]["id"])) == 1
