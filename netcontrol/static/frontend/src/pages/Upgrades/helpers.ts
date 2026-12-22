@@ -293,6 +293,28 @@ export function isAwaitingCommit(device: { phase?: string | null }): boolean {
   return device.phase === 'awaiting_commit';
 }
 
+/** A device a campaign edit cannot remove: a phase is running on it, or it
+ *  is waiting for Commit or being committed. The server keeps these rows. */
+export function isLockedInEdit(device: {
+  phase?: string | null;
+  prestage_status?: string | null;
+  transfer_status?: string | null;
+  activate_status?: string | null;
+  verify_status?: string | null;
+}): boolean {
+  return (
+    isAwaitingCommit(device) ||
+    device.phase === 'committing' ||
+    [
+      device.phase,
+      device.prestage_status,
+      device.transfer_status,
+      device.activate_status,
+      device.verify_status,
+    ].includes('running')
+  );
+}
+
 /** Why a device's state comparison did not pass (stored as JSON text or a list). */
 export function stateReasons(value: string[] | string | null | undefined): string[] {
   if (Array.isArray(value)) return value.filter((r) => typeof r === 'string' && r);

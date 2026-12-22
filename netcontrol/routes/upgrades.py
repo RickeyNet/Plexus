@@ -1537,8 +1537,8 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
 
     # Sync the device list as a diff, not a rebuild: devices still selected
     # keep their rows, so per-phase progress (prestage/transfer checkmarks)
-    # and event history survive the edit. Only devices that were deselected
-    # (and are not running) are removed; newly selected ones are added.
+    # and event history survive the edit. Only deselected devices that are
+    # neither running nor waiting for Commit are removed; new ones are added.
     selected_hosts = []
     for hid in body.host_ids:
         host = await db.get_host(hid)
@@ -1549,7 +1549,7 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
 
     await db.delete_upgrade_devices_by_campaign(campaign_id, keep_ips=keep_ips)
 
-    # Existing rows: kept selections plus running devices that were preserved
+    # Existing rows: kept selections plus running and held devices
     remaining = await db.get_upgrade_devices(campaign_id)
     existing_ips = {d["ip_address"] for d in remaining}
 

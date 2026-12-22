@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isLockedInEdit,
   bootModeDisplay,
   campaignShowsCpld,
   campaignStatusBadgeClass,
@@ -291,5 +292,14 @@ describe('hold before commit', () => {
 
   it('labels the commit phase', () => {
     expect(phaseLabel('commit')).toBe('Commit');
+  });
+});
+
+describe('isLockedInEdit', () => {
+  it('locks a device that is running, waiting for Commit or being committed', () => {
+    expect(isLockedInEdit({ phase: 'awaiting_commit' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'committing' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'transfer', transfer_status: 'running' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'verified', activate_status: 'completed' })).toBe(false);
   });
 });

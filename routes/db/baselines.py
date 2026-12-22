@@ -419,7 +419,10 @@ async def delete_upgrade_campaign(campaign_id):
 
 
 async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
-    """Delete a campaign's non-running devices, except those in ``keep_ips``.
+    """Delete a campaign's idle devices, except those in ``keep_ips``.
+
+    A device with a phase running, or waiting for Commit (``awaiting_commit``,
+    ``committing``), is never deleted: its row holds what Commit needs.
 
     Kept rows retain their per-phase status and event history (events
     cascade-delete with the device row), so a campaign edit passes the IPs
@@ -431,7 +434,7 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
     try:
         await db.execute(
             "DELETE FROM upgrade_devices WHERE campaign_id = ? "
-            "AND COALESCE(phase, 'pending') != 'running' "
+            "AND COALESCE(phase, 'pending') NOT IN ('running', 'awaiting_commit', 'committing') "
             "AND COALESCE(prestage_status, 'pending') != 'running' "
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
