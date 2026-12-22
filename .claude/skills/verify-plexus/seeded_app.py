@@ -63,6 +63,7 @@ IMAGE = "postgres:16-alpine"
 LABEL = "plexus-seeded-app=1"
 USER = "plexus"
 SERVER_VARIABLE = "PLEXUS_SCRATCH_PG_SERVER"
+PORT_TAKEN = ("port is already allocated", "address already in use", "ports are not available")
 LOAD_ARGS = [
     "--switches", "20", "--routers", "3", "--firewalls", "2", "--access-points", "5",
     "--api-devices", "5", "--cloud-resources", "5",
@@ -145,14 +146,12 @@ def start_container(ident: str, database: str) -> tuple[str, int]:
         )  # fmt: skip
         if result.returncode == 0:
             return name, port
-        lines = (result.stderr or result.stdout).strip().splitlines()
-        last = lines[-1] if lines else "no output"
+        # Docker ends its error with a "Run 'docker run --help'" hint: read every line, report the error's own.
+        lines = [line for line in (result.stderr or result.stdout).splitlines() if line.strip()]
+        errors = [line for line in lines if not line.startswith("Run 'docker run --help'")]
+        last = errors[-1].strip() if errors else "no output"
         run(["docker", "rm", "-f", name], timeout=60)  # a half-made container of this name only
-        if (
-            "port is already allocated" not in last
-            and "address already in use" not in last
-            and "ports are not available" not in last
-        ):
+        if not any(text in line for line in lines for text in PORT_TAKEN):
             break
     raise Refused(f"docker could not start {IMAGE}: {last}")
 

@@ -1,8 +1,10 @@
-"""The extra per-device rows of ``.claude/skills/verify-plexus/seeded_app.py`` (its ``extras`` step)."""
+"""``.claude/skills/verify-plexus/seeded_app.py``: the extra per-device rows (its ``extras`` step), and
+``start`` and ``stop`` against an in-memory stand-in for Docker."""
 
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -85,3 +87,159 @@ async def test_extras_fill_the_ipam_software_sync_changes_delegator_and_lab_page
     environments = await db.list_lab_environments(is_admin=True)
     assert len(environments) == 1
     assert len(await db.list_lab_devices(environments[0]["id"])) == 1
+
+
+HINT = "\n\nRun 'docker run --help' for more information\n"  # Docker ends a failed run with this line
+
+
+class FakeDocker:
+    """Stands in for ``seeded.run``: keeps containers in a dict and answers the docker commands the helper uses."""
+
+    def __init__(self) -> None:
+        self.containers: dict[str, dict] = {}
+        self.calls: list[list[str]] = []
+        self.run_errors: list[str] = []  # each makes one ``docker run`` fail, leaving a half-made container
+        self.works = True
+
+    def verbs(self) -> list[str]:
+        return [call[0] for call in self.calls]
+
+    def __call__(self, args, *, timeout=120, env=None):
+        assert args[0] == "docker", args
+        self.calls.append(list(args[1:]))
+        verb, name = args[1], args[-1]
+        code, out, err = 0, "", ""
+        if verb == "ps":
+            code = 0 if self.works else 1
+        elif verb == "inspect":
+            if name not in self.containers:
+                code = 1
+            else:
+                out = self.containers[name]["label"] if "Labels" in args[3] else f"/{name}"
+        elif verb == "run":
+            name = args[args.index("--name") + 1]
+            port = int(args[args.index("-p") + 1].split(":")[1])
+            label = "1" if seeded.LABEL in args else ""
+            if self.run_errors:
+                code, err = 125, self.run_errors.pop(0)
+                self.containers[name] = {"label": label, "port": None}
+            else:
+                self.containers[name] = {"label": label, "port": port}
+        elif verb == "rm":
+            code = 0 if self.containers.pop(name, None) else 1
+        elif verb == "exec":
+            out = "1\n"
+        return subprocess.CompletedProcess(args, code, out, err)
+
+
+@pytest.fixture
+def docker(monkeypatch, tmp_path):
+    fake = FakeDocker()
+    ports = iter(range(40001, 40100))
+    monkeypatch.setattr(seeded, "run", fake)
+    monkeypatch.setattr(seeded, "free_port", lambda: next(ports))
+    monkeypatch.setattr(seeded, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(seeded, "fill", lambda url: {"devices": {"switches": 20}})
+    monkeypatch.setattr(seeded, "run_extras", lambda url: {"hosts": []})
+    monkeypatch.delenv(seeded.SERVER_VARIABLE, raising=False)
+    return fake
+
+
+def _state_files() -> list[str]:
+    return sorted(p.name for p in seeded.STATE_DIR.glob("*.json"))
+
+
+@pytest.mark.parametrize("text", seeded.PORT_TAKEN)
+def test_start_tries_another_port_when_the_port_was_taken_before_docker_bound_it(docker, text):
+    docker.run_errors = [f"docker: Error response from daemon: Bind for 127.0.0.1:40001 failed: {text}{HINT}"]
+    assert seeded.start_container("abc", "plexus_scratch_abc") == ("plexus-seeded-abc", 40002)
+    assert docker.verbs() == ["inspect", "run", "rm", "run"]  # the half-made container goes before the retry
+    assert docker.containers == {"plexus-seeded-abc": {"label": "1", "port": 40002}}
+
+
+def test_start_stops_after_five_taken_ports_and_at_once_on_any_other_error(docker):
+    docker.run_errors = [f"docker: Bind for 127.0.0.1:1 failed: port is already allocated{HINT}"] * 5
+    with pytest.raises(seeded.Refused, match="port is already allocated"):
+        seeded.start_container("abc", "plexus_scratch_abc")
+    assert docker.verbs().count("run") == 5 and docker.containers == {}
+    docker.calls.clear()
+    docker.run_errors = [f"docker: Error response from daemon: pull access denied{HINT}"]
+    with pytest.raises(seeded.Refused, match="pull access denied"):  # the error, not Docker's closing hint
+        seeded.start_container("abc", "plexus_scratch_abc")
+    assert docker.verbs().count("run") == 1 and docker.containers == {}
+
+
+def test_start_refuses_a_container_name_in_use_and_leaves_that_container_alone(docker, capsys):
+    theirs = {"label": "", "port": 5432}
+    docker.containers["plexus-seeded-abc"] = dict(theirs)
+    assert seeded.main(["start", "--id", "abc"]) == 2
+    assert "plexus-seeded-abc already exists" in capsys.readouterr().err
+    assert docker.containers == {"plexus-seeded-abc": theirs}
+    assert "run" not in docker.verbs() and "rm" not in docker.verbs()
+    assert _state_files() == []
+
+
+@pytest.mark.parametrize("error", [seeded.Refused("the load tool failed: invented"), KeyboardInterrupt()])
+def test_a_failed_or_interrupted_fill_removes_the_container_and_its_state_file(docker, monkeypatch, capsys, error):
+    def fail(url):
+        assert _state_files() == ["abc.json"]  # written before the fill, so the cleanup can find the container
+        raise error
+
+    monkeypatch.setattr(seeded, "fill", fail)
+    assert seeded.main(["start", "--id", "abc"]) == 2
+    assert docker.containers == {} and _state_files() == []
+    assert "APP_DATABASE_URL" not in capsys.readouterr().out
+
+
+def test_a_failed_fill_on_a_given_server_drops_the_database_it_made(docker, monkeypatch):
+    statements = []
+    monkeypatch.setattr(seeded, "admin_sql", lambda server, sql: statements.append((server, sql.split()[0])))
+    monkeypatch.setattr(seeded, "run_extras", lambda url: (_ for _ in ()).throw(seeded.Refused("invented")))
+    server = "postgresql://invented@127.0.0.1:5999/postgres"
+    assert seeded.main(["start", "--id", "abc", "--pg-server", server]) == 2
+    assert statements == [(server, "CREATE"), (server, "DROP")]
+    assert _state_files() == [] and docker.calls == []  # a given server: Docker is not asked
+
+
+def test_two_sweeps_get_their_own_container_port_and_database_and_stop_takes_one(docker, capsys):
+    assert seeded.main(["start", "--id", "aaa"]) == 0
+    assert seeded.main(["start", "--id", "bbb"]) == 0
+    states = seeded.read_states()
+    assert sorted(states) == ["aaa", "bbb"]
+    for key in ("container", "port", "database", "url"):
+        assert states["aaa"][key] != states["bbb"][key]
+    capsys.readouterr()
+    assert seeded.main(["start", "--id", "bbb"]) == 2  # a running sweep's id: refused, and not cleaned up
+    assert "bbb is already running" in capsys.readouterr().err
+    assert seeded.main(["stop"]) == 2
+    assert "2 sweeps are running (aaa, bbb)" in capsys.readouterr().err
+    assert sorted(docker.containers) == ["plexus-seeded-aaa", "plexus-seeded-bbb"]
+    assert seeded.main(["stop", "aaa"]) == 0
+    assert sorted(docker.containers) == ["plexus-seeded-bbb"] and _state_files() == ["bbb.json"]
+    assert seeded.main(["stop"]) == 0  # one left: no id needed
+    assert docker.containers == {} and _state_files() == []
+
+
+def test_stop_cleans_up_a_start_that_was_killed_and_never_removes_an_unlabelled_container(docker, capsys):
+    seeded.STATE_DIR.mkdir()
+    for ident, label in (("dead", "1"), ("other", "")):
+        # What a start killed during its fill leaves: a state file with no url, and the container.
+        state = {"id": ident, "database": f"plexus_scratch_{ident}", "kind": "container"}
+        state |= {"container": f"plexus-seeded-{ident}", "port": 40001}
+        seeded.state_file(ident).write_text(seeded.json.dumps(state), encoding="utf-8")
+        docker.containers[f"plexus-seeded-{ident}"] = {"label": label, "port": 40001}
+    (seeded.STATE_DIR / "old.json").write_text("{half a file", encoding="utf-8")  # unreadable: skipped
+    assert seeded.main(["list"]) == 0
+    assert "dead\tplexus-seeded-dead\t(not filled)" in capsys.readouterr().out
+    assert seeded.main(["stop", "dead"]) == 0
+    assert seeded.main(["stop", "other"]) == 2
+    assert "does not carry the seeded_app label" in capsys.readouterr().err
+    assert sorted(docker.containers) == ["plexus-seeded-other"]
+    assert seeded.main(["stop", "old"]) == 2  # nothing to act on
+
+
+def test_start_without_docker_and_without_a_server_makes_nothing(docker, capsys):
+    docker.works = False
+    assert seeded.main(["start", "--id", "abc"]) == 2
+    assert "Docker is not running" in capsys.readouterr().err
+    assert docker.verbs() == ["ps"] and _state_files() == []
