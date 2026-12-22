@@ -329,6 +329,8 @@ CISCO_NXOS = ShowCommands(
         "show environment",
         "show ntp peer-status",
         "show logging",
+        "show system redundancy",
+        "show power inline",
     ),
     {
         "system": ("show version", "show inventory", "show module", "show system resources"),
@@ -375,6 +377,17 @@ CISCO_NXOS = ShowCommands(
         "interfaces": ("show interface status",),
         "mac": ("show mac address-table",),
         "arp": ("show ip arp vrf all",),
+        "stp": ("show spanning-tree root", "show spanning-tree"),
+        "trunks": ("show interface trunk",),
+        "port_channels": ("show port-channel summary",),
+        "modules": ("show module",),
+        "stack": ("show system redundancy status", "show vpc brief"),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+        "fhrp": ("show hsrp brief", "show vrrp"),
+        "vlans": ("show vlan brief",),
+        "poe": ("show power inline",),
+        "err_disabled": ("show interface status err-disabled",),
     },
 )
 
