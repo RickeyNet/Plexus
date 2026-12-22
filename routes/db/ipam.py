@@ -4101,7 +4101,8 @@ def _utilization_counts(
     consumed = used + reserved + pending
     free = max(0, total - consumed)
     pct = (consumed / total * 100.0) if total > 0 else 0.0
-    return min(total, _INT64_MAX), used, reserved, pending, min(free, _INT64_MAX), pct
+    # ``used`` and ``pending`` count rows, so only the span counts can overflow.
+    return min(total, _INT64_MAX), used, min(reserved, _INT64_MAX), pending, min(free, _INT64_MAX), pct
 
 
 def _utc_now_iso() -> str:
