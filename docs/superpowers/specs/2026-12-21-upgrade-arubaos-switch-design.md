@@ -17,9 +17,9 @@ used below:
 
 - **[paper]**: read in full text in HPE's white paper *Backplane Stacking and
   VSF Best Practices on ArubaOS-Switch* (examples use 16.07).
-- **[extract]**: taken from a web search's extract of an HPE page or guide
-  (16.08 to 16.11), not from the page itself. Read the page, or try the command
-  on a lab switch, before building on it.
+- **[extract]**: taken from a web search's or page reader's extract of an HPE
+  page or guide (16.05 to 16.11), not from its text read in full. Read the page,
+  or try the command on a lab switch, before building on it.
 - **UNCONFIRMED**: no vendor statement found. The build must settle it on a lab
   switch first. No command is invented for it.
 
@@ -113,9 +113,11 @@ once `ip ssh filetransfer` is configured, one session at a time [extract].
   `file_transfer` call cannot be used. The driver needs its own SFTP put
   (paramiko) with the same progress reporting and retries, and the same SSH host
   key check as the command session.
-- The remote path of each slot is **UNCONFIRMED**. A community post uses
-  `/os/primary` and `/os/secondary`; no vendor page read here states it. Settle
-  it before building Prestage.
+- The remote paths of the slots are `/os/primary` and `/os/secondary`
+  [extract]: the switch's file tree under "SCP/SFTP operating notes", page 269
+  of the [2530 management guide for 16.05](https://www.manualslib.com/manual/1536241/Aruba-2530.html?page=269)
+  (a mirror of HPE's guide). Users cannot create or remove files there. Other
+  models and releases were not checked.
 - Plexus does not turn `ip ssh filetransfer` on itself: it also disables TFTP
   and auto-TFTP [extract]. Without it Prestage fails and says which command an
   operator must add.
