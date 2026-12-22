@@ -819,8 +819,9 @@ async def run_psirt_sync(job_id: str, user: str) -> dict[str, Any]:
                         # answer gets a record of its own: never merge into
                         # it or blank its platform.
                         moved = f"{existing['advisory_id']}:{existing.get('platform') or 'meraki'}"
-                        await db.upsert_software_advisory({**existing, "advisory_id": moved}, override_severity=True)
-                        await db.delete_software_advisory(existing["advisory_id"])
+                        # A rename, not a copy: the KEV fields and the alerts
+                        # (acknowledged ones included) stay with the record.
+                        await db.rename_software_advisory(existing["advisory_id"], moved)
                         existing = None
                     platform = os_platform
                     if existing and existing.get("platform") != os_platform:

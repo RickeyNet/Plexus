@@ -39,6 +39,7 @@ __all__ = [
     "get_software_advisory",
     "upsert_software_advisory",
     "delete_software_advisory",
+    "rename_software_advisory",
     "sync_software_alerts",
     "list_software_alerts",
     "acknowledge_software_alert",
@@ -502,6 +503,36 @@ async def delete_software_advisory(advisory_id: str) -> bool:
         await db.execute("DELETE FROM software_alerts WHERE advisory_id = ?", (advisory_id,))
         await db.commit()
         return bool(cursor.rowcount)
+    finally:
+        await db.close()
+
+
+async def rename_software_advisory(old_id: str, new_id: str) -> bool:
+    """Give an advisory a new ID, keeping everything stored with it: the KEV
+    and enrichment fields, and its alerts (acknowledgements included), which
+    follow it. When ``new_id`` is already taken that record stays as it is, the
+    old one's alerts that it has no alert for move over, and the old record goes.
+    Returns whether ``old_id`` existed."""
+    if old_id == new_id:
+        return False
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("SELECT 1 FROM software_advisories WHERE advisory_id = ?", (old_id,))
+        if not await cursor.fetchone():
+            return False
+        cursor = await db.execute("SELECT 1 FROM software_advisories WHERE advisory_id = ?", (new_id,))
+        if await cursor.fetchone():
+            await db.execute("DELETE FROM software_advisories WHERE advisory_id = ?", (old_id,))
+            await db.execute(
+                """DELETE FROM software_alerts WHERE advisory_id = ? AND device_key IN
+                   (SELECT device_key FROM software_alerts WHERE advisory_id = ?)""",
+                (old_id, new_id),
+            )
+        else:
+            await db.execute("UPDATE software_advisories SET advisory_id = ? WHERE advisory_id = ?", (new_id, old_id))
+        await db.execute("UPDATE software_alerts SET advisory_id = ? WHERE advisory_id = ?", (new_id, old_id))
+        await db.commit()
+        return True
     finally:
         await db.close()
 

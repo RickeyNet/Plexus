@@ -327,3 +327,31 @@ def test_ios_answer_for_a_meraki_stored_id_never_widens_the_meraki_record(api, m
     assert unconfirmed["severity"] == "info" and unconfirmed["match_confidence"] == "unconfirmed"
     assert alerts[("mx-old", f"{MX_ID}:meraki-mx")]["match_confidence"] == "confirmed"
     assert not [e for e in fake.sent if "mr-1" in e["dedup_key"] or "other-1" in e["dedup_key"]]
+
+
+def test_moving_a_meraki_record_keeps_its_exploited_fields_and_acknowledged_alerts(api, monkeypatch):
+    fake = _setup(api, monkeypatch)
+    assert _sync(api)["status"] == "completed"
+    before = _alerts()[("mx-old", MX_ID)]
+    assert asyncio.run(db_module.acknowledge_software_alert(before["id"], "admin"))
+    asyncio.run(db_module.apply_advisory_enrichment(MX_ID, {"known_exploited": True, "kev_date_added": "2024-01-02"}))
+    sent_before = len(fake.sent)
+    meraki_handler = fake.psirt
+
+    def _with_ios(request: httpx.Request) -> httpx.Response:
+        if "/OSType/iosxe" in request.url.path:
+            return httpx.Response(200, json={"advisories": [_raw(MX_ID, ["Cisco IOS XE"])]})
+        return meraki_handler(request)
+
+    asyncio.run(
+        db_module.replace_software_versions(
+            [_entry("mx-old", "meraki-mx", "18.107.1"), _entry("xe-1", "ios-xe", "17.9.4a")]
+        )
+    )
+    monkeypatch.setattr(software_routes, "_PSIRT_TRANSPORT", httpx.MockTransport(_with_ios))
+    assert _sync(api)["status"] == "completed"
+    moved = asyncio.run(db_module.get_software_advisory(f"{MX_ID}:meraki-mx"))
+    assert moved["known_exploited"] and moved["kev_date_added"] == "2024-01-02"
+    alert = _alerts()[("mx-old", f"{MX_ID}:meraki-mx")]
+    assert alert["id"] == before["id"] and alert["acknowledged_at"]
+    assert not [e for e in fake.sent[sent_before:] if "mx-old" in e["dedup_key"]]
