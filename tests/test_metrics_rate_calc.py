@@ -185,6 +185,33 @@ def test_a_64bit_drop_below_2_pow_32_gives_no_rate(rate_db):
     asyncio.run(_go())
 
 
+def test_a_cato_socket_counter_reset_records_no_spike(rate_db):
+    """A Socket's counters restart from zero after a reboot, upgrade or HA
+    failover: the interval is skipped (no rate), and the next one is rated
+    from the new baseline."""
+
+    async def _go():
+        host_id = await _add_host("socket-a.example.com")
+        db = await db_module.get_db()
+        try:
+            await db.execute("UPDATE hosts SET device_type = 'cato_socket' WHERE id = ?", (host_id,))
+            await db.commit()
+        finally:
+            await db.close()
+        read = datetime.now(UTC)
+        await _seed_prev_stat(
+            host_id, 4, db_time_text(read - timedelta(seconds=120)), 9_000_000_000_000, 8_000_000_000_000
+        )
+        reset = await compute_interface_rates(
+            host_id, [_iface(4, 5_000, 6_000)], errors=False, read_at=read - timedelta(seconds=60)
+        )
+        assert reset.rates[4]["if_in_rate_bps"] is None
+        assert reset.rates[4]["if_out_rate_bps"] is None
+        assert reset.rates[4]["if_utilization_pct"] is None
+
+    asyncio.run(_go())
+
+
 def test_an_unread_counter_gives_no_rate_and_keeps_the_stored_counter(rate_db):
     """A column the walk did not return (None) is not a 0: no rate this
     poll, the stored counter and its time stay, and the next read is
