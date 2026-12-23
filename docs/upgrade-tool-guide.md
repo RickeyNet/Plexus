@@ -19,6 +19,7 @@
   - [Physical System Drawings](#physical-system-drawings)
   - [Detailed Technical Drawings](#detailed-technical-drawings)
 - [Appendices](#appendices)
+- [Cisco NX-OS](#cisco-nx-os)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -421,7 +422,7 @@ A campaign saved with the old option **Verify upgrade after reboot** off is veri
 
 #### State checks around the upgrade
 
-Plexus reads the switch's state twice in each Activate: before the activate commands, and after the reload and the chassis checks. Each reading is kept as a state capture (**Change Management > State Captures**), and each one is saved with the configuration backup taken at the same time (**Config Backups**; a device added by address only, outside the inventory, has none). Cisco IOS and IOS-XE devices are compared on these areas, in addition to the routes, routing neighbors, interfaces, MAC addresses and ARP entries that every device has:
+Plexus reads the switch's state twice in each Activate: before the activate commands, and after the reload and the chassis checks. Each reading is kept as a state capture (**Change Management > State Captures**), and each one is saved with the configuration backup taken at the same time (**Config Backups**; a device added by address only, outside the inventory, has none). Cisco IOS, IOS-XE and NX-OS devices are compared on these areas, in addition to the routes, routing neighbors, interfaces, MAC addresses and ARP entries that every device has:
 
 | Area | A loss |
 |---|---|
@@ -667,20 +668,7 @@ Plexus reads what a device type can do from its driver. In the campaign form, a 
 
 #### Cisco NX-OS switches
 
-All steps work on NX-OS, except **Commit**, which NX-OS does not have, and upgrading EPLD on its own. What differs from IOS-XE:
-
-- **Prestage** reads `show module`, `show system redundancy status`, `show system resources` and `show environment`, and fails when a module or supervisor is not healthy or cannot be read. It also fails when a configuration session is open, an install is already running, or `copy running-config startup-config` does not report that it finished; **Skip health check** does not lift these. Nothing is removed from the switch.
-- **Transfer** copies to `bootflash:`. The image must be named as Cisco names it (`nxos64-cs.10.6.2.F.bin`), fit the model and be a release step Cisco supports.
-- Every supervisor needs free space of 1.1 times the image size, or a tenth of it when the right image is already there. Plexus deletes nothing: delete files you no longer need, but keep an earlier image for recovery.
-- The copy needs `feature scp-server`. Plexus does not turn it on; the message names the command.
-- After the copy the MD5 is compared with the server's copy (with **Skip MD5 verification**, only the file size). Then the switch itself checks the image with `show incompatibility-all nxos` and `show install all impact nxos`. Both replies are in the device log in full, and anything but a clear yes fails the device. This can take several minutes.
-- A switch that already runs the target gets only its Transfer step marked done.
-- **Activate** repeats those checks, reads the state before the upgrade, saves the configuration and sends `install all nxos`. It answers the switch's question with `y` once, and only when the table above it says every module can take the image; anything else is answered `n` or not at all, and nothing is changed. It then waits for the reload and for the install to end, checks the release, modules, supervisors and environment, and compares the state.
-- The install is permanent at once, so **Hold before commit** has nothing to hold, and a comparison that does not pass fails the device. Look at the switch, then run **Verify** to compare again. Another **Activate** compares too and installs nothing.
-- A switch found on the target with no state from before the upgrade (upgraded outside Plexus) shows **On target, not compared** and is not verified.
-- **ISSU** adds `non-disruptive`, and is refused when any module would be disrupted. To 10.5(3)F or later the log then warns that the new BIOS and EPLD take effect only after a reload.
-- To roll back, make a campaign with the earlier image. It is a disruptive upgrade like any other, and a step Cisco does not support is refused.
-- **vPC pairs** are upgraded one switch at a time, the primary first, also when the two are in different campaigns. When the first switch fails, the second is not touched. While the two run different releases the first shows **Upgraded, pair check pending**. If the pair is healthy, the second goes on by itself. If not, it shows **Waiting for confirmation** with what is wrong: hosts may lose connectivity when it reloads. **Upgrade second peer** goes on; the campaign's creator or an admin gives a reason, which is logged. **Commit all waiting** never includes such a switch. Once both run the target, both are compared with the state from before the first was touched. When a campaign holds only one switch of the pair, run **Verify** on it after the other one is upgraded.
+NX-OS switches use the same campaigns with other commands and checks, and have no **Commit**. See [Cisco NX-OS](#cisco-nx-os).
 
 #### Shared credentials and confirmed addresses
 
@@ -769,6 +757,138 @@ Use **Schedule…** on the Activate step and pick a future date and time. The re
 - The campaign's credential must still be usable when the window arrives. It is checked when you schedule the reload and again when the reload starts, and the reload signs in with the password stored at that time. If the campaign creator's account has been disabled or deleted since, no longer owns the credential, or is no longer an admin while the campaign runs with the service credential, the reload does not start: the operation is marked failed with the reason, no device is contacted, and an audit entry (`upgrades` / `phase_execute_refused`) is written. Fix the credential and schedule the reload again.
 
 Use **Cancel scheduled reload** to cancel a pending schedule before it fires.
+
+---
+
+## Cisco NX-OS
+
+The same campaigns upgrade Cisco NX-OS switches (device types `cisco_nxos` and `cisco_nxos_ssh`). The buttons, the image library, scheduling, approval, cancel and the live log work as they do for IOS-XE; this section describes what is different. The steps in [Work](#work), the IOS-XE commands there and the scenarios in [Roll Back / Backout](#roll-back--backout) do not apply to NX-OS.
+
+The checks are written from Cisco's Nexus 9000 guides for NX-OS 10.6(x) and tested with invented switch output, not yet on a live switch. Try the upgrade on a lab switch first, and have console access. On another Nexus family Plexus cannot check that the image fits the model, and relies on the switch's own check.
+
+### Before you start
+
+- The SCP server is on: `feature scp-server`. Plexus does not turn it on.
+- `bootflash:` has free space for the image and a tenth more, on every supervisor. Plexus deletes nothing. Delete files you no longer need, but keep an earlier image for recovery.
+- No configuration session is open, and no install is running.
+- Every module, supervisor, power supply and fan is healthy.
+
+### Image names
+
+Upload the image with the name Cisco gave it. Plexus reads the release from the name: `nxos64-cs.10.6.2.F.bin` is 10.6(2), `nxos.9.3.16.bin` is 9.3(16), `nxos.7.0.3.I7.9.bin` is 7.0(3)I7(9). The train letter (`F` or `M`) is not part of the release. The switch must run exactly that release at the end: 10.6(3) is not 10.6(3s).
+
+| Name starts with | Accepted for |
+|---|---|
+| `nxos64-cs`, `nxos` | Nexus 9200, 9300 and 9500 |
+| `nxos64-msll` | Nexus 9500. The chassis model does not say whether it holds -R or -R2 cards, so check yourself which of the three names it takes |
+| `nxos64-s1` | Nexus 9800 and N9364E-SG2 |
+| `nxos64-s1-dpu` | N9324C-SE1U and N9348Y2C6D-SE1U |
+| `nxos64-msx` | N9164E-NS4 |
+
+- The name and model are checked in Transfer and again in Activate, not at upload. EPLD images (`n9000-epld...img`) and software maintenance updates are refused.
+- The image library shows the first three numbers of the name as the version (`10.6.2`), and leaves **Model Pattern** empty. In the campaign's image map, use a part of the model as `show version` names it, for example `C93180YC`. A pattern such as `9300` does not match that model.
+- The library does not tell NX-OS images from IOS-XE images, so check the image map. A wrong image is refused in Transfer.
+
+### Steps and commands
+
+| Step | What it does on the switch | Commands |
+|---|---|---|
+| **Prestage** | Checks modules, supervisors, CPU, memory, power supplies and fans, and that no configuration session is open and no install is running. Backs up the configuration and saves it. | `show version`, `show configuration session summary`, `show install all status`, `show system resources`, `show system redundancy status`, `show module`, `show environment`, `copy running-config startup-config` |
+| **Transfer** | Checks the image name, model, release step, free space and SCP server. Copies the image to `bootflash:` with SCP, compares its MD5 with the server's copy, saves the configuration, and asks the switch whether it takes the image. | `dir bootflash:` (and `dir bootflash://sup-standby/`), `show feature`, `show file bootflash:<image> md5sum`, `copy running-config startup-config`, `show incompatibility-all nxos bootflash:<image>`, `show install all impact nxos bootflash:<image>` |
+| **Activate** (outage) | Repeats the checks of the switch and the image (not the free space), reads the state, saves the configuration, installs, waits for the reload, then checks and compares. | `install all nxos bootflash:<image>`, with ` non-disruptive` for ISSU |
+| **Verify** | Checks the release, the install result, modules and supervisors again. Compares the state again when it has not passed yet. | `show version`, `show install all status`, `show module`, `show system redundancy status`, and the state reads |
+| **Check status** | Read only. Marks Transfer done when the image is on the switch, matches and is accepted, or when the switch already runs the target. It never marks Activate or Verify done. | The image checks of Transfer |
+
+There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPLD)** does not apply.
+
+**Transfer in detail**
+
+- An image that is already on the switch and matches is not copied again. Each supervisor that already holds it then needs only a tenth of the image size free.
+- Plexus copies to the active supervisor only. The switch copies the image to a standby supervisor during the install.
+- With **Skip MD5 verification**, the file size is compared instead.
+- The switch's replies to the last two commands are in the device log in full. Anything but a clear yes fails the device. Each may take up to 30 minutes.
+- A module that would be disrupted is only a warning here when **ISSU** is on: the image is still good for a normal upgrade. Activate refuses it.
+
+**Activate in order**
+
+1. If the switch already runs the target, nothing is installed. The device goes to the checks in step 7.
+2. Repeats the checks of the image, the switch and, for a [vPC pair](#vpc-pairs), the peer. Nothing has been changed so far.
+3. Reads the state and saves the configuration with it. If the state cannot be read, or `copy running-config startup-config` does not report `Copy complete`, the install is not sent.
+4. Sends `install all nxos`. The switch shows a table of modules and asks whether to continue. Plexus answers `y` once, and only when the table says every module can boot the image (with **ISSU**: and none is disrupted). Otherwise it answers `n`, or nothing where `n` is not a possible answer, and the device fails with "Activate not started, nothing was changed". No question within 30 minutes is a failure too.
+5. Reads the install's output for up to 60 minutes. If the install fails, the device shows the reason from `show install all failure-reason` and the release that runs. A late failure can still reload the switch.
+6. Waits for the switch to answer again and for its install to end: up to 20 minutes, 40 on a modular chassis or with two supervisors, 60 with **ISSU**. Do not power cycle a switch that is slow to come back; look at the console.
+7. Checks the release and `show install all status`, and waits up to 20 minutes (30 on a modular chassis or with two supervisors) for the modules and the standby supervisor. Then it compares the state with the one read in step 3, as described in [State checks around the upgrade](#state-checks-around-the-upgrade). The device is verified only when the comparison passes.
+
+If Plexus restarts during the reload, run **Activate** or **Verify** again. The state read before the install is stored, so the comparison is still made and nothing is installed twice. A switch that was upgraded outside Plexus has no such state: it shows **On target, not compared** and is not verified.
+
+**ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that.
+
+### Hold before commit on NX-OS
+
+NX-OS has no commit: `install all` makes the new release permanent, and no timer rolls it back. **Hold before commit** therefore holds nothing. The upgrade goes on, and the log says "This platform commits during the activate; there is nothing to hold".
+
+A comparison that does not pass fails the device, with the reasons. The switch keeps running the new release. Look at the switch, then run **Verify** (or **Activate**, which installs nothing) to compare again, or roll back. To look at one switch before the next, select the devices of each Activate yourself.
+
+### Rollback on NX-OS
+
+Nothing rolls back by itself, and Plexus sends no command that does. To go back, make a campaign with the earlier image and run the same steps. It is a normal upgrade in the other direction: the switch reloads, ISSU is refused, and the switch checks its configuration against the older release first.
+
+- Going back from 10.5(1), 10.5(2) or 10.5(3) to 10.4(6) or a later 10.4 is refused: go to 10.5(4)M or later first.
+- Plexus does not restore the configuration. The backups are on the campaign's **Backups** tab and in **Config Backups**.
+- **Cancel** stops Plexus from watching. It sends the switch nothing that stops an install, so an install that has started goes on. Run **Verify** afterwards.
+- A switch that does not come back needs the console.
+
+### Two supervisors
+
+NX-OS has no switch stacks. A chassis with two supervisors is upgraded with one `install all`, sent to the active one.
+
+- Both supervisors need free space on their bootflash. If Plexus cannot read whether there is a second supervisor, Transfer is refused.
+- The standby must be in HA standby before Activate, and again after it. A standby or module that is missing afterwards fails the device.
+- **Allow a degraded chassis** lets Activate go on with a module or standby that is not healthy, but not with **ISSU**. It does not lift the power supply and fan check, nor Prestage's health check.
+
+### vPC pairs
+
+Two switches that form a vPC pair are upgraded one at a time, also when they are in different campaigns. Plexus recognises them from `show feature`, `show vpc brief` and `show vpc role`. Select both in one Activate where you can. Only then are both states read before either switch is touched, and only then does Plexus pick the order: the primary (or operational primary) first, unless the other one already runs the target or its last install did not end well.
+
+1. The first switch is upgraded. While the two run different releases, only its modules, supervisors, power supplies and fans are compared. It then shows **Upgraded, pair check pending**.
+2. If the first switch failed, the second is not touched: "Its vPC peer ... did not upgrade cleanly".
+3. If the pair is healthy, the second switch goes on by itself. If not, it shows **Waiting for confirmation** with what is wrong, and nothing is changed on it.
+   - **Upgrade second peer** goes on. Hosts may lose connectivity when the switch reloads. Only the campaign's creator or an admin can do it, with a reason of 10 to 500 characters that goes to the audit log. It lifts no other check. **Commit all waiting** never includes such a switch.
+   - Or repair the pair and run **Activate** on both switches again.
+   - **Cancel** leaves the pair on two releases.
+4. When both run the target, both are compared in full, and vPC must be healthy: peer adjacency, keep-alive, configuration consistency and peer-link. Each switch that shows a loss fails.
+
+When the two switches are in different campaigns, or only one is in a campaign, run **Verify** on the first one after the other is upgraded. The wait and the order are stored, so they survive a restart of Plexus. A switch whose upgrade was cut off blocks its peer until **Activate** or **Verify** has run on it.
+
+### What is refused
+
+The device fails with the reason, before anything is installed.
+
+| Reason | Step |
+|---|---|
+| `show version` shows no NX-OS release | Prestage, Activate |
+| A configuration session is open, an install is running, or the configuration was not saved | Prestage, Activate |
+| A module, supervisor, power supply or fan is not healthy, CPU is over 80 percent or memory over 90 percent, or one of these except power and fans cannot be read | Prestage (**Skip health check** lifts it), Activate (see below) |
+| The file name is not an NX-OS image name, or does not fit the model | Transfer, Activate |
+| 10.5(1) to 10.5(3) going to 10.4(6) or a later 10.4; 10.4(6) going to 10.5(1) to 10.5(3); 10.4(6) or 10.4(7) going straight to 10.6 | Transfer, Activate |
+| Not enough free space on a supervisor's bootflash, or it cannot be read | Transfer |
+| The SCP server is off and the image has to be copied | Transfer |
+| The image on the switch is missing or differs from the server's copy | Activate (Transfer copies it again) |
+| The switch reports an incompatible configuration, a module that cannot boot the image, or gives no clear answer | Transfer, Activate |
+| **ISSU** is on and not possible | Activate |
+| The state before the upgrade cannot be read | Activate |
+| The vPC state, domain or role cannot be read, or the peer did not upgrade cleanly | Activate |
+| More than two devices of a campaign report the same vPC pair | Activate |
+
+In Activate, **Skip health check** lifts only the CPU, memory, power supply and fan checks, and **Allow a degraded chassis** only the module and standby checks. No option lifts the session, install, save, name, release and image checks; **Skip MD5 verification** replaces the MD5 with the file size.
+
+Plexus knows only the release steps listed above. For every other step the switch decides, so read Cisco's upgrade matrix for your releases first.
+
+### Limits
+
+- There is no step that upgrades EPLDs. Where they need an upgrade of their own, run `install epld` on the switch by hand.
+- A switch in ACI mode is not recognised as one. Do not add it to a campaign.
+- Fabric extenders have no step of their own.
 
 ---
 
