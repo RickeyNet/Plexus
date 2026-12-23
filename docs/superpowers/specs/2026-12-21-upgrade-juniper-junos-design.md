@@ -1,6 +1,6 @@
 # Upgrading Juniper Junos devices with the upgrade tool
 
-Status: Prestage and Transfer are built; Check status, Activate and Verify are
+Status: Prestage, Transfer, Activate and Verify are built; Check status is
 not. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 

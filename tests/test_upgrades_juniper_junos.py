@@ -1,4 +1,4 @@
-"""Prestage and Transfer of an upgrade campaign on Juniper Junos devices.
+"""An upgrade campaign on Juniper Junos devices, from Prestage to Verify.
 
 ``_Device`` stands in for the switch at the SSH and SCP calls, so everything
 above them runs as it does in a campaign. Its output is invented; the shapes
@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 import routes.database as db
-from netcontrol.routes import upgrades
+from fastapi import HTTPException
+from netcontrol.device_state import parse_state
+from netcontrol.drivers.juniper_junos import JuniperJunosDriver
+from netcontrol.routes import state_captures, upgrades
 
 IP = "192.0.2.10"
 PACKAGE = "jinstall-ex-4300-23.4R2.13.tgz"
@@ -26,6 +31,9 @@ CHECKSUM = f"file checksum md5 {PATH}"
 DRY_RUN = "request system storage cleanup dry-run"
 CLEANUP = "request system storage cleanup no-confirm"
 SNAPSHOT = "request system snapshot slice alternate"
+INSTALL = f"request system software add {PATH} reboot"
+OLD, TARGET = "21.4R3.15", "23.4R2.13"
+PROMPT = "lab@lab-sw-01"
 
 CONFIG = "set version 21.4R3.15\nset system host-name lab-sw-01\n"
 GRES = "set chassis redundancy graceful-switchover\n"
@@ -58,6 +66,13 @@ def _listing(*paths: str) -> str:
     return f"List of files to delete:\n\n         Size Date         Name\n{rows}"
 
 
+def _ports(second: str = "up") -> str:
+    return (
+        "Interface               Admin Link Proto    Local                 Remote\n"
+        f"ge-0/0/0                up    up\nge-0/0/1                up    {second}\n"
+    )
+
+
 class _Device:
     """The switch: its replies, the files on it and every command it was sent."""
 
@@ -75,6 +90,7 @@ class _Device:
             "show system storage": _storage(),
             DRY_RUN: _listing("/var/log/messages.0.gz"),
             CLEANUP: _listing("/var/log/messages.0.gz"),
+            "show interfaces terse": _ports(),
             VALIDATE: "Checking compatibility with configuration\nValidation succeeded\n",
         }
         self.files: dict[str, bytes] = {}
@@ -83,9 +99,20 @@ class _Device:
         self.logins = 0
         self.arrives: bytes = IMAGE  # what the copy leaves on the switch
         self.copy_error: Exception | None = None
+        # The install: what it prints, whether the switch then reloads, and
+        # what differs once it is back (None: it never answers again).
+        self.install_output = "Verified the package\nInstalling...\nRebooting\n"
+        self.reloads = True
+        self.after_reload: dict[str, str | Exception] | None = {"show version": _version(TARGET)}
+        self.down = False
 
     def login(self, **_params) -> _Session:
         self.logins += 1
+        if self.down and self.after_reload is None:
+            raise OSError("timed out")
+        if self.down:
+            self.down = False
+            self.replies.update(self.after_reload or {})
         return _Session(self)
 
     def copy(self, session: _Session, **call) -> None:
@@ -101,6 +128,8 @@ class _Session:
     def __init__(self, device: _Device) -> None:
         self.device = device
         self.alive = True
+        self.base_prompt = PROMPT
+        self.unread: list[str] = []
 
     def enable(self) -> None:
         return None
@@ -110,6 +139,24 @@ class _Session:
 
     def disconnect(self) -> None:
         self.alive = False
+
+    def write_channel(self, text: str) -> None:
+        if not self.alive:
+            raise OSError("Socket is closed")
+        command = text.strip()
+        assert "software add" in command, f"only the install is written: {command}"
+        self.device.commands.append(command)
+        self.unread = [text, self.device.install_output]
+        if not self.device.reloads and self.device.install_output.endswith("\n"):
+            self.unread.append(f"{PROMPT}> ")
+
+    def read_channel(self) -> str:
+        if self.unread:
+            return self.unread.pop(0)
+        if self.device.reloads:
+            self.alive = False
+            self.device.down = True
+        return ""
 
     def send_command(self, command: str, **_kwargs) -> str:
         if not self.alive:
@@ -137,9 +184,19 @@ class _Run:
         self.log: list[tuple[str, str]] = []
         self.progress: list[dict] = []
         self.backups: list[str] = []
+        self.states: list[tuple[str, dict]] = []  # the state captures, oldest first
+
+    @property
+    def before(self) -> dict | None:
+        return next((state for phase, state in reversed(self.states) if phase == "before"), None)
 
     async def phase(self, phase: str, image_map=(("EX4300", PACKAGE),), **options) -> None:
-        step = {"prestage": upgrades._device_prestage, "transfer": upgrades._device_transfer}[phase]
+        step = {
+            "prestage": upgrades._device_prestage,
+            "transfer": upgrades._device_transfer,
+            "activate": upgrades._device_activate,
+            "verify": upgrades._device_verify,
+        }[phase]
         login = {"username": "lab", "password": "lab"}
         await step(1, dict(self.row), login, list(image_map), {"dest_path": "flash:", "retries": 1, **options})
         await asyncio.sleep(0)
@@ -168,10 +225,33 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path) -> _Run:
 
     async def store(_host_id, config, _full, **_kwargs):
         run.backups.append(config)
+        return SimpleNamespace(backup_id=len(run.backups))
 
     async def quiet(*_args, **_kwargs):
         return None
 
+    async def stored_row(_dev_id):
+        return dict(run.row)
+
+    async def before_state(_dev_id):
+        return run.before
+
+    async def capture(_dev_id, phase, conn, device_type, _host, **_kwargs):
+        replies = run.switch.replies
+        for command in state_captures._read_plan(device_type)[0]:
+            replies.setdefault(command, REJECTED)
+        state = parse_state(device_type, state_captures.read_on_session(conn, device_type))
+        status, error = state_captures._outcome(state)
+        run.states.append((phase, state))
+        return {"capture_id": len(run.states), "status": status, "error": error, "state": state}
+
+    async def went_down(*_args, **_kwargs):
+        return run.switch.down
+
+    monkeypatch.setattr(db, "get_upgrade_device", stored_row)
+    monkeypatch.setattr(db, "get_upgrade_before_state", before_state)
+    monkeypatch.setattr(upgrades, "capture_for_upgrade", capture)
+    monkeypatch.setattr(upgrades, "_wait_for_down", went_down)
     monkeypatch.setattr(db, "update_upgrade_device", update)
     monkeypatch.setattr(db, "get_host", host)
     monkeypatch.setattr(upgrades, "_emit", emit)
@@ -501,3 +581,403 @@ async def test_a_service_release_is_not_the_target(run: _Run) -> None:
     await run.phase("transfer")
     assert run.row["transfer_status"] == "completed", run.log
     assert len(run.switch.copies) == 1
+
+
+# ── Activate and Verify ──────────────────────────────────────────────────────
+
+ONE_READ = {"state_settle_wait": 0, "chassis_health_wait": 0}
+TWO_VERSIONS = "fpc0:\n{}\nfpc1:\n{}"
+
+
+def _started(minutes_ago: float) -> str:
+    return (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat()
+
+
+@pytest.fixture
+def ready(run: _Run) -> _Run:
+    """A device that Prestage and Transfer are done with."""
+    run.switch.files[PATH] = IMAGE
+    run.row.update(
+        target_image=PACKAGE,
+        prestage_status="completed",
+        transfer_status="completed",
+        activate_status="pending",
+        verify_status="pending",
+    )
+    return run
+
+
+def _installs(run: _Run) -> list[str]:
+    return [command for command in run.switch.commands if "software add" in command]
+
+
+def _never_rolls_back(run: _Run) -> None:
+    for command in run.switch.commands:
+        assert "rollback" not in command and not command.startswith(("request system reboot", "commit", "install "))
+
+
+@pytest.mark.asyncio
+async def test_activate_installs_reloads_compares_and_verifies(ready: _Run) -> None:
+    await ready.phase("activate")
+
+    assert (ready.row["activate_status"], ready.row["verify_status"]) == ("completed", "completed"), ready.log
+    assert (ready.row["phase"], ready.row["state_verdict"]) == ("completed", "passed")
+    assert ready.row["current_version"] == TARGET
+    sent = ready.switch.commands
+    assert _installs(ready) == [INSTALL]
+    assert [phase for phase, _ in ready.states] == ["before", "after"]
+    at = sent.index(INSTALL)
+    assert (
+        sent.index("show configuration | display set") < sent.index(CHECKSUM) < sent.index("show interfaces terse") < at
+    )
+    assert "show interfaces terse" in sent[at:]
+    assert ready.backups[0] == CONFIG
+    assert ready.logged("success", f"Version verified: {TARGET}")
+    assert not any(command.startswith(("dir", "show switch", "show install")) for command in sent)
+    _never_rolls_back(ready)
+
+
+@pytest.mark.asyncio
+async def test_switch_that_does_not_come_back_fails(ready: _Run) -> None:
+    ready.switch.after_reload = None
+    await ready.phase("activate", verify_wait=0)
+    assert (ready.row["activate_status"], ready.row["verify_status"]) == ("failed", "failed")
+    assert "Switch unreachable after reboot" in ready.row["error_message"]
+    assert "Do not power cycle" in ready.row["error_message"]
+    assert "request system software rollback" in ready.row["error_message"]
+
+    # It answers later: Verify judges it against the state stored before.
+    ready.switch.after_reload = {"show version": _version(TARGET), "show interfaces terse": _ports("down")}
+    await ready.phase("verify", **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    assert "Interfaces down" in ready.row["error_message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("release", [OLD, "23.4R2-S4.11", "23.4R2.1"])
+async def test_wrong_version_after_the_reboot_fails(ready: _Run, release: str) -> None:
+    ready.switch.after_reload = {"show version": _version(release)}
+    await ready.phase("activate")
+    assert (ready.row["activate_status"], ready.row["verify_status"]) == ("failed", "failed")
+    assert f"Version mismatch: {release}" in ready.row["error_message"]
+    assert [phase for phase, _ in ready.states] == ["before"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hold", [False, True])
+async def test_failed_comparison_fails_until_the_state_is_back(ready: _Run, hold: bool) -> None:
+    ready.switch.after_reload = {"show version": _version(TARGET), "show interfaces terse": _ports("down")}
+    options = {"hold_before_commit": hold, **ONE_READ}
+    await ready.phase("activate", **options)
+    assert (ready.row["activate_status"], ready.row["verify_status"]) == ("failed", "failed")
+    assert (ready.row["phase"], ready.row["state_verdict"]) == ("failed", "failed")
+    assert f"This platform committed {TARGET} during the activate" in ready.row["error_message"]
+
+    # No later step marks it done while the difference is there.
+    for phase in ("activate", "verify", "transfer", "activate"):
+        await ready.phase(phase, **options)
+        assert ready.row["verify_status"] == "failed", phase
+        assert ready.row["phase"] != "verified"
+    assert _installs(ready) == [INSTALL]
+    assert [phase for phase, _ in ready.states].count("before") == 1
+
+    ready.switch.replies["show interfaces terse"] = _ports()
+    await ready.phase("verify", **options)
+    assert (ready.row["verify_status"], ready.row["state_verdict"]) == ("completed", "passed"), ready.log
+    _never_rolls_back(ready)
+
+
+@pytest.mark.asyncio
+async def test_state_that_cannot_be_read_after_the_reload_fails(ready: _Run) -> None:
+    ready.switch.after_reload = {"show version": _version(TARGET), "show interfaces terse": ""}
+    await ready.phase("activate", **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    assert ready.row["state_verdict"] in ("failed", "unread")
+
+
+@pytest.mark.asyncio
+async def test_hold_before_commit_warns_and_commit_has_nothing_to_send(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Junos runs what it booted, so nothing waits and Commit is refused."""
+    await ready.phase("activate", hold_before_commit=True)
+    assert ready.logged("warn", "This platform commits during the activate; there is nothing to hold")
+    assert (ready.row["verify_status"], ready.row["state_verdict"]) == ("completed", "passed"), ready.log
+    assert ready.row["phase"] != "awaiting_commit"
+
+    async def campaign(*_args, **_kwargs):
+        return {"id": 1, "options": "{}", "image_map": "{}"}
+
+    async def devices(_campaign_id):
+        return [dict(ready.row)]
+
+    monkeypatch.setattr(upgrades, "_get_session", lambda _request: {"user": "lab"})
+    monkeypatch.setattr(upgrades, "_require_campaign", campaign)
+    monkeypatch.setattr(db, "get_upgrade_devices", devices)
+    sent = list(ready.switch.commands)
+    for body in (upgrades.CampaignCommitRequest(), upgrades.CampaignCommitRequest(device_ids=[5])):
+        with pytest.raises(HTTPException) as refused:
+            await upgrades.commit_devices(1, body, None)
+        assert refused.value.status_code == 409
+        assert "waiting for Commit" in refused.value.detail
+    assert ready.switch.commands == sent
+    _never_rolls_back(ready)
+
+
+@pytest.mark.asyncio
+async def test_rollback_is_by_hand_and_can_be_upgraded_again(ready: _Run) -> None:
+    ready.switch.after_reload = {"show version": _version(TARGET), "show interfaces terse": _ports("down")}
+    await ready.phase("activate", copy_to_alternate=True, **ONE_READ)
+    message = ready.row["error_message"]
+    assert "Plexus sent no rollback" in message
+    assert "'request system software rollback'" in message and "'request system reboot'" in message
+    assert "'request system reboot slice alternate'" in message
+    _never_rolls_back(ready)
+
+    # The operator rolls it back; Verify says so and Activate starts over.
+    ready.switch.replies.update({"show version": _version(OLD), "show interfaces terse": _ports()})
+    await ready.phase("verify")
+    assert f"running {OLD}, expected {TARGET}" in ready.row["error_message"]
+    ready.switch.after_reload = {"show version": _version(TARGET)}
+    await ready.phase("activate")
+    assert ready.row["verify_status"] == "completed", ready.log
+    assert _installs(ready) == [INSTALL, INSTALL]
+    assert [phase for phase, _ in ready.states].count("before") == 2
+
+
+# ── The install command ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        ("error: not enough space to install\n", "Activate failed on the switch: error: not enough space"),
+        ("Done\n", "did not go offline"),
+        ("Overwrite the package? [yes,no] ", "asked a question Plexus does not answer"),
+    ],
+)
+async def test_install_that_does_not_reload_fails(ready: _Run, output: str, reason: str) -> None:
+    ready.switch.reloads = False
+    ready.switch.install_output = output
+    await ready.phase("activate")
+    assert ready.row["activate_status"] == "failed"
+    assert reason in ready.row["error_message"]
+    assert _installs(ready) == [INSTALL]
+    assert ready.switch.logins == 1
+
+
+@pytest.mark.asyncio
+async def test_install_that_never_ends_fails(ready: _Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    ready.switch.reloads = False
+    ready.switch.install_output = "Installing the package"  # no prompt after it
+    monkeypatch.setattr(JuniperJunosDriver, "upgrade_reboot_wait", lambda _self, members=1: 0)
+    await ready.phase("activate")
+    assert ready.row["activate_status"] == "failed"
+    assert "may still be running" in ready.row["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_crossing_21_2_installs_without_validation_and_warns(ready: _Run) -> None:
+    ready.switch.replies["show version"] = _version("20.4R3.8")
+    await ready.phase("activate")
+    assert _installs(ready) == [f"request system software add {PATH} no-validate reboot"]
+    assert ready.logged("warn", "The configuration is not checked against")
+
+
+# ── Refused before anything changes ──────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replies", "held", "options", "reason"),
+    [
+        ({"show configuration | display set": CONFIG + GRES}, IMAGE, {}, "graceful Routing Engine switchover"),
+        ({"show version": _version("24.2R1.13")}, IMAGE, {}, "does not downgrade"),
+        ({}, IMAGE, {"issu": True}, "In-service upgrade is not supported"),
+        ({}, None, {}, "Run Transfer first"),
+        ({}, IMAGE[:1000], {}, "does not match the server copy"),
+        ({"show chassis alarms": MAJOR}, IMAGE, {}, "Major alarm: PEM 1 Not OK"),
+        ({"show chassis fpc": "  0  Offline\n"}, IMAGE, {}, "Slot 0 is offline"),
+        ({"show system alarms": OSError("Socket is closed")}, IMAGE, {}, "Socket is closed"),
+        ({"show interfaces terse": OSError("Socket is closed")}, IMAGE, {}, ""),
+    ],
+)
+async def test_activate_refused_before_the_install(ready: _Run, replies, held, options, reason) -> None:
+    ready.switch.replies.update(replies)
+    ready.switch.files = {PATH: held} if held else {}
+    await ready.phase("activate", **options)
+    assert ready.row["activate_status"] == "failed"
+    assert reason in ready.row["error_message"]
+    assert _installs(ready) == []
+
+
+@pytest.mark.asyncio
+async def test_accepted_alarm_is_not_held_against_the_upgrade_but_a_new_one_is(ready: _Run) -> None:
+    ready.switch.replies["show chassis alarms"] = MAJOR
+    # The same alarm again, raised at the boot.
+    ready.switch.after_reload = {
+        "show version": _version(TARGET),
+        "show chassis alarms": MAJOR.replace("2026-01-01", "2026-01-02"),
+    }
+    options = {"allow_degraded_chassis": True, **ONE_READ}
+    await ready.phase("activate", **options)
+    assert ready.row["verify_status"] == "completed", ready.log
+
+
+@pytest.mark.asyncio
+async def test_new_major_alarm_after_the_reload_fails(ready: _Run) -> None:
+    ready.switch.after_reload = {"show version": _version(TARGET), "show chassis alarms": MAJOR}
+    await ready.phase("activate", **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    assert "Major alarm: PEM 1 Not OK" in ready.row["error_message"]
+    assert "install commit" not in ready.row["error_message"]
+
+
+# ── Virtual Chassis ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_virtual_chassis_is_verified_member_by_member(ready: _Run) -> None:
+    ready.switch.replies["show virtual-chassis"] = TWO_MEMBERS
+    ready.switch.replies["show version all-members"] = REJECTED
+    swapped = TWO_MEMBERS.replace("Master*", "Backup*", 1)
+    ready.switch.after_reload = {
+        "show version": TWO_VERSIONS.format(_version(TARGET), _version(TARGET)),
+        "show virtual-chassis": swapped,  # another primary is not a loss
+    }
+    await ready.phase("activate", **ONE_READ)
+    assert ready.row["verify_status"] == "completed", ready.log
+    assert _installs(ready) == [INSTALL]
+    assert ready.logged("info", "all 2 Virtual Chassis members reload")
+    assert ready.logged("info", "Allowing up to 45 minutes")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("after", "reason"),
+    [
+        (
+            {"show virtual-chassis": ONE_MEMBER + MEMBER.format(n=1, status="NotPrsnt", role="")},
+            "Virtual Chassis member 1 is not present",
+        ),
+        ({"show virtual-chassis": ONE_MEMBER}, "1 of 2 Virtual Chassis members are present"),
+        ({}, "1 of 2 Virtual Chassis members show the release they run"),
+        ({"show version all-members": TWO_VERSIONS.format(_version(TARGET), _version(OLD))}, f"A member runs {OLD}"),
+        ({"show version": TWO_VERSIONS.format(_version(TARGET), _version(OLD))}, "Version mismatch"),
+    ],
+)
+async def test_virtual_chassis_member_left_behind_fails(ready: _Run, after: dict, reason: str) -> None:
+    ready.switch.replies["show virtual-chassis"] = TWO_MEMBERS
+    ready.switch.replies["show version all-members"] = REJECTED
+    ready.switch.after_reload = {"show version": _version(TARGET), **after}
+    await ready.phase("activate", **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    assert reason in ready.row["error_message"]
+
+
+# ── An Activate that was cut off ─────────────────────────────────────────────
+
+
+async def _cut_off(run: _Run, minutes_ago: float, status: str = "running") -> None:
+    """Plexus stopped after the install was sent, ``minutes_ago``."""
+    await upgrades.capture_for_upgrade(5, "before", run.switch.login(), "juniper_junos", {})
+    run.row.update(activate_status=status, started_at=_started(minutes_ago))
+    run.switch.commands.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["activate", "verify"])
+@pytest.mark.parametrize("status", ["running", "pending"])  # a cancelled run is pending when run again
+@pytest.mark.parametrize("second", ["up", "down"])
+async def test_cut_off_on_the_target_is_compared_not_just_marked_done(
+    ready: _Run, phase: str, status: str, second: str
+) -> None:
+    await _cut_off(ready, 5, status)
+    ready.switch.replies.update({"show version": _version(TARGET), "show interfaces terse": _ports(second)})
+    await ready.phase(phase, **ONE_READ)
+    assert _installs(ready) == []
+    assert ready.row["verify_status"] == ("completed" if second == "up" else "failed"), ready.log
+    assert ready.row["state_verdict"] == ("passed" if second == "up" else "failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["activate", "verify"])
+async def test_cut_off_with_no_state_stored_is_not_verified(ready: _Run, phase: str) -> None:
+    ready.row.update(activate_status="running", started_at=_started(5))
+    ready.switch.replies["show version"] = _version(TARGET)
+    await ready.phase(phase, **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    assert "was not compared" in ready.row["error_message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("minutes_ago", "waits"), [(5, True), (60, False)])
+async def test_cut_off_on_the_old_release_waits_before_it_installs(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch, minutes_ago: float, waits: bool
+) -> None:
+    await _cut_off(ready, minutes_ago)
+    began = ready.row["started_at"]
+    slept: list[tuple[float, str, int]] = []
+    plain = asyncio.sleep
+
+    async def sleep(seconds, *_args):
+        if seconds > 600:
+            slept.append((seconds, ready.row["started_at"], len(_installs(ready))))
+        await plain(0)
+
+    monkeypatch.setattr(upgrades.asyncio, "sleep", sleep)
+    await ready.phase("activate")
+    assert ready.row["verify_status"] == "completed", ready.log
+    assert _installs(ready) == [INSTALL]
+    if waits:
+        [(seconds, started_at, installs)] = slept
+        assert 24 * 60 < seconds <= 40 * 60 and installs == 0
+        assert started_at == began  # another restart does not extend the wait
+    else:
+        assert slept == []
+
+
+@pytest.mark.asyncio
+async def test_install_that_ends_during_the_wait_is_compared_not_sent_again(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _cut_off(ready, 5)
+    plain = asyncio.sleep
+
+    async def sleep(seconds, *_args):
+        if seconds > 600:
+            ready.switch.replies["show version"] = _version(TARGET)
+        await plain(0)
+
+    monkeypatch.setattr(upgrades.asyncio, "sleep", sleep)
+    await ready.phase("activate")
+    assert ready.row["verify_status"] == "completed", ready.log
+    assert _installs(ready) == []
+
+
+@pytest.mark.asyncio
+async def test_transfer_does_not_verify_a_cancelled_activate(ready: _Run) -> None:
+    await _cut_off(ready, 5, "pending")
+    ready.switch.replies["show version"] = _version(TARGET)
+    await ready.phase("transfer")
+    assert (ready.row["transfer_status"], ready.row["verify_status"]) == ("completed", "pending")
+    assert ready.logged("warn", "was not verified")
+
+
+@pytest.mark.asyncio
+async def test_verify_during_a_cut_off_install_keeps_the_wait(ready: _Run) -> None:
+    await _cut_off(ready, 5)
+    await ready.phase("verify")
+    assert (ready.row["activate_status"], ready.row["verify_status"]) == ("running", "failed")
+    assert "may still be installing" in ready.row["error_message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["activate", "verify"])
+async def test_device_upgraded_by_hand_is_done(ready: _Run, phase: str) -> None:
+    """No Activate was ever run here, so there is nothing to compare."""
+    ready.switch.replies["show version"] = _version(TARGET)
+    await ready.phase(phase)
+    assert ready.row["verify_status"] == "completed", ready.log
+    assert _installs(ready) == []

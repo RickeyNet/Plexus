@@ -568,6 +568,43 @@ class JuniperJunosDriver(Driver):
     def upgrade_member_count(self, outputs: dict[str, str]) -> int:
         return max(1, len(virtual_chassis_members(outputs.get("show virtual-chassis") or "")))
 
+    # Verify: every member back, on the target
+
+    def upgrade_members_commands(self, *, members: int = 1) -> list[str]:
+        # ``all-members`` is documented for EX4200 and MX only; the plain
+        # command counts when its reply has a part for every member.
+        if members <= 1:
+            return ["show version"]
+        return ["show virtual-chassis", "show version", "show version all-members"]
+
+    def upgrade_members_problem(self, outputs: dict[str, str], target: str, *, members: int = 1) -> str:
+        if members > 1:
+            states = virtual_chassis_members(outputs.get("show virtual-chassis") or "")
+            lost = [name for name, state in states.items() if state.split()[0] != MEMBER_PRESENT]
+            if lost:
+                return f"Virtual Chassis {', '.join(lost)} is not present"
+            if len(states) < members:
+                return f"{len(states)} of {members} Virtual Chassis members are present"
+        most = 0
+        for command in ("show version", "show version all-members"):
+            # The members that say what they run; one naming two releases runs neither.
+            shown = [
+                releases
+                for part in _member_parts(outputs.get(command) or "")
+                if (releases := {junos_release(version) for version in software_versions(part)})
+            ]
+            other = sorted({release or "an unknown release" for releases in shown for release in releases} - {target})
+            if other:
+                return f"A member runs {', '.join(other)}, not {target}" if members > 1 else f"Runs {', '.join(other)}"
+            most = max(most, len(shown))
+        if most >= members:
+            return ""
+        return (
+            f"{most} of {members} Virtual Chassis members show the release they run"
+            if members > 1
+            else ("The running Junos release could not be read")
+        )
+
     # Storage check
 
     def upgrade_storage_commands(self, *, members: int = 1) -> list[str]:
@@ -651,8 +688,10 @@ class JuniperJunosDriver(Driver):
         ]
         for command in ("show chassis alarms", "show system alarms"):
             for line in (outputs.get(command) or "").splitlines():
-                if re.search(r"\bMajor\b", line, re.IGNORECASE):
-                    problems.append(f"Major alarm: {' '.join(line.split())[:160]}")
+                # Without the time: the same alarm is raised again at each boot.
+                alarm = re.search(r"\bMajor\b\s*(.*)$", line, re.IGNORECASE)
+                if alarm:
+                    problems.append(f"Major alarm: {' '.join((alarm[1] or line).split())[:160]}")
         return {"problems": list(dict.fromkeys(problems))}
 
     def upgrade_module_show_command(self) -> str:

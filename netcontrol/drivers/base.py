@@ -996,6 +996,16 @@ class Driver:
         1 for a device that is not stacked."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_member_count()")
 
+    def upgrade_members_commands(self, *, members: int = 1) -> list[str]:
+        """The commands whose replies ``upgrade_members_problem()`` reads."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_members_commands()")
+
+    def upgrade_members_problem(self, outputs: dict[str, str], target: str, *, members: int = 1) -> str:
+        """Why the replies of ``upgrade_members_commands()`` do not show all
+        ``members`` present and running ``target``, or ``""``. What cannot
+        be read is a problem."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_members_problem()")
+
     def upgrade_storage_commands(self, *, members: int = 1) -> list[str]:
         """The commands whose replies hold the free space an install needs."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_commands()")
