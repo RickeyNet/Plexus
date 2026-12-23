@@ -1,7 +1,7 @@
-import type { MerakiSubnet, PathAppSuggestion } from '@/api/meraki';
+import { ORG_PROVIDERS, type MerakiSubnet, type PathAppSuggestion, type TopologySource } from '@/api/meraki';
 import type { TopologyEdge, TopologyNode } from '@/api/topology';
 
-import { isEdgeDown, isRemoteUserNode, PROVIDER_INVENTORY } from './helpers';
+import { isEdgeDown, isRemoteUserNode, providerLabel, PROVIDER_INVENTORY } from './helpers';
 import { layoutGroupKey, siteBoxName } from './layout';
 import { searchHost } from './merakiHelpers';
 
@@ -348,9 +348,29 @@ export function subnetPlace(subnet: MerakiSubnet): string {
   return account && site && !site.startsWith(`${account} / `) ? `${account} / ${site}` : site;
 }
 
-/** Text of a subnet in an "is at" picker: the picker entry, with the account of a cloud network. */
-export function subnetChoiceLabel(subnet: MerakiSubnet): string {
-  return subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) });
+/**
+ * Name of every snapshot source (a Meraki organization, a Cato account, ...)
+ * by the org_ref its subnets carry. A cloud account is left out: its id is
+ * not an org_ref, and its subnets name the account themselves.
+ */
+export function sourceNames(sources: TopologySource[]): Map<number, string> {
+  const names = new Map<number, string>();
+  for (const s of sources) {
+    if (s.id !== null && s.name && (ORG_PROVIDERS as readonly string[]).includes(s.type)) names.set(s.id, s.name);
+  }
+  return names;
+}
+
+/**
+ * Text of a subnet in an "is at" picker: the picker entry, with the account
+ * of a cloud network, then the source that holds it, as two sources may have
+ * the same range at a site and subnet named alike. The source is its name in
+ * `names` (`sourceNames`), else its integration: a cloud, the inventory, or a
+ * source whose name is not loaded.
+ */
+export function subnetChoiceLabel(subnet: MerakiSubnet, names?: ReadonlyMap<number, string>): string {
+  const source = names?.get(subnet.org_ref) || providerLabel(subnet.provider);
+  return `${subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) })} (${source})`;
 }
 
 /** What Path Mode says when the typed address or network is at several places. */

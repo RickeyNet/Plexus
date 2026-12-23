@@ -35,7 +35,7 @@ import { PathTrace } from './PathTracePanel';
 import { reachabilityHistoryLabel, restoreReachabilityForm, type ReachabilityHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
 import { HostSuggestions } from './HostSuggestions';
-import { hostAddress, subnetChoiceLabel, subnetKey, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
+import { hostAddress, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
 import { portsText, reverseTraceQuery, verdictLabel } from './pathTrace';
 import { FilterFields } from './SweepFilterFields';
 import {
@@ -111,6 +111,7 @@ export function Reachability() {
   const subnets = useMemo(() => subnetsQuery.data?.subnets ?? [], [subnetsQuery.data]);
   const sources = useMemo(() => sweepSources(sourcesQuery.data?.sources ?? [], subnets), [sourcesQuery.data, subnets]);
   const providers = useMemo(() => sweepProviders(subnets), [subnets]);
+  const ownerSources = useMemo(() => sourceNames(sourcesQuery.data?.sources ?? []), [sourcesQuery.data]);
   const owners = useMemo<Record<SweepEnd, MerakiSubnet[]>>(
     () => ({ source: endOwners(form.source, subnets), destination: endOwners(form.destination, subnets) }),
     [form.source, form.destination, subnets],
@@ -237,6 +238,7 @@ export function Reachability() {
                 onChange={(value) => setEnd(side, value)}
                 onEnter={() => run()}
                 owners={owners[side]}
+                sourceNames={ownerSources}
                 picked={picked[side]}
                 onPick={(key) => pickOwner(side, key)}
                 suggestions={suggestHosts(form[side], subnets)}
@@ -379,6 +381,8 @@ interface EndFieldProps {
   onEnter: () => void;
   /** The subnets that hold the typed text; a picker is shown when there are several. */
   owners: MerakiSubnet[];
+  /** Name of each snapshot source by org_ref, shown with every owner. */
+  sourceNames: ReadonlyMap<number, string>;
   /** Key of the owner picked among several. */
   picked: string;
   onPick: (key: string) => void;
@@ -396,6 +400,7 @@ function EndField({
   onChange,
   onEnter,
   owners,
+  sourceNames: names,
   picked,
   onPick,
   suggestions,
@@ -428,7 +433,7 @@ function EndField({
           <select className="form-select form-select-sm" value={picked} onChange={(e) => onPick(e.target.value)}>
             <option value="">Pick the subnet you mean</option>
             {owners.map((s) => (
-              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s)}</option>
+              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s, names)}</option>
             ))}
           </select>
         </label>

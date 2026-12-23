@@ -31,7 +31,7 @@ import {
   type UtilizationStreamEdge,
 } from '@/api/topology';
 import { groupLabel, useInventoryGroups } from '@/api/inventory';
-import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type PathTraceQuery, type TopologyExportPath } from '@/api/meraki';
+import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, useTopologySources, type MerakiSubnet, type PathTraceQuery, type TopologyExportPath } from '@/api/meraki';
 import { useAuthStatus } from '@/api/auth';
 import { useRecordToolHistory } from '@/api/toolHistory';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -109,7 +109,7 @@ import { MonitoringLegend } from './MonitoringLegend';
 import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
-import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, ownedSubnetPick, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, subnetChoiceLabel, subnetKey, subnetOptionLabel, subnetsLabelled, userPick, type PathPick } from './paths';
+import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, ownedSubnetPick, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel, subnetsLabelled, userPick, type PathPick } from './paths';
 import { OffMapLegNote, PathTrace } from './PathTracePanel';
 import { RunOnMapCard } from './RunOnMapCard';
 import { SavedPathFormModal } from './SavedPathFormModal';
@@ -1906,6 +1906,9 @@ export function Topology() {
   // Inventory hosts have subnets too (SVIs, routed ports), so the index is
   // read even when the map has no integration sites.
   const subnetsQuery = useMerakiSubnets(pathMode || pendingTrace !== null);
+  // The "is at" entries name the source of each subnet.
+  const pathSourcesQuery = useTopologySources(pathMode || pendingTrace !== null);
+  const pathSourceNames = useMemo(() => sourceNames(pathSourcesQuery.data?.sources ?? []), [pathSourcesQuery.data]);
   // Map node of every snapshot reference and inventory host (a Meraki device
   // that is also an inventory host resolves to the host's node).
   const merakiNodes = useMemo(() => merakiNodeIndex(data?.nodes ?? []), [data]);
@@ -3100,7 +3103,7 @@ export function Topology() {
                     >
                       <option value="">{pathSubnetInput.trim()} is at…</option>
                       {pathSubnetChoices.map((s) => (
-                        <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s)}</option>
+                        <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s, pathSourceNames)}</option>
                       ))}
                     </select>
                   )}

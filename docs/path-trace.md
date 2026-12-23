@@ -37,7 +37,10 @@ picks is a leg of the path.
   one you mean (the suggestion list only matches the text typed, so it
   cannot offer them). The same list appears when you choose a subnet that
   two sources list with the same range, site name and subnet name: each
-  entry is traced at its own device. A typed address is kept as the
+  entry is traced at its own device. Every entry ends with the source that
+  holds it in brackets (the name of the Meraki organization or Cato account,
+  for example, or **AWS**, **Azure**, **GCP** or **Inventory**), so two
+  entries that otherwise read the same can be told apart. A typed address is kept as the
   end, so rules and security groups are matched against that address
   rather than the whole subnet. The private address of a virtual machine in
   an AWS VPC, an Azure VNet or a GCP network counts as a network of its own,
