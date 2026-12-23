@@ -3105,6 +3105,13 @@ async def _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type) -> str | N
 _MODULE_RELEASE = re.compile(r"^\d+\.\d+\.\d+")
 
 
+def _module_on_other_release(sw: str, expected: str, device_type: str) -> bool:
+    """Whether a module positively shows another release than the target."""
+    if get_driver(device_type).implements("upgrade_running_version"):
+        return bool(sw) and not _runs_release(sw, expected, device_type)
+    return bool(_MODULE_RELEASE.match(sw)) and not _same_release(sw, expected)
+
+
 def _module_key(mod: dict) -> tuple:
     return (mod.get("chassis"), mod.get("slot"))
 
@@ -3170,7 +3177,10 @@ def _single_supervisor_problem(state: dict | None, baseline: dict | None = None)
 
 
 def _module_problems(
-    state: dict | None, expected_version: str | None = None, baseline: dict | None = None
+    state: dict | None,
+    expected_version: str | None = None,
+    baseline: dict | None = None,
+    device_type: str = "cisco_xe",
 ) -> list[str]:
     """What is wrong with the modules in a parsed ``show module``.
 
@@ -3180,7 +3190,8 @@ def _module_problems(
       would otherwise pass as standalone);
     - a modular chassis (not a StackWise Virtual pair) with only one
       supervisor (``_single_supervisor_problem``);
-    - with ``expected_version``: a module on another release;
+    - with ``expected_version``: a module on another release, as
+      ``device_type`` spells and compares releases;
     - with ``baseline`` (the state before the reload): a module present
       then and missing now.  A module already unhealthy in the baseline
       is exempt from the status and version checks, and a chassis that
@@ -3202,7 +3213,7 @@ def _module_problems(
         if _module_unhealthy(mod):
             problems.append(f"{label} is {mod.get('status')}")
         sw = str(mod.get("sw") or "")
-        if expected_version and _MODULE_RELEASE.match(sw) and not _same_release(sw, expected_version):
+        if expected_version and _module_on_other_release(sw, expected_version, device_type):
             problems.append(f"{label} runs {sw}, not {expected_version}")
     # Already without a standby before the reload: the same exemption.
     supervisors = _supervisors_without_standby(modules)
@@ -3330,7 +3341,7 @@ async def _chassis_outstanding(
         name = _standby_name(modules, len(baseline_stack or {}))
         problems.append(f"{name} is {standby_peer}, not STANDBY HOT")
     if modules is not None:
-        problems.extend(_module_problems(modules, expected_version, baseline_modules))
+        problems.extend(_module_problems(modules, expected_version, baseline_modules, device_type))
     elif baseline_modules is not None:
         problems.append(note or "show module not readable")
     ready_before = [n for n, s in (baseline_stack or {}).items() if s == "Ready"]

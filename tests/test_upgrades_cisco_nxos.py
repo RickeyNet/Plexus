@@ -994,6 +994,47 @@ async def test_an_install_the_switch_calls_failed_is_not_verified(run: Run, swit
     assert run.device["verify_status"] == "failed" and not _verified(run)
 
 
+def _with_releases(card: str, supervisor: str) -> str:
+    return CHASSIS.format(card="ok", standby="ha-standby") + (
+        "\nMod  Sw                       Hw    Slot\n---  ----------------------  ------ ----\n"
+        f"1    {card}    1.0    LC1\n27   {supervisor}    1.0    SUP1\n28   {supervisor}    1.0    SUP2\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("card", "target", "problems"),
+    [
+        ("10.6(3)", "10.6(3s)", ["Slot 1 (N9K-X9736C-FX) runs 10.6(3), not 10.6(3s)"]),
+        ("10.6(3s)", "10.6(3)", ["Slot 1 (N9K-X9736C-FX) runs 10.6(3s), not 10.6(3)"]),
+        ("10.5(4)", "10.6(3)", ["Slot 1 (N9K-X9736C-FX) runs 10.5(4), not 10.6(3)"]),
+        ("10.6(3s)", "10.6(3s)", []),
+        ("10.6(3)F", "10.6(3)", []),
+        ("NA", "10.6(3s)", []),
+    ],
+)
+def test_a_module_must_run_exactly_the_target(card: str, target: str, problems: list[str]) -> None:
+    state = upgrades.get_driver("cisco_nxos").parse_module_state(_with_releases(card, target))
+    assert upgrades._module_problems(state, target, device_type="cisco_nxos") == problems
+
+
+@pytest.mark.asyncio
+async def test_a_module_left_on_another_release_is_not_verified(run: Run, switch: Switch) -> None:
+    """Neither by Activate nor by a Verify afterwards; once the module runs
+    the target, Verify passes."""
+    switch.replies["show system redundancy status"] = _redundancy("HA standby")
+    switch.replies["show module"] = [_with_releases("10.5(4)", "10.5(4)"), _with_releases("10.6(2s)", "10.6(2)")]
+    await _activate(switch, {"chassis_health_wait": 0})
+    assert run.device["verify_status"] == "failed" and not _verified(run)
+    assert "Slot 1 (N9K-X9736C-FX) runs 10.6(2s), not 10.6(2)" in run.device["error_message"]
+
+    await _verify({"chassis_health_wait": 0})
+    assert run.device["verify_status"] == "failed" and not _verified(run)
+
+    switch.replies["show module"] = _with_releases("10.6(2)", "10.6(2)")
+    await _verify({"chassis_health_wait": 0})
+    assert _verified(run)
+
+
 @pytest.mark.asyncio
 async def test_a_standby_supervisor_that_stays_away_fails_the_device(run: Run, switch: Switch) -> None:
     switch.replies["show module"] = CHASSIS.format(card="ok", standby="ha-standby")

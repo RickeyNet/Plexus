@@ -389,6 +389,16 @@ def test_module_that_is_not_healthy_keeps_its_status(kwargs, slot, status):
     assert next(m["role"] for m in modules if m["slot"] == slot) is None
 
 
+@pytest.mark.parametrize(
+    ("shown", "sw"),
+    [("10.6(3s)", "10.6(3s)"), ("10.6(3)F", "10.6(3)"), ("7.0(3)I7(9)", "7.0(3)I7(9)"), ("NA", None), ("--", None)],
+)
+def test_module_release_is_spelled_like_the_running_release(shown, sw):
+    output = _modules().replace("1    10.5(4)  ", f"1    {shown}  ")
+    assert output != _modules()
+    assert next(m["sw"] for m in DRIVER.parse_module_state(output)["modules"] if m["slot"] == 1) == sw
+
+
 def test_fixed_switch_is_not_modular():
     fixed = (
         "Mod Ports             Module-Type                       Model          Status\n"

@@ -259,7 +259,8 @@ below.
 2. `show install all status` reports success (`Install has been successful.`;
    what it shows after a disruptive reload is **Unconfirmed**, so only an
    explicit failure line fails the device).
-3. `show module`: every module that was healthy before is healthy again, on a
+3. `show module`: every module that was healthy before is healthy again and,
+   where its `Sw` column shows a release, that release equals the target; on a
    chassis with the standby in `ha-standby`. Wait and retry within the
    existing `chassis_health_wait`.
 4. Dual supervisor: `show system redundancy status`, active with a standby in

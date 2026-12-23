@@ -558,7 +558,9 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             elif not words:
                 kind = ""
             elif kind and words[0].isdecimal() and len(words) > 1 and words[1] != "NA":
-                software[kind, int(words[0])] = words[1]
+                # Spelled as ``upgrade_running_version`` spells it: the two are compared.
+                if release := _shown_release(words[1]):
+                    software[kind, int(words[0])] = str(release)
         modules = []
         for row in rows:
             supervisor = is_supervisor(row.card_type, row.model)

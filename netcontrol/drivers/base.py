@@ -923,6 +923,8 @@ class Driver:
         the format has no status column), ``supervisor`` (bool) and
         ``role`` (``"active"``, ``"standby"``, another lower-cased role,
         or None).  An empty dict means the output was not recognised.
+        A driver with ``upgrade_running_version`` writes ``sw`` the same
+        way, None when it is not a release: the target must equal it.
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_module_state()")
 
