@@ -1061,6 +1061,38 @@ its [Split Tunnel](cato-topology.md) routes decide whether the flow goes to
 Cato at all. In Path Mode the source is always a pick with its device, so
 the user's name does not move it there.
 
+#### A pool address with no user named
+
+A trace from a Cato remote user address pool (the Cato Cloud's **VPN
+address pools**), or from an address in one that no connected user holds,
+starts at the **Cato Cloud**: there is no device whose Split Tunnel routes
+it could follow, so the trace goes on as if the flow were sent to Cato.
+When no user is named and an enabled Split Tunnel rule could send the
+destination out of the user's device directly instead, the Cato Cloud hop
+of the request has a *not decided* route item, **Split Tunnel policy**,
+that names each such rule with who it applies to and why:
+
+- *an exception*: a *route all to Cato except* rule whose ranges overlap
+  the destination;
+- *not selected*: a *route only selected* rule whose ranges do not hold
+  all of the destination;
+- *exceptions* or *selected destinations that are not addresses*: the rule
+  names domains, FQDNs, applications or a global IP range that was not
+  read (a *route only selected* rule whose ranges hold the destination
+  sends it to Cato whatever else it names, and is not listed);
+- *a file the user uploads* (a user-defined rule) and *an action Plexus
+  does not know*.
+
+The item lists five rules and counts the rest. It makes the request *not
+decided*: which rule applies depends on the user, so name the user (or
+pick the user's device in Path Mode) to decide it. There is no item when
+no rule could apply, when the policy is disabled or has no enabled rule,
+when the policy was not collected (the hop lists **Split Tunnel policy**
+among what was not collected), when a user is named, when the source is
+not in a pool of the account, or in the replies. A Cato account collected
+before the Cato Cloud kept the policy gets the item after its next
+collection.
+
 - A source address that is the user's VPN address is traced as typed.
 - Another source address is replaced by the user's VPN address, and a note
   names both: "192.0.2.10 is not an address of the connected remote user

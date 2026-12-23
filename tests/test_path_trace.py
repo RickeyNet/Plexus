@@ -1914,6 +1914,139 @@ def test_cato_split_tunnel_exceptions_leave_the_device_and_a_domain_exception_ma
     )
 
 
+def _cato_pool_tracer(raw: dict | None = None) -> Tracer:
+    """The Cato account with its subnet index, so a remote user address pool
+    (10.88.0.0/16, on the Cato Cloud) places an address no user holds."""
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    snapshot = build_cato_snapshot(raw or build_cato_sample_raw())
+    return _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
+
+
+def _split_notes(direction: dict) -> list[tuple[int, str, str]]:
+    """``(hop number, status, text)`` of every Split Tunnel policy item."""
+    return [
+        (number, i["status"], i["text"])
+        for number, hop in enumerate(direction["hops"])
+        for i in hop["items"]
+        if i["stage"] == "route" and i["where"] == "Split Tunnel policy"
+    ]
+
+
+def _with_split_rules(*rules: dict, enabled: bool = True) -> dict:
+    """The Cato sample with ``rules`` as its whole Split Tunnel policy."""
+    raw = build_cato_sample_raw()
+    raw["split_tunnel"] = {**raw["split_tunnel"], "enabled": enabled, "rules": list(rules)}
+    return raw
+
+
+def test_cato_pool_address_with_no_user_named_says_which_split_tunnel_rules_could_send_it_direct():
+    # 10.88.0.99 is in the default pool and no connected user holds it: the
+    # trace starts at the Cato Cloud, where no user's Split Tunnel routes are.
+    tracer = _cato_pool_tracer()
+    lab = tracer.trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _labels(lab["request"])[0] == "Cato Cloud"
+    [(hop, status, text)] = _split_notes(lab["request"])
+    assert (hop, status) == (0, "unknown")
+    assert text == (
+        "10.88.0.99 is in the remote user address pool 10.88.0.0/16 and no user is named, so the trace starts at "
+        "Cato Cloud as if the flow were sent to Cato. A Split Tunnel rule could send 10.77.128.5 out of the user's "
+        "device directly instead: Sam direct to the lab (Sam Okafor: an exception), Contractors on Linux (group "
+        "Contractors; platform LINUX: exceptions that are not addresses), Contractors away from the office (group "
+        "Contractors; source network any unmanaged network: an exception). Which rule applies depends on the "
+        "user: name the user to decide it."
+    )
+    # Lee's rule routes only 10.0.0.0/8 to Cato, which holds the lab: it cannot send it direct.
+    assert lab["verdict"] == "unknown"
+
+    # A destination Lee's rule selects and no exception range overlaps: only
+    # the rules with destinations that are not addresses could apply.
+    hq = tracer.trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    [(hop, status, text)] = _split_notes(hq["request"])
+    assert (hop, status) == (0, "unknown")
+    assert (
+        "instead: Sam direct to the lab (Sam Okafor: exceptions that are not addresses), Contractors on Linux (" in text
+    )
+    assert "Lee corporate only" not in text and "Contractors away from the office" not in text
+    # Only where the request starts: not at a later Cato hop, not in the replies.
+    assert _labels(hq["request"])[1] == "PoP Ashburn" and "Cato Cloud" in _labels(hq["reply"])
+    assert _split_notes(hq["reply"]) == []
+
+
+def test_cato_pool_as_the_source_gets_the_split_tunnel_note_and_part_of_a_range_counts():
+    rules = build_cato_sample_raw()["split_tunnel"]["rules"]
+    # Only Lee's rule (route only 10.0.0.0/8 to Cato) and the last one (all but 10.77.128.0/22).
+    tracer = _cato_pool_tracer(_with_split_rules(rules[1], rules[3]))
+    web = tracer.trace("10.88.0.0/16", "8.8.8.8", **_HTTPS)
+    [(hop, status, text)] = _split_notes(web["request"])
+    assert (hop, status) == (0, "unknown")
+    assert text.startswith("10.88.0.0/16 is a remote user address pool and no user is named, so")
+    assert "instead: Lee corporate only (Lee Park: not selected). Which rule" in text
+
+    # A destination wider than the exception range, and wider than the selected one.
+    wide = tracer.trace("10.88.0.99", "10.77.0.0/16", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(wide["request"])
+    assert "instead: Contractors away from the office (" in text and "Lee corporate only" not in text
+    wider = tracer.trace("10.88.0.99", "0.0.0.0/0", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(wider["request"])
+    assert "Lee corporate only (Lee Park: not selected), Contractors away from the office (" in text
+
+
+def test_cato_pool_address_gets_no_split_tunnel_note_when_no_rule_can_apply_or_the_policy_is_off():
+    rules = build_cato_sample_raw()["split_tunnel"]["rules"]
+    # Lee's rule sends 10.50.10.20 to Cato; the last rule's exception does not hold it.
+    selected = _cato_pool_tracer(_with_split_rules(rules[1], rules[3])).trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    assert _labels(selected["request"])[0] == "Cato Cloud" and _split_notes(selected["request"]) == []
+
+    off = _cato_pool_tracer(_with_split_rules(*rules, enabled=False)).trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _labels(off["request"])[0] == "Cato Cloud" and _split_notes(off["request"]) == []
+
+    disabled = [{**entry, "enabled": False} for entry in rules]
+    none = _cato_pool_tracer(_with_split_rules(*disabled)).trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _split_notes(none["request"]) == []
+
+    # Not collected: no list, so no note; the hop already says the policy is missing.
+    raw = build_cato_sample_raw()
+    raw["split_tunnel"] = None
+    missing = _cato_pool_tracer(raw).trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _split_notes(missing["request"]) == []
+
+
+def test_cato_split_tunnel_note_is_only_for_a_pool_source_with_no_user_named():
+    tracer = _cato_pool_tracer()
+    # A connected user's address starts at the user, whose own routes are the rule.
+    sam = tracer.trace("10.88.0.12", "10.77.128.5", **_HTTPS)
+    assert _labels(sam["request"])[0] == "Sam Okafor" and _split_notes(sam["request"]) == []
+    # A user named: found, the trace starts at that user; not found, the rules are not anyone's to name.
+    named = tracer.trace("10.88.0.99", "10.77.128.5", source_user="Sam Okafor", **_HTTPS)
+    assert _labels(named["request"])[0] == "Sam Okafor" and _split_notes(named["request"]) == []
+    stranger = tracer.trace("10.88.0.99", "10.77.128.5", source_user="Robin Vale", **_HTTPS)
+    assert _labels(stranger["request"])[0] == "Cato Cloud" and _split_notes(stranger["request"]) == []
+    # A site's address through the Cato Cloud is not a remote user's.
+    site = tracer.trace("10.50.10.20", "10.77.128.5", **_HTTPS)
+    assert "Cato Cloud" in _labels(site["request"]) and _split_notes(site["request"]) == []
+    # The Cato Cloud picked for an address outside every pool.
+    picked = tracer.trace("192.0.2.9", "10.77.128.5", source_node=f"meraki:3:{CATO_CLOUD_NODE_ID}", **_HTTPS)
+    assert _split_notes(picked["request"]) == []
+
+
+def test_cato_split_tunnel_note_names_a_user_file_and_an_unknown_action_and_counts_past_five():
+    def rule(number: int, name: str, action: str) -> dict:
+        body = {"id": f"st-{number}", "name": name, "index": number, "enabled": True, "action": action}
+        return {**body, "source": {"user": [], "usersGroup": []}, "destination": {}}
+
+    rules = [rule(1, "Everyone off", "OFF"), rule(2, "Own file", "USER_DEFINED"), rule(3, "Newer", "SOMETHING_NEW")]
+    rules += [rule(n, f"Direct {n}", "ROUTE_ONLY_SELECTED") for n in range(4, 9)]
+    result = _cato_pool_tracer(_with_split_rules(*rules)).trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(result["request"])
+    assert "Everyone off" not in text
+    assert (
+        "instead: Own file (Any user: a file the user uploads), Newer (Any user: an action Plexus does not know), "
+        in text
+    )
+    assert "Direct 6 (Any user: not selected) and 2 more. Which rule" in text
+
+
 # ── A device behind a public address ─────────────────────────────────────────
 
 _USER = "meraki:2:cato:user:1"

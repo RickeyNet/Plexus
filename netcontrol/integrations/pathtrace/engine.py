@@ -1140,6 +1140,73 @@ class Tracer:
             return src, None, note
         return address, gid, f"{who}: the trace starts at that user's VPN address, {show(address)}."
 
+    def _split_tunnel_note(self, gid: Any, org_ref: int | None, block: dict, flow: Flow, items: list[dict]) -> None:
+        """On the node that carries the account's Split Tunnel policy (the
+        Cato Cloud's ``split_tunnel`` list), where a request with no user
+        named starts from a remote user address pool of that node: an
+        unknown route item naming the enabled rules that could send the
+        destination out of the user's device directly, so the flow may never
+        enter Cato. A trace from a connected user starts at the user's own
+        node, whose routes are its rule, and gets no item here.
+
+        A rule could when it routes all to Cato except ranges that overlap
+        the destination, routes only ranges that do not hold all of it, has
+        destinations that are no address (a "route only" rule whose ranges
+        hold the destination sends it to Cato whatever else it names), is a
+        file the user uploads, or has an action Plexus does not know. No
+        item when no rule could, when the list is empty (the policy is off)
+        or absent (not collected: the hop says so), or when a user is named:
+        the rules are then that user's to decide."""
+        rules = block.get("split_tunnel")
+        if flow.user or not isinstance(rules, list) or not rules:
+            return
+        pool = None
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr"))
+            if entry.get("kind") != "pool" or cidr is None or not contains(cidr, flow.src):
+                continue
+            if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
+                pool = cidr
+                break
+        if pool is None:
+            return
+        dst = flow.dst
+        could: list[str] = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            ranges = [c for c in (net(value) for value in rule.get("cidrs") or []) if c is not None]
+            ranges = [c for c in ranges if c.version == dst.version]
+            mode = str(rule.get("mode") or "")
+            names = bool(rule.get("unresolved"))
+            if mode == "except":
+                why = "an exception" if any(c.overlaps(dst) for c in ranges) else ""
+                why = why or ("exceptions that are not addresses" if names else "")
+            elif mode == "only":
+                held = any(contains(c, dst) for c in ranges)
+                why = "" if held else "selected destinations that are not addresses" if names else "not selected"
+            elif mode == "off":
+                why = ""
+            else:
+                why = "a file the user uploads" if mode == "user" else "an action Plexus does not know"
+            if why:
+                who = str(rule.get("applies_to") or "").strip()
+                name = str(rule.get("name") or f"Rule {rule.get('index')}")
+                could.append(f"{name} ({f'{who}: ' if who else ''}{why})")
+        if not could:
+            return
+        listed = ", ".join(could[:5]) + (f" and {len(could) - 5} more" if len(could) > 5 else "")
+        source = (
+            "is a remote user address pool" if flow.src == pool else f"is in the remote user address pool {show(pool)}"
+        )
+        text = (
+            f"{show(flow.src)} {source} and no user is named, so the trace "
+            f"starts at {self.label(gid)} as if the flow were sent to Cato. A Split Tunnel rule could send "
+            f"{_dst_text(flow)} out of the user's device directly instead: {listed}. Which rule applies depends on "
+            "the user: name the user to decide it."
+        )
+        items.append(item(ROUTE, UNKNOWN, "Split Tunnel policy", text))
+
     def _collected_on(self, gid: Any, network: Network) -> bool:
         """Whether anything collected says ``network`` is on the node
         ``gid``: a subnet row of it, the range or a subnet of the VPC or VNet
@@ -2015,6 +2082,8 @@ class Tracer:
 
         # 3. Policy-based routes, then the route lookup.
         flow = walk.flow
+        if at.first and not walk.reply:
+            self._split_tunnel_note(gid, org_ref, block, flow, items)
         if flow.dst.prefixlen == flow.dst.max_prefixlen:
             own = next((i for i in interfaces if i.get("ip") == show(flow.dst)), None)
             if own is not None:

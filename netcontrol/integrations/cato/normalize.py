@@ -111,7 +111,9 @@ apply, and a plain note says so. The policy as a whole is also the Cloud's
 its mode, who it applies to, its destination CIDRs and the destinations that
 are no address or did not resolve; empty when the policy is disabled, and
 absent with a plain "Split Tunnel policy" note in the Cloud's
-``not_collected`` when it was not read. Path tracing does not use the list.
+``not_collected`` when it was not read. Path tracing reads the list only for
+a request that starts at the Cloud from a remote user address pool with no
+user named (``Tracer._split_tunnel_note``).
 """
 
 from __future__ import annotations

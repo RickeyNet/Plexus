@@ -30,8 +30,10 @@ Optional keys, set only by the integration that has the data:
     ``cidrs`` is all of them). An empty list is a disabled policy, or one
     with no enabled rule. The key is absent when the policy was not read
     (``not_collected`` then has "Split Tunnel policy") or the account's
-    users are not collected. Path tracing does not read it: each connected
-    user's own block carries the routes of the rule that applies to it.
+    users are not collected. Each connected user's own block carries the
+    routes of the rule that applies to it; path tracing reads the list only
+    for a request that starts on this node from a remote user address pool
+    with no user named (``Tracer._split_tunnel_note``).
 
 Pure (no I/O).
 """
