@@ -3697,6 +3697,83 @@ def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch
         assert mine == offline.export_trace(_as_collected(served.json()), node_ids, edge_ids)
 
 
+def test_api_html_export_viewer_asks_which_of_two_subnets_that_read_alike(api, tmp_path, monkeypatch):
+    """Two sources may list a subnet with the same range, site name and
+    subnet name. The exported file keeps both under their one list entry:
+    choosing or typing the entry lists both places, and each is picked at
+    its own device, as on the page (``subnetsLabelled`` of ``paths.ts``)."""
+    import ipaddress
+    import re
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    assert api.post("/api/sources/sample").status_code == 201
+    response = api.get("/api/topology/export.html")
+    exported, html = _export_data(response), response.text
+
+    def owned(address: str) -> dict:
+        inside = [
+            s
+            for s in exported["subnets"]
+            if ipaddress.ip_address(address) in ipaddress.ip_network(s["cidr"], strict=False)
+        ]
+        return max(inside, key=lambda s: ipaddress.ip_network(s["cidr"], strict=False).prefixlen)
+
+    # The branch subnet a second time, as another source's device holds it:
+    # the same range, site name and subnet name at another node of the map.
+    first, hq = owned("10.2.10.5"), owned("10.0.10.20")
+    owners = {s["node_id"] for s in exported["subnets"]} & {n["id"] for n in exported["nodes"]}
+    other = sorted(owners - {first["node_id"], hq["node_id"]})[0]
+    second = {**first, "node_id": other}
+    at = exported["subnets"].index(first)
+    # Either order: the one stored last must not win.
+    for subnets in ([*exported["subnets"], second], [*exported["subnets"][:at], second, *exported["subnets"][at:]]):
+        alike = [s for s in subnets if all(s[k] == first[k] for k in ("cidr", "site_name", "name"))]
+        assert sorted(s["node_id"] for s in alike) == sorted([first["node_id"], other])
+        data = json.dumps({**exported, "subnets": subnets}).replace("</", "<\\/")
+        page = re.sub(
+            r'(<script type="application/json" id="topology-data">).*?(</script>)',
+            lambda m, data=data: m.group(1) + data + m.group(2),
+            html,
+            count=1,
+            flags=re.S,
+        )
+        assert _export_data(type("Page", (), {"status_code": 200, "text": page})) == {**exported, "subnets": subnets}
+        order = [s["node_id"] for s in alike]
+
+        listed = f"{first['cidr']} - {first.get('site_name') or 'VPN peer'} - {first['name']}"
+        flow = {"protocol": "tcp", "port": 443, "source_user": ""}
+        traffic = {"set": {"p-proto": "tcp", "p-port": "443"}}
+        there = {"source": "10.0.10.20", "source_node": hq["node_id"], "destination": first["cidr"], **flow}
+        # Choosing the entry picks nothing by itself: no leg is traced.
+        assert _viewer_asks(page, tmp_path, [traffic, {"enter": "10.0.10.20"}, {"pick": listed}]) == []
+        assert _viewer_asks(page, tmp_path, [traffic, {"enter": "10.0.10.20"}, {"enter": listed}]) == []
+        # Both places are offered, chosen from the list or typed and entered,
+        # and each click picks that entry at its own device: the leg is
+        # asked there and back.
+        for how in ("pick", "enter"):
+            for place, node in enumerate(order):
+                asked = _viewer_asks(
+                    page, tmp_path, [traffic, {"enter": "10.0.10.20"}, {how: listed}, {"click": place}]
+                )
+                back = {"source": first["cidr"], "source_node": node, "destination": "10.0.10.20", **flow}
+                assert asked == [
+                    {**there, "destination_node": node},
+                    {**back, "destination_node": hq["node_id"]},
+                ], (how, place)
+        # Both can be picked, one after the other: a leg between the two.
+        asked = _viewer_asks(page, tmp_path, [traffic, {"pick": listed}, {"click": 0}, {"pick": listed}, {"click": 1}])
+        assert [(r["source_node"], r["destination_node"]) for r in asked][0] == (order[0], order[1])
+        assert {r["source"] for r in asked} == {r["destination"] for r in asked} == {first["cidr"]}
+
+    # A label never stands for one subnet in the file's script.
+    script = html[html.index("function subnetsLabelled(") : html.index("function addAppPick(")]
+    assert "(subnetsByLabel[label] = subnetsLabelled(label)).push(s)" in script
+    assert not re.search(r"subnetsByLabel\[[^\]]*\]\s*=\s*s\b", html) and "subnetByLabel" not in html
+    assert "else if (found.length) askPlaces(found, this.value.trim(), null);" in script
+    assert "if (found.length && !named.length) { askPlaces(found, text, typed); return; }" in script
+    assert "|| subnetsLabelled(text).length) return [];" in script
+
+
 def test_api_html_export_without_the_path_tracer(api, tmp_path, monkeypatch):
     from netcontrol.integrations.meraki.html_export import EXPORT_CSP
 

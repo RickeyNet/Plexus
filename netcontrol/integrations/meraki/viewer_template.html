@@ -1356,19 +1356,26 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 
   // Subnet picker: the index Plexus embedded, limited to owners on this map.
   var allSubnets = (DATA.subnets || []).filter(function (s) { return nodeById[s.node_id]; });
-  var subnets = [], subnetByLabel = {}, subnetOptionsFilled = false;
+  // Two sources may list a subnet with the same range, site name and subnet
+  // name, so a label keeps every subnet it stands for (subnetsLabelled of the
+  // Topology page): the person is asked which one is meant.
+  var subnets = [], subnetsByLabel = {}, subnetOptionsFilled = false;
   function subnetLabel(s) { return s.cidr + ' - ' + (s.site_name || 'VPN peer') + ' - ' + s.name; }
+  function subnetsLabelled(text) {
+    var wanted = text.trim();
+    return Object.prototype.hasOwnProperty.call(subnetsByLabel, wanted) ? subnetsByLabel[wanted] : [];
+  }
   function setSubnets(shown) {
     subnets = allSubnets.filter(function (s) { return shown[s.node_id]; });
-    subnetByLabel = {};
-    subnets.forEach(function (s) { subnetByLabel[subnetLabel(s)] = s; });
+    subnetsByLabel = {};
+    subnets.forEach(function (s) { var label = subnetLabel(s); (subnetsByLabel[label] = subnetsLabelled(label)).push(s); });
     subnetOptionsFilled = false; $('subnet-options').textContent = '';
   }
   function fillSubnetOptions() {
     if (subnetOptionsFilled) return;
     subnetOptionsFilled = true;
     var list = $('subnet-options');
-    subnets.forEach(function (s) { var o = el('option'); o.value = subnetLabel(s); list.appendChild(o); });
+    Object.keys(subnetsByLabel).forEach(function (label) { var o = el('option'); o.value = label; list.appendChild(o); });
   }
   function parseV4(text) {
     var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(text.trim());
@@ -1428,7 +1435,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   // resource name that holds it, a name that starts with it first.
   function suggestHosts(text) {
     var wanted = typedHost(text), first = [], rest = [];
-    if (wanted.length < 2 || /^[\d.\/]+$/.test(wanted) || subnetByLabel[text.trim()]) return [];
+    if (wanted.length < 2 || /^[\d.\/]+$/.test(wanted) || subnetsLabelled(text).length) return [];
     subnets.forEach(function (s) {
       if (s.kind !== 'host') return;
       var names = s.dns_names || [], own = s.name.toLowerCase(), dns = null;
@@ -1443,14 +1450,16 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     var site = s.site_name || '';
     return s.account && site && site.indexOf(s.account + ' / ') !== 0 ? s.account + ' / ' + site : site || 'VPN peer';
   }
-  // The places a typed address is at, each picked with a click (the subnet
-  // list only matches the text typed, so it cannot offer them).
+  // The places a typed address or a chosen list entry is at, each picked
+  // with a click at its own device (the subnet list only matches the text
+  // typed, so it cannot offer them). The device is named: two entries may
+  // read alike in everything else.
   function showPlaces(found, typed) {
     var box = $('p-hosts');
     box.textContent = ''; $('p-subnet').removeAttribute('list');
     found.forEach(function (s) {
-      var row = el('div', '', subnetPlace(s));
-      row.appendChild(el('small', '', s.cidr + ' · ' + s.name));
+      var row = el('div', '', subnetPlace(s)), owner = nodeById[s.node_id];
+      row.appendChild(el('small', '', [s.cidr, s.name, owner && owner.label].filter(Boolean).join(' · ')));
       row.addEventListener('mousedown', function (ev) { ev.preventDefault(); addSubnetPick(s, typed); });
       box.appendChild(row);
     });
@@ -1469,24 +1478,32 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     });
   }
   $('p-subnet').addEventListener('input', function () {
-    var s = subnetByLabel[this.value.trim()];
-    if (s && pathMode) addSubnetPick(s); else showHostSuggestions();
+    var found = pathMode ? subnetsLabelled(this.value) : [];
+    if (found.length === 1) addSubnetPick(found[0]);
+    else if (found.length) askPlaces(found, this.value.trim(), null);
+    else showHostSuggestions();
   });
+  // Asks which of several places is meant, in the list below the box.
+  function askPlaces(found, text, typed) {
+    pathMessage = text + ' exists at ' + found.length + ' places - pick the one you mean below the box.';
+    showPlaces(found, typed);
+    showPath();
+  }
   $('p-subnet').addEventListener('keydown', function (ev) {
     if (ev.key !== 'Enter' || !pathMode) return;
-    var text = this.value.trim(), found = subnetByLabel[text] ? [subnetByLabel[text]] : findSubnets(text);
+    var text = this.value.trim(), listed = subnetsLabelled(text), found = listed.length ? listed : findSubnets(text);
+    var typed = listed.length ? null : text;
     if (!text) return;
     // A DNS name or URL stands for the addresses of the host that answers to it.
     var named = found.length ? [] : findNamedHosts(text);
     if (named.length) found = named;
-    if (found.length === 1) { addSubnetPick(found[0], subnetByLabel[text] ? null : text); return; }
+    if (found.length === 1) { addSubnetPick(found[0], typed); return; }
     var app = found.length ? null : appCandidate(text);
     if (app && !suggestHosts(text).length) { addAppPick(app); return; }
+    if (found.length && !named.length) { askPlaces(found, text, typed); return; }
     pathMessage = named.length ? named[0].name + ' has ' + named.length + ' addresses (' +
         named.slice(0, 6).map(function (s) { return s.cidr.replace(/\/32$/, ''); }).join(', ') + (named.length > 6 ? ', ...' : '') +
-        ') - pick the one to trace below the box.' :
-      found.length ? text + ' exists at ' + found.length + ' places - pick the one you mean below the box.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
-    if (found.length && !named.length) showPlaces(found, text);
+        ') - pick the one to trace below the box.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
     showPath();
   });
   // The internet application or domain typed text can be traced to, as on

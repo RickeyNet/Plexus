@@ -40,7 +40,10 @@ picks is a leg of the path.
   entry is traced at its own device. Every entry ends with the source that
   holds it in brackets (the name of the Meraki organization or Cato account,
   for example, or **AWS**, **Azure**, **GCP** or **Inventory**), so two
-  entries that otherwise read the same can be told apart. A typed address is kept as the
+  entries that otherwise read the same can be told apart. The exported
+  topology file asks the same way, in the list below its subnet box: it
+  carries no source names, so each entry there ends with the name of the
+  device that holds it. A typed address is kept as the
   end, so rules and security groups are matched against that address
   rather than the whole subnet. The private address of a virtual machine in
   an AWS VPC, an Azure VNet or a GCP network counts as a network of its own,
