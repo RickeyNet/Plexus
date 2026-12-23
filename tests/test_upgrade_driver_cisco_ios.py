@@ -458,6 +458,11 @@ def test_boot_variable_read_back():
         # Recorded, then interrupted before the first change.
         ("15.2(7)E2", OLD_PATH, OLD_PATH, OLD_PATH, True, "start"),
         ("15.2(7)E2", "", OLD_PATH, "", True, "start"),
+        # Rolled back with the logged steps, which name only the previous image.
+        ("15.2(7)E2", OLD_PATH, OLD_PATH, "flash:/other.bin", True, "start"),
+        ("15.2(7)E2", OLD_PATH, OLD_PATH, f"{OLD_PATH};flash:/spare.bin", True, "start"),
+        ("15.2(7)E2", f"{OLD_PATH};flash:/new.bin", OLD_PATH, "flash:/other.bin", True, "restore"),
+        ("15.2(7)E2", "", OLD_PATH, "flash:/other.bin", True, "restore"),
     ],
 )
 def test_resume_after_a_restart(release, boot, image, recorded, present, step):
@@ -490,6 +495,8 @@ def test_switch_can_start_again_after_one_restore(recorded, members):
     assert step(*[NEW_EXTRACTED] * members) == "restore"
     commands = DRV.upgrade_restore_boot_commands(OLD_PATH, recorded, router=False, stacked=members > 1)
     assert step(*[";".join(booted_after(commands))] * members) == "start"
+    typed = DRV.upgrade_restore_boot_commands(OLD_PATH, router=False, stacked=members > 1)  # the rollback steps
+    assert step(*[";".join(booted_after(typed))] * members) == "start"
     if members > 1:
         assert step(OLD_PATH, NEW_EXTRACTED) == "restore"
         assert step(OLD_PATH) == "restore"  # a member not read

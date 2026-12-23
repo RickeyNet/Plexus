@@ -868,7 +868,7 @@ Only a device that passes step 7 is marked verified.
 |---|---|
 | It runs the target release | Only checks and compares. No second reload. |
 | The boot variable names the new image | Repeats the checks, saves again and reloads |
-| The boot variable is as it was before | Starts from the beginning |
+| The boot variable is as it was before, or names only the old image (as after the [rollback](#rollback) below) | Starts from the beginning |
 | Any other boot variable | Puts the recorded one back, fails the device and asks you to run Activate again |
 
 An interrupted Transfer is run again the same way: a partial copy of the image is replaced.
@@ -892,7 +892,7 @@ Plexus does not roll back classic IOS, and has no button for it. When a device f
 4. Restart: `reload`.
 5. Check the release with `show version`, and compare with the state before the upgrade.
 
-These steps set only the old image. If the boot variable listed more files, the "Way back" line earlier in the log shows the full list.
+These steps set only the old image. If the boot variable listed more files, the "Way back" line earlier in the log shows the full list. You do not have to put that list back before the next Activate.
 
 If the device does not boot at all, boot the old image from ROMmon at the console. Plexus cannot do that.
 

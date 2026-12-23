@@ -645,17 +645,18 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         ``previous_image`` and ``previous_boot`` are the recorded way back,
         ``""`` when none is. The caller keeps the record: once the boot variable
         is as recorded again, or never changed, the answer is ``start``, so one
-        ``restore`` is enough for the next Activate to go ahead."""
+        ``restore`` is enough for the next Activate to go ahead. So it is when
+        only ``previous_image`` is named, as ``upgrade_rollback_steps`` leave it."""
         if self.upgrade_on_target(_image_at(image_path).name, state):
             return "compare"
         if not previous_image:
             return "start"
         if boot_files_present and not self.upgrade_boot_problem(image_path, state):
             return "reload"
-        return "start" if self._boot_as_recorded(state, previous_image, previous_boot) else "restore"
+        known = (previous_boot, previous_image)
+        return "start" if any(self.upgrade_boot_restored(state, previous_image, boot) for boot in known) else "restore"
 
-    @staticmethod
-    def _boot_as_recorded(state: IosUpgradeState, previous_image: str, previous_boot: str) -> bool:
+    def upgrade_boot_restored(self, state: IosUpgradeState, previous_image: str, previous_boot: str) -> bool:
         """Whether every member boots as recorded: untouched, or as
         ``upgrade_restore_boot_commands`` leaves it."""
         entries = state.boot.get("entries") or []

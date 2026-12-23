@@ -5492,7 +5492,7 @@ async def _send_boot_commands(conn, campaign_id, dev_id, ip, commands: list[str]
 
 
 async def _restore_previous_boot(
-    conn, campaign_id, dev_id, ip, device_type, state, path, previous_image, previous_boot
+    conn, campaign_id, dev_id, ip, device_type, state, previous_image, previous_boot
 ) -> str:
     """Put the recorded boot variable back and read it back; what to tell the
     operator."""
@@ -5508,10 +5508,7 @@ async def _restore_previous_boot(
             ),
         )
         now = await _read_image_file_state(conn, device_type)
-        step = driver.upgrade_resume_step(
-            path, now, previous_image=previous_image, previous_boot=previous_boot, boot_files_present=False
-        )
-        if step == "start":
+        if driver.upgrade_boot_restored(now, previous_image, previous_boot):
             return "The previous boot variable was put back. Run Activate again"
         why = "it does not read back as recorded"
     except Exception as exc:
@@ -5672,7 +5669,7 @@ async def _activate_image_file(campaign_id, dev, credentials, conn, device_type,
         return
     if step == "restore":
         told = await _restore_previous_boot(
-            conn, campaign_id, dev_id, ip, device_type, state, path, previous_image, previous_boot
+            conn, campaign_id, dev_id, ip, device_type, state, previous_image, previous_boot
         )
         await _fail_upgrade_device(
             campaign_id,
@@ -5744,7 +5741,7 @@ async def _activate_image_file(campaign_id, dev, credentials, conn, device_type,
         problem = str(exc)
     if problem:
         told = await _restore_previous_boot(
-            conn, campaign_id, dev_id, ip, device_type, state, path, previous_image, previous_boot
+            conn, campaign_id, dev_id, ip, device_type, state, previous_image, previous_boot
         )
         await _fail_upgrade_device(
             campaign_id, dev_id, ip, f"The new image was not set to boot: {problem}. Nothing was reloaded. {told}"

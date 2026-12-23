@@ -1026,6 +1026,10 @@ class Driver:
         """Put the recorded boot variable back."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_restore_boot_commands()")
 
+    def upgrade_boot_restored(self, state: Any, previous_image: str, previous_boot: str) -> bool:
+        """Whether the boot variable is the recorded one on every member."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_restored()")
+
     def upgrade_boot_problem(self, image_path: str, state: Any) -> str:
         """Why the boot variable would not boot the image on every member, or ``""``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_problem()")

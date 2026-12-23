@@ -182,7 +182,7 @@ timeout says "still not reachable", not "failed to boot".
 |---|---|
 | Running the target | Compare against the stored "before" if there is one; never reload again |
 | Running the old release, boot variable names the new image | Keep the stored previous boot and "before" snapshot, repeat the gates, `write memory` again (the interruption may have come before the save), read the boot variable back as above, reload |
-| Running the old release, boot variable as recorded in `previous_boot` (restored, or never changed) | Keep the stored previous boot, start again with all the gates |
+| Running the old release, boot variable as recorded in `previous_boot` (restored, or never changed), or naming only `previous_image` (rolled back by hand) | Keep the stored previous boot, start again with all the gates |
 | Running the old release, any other boot variable, or its file is missing | Restore `previous_boot`, save, fail with "run Activate again" |
 
 The stored previous boot is not overwritten by a later attempt while the device

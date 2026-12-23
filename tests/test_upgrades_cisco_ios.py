@@ -1045,10 +1045,20 @@ async def test_staged_image_of_someone_else_is_named_before_it_is_replaced(lab: 
 
 
 @pytest.mark.asyncio
-async def test_rollback_steps_lead_back_and_a_new_activate_starts_over(lab: Rig) -> None:
-    lab.box = Box(lab)
+@pytest.mark.parametrize(
+    ("box", "image", "boot"),
+    [
+        ({}, ios.NEW_TAR, [OLD_PATH]),
+        ({}, ios.NEW_TAR, ["flash:/c2960x-universalk9-mz.152-7.E5.bin"]),  # another image was staged
+        ({"members": 2}, ios.NEW_TAR, [OLD_PATH, "flash:/spare.bin"]),
+        ({"router": True}, ios.RTR_NEW, [f"flash0:{ios.RTR_OLD}", "flash0:spare.bin"]),
+    ],
+)
+async def test_rollback_steps_lead_back_and_a_new_activate_starts_over(lab: Rig, box, image, boot) -> None:
+    lab.box = Box(lab, **box)
+    lab.box.boot = [list(boot) for _ in lab.box.boot]
     lab.states["after"] = STATE_LOSS
-    assert await activate(lab) == FAILED
+    assert await activate(lab, image) == FAILED
     [step] = [m for _, m in lab.log if m.startswith("2. Point the boot variable")]
     # The operator types the logged steps.
     conn = lab.box.session()
@@ -1056,14 +1066,35 @@ async def test_rollback_steps_lead_back_and_a_new_activate_starts_over(lab: Rig)
         conn.send_command(command, expect_string="#")
     conn.send_command("reload")
     conn.write_channel("\n")
-    assert lab.box.release == "15.2(7)E2"
-    await upgrades._device_verify(1, _dev(), {}, [], FAST)
+    assert lab.box.release == lab.box.old_release
+    await upgrades._device_verify(1, _dev(image), {}, [], FAST)
     assert lab.row["verify_status"] == "failed"
     assert "booted the previous release" in lab.row["error_message"]
 
     lab.states["after"] = STATE_OK
-    assert await activate(lab) == VERIFIED
+    assert await activate(lab, image) == VERIFIED
     assert lab.taken[-2:] == ["before", "after"]
+    # The first record stands: the original list, not what the rollback left.
+    assert lab.row["previous_boot"].split(";") == boot
+
+
+@pytest.mark.asyncio
+async def test_restore_that_leaves_another_list_is_not_called_put_back(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.box.boot = [["flash:/c2960x-universalk9-mz.152-7.E5.bin"]]
+    lab.row.update(previous_image=OLD_PATH, previous_boot=f"{OLD_PATH};flash:/spare.bin")
+    old, spare = OLD_PATH.replace(":/", ":"), "flash:spare.bin"
+
+    class KeepsOneFile(BoxConn):
+        def send_command(self, command: str, **kwargs) -> str:
+            return super().send_command(command.replace(f"{old};{spare}", old), **kwargs)
+
+    lab.box.session = lambda: KeepsOneFile(lab.box)  # type: ignore[method-assign]
+    assert (await activate(lab))[0] == "failed"
+    assert "could NOT be put back" in lab.row["error_message"]
+    assert lab.box.boot == [[old]]
+    # It boots the running image: the next Activate does not restore again.
+    assert await activate(lab) == VERIFIED
 
 
 @pytest.mark.asyncio
