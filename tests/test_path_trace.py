@@ -1914,6 +1914,25 @@ def test_cato_split_tunnel_exceptions_leave_the_device_and_a_domain_exception_ma
     )
 
 
+def test_cato_split_tunnel_subnet_given_in_the_rule_leaves_the_device_directly():
+    # Sam's exceptions as a subnet written in the rule itself, not a global IP range.
+    raw = build_cato_sample_raw()
+    rule = raw["split_tunnel"]["rules"][0]
+    rule["destination"] = {"application": [], "globalIpRange": [], "domain": [], "fqdn": [], "subnet": ["192.0.2.0/24"]}
+    tracer = _cato_tracer(raw)
+    lab = tracer.trace("10.88.0.12", "192.0.2.40", **_SAM, **_HTTPS)
+    hop = lab["request"]["hops"][0]
+    lookup = _route_item(hop)
+    assert (lookup["status"], lookup["where"]) == ("unknown", "Split Tunnel rule Sam direct to the lab: exception")
+    assert lookup["text"].startswith("192.0.2.0/24 out of Local network (direct)")
+    assert hop["out"] == "Local network (direct)" and _labels(lab["request"]) == ["Sam Okafor"]
+
+    # Outside the subnet the default route goes to the PoP, and every destination is an address: decided.
+    web = tracer.trace("10.88.0.12", "8.8.8.8", **_SAM, **_HTTPS)
+    assert _labels(web["request"])[:2] == ["Sam Okafor", "PoP Ashburn"]
+    assert _route_item(web["request"]["hops"][0])["status"] == "ok"
+
+
 def _cato_pool_tracer(raw: dict | None = None) -> Tracer:
     """The Cato account with its subnet index, so a remote user address pool
     (10.88.0.0/16, on the Cato Cloud) places an address no user holds."""

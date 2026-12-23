@@ -2454,6 +2454,82 @@ def test_split_tunnel_destinations_routes_cannot_express_are_route_notes():
     ]
 
 
+# Every address-typed field a destination can carry, each given in place.
+_IN_PLACE = {
+    "ip": ["192.0.2.7"],
+    "subnet": ["198.51.100.0/24"],
+    "ipRange": [{"from": "203.0.113.8", "to": "203.0.113.15"}, "203.0.113.32-203.0.113.33"],
+    "globalIpRange": [{"id": "gr-1", "name": "Lab-Pool"}],
+}
+_IN_PLACE_CIDRS = ["192.0.2.7/32", "198.51.100.0/24", "203.0.113.8/29", "203.0.113.32/31", "10.77.128.0/22"]
+
+
+def test_split_tunnel_addresses_subnets_and_ip_ranges_given_in_place_become_routes():
+    direct = "Split Tunnel rule Dana lab: exception"
+    snap = _with_split([_split_rule(1, "Dana lab", "ROUTE_ALL_TO_CATO_EXCEPT", destination=_IN_PLACE)])
+    dana = _fwd(snap, _DANA_ID)
+    assert _routes(dana) == [
+        _CONNECTED,
+        *[(cidr, "static", "Local network (direct)", None, direct) for cidr in _IN_PLACE_CIDRS],
+        _FULL_TUNNEL[1],
+    ]
+    # Every destination is an address: nothing is left undecided.
+    assert dana["not_collected"] == []
+    assert _split_rows(snap, _DANA_ID)["Exceptions"] == (
+        "192.0.2.7, 198.51.100.0/24, 203.0.113.8-203.0.113.15, 203.0.113.32-203.0.113.33, Lab-Pool (10.77.128.0/22)"
+    )
+    [listed] = _fwd(snap, CLOUD_NODE_ID)["split_tunnel"]
+    assert (listed["cidrs"], listed["unresolved"]) == (_IN_PLACE_CIDRS, [])
+
+    # "Route only selected": the same addresses go to the PoP, the rest leaves directly.
+    only = _fwd(_with_split([_split_rule(1, "Dana corp", "ROUTE_ONLY_SELECTED", destination=_IN_PLACE)]), _DANA_ID)
+    assert [(r[0], r[3]) for r in _routes(only)[1:-1]] == [(cidr, _TO_NEW_YORK) for cidr in _IN_PLACE_CIDRS]
+    assert _routes(only)[-1][:3] == ("0.0.0.0/0", "default", "Local network (direct)") and only["not_collected"] == []
+
+
+def test_split_tunnel_values_given_in_place_that_are_no_address_leave_the_route_unknown():
+    destination = {
+        "ip": ["not-an-address", "192.0.2.7"],
+        "subnet": ["198.51.100.0/40"],
+        "ipRange": [{"from": "203.0.113.9", "to": "nowhere"}],
+        "domain": ["updates.example.com"],
+        "fqdn": ["repo.example.com"],
+        "application": [{"id": "app-1", "name": "Demo Meetings"}],
+    }
+    snap = _with_split([_split_rule(1, "Dana lab", "ROUTE_ALL_TO_CATO_EXCEPT", destination=destination)])
+    dana = _fwd(snap, _DANA_ID)
+    # The one address that reads is still a route.
+    assert [r[:3] for r in _routes(dana)[1:-1]] == [("192.0.2.7/32", "static", "Local network (direct)")]
+    assert dana["not_collected"] == [
+        "Route table (Split Tunnel exceptions by domain, FQDN or application)",
+        "Route table (Split Tunnel exceptions: address not-an-address)",
+        "Route table (Split Tunnel exceptions: subnet 198.51.100.0/40)",
+        "Route table (Split Tunnel exceptions: range 203.0.113.9-nowhere)",
+    ]
+    assert _split_rows(snap, _DANA_ID)["Exceptions"] == (
+        "192.0.2.7, address not-an-address (not an address), subnet 198.51.100.0/40 (not an address), "
+        "range 203.0.113.9-nowhere (not an address), application Demo Meetings, domain updates.example.com, "
+        "FQDN repo.example.com"
+    )
+    [listed] = _fwd(snap, CLOUD_NODE_ID)["split_tunnel"]
+    assert listed["cidrs"] == ["192.0.2.7/32"]
+    assert listed["unresolved"] == [
+        "address not-an-address",
+        "subnet 198.51.100.0/40",
+        "range 203.0.113.9-nowhere",
+        "application Demo Meetings",
+        "domain updates.example.com",
+        "FQDN repo.example.com",
+    ]
+
+
+def test_the_split_tunnel_query_asks_only_for_the_destination_fields_the_schema_is_known_to_have():
+    from netcontrol.integrations.cato.collector import SPLIT_TUNNEL_QUERY, SPLIT_TUNNEL_QUERY_BASIC
+
+    assert "destination { application { id name } globalIpRange { id name } domain fqdn }" in SPLIT_TUNNEL_QUERY
+    assert "destination { globalIpRange { id name } }" in SPLIT_TUNNEL_QUERY_BASIC
+
+
 # ── Client connection reports ────────────────────────────────────────────────
 
 _REPORTED_AT = "2026-10-01 12:40:05 UTC"

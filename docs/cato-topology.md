@@ -341,6 +341,18 @@ networks, or an OS or country Cato did not report), and the policy itself
 when it was not collected. A rule that keeps traffic for the device's local
 subnet on the LAN is a note: that subnet is not collected.
 
+Which kinds of destination a rule's routes decide:
+
+| Destination kind | Decided | How |
+|---|---|---|
+| Global IP range | Yes | The range's subnet or first-last addresses, as CIDRs. A range that was not read, or whose name several ranges share, is *not decided*. |
+| Single address, subnet, IP range given in the rule itself | Yes, when the rule data holds one | Read as CIDRs like a global IP range. A value that is no address is *not decided*. Plexus does not ask Cato for these: Cato's Split Tunnel rules are known to name addresses only as global IP ranges. |
+| Application | No | Not addresses: a lookup that only the default route answers is *not decided*. |
+| Domain | No | As for an application. |
+| FQDN | No | As for an application. |
+
+The DNS exclusions of a rule are shown and do not change the routes.
+
 The snapshot also keeps the policy as a whole on the **Cato Cloud** node
 (the `split_tunnel` list of its forwarding block): each enabled rule in
 order with its mode, who it applies to, its destination CIDRs and the
