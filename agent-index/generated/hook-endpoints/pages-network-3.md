@@ -73,7 +73,9 @@ Modules imported mostly by `pages-network` files (part 3 of 5). Each exported `s
 - `useMerakiNodeDetails`: `GET /api/sources/nodes` → `netcontrol/routes/meraki_topology.py:get_meraki_node_api` · used by `pages/Topology/MerakiDetails.tsx`, `pages/Topology/NodeDetails.tsx`
 - `useMerakiSubnets`: `GET /api/sources/subnets` → `netcontrol/routes/meraki_topology.py:list_meraki_subnets_api` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
 - `usePathTrace`: `GET /api/topology/path` → `netcontrol/routes/meraki_topology.py:topology_path_api` · used by `pages/Topology/PathTracePanel.tsx`
-- `usePathAppSuggestions`: `GET /api/topology/path/apps` → `netcontrol/routes/meraki_topology.py:topology_path_apps_api` · used by `pages/Topology/Topology.tsx`
+- `usePathAppSuggestions`: `GET /api/topology/path/apps` → `netcontrol/routes/meraki_topology.py:topology_path_apps_api` · used by `pages/Topology/HostInput.tsx`
+- `pathUserSuggestionsQuery`: `GET /api/topology/path/users` → `netcontrol/routes/meraki_topology.py:topology_path_users_api` · used by `pages/Topology/Topology.tsx`
+- `usePathUserSuggestions`: `GET /api/topology/path/users` → `netcontrol/routes/meraki_topology.py:topology_path_users_api` · used by `pages/Topology/HostInput.tsx`, `pages/Topology/UserNameOptions.tsx`
 - `reachabilityFileUrl`: `/api/topology/reachability` (link) → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
 - `useReachability`: `GET /api/topology/reachability` → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
 - `useSummarize`: `POST /api/topology/summarize` → `netcontrol/routes/meraki_topology.py:topology_summarize_api` · used by `pages/Topology/Summarize.tsx`

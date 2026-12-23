@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { savedPathBody, type SavedPathRun } from '@/api/savedPaths';
 
-import { comparedHopText, defaultComparison, flowText, intervalChoices, runLabel, savedPathTrace, settingsOf, suggestedName } from './savedPaths';
+import { comparedHopText, defaultComparison, flowText, intervalChoices, runLabel, savedPathLinkState, savedPathTrace, settingsOf, suggestedName } from './savedPaths';
 
 const flow = {
   source: '192.0.2.5',
@@ -35,6 +35,7 @@ describe('a saved path in words', () => {
   it('opens as a trace on the map', () => {
     expect(savedPathTrace(flow)).toEqual({ src: '192.0.2.5', dst: '198.51.100.5', traffic: 'tcp/443' });
     expect(savedPathTrace({ ...flow, protocol: 'icmp', port: null }).traffic).toBe('icmp');
+    expect(savedPathLinkState({ ...flow, source_user: 'Dana Reyes' })).toEqual({ traceUser: 'Dana Reyes' });
   });
 
   it('names a hop with its interfaces', () => {

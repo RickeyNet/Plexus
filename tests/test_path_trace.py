@@ -42,6 +42,9 @@ from netcontrol.integrations.pathtrace.model import (
     ports_match,
 )
 
+import xlsx_reader
+from viewer_harness import run_viewer
+
 # ── Builders ─────────────────────────────────────────────────────────────────
 
 
@@ -549,7 +552,7 @@ L        10.70.1.1/32 is directly connected, Vlan10
 """
 
 
-def _ftd_block() -> dict:
+def _ftd_block(ssh: str = "allow") -> dict:
     block = new_block()
     block["interfaces"] = [
         interface("outside", "wan", ip="198.51.100.10", cidr="198.51.100.0/28", zone="outside"),
@@ -601,7 +604,7 @@ def _ftd_block() -> dict:
                 ),
                 rule(
                     3,
-                    "allow",
+                    ssh,
                     name="SSH-App",
                     protocol="tcp",
                     src=["10.60.0.0/24"],
@@ -649,10 +652,10 @@ end
 """
 
 
-def _ftd_tracer(config: str | None = _CORE_SW_CONFIG) -> Tracer:
+def _ftd_tracer(config: str | None = _CORE_SW_CONFIG, ssh: str = "allow") -> Tracer:
     snapshot = _snapshot(
         "Corp FMC",
-        [_node("d:FTD", "appliance", "dev:FTD", "ftd-branch", _ftd_block())],
+        [_node("d:FTD", "appliance", "dev:FTD", "ftd-branch", _ftd_block(ssh))],
         [],
         {"dev:FTD": "ftd-branch"},
         provider="fmc",
@@ -690,7 +693,7 @@ def test_ftd_prefilter_fastpath_skips_the_access_policy_and_the_static_route_rea
     prefilter = next(i for i in ftd["items"] if i["where"] == "Prefilter policy Corp")
     assert prefilter["status"] == "ok" and prefilter["rule"] == 1 and "fastpaths it" in prefilter["text"]
     skipped = next(i for i in ftd["items"] if i["where"] == "Access control policy Corp")
-    assert skipped["status"] == "info" and skipped["text"] == "Skipped: the prefilter fastpaths this flow."
+    assert (skipped["status"], skipped["text"]) == _SKIPPED
     assert ("route", "ok", "Static route DC") in _items(ftd)
     # The host's configuration backup binds no access list: nothing is left unchecked.
     assert "Not checked" not in result["request"]["summary"]
@@ -702,6 +705,140 @@ def test_ftd_prefilter_fastpath_skips_the_access_policy_and_the_static_route_rea
         "has a stateful firewall that sees the request but never the replies: its connection state never "
         "completes, so the rest of the connection can be dropped there.",
     }
+
+
+def _prefiltered(
+    prefilter: list[dict], access: list[dict], *, source: str = "10.60.0.5", **flow
+) -> tuple[dict, tuple[str, str], tuple[str, str]]:
+    """A trace through the FTD of ``_ftd_tracer`` with these prefilter rules
+    and these access control rules (what neither names is denied): the
+    request, and the status and text each of the two policies gives it."""
+    tracer = _ftd_tracer()
+    [ftd] = [n for n in tracer.snap_nodes.values() if n["id"] == "d:FTD"]
+    for policy, rules in zip(ftd["forwarding"]["policies"], (prefilter, access), strict=True):
+        policy["rules"] = rules
+    request = tracer.trace(source, "10.70.1.5", destination_node="7", **{"protocol": "tcp", **flow})["request"]
+    said = {i["where"]: (i["status"], i["text"]) for i in request["hops"][0]["items"]}
+    return request, said["Prefilter policy Corp"], said["Access control policy Corp"]
+
+
+_SKIPPED = ("info", "Skipped: the prefilter leaves this policy nothing to decide.")
+
+
+def test_the_access_policy_decides_what_the_prefilter_hands_it_and_nothing_else():
+    web = rule(1, "analyze", protocol="tcp", dst_ports="443")
+    rest = rule(2, "fastpath", protocol="tcp")
+    deny_web, allow = rule(1, "deny", protocol="tcp", dst_ports="443"), rule(2, "allow")
+    # No port asked about: the access control policy has a say in tcp 443 only.
+    request, prefilter, access = _prefiltered([web, rest], [deny_web])
+    assert prefilter == ("ok", "rule 1 hands the access control policy part of it; rule 2 fastpaths the rest.")
+    assert access == ("partial", "the prefilter's fastpath allows part of it; rule 1 denies the rest.")
+    assert request["ports"]["allowed"] == {"tcp": "0-442, 444-65535"} and request["verdict"] == "partial"
+    for port, verdict in ((443, "blocked"), (22, "allowed")):
+        assert _prefiltered([web, rest], [deny_web], port=port)[0]["verdict"] == verdict
+    # What it fastpaths is allowed whatever the access control policy says of it.
+    backup = rule(1, "fastpath", protocol="tcp", dst_ports="443")
+    request, prefilter, access = _prefiltered([backup], [deny_web, allow])
+    assert prefilter == ("ok", "rule 1 fastpaths part of it; the rest is allowed by the default action.")
+    assert access[0] == "ok" and request["ports"]["allowed"] == {"tcp": "any"}
+    # Any traffic: the fastpath is for one protocol.
+    request, _prefilter, _access = _prefiltered([rest], [rule(1, "deny")], protocol="")
+    assert (request["ports"]["allowed"], request["verdict"]) == ({"tcp": "any"}, "partial")
+    # For part of the addresses, the others are the access control policy's.
+    some = rule(1, "fastpath", src=["10.60.0.0/25"])
+    request, _prefilter, access = _prefiltered([some], [rule(1, "deny")], source="10.60.0.0/24", port=22)
+    assert (access[0], request["verdict"]) == ("partial", "partial")
+
+
+def test_the_access_policy_is_skipped_when_the_prefilter_leaves_it_nothing():
+    deny = [rule(1, "deny")]
+    low, high = (rule(n, "fastpath", protocol="tcp", dst_ports=p) for n, p in ((1, "1-1023"), (2, "1024-65535")))
+    request, prefilter, access = _prefiltered([low, high, rule(3, "fastpath")], deny)
+    assert prefilter == ("ok", "rule 1 and rule 2 fastpath all of it.") and access == _SKIPPED
+    assert request["verdict"] == "allowed"
+    # What the prefilter blocks is not left for the access control policy either.
+    telnet = rule(1, "deny", protocol="tcp", dst_ports="23")
+    request, prefilter, access = _prefiltered([telnet, rule(2, "fastpath")], deny)
+    assert prefilter == ("partial", "rule 1 denies part of it; rule 2 fastpaths the rest.") and access == _SKIPPED
+    assert request["ports"]["allowed"] == {"tcp": "0-22, 24-65535"}
+    # Nor is what it fastpaths or blocks, whichever of the two it is.
+    tagged = rule(1, "fastpath", unresolved=["VLAN tag 10"])
+    request, prefilter, access = _prefiltered([tagged, rule(2, "deny")], [rule(1, "allow")], port=22)
+    assert (prefilter[0], access, request["verdict"]) == ("unknown", _SKIPPED, "unknown")
+
+
+def test_a_prefilter_rule_that_may_apply_matters_where_the_access_policy_denies():
+    tagged = rule(1, "fastpath", protocol="tcp", dst_ports="443", unresolved=["VLAN tag 10"])
+    why = "Rule 1 (fastpath tcp any → any 443) also matches on VLAN tag 10, which Plexus cannot evaluate. "
+    request, prefilter, access = _prefiltered([tagged], [rule(1, "deny")], port=443)
+    # It passes the prefilter either way; what comes next is what is not known.
+    assert prefilter == ("ok", why + "Where rule 1 does not apply, the default action allows it.")
+    assert access == (
+        "unknown",
+        "The prefilter's fastpath may apply to this flow. "
+        "Where the prefilter's fastpath does not apply, rule 1 (deny any any → any any) denies it.",
+    )
+    assert request["verdict"] == "unknown"
+    request, _prefilter, access = _prefiltered([tagged], [rule(1, "allow")], port=443)
+    assert access[1].endswith("allows it. The prefilter's fastpath may also apply, with the same result.")
+    assert request["verdict"] == "allowed"
+    # One that may hand the flow on, ahead of a fastpath for everything.
+    maybe = rule(1, "analyze", protocol="tcp", dst_ports="443", unresolved=["VLAN tag 10"])
+    request, _prefilter, access = _prefiltered([maybe, rule(2, "fastpath")], [rule(1, "deny")])
+    assert request["ports"]["unknown"] == {"tcp": "443"} and request["ports"]["allowed"] == {"tcp": "0-442, 444-65535"}
+
+
+def test_a_fastpath_for_part_of_the_addresses_does_not_settle_the_others():
+    flow = {"source": "10.60.0.0/24", "port": 22}
+    some, deny = rule(1, "fastpath", src=["10.60.0.0/25"]), rule(1, "deny")
+    _request, _prefilter, access = _prefiltered([some], [deny], **flow)
+    assert access == ("partial", "the prefilter's fastpath allows part of it; the rest is denied by rule 1.")
+    # A rule after it may take them past the access control policy too.
+    tagged = rule(2, "fastpath", unresolved=["VLAN tag 10"])
+    request, _prefilter, access = _prefiltered([some, tagged], [deny], **flow)
+    assert access == (
+        "partial",
+        "The prefilter's fastpath may apply to this flow. Where the prefilter's fastpath does not apply, "
+        "rule 1 (deny any any → any any) denies it. In any case, the prefilter's fastpath allows part of it.",
+    )
+    assert request["verdict"] == "partial"
+
+
+def test_access_rules_that_were_not_collected_do_not_matter_to_a_flow_the_prefilter_fastpaths():
+    tracer = _ftd_tracer()
+    [ftd] = [n for n in tracer.snap_nodes.values() if n["id"] == "d:FTD"]
+    block = ftd["forwarding"]
+    block["policies"], block["not_collected"] = block["policies"][:1], [*block["not_collected"], "Access control rules"]
+    block["policies"][0]["rules"] = [rule(1, "fastpath", protocol="tcp", dst_ports="22")]
+
+    def traced(port: int) -> tuple[str, str, str]:
+        request = tracer.trace("10.60.0.5", "10.70.1.5", destination_node="7", protocol="tcp", port=port)["request"]
+        [found] = [i for i in request["hops"][0]["items"] if i["where"] == "Access control rules"]
+        return request["verdict"], found["status"], found["text"]
+
+    assert traced(22) == ("allowed", *_SKIPPED)
+    not_known = "Access control rules are not collected: whether they allow this flow is not known."
+    assert traced(443) == ("unknown", "unknown", not_known)
+
+
+@pytest.mark.parametrize("cut", [True, False])
+def test_a_deny_is_not_certain_when_the_prefilter_was_not_read_in_full(cut):
+    """Cut at collection or not collected: a rule Plexus does not have may
+    fastpath the flow."""
+    tracer = _ftd_tracer()
+    [ftd] = [n for n in tracer.snap_nodes.values() if n["id"] == "d:FTD"]
+    prefilter, access = ftd["forwarding"]["policies"]
+    prefilter["complete"], access["rules"] = not cut, [rule(1, "deny")]
+    if not cut:
+        ftd["forwarding"]["policies"] = [access]
+        ftd["forwarding"]["not_collected"].append("Prefilter rules")
+    request = tracer.trace("10.60.0.5", "10.70.1.5", destination_node="7", protocol="tcp", port=22)["request"]
+    [found] = [i for i in request["hops"][0]["items"] if i["where"] == "Access control policy Corp"]
+    assert found["text"] == (
+        "The prefilter's fastpath may apply to this flow. "
+        "Where the prefilter's fastpath does not apply, rule 1 (deny any any → any any) denies it."
+    )
+    assert (found["status"], request["verdict"]) == ("unknown", "unknown")
 
 
 def test_inventory_host_without_a_configuration_backup_leaves_its_access_lists_unknown():
@@ -727,9 +864,16 @@ def test_ftd_access_policy_denies_by_zone():
     assert hop["items"][-1]["rule"] == 1 and "zones from guest to inside" in hop["items"][-1]["text"]
 
 
-def test_ftd_rule_that_also_matches_on_an_application_is_unknown():
+def test_ftd_rule_that_also_matches_on_an_application_counts_where_it_makes_a_difference():
+    # It allows SSH as the rule after it does: which of them applies does not matter.
     result = _ftd_tracer().trace("10.60.0.5", "10.70.1.5", destination_node=7, protocol="tcp", port=22)
+    assert result["request"]["verdict"] == "allowed", result["summary"]
+    decided = next(i for i in result["request"]["hops"][0]["items"] if i["where"] == "Access control policy Corp")
+    assert decided["rule"] == 4 and decided["text"].startswith("Rule 4 To-DC (")
+    assert decided["text"].endswith("): allows it. Rule 3 may also apply, with the same result.")
 
+    # Were it to deny SSH, whether it applies would decide the flow.
+    result = _ftd_tracer(ssh="deny").trace("10.60.0.5", "10.70.1.5", destination_node=7, protocol="tcp", port=22)
     assert result["request"]["verdict"] == "unknown"
     decided = next(i for i in result["request"]["hops"][0]["items"] if i["status"] == "unknown")
     assert decided["rule"] == 3 and "also matches on application SSH" in decided["text"]
@@ -1276,13 +1420,14 @@ def test_cato_site_to_site_applies_the_wan_firewall_once_at_the_ingress_pop():
     # only said to be applied; never the Internet firewall.
     branch, new_york, cloud, ashburn, hq = request["hops"]
     assert _policies(branch) == _policies(hq) == []
-    # Any traffic: rule 2 allows only HTTPS, and rule 3 names a users group Plexus cannot evaluate.
+    # Any traffic: rule 2 allows only HTTPS, and rule 3 names a users group Plexus cannot evaluate,
+    # which rule 4 allows with the rest.
     [(status, name, text)] = _policies(new_york)
-    assert (status, name) == ("unknown", "WAN firewall rules") and text.startswith("Rule 3 Remote users to HQ")
+    assert (status, name) == ("ok", "WAN firewall rules") and text.startswith("Rule 4 Any to any")
+    assert text.endswith("Rule 3 may also apply, with the same result.")
     already = [("info", "WAN firewall rules", "Already applied at PoP New York.")]
     assert _policies(cloud) == _policies(ashburn) == already
-    assert request["verdict"] == "unknown" and result["verdict"] == "unknown"
-    assert request["summary"].startswith("Could not be decided at PoP New York, WAN firewall rules: Rule 3")
+    assert request["verdict"] == "allowed" and result["verdict"] == "allowed"
     # The replies: accepted by the account's state at the first PoP they meet.
     reply = result["reply"]
     assert _labels(reply)[1] == "PoP Ashburn"
@@ -1533,12 +1678,12 @@ def test_cato_remote_user_to_a_site_meets_the_wan_firewall_at_the_users_pop():
 
     request = result["request"]
     assert _labels(request) == ["Dana Reyes", "PoP New York", "Cato Cloud", "PoP Ashburn", "HQ-DataCenter (primary)"]
-    # Rule 2 names sites, not users; rule 3 names a users group Plexus cannot resolve.
+    # Rule 2 names sites, not users; rule 3 names a users group Plexus cannot resolve, and rule 4 allows it all.
     [(status, name, text)] = _policies(request["hops"][1])
-    assert (status, name) == ("unknown", "WAN firewall rules") and text.startswith("Rule 3 Remote users to HQ")
-    assert "users group VPN Users" in text
+    assert (status, name) == ("ok", "WAN firewall rules") and text.startswith("Rule 4 Any to any")
+    assert text.endswith("Rule 3 may also apply, with the same result.")
     assert _policies(request["hops"][2]) == [("info", "WAN firewall rules", "Already applied at PoP New York.")]
-    assert result["verdict"] == "unknown"
+    assert result["verdict"] == "allowed"
     assert result["asymmetric"] == {"status": "no", "text": "Replies take the same hops back."}
     assert _labels(result["reply"]) == list(reversed(_labels(request)))
 
@@ -1567,7 +1712,7 @@ def _cato_app_tracer() -> Tracer:
             destination=_cato_endpoint(appCategory=[_cato_ref("vs", "Video Streaming")], ip=["203.0.113.50"]),
         ),
         _cato_fw_rule(
-            3, "Allow the video domain", "ALLOW", destination={**_cato_endpoint(), "domain": ["video.example.com"]}
+            3, "Block the video domain", "BLOCK", destination={**_cato_endpoint(), "domain": ["video.example.com"]}
         ),
         _cato_fw_rule(4, "Allow all", "ALLOW"),
     ]
@@ -1597,22 +1742,27 @@ def test_cato_remote_user_to_an_application_meets_the_internet_firewall_rule_tha
     zoom = tracer.trace("10.88.0.11", "", **_DANA, **_HTTPS, destination_app="Zoom")
     assert zoom["verdict"] == "unknown"
     [(status, _name, text)] = _policies(zoom["request"]["hops"][1])
-    assert status == "unknown" and text.startswith("Rule 3 Allow the video domain")
-    assert text.endswith("may match Zoom: it names domain video.example.com, and the domains Zoom uses are not known.")
+    assert status == "unknown" and text.startswith("Rule 3 Block the video domain")
+    assert text.endswith(
+        "may match Zoom: it names domain video.example.com, and the domains Zoom uses are not known. "
+        "Where rule 3 does not apply, rule 2 denies part of it; the rest is allowed by rule 4. The address of Zoom is "
+        "not known: no domain is known for it, and it names internet addresses."
+    )
 
     # A typed domain no catalog links to an application: its categories are not known.
     files = tracer.trace("10.88.0.11", "", **_DANA, **_HTTPS, destination_app="files.example.org")
     [(status, _name, text)] = _policies(files["request"]["hops"][1])
     assert status == "unknown" and text.endswith(
         "may match files.example.org: it names app category Social, and the categories of files.example.org are not "
-        "collected."
+        "collected. Whether rule 2 applies is not known either. Where neither applies, "
+        "rule 4 Allow all (allow any any → any any) allows it."
     )
 
     # Asked about no application: worded as it always was.
     plain = tracer.trace("10.88.0.11", "203.0.113.9", **_DANA, **_HTTPS)
     assert "destination_app" not in plain
     [(status, _name, text)] = _policies(plain["request"]["hops"][1])
-    assert status == "unknown" and text.endswith("also matches on app category Social, which Plexus cannot evaluate.")
+    assert status == "unknown" and "also matches on app category Social, which Plexus cannot evaluate." in text
 
 
 def test_cato_wan_firewall_application_field_is_decided_for_an_application():
@@ -1692,11 +1842,12 @@ def test_cato_user_rules_that_cannot_be_decided_for_the_user_say_why():
     [(status, _name, text)] = _policies(asked["request"]["hops"][1])
     assert status == "unknown" and asked["verdict"] == "unknown"
     assert text.endswith(
-        "may match user svc-plexus@example.com: it names users group All Staff, whose members are not collected."
+        "may match user svc-plexus@example.com: it names users group All Staff, whose members are not collected. "
+        "Where rule 1 does not apply, rule 2 Allow all (allow any any → any any) allows it."
     )
     plain = staff.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT)
     [(status, _name, text)] = _policies(plain["request"]["hops"][1])
-    assert status == "unknown" and text.endswith("also matches on users group All Staff, which Plexus cannot evaluate.")
+    assert status == "unknown" and "also matches on users group All Staff, which Plexus cannot evaluate." in text
 
     # A user the collected user list does not hold is known by the id and name the rule gives it.
     service = _cato_user_tracer(
@@ -1710,7 +1861,7 @@ def test_cato_user_rules_that_cannot_be_decided_for_the_user_say_why():
     by_email = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="svc-plexus@example.com")
     [(status, _name, text)] = _policies(by_email["request"]["hops"][1])
     assert status == "unknown"
-    assert text.endswith("it names user Plexus Service, whose e-mail address is not collected.")
+    assert "it names user Plexus Service, whose e-mail address is not collected." in text
     # Another name is another user.
     other = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="Dana Reyes")
     assert _policies(other["request"]["hops"][1])[0][0] == "ok"
@@ -1878,7 +2029,8 @@ def test_an_application_whose_address_is_not_known_goes_to_the_internet_and_may_
     l3 = next(i for i in shop["request"]["hops"][0]["items"] if i["where"] == "Layer 3 firewall rules")
     assert l3["status"] == "partial" and l3["text"] == (
         "rule 2 allows part of it; the rest is denied by rule 3. The address of shop.example.com is not known: "
-        "shop.example.com could not be looked up, and it names internet addresses."
+        "shop.example.com could not be looked up, and it names internet addresses. "
+        "Rule 3 matches shop.example.com on shop.example.com."
     )
     # Its address known: rule 2 decides.
     known = tracer.trace("10.1.10.5", "203.0.113.9", source_node="meraki:1:d:BR", destination_app="shop.example.com")
@@ -1946,7 +2098,7 @@ def test_cato_remote_user_is_found_by_its_address_ahead_of_a_range_that_covers_i
     ]
     # The WAN firewall is met at the user's PoP, as when the node is named.
     [(status, name, text)] = _policies(result["request"]["hops"][1])
-    assert (status, name) == ("unknown", "WAN firewall rules") and text.startswith("Rule 3 Remote users to HQ")
+    assert (status, name) == ("ok", "WAN firewall rules") and text.startswith("Rule 4 Any to any")
 
 
 _LEE = {"source_node": "meraki:3:cato:user:9004"}
@@ -2412,14 +2564,14 @@ def test_a_placed_device_starts_at_the_owner_of_its_local_address_and_the_replie
     assert other["reply"]["hops"] == []
 
 
-def _direct_through_cato(placed_ip: str = "") -> Tracer:
+def _direct_through_cato(placed_ip: str = "", raw: dict | None = None) -> Tracer:
     """The Cato account with Sam's Split Tunnel rule sending two of its
     sites' ranges out of his device directly, from behind Branch-Madison's
     WAN address. Sam's VPN address (10.88.0.12) is one the Cato Cloud
     routes to, so replies sent to it would cross a PoP to reach him."""
     from netcontrol.integrations.meraki.subnets import subnet_index
 
-    raw = build_cato_sample_raw()
+    raw = raw or build_cato_sample_raw()
     for key in ("users", "vpn_users", "vpn_user_details", "client_reports"):
         raw[key] = json.loads(json.dumps(raw[key]).replace('"198.51.100.12"', '"198.51.100.30"'))
     sites = {"gr-8": ("Site-A-LAN", "10.60.20.0/24"), "gr-9": ("Site-B-LAN", "10.50.10.0/24")}
@@ -2485,8 +2637,10 @@ def test_a_device_placed_at_a_pool_address_gets_no_split_tunnel_item_where_the_t
         assert _labels(request)[:2] == ["Sam Okafor", "Cato Cloud"]
         assert request["hops"][0]["out"] == "Local network (direct)"
         assert _split_notes(request) == [] and "Split Tunnel policy" not in request["summary"]
-        # To the other site a WAN firewall rule that names a users group still leaves it not decided.
-        assert request["verdict"] == ("allowed" if destination == _SAME_SITE else "unknown"), request["summary"]
+        assert request["verdict"] == "allowed", request["summary"]
+        # To the other site a WAN firewall rule that names a users group is still not decided, and the next allows it too.
+        [firewall] = [i["text"] for i in request["hops"][1]["items"] if i["where"] == "WAN firewall rules"]
+        assert ("Rule 3 may also apply, with the same result." in firewall) is (destination == _OTHER_SITE)
     # The same address typed as the source, with no user or device: the trace starts there, and the item is given.
     typed = tracer.trace("10.88.0.77", _SAME_SITE, **_HTTPS)["request"]
     assert _labels(typed)[0] == "Cato Cloud" and [n[:2] for n in _split_notes(typed)] == [(0, "unknown")]
@@ -3085,6 +3239,102 @@ def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
     assert api.get(f"{base}&source_user={'x' * 257}").status_code == 422
 
 
+def test_api_traces_from_a_cato_users_address_as_that_user(api, monkeypatch):
+    """The pick Path Mode makes for a user on the map or in the subnet list:
+    nobody is asked about, and the account's user rules decide all the same."""
+    import netcontrol.routes.meraki_topology as routes_module
+
+    monkeypatch.setattr(routes_module, "build_cato_sample_raw", _with_a_users_group_rule)
+    assert api.post("/api/sources/sample?provider=cato").status_code == 201
+    users = {s["cidr"]: s for s in api.get("/api/sources/subnets").json()["subnets"] if s["kind"] == "user"}
+    sam = users["10.88.0.12/32"]
+    # The picker finds the user by any of these, and shows who it is.
+    assert sam["user"] == {"name": "Sam Okafor", "email": "sam.okafor@example.com", "device": "LT-SAM"}
+
+    def trace(row: dict, **query) -> dict:
+        params = {
+            "source": row["cidr"].removesuffix("/32"),
+            "source_node": f"meraki:{row['org_ref']}:{row['node_id']}",
+            "destination": "203.0.113.9",
+            **_HTTPS,
+            **query,
+        }
+        response = api.get("/api/topology/path", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # A member of the group the first rule names; a user who is not.
+    blocked = trace(sam)
+    assert blocked["verdict"] == "blocked" and blocked["source"]["label"] == "Sam Okafor"
+    assert (blocked["source_user"], blocked["source_user_from"]) == ("Sam Okafor", "connection")
+    assert _internet_firewall(blocked)["text"].endswith("It matches user Sam Okafor on users group Engineering.")
+    dana = trace(users["10.88.0.11/32"])
+    assert dana["source_user"] == "Dana Reyes" and _internet_firewall(dana)["text"].startswith("Rule 2 Allow all")
+    # A name typed in takes the place of the connected user.
+    typed = trace(sam, source_user="dana reyes")
+    assert typed["source_user"] == "dana reyes" and "source_user_from" not in typed
+    assert _internet_firewall(typed)["text"].startswith("Rule 2 Allow all")
+
+    # The sweep traces the same address the same way.
+    swept = api.get(
+        "/api/topology/reachability", params={"source": "10.88.0.12", "destination": "203.0.113.9", **_HTTPS}
+    ).json()
+    assert [r["verdict"] for r in swept["rows"]] == ["blocked"]
+    assert "Rule 1 Block engineering" in swept["rows"][0]["decided_by"]
+
+    # Every connected user to one server, each as themselves.
+    everyone = api.get(
+        "/api/topology/reachability", params={"kinds": "user", "destination": "203.0.113.9", **_HTTPS}
+    ).json()
+    verdicts = {r["node_label"]: (r["verdict"], r["decided_by"]) for r in everyone["rows"]}
+    assert {name: verdict for name, (verdict, _by) in verdicts.items()} == {
+        "Dana Reyes": "allowed",
+        "Lee Park": "allowed",  # a Split Tunnel rule keeps this user's internet traffic off Cato
+        "Priya Nair": "allowed",
+        "Sam Okafor": "blocked",
+    }
+
+    # And so does the trace an HTML export carries, whose pick still says who it is.
+    source = _subnet_pick(api, "10.88.0.12", "cato:user:9002")
+    destination = _subnet_pick(api, "10.50.10.20", "d:5001")
+    path = _export_with_path(api, {"traffic": _HTTPS, "picks": [source, destination]})["path"]
+    assert path["picks"][0]["subnet"]["user"] == sam["user"] and "user" not in path["picks"][1]["subnet"]
+    [leg] = path["legs"]
+    assert (leg["forward"]["source_user"], leg["forward"]["source_user_from"]) == ("Sam Okafor", "connection")
+    assert "source_user" not in leg["backward"]
+
+
+def test_api_finds_the_users_a_trace_can_be_asked_about(api):
+    from mcp_helpers import user_client
+
+    assert api.post("/api/sources/sample?provider=cato").status_code == 201
+    url = "/api/topology/path/users"
+
+    def found(client=api, **query) -> list[dict]:
+        response = client.get(url, params=query)
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    [morgan] = found(q="Morgan E")
+    assert (morgan["name"], morgan["email"], morgan["connected"]) == ("Morgan Ellis", "morgan.ellis@example.com", False)
+    assert morgan["last_seen"] and morgan["provider"] == "cato" and morgan["org_name"]
+    assert morgan["address"] == ""
+    [lee] = found(q="LT-LEE")
+    assert (lee["name"], lee["device"], lee["connected"], lee["address"]) == ("Lee Park", "LT-LEE", True, "10.88.0.14")
+    # Connected users first; no more than asked for.
+    everyone = found(q="@example.com")
+    assert [u["connected"] for u in everyone] == sorted((u["connected"] for u in everyone), reverse=True)
+    assert len(everyone) == 6 and found(q="@example.com", limit=2) == everyone[:2]
+    # The domain of everyone's e-mail address finds nobody by itself.
+    assert found(q="example.com") == []
+    assert found(q="nobody of that name") == []
+    assert api.get(f"{url}?limit=51").status_code == 422 and api.get(f"{url}?q={'x' * 129}").status_code == 422
+
+    # A caller whose traces read no source snapshot is told of no user of one.
+    scoped = user_client(api, "example-scoped", features=["topology"], read_groups=[])
+    assert found(scoped, q="@example.com") == []
+
+
 def test_sweep_traces_each_request_as_the_user_asked_about():
     from netcontrol.integrations.pathtrace.sweep import iter_pairs, run, run_matrix, sweep, typed_row
 
@@ -3217,6 +3467,16 @@ def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
     dana = api.get(f"{swept}&source_user=dana.reyes%40example.com").json()
     assert dana["source_user"] == "dana.reyes@example.com"
     assert [r["verdict"] for r in dana["rows"]] == [r["verdict"] for r in body["rows"]]
+    # A name the account does not have is told apart from a user the rule does not name.
+    [unknown] = api.get(f"{swept}&source_user=dana").json()["notes"]
+    assert unknown.startswith("No user collected from Cato ") and dana["notes"] == body["notes"] == []
+    # The downloads say so under the counts of their summary.
+    ends = {}
+    for user in ("dana", "dana.reyes@example.com"):
+        sheet = api.get(f"{swept}&source_user={user}&format=csv").text
+        ends[user] = list(csv.reader(io.StringIO(sheet)))[-1]
+    assert ends == {"dana": [unknown, "", ""], "dana.reyes@example.com": ["Total", str(len(body["rows"])), "100%"]}
+    assert unknown in xlsx_reader.sheets(api.get(f"{swept}&source_user=dana&format=xlsx").content)["Summary"][-1]
 
     # The downloads are traced as the user too, and named after them.
     csv_response = api.get(f"{typed}&source_user=sam%20okafor&format=csv&verdict=blocked")
@@ -3472,6 +3732,32 @@ def test_offline_build_and_trace_give_what_the_server_tracer_gives():
     assert "2026-01-02T03:04:05+00:00" in text
 
 
+def test_offline_a_cato_users_address_is_traced_as_that_user(tmp_path):
+    """The file's own tracer reads who a user is from the snapshot it carries."""
+    import json
+
+    from netcontrol.integrations.pathtrace import offline
+
+    snapshots = {3: build_cato_snapshot(_with_a_users_group_rule())}
+    nodes: dict = {}
+    edges: list = []
+    merge_meraki_into_graph(
+        nodes, edges, list(snapshots.items()), host_node=lambda _id: None, resolve_external=lambda *_: None
+    )
+    graph = {"nodes": list(nodes.values()), "edges": edges}
+    path = tmp_path / "inputs.json"
+    snapshot = graph_to_snapshot(graph, snapshots, {})
+    path.write_text(offline.dumps(offline.inputs(graph, snapshots, {}, {}, [], snapshot)), encoding="utf-8")
+    run = offline.open_session(str(path))
+
+    request = {"source": "10.88.0.12", "destination": "203.0.113.9", **_SAM, **_HTTPS}
+    sam = json.loads(run(json.dumps(request)))
+    assert (sam["verdict"], sam["source_user"], sam["source_user_from"]) == ("blocked", "Sam Okafor", "connection")
+    assert _internet_firewall(sam)["text"].endswith("It matches user Sam Okafor on users group Engineering.")
+    typed = json.loads(run(json.dumps({**request, "source_user": "dana reyes"})))
+    assert typed["source_user"] == "dana reyes" and "source_user_from" not in typed
+
+
 def test_offline_session_answers_trace_requests_as_json(tmp_path):
     import json
 
@@ -3615,31 +3901,8 @@ def _as_collected(server: dict) -> dict:
 
 def _viewer_asks(html: str, tmp_path, steps: list[dict]) -> list[dict]:
     """The trace requests the exported file's own scripts hand its path
-    tracer when a person does ``steps`` in Path Mode: the scripts are run by
-    Node against a stand-in page (``tests/viewer_harness.js``)."""
-    import os
-    import shutil
-    import subprocess
-    from pathlib import Path
-
-    node = shutil.which("node")
-    if node is None:
-        if os.environ.get("CI"):
-            pytest.fail("Node.js is needed to run the exported viewer's scripts")
-        pytest.skip("Node.js is not installed; the exported viewer's scripts were not run")
-    page = tmp_path / "exported.html"
-    page.write_text(html, encoding="utf-8")
-    harness = Path(__file__).with_name("viewer_harness.js")
-    ran = subprocess.run(  # noqa: S603 - a fixed command on files this test wrote
-        [node, str(harness), str(page), json.dumps(steps)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-        check=False,
-    )
-    assert ran.returncode == 0, ran.stderr
-    return json.loads(ran.stdout)
+    tracer when a person does ``steps`` in Path Mode."""
+    return run_viewer(html, tmp_path, steps)["asked"]
 
 
 def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch):
@@ -3812,7 +4075,7 @@ def test_api_html_export_viewer_asks_which_of_two_subnets_that_read_alike(api, t
     assert not re.search(r"subnetsByLabel\[[^\]]*\]\s*=\s*s\b", html) and "subnetByLabel" not in html
     assert "else if (found.length) askPlaces(found, this.value.trim(), null);" in script
     assert "if (found.length && !named.length) { askPlaces(found, text, typed); return; }" in script
-    assert "|| subnetsLabelled(text).length) return [];" in script
+    assert "|| subnetsLabelled(text).length) return { rows: [], more: 0 };" in script
 
 
 @pytest.mark.parametrize("name", ["Lab ", " "])
@@ -5037,6 +5300,18 @@ def test_a_subinterface_of_the_link_port_carries_the_lan_whatever_the_abbreviati
             if entry.get(key) == "Data":
                 entry[key] = "GigabitEthernet0/10"
     assert _to_core(tracer)["verdict"] == "unknown"
+
+
+def test_a_further_address_of_the_link_port_is_on_the_lan_of_that_port():
+    """A second subnet or a shared address of the link's port is listed as an
+    interface of its own that names the port (``of``)."""
+    tracer = _two_copies(ports=("Transit", ""))
+    assert _to_core(tracer)["verdict"] == "unknown"
+
+    tracer = _two_copies(ports=("Transit", ""))
+    [data] = [i for i in tracer.forwarding("meraki:1:d:EDGE")[0]["interfaces"] if i["name"] == "Data"]
+    data["of"] = "Transit"
+    assert _to_core(tracer)["request"]["verdict"] == "allowed"
 
 
 def test_a_picked_device_that_routes_the_flow_on_to_another_site_gets_a_note():

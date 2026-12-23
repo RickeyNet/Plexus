@@ -4,13 +4,22 @@ import type { MerakiSubnet, TopologySource } from '@/api/meraki';
 import type { TopologyEdge, TopologyNode } from '@/api/topology';
 
 import {
+  MAX_HOST_SUGGESTIONS,
+  MAX_SUBNET_SUGGESTIONS,
   appCandidate,
   appOptions,
   appPick,
   connectEndpoints,
   connectPicks,
+  currentPicks,
   findNamedHosts,
   findSubnets,
+  findUsers,
+  knownUser,
+  offlineUsers,
+  severalUsersNote,
+  userNameOptions,
+  userNotOnMapNote,
   isAddressText,
   parseTraffic,
   pathModeHint,
@@ -21,10 +30,15 @@ import {
   subnetChoiceLabel,
   subnetOptionLabel,
   suggestHosts,
+  suggestionTexts,
   subnetPick,
   userPick,
   type PathPick,
 } from './paths';
+
+/** The rows offered for a typed name, and the hosts, users and subnets of those rows. */
+const offered = (...args: Parameters<typeof suggestHosts>) => suggestHosts(...args).rows;
+const offeredHosts = (...args: Parameters<typeof suggestHosts>) => offered(...args).map((s) => s.host);
 
 function meraki(id: string, site: string, kind: string): TopologyNode {
   return {
@@ -140,22 +154,21 @@ describe('path mode', () => {
     expect(findNamedHosts('192.0.2.10', all)).toEqual([]);
     expect(findNamedHosts('', all)).toEqual([]);
     // While a name is typed, the hosts it is part of are offered, a name that starts with it first.
-    expect(suggestHosts('fil', all)).toEqual([
+    expect(offered('fil', all)).toEqual([
       { host: hosts[0], dnsName: 'files.example.com' },
       { host: hosts[1], dnsName: 'files.example.com' },
     ]);
-    expect(suggestHosts('https://smb.exa', all)).toEqual([{ host: hosts[1], dnsName: 'smb.example.com' }]);
-    expect(suggestHosts('example', all).map((s) => s.host)).toEqual(hosts);
-    expect(suggestHosts('example', all, 2)).toHaveLength(2);
+    expect(offered('https://smb.exa', all)).toEqual([{ host: hosts[1], dnsName: 'smb.example.com' }]);
+    expect(offeredHosts('example', all)).toEqual(hosts);
     // The resource's own name finds it too, with its first DNS name shown.
-    expect(suggestHosts('rds', all)).toEqual([{ host: hosts[2], dnsName: 'db.example.com' }]);
-    expect(suggestHosts('B.EXAMPLE', all)).toEqual([
+    expect(offered('rds', all)).toEqual([{ host: hosts[2], dnsName: 'db.example.com' }]);
+    expect(offered('B.EXAMPLE', all)).toEqual([
       { host: hosts[1], dnsName: 'smb.example.com' },
       { host: hosts[2], dnsName: 'db.example.com' },
     ]);
     // Nothing for one character, an address being typed, a subnet's name or an entry already spelled out.
     for (const typed of ['f', '192.0.2', '192.0.2.10/32', 'VLAN 10', subnetOptionLabel(hosts[0])]) {
-      expect(suggestHosts(typed, all), typed).toEqual([]);
+      expect(suggestHosts(typed, all), typed).toEqual({ rows: [], more: 0 });
     }
     expect([' 10.2.0.57 ', '10.1.0.0/16', 'Site 10', '10.2.0', '300.1.1.1'].map(isAddressText)).toEqual([true, true, false, false, false]);
   });
@@ -207,6 +220,29 @@ describe('path mode', () => {
     expect(subnetChoiceLabel(west)).toBe(`${subnetOptionLabel(west)} (Cato)`);
     expect(subnetChoiceLabel({ ...east, org_ref: 9 }, names)).toBe(`${subnetOptionLabel(east)} (Meraki)`);
     expect(subnetChoiceLabel({ ...east, org_ref: -4, provider: 'inventory' }, names)).toBe(`${subnetOptionLabel(east)} (Inventory)`);
+  });
+
+  it('names the source of the rows offered for a typed name that read alike', () => {
+    const names = new Map([[1, 'Org East'], [2, 'Org West']]);
+    const texts = (...hosts: MerakiSubnet[]) => suggestionTexts(hosts.map((host) => ({ host, dnsName: '' })), names);
+    const lan = (org_ref: number, site_name: string) => subnet('192.0.2.0/24', 'a', 'a', { org_ref, site_name, name: 'Lab LAN' });
+    expect(texts(lan(1, 'Branch'), lan(2, 'Branch'), lan(1, 'Depot'))).toEqual([
+      { title: '192.0.2.0/24 · Lab LAN', detail: 'Branch (Org East)' },
+      { title: '192.0.2.0/24 · Lab LAN', detail: 'Branch (Org West)' },
+      { title: '192.0.2.0/24 · Lab LAN', detail: 'Depot' },
+    ]);
+    expect(texts(lan(1, ''), lan(2, '')).map((row) => row.detail)).toEqual(['(Org East)', '(Org West)']);
+    // One user as two sources list them, and cloud networks named alike, which their account tells apart.
+    const user = (org_ref: number) => subnet('10.88.0.14/32', 'u', 'pop', {
+      org_ref, site_name: 'PoP New York', kind: 'user', name: 'Lee Park',
+      user: { name: 'Lee Park', email: 'lee.park@example.com', device: 'LT-LEE' },
+    });
+    expect(texts(user(1), user(2)).map((row) => row.detail)).toEqual([
+      'lee.park@example.com · LT-LEE · PoP New York (Org East)',
+      'lee.park@example.com · LT-LEE · PoP New York (Org West)',
+    ]);
+    const vpc = (account: string) => subnet('192.0.2.0/24', account, 'vpc', { org_ref: -1, kind: 'subnet', site_name: 'shared', name: 'data', account });
+    expect(texts(vpc('Prod'), vpc('Lab')).map((row) => row.detail)).toEqual(['Prod / shared', 'Lab / shared']);
   });
 
   it('keeps a cloud host ahead of a Cato, Meraki or static range with the same addresses', () => {
@@ -484,5 +520,171 @@ describe('an internet application as the destination', () => {
       ['a:youtube', 'n:hub', true, null, false],
     ]);
     expect([...result.nodeIds].sort()).toEqual(['hub', 'mx-a']);
+  });
+});
+
+describe('a remote user looked for by name', () => {
+  const node: TopologyNode = {
+    id: 'meraki:4:cato:user:9004',
+    label: 'Lee Park',
+    in_inventory: false,
+    source: 'meraki',
+    meraki: { org_ref: 4, node_id: 'cato:user:9004', site_id: 'pop', site_name: 'PoP New York', kind: 'user', status: 'online' },
+  };
+  const lee: MerakiSubnet = {
+    org_ref: 4, cidr: '10.88.0.14/32', name: 'Cato Client Lee Park', kind: 'user', site_id: 'pop', site_name: 'PoP New York',
+    node_id: 'cato:user:9004', in_vpn: null, user: { name: 'Lee Park', email: 'lee.park@example.com', device: 'LT-LEE' },
+  };
+  const zoomer: MerakiSubnet = {
+    ...lee, cidr: '10.88.0.15/32', node_id: 'cato:user:9005', name: 'Cato Client Zoomer Lee',
+    user: { name: 'Zoomer Lee', email: '', device: '' },
+  };
+  const lan: MerakiSubnet = {
+    org_ref: 1, cidr: '10.60.20.0/24', name: 'Users', kind: 'vlan', site_id: 's1', site_name: 'Park Street', node_id: 'mx-a', in_vpn: true,
+  };
+  const all = [lan, lee, zoomer];
+
+  it('is the pick a click on the user makes, however it was found', () => {
+    const clicked = userPick(node, all)!;
+    expect(clicked.label).toBe('Lee Park (10.88.0.14) · PoP New York');
+    for (const typed of [subnetOptionLabel(lee), 'Lee Park', 'lee.park@example.com', '10.88.0.14', '10.88.0.14/32', '']) {
+      expect(subnetPick(lee, node.id, typed), typed).toEqual(clicked);
+    }
+    expect(pickEnd(clicked)).toBe('Lee Park (10.88.0.14)');
+    // Older data has no user: the row goes by its own name.
+    expect(subnetPick({ ...lee, user: undefined }, node.id, '').label).toBe('Cato Client Lee Park (10.88.0.14) · PoP New York');
+  });
+
+  it('leads the picker entry with the person', () => {
+    expect(subnetOptionLabel(lee)).toBe('Lee Park (10.88.0.14) - PoP New York - lee.park@example.com');
+    expect(subnetOptionLabel(zoomer)).toBe('Zoomer Lee (10.88.0.15) - PoP New York');
+    expect(findSubnets(subnetOptionLabel(lee), all)).toEqual([lee]);
+  });
+
+  it('is found by name, email or device in full, case aside', () => {
+    for (const typed of ['lee park', ' Lee.Park@example.com ', 'lt-lee']) expect(findUsers(typed, all), typed).toEqual([lee]);
+    expect(findUsers('Lee', all)).toEqual([]);
+    expect(findUsers('', all)).toEqual([]);
+    expect(severalUsersNote('Lee Park', [lee, zoomer])).toBe(
+      'Lee Park is connected at 2 addresses (10.88.0.14, 10.88.0.15) - pick the one to trace in "is at".',
+    );
+  });
+
+  it('is offered while part of the name is typed, then the subnets that hold the text', () => {
+    // A word of a name counts as a start, so both users come in list order.
+    expect(offeredHosts('lee', all)).toEqual([lee, zoomer]);
+    expect(offeredHosts('park', all)).toEqual([lee, lan]);
+    expect(offeredHosts('oomer', all)).toEqual([zoomer]);
+    expect(offeredHosts('LT-L', all)).toEqual([lee]);
+    // No host or user: the box's own list is used, unless other rows are listed anyway.
+    expect(offeredHosts('street', all)).toEqual([]);
+    expect(offeredHosts('street', all, true)).toEqual([lan]);
+    expect(offeredHosts(subnetOptionLabel(lee), all)).toEqual([]);
+  });
+
+  it('is not offered for the domain of an email until an @ is typed', () => {
+    const site = { ...lan, site_name: 'Example HQ' };
+    expect(offeredHosts('example', [site, lee])).toEqual([]);
+    expect(offeredHosts('lee.park@exa', [site, lee])).toEqual([lee]);
+    expect(offeredHosts('@example.com', [site, lee, zoomer])).toEqual([lee]);
+  });
+
+  it('leaves the subnets room of their own, and says how many more there are', () => {
+    const users = Array.from({ length: MAX_HOST_SUGGESTIONS + 3 }, (_u, i) => ({
+      ...lee, cidr: `10.88.1.${i + 1}/32`, node_id: `cato:user:${i}`, user: { name: `Park ${i}`, email: '', device: '' },
+    }));
+    const lans = Array.from({ length: MAX_SUBNET_SUGGESTIONS + 4 }, (_s, i) => ({ ...lan, cidr: `10.70.${i}.0/24` }));
+    const one = suggestHosts('park', [lee, ...lans.slice(0, 40)]);
+    expect([one.rows.length, one.more]).toEqual([41, 0]);
+    const many = suggestHosts('park', [...users, ...lans]);
+    expect(many.more).toBe(7);
+    expect(many.rows.map((s) => s.host.kind === 'user').lastIndexOf(true)).toBe(MAX_HOST_SUGGESTIONS - 1);
+    expect(many.rows).toHaveLength(MAX_HOST_SUGGESTIONS + MAX_SUBNET_SUGGESTIONS);
+  });
+
+  it('is told apart by the device where one user has two', () => {
+    const phone = { ...lee, cidr: '10.88.0.16/32', user: { ...lee.user!, device: 'PH-LEE' } };
+    expect([lee, phone].map((s) => subnetChoiceLabel(s, new Map([[4, 'Example Cato']])))).toEqual([
+      'Lee Park (10.88.0.14) - PoP New York - lee.park@example.com - LT-LEE (Example Cato)',
+      'Lee Park (10.88.0.16) - PoP New York - lee.park@example.com - PH-LEE (Example Cato)',
+    ]);
+    expect(findUsers('Lee Park', [lee, phone])).toEqual([lee, phone]);
+  });
+
+  it('is not an application when spelled out, and does not stop one when a name only holds it', () => {
+    for (const typed of ['Lee Park', 'lee.park@example.com', 'LT-LEE', 'Zoomer Lee']) expect(appCandidate(typed, all), typed).toBeNull();
+    expect(appCandidate('zoom', all)).toBe('zoom');
+    // Its site is still a site.
+    expect(appCandidate('PoP New York', all)).toBeNull();
+  });
+
+  const known = (name: string, over: Partial<Parameters<typeof knownUser>[1][number]> = {}) => ({
+    name, email: '', device: '', connected: false, address: '', last_seen: '', org_ref: 4, org_name: 'Cato example', provider: 'cato', ...over,
+  });
+
+  it('is told apart from a known user who is not connected', () => {
+    const morgan = known('Morgan Ellis', { email: 'morgan.ellis@example.com' });
+    const items = [morgan, known('Lee Park', { email: 'lee.park@example.com' }), known('Dana Reyes', { connected: true })];
+    expect(offlineUsers(items, all)).toEqual([morgan]);
+    expect(knownUser('MORGAN.ELLIS@example.com', items)).toBe(morgan);
+    expect(knownUser('Morgan', items)).toBeUndefined();
+  });
+
+  it('is offered for the User name box by email when names are shared', () => {
+    // The label holds the name, so that typing it still finds the emails.
+    expect(userNameOptions([
+      known('Sam Okafor', { email: 'sam.okafor@example.com' }),
+      known('Sam Okafor', { email: 's.okafor@example.com' }),
+      known('Dana Reyes', { email: 'dana.reyes@example.com' }),
+    ])).toEqual([
+      { value: 'sam.okafor@example.com', label: 'Sam Okafor (sam.okafor@example.com)' },
+      { value: 's.okafor@example.com', label: 'Sam Okafor (s.okafor@example.com)' },
+      { value: 'Dana Reyes' },
+    ]);
+  });
+});
+
+describe('userNotOnMapNote', () => {
+  const user = {
+    name: 'Ana Ruiz', email: '', device: '', connected: true, address: '10.95.0.7', last_seen: '',
+    org_ref: 6, org_name: 'Gateway example', provider: 'panorama',
+  };
+
+  it('gives the address of a connected user the map does not draw', () => {
+    expect(userNotOnMapNote(user)).toContain('Ana Ruiz is connected with the address 10.95.0.7, but is not a user on the map. Add that address');
+  });
+
+  it('asks for another address when the user has none', () => {
+    expect(userNotOnMapNote({ ...user, address: '' })).toContain('the address is not collected. Add another address');
+    expect(userNotOnMapNote({ ...user, connected: false, address: '' })).toContain('is not connected now, so there is no address to trace from. Add another address');
+  });
+});
+
+describe('currentPicks', () => {
+  const row: MerakiSubnet = {
+    org_ref: 4, cidr: '10.88.0.14/32', name: 'Cato Client Lee Park', kind: 'user', site_id: 'pop',
+    site_name: 'PoP New York', node_id: 'cato:user:9004', in_vpn: null,
+    user: { name: 'Lee Park', email: 'lee.park@example.com', device: 'LT-LEE' },
+  };
+  // As an older trace recorded it: the typed subnet, without who the user is.
+  const old: PathPick = {
+    key: 's:4:10.88.0.14/32:cato:user:9004', node: 'u1', label: '10.88.0.14/32 · PoP New York',
+    subnet: { ...row, user: undefined },
+  };
+
+  it('makes an older pick of a user the one picked now', () => {
+    expect(currentPicks([old], [row])).toEqual([subnetPick(row, 'u1', '')]);
+  });
+
+  it('keeps one pick of a user an older trace holds typed and clicked', () => {
+    const site: PathPick = { key: 'n:1', node: 1, label: 'core-1' };
+    expect(currentPicks([old, site, subnetPick(row, 'u1', '')], [row])).toEqual([subnetPick(row, 'u1', ''), site]);
+  });
+
+  it('keeps the recorded address when the user has another now, and leaves other picks', () => {
+    const moved = { ...row, cidr: '10.88.0.20/32' };
+    expect(currentPicks([old], [moved])[0].address).toBe('10.88.0.14');
+    const other: PathPick = { key: 'n:1', node: 1, label: 'core-1' };
+    expect(currentPicks([other], [row])).toEqual([other]);
   });
 });

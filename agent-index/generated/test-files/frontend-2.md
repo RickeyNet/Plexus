@@ -174,7 +174,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `PathTracePanel.test.tsx`
 - `Reachability.test.tsx`
 - `RunOnMapCard.test.tsx`
-- `SavedPathsModal.test.tsx`
+- `SavedPathsModal.test.tsx`: @vitest-environment jsdom
 - `SavedViews.test.tsx`: @vitest-environment jsdom
 - `SourceFormModal.test.tsx`
 - `Topology.test.tsx`: @vitest-environment jsdom

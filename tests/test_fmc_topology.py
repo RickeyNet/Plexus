@@ -1980,7 +1980,7 @@ def test_trace_decides_access_rule_users_for_the_user_asked_about():
     # Asked about no user: unknown, as it always was.
     verdict, status, text = _voice_ssh(tracer)
     assert (verdict, status) == ("unknown", "unknown")
-    assert text.endswith("also matches on user alice, which Plexus cannot evaluate.")
+    assert "also matches on user alice, which Plexus cannot evaluate." in text
 
     for user in ("alice", "Example\\Alice"):
         verdict, status, text = _voice_ssh(tracer, user)
@@ -1989,14 +1989,15 @@ def test_trace_decides_access_rule_users_for_the_user_asked_about():
     assert (verdict, status, text) == ("blocked", "blocked", "No rule matches: the default action denies it.")
     # The FMC's users carry no e-mail address: unknown.
     verdict, _status, text = _voice_ssh(tracer, "alice@example.com")
-    assert verdict == "unknown" and text.endswith("it names user alice, whose e-mail address is not collected.")
+    assert verdict == "unknown" and "it names user alice, whose e-mail address is not collected." in text
 
 
 def test_trace_decides_realm_groups_and_special_identities():
     group = _user_tracer({"type": "RealmUserGroup", "name": "Engineering"})
     verdict, _status, text = _voice_ssh(group, "bob")
-    assert verdict == "unknown" and text.endswith(
-        "may match user bob: it names user Engineering, whose members are not collected."
+    assert (
+        verdict == "unknown"
+        and "may match user bob: it names user Engineering, whose members are not collected." in text
     )
     special = {"type": "Realm", "name": "Special Identities"}
     nobody = _user_tracer(

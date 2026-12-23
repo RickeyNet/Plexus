@@ -53,6 +53,18 @@ export function tracePath(trace: Partial<TraceUrl>): string {
   return query ? `${TOPOLOGY_PATH}?${query}` : TOPOLOGY_PATH;
 }
 
+/** What a link to a trace says beside its URL, in the history entry: a URL never names the user. */
+export interface TraceLinkState {
+  /** The user the trace is run as, empty for none. */
+  traceUser: string;
+}
+
+/** The user of the link that led here (`TraceLinkState`), or null when it does not say. */
+export function traceLinkUser(state: unknown): string | null {
+  const user = (state as Partial<TraceLinkState> | null | undefined)?.traceUser;
+  return typeof user === 'string' ? user : null;
+}
+
 /** The detail of one saved path (the map when the id is not a valid one). */
 export function savedPathPath(id: number | string | null | undefined): string {
   const parsed = parseDetailId(id == null ? null : String(id));

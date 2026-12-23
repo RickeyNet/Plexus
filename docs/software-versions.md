@@ -246,7 +246,8 @@ traces are from that user: Cato firewall and network rules whose source
 names users or users groups are decided for it, whatever the address
 ([path trace](path-trace.md#user-and-users-group-criteria)), so a rule for
 the user's group can block the feed or give it its own egress address.
-Without one they are decided by address only, as before. A users group
+Left empty, a source address that a user connected to Cato has is traced as
+that user for Cato's rules, and any other by address only. A users group
 whose members were not read, or a user named only by an e-mail Plexus does
 not hold, leaves its rule as **may apply** rather than guessing. Panorama
 security rules' source user is decided for it too (the User-ID name, such

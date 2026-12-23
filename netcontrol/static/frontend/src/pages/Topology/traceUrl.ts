@@ -8,7 +8,7 @@ import type { TraceUrl } from '@/lib/tracePath';
 import {
   addressPick,
   appPick,
-  findNamedHosts,
+  findByName,
   findSubnets,
   hostAddress,
   isAddress,
@@ -43,12 +43,12 @@ type End = { pick: PathPick } | { choices: MerakiSubnet[] };
 
 /**
  * An end by the collected subnet that holds it, else the DNS name of a
- * collected host, else the one map device with that address, else the bare
+ * collected host or a connected user's name, else the one map device with that address, else the bare
  * address; another name is an internet destination (null as a source).
  */
 function findEnd(text: string, map: TraceMap, destination: boolean): End | null {
   const inSubnets = findSubnets(text, map.subnets);
-  const found = inSubnets.length ? inSubnets : findNamedHosts(text, map.subnets);
+  const found = inSubnets.length ? inSubnets : findByName(text, map.subnets);
   if (found.length > 1) return { choices: found };
   const pick = found.length ? ownedSubnetPick(found[0], map.owners, text) : null;
   if (pick) return { pick };

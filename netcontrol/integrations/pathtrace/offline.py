@@ -62,6 +62,7 @@ MODULES = (
     "netcontrol/integrations/pathtrace/apps.py",
     "netcontrol/integrations/pathtrace/cloud.py",
     "netcontrol/integrations/pathtrace/engine.py",
+    "netcontrol/integrations/pathtrace/identity.py",
     "netcontrol/integrations/pathtrace/model.py",
     "netcontrol/integrations/pathtrace/offline.py",
     "netcontrol/integrations/pathtrace/policy_routes.py",
