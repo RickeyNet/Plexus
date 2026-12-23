@@ -815,7 +815,7 @@ The commands use `flash:`, the default destination. `<new>` is the image file, `
 | Prestage | `show version`; `show boot` (router: `show bootvar`); `show switch` (switches); `show processes cpu`; `show running-config`; `write memory` | Logs the running image, the configuration register and the stack members. Checks CPU and the stack, not memory. Backs up and saves the configuration. Deletes no image. |
 | Transfer | `dir flash:`; the copy by SCP; `verify /md5 flash:<new>`; `write memory` | Checks the file type (`.bin` or `.tar`) and the space, copies the image and compares its MD5 with the server's. A matching image already on flash is not copied again. |
 | Activate | See below | Changes the boot variable, reloads and checks the result. **This is the outage.** |
-| Verify | `show` commands only | Repeats the checks and the comparison made after the reload. Never reloads. |
+| Verify | `show` commands only | Repeats the checks and the comparison made after the reload. Never reloads. On a device that was never activated, only Verify is marked failed; Activate keeps its status. |
 | Check status | `show`, `dir` and `verify /md5` only | Reports whether the image on flash is the server's copy, compared as Transfer does, or the device already runs the target. A session lost during the check changes no checkmark. |
 
 **Space.** A `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size (1.2 times when it is already on flash), and 1.2 times its size on the flash of every stack member. The running image is never overwritten, so the new one must fit beside it.

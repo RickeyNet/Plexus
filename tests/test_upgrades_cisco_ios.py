@@ -948,6 +948,49 @@ async def test_device_already_on_the_target_is_verified_without_a_reload(lab: Ri
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("pending", "pending"),
+        ("cancelled", "cancelled"),
+        ("running", "failed"),  # Plexus stopped during Activate
+        ("completed", "failed"),  # was on the target, is not any more
+    ],
+)
+async def test_verify_fails_activate_only_when_it_ran(lab: Rig, before: str, after: str) -> None:
+    lab.box = Box(lab)
+    lab.row["activate_status"] = before
+    await upgrades._device_verify(1, _dev(), {}, [], FAST)
+    assert (lab.row["activate_status"], lab.row["verify_status"]) == (after, "failed")
+    assert "running 15.2(7)E2, expected 15.2(7)E8" in lab.row["error_message"]
+    assert changes(lab) == []
+
+
+@pytest.mark.asyncio
+async def test_verify_of_a_stack_on_the_target_never_activated_fails_only_verify(lab: Rig) -> None:
+    lab.box = Box(lab, members=2)
+    lab.box.release, lab.box.states = "15.2(7)E8", ["Ready", "Removed"]
+    lab.row["activate_status"] = "pending"
+    await upgrades._device_verify(1, _dev(ios.NEW_TAR), {}, [], FAST)
+    assert (lab.row["activate_status"], lab.row["verify_status"]) == ("pending", "failed")
+    assert "Stack is not healthy: 2 Removed" in lab.row["error_message"]
+    # Activate on the same stack is a step that ran, and failed.
+    assert await activate(lab, ios.NEW_TAR) == FAILED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pending", "cancelled"])
+async def test_verify_after_an_activate_that_reloaded_fails_both(lab: Rig, status: str) -> None:
+    """The recorded way back tells that Activate ran, whatever its status was reset to."""
+    lab.box = Box(lab)
+    lab.states["after"] = STATE_LOSS
+    assert await activate(lab) == FAILED
+    lab.row["activate_status"] = status
+    await upgrades._device_verify(1, _dev(), {}, [], FAST)
+    assert (lab.row["activate_status"], lab.row["verify_status"]) == FAILED
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("lose", ["file", "readback", "config"])
 async def test_boot_variable_that_does_not_read_back_is_restored(lab: Rig, lose: str) -> None:
     lab.box = Box(lab, members=2)
@@ -1205,6 +1248,15 @@ def test_campaign_prestage_run_again_after_a_lost_session_makes_the_backup(live:
     assert asyncio.run(db.get_newest_host_config_backup(host_id))["config_text"] == ios.MODERN_CONFIG
     names = os.listdir(os.path.join(rig.tmp, "backups"))
     assert any(name.startswith("backup_lab-sw-01_") for name in names)
+
+
+def test_campaign_verify_before_activate_leaves_activate_pending(live: Live) -> None:
+    live.boxes = {"192.0.2.20": Box(live.rig)}
+    live.create({"2960X": ios.NEW_BIN}, ad_hoc_ips=["192.0.2.20"])
+    [row] = live.run("verify").values()
+    assert (row["activate_status"], row["verify_status"]) == ("pending", "failed")
+    [row] = live.run("activate").values()
+    assert (row["activate_status"], row["verify_status"]) == VERIFIED, row["error_message"]
 
 
 def test_campaign_copies_a_bin_to_the_switch_and_not_to_the_stack(live: Live) -> None:

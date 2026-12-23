@@ -5564,6 +5564,9 @@ async def _verify_image_file(
     previous_image = row.get("previous_image") or ""
     before_state = await db.get_upgrade_before_state(dev_id)
     started = bool(previous_image or before_state)
+    # Verify on a device no Activate ran on: that step did not fail. During
+    # Activate the status is "running", and a "completed" one is cleared.
+    activated = started or (row.get("activate_status") or "pending") not in ("pending", "cancelled")
 
     async def fail(message: str, **fields) -> None:
         await _fail_upgrade_device(
@@ -5571,7 +5574,7 @@ async def _verify_image_file(
             dev_id,
             ip,
             message,
-            status_keys=("activate_status", "verify_status"),
+            status_keys=("activate_status", "verify_status") if activated else ("verify_status",),
             current_version=state.release,
             **fields,
         )
