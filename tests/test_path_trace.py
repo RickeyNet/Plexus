@@ -4462,8 +4462,10 @@ def test_api_lists_and_sweeps_an_inventory_hosts_vlans(api):
 
 def _two_routers(*, via: str = "", same_site: bool = False, linked: bool = False) -> Tracer:
     """Two routers whose transit addresses are in one /30. Edge 01 routes the
-    far LAN to Core 01's transit address, out of ``via`` when given."""
+    far LAN to Core 01's transit address, out of ``via`` when given. Edge 01
+    also has Uplink, a WAN interface whose range was not collected."""
     edge, core = new_block(), new_block()
+    edge["interfaces"].append(interface("Uplink", "wan", ip="198.51.100.9"))
     edge["interfaces"] += [
         interface("Lan", "lan", ip="192.0.2.1", cidr="192.0.2.0/25"),
         interface("Transit", "lan", ip="198.51.100.1", cidr="198.51.100.0/30"),
@@ -4532,6 +4534,23 @@ def test_an_address_only_next_hop_outside_the_subnet_of_the_egress_interface_is_
         "device is the next hop is not known."
     )
     assert not _address_only_notes(first)
+
+
+def test_an_address_only_next_hop_out_of_an_interface_with_no_subnet_is_followed_with_the_note():
+    # Uplink has no collected range, so nothing says the next hop is off it:
+    # the match is followed and noted, not made unknown.
+    result = _two_routers(via="Uplink").trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+    request = result["request"]
+    assert _labels(request) == ["Edge 01", "Core 01"]
+    first = request["hops"][0]
+    routed = next(i for i in first["items"] if i["stage"] == "route")
+    assert routed["status"] == "ok" and routed["text"] == "203.0.113.0/24 via 198.51.100.2 on Uplink."
+    (note,) = _address_only_notes(first)
+    assert note["status"] == "info"
+    assert note["text"] == (
+        "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
+    )
 
 
 @pytest.mark.parametrize("related", [{"linked": True}, {"same_site": True}])
