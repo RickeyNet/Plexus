@@ -2137,7 +2137,7 @@ def test_cato_pool_keeps_the_split_tunnel_note_when_the_user_named_is_not_one_co
         assert (hop, status) == (0, "unknown")
         assert text.startswith(
             "10.88.0.0/16 is a remote user address pool and the trace is not from the device of one connected "
-            "remote user named robin vale, so the trace starts at Cato Cloud as if the flow were sent to Cato."
+            "remote user named Robin Vale, so the trace starts at Cato Cloud as if the flow were sent to Cato."
         )
         assert "instead: Sam direct to the lab (Sam Okafor: an exception)," in text
         assert text.endswith("it is decided when exactly one connected remote user has that name.")
@@ -2156,6 +2156,11 @@ def test_cato_pool_keeps_the_split_tunnel_note_when_the_user_named_is_not_one_co
     twins = _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
     both = twins.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
     assert _labels(both["request"])[0] == "Cato Cloud" and len(_split_notes(both["request"])) == 1
+    # Found without regard to case, and named as typed.
+    typed = twins.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user=" SAM Okafor ", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(typed["request"])
+    assert "one connected remote user named SAM Okafor, so" in text
+    assert typed["verdict"] == both["verdict"]
     assert any(note.startswith("Several connected remote users are named Sam Okafor") for note in both["notes"])
 
 

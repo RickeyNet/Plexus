@@ -260,6 +260,8 @@ class Flow:
     # (``apps.user_key``): rules whose source names users or users groups
     # are decided for it (``_source``). ``""`` when none was asked about.
     user: str = ""
+    # ``user`` as typed, for texts that say who was asked about.
+    user_shown: str = ""
 
 
 @dataclass
@@ -1243,7 +1245,7 @@ class Tracer:
             "is a remote user address pool" if flow.src == pool else f"is in the remote user address pool {show(pool)}"
         )
         if flow.user:
-            why = f"the trace is not from the device of one connected remote user named {flow.user}"
+            why = f"the trace is not from the device of one connected remote user named {flow.user_shown}"
             decide = "the user's device: it is decided when exactly one connected remote user has that name."
         else:
             why, decide = "no user is named", "the user: name the user to decide it."
@@ -1717,9 +1719,9 @@ class Tracer:
         ports = (port, port) if port is not None and protocol in ("tcp", "udp") else None
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
         user = trace_apps.user_key(source_user)
+        shown = str(source_user).strip() if user else ""
         user_note = ""
         if user and place_user and source_home is None:
-            shown = str(source_user).strip()
             if source_node is None:
                 src, source_node, user_note = self._user_start(user, shown, src)
             elif self._user_pool(source_node, src) is not None:
@@ -1728,7 +1730,7 @@ class Tracer:
                 at, node, user_note = self._user_start(user, shown, src, sources)
                 if node is not None:
                     src, source_node = at, node
-        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
+        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user, user_shown=shown)
 
         # A name that was looked up may be a server's own, not an internet
         # application's: rules still read the name, the result does not call it one.
@@ -1765,7 +1767,7 @@ class Tracer:
         elif app is not None:
             result["destination_app"] = app.summary(None if unknown else show(dst))
         if user:
-            result["source_user"] = str(source_user).strip()
+            result["source_user"] = shown
         which = which_source or which_destination
         if which:
             result["summary"] = which
