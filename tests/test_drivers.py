@@ -683,11 +683,10 @@ def test_cisco_nxos_activate_uses_install_all_nxos() -> None:
 
 
 def test_cisco_nxos_activate_preserves_caller_path_format() -> None:
-    # NX-OS accepts a couple of device-side path prefixes (bootflash:,
-    # bootflash:/, volatile:) and the driver shouldn't second-guess
-    # which one the caller picked - it just stitches the path into
-    # the command verbatim.  Regression guard against the driver
-    # silently rewriting the path prefix.
+    # NX-OS accepts bootflash: and bootflash:/ and the driver shouldn't
+    # second-guess which one the caller picked.  Regression guard against
+    # the driver silently rewriting the path prefix.  Any other path is
+    # refused (tests/test_upgrade_driver_cisco_nxos.py).
     drv = get_driver("cisco_nxos")
     cmds = drv.upgrade_activate_commands("bootflash:/nxos.10.3.4a.M.bin")
     assert cmds == ["install all nxos bootflash:/nxos.10.3.4a.M.bin"]
@@ -709,7 +708,8 @@ def test_cisco_nxos_ssh_alias_shares_upgrade_methods() -> None:
     # instead of cisco_nxos could silently change the upgrade flow.
     a = get_driver("cisco_nxos")
     b = get_driver("cisco_nxos_ssh")
-    assert a.upgrade_activate_commands("bootflash:image.bin") == b.upgrade_activate_commands("bootflash:image.bin")
+    path = "bootflash:nxos.10.3.4a.M.bin"
+    assert a.upgrade_activate_commands(path) == b.upgrade_activate_commands(path)
     assert a.upgrade_commit_command() == b.upgrade_commit_command()
     assert a.upgrade_has_discrete_prestage() == b.upgrade_has_discrete_prestage()
 
@@ -1561,8 +1561,9 @@ def test_cisco_xe_redundancy_parse_empty_is_standalone() -> None:
     assert red["redundant"] is False and red["standby_hot"] is False
 
 
-def test_non_xe_drivers_do_not_claim_issu() -> None:
-    for dt in ("cisco_nxos", "cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
+def test_other_drivers_do_not_claim_issu() -> None:
+    # IOS XE and NX-OS have an in-service upgrade.
+    for dt in ("cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
         drv = get_driver(dt)
         assert drv.upgrade_supports_issu() is False, dt
         with pytest.raises(DriverCapabilityError):
@@ -1721,8 +1722,10 @@ def test_non_xe_drivers_have_no_install_state_check() -> None:
         drv = get_driver(dt)
         assert drv.upgrade_install_state_show_command() == ""
         assert drv.parse_install_state(_xe_install_block("Switch 1", "IMG   C    17.09.04a.0.6\n")) == {}
-        assert drv.upgrade_install_log_show_command() == ""
-        assert drv.parse_install_log("[2|install_activate]: START x") == {}
+        # NX-OS explains a failed install with a command of its own.
+        if dt != "cisco_nxos":
+            assert drv.upgrade_install_log_show_command() == ""
+            assert drv.parse_install_log("[2|install_activate]: START x") == {}
 
 
 # ── Transfer receive windows (SCP throughput) ────────────────────────────

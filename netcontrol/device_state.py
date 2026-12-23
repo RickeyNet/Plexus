@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
 from netcontrol.drivers.cisco_xe import parse_stack_members
+from netcontrol.drivers.nxos_tables import nxos_environment, nxos_modules, nxos_stack
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.integrations.pathtrace.inventory import parse_route_table
 from netcontrol.integrations.pathtrace.route_tables import route_entry
@@ -793,88 +794,6 @@ def _err_disabled(text: str) -> dict[str, str]:
 # ── Cisco NX-OS tables that are laid out unlike IOS ─────────────────────────
 
 
-_NXOS_MODULE = re.compile(r"^(?P<slot>\d+)\s+\d+\s+.*?\s(?P<model>\S+)\s+(?P<status>[a-z][\w/-]*)(?:\s+\*)?\s*$")
-
-
-def _nxos_modules(text: str) -> dict[str, str]:
-    """The modules and fabric modules of ``show module``: model and status per
-    slot, the model ``-`` where its column is blank. The software, serial
-    number and diagnostic tables are left out."""
-    items: dict[str, str] = {}
-    kind = ""
-    model_column = 0
-    for line in text.splitlines():
-        words = line.split()
-        if words[:2] in (["Mod", "Ports"], ["Xbar", "Ports"]) and words[-1] == "Status":
-            kind, model_column = "slot" if words[0] == "Mod" else "xbar", 0
-        elif not words:
-            kind = ""
-        elif kind and words[0].startswith("-"):
-            columns = [dashes.start() for dashes in re.finditer("-+", line)]
-            model_column = columns[3] if len(columns) > 3 else 0
-        elif kind and (found := _NXOS_MODULE.match(line)):
-            # A word that ends before the model column is the module type's.
-            model = found["model"] if found.end("model") > model_column else "-"
-            items[f"{kind} {found['slot']}"] = f"{model} {found['status']}"
-    return items
-
-
-_VPC_ROW = re.compile(r"^\d+\s+Po\d+\s+(?P<status>up|down)\*?\s", re.IGNORECASE)
-
-
-def _nxos_stack(text: str) -> dict[str, str]:
-    """Supervisor redundancy (``show system redundancy status``: the
-    operational mode and the other supervisor's state; no item without a
-    second one) and vPC (``show vpc brief``: the peer's adjacency and
-    keep-alive, and whether each vPC is up)."""
-    items: dict[str, str] = {}
-    mode = section = adjacency = alive = ""
-    in_vpcs = False
-    for raw in text.splitlines():
-        line = raw.strip()
-        label, _, value = (part.strip() for part in line.partition(":"))
-        if line.startswith(("This supervisor", "Other supervisor")):
-            section = line.split()[0]
-        elif label == "operational":
-            mode = value
-        elif section == "Other" and label == "Supervisor state" and value.lower() != "not present":
-            items["redundancy"] = f"mode {mode or '-'} standby {value}"
-        elif label == "Peer status":
-            adjacency = value
-        elif label == "vPC keep-alive status":
-            alive = value
-        elif line in ("vPC status", "vPC Peer-link status"):
-            in_vpcs = line == "vPC status"
-        elif in_vpcs and (row := _VPC_ROW.match(line)):
-            items[f"vpc {line.split()[0]}"] = f"vpc {row['status'].lower()}"
-    if adjacency:
-        items["vpc peer"] = f"{adjacency}, {alive or '-'}"
-    return items
-
-
-_NXOS_SUPPLY = re.compile(r"^(?P<number>\d+)\s+\S+\s.*\bW\s+(?P<status>[A-Za-z][A-Za-z /_-]*?)\s*$")
-
-
-def _nxos_environment(text: str) -> dict[str, str]:
-    """The fans and power supplies of ``show environment``: a status each.
-    Watts, speeds and the temperature table are left out."""
-    items: dict[str, str] = {}
-    section = ""
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line.endswith(":") and line[:-1] in ("Fan", "Power Supply", "Power Usage Summary", "Temperature"):
-            section = line[:-1]
-            continue
-        if line.split()[:1] in (["Mod"], ["Module"]):  # a Nexus 7000's per-module power follows the supplies
-            section = ""
-        columns = re.split(r"\s{2,}", line)
-        if section == "Fan" and len(columns) >= 3 and columns[0].startswith("Fan") and columns[-1] != "Status":
-            items[f"fan {columns[0]}"] = columns[-1].lower().replace(" ", "-")  # "Not Ok" is not "ok"
-        elif section == "Power Supply" and (found := _NXOS_SUPPLY.match(line)):
-            items[f"PS {found['number']}"] = found["status"].lower().replace(" ", "-")
-    return items
-
-
 _NXOS_PORT_ROW = re.compile(r"^(?P<port>(?:Eth|Po|port-channel|mgmt)\d[\d/.]*)\s+(?P<rest>\S.*?)\s*$", re.IGNORECASE)
 # Everything up to the status word, for a row where one space sets it off from the reason.
 _NXOS_THROUGH_STATUS = re.compile(r"^.*(?<!\S)(?:down|err-?disabled|\w+err)\s+(?=\S)", re.IGNORECASE)
@@ -889,9 +808,9 @@ def _nxos_err_disabled(text: str) -> dict[str, str]:
 
 
 _NXOS_READERS = {
-    "modules": _nxos_modules,
-    "stack": _nxos_stack,
-    "environment": _nxos_environment,
+    "modules": nxos_modules,
+    "stack": nxos_stack,
+    "environment": nxos_environment,
     "err_disabled": _nxos_err_disabled,
 }
 

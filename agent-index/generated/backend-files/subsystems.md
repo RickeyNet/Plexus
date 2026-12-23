@@ -30,6 +30,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 - `fortinet_fortios.py`: Fortinet FortiOS driver - monitoring-only firewall surface + SNMPv3.
 - `juniper_junos.py`: Juniper Junos driver - the first non-Cisco driver in the framework.
 - `netgear.py`: Netgear drivers: fully managed switches, smart switches and access points.
+- `nxos_tables.py`: Readers of NX-OS show output, one for every caller.
 - `paloalto_panos.py`: Palo Alto PAN-OS driver - monitoring-only firewall surface + SNMPv3.
 - `show_commands.py`: The read-only show commands the command runner may send, per platform.
 - `show_inventory.py`: Hardware components read from a Cisco ``show inventory`` output.

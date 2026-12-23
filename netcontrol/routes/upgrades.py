@@ -39,6 +39,7 @@ from netcontrol.device_state import AREAS, UPGRADE_STATE_RULE, StateRule, compar
 from netcontrol.drivers import DriverCapabilityError, get_driver
 from netcontrol.drivers.base import (
     DEFAULT_IMAGE_PLATFORM,
+    flash_free_bytes,
     image_fits_device,
     registered_device_types,
     upgrade_image_platform,
@@ -3306,11 +3307,6 @@ def _flash_space_needed(image_size: int, image_on_flash: bool, unpacks: bool = T
     return int(image_size * (2.2 if unpacks and not image_on_flash else 1.1))
 
 
-def _free_bytes(output: str | None) -> int | None:
-    match = re.search(r"(\d+)\s+bytes\s+free", output or "")
-    return int(match.group(1)) if match else None
-
-
 async def _standby_flash_gate(conn, campaign_id, dev_id, ip, device_type, image_path, image_name) -> str | None:
     """Refuse ``install add`` when the standby supervisor's flash is too full.
 
@@ -3329,7 +3325,7 @@ async def _standby_flash_gate(conn, campaign_id, dev_id, ip, device_type, image_
         except Exception as exc:
             LOGGER.debug("dir %s failed on %s: %s", fs, ip, exc)
             continue
-        free = _free_bytes(output)
+        free = flash_free_bytes(output)
         if free is None:
             continue
         try:
@@ -6913,7 +6909,7 @@ async def _check_flash_space(conn, image_path, dest_path, image_on_flash=False, 
         conn.send_command,
         f"dir {dest_path} | include bytes",
     )
-    free = _free_bytes(output)
+    free = flash_free_bytes(output)
     if free is not None:
         return free > _flash_space_needed(image_size, image_on_flash, unpacks), free
     return True, None  # Can't determine - proceed with warning
