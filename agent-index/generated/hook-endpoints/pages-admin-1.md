@@ -86,7 +86,7 @@ Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src
 - `useDeleteTenant`: `DELETE /api/organization/tenants/{id}` → `netcontrol/routes/organization.py:delete_tenant` · used by `pages/Organization/TenantsTab.tsx`
 - `useSaveSite`: `POST /api/geo/sites` → `netcontrol/routes/geolocation.py:create_geo_site_api`; `PUT /api/geo/sites/{id}` → `netcontrol/routes/geolocation.py:update_geo_site_api` · used by `pages/FloorPlan/modals.tsx`
 - `useDeleteSite`: `DELETE /api/geo/sites/{id}` → `netcontrol/routes/geolocation.py:delete_geo_site_api` · used by `pages/Organization/SitesTab.tsx`
-- `useSetIpamTenant`: `PATCH /api/ipam/{kind}/{id}` → `netcontrol/routes/ipam.py:set_ipam_allocation_tenant_api` or `netcontrol/routes/ipam.py:set_ipam_prefix_tenant_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
+- `useSetIpamTenant`: `PATCH /api/ipam/{kind}/{id}` → `netcontrol/routes/ipam.py:update_ipam_allocation_api` or `netcontrol/routes/ipam.py:update_ipam_prefix_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 
 ## netcontrol/static/frontend/src/api/osCveFeeds.ts
 

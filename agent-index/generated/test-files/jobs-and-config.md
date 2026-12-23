@@ -81,6 +81,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_upgrades_operations.py`: defines test_update_upgrade_campaign_persists_scheduled_at, test_run_phase_updates_operation_with_terminal_counts, test_cancel_campaign_marks_running_operation_cancelled, test_scheduled_execute_failure_is_recorded, test_execute_validates_credential_against_campaign_creator, test_resolve_campaign_credential_explicit, test_resolve_campaign_credential_falls_back_to_service, test_resolve_campaign_credential_uses_sole_service_credential
 - `test_upgrades_prestage.py`: Tests for the multi-vendor short-circuit in `_run_install_add_prestage`.
 - `test_upgrades_shared_version.py`: A device that passed its upgrade shares the version it now runs.
+- `test_upgrades_state_view.py`: The two reads of a campaign device: its state before and after the reload, and a held device's auto-abort timer.
 - `test_upgrades_transfer.py`: Campaign transfer: live SCP progress, preserving progress on edit, check status.
 - `test_upgrades_transfer_gate.py`: Transfer-phase standby gate for dual-sup chassis (Catalyst 9400/9600).
 - `test_validation_rules.py`: Data validation rules: the admin API (``netcontrol.routes.validation_rules``), the rule logic (``netcontrol.data_validation``) and enforcem…

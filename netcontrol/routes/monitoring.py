@@ -1893,6 +1893,8 @@ def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple
         # (closed history rows and snapshots older than 365 days).
         ("ip_history", db.prune_ip_history),
         ("subnet_utilization", db.prune_subnet_utilization),
+        # Next-IP holds whose time ran out close as released.
+        ("ip_holds", db.expire_stale_pending_allocations),
         ("metric_samples", metrics_retention_cleanup),
         # Topology entities' transitions are their SLA record, as the hosts'.
         ("topology_availability", lambda: db.purge_topology_availability(days, sla_days)),

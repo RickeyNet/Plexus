@@ -77,7 +77,8 @@ export interface StateAreaDiff {
 }
 
 export interface StateHostDiff {
-  host_id: number;
+  /** Null: an upgrade's device that is not in the inventory. */
+  host_id: number | null;
   hostname: string;
   before_error: string;
   after_error: string;

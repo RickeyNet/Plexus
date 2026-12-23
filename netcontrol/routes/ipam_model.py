@@ -24,10 +24,10 @@ describe. Writes are admin only. The MCP tool ``ipam_next_prefix``
 Reach rules (``/api/ipam/reach-rules``) say whether a range is routed
 across the network or stays local at a site, for the sources that do not
 report it (``netcontrol.ipam_reach``; storage ``routes.db.ipam_reach``).
-A rule names a topology site (an owner key of the Topology collections) or
-every site; topology sites belong to no inventory group or tenant, so, as
-in the IPAM overview, a scoped caller reads only the rules for every site
-and no sites.
+A rule names a topology site (an owner key of the Topology collections), a
+cloud network (a VPC or VNet) or every site; topology sites and cloud
+networks belong to no inventory group or tenant, so, as in the IPAM
+overview, a scoped caller reads only the rules for every site and no sites.
 Errors: 404 unknown record, 409 a taken name or a record in use, 422 a value
 a rule refuses (``{"message", "fields"}`` for a field), 400 an unknown
 tenant or site id (the device model's contract). Every write is audited
@@ -77,6 +77,9 @@ _RAW_MAX = 200
 VRF_RT_MAX = 500
 # Longest site key and site name, and note, of a reach rule.
 REACH_SITE_MAX = 200
+# Longest site key: an Azure VNet's holds its subscription, resource group and
+# name, which pass 200 characters.
+REACH_SITE_KEY_MAX = 512
 REACH_NOTE_MAX = 500
 
 
@@ -183,7 +186,7 @@ class ReachRuleBody(_Strict):
     out), ``reach`` one of ``RULE_REACHES``."""
 
     subnet: str = Field(max_length=_RAW_MAX)
-    site_key: str = Field(default="", max_length=REACH_SITE_MAX)
+    site_key: str = Field(default="", max_length=REACH_SITE_KEY_MAX)
     site_label: str = Field(default="", max_length=REACH_SITE_MAX)
     reach: str = Field(max_length=20)
     note: str = Field(default="", max_length=REACH_NOTE_MAX)
@@ -915,10 +918,13 @@ async def define_next_prefix(body: NextPrefixBody, request: Request) -> dict:
 
 
 async def reach_rule_sites() -> list[dict]:
-    """The sites of the latest Topology collections (``ipam_subnets``), each
-    once: ``site_key`` (``netcontrol.ipam_reach.topology_owner_key``),
-    ``label`` (its name, else its id), ``provider`` and ``org_name``, by
-    label. A row with neither name nor id names no site."""
+    """What a reach rule may name, each once: the sites of the latest
+    Topology collections (``ipam_subnets``) and the cloud networks of the
+    latest discoveries (``list_ipam_cloud_networks``). ``site_key`` (the
+    owner key, ``netcontrol.ipam_reach``; a cloud network's starts
+    ``cloud:``), ``label`` (its name, else its id), ``provider`` and
+    ``org_name`` (a cloud network's account), by label. A topology row with
+    neither name nor id names no site."""
     sites: dict[str, dict] = {}
     for row in await topology_subnets():
         label = str(row.get("site_name") or row.get("site_id") or "").strip()
@@ -930,6 +936,14 @@ async def reach_rule_sites() -> list[dict]:
             "label": label,
             "provider": str(row.get("provider") or ""),
             "org_name": str(row.get("org_name") or ""),
+        }
+    for network in await db.list_ipam_cloud_networks():
+        key = network["owner_key"]
+        sites[key] = {
+            "site_key": key,
+            "label": (network["name"] or key)[:REACH_SITE_MAX],
+            "provider": network["provider"],
+            "org_name": network["account_name"],
         }
     return sorted(sites.values(), key=lambda s: (s["label"].lower(), s["org_name"].lower(), s["site_key"]))
 
@@ -971,8 +985,8 @@ def _describe_rule(rule: dict) -> str:
 @scoped("list")
 async def list_reach_rules(request: Request) -> dict:
     """Every reach rule, by subnet then site. A scoped caller reads the
-    rules for every site only: the sites are topology sites, outside any
-    object scope (the overview leaves their subnets out too)."""
+    rules for every site only: topology sites and cloud networks are outside
+    any object scope (the overview leaves their subnets out too)."""
     rules = await db.list_ipam_reach_rules()
     if (await request_scope(request)).restricted:
         rules = [r for r in rules if not r["site_key"]]
@@ -982,8 +996,9 @@ async def list_reach_rules(request: Request) -> dict:
 @router.get(f"{PREFIX}/reach-rules/sites")
 @scoped("list")
 async def list_reach_rule_sites(request: Request) -> dict:
-    """The sites a reach rule may name (``reach_rule_sites``); none for a
-    scoped caller."""
+    """The sites and cloud networks a reach rule may name
+    (``reach_rule_sites``); none for a scoped caller, from whom both are
+    hidden."""
     if (await request_scope(request)).restricted:
         return {"sites": []}
     return {"sites": await reach_rule_sites()}

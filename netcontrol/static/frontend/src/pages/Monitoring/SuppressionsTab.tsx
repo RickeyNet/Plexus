@@ -209,7 +209,7 @@ export function CreateSuppressionModal({
           <label className="form-label" htmlFor={`${formId}-name`}>Name</label>
           <input id={`${formId}-name`} className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Maintenance Window" required />
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div className="suppression-window-row" style={{ display: 'flex', gap: '0.5rem' }}>
           <div className="form-group" style={{ flex: 1 }}>
             <label className="form-label" htmlFor={`${formId}-starts-at`}>Starts At</label>
             <input
@@ -339,6 +339,7 @@ export function CreateSuppressionModal({
             <option value="wireless_ap_clients">Wireless AP Clients</option>
             <option value="dhcp_pool">DHCP Pool Utilization</option>
             <option value="ipam_subnet_full">IPAM Subnet Filling</option>
+            <option value="ipam_ip_conflict">IPAM Address Conflict</option>
             <option value="ap_needs_location">AP Needs a Location (AP Planner)</option>
             <option value="ups_on_battery">UPS On Battery</option>
             <option value="ups_battery">UPS Battery</option>
