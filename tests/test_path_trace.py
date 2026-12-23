@@ -4841,6 +4841,141 @@ def _two_routers(*, via: str = "", same_site: bool = False, linked: bool = False
     return _tracer({1: snapshot}, subnets=subnets)
 
 
+def _two_copies(
+    *,
+    sites: tuple[str, str] = ("S1", "S2"),
+    ports: tuple[str, str] = ("", ""),
+    kind: str = "lan",
+    far_copy: bool = True,
+    far_ip: str = "",
+) -> Tracer:
+    """Two routers joined by one link, with a transit /30 between them, and
+    each with its own connected copy of 203.0.113.0/24. ``ports`` are the
+    link's on Edge 01 and Core 01. Without ``far_copy`` Core 01 only has the
+    transit network. ``far_ip`` is the address its node is shown with."""
+    blocks = []
+    for ip, has_copy in (("198.51.100.1", True), ("198.51.100.2", far_copy)):
+        block = new_block()
+        block["interfaces"].append(interface("Transit", "lan", ip=ip, cidr="198.51.100.0/30"))
+        block["routes"].append(route("198.51.100.0/30", "connected", interface="Transit", source="Connected"))
+        if has_copy:
+            block["interfaces"].append(interface("Data", "lan", ip="203.0.113.1", cidr="203.0.113.0/24"))
+            block["routes"].append(route("203.0.113.0/24", "connected", interface="Data", source="Connected"))
+        blocks.append(block)
+    edge, core = blocks
+    edge["interfaces"].append(interface("Lan", "lan", ip="192.0.2.1", cidr="192.0.2.0/25"))
+    edge["routes"].append(route("192.0.2.0/25", "connected", interface="Lan", source="Connected"))
+    core["routes"].append(
+        route("192.0.2.0/25", "static", next_hop="198.51.100.1", interface="Transit", source="Static route")
+    )
+    nodes = [
+        _node("d:EDGE", "appliance", sites[0], "Edge 01", edge),
+        _node("d:CORE", "appliance", sites[1], "Core 01", core, ip=far_ip),
+    ]
+    link = {**_edge("e1", "d:EDGE", "d:CORE", kind=kind, status="active"), "a_port": ports[0], "b_port": ports[1]}
+    subnets = [
+        {"org_ref": 1, "node_id": "d:EDGE", "cidr": "192.0.2.0/25"},
+        {"org_ref": 1, "node_id": "d:EDGE", "cidr": "203.0.113.0/24"},
+    ]
+    if far_copy:
+        subnets.append({"org_ref": 1, "node_id": "d:CORE", "cidr": "203.0.113.0/24"})
+    snapshot = _snapshot("Example Org", nodes, [link], {"S1": "Site 01", "S2": "Site 02"})
+    return _tracer({1: snapshot}, subnets=subnets)
+
+
+def _to_core(tracer: Tracer) -> dict:
+    return tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:CORE", protocol="tcp", port=443)
+
+
+@pytest.mark.parametrize("ports", [("", ""), ("3", "4"), ("Transit", "Transit"), ("Transit", ""), ("", "Transit")])
+def test_a_link_between_routers_of_two_sites_does_not_make_their_copies_of_a_range_one_network(ports):
+    result = _to_core(_two_copies(ports=ports))
+
+    assert result["verdict"] == "unknown", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01"]
+    assert (
+        "The traffic to 203.0.113.10 is delivered at Edge 01, but the destination asked about is on Core 01 (Site 02), "
+        "which this path does not pass."
+    ) in result["summary"]
+    assert result["reply"]["hops"] == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        # The link is on the interface the flow is delivered on, at either end.
+        {"ports": ("Data", "Data")},
+        {"ports": ("Data", "")},
+        {"ports": ("", "Data")},
+        # One site, whatever the link's ports.
+        {"sites": ("S1", "S1"), "ports": ("Transit", "Transit")},
+        # The delivering device has no site, and no port says otherwise.
+        {"sites": ("", "S2")},
+        {"sites": ("", "")},
+        # A picked device with no site: it has no copy of the range (a switch), or is the address itself.
+        {"sites": ("S1", ""), "far_copy": False},
+        {"sites": ("S1", ""), "far_ip": "203.0.113.10"},
+        # The members of a stack or an HA pair.
+        {"kind": "stack", "ports": ("Transit", "Transit")},
+    ],
+)
+def test_a_flow_delivered_on_the_lan_a_linked_device_shares_is_at_that_device(options):
+    result = _to_core(_two_copies(**options))
+    assert result["request"]["verdict"] == "allowed", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"sites": ("", ""), "ports": ("Transit", "Transit")},
+        {"sites": ("S1", "")},
+    ],
+)
+def test_a_linked_device_with_no_site_is_not_the_end_when_the_link_or_its_own_copy_says_otherwise(options):
+    result = _to_core(_two_copies(**options))
+    assert result["verdict"] == "unknown", result["summary"]
+    assert "delivered at Edge 01, but the destination asked about is on Core 01" in result["summary"]
+
+
+def test_a_subinterface_of_the_link_port_carries_the_lan_whatever_the_abbreviation():
+    tracer = _two_copies(ports=("Gi0/1", ""))
+    block = tracer.forwarding("meraki:1:d:EDGE")[0]
+    for entry in [*block["interfaces"], *block["routes"]]:
+        for key in ("name", "interface"):
+            if entry.get(key) == "Data":
+                entry[key] = "GigabitEthernet0/1.10"
+    assert _to_core(tracer)["request"]["verdict"] == "allowed"
+
+    # Another port whose name only starts the same is not that port.
+    tracer = _two_copies(ports=("Gi0/1", ""))
+    block = tracer.forwarding("meraki:1:d:EDGE")[0]
+    for entry in [*block["interfaces"], *block["routes"]]:
+        for key in ("name", "interface"):
+            if entry.get(key) == "Data":
+                entry[key] = "GigabitEthernet0/10"
+    assert _to_core(tracer)["verdict"] == "unknown"
+
+
+def test_a_picked_device_that_routes_the_flow_on_to_another_site_gets_a_note():
+    asked = {"protocol": "tcp", "port": 443}
+    passed = "routes it on: it is delivered at"
+    tracer = _two_routers(linked=True)
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:EDGE", **asked)
+    assert result["verdict"] == "allowed", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01", "Core 01"]
+    assert (
+        "The traffic to 203.0.113.10 passes Edge 01 (Site 01), the destination asked about, which routes it on: "
+        "it is delivered at Core 01 (Site 02)."
+    ) in result["notes"]
+    # Within one site, or with the device it is delivered on picked, there is nothing to note.
+    near = _two_routers(same_site=True, linked=True)
+    same = near.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:EDGE", **asked)
+    far = tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:CORE", **asked)
+    for result in (same, far):
+        assert result["verdict"] == "allowed" and not any(passed in note for note in result["notes"])
+
+
 def _address_only_notes(hop: dict) -> list[dict]:
     return [i for i in hop["items"] if i["where"] == "Next hop"]
 

@@ -505,11 +505,28 @@ can end there instead. The trace then says so and is never *allowed*:
   is on Other 01 MX (Other 01), which this path does not pass. Both use this
   address range: whether they are the same network is not known"
 
-A flow counts as arrived on the picked device, on a device it passed on the
-way, on a device of the same site (a warm spare, the switch behind the
-appliance), on a device cabled to the picked one, or in the VPC or VNet the
-picked device is an instance in. The replies are held to the same rule
-against the source you picked. A pick that is no longer on the map is
+A flow counts as arrived on the picked device, on a device of the same site
+(a warm spare, the switch behind the appliance), on the other member of a
+stack or HA pair, or in the VPC or VNet the picked device is an instance in.
+It also counts on a device linked to the picked one when the two share that
+LAN. A link alone does not say so: a transit or WAN link joins routers that
+can each have their own copy of the range. The trace decides by, in order:
+
+- the ports of the link, when either is an interface with an address: the
+  LAN is shared when the link is on the interface the flow is delivered on
+  (or a subinterface of the link's port is), not when it is on another
+- the sites, when the ports do not say (switch ports, or none collected):
+  linked devices of two different sites are not one place. A device with no
+  site that delivers the flow shares the LAN with the picked one; a picked
+  device with no site shares it unless it has the range on an interface of
+  its own
+
+A picked device that the flow passes on the way also counts, since it routed
+the flow on itself. When that leads to a device of another site, a note says
+so: "The traffic to 10.0.10.20 passes Branch 01 MX (Branch 01), the
+destination asked about, which routes it on: it is delivered at Hub 01 MX
+(Hub 01)." The replies are held to the same rules against the source you
+picked. A pick that is no longer on the map is
 placed where its address is collected, and a note says so.
 
 A pick is kept even when nothing collected agrees with it. When the picked

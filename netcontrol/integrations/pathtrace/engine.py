@@ -108,6 +108,7 @@ from netcontrol.integrations.pathtrace.model import (
     dst_cover,
     equal_routes,
     hop,
+    interface_key,
     is_default,
     is_public,
     item,
@@ -1348,19 +1349,16 @@ class Tracer:
                 owners = list(dict.fromkeys(g for public, g in self.nat_owner if contains(public, network)))
         return owners
 
-    def _same_place(self, reached: Any, walk: _Walk) -> bool:
-        """Whether a flow delivered at ``reached`` is at the end asked
-        about, ``walk.dest``: that node, one the flow passed on the way
-        (it routed the flow on itself), a device of the same site (the
-        spare of a warm-spare pair, the switch behind the appliance), a
-        device cabled to it (two devices on one LAN), or the VPC or VNet
-        the device is an instance in. An end that is nowhere on the map,
-        and one that is a cloud network or service (``_network_asked``
-        compares those), is not compared."""
+    def _same_place(self, reached: Any, walk: _Walk, on: str = "") -> bool:
+        """Whether a flow delivered at ``reached``, on its interface ``on``
+        when known, is at the end asked about, ``walk.dest``: that node, a
+        device of the same site (the spare of a warm-spare pair, the switch
+        behind the appliance), a linked device on the same LAN
+        (``_on_one_lan``), or the VPC or VNet the device is an instance in.
+        An end that is nowhere on the map, and one that is a cloud network or
+        service (``_network_asked`` compares those), is not compared."""
         dest = walk.dest
         if dest is None or reached is None or reached == dest or self._cloud_of(dest) is not None:
-            return True
-        if any(h["node"] == dest for h in walk.hops):
             return True
         home = self._home_network(dest)
         if home is not None and self.graph_of.get((home[0].org_ref, home[1])) == reached:
@@ -1369,9 +1367,63 @@ class Tracer:
             return False
         if self._sites_of(reached) & self._sites_of(dest):
             return True
-        return any(
-            not str(edge.get("protocol") or "").startswith("vpn") for edge in self.between.get(_pair(reached, dest), [])
-        )
+        return self._on_one_lan(reached, dest, on, walk.flow.dst)
+
+    def _on_one_lan(self, reached: Any, dest: Any, on: str, network: Network) -> bool:
+        """Whether a link on the map puts ``dest`` on the LAN ``reached``
+        delivers ``network`` on. A link alone does not: a transit or WAN link
+        joins routers that each have a LAN of their own. The link's ports
+        decide when either is an interface with an address (``_port_holds``).
+        When neither is (a switch port, a port not collected), devices of two
+        known sites are apart; a device with no site shares the LAN, except
+        an end asked about that has the range on an interface of its own
+        while the delivering device has a site. The members of a stack or an
+        HA pair are one place."""
+        silent = False
+        for edge in self.between.get(_pair(reached, dest), []):
+            protocol = str(edge.get("protocol") or "")
+            if protocol.startswith("vpn"):
+                continue
+            if protocol == "stack":
+                return True
+            near, far = str(edge.get("source_interface") or ""), str(edge.get("target_interface") or "")
+            if edge.get("from") != reached:
+                near, far = far, near
+            ends = (self._port_holds(reached, near, network, on), self._port_holds(dest, far, network))
+            known = [holds for holds in ends if holds is not None]
+            if known and all(known):
+                return True
+            silent = silent or not known
+        if not silent:
+            return False
+        if not self._sites_of(reached):
+            return True
+        if self._sites_of(dest):
+            return False
+        # The end asked about has no site. With the address itself, or with
+        # no copy of the range, it is no second network that uses the range.
+        has_it = dest in self.ip_owner.get(show(network), []) or net(self.nodes[dest].get("ip")) == network
+        return has_it or not self._collected_on(dest, network)
+
+    def _port_holds(self, gid: Any, port: str, network: Network, on: str = "") -> bool | None:
+        """Whether the link port ``port`` of the device ``gid`` is on the LAN
+        that holds ``network``: the port, or a subinterface of it, is the
+        interface ``on``, or has the network in its range when ``on`` is not
+        known. ``None`` when the port is no interface with an address."""
+        key = interface_key(port)
+        if not key:
+            return None
+        rows = [
+            i
+            for i in (self.forwarding(gid)[0] or {}).get("interfaces") or []
+            if (i.get("ip") or i.get("cidr")) and f"{interface_key(i.get('name') or '')}.".startswith(f"{key}.")
+        ]
+        if not rows:
+            return None
+        if on:
+            return any(i.get("name") == on for i in rows)
+        ranges = [net(i.get("cidr")) for i in rows]
+        return any(cidr is not None and contains(cidr, network) for cidr in ranges)
 
     def _sites_of(self, gid: Any) -> set[tuple[int, str]]:
         """The sites of the sources a device is collected from."""
@@ -1382,21 +1434,31 @@ class Tracer:
                 found.add((org_ref, site))
         return found
 
-    def _elsewhere(self, walk: _Walk, reached: Any) -> dict | None:
-        """The item that ends a flow delivered at ``reached``, which is not
-        the end asked about (``_same_place``): the address is in use in
-        both places, and the routes lead to this one. A VPC or VNet has an
-        address space of its own, so the end asked about is not reached;
-        whether a device's network is the one asked about, on a device this
-        path does not pass, is not known. ``None`` when it is the end."""
-        if self._same_place(reached, walk):
+    def _elsewhere(self, walk: _Walk, reached: Any, on: str = "") -> dict | None:
+        """The item that ends a flow delivered at ``reached`` (on its
+        interface ``on``, when known), which is not the end asked about
+        (``_same_place``): the address is in use in both places, and the
+        routes lead to this one. A VPC or VNet has an address space of its
+        own, so the end asked about is not reached; whether a device's
+        network is the one asked about, on a device this path does not pass,
+        is not known. ``None`` when it is the end, and
+        when the end asked about routed the flow on itself: a note says so
+        when that was to a device of another site."""
+        if self._same_place(reached, walk, on):
             return None
         dest = walk.dest
-        site = self._site(dest)
-        asked = f"{self.label(dest)} ({site})" if site and site != self.label(dest) else self.label(dest)
+        asked = self._with_site(dest)
         what = "replies" if walk.reply else "traffic"
         end = "source" if walk.reply else "destination"
         shown = show(walk.flow.dst)
+        if any(h["node"] == dest for h in walk.hops):
+            if self._cloud_of(reached) is None and self._sites_of(reached) and self._sites_of(dest):
+                walk.notes.append(
+                    f"The {what} to {shown} {'pass' if walk.reply else 'passes'} {asked}, the {end} asked about, "
+                    f"which routes {'them' if walk.reply else 'it'} on: "
+                    f"{'they are' if walk.reply else 'it is'} delivered at {self._with_site(reached)}."
+                )
+            return None
         if self._cloud_of(reached) is not None:
             text = (
                 f"Several networks use this address range: {what} to {shown} reach{'' if walk.reply else 'es'} "
@@ -1409,6 +1471,11 @@ class Tracer:
             "whether they are the same network is not known."
         )
         return item(ROUTE, UNKNOWN, end.capitalize(), text)
+
+    def _with_site(self, gid: Any) -> str:
+        """A device as a sentence names it, with its site when that says more."""
+        label, site = self.label(gid), self._site(gid)
+        return f"{label} ({site})" if site and site != label else label
 
     def _first_owner(self, owners: list[Any]) -> Any:
         """The owner of an address the flow goes to: the device that stands
@@ -2192,7 +2259,7 @@ class Tracer:
                 items.append(
                     item(ROUTE, OK, "Interfaces", f"{show(flow.dst)} is an address of this device ({own['name']}).")
                 )
-                wrong = self._elsewhere(walk, gid)
+                wrong = self._elsewhere(walk, gid, str(own.get("name") or ""))
                 if wrong is not None:
                     items.append(wrong)
                     return self._stop(walk, ctx)
@@ -2293,7 +2360,7 @@ class Tracer:
                 )
                 items.append(item(ROUTE, UNKNOWN, source, text))
                 return self._stop(walk, ctx)
-            wrong = self._elsewhere(walk, gid)
+            wrong = self._elsewhere(walk, gid, str((egress or {}).get("name") or ""))
             if wrong is not None:
                 items.append(item(ROUTE, INFO, source, f"{route['prefix']} is connected on {name}."))
                 items.append(wrong)
