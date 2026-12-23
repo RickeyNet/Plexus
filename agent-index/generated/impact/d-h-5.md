@@ -95,33 +95,22 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 ## `host_ip_aliases`
 
 - Created in: base schema, 0053_add_host_ip_aliases
-- Queries (8):
+- Queries (9):
+  - `routes/db/inventory.py` (6): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+3)
   - `routes/db/discovery_crawl.py`: `get_inventory_addresses`
   - `routes/db/flows.py`: `get_exporter_host_map`
-  - `routes/db/inventory.py` (6): `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index` (+3)
-- Callers (19 in 19 files):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
+- Callers (20 in 20 files):
   - `netcontrol/discovery_crawl.py`: `crawl`
   - `netcontrol/integrations/apc/traps.py`: `find_ups_host`
   - `netcontrol/integrations/meraki/enrich.py`: `load_inventory_index`
   - `netcontrol/listener_sources.py`: `refresh_inventory`
   - `netcontrol/mcp/tools/_hosts.py`: `alias_index`
   - `netcontrol/mcp/tools/inventory.py`: `get_host`
-  - `netcontrol/neighbor_alerts.py`: `subjects`
-  - `netcontrol/routes/cato_egress_check.py`: `_host_of`
-  - `netcontrol/routes/discovery_crawl.py`: `add_finds`
-  - `netcontrol/routes/global_search.py`: `search`
-  - `netcontrol/routes/inventory.py`: `_sync_group_hosts`
-  - `netcontrol/routes/inventory_collection.py`: `_store_identity`
-  - `netcontrol/routes/meraki_topology.py`: `_inventory_forwarding`
-  - `netcontrol/routes/metrics_engine.py`: `_resolve_host_id_cached`
-  - `netcontrol/routes/opnsense_netflow.py`: `_store`
-  - `netcontrol/routes/past_paths.py`: `_hosts`
-  - `netcontrol/routes/path_tests.py`: `_name_hops`
-  - `netcontrol/routes/routing.py`: `suggestions`
-  - `netcontrol/routes/topology.py`: `_build_topology`
-- Routes (3): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/routing/suggestions`, `GET /api/search`
-- Requested by (4): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
-- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_global_search.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py` (+7)
+  - (+14 files)
+- Routes (4): `POST /api/admin/discovery-crawl/finds/add`, `GET /api/ipam/reclaimable`, `GET /api/routing/suggestions`, `GET /api/search`
+- Requested by (5): `api/discoveryCrawl.ts:useAddCrawlFinds`, `api/discoveryCrawl.ts:useSetCrawlFindsStatus`, `api/ipam.ts:useIpamReclaimable`, `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
+- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_global_search.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_ipam_reclaimable.py` (+8)
 
 ## `host_poller_assignments`
 
@@ -177,4 +166,21 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+176)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py` (+180)
+
+## `host_template_graph_links`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `apply_graph_templates_to_host`, `get_host_template`, `link_graph_template_to_host_template`, `list_host_templates`, `seed_built_in_graph_templates`, `unlink_graph_template_from_host_template`
+- Callers (9):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_graph_templates`
+  - `netcontrol/routes/graph_templates.py:apply_templates_to_host_api` uses `apply_graph_templates_to_host` · `POST /api/hosts/{host_id}/apply-graph-templates`
+  - `netcontrol/routes/graph_templates.py:get_host_template_api` uses `get_host_template` · `GET /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useHostTemplate`
+  - `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` uses `get_host_template`, `link_graph_template_to_host_template` · `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useLinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:list_host_templates_api` uses `list_host_templates` · `GET /api/host-templates` ← `api/graphTemplates.ts:useHostTemplates`
+  - `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` uses `unlink_graph_template_from_host_template` · `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useUnlinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:update_host_template_api` uses `get_host_template` · `PUT /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useUpdateHostTemplate`
+  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
+  - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`

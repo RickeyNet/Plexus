@@ -6,7 +6,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 
 ### Monitoring (`/monitoring/:tab?/:sub?`)
 
-- [ ] gate: needs any of `monitoring`, `graph-templates`; a tab shows only when its own feature allows it — not seen: only the admin account exists, so a user without `monitoring` or a tab feature was never signed in
+- [x] gate: the navigation entry needs any of `monitoring`, `graph-templates`; a tab shows only when its own feature allows it (with `graph-templates` alone: Configure > Graphs only). No page block of its own: an address typed without the feature shows no tab and the views load nothing (403)
 - [x] link: page help "Real-Time Device Monitoring"
 - [x] tab: Devices (default), needs `monitoring`
 - [x] tab: Alerts, needs `monitoring`
@@ -16,7 +16,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] tab: Capacity, needs `monitoring`
 - [x] tab: Configure, shown when any of its sub-tabs is
 - [x] link: the old paths /monitoring/routes, /rules, /suppressions and /oid-profiles open the matching view, and /graph-templates opens the Graphs tab
-- [ ] gate: write actions on this page (Poll Now, Acknowledge, Resolve, rule, suppression and certificate edits) need modify access to `monitoring`; probes, path tests, OID profiles, SLA targets and feed settings are admin only — not seen: only the admin account exists, so no user without modify access was signed in
+- [ ] gate: write actions on this page (Poll Now, Acknowledge, Resolve, rule, suppression, certificate and SLA target edits, the Cato checks' Run Check) need modify access to `monitoring`; probes, path tests, OID profiles, REST pollers, Evaluate Now and feed settings are admin only — seen with the seeded users `readonly` and `operator`: the server refuses every one (403), a read-only user is offered no Poll Now, Acknowledge, Resolve, rule, suppression or certificate edit, and a user with modify access is offered none of the admin-only ones; not working: a read-only user is still offered + New Target and Run Check ([known-issues.md](../known-issues.md))
 
 #### Devices
 
@@ -66,7 +66,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] filter: Devices period and Group ("All Groups"); Export CSV
 - [x] link: summary cards, and a device row opening its outages and state changes with a Device page link
 - [x] filter: Integrations Source, Organization, Type, State, Search and Show muted
-- [ ] dialog: tracked entity (state, facts, Mute and Unmute, SLA targets, outages, state changes, measurements, related alerts) — state, facts, Mute and Unmute, outages, state changes and related alerts seen; SLA targets and measurements not seen: the seeded Meraki devices have no SLA target scope or measurements
+- [x] dialog: tracked entity (state, facts, Mute and Unmute, SLA targets, outages, state changes, measurements, related alerts)
 - [x] filter: SLA Period (7, 30, 90 or 365 days), Search devices; Export CSV
 - [x] link: SLA status counts, daily charts (Uptime, Latency, Jitter, Packet Loss) and status changes
 - [x] dialog: SLA Detail of a device, opened from an SLA row (daily charts, status changes)
@@ -84,14 +84,14 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] dialog: Probe results, with a trace from where the probe runs
 - [x] action: + Add path test, admin only; path test Run now, Edit and Delete
 - [x] dialog: Add and Edit path test (Name, Target, Inventory host, Protocol, Port, Max hops, Interval, Failures to alert, Latency warning)
-- [ ] dialog: Path test detail (runs, hops, draw on the map) — runs seen; hops and draw on the map not seen: the server runs on Windows, so every run ends with the status error and no hops
+- [x] dialog: Path test detail (runs, hops, draw on the map)
 - [x] dialog: "Probe not found" and "Path test not found", a small dialog shown when a linked probe or path test no longer exists or is not visible (there is no "Service not found" dialog)
 - [x] link: the "managed by administrators" note for other users
 
 #### Capacity
 
 - [x] filter: Metric, History (30 to 365 days), Group and Threshold
-- [ ] link: trend chart and the interface capacity estimates (Daily value, Threshold %) — not seen: needs two or more days of polled metrics and interface utilization (the page shows its empty states)
+- [x] link: trend chart and the interface capacity estimates (Daily value, Threshold %)
 
 #### Configure
 
@@ -107,7 +107,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] dialog: Create and Edit Syslog Rule (with Test Message)
 - [x] action: Scope on a built-in syslog or trap rule, opens Scope and channels (shown with modify access)
 - [x] dialog: Scope and channels (the device or group a built-in rule covers and the channels its alerts go to; Save Scope)
-- [ ] link: syslog from unknown sources, unmatched messages with Create rule, and the time window with Refresh — unmatched messages, Create rule, the time window and Refresh seen; the unknown-sources list not seen: the seeded syslog all comes from inventory hosts, so it has no message from an unknown source
+- [x] link: syslog from unknown sources, unmatched messages with Create rule, and the time window with Refresh
 - [x] action: + New Trap Rule, Edit (not built-in), Disable or Enable and Delete
 - [x] dialog: Create and Edit Trap Rule (with + Add Condition and Test Trap)
 - [x] link: Vendor alert feeds: Meraki, Cato, AWS and Azure feed settings with Poll Now (admin only) and Cato checks with Run Check
@@ -141,7 +141,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] action: Handling: Note
 - [x] action: Handling: Resolve
 - [x] link: what to check
-- [ ] action: show commands: Run Show Commands — not seen running: the seeded database has no default credential and the credential field offers none, so the click shows "No credential configured"; needs a stored default credential and a reachable device
+- [x] action: show commands: Run Show Commands
 - [x] action: show commands: View Output
 - [x] dialog: Create Alert Suppression, opened by Suppress
 - [x] dialog: Route snapshots, opened by Route history
@@ -158,7 +158,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 
 ### Device page (`/devices/:hostId/:tab?`)
 
-- [ ] gate: no sidebar row or page block of its own; the metrics, polls, health and alerts it reads need `monitoring` and are refused without it, and Poll now needs modify access to `monitoring` — gate not tried: needs a second user without `monitoring`, and none was made in the seeded database
+- [x] gate: no sidebar row or page block of its own; the metrics, polls, health and alerts it reads need `monitoring` and are refused without it, and Poll now needs modify access to `monitoring`
 - [x] link: page help for each tab
 - [x] link: back button ("Back to the previous page" or "Back to devices"); a bad id shows "Invalid host id" with Back to device list
 - [x] filter: time range bar under the breadcrumb (1h, 6h, 24h, 7d, 30d, 90d, 365d, Custom), Compare with previous and the refresh button
@@ -166,7 +166,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] action: Poll now, shown only with modify access to `monitoring` and to the device
 - [x] action: Compare metrics, shown with `monitoring`
 - [x] action: Show on map, Trace from here and Trace to here, shown once the device has an address
-- [ ] link: health header, info bar (Hostname, IP, Type, Liveness, CPU, Memory, Interfaces, Uptime, Last Poll), UPS and NAS status cards, IPAM context and IP Conflict badge — health header, info bar, UPS and NAS cards seen (the two cards after the seeded host types were set to a UPS and a NAS); IPAM context, IP Conflict badge, clusters, dependencies, DCIM, lifecycle, DHCP pools and wireless access points panels not seen: the seeded database has no row for any of them on a device
+- [ ] link: health header, info bar (Hostname, IP, Type, Liveness, CPU, Memory, Interfaces, Uptime, Last Poll), UPS and NAS status cards, IPAM context and IP Conflict badge — health header, info bar, UPS and NAS cards seen (the two cards on the seeded UPS and NAS devices, inv-ups-1 and inv-nas-1); IPAM context seen only as the Subnet card of the row above; IP Conflict badge not seen: it needs one address used by hosts in two inventory groups, and no seeded address is
 - [ ] link: clusters, dependencies, DCIM, lifecycle, DHCP pools and wireless access points panels — not seen: the seeded database has no cluster, dependency, DCIM, lifecycle, DHCP pool or access point row for a device
 - [x] tab: Overview (default)
 - [x] tab: Interfaces

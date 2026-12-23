@@ -16,8 +16,10 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/history/host/{hostname}` → `get_history_for_hostname_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/history/{address}/at` → `get_ip_owner_at_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/history/{address}` → `get_ip_history_api` · deps: `require_auth`, `require_feature_method('ipam')`
+- `GET /api/ipam/live-conflicts` → `ipam_live_conflicts_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/overview` → `ipam_overview_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/providers` → `ipam_providers_api` · deps: `require_auth`, `require_feature_method('ipam')`
+- `GET /api/ipam/reclaimable` → `ipam_reclaimable_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/reconciliation/diffs` → `list_reconciliation_diffs_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/reconciliation/runs` → `list_reconciliation_runs_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/snapshot-config` → `get_ipam_snapshot_config_api` · deps: `require_auth`, `require_feature_method('ipam')`
@@ -26,12 +28,13 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/subnets/{subnet:path}` → `ipam_subnet_detail_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/sync-config` → `get_ipam_sync_config_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/utilization` → `list_subnet_utilization_api` · deps: `require_auth`, `require_feature_method('ipam')`
-- `PATCH /api/ipam/allocations/{allocation_id}` → `set_ipam_allocation_tenant_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
-- `PATCH /api/ipam/prefixes/{prefix_id}` → `set_ipam_prefix_tenant_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `PATCH /api/ipam/allocations/{allocation_id}` → `update_ipam_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `PATCH /api/ipam/prefixes/{prefix_id}` → `update_ipam_prefix_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/allocate/{allocation_id}/commit` → `commit_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/allocate/{allocation_id}/release` → `release_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/allocate` → `allocate_ip_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/prefixes` → `create_ipam_prefix_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `POST /api/ipam/reconciliation/diffs/resolve` → `resolve_reconciliation_diffs_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/reconciliation/diffs/{diff_id}/resolve` → `resolve_reconciliation_diff_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/sources/{source_id}/reconcile` → `reconcile_ipam_source_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/sources/{source_id}/sync` → `sync_ipam_source_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`

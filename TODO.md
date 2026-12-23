@@ -385,7 +385,7 @@ per-page **H** items.
 
 ### IPAM
 
-- [ ] **H: Right column clamps to 320px but holds 5-7 column tables with no scroll wrapper** *(verify in browser)* (`pages/Ipam/Ipam.tsx:235`, `:1060`, `:1228`, `:1367`).
+- [x] **H: Right column clamps to 320px but holds 5-7 column tables with no scroll wrapper** *(verify in browser)* (split `lib/wideDetail.ts:27`, right column `pages/Ipam/Ipam.tsx:778`; the tables are now in `pages/Ipam/ReconcileCard.tsx:174`, `:278` and `DhcpCard.tsx:123`, `:200`, `:272`, each a `DataTable` with its own scroll wrapper; `SourcesCard.tsx` is a list, not a table).
 - [ ] **L: 11 stat cards before content; permanent five-paragraph notes card** (`Ipam.tsx:99`, `:553`).
 
 ### Jobs
