@@ -341,6 +341,15 @@ networks, or an OS or country Cato did not report), and the policy itself
 when it was not collected. A rule that keeps traffic for the device's local
 subnet on the LAN is a note: that subnet is not collected.
 
+The snapshot also keeps the policy as a whole on the **Cato Cloud** node
+(the `split_tunnel` list of its forwarding block): each enabled rule in
+order with its mode, who it applies to, its destination CIDRs and the
+destinations that are not addresses or did not resolve. The list is empty
+when the policy is disabled. When the policy was not collected there is no
+list, and the Cato Cloud hop of a trace lists **Split Tunnel policy** among
+what was not collected. Path trace does not read the list: it follows each
+connected user's own routes.
+
 Whether a device is on a managed network cannot be told from the
 configuration: Cato's API has no query for the managed network definitions,
 and the user snapshot has no flag for it. A rule whose source network is

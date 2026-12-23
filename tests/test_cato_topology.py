@@ -2291,6 +2291,105 @@ def test_a_split_tunnel_policy_not_collected_is_a_route_note_on_every_remote_use
     cloud = next(n for n in snap["nodes"] if n["id"] == CLOUD_NODE_ID)
     assert dict(_section(cloud, "Cato Cloud")["rows"])["Split Tunnel policy"] == "Not collected"
     assert not any(s["title"].startswith("Split Tunnel policy") for s in cloud["sections"])
+    # The Cloud's block has no list, and a plain note (its own routes do not rest on the policy).
+    assert "split_tunnel" not in cloud["forwarding"]
+    assert cloud["forwarding"]["not_collected"] == ["Split Tunnel policy"]
+
+
+def test_the_cloud_block_lists_the_split_tunnel_rules_in_order(snapshot):
+    cloud = _fwd(snapshot, CLOUD_NODE_ID)
+    assert cloud["split_tunnel"] == [
+        {
+            "index": 1,
+            "name": "Sam direct to the lab",
+            "mode": "except",
+            "applies_to": "Sam Okafor",
+            "cidrs": ["10.77.128.0/22"],
+            "unresolved": ["domain updates.example.com"],
+        },
+        {
+            "index": 2,
+            "name": "Lee corporate only",
+            "mode": "only",
+            "applies_to": "Lee Park",
+            "cidrs": ["10.0.0.0/8"],
+            "unresolved": [],
+        },
+        {
+            "index": 3,
+            "name": "Contractors on Linux",
+            "mode": "except",
+            "applies_to": "group Contractors; platform LINUX",
+            "cidrs": [],
+            "unresolved": ["FQDN repo.example.com"],
+        },
+        {
+            "index": 4,
+            "name": "Contractors away from the office",
+            "mode": "except",
+            "applies_to": "group Contractors; source network any unmanaged network",
+            "cidrs": ["10.77.128.0/22"],
+            "unresolved": [],
+        },
+    ]
+    assert cloud["not_collected"] == []
+    # Only the Cloud carries the list.
+    assert all("split_tunnel" not in n.get("forwarding", {}) for n in snapshot["nodes"] if n["id"] != CLOUD_NODE_ID)
+
+
+def test_the_cloud_split_tunnel_list_skips_disabled_rules_and_names_what_is_not_an_address():
+    rules = [
+        _split_rule(1, "Dana old", "ROUTE_ONLY_SELECTED", enabled=False),
+        # No name, the pre-2026 spelling, a range that is not collected, an application, any user in a country.
+        _split_rule(
+            2,
+            "",
+            "INCLUDE",
+            source={"user": [], "usersGroup": []},
+            country=[{"id": "NL", "name": "Netherlands"}],
+            destination={
+                "application": [{"id": "app-1", "name": "Demo Meetings"}],
+                "globalIpRange": [{"id": "gr-1", "name": "Lab-Pool"}, {"id": "gr-404", "name": "Retired"}],
+                "domain": [],
+                "fqdn": [],
+            },
+        ),
+        _split_rule(3, "Dana off", "OFF"),
+        _split_rule(4, "Dana file", "USER_DEFINED"),
+        _split_rule(5, "Dana new", "SOMETHING_NEW"),
+    ]
+    listed = _fwd(_with_split(rules), CLOUD_NODE_ID)["split_tunnel"]
+    assert listed[0] == {
+        "index": 2,
+        "name": "Rule 2",
+        "mode": "only",
+        "applies_to": "Any user; country Netherlands",
+        "cidrs": ["10.77.128.0/22"],
+        "unresolved": ["global IP range Retired", "application Demo Meetings"],
+    }
+    assert [(r["index"], r["name"], r["mode"]) for r in listed[1:]] == [
+        (3, "Dana off", "off"),
+        (4, "Dana file", "user"),
+        (5, "Dana new", ""),
+    ]
+    assert all(r["applies_to"] == "Dana Reyes" and r["cidrs"] == [] and r["unresolved"] == [] for r in listed[1:])
+
+
+def test_the_cloud_split_tunnel_list_is_empty_when_the_policy_is_off_or_has_no_enabled_rule():
+    rule = _split_rule(1, "Dana direct", "ROUTE_ONLY_SELECTED")
+    off = _fwd(_with_split([rule], enabled=False), CLOUD_NODE_ID)
+    assert off["split_tunnel"] == [] and off["not_collected"] == []
+    none_enabled = _fwd(_with_split([{**rule, "enabled": False}]), CLOUD_NODE_ID)
+    assert none_enabled["split_tunnel"] == [] and none_enabled["not_collected"] == []
+
+
+def test_an_account_without_its_users_has_no_split_tunnel_list_and_no_note_for_it():
+    # The policy is read with the users: without them it is not missing, it does not apply.
+    raw = build_sample_raw()
+    raw["options"] = {**(raw.get("options") or {}), "include_users": False}
+    raw["split_tunnel"] = None
+    cloud = _fwd(build_snapshot(raw), CLOUD_NODE_ID)
+    assert "split_tunnel" not in cloud and "Split Tunnel policy" not in cloud["not_collected"]
 
 
 def test_a_disabled_policy_and_an_off_rule_are_the_full_tunnel():

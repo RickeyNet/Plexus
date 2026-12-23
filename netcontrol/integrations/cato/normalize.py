@@ -106,7 +106,12 @@ cannot say (domain, FQDN and application destinations, web-only coverage, a
 user-defined file, an undetermined rule, the policy not collected) is a
 "Route table (...)" note, so a lookup only the default route answers is
 unknown. A user in Office Mode is behind its site: the policy does not
-apply, and a plain note says so.
+apply, and a plain note says so. The policy as a whole is also the Cloud's
+``split_tunnel`` list (``split_tunnel_of``): each enabled rule in order with
+its mode, who it applies to, its destination CIDRs and the destinations that
+are no address or did not resolve; empty when the policy is disabled, and
+absent with a plain "Split Tunnel policy" note in the Cloud's
+``not_collected`` when it was not read. Path tracing does not use the list.
 """
 
 from __future__ import annotations
@@ -1282,6 +1287,9 @@ DIRECT_INTERFACE = "Local network (direct)"
 SPLIT_TUNNEL_NOTE = "Route table (Split Tunnel policy)"
 _SPLIT_USER_DEFINED_NOTE = "Route table (Split Tunnel user-defined routing file)"
 _SPLIT_WEB_ONLY_NOTE = "Route table (Split Tunnel web-only coverage: non-web traffic leaves the device directly)"
+# On the Cloud's block, whose ``split_tunnel`` list is then absent. A plain
+# note: the Cloud's own routes do not rest on the policy.
+SPLIT_POLICY_NOTE = "Split Tunnel policy"
 # Plain notes on the user's hop.
 SPLIT_OFFICE_NOTE = "Split Tunnel policy does not apply in Office Mode: the site's configuration steers the traffic"
 _SPLIT_LAN_NOTE = "Traffic to the device's local subnet stays on the LAN (the subnet is not collected)"
@@ -1545,6 +1553,57 @@ def shared_hosts_of(payload: Any, book: AddressBook) -> dict | None:
         "reduced": bool(payload.get("reduced")),
         "rules": rules,
     }
+
+
+def _split_applies_to(item: dict) -> str:
+    """Who a Split Tunnel rule applies to, as one text: its users and users
+    groups, then each other criterion it sets (platform, country, source
+    network)."""
+    users = _rule_users(item)
+    parts = [users if isinstance(users, str) else ", ".join(users)]
+    platforms = _cap(_names(item.get("platform")))
+    if platforms:
+        parts.append(f"platform {', '.join(platforms)}")
+    countries = _cap(_names(item.get("country")))
+    if countries:
+        parts.append(f"country {', '.join(countries)}")
+    network = _text(_obj(item.get("sourceNetwork")).get("sourceNetworkType")).upper()
+    if network not in ("", "ANY"):
+        parts.append(f"source network {network.replace('_', ' ').lower()}")
+    return "; ".join(parts)
+
+
+def split_tunnel_of(payload: Any, book: AddressBook) -> list[dict] | None:
+    """The Split Tunnel policy as the Cloud's ``split_tunnel`` list: one entry
+    per enabled rule, in the order Cato checks them. ``mode`` is ``except``
+    (route all to Cato except the destinations), ``only`` (route only the
+    destinations to Cato), ``off``, ``user`` (a file the user uploads) or
+    ``""`` for an action Plexus does not know; ``applies_to`` is who the rule
+    is for, as text; ``cidrs`` are the destinations that resolved to
+    addresses; ``unresolved`` names the destinations that are no address
+    (application, domain, FQDN) or a global IP range that did not resolve
+    (empty: the CIDRs are all of them). ``[]`` when the policy is disabled or
+    has no enabled rule; ``None`` when it was not read."""
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("enabled", True) is False:
+        return []
+    rules = []
+    for index, item in _ordered_rules(payload):
+        if item.get("enabled", True) is False:
+            continue
+        ranges, unresolved, other = _split_destinations(item, book)
+        rules.append(
+            {
+                "index": index,
+                "name": _text(item.get("name")) or f"Rule {index}",
+                "mode": _split_mode(item),
+                "applies_to": _split_applies_to(item),
+                "cidrs": list(dict.fromkeys(c for _name, found in ranges for c in found)),
+                "unresolved": [f"global IP range {name}" for name in unresolved] + other,
+            }
+        )
+    return rules
 
 
 def _global_range_texts(refs: Any, book: AddressBook) -> list[str]:
@@ -2909,6 +2968,16 @@ class _Builder:
         shared_hosts = shared_hosts_of(self.raw.get("terminal_server"), book)
         if shared_hosts is not None:
             cloud["shared_hosts"] = shared_hosts
+        # The Split Tunnel policy as a whole (listed, not traced: each
+        # connected user's own block carries the rule that applies to it).
+        # It is read with the users, so an account without them has no key.
+        split_missing = False
+        if self.include_users:
+            split_tunnel = split_tunnel_of(self.raw.get("split_tunnel"), book)
+            if split_tunnel is None:
+                split_missing = True
+            else:
+                cloud["split_tunnel"] = split_tunnel
         self.nodes[CLOUD_NODE_ID]["forwarding"] = cloud
 
         # Cato enforces the account's policy at the PoP a flow enters by: the
@@ -2922,6 +2991,8 @@ class _Builder:
                 block["policies"] = copy.deepcopy(policies)
                 for name in missing:
                     note(block, name)
+        if split_missing:
+            note(cloud, SPLIT_POLICY_NOTE)
 
     def _user_forwarding(self, node: dict, book: AddressBook) -> dict:
         """A remote user's block: its VPN address, and where the Cato Client
