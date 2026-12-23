@@ -31,7 +31,16 @@ from netcontrol.integrations.meraki.forwarding import (
 from netcontrol.integrations.meraki.unified import graph_to_snapshot, merge_meraki_into_graph
 from netcontrol.integrations.pathtrace.engine import STATEFUL_REPLY, Tracer
 from netcontrol.integrations.pathtrace.inventory import forwarding_for_host
-from netcontrol.integrations.pathtrace.model import FULL, NONE, PART, cover, longest_route, net, ports_match
+from netcontrol.integrations.pathtrace.model import (
+    FULL,
+    INVENTORY_ORG_REF,
+    NONE,
+    PART,
+    cover,
+    longest_route,
+    net,
+    ports_match,
+)
 
 # ── Builders ─────────────────────────────────────────────────────────────────
 
@@ -4744,8 +4753,6 @@ def _catalyst_hosts(router_backup: bool = True) -> tuple[Tracer, list[dict]]:
 
 
 def test_catalyst_vlan_acl_decides_and_the_uplink_acl_lets_established_replies_in():
-    from netcontrol.integrations.pathtrace.model import INVENTORY_ORG_REF
-
     tracer, _subnets = _catalyst_hosts()
     source_node = tracer.graph_of[(INVENTORY_ORG_REF, "7")]
     assert source_node == 7 and tracer.ip_owner["10.1.10.1"] == [7]
@@ -5049,6 +5056,86 @@ def test_a_picked_device_that_routes_the_flow_on_to_another_site_gets_a_note():
     far = tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:CORE", **asked)
     for result in (same, far):
         assert result["verdict"] == "allowed" and not any(passed in note for note in result["notes"])
+
+
+def _in_inventory(tracer: Tracer, groups: tuple[int | None, int | None]) -> Tracer:
+    """The two routers of ``tracer`` as inventory hosts 1 (Edge 01) and 2
+    (Core 01) of ``groups``: the same forwarding and link, and no source site."""
+    names = {None: "", 1: "Group A", 2: "Group B"}
+    ids = {"meraki:1:d:EDGE": 1, "meraki:1:d:CORE": 2}
+    hosts = {host: tracer.forwarding(gid)[0] for gid, host in ids.items()}
+    nodes = [
+        {
+            "id": host,
+            "label": tracer.label(gid),
+            "ip": tracer.nodes[gid].get("ip") or "",
+            "in_inventory": True,
+            "group_id": group,
+            "group_name": names[group],
+        }
+        for (gid, host), group in zip(ids.items(), groups, strict=True)
+    ]
+    edges = [
+        {**edge, "from": ids[edge["from"]], "to": ids[edge["to"]]}
+        for found in tracer.between.values()
+        for edge in found
+    ]
+    subnets = [
+        {**row, "org_ref": INVENTORY_ORG_REF, "node_id": str(ids[f"meraki:1:{row['node_id']}"])}
+        for row in tracer.subnets
+    ]
+    return _tracer({}, hosts=hosts, extra_nodes=nodes, extra_edges=edges, subnets=subnets)
+
+
+@pytest.mark.parametrize(
+    ("groups", "options", "verdict"),
+    [
+        # Two groups, each with a copy of the range: no port says they share it.
+        ((1, 2), {}, "unknown"),
+        ((1, 2), {"ports": ("3", "4")}, "unknown"),
+        ((1, 2), {"ports": ("Transit", "Transit")}, "unknown"),
+        # The link is on the LAN, or the two are a stack.
+        ((1, 2), {"ports": ("Data", "Data")}, "allowed"),
+        ((1, 2), {"kind": "stack"}, "allowed"),
+        # The picked host has no copy of the range (an access switch), or is the address itself.
+        ((1, 2), {"far_copy": False}, "allowed"),
+        ((1, 2), {"far_ip": "203.0.113.10"}, "allowed"),
+        # One group, or a host whose group is not known.
+        ((1, 1), {}, "allowed"),
+        ((None, 2), {}, "allowed"),
+        ((1, None), {}, "allowed"),
+    ],
+)
+def test_linked_inventory_routers_of_two_groups_are_not_one_place(groups, options, verdict):
+    tracer = _in_inventory(_two_copies(**options), groups)
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node=2, protocol="tcp", port=443)
+    assert result["request"]["verdict"] == verdict, result["summary"]
+    assert _labels(result["request"]) == ["Edge 01"]
+    if verdict == "unknown":
+        assert "delivered at Edge 01, but the destination asked about is on Core 01 (Group B)" in result["summary"]
+
+
+@pytest.mark.parametrize("ports", [("", ""), ("Transit", "Transit")])
+@pytest.mark.parametrize(("groups", "noted"), [((1, 2), True), ((1, 1), False), ((None, 2), False), ((1, None), False)])
+def test_a_picked_inventory_router_that_routes_the_flow_on_to_another_group_gets_a_note(ports, groups, noted):
+    built = _two_routers(linked=True)
+    for found in built.between.values():
+        for edge in found:
+            edge["source_interface"], edge["target_interface"] = ports
+    tracer = _in_inventory(built, groups)
+    asked = {"protocol": "tcp", "port": 443}
+    note = (
+        "The traffic to 203.0.113.10 passes Edge 01 (Group A), the destination asked about, which routes it on: "
+        "it is delivered at Core 01 (Group B)."
+    )
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node=1, **asked)
+    assert result["verdict"] == "allowed", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01", "Core 01"]
+    assert (note in result["notes"]) is noted
+    assert any("routes it on" in text for text in result["notes"]) is noted
+    # With the router it is delivered on picked, there is nothing to note.
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node=2, **asked)
+    assert result["verdict"] == "allowed" and not any("routes it on" in text for text in result["notes"])
 
 
 @pytest.mark.parametrize(

@@ -1369,9 +1369,10 @@ class Tracer:
             return False
         if self._sites_of(reached) & self._sites_of(dest):
             return True
-        return self._on_one_lan(reached, dest, on, walk.flow.dst)
+        passed = any(h["node"] == dest for h in walk.hops)
+        return self._on_one_lan(reached, dest, on, walk.flow.dst, passed)
 
-    def _on_one_lan(self, reached: Any, dest: Any, on: str, network: Network) -> bool:
+    def _on_one_lan(self, reached: Any, dest: Any, on: str, network: Network, passed: bool = False) -> bool:
         """Whether a link on the map puts ``dest`` on the LAN ``reached``
         delivers ``network`` on. A link alone does not: a transit or WAN link
         joins routers that each have a LAN of their own. The link's ports
@@ -1379,7 +1380,9 @@ class Tracer:
         When neither is (a switch port, a port not collected), devices of two
         known sites are apart; a device with no site shares the LAN, except
         an end asked about that has the range on an interface of its own
-        while the delivering device has a site. The members of a stack or an
+        while the delivering device has a site, or is in another inventory
+        group (``_groups_apart``). Of two groups, an end that routed the flow
+        on itself (``passed``) is apart as well. The members of a stack or an
         HA pair are one place."""
         silent = False
         for edge in self.between.get(_pair(reached, dest), []):
@@ -1398,11 +1401,12 @@ class Tracer:
             silent = silent or not known
         if not silent:
             return False
-        if not self._sites_of(reached):
+        grouped = self._groups_apart(reached, dest)
+        if not self._sites_of(reached) and not grouped:
             return True
-        if self._sites_of(dest):
+        if self._sites_apart(reached, dest) or (grouped and passed):
             return False
-        # The end asked about has no site. With the address itself, or with
+        # A site is not known for both. With the address itself, or with
         # no copy of the range, it is no second network that uses the range.
         has_it = dest in self.ip_owner.get(show(network), []) or net(self.nodes[dest].get("ip")) == network
         return has_it or not self._collected_on(dest, network)
@@ -1435,6 +1439,19 @@ class Tracer:
             if site:
                 found.add((org_ref, site))
         return found
+
+    def _sites_apart(self, a: Any, b: Any) -> bool:
+        """Whether the sites of both devices are known and none is shared."""
+        ours, theirs = self._sites_of(a), self._sites_of(b)
+        return bool(ours and theirs) and not ours & theirs
+
+    def _groups_apart(self, a: Any, b: Any) -> bool:
+        """Whether two inventory hosts are in different inventory groups. A
+        group stands for the site a host does not have, but says less: it may
+        be a role (core, access) within one place, so it is weighed with what
+        else is collected (``_on_one_lan``)."""
+        ours, theirs = ((self.nodes.get(gid) or {}).get("group_id") for gid in (a, b))
+        return ours is not None and theirs is not None and ours != theirs
 
     def _elsewhere(self, walk: _Walk, reached: Any, on: str = "") -> dict | None:
         """The item that ends a flow delivered at ``reached`` (on its
@@ -1470,12 +1487,13 @@ class Tracer:
 
     def _routed_on_note(self, walk: _Walk, reached: Any, on: str = "") -> None:
         """Notes that the end asked about routed the flow on to ``reached``, a
-        device of another site, which delivers it (on its interface ``on``).
+        device of another site or inventory group, which delivers it (on its
+        interface ``on``).
         Only for a flow that is delivered: called after the last rules."""
         dest = walk.dest
         if self._same_place(reached, walk, on) or not any(h["node"] == dest for h in walk.hops):
             return
-        if not self._sites_of(reached) or not self._sites_of(dest):
+        if not self._sites_apart(reached, dest) and not self._groups_apart(reached, dest):
             return
         what, end = ("replies", "source") if walk.reply else ("traffic", "destination")
         walk.notes.append(

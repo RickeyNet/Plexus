@@ -520,12 +520,15 @@ can each have their own copy of the range. The trace decides by, in order:
   site that delivers the flow shares the LAN with the picked one; a picked
   device with no site shares it unless it has the range on an interface of
   its own
+- the inventory groups, for inventory hosts without a site: linked hosts of
+  two different groups are not one place when the picked one has a copy of
+  the range of its own. Hosts of one group share the LAN
 
 A picked device that the flow passes on the way also counts, since it routed
-the flow on itself. When that leads to a device of another site, a note says
-so: "The traffic to 10.0.10.20 passes Branch 01 MX (Branch 01), the
-destination asked about, which routes it on: it is delivered at Hub 01 MX
-(Hub 01)." There is no such note when a rule of that last device blocks the
+the flow on itself. When that leads to a device of another site,
+or to an inventory host of another group, a note says so: "The traffic to
+10.0.10.20 passes Branch 01 MX (Branch 01), the destination asked about,
+which routes it on: it is delivered at Hub 01 MX (Hub 01)." There is no such note when a rule of that last device blocks the
 flow, since it is not delivered. The replies are held to the same rules
 against the source you picked. A pick that is no longer on the map is
 placed where its address is collected, and a note says so.
