@@ -52,6 +52,7 @@ _WIDE = frozenset("mwMW@%")
 # Characters XML 1.0 cannot carry (tab, newline and carriage return it can).
 _NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _SHEET_NAME_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
+_SHEET_NAME_RESERVED = "history"
 _NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -227,8 +228,11 @@ def _row(number: int, values: Sequence[Any], style: int, width: int) -> str:
 
 def _sheet_name(name: str, fallback: str = "Sheet1") -> str:
     """``name`` as a sheet title a spreadsheet accepts: 31 characters at most,
-    none of ``[]:*?/\\``, never empty."""
-    cleaned = _SHEET_NAME_FORBIDDEN.sub(" ", _text(name)).strip()[:31].strip("'")
+    none of ``[]:*?/\\``, never empty, and never ``History``, the name Excel
+    keeps for itself whatever the case (it gets a ``_`` at the end)."""
+    cleaned = _SHEET_NAME_FORBIDDEN.sub(" ", _text(name)).strip()[:31].strip("'").strip()
+    if cleaned.lower() == _SHEET_NAME_RESERVED:
+        cleaned += "_"
     return cleaned or fallback
 
 

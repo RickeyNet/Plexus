@@ -34,7 +34,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - (+5 files)
 - Routes (18): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+12)
 - Requested by (13): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull` (+7)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+18)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+19)
 
 ## `cloud_traffic_metric_sync_cursors`
 

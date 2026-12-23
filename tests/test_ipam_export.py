@@ -367,6 +367,20 @@ def _shared_overview() -> dict:
     }
 
 
+def test_a_source_named_history_gets_a_sheet_name_a_spreadsheet_accepts():
+    """``History`` is a sheet name Excel keeps for itself, whatever the case."""
+    names = ["History", "history", " 'HISTORY' ", "His/tory", "History log", "History_", ""]
+    payload = xlsx.workbook_of([xlsx.Sheet(name, ("A",), [["x"]]) for name in names])
+    titles = list(xlsx_reader.sheets(payload))
+    assert titles == ["History_", "history_ (2)", "HISTORY_ (3)", "His tory", "History log", "History_ (4)", "Sheet7"]
+    assert all(title.lower() != "history" for title in titles)
+    # In the IPAM workbook, a holder of that name keeps its rows under the new name.
+    overview = {"subnets": [_held("192.0.2.0/24", "History")]}
+    book = xlsx_reader.sheets(subnets_workbook(overview, generated_at="2026-01-01 00:00"))
+    assert list(book) == ["Subnets", "Summary", "History_"]
+    assert [row[0] for row in book["History_"][1:]] == ["192.0.2.0/24"]
+
+
 def test_source_rows_put_a_shared_subnet_under_each_holder():
     subnets = _shared_overview()["subnets"]
     by_source = source_rows(subnets)

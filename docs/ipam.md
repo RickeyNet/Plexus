@@ -171,7 +171,8 @@ at such a point.
   the sheet of each of them, a subnet nobody holds is on **Subnets** only,
   and a source that holds none of the exported subnets has no sheet. Excel
   allows 31 characters in a sheet name and no two alike, so a longer name is
-  cut and a repeated one ends in `(2)`.
+  cut and a repeated one ends in `(2)`. Excel keeps the name **History** for
+  itself, so a source of that name has the sheet **History_**.
 
 The source sheets hold the subnets of the **Subnets** sheet and no other.
 With a **Source** picked, a subnet that source shares with another is also
