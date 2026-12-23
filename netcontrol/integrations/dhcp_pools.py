@@ -77,6 +77,22 @@ def range_size(start: str, end: str) -> int:
     return int(last) - int(first) + 1
 
 
+def pool_bounds(text: str) -> tuple[str, str] | None:
+    """The first and last address of a Kea pool as it is written:
+    ``<first> - <last>``, or a CIDR (every address of the prefix). ``None``
+    when ``text`` is neither; the addresses of a range are not checked here.
+    Shared by the Kea DHCP adapter and an OPNsense firewall's Kea ranges."""
+    text = text.strip()
+    if "-" in text:
+        start, _, end = text.partition("-")
+        return start.strip(), end.strip()
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        return None
+    return str(network[0]), str(network[-1])
+
+
 def usable_span(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> tuple[int, int, int]:
     """The first and last usable address of ``net`` as integers, and how
     many there are. Integer ranges, never ``net.hosts()``: an IPv6 /64 has

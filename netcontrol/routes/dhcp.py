@@ -13,22 +13,29 @@ lease; every write is admin only.
 
 from __future__ import annotations
 
+import heapq
 import ipaddress
+from bisect import bisect_right
+from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from netcontrol.dhcp_pools import record_server_scopes
+from netcontrol.integrations.dhcp_pools import lease_holds_address
 from netcontrol.object_scope import (
     ScopeModel,
     filter_rows,
+    readable_host_ids,
     register_model,
     request_scope,
     require_row,
     scope_exempt,
     scoped,
+    sql_condition,
 )
+from netcontrol.routes import state
 from netcontrol.routes.dhcp_adapters import (
     COLLECTION_FED_SYNC_MESSAGE,
     DhcpAdapterError,
@@ -37,7 +44,8 @@ from netcontrol.routes.dhcp_adapters import (
     is_collection_fed,
     normalize_dhcp_provider,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user, admin_session
+from netcontrol.schedule_wake import ScheduleWake
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
 
 router = APIRouter()
@@ -50,6 +58,16 @@ SCOPE_EXHAUSTION_PCT = 90.0
 register_model(
     ScopeModel("dhcp_server", {}, not_found="not_found", description="DHCP servers with their scopes and leases")
 )
+
+
+# What ``_dhcp_sync_loop`` (``netcontrol/app.py``) waits on between passes; a
+# change of the sync schedule wakes it, so a new interval applies at once.
+SYNC_WAKE = ScheduleWake()
+
+
+def wake_dhcp_sync() -> None:
+    """Ask the scheduled sync loop to read its schedule again now."""
+    SYNC_WAKE.wake()
 
 
 async def _visible_server_ids(request: Request) -> set[int] | None:
@@ -89,6 +107,11 @@ class DhcpServerUpdate(BaseModel):
     notes: str | None = None
     enabled: bool | None = None
     verify_tls: bool | None = None
+
+
+class DhcpSyncConfigUpdate(BaseModel):
+    enabled: bool | None = None
+    interval_seconds: int | None = None
 
 
 def _scope_utilization_pct(scope: dict) -> float:
@@ -141,6 +164,32 @@ async def list_dhcp_providers_api():
     return {"providers": get_dhcp_provider_catalog()}
 
 
+@router.get("/api/dhcp/sync-config")
+@scope_exempt("the global DHCP sync schedule: no host or inventory group data")
+async def get_dhcp_sync_config_api():
+    return {"config": dict(state.DHCP_SYNC_CONFIG)}
+
+
+@router.put("/api/dhcp/sync-config", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def update_dhcp_sync_config_api(body: DhcpSyncConfigUpdate, request: Request):
+    # Saved as auth setting "dhcp_sync" and loaded at start
+    # (``_load_persisted_security_settings``); the loop wakes to apply it.
+    cfg = state._sanitize_dhcp_sync_config({**state.DHCP_SYNC_CONFIG, **body.model_dump(exclude_none=True)})
+    state.DHCP_SYNC_CONFIG = cfg
+    await db.set_auth_setting("dhcp_sync", cfg)
+    wake_dhcp_sync()
+    session = _get_session(request) or {}
+    await _audit(
+        "dhcp",
+        "update_sync_config",
+        user=session.get("user", ""),
+        detail=f"enabled={cfg['enabled']} interval_seconds={cfg['interval_seconds']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "config": cfg}
+
+
 @router.get("/api/dhcp/servers")
 @scoped("list")
 async def list_dhcp_servers_api(request: Request):
@@ -155,7 +204,6 @@ async def create_dhcp_server_api(
     request: Request,
     _admin=Depends(admin_session),
 ):
-    session = _get_session(request)
     try:
         provider = normalize_dhcp_provider(body.provider)
     except ValueError:
@@ -172,14 +220,14 @@ async def create_dhcp_server_api(
         notes=body.notes or "",
         enabled=bool(body.enabled),
         verify_tls=bool(body.verify_tls),
-        created_by=(session or {}).get("username", ""),
+        created_by=_session_user(request),
     )
     if not row:
         raise HTTPException(status_code=500, detail="create_failed")
     await _audit(
         "dhcp",
         "server_create",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={row['id']} provider={provider} name={name}",
         correlation_id=_corr_id(request),
     )
@@ -206,7 +254,6 @@ async def update_dhcp_server_api(
     existing = await db.get_dhcp_server(server_id)
     if not existing:
         raise HTTPException(status_code=404, detail="not_found")
-    session = _get_session(request)
     update_kwargs = body.model_dump(exclude_unset=True)
     if is_collection_fed(existing.get("provider")) and "provider" in update_kwargs:
         # Its provider is fixed: the collection that feeds it finds it by it.
@@ -230,7 +277,7 @@ async def update_dhcp_server_api(
     await _audit(
         "dhcp",
         "server_update",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={server_id} fields={list(update_kwargs.keys())}",
         correlation_id=_corr_id(request),
     )
@@ -250,11 +297,10 @@ async def delete_dhcp_server_api(
     ok = await db.delete_dhcp_server(server_id)
     if not ok:
         raise HTTPException(status_code=500, detail="delete_failed")
-    session = _get_session(request)
     await _audit(
         "dhcp",
         "server_delete",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={server_id} provider={existing.get('provider')}",
         correlation_id=_corr_id(request),
     )
@@ -297,12 +343,11 @@ async def sync_dhcp_server_api(
     request: Request,
     _admin=Depends(admin_session),
 ):
-    session = _get_session(request)
     result = await sync_dhcp_server(server_id, triggered_by="manual")
     await _audit(
         "dhcp",
         "server_sync",
-        user=(session or {}).get("username", ""),
+        user=_session_user(request),
         detail=f"id={server_id} {result.get('message', '')}",
         correlation_id=_corr_id(request),
     )
@@ -330,15 +375,17 @@ async def list_dhcp_leases_api(
     server_id: int | None = Query(default=None),
     scope_subnet: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
+    q: str | None = Query(default=None, max_length=255),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
 ) -> dict:
+    """One page of leases by address, and ``total``, how many match.
+
+    ``q`` is a part of an address, MAC (any common format) or host name.
+    """
     visible = await _visible_server_ids(request)
-    rows = (
-        []
-        if visible is not None and not visible
-        else await db.list_dhcp_leases(server_id=server_id, scope_subnet=scope_subnet, limit=limit)
-    )
-    rows = _of_servers(rows, visible)
-    return {"leases": [_serialize_lease(r) for r in rows]}
+    rows = await db.list_dhcp_leases(server_id, scope_subnet, limit, q=q, offset=offset, server_ids=visible)
+    total = await db.count_dhcp_leases(server_id, scope_subnet, q=q, server_ids=visible)
+    return {"leases": [_serialize_lease(r) for r in rows], "total": total}
 
 
 def _normalize_ip_for_match(value: str) -> str:
@@ -353,32 +400,60 @@ def _normalize_ip_for_match(value: str) -> str:
         return ""
 
 
-async def _correlate_leases_to_inventory(leases: list[dict]) -> dict:
-    """Classify each lease as known (matches an inventory host IP) or unknown."""
-    try:
-        hosts = await db.get_all_hosts()
-    except Exception:
-        hosts = []
-    host_ips: set[str] = set()
+async def _readable_records(scope_or_request: Any, *, thin: bool) -> tuple[list[dict], dict, list[dict]]:
+    """The records with an address that the caller may read: inventory hosts
+    (``thin``: only id, name and address), their interface addresses by host
+    id, and IPAM allocations."""
+    host_ids = await readable_host_ids(scope_or_request)
+    hosts = await db.get_all_hosts(host_ids=host_ids, thin=thin)
+    addresses = await db.get_interface_addresses_for_hosts(h["id"] for h in hosts)
+    allocations = await db.list_ipam_allocation_records(
+        scope_condition=await sql_condition("ipam_allocation", scope_or_request, alias="a")
+    )
+    return hosts, addresses, allocations
+
+
+async def _correlate_leases_to_inventory(leases: list[dict], scope_or_request: Any) -> dict:
+    """Split leases into known (Plexus records the address) and unknown.
+
+    ``matched_by`` names each kind of record with the address: ``inventory``
+    (a host's address), ``interface`` (a device interface address) and
+    ``ipam`` (an IPAM allocation), in that order. ``inventory_hostname`` is
+    the device of the first two. Leases have no VRF, so any VRF matches.
+    Only records the caller may read are matched.
+    """
+    hosts, addresses, allocations = await _readable_records(scope_or_request, thin=True)
     host_by_ip: dict[str, str] = {}
     for h in hosts:
-        ip = _normalize_ip_for_match(str(h.get("ip") or h.get("ip_address") or ""))
-        if not ip:
-            continue
-        host_ips.add(ip)
-        host_by_ip[ip] = str(h.get("hostname") or h.get("name") or "")
+        ip = _normalize_ip_for_match(str(h.get("ip_address") or ""))
+        if ip:
+            host_by_ip[ip] = str(h.get("hostname") or "")
+    interface_by_ip: dict[str, str] = {}
+    for h in hosts:
+        for row in addresses.get(int(h["id"]), []):
+            ip = _normalize_ip_for_match(str(row.get("address") or ""))
+            if ip:
+                interface_by_ip.setdefault(ip, str(h.get("hostname") or ""))
+    allocated = {_normalize_ip_for_match(str(a.get("address") or "")) for a in allocations}
+
     known: list[dict] = []
     unknown: list[dict] = []
     for lease in leases:
         addr = _normalize_ip_for_match(str(lease.get("address") or ""))
+        matched_by: list[str] = []
+        if addr:
+            if addr in host_by_ip:
+                matched_by.append("inventory")
+            if addr in interface_by_ip:
+                matched_by.append("interface")
+            if addr in allocated:
+                matched_by.append("ipam")
         entry = {
             **_serialize_lease(lease),
-            "inventory_hostname": host_by_ip.get(addr, ""),
+            "inventory_hostname": host_by_ip.get(addr) or interface_by_ip.get(addr, ""),
+            "matched_by": matched_by,
         }
-        if addr in host_ips:
-            known.append(entry)
-        else:
-            unknown.append(entry)
+        (known if matched_by else unknown).append(entry)
     return {"known": known, "unknown": unknown}
 
 
@@ -389,22 +464,166 @@ async def dhcp_correlation_api(
     server_id: int | None = Query(default=None),
     limit: int = Query(default=1000, ge=1, le=5000),
 ):
-    """Cross-reference DHCP leases against discovered inventory hosts.
+    """Cross-reference DHCP leases against the addresses Plexus records.
 
-    Returns leases split into ``known`` (lease IP appears in inventory) and
-    ``unknown`` (lease IP not seen by Plexus discovery - potential rogue
-    devices).
+    Returns leases split into ``known`` (a device, device interface or IPAM
+    allocation has the address) and ``unknown`` (none has it: potential rogue
+    devices). ``totals`` counts every lease; ``limit`` caps each list.
     """
     visible = await _visible_server_ids(request)
-    rows = [] if visible is not None and not visible else await db.list_dhcp_leases(server_id=server_id, limit=limit)
-    classified = await _correlate_leases_to_inventory(_of_servers(rows, visible))
+    rows = await db.list_dhcp_leases(server_id=server_id, limit=None, server_ids=visible)
+    classified = await _correlate_leases_to_inventory(rows, request) if rows else {"known": [], "unknown": []}
     return {
-        "totals": {
-            "known": len(classified["known"]),
-            "unknown": len(classified["unknown"]),
-        },
-        **classified,
+        "totals": {name: len(entries) for name, entries in classified.items()},
+        **{name: entries[:limit] for name, entries in classified.items()},
     }
+
+
+def _address_key(value: Any) -> tuple[int, int] | None:
+    """(IP version, number) of the address ``value`` names, to sort and compare by."""
+    ip = _normalize_ip_for_match(str(value or ""))
+    if not ip:
+        return None
+    addr = ipaddress.ip_address(ip)
+    return addr.version, int(addr)
+
+
+def _address_range(first: Any, last: Any) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """The keys of an inclusive range; ``None`` when it is blank or invalid."""
+    start, end = _address_key(first), _address_key(last)
+    if start is None or end is None or start[0] != end[0] or start > end:
+        return None
+    return start, end
+
+
+def _merged_ranges(ranges: list[tuple]) -> list[tuple]:
+    """``ranges`` sorted, with overlapping ones joined."""
+    merged: list[tuple] = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+async def _fixed_address_records(scope_or_request: Any) -> list[tuple[tuple[int, int], dict]]:
+    """(address key, record) for every global table record the caller may
+    read, by address. A record in a VRF is left out: a scope names none."""
+    hosts, addresses, allocations = await _readable_records(scope_or_request, thin=False)
+    records: list[dict] = []
+    for h in hosts:
+        host = {"host_id": h["id"], "hostname": h.get("hostname") or ""}
+        records.append({"kind": "inventory", "address": h.get("ip_address"), "vrf_name": h.get("vrf_name"), **host})
+        records.extend(
+            {
+                "kind": "interface",
+                "address": row.get("address"),
+                "vrf_name": row.get("vrf_name"),
+                "interface": row.get("interface") or "",
+                **host,
+            }
+            for row in addresses.get(int(h["id"]), [])
+        )
+    records.extend(
+        {
+            "kind": "ipam",
+            "address": a.get("address"),
+            "vrf_name": a.get("vrf_name"),
+            "allocation_id": a.get("id"),
+            "hostname": a.get("dns_name") or "",
+            "status": a.get("status") or "",
+            "description": a.get("description") or "",
+            "source_id": a.get("source_id"),
+            "source_name": a.get("source_name") or "",
+            "provider": a.get("provider") or "",
+        }
+        for a in allocations
+    )
+    keyed: list[tuple[tuple[int, int], dict]] = []
+    for record in records:
+        key = _address_key(record.pop("address"))
+        if key is not None and not str(record.pop("vrf_name") or "").strip():
+            keyed.append((key, record))
+    keyed.sort(key=lambda item: item[0])
+    return keyed
+
+
+@router.get("/api/dhcp/range-conflicts")
+@scoped("list")
+async def dhcp_range_conflicts_api(request: Request) -> dict:
+    """Fixed addresses inside the dynamic range of a DHCP scope, by address.
+
+    Each entry pairs a record (inventory host, device interface or IPAM
+    allocation) with one scope whose range holds its address, that scope's
+    server, and the lease that server has on the address now, if any. Only
+    enabled servers that are synced count (a collection-fed server's scopes
+    are VPN pools and site ranges). Records in a VRF and addresses inside a
+    reserved range are left out.
+    """
+    visible = await _visible_server_ids(request)
+    servers = {
+        int(s["id"]): s
+        for s in _of_servers(
+            [{**s, "server_id": s["id"]} for s in await db.list_dhcp_servers(enabled_only=True)], visible
+        )
+        if not is_collection_fed(s.get("provider"))
+    }
+    scopes: list[tuple[tuple, tuple, dict]] = []
+    for row in await db.list_dhcp_scopes():
+        bounds = _address_range(row.get("range_start"), row.get("range_end"))
+        if bounds and int(row["server_id"]) in servers:
+            scopes.append((*bounds, row))
+    if not scopes:
+        return {"conflicts": [], "total": 0}
+    scopes.sort(key=lambda item: item[0])
+    reserved = _merged_ranges(
+        [
+            bounds
+            for r in await db.list_ipam_reservations()
+            if (bounds := _address_range(r.get("start_ip"), r.get("end_ip")))
+        ]
+    )
+    reserved_starts = [start for start, _end in reserved]
+
+    # One pass over both sorted lists: ``open_scopes`` holds the ranges that
+    # have started, the one ending first on top.
+    found: list[tuple[tuple[int, int], dict, dict]] = []
+    open_scopes: list[tuple[tuple[int, int], int, dict]] = []
+    started = 0
+    for key, record in await _fixed_address_records(request):
+        while started < len(scopes) and scopes[started][0] <= key:
+            heapq.heappush(open_scopes, (scopes[started][1], started, scopes[started][2]))
+            started += 1
+        while open_scopes and open_scopes[0][0] < key:
+            heapq.heappop(open_scopes)
+        if not open_scopes:
+            continue
+        at = bisect_right(reserved_starts, key) - 1
+        if at >= 0 and key <= reserved[at][1]:
+            continue
+        found.extend((key, record, scope) for _end, _i, scope in sorted(open_scopes, key=lambda item: item[1]))
+
+    leases: dict[tuple[int, tuple[int, int]], dict] = {}
+    if found:
+        for lease in await db.list_dhcp_leases(limit=None, server_ids=set(servers)):
+            leased = _address_key(lease.get("address"))
+            if leased is not None and lease_holds_address(lease.get("state")):
+                leases[(int(lease["server_id"]), leased)] = lease
+    conflicts = []
+    for key, record, scope in found:
+        server = servers[int(scope["server_id"])]
+        current = leases.get((int(scope["server_id"]), key))
+        conflicts.append(
+            {
+                "address": str((ipaddress.IPv4Address if key[0] == 4 else ipaddress.IPv6Address)(key[1])),
+                "record": record,
+                "scope": _serialize_scope(scope),
+                "server": {"id": server["id"], "name": server["name"], "provider": server["provider"]},
+                "lease": _serialize_lease(current) if current else None,
+            }
+        )
+    return {"conflicts": conflicts, "total": len(conflicts)}
 
 
 @router.get("/api/dhcp/exhaustion")

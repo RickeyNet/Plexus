@@ -213,6 +213,7 @@ from netcontrol.integrations.pathtrace.offline import (
 from netcontrol.integrations.pathtrace.source_user import clean_source_user
 from netcontrol.integrations.provider_keys import LEGACY_PROVIDERS, provider_key
 from netcontrol.integrations.remote_users import apply_user_directory
+from netcontrol.ipam_model import IPAM_SUBNET_KINDS
 from netcontrol.object_scope import (
     ObjectScope,
     group_filter,
@@ -502,16 +503,6 @@ async def _subnets_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
     if entry.get("subnets") is None:
         entry["subnets"] = await asyncio.to_thread(subnet_index, entry["snapshot"])
     return entry["subnets"]
-
-
-# The subnet index kinds IPAM lists: address space a platform has configured
-# on it. A Meraki VLAN, single LAN or switch SVI; the subnet of a firewall
-# interface (an FTD of a Cisco FMC, a Panorama or OPNsense firewall); a Cato
-# or Appgate network range (of a Cato site whose configuration was read, only
-# its configured ranges); a remote access VPN address pool (Cato's: the
-# ranges of its dynamic IP allocation policy); the range a Meraki VLAN is
-# advertised into the VPN as under VPN subnet translation (``vpn_nat``).
-IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool", "vpn_nat")
 
 
 def _vpn_nat_row(row: dict[str, Any]) -> dict[str, Any] | None:

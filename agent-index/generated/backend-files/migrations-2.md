@@ -83,3 +83,4 @@
 - `0227_dashboard_shared_with.py`: Migration 0227: share a custom dashboard by role.
 - `0228_alert_reopens.py`: Migration 0228: keep each time an alert cleared and came back.
 - `0229_state_capture_upgrade_links.py`: Migration 0229: link state captures to upgrade devices and config backups.
+- `0230_ipam_auto_reconcile.py`: Migration 0230: add the per-source IPAM automatic reconciliation toggle.

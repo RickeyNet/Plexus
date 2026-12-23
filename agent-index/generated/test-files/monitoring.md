@@ -55,6 +55,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_interface_rules.py`: Critical interfaces and per-interface alert rules (netcontrol/interface_rules.py and the poll path in netcontrol/routes/monitoring.py).
 - `test_interface_ts_multi.py`: Regression test for query_interface_ts_multi (dashboard bandwidth N+1 fix).
 - `test_interface_ts_rollups.py`: 30-minute rollups of the interface time series (migration 0146).
+- `test_ipam_conflict_alerts.py`: Alerts for an address two devices answer on (``netcontrol/ipam_conflict_alerts.py``): raised after two passes, not repeated, resolved and s…
 - `test_ipsec_health.py`: Cisco IPsec tunnel state in the monitoring poll (netcontrol/ipsec_health.py: CISCO-IPSEC-FLOW-MONITOR-MIB plus the peers that should be up).
 - `test_layer2_health.py`: Layer 2 health in the monitoring poll (netcontrol/layer2_health.py): spanning tree root changes and topology change storms (BRIDGE-MIB, Cis…
 - `test_link_metrics.py`: Loss, latency and jitter history of Meraki uplinks and Cato WAN links.

@@ -3,7 +3,7 @@
  * sources, reconciliation, DHCP server integration. Mirrors the legacy
  * api.js IPAM/DHCP functions.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, queryString } from './client';
 import type { CustomValue, TagRef } from './customData';
@@ -56,7 +56,7 @@ export interface IpamSubnet {
   seen_address_count?: number;
   /** Seen, but no host, device interface or allocation has them and no reserved range holds them. */
   unrecorded_address_count?: number;
-  /** Host, allocation and seen addresses together, each once. */
+  /** Host, allocation, device interface and seen addresses together, each once. */
   in_use_address_count?: number;
   reserved_address_count?: number;
   /** The in-use addresses' share of the usable ones. */
@@ -278,6 +278,8 @@ export interface IpamPrefixRecord {
   id: number;
   vrf: string;
   description: string;
+  site: string;
+  vlan: string;
   source_name: string;
   provider: string;
   tenant_id: number | null;
@@ -359,6 +361,7 @@ export interface IpamSource {
   enabled: boolean;
   push_enabled?: boolean;
   verify_tls?: boolean;
+  auto_reconcile?: boolean;
   last_sync_status?: string;
   last_sync_at?: string;
   last_sync_message?: string;
@@ -370,6 +373,9 @@ export interface IpamSyncConfig {
   enabled: boolean;
   interval_seconds: number;
 }
+
+/** The schedule of the DHCP server sync (`dhcp_sync`). */
+export type DhcpSyncConfig = IpamSyncConfig;
 
 /** The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`). */
 export interface IpamSnapshotConfig {
@@ -388,6 +394,8 @@ export interface ReconcileRun {
   id: number;
   source_id: number;
   status: string;
+  /** "schedule" for a run after a scheduled sync, else the user who started it. */
+  triggered_by?: string;
   started_at?: string;
   diff_count?: number;
   resolved_count?: number;
@@ -423,6 +431,39 @@ export interface DhcpServer {
   lease_count?: number;
 }
 
+export interface DhcpScope {
+  id: number;
+  server_id: number;
+  subnet: string;
+  name: string;
+  range_start: string;
+  range_end: string;
+  total_addresses: number;
+  used_addresses: number;
+  free_addresses: number;
+  utilization_pct: number;
+  exhausted: boolean;
+}
+
+export interface DhcpLease {
+  id: number;
+  server_id: number;
+  address: string;
+  mac_address: string;
+  hostname: string;
+  state: string;
+  /** As the server reported it: a timestamp, epoch seconds, or ''. */
+  ends_at: string | null;
+}
+
+export interface DhcpLeasePage {
+  leases: DhcpLease[];
+  /** How many leases match, over all pages. */
+  total: number;
+}
+
+export const DHCP_LEASE_PAGE_SIZE = 50;
+
 export interface DhcpScopeAlert {
   subnet: string;
   name?: string;
@@ -436,6 +477,70 @@ export interface DhcpExhaustion {
   exhausted: DhcpScopeAlert[];
   near_exhaustion: DhcpScopeAlert[];
   threshold_pct: number;
+}
+
+/** A fixed address inside the dynamic range of a DHCP scope. */
+export interface DhcpRangeConflict {
+  address: string;
+  record: {
+    kind: 'inventory' | 'interface' | 'ipam';
+    /** The device's host name, or the allocation's DNS name; '' when it has none. */
+    hostname: string;
+    host_id?: number;
+    interface?: string;
+    allocation_id?: number;
+    description?: string;
+    /** The external IPAM source of a synced allocation; '' for a local one. */
+    source_name?: string;
+  };
+  scope: DhcpScope;
+  server: { id: number; name: string; provider: string };
+}
+
+export interface DhcpRangeConflicts {
+  conflicts: DhcpRangeConflict[];
+  total: number;
+}
+
+/** An address that devices hold with different MAC addresses in their ARP tables. */
+export interface IpamLiveConflict {
+  address: string;
+  /** '' is the global table. */
+  vrf_name: string;
+  subnet: string;
+  holders: Array<{
+    /** '' for a caller without MAC Tracking. */
+    mac_address: string;
+    seen_by: Array<{ host_id: number; hostname: string; interface: string; last_seen: string }>;
+  }>;
+}
+
+export interface IpamLiveConflicts {
+  conflicts: IpamLiveConflict[];
+  total: number;
+  mac_visible: boolean;
+  window_minutes: number;
+}
+
+/** A local allocation that may be free to reclaim (a hint, not proof). */
+export interface IpamReclaimableAllocation {
+  id: number;
+  address: string;
+  subnet: string;
+  vrf_name: string;
+  hostname: string;
+  allocated_at: string | null;
+  /** The newest older sighting still stored; null: none. */
+  last_seen: string | null;
+}
+
+export interface IpamReclaimable {
+  allocations: IpamReclaimableAllocation[];
+  total: number;
+  days: number;
+  max_days: number;
+  /** Subnets left out because nothing at all was seen in them. */
+  silent_subnets: number;
 }
 
 export interface DhcpUnknownLease {
@@ -632,10 +737,17 @@ const KEYS = {
   snapshotConfig: ['ipam-snapshot-config'] as const,
   reconcileRuns: ['ipam-reconcile-runs'] as const,
   reconcileDiffs: ['ipam-reconcile-diffs'] as const,
+  pending: ['ipam-pending-allocations'] as const,
   dhcpProviders: ['dhcp-providers'] as const,
   dhcpServers: ['dhcp-servers'] as const,
+  dhcpSyncConfig: ['dhcp-sync-config'] as const,
   dhcpExhaustion: ['dhcp-exhaustion'] as const,
   dhcpCorrelation: ['dhcp-correlation'] as const,
+  dhcpScopes: ['dhcp-scopes'] as const,
+  dhcpLeases: ['dhcp-leases'] as const,
+  dhcpRangeConflicts: ['dhcp-range-conflicts'] as const,
+  liveConflicts: ['ipam-live-conflicts'] as const,
+  reclaimable: ['ipam-reclaimable'] as const,
   nextPrefix: ['ipam-next-prefix'] as const,
   history: ['ipam-history'] as const,
   ipHistory: (address: string, vrf: string) => ['ipam-history', 'address', address, vrf] as const,
@@ -645,10 +757,12 @@ const KEYS = {
   utilizationOf: (subnet: string, vrf: string) => ['ipam-utilization', subnet, vrf] as const,
 };
 
-/** Refetches the IPAM overview and subnet detail. */
+/** Refetches the IPAM overview, subnet detail, fixed addresses in a DHCP range and possibly unused allocations. */
 export function invalidateOverview(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['ipam-overview'] });
   qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpRangeConflicts });
+  qc.invalidateQueries({ queryKey: KEYS.reclaimable });
 }
 
 /** Refetches what a new subnet changes: the overview, the free blocks and aggregate usage. */
@@ -671,6 +785,9 @@ function invalidateDhcp(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: KEYS.dhcpServers });
   qc.invalidateQueries({ queryKey: KEYS.dhcpExhaustion });
   qc.invalidateQueries({ queryKey: KEYS.dhcpCorrelation });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpScopes });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpLeases });
+  qc.invalidateQueries({ queryKey: KEYS.dhcpRangeConflicts });
 }
 
 // ── Queries ────────────────────────────────────────────────────────────────
@@ -797,6 +914,39 @@ export function useDhcpServers() {
   });
 }
 
+export function useDhcpScopes(serverId: number, enabled: boolean) {
+  return useQuery<{ scopes: DhcpScope[] }>({
+    queryKey: [...KEYS.dhcpScopes, serverId],
+    queryFn: ({ signal }) => apiRequest(`/dhcp/scopes?server_id=${serverId}`, { signal }),
+    enabled,
+  });
+}
+
+/** One page of a server's leases, those matching `q` (address, MAC or host name). */
+export function useDhcpLeases(serverId: number, q: string, offset: number, enabled: boolean) {
+  return useQuery<DhcpLeasePage>({
+    queryKey: [...KEYS.dhcpLeases, serverId, q, offset],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        server_id: String(serverId),
+        limit: String(DHCP_LEASE_PAGE_SIZE),
+        offset: String(offset),
+      });
+      if (q) params.set('q', q);
+      return apiRequest(`/dhcp/leases?${params}`, { signal });
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useDhcpSyncConfig() {
+  return useQuery<{ config: DhcpSyncConfig }>({
+    queryKey: KEYS.dhcpSyncConfig,
+    queryFn: ({ signal }) => apiRequest('/dhcp/sync-config', { signal }),
+  });
+}
+
 export function useDhcpExhaustion() {
   return useQuery<DhcpExhaustion>({
     queryKey: KEYS.dhcpExhaustion,
@@ -808,6 +958,31 @@ export function useDhcpCorrelation() {
   return useQuery<DhcpCorrelation>({
     queryKey: KEYS.dhcpCorrelation,
     queryFn: ({ signal }) => apiRequest('/dhcp/correlation?limit=1000', { signal }),
+  });
+}
+
+export function useDhcpRangeConflicts() {
+  return useQuery<DhcpRangeConflicts>({
+    queryKey: KEYS.dhcpRangeConflicts,
+    queryFn: ({ signal }) => apiRequest('/dhcp/range-conflicts', { signal }),
+  });
+}
+
+/** `days` null: the server's default. */
+export function useIpamReclaimable(days: number | null) {
+  return useQuery<IpamReclaimable>({
+    queryKey: [...KEYS.reclaimable, days],
+    queryFn: ({ signal }) => apiRequest(`/ipam/reclaimable${days === null ? '' : `?days=${days}`}`, { signal }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** `enabled` false: the caller has no MAC Tracking, so nothing is requested. */
+export function useIpamLiveConflicts(enabled: boolean) {
+  return useQuery<IpamLiveConflicts>({
+    queryKey: KEYS.liveConflicts,
+    queryFn: ({ signal }) => apiRequest('/ipam/live-conflicts', { signal }),
+    enabled,
   });
 }
 
@@ -872,6 +1047,7 @@ export interface IpamSourcePayload {
   enabled: boolean;
   push_enabled: boolean;
   verify_tls: boolean;
+  auto_reconcile?: boolean;
 }
 
 export function useCreateIpamSource() {
@@ -942,11 +1118,36 @@ export function useResolveDiff() {
       resolution: 'accept_plexus' | 'accept_ipam' | 'ignored';
       note?: string;
     }) =>
-      apiRequest(`/ipam/reconciliation/diffs/${diffId}/resolve`, {
+      apiRequest<{ notice?: string } | undefined>(`/ipam/reconciliation/diffs/${diffId}/resolve`, {
         method: 'POST',
         body: { resolution, note },
       }),
     onSuccess: () => invalidateReconcile(qc),
+  });
+}
+
+export interface BulkResolveResult {
+  resolved: number;
+  failed: number;
+  results: { diff_id: number; ok: boolean; error?: string }[];
+}
+
+export function useResolveDiffs() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      diffIds,
+      resolution,
+    }: {
+      diffIds: number[];
+      resolution: 'accept_ipam' | 'ignored';
+    }) =>
+      apiRequest<BulkResolveResult>('/ipam/reconciliation/diffs/resolve', {
+        method: 'POST',
+        body: { diff_ids: diffIds, resolution },
+      }),
+    // Also after an error: a request cut short may have closed some.
+    onSettled: () => invalidateReconcile(qc),
   });
 }
 
@@ -959,6 +1160,18 @@ export function useUpdateIpamSyncConfig() {
         body: payload,
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.syncConfig }),
+  });
+}
+
+export function useUpdateDhcpSyncConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DhcpSyncConfig) =>
+      apiRequest<{ config: DhcpSyncConfig }>('/dhcp/sync-config', {
+        method: 'PUT',
+        body: payload,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.dhcpSyncConfig }),
   });
 }
 
@@ -1066,6 +1279,115 @@ export function useDeleteIpamAllocation() {
       invalidateOverview(qc);
       qc.invalidateQueries({ queryKey: KEYS.history });
     },
+  });
+}
+
+/** Changes the host name and description of a local allocation; the address and its history stay. */
+export function useUpdateIpamAllocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: number;
+      payload: { hostname: string; description: string };
+    }) => apiRequest(`/ipam/allocations/${id}`, { method: 'PATCH', body: payload }),
+    // A new host name is a line of the address history.
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.history });
+    },
+  });
+}
+
+/** Changes the description, site and VLAN of a Plexus subnet; a field left out stays as it is. */
+export function useUpdateIpamPrefix() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: { description?: string; site?: string; vlan?: string } }) =>
+      apiRequest(`/ipam/prefixes/${id}`, { method: 'PATCH', body: payload }),
+    // The change is also a new line of the subnet's Changelog panel.
+    onSuccess: () => {
+      invalidatePrefixes(qc);
+      qc.invalidateQueries({ queryKey: ['object-changes'] });
+    },
+  });
+}
+
+/** Deletes a subnet defined in Plexus; its IP allocations and reserved ranges stay. */
+export function useDeleteIpamPrefix() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/ipam/prefixes/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidatePrefixes(qc),
+  });
+}
+
+/** A next-IP hold (`/ipam/allocate`): nobody else is handed the address until `expires_at`. */
+export interface IpamPendingAllocation {
+  id: number;
+  address: string;
+  hostname?: string;
+  /** The user who took it. */
+  created_by?: string;
+  /** Naive UTC. */
+  expires_at?: string | null;
+}
+
+/** The unexpired holds of a subnet in a VRF ('' none), newest first. */
+export function usePendingNextIps(subnet: string, vrf: string) {
+  return useQuery({
+    queryKey: [...KEYS.pending, subnet, vrf],
+    queryFn: ({ signal }) =>
+      apiRequest<{ allocations: IpamPendingAllocation[] }>(
+        `/ipam/allocate/pending?${new URLSearchParams({ state: 'pending', subnet, vrf })}`,
+        { signal },
+      ),
+    // A hold runs out, or another admin takes one, without anything done here.
+    refetchInterval: 30_000,
+  });
+}
+
+/** Holds the next free address of a subnet in a VRF ('' none; admins). A 409 says why there is none. */
+export function useTakeNextIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { subnet: string; vrf_name: string; hostname: string; description: string }) =>
+      apiRequest<{ ok: boolean; allocation: IpamPendingAllocation }>('/ipam/allocate', {
+        method: 'POST',
+        body: payload,
+      }),
+    // A held address leaves the drill-down's available preview.
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.pending });
+    },
+  });
+}
+
+/** Turns a held address into a local allocation. A 409 says why not. */
+export function useCommitNextIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/ipam/allocate/${id}/commit`, { method: 'POST' }),
+    // Refused too: the hold may have run out or been settled elsewhere.
+    onSettled: () => qc.invalidateQueries({ queryKey: KEYS.pending }),
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.history });
+    },
+  });
+}
+
+/** Gives a held address back. */
+export function useReleaseNextIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/ipam/allocate/${id}/release`, { method: 'POST' }),
+    // Refused too: the hold may have run out or been settled elsewhere.
+    onSettled: () => qc.invalidateQueries({ queryKey: KEYS.pending }),
+    onSuccess: () => invalidateOverview(qc),
   });
 }
 

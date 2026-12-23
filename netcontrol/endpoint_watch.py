@@ -59,7 +59,9 @@ def rule_key(rule_id: int) -> str:
 # ── Where the addresses are ──────────────────────────────────────────────────
 
 
-def _fresh_for() -> timedelta:
+def fresh_for() -> timedelta:
+    """How long a stored MAC or ARP entry says something about now (also the
+    window of ``netcontrol/ipam_live_conflicts.py``)."""
     intervals = [
         int(cfg.get("interval_seconds") or 0)
         for cfg in (state.MAC_TRACKING_CONFIG, state.TOPOLOGY_DISCOVERY_CONFIG)
@@ -81,7 +83,7 @@ async def locate(macs: Iterable[str], now: datetime) -> dict[str, list[et.Locati
         for link in (await db.list_switch_links() if hosts else [])
         for host_id, port in link_ends(link)
     }
-    fresh = _fresh_for()
+    fresh = fresh_for()
     found: dict[str, list[et.Location]] = {}
     for row in hosts:
         port = (int(row["host_id"]), normalize_interface_name(str(row["port_name"] or "")))

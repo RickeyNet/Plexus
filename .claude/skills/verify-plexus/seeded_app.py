@@ -17,12 +17,25 @@ from the repo root with the repo's ``.venv`` Python.
 ``extras`` is the last step of ``start`` (it also runs alone: ``seeded_app.py extras
            <database url>``, on a filled database, once). It gives two devices (the first two
            by name that read the route table below) a route table, hardware components, two
-           config backups, a config drift event and a compliance scan result; the first also a UPS
-           reading and the second a NAS reading (a device has one vendor reading). It adds a
+           config backups, a config drift event and a compliance scan result. It adds a UPS device
+           (inv-ups-1) and a NAS device (inv-nas-1), each with a poll and its vendor reading. It adds a
            compliance profile and its assignment, and one invented login for the assignment.
-           It also adds one invented row set each for the IPAM (subnets and a DHCP scope), Software
+           That login belongs to the dev admin (made here when missing) and is the default
+           credential. It adds a second sign-in, limited / invented-limited, a user whose one access group
+           (Invented no monitoring: dashboard, inventory, topology) leaves `monitoring` out, for gate checks,
+           and three more: readonly / invented-readonly (`monitoring` without `monitoring.write`),
+           graphs / invented-graphs (`graph-templates` alone of the Monitoring page's features) and
+           operator / invented-operator (`monitoring` and `monitoring.write`, no admin).
+           It adds the stand-in device inv-cli-1 (192.0.2.70) with one open CPU alert.
+           It also adds one invented row set each for the IPAM (subnets and a DHCP server with a scope), Software
            (a version and an advisory match), Sync, Changes, Delegator and Lab pages.
            It writes through the app's own functions, with invented names and 192.0.2.0/24.
+``backend`` starts the app on a filled database (``seeded_app.py backend --port <api> [--id <id>]``, in
+           place of ``templates/run.py``), with a small SSH device inside the same process: sessions
+           the app opens to inv-cli-1 reach it on a free 127.0.0.1 port, sign in with the invented
+           login and get an invented answer to every show command. Nothing else is redirected, and
+           it ends with the app. Run it from the checkout ``start`` ran in (the login is encrypted
+           with that checkout's key file).
 ``stop``   removes the container ``start`` made (or drops the database it made) and its
            state file. Nothing else: it checks the container's label first.
 
@@ -36,6 +49,7 @@ database, and a state file in the ``plexus-seeded-app`` folder of the system tem
 folder. ``stop`` with no id works only while exactly one state file exists.
 
     .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py start
+    .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py backend --port <api> [--id <id>]
     .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py stop [<id>]
     .venv/Scripts/python.exe .claude/skills/verify-plexus/seeded_app.py list
 
@@ -63,6 +77,7 @@ IMAGE = "postgres:16-alpine"
 LABEL = "plexus-seeded-app=1"
 USER = "plexus"
 SERVER_VARIABLE = "PLEXUS_SCRATCH_PG_SERVER"
+PORT_TAKEN = ("port is already allocated", "address already in use", "ports are not available")
 LOAD_ARGS = [
     "--switches", "20", "--routers", "3", "--firewalls", "2", "--access-points", "5",
     "--api-devices", "5", "--cloud-resources", "5",
@@ -145,14 +160,12 @@ def start_container(ident: str, database: str) -> tuple[str, int]:
         )  # fmt: skip
         if result.returncode == 0:
             return name, port
-        lines = (result.stderr or result.stdout).strip().splitlines()
-        last = lines[-1] if lines else "no output"
+        # Docker ends its error with a "Run 'docker run --help'" hint: read every line, report the error's own.
+        lines = [line for line in (result.stderr or result.stdout).splitlines() if line.strip()]
+        errors = [line for line in lines if not line.startswith("Run 'docker run --help'")]
+        last = errors[-1].strip() if errors else "no output"
         run(["docker", "rm", "-f", name], timeout=60)  # a half-made container of this name only
-        if (
-            "port is already allocated" not in last
-            and "address already in use" not in last
-            and "ports are not available" not in last
-        ):
+        if not any(text in line for line in lines for text in PORT_TAKEN):
             break
     raise Refused(f"docker could not start {IMAGE}: {last}")
 
@@ -243,7 +256,35 @@ NAS = {
     "volumes": [{"index": 1, "name": "Volume 1", "status_label": "Normal", "status_class": "ok",
                  "total_bytes": 4_000_000_000_000, "used_pct": 40}],
 }  # fmt: skip
+VENDOR_DEVICES = (("inv-ups-1", "192.0.2.61", "apc_ups", UPS), ("inv-nas-1", "192.0.2.62", "synology_dsm", NAS))
 
+# The stand-in device: the one seeded device that answers SSH, under ``backend``.
+DEVICE = ("inv-cli-1", "192.0.2.70", "cisco_ios")
+LOGIN = ("invented", "invented-login")  # of the stand-in device only
+ADMIN = "admin"  # the dev admin's name (APP_ENV=dev)
+# A second sign-in, for gate checks: a user whose one access group leaves `monitoring` out.
+LIMITED = ("limited", "invented-limited")
+LIMITED_GROUP = "Invented no monitoring"
+LIMITED_FEATURES = ["dashboard", "inventory", "topology"]
+# Three more, for the gates of the Monitoring page: one who reads `monitoring` and may change nothing
+# (no `monitoring.write`), one who has `graph-templates` alone of the page's features, and one who may
+# modify `monitoring` and is no admin (what stays admin only is refused to them).
+READ_ONLY = ("readonly", "invented-readonly")
+READ_ONLY_GROUP = "Invented read-only monitoring"
+READ_ONLY_FEATURES = ["dashboard", "inventory", "monitoring"]
+GRAPHS_ONLY = ("graphs", "invented-graphs")
+GRAPHS_ONLY_GROUP = "Invented graphs only"
+GRAPHS_ONLY_FEATURES = ["dashboard", "graph-templates"]
+OPERATOR = ("operator", "invented-operator")
+OPERATOR_GROUP = "Invented monitoring operator"
+OPERATOR_FEATURES = ["dashboard", "inventory", "monitoring", "monitoring.write"]
+# (sign-in, access group, the group's features, display name): each user is in its one group.
+GATE_USERS = (
+    (LIMITED, LIMITED_GROUP, LIMITED_FEATURES, "Invented limited user"),
+    (READ_ONLY, READ_ONLY_GROUP, READ_ONLY_FEATURES, "Invented read-only user"),
+    (GRAPHS_ONLY, GRAPHS_ONLY_GROUP, GRAPHS_ONLY_FEATURES, "Invented graphs user"),
+    (OPERATOR, OPERATOR_GROUP, OPERATOR_FEATURES, "Invented operator"),
+)
 
 PAGE_ROWS = ["ipam", "software", "sync", "changes", "delegator", "lab"]
 
@@ -254,7 +295,8 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
     from routes.db import sync as sync_db
 
     group_id = int(host["group_id"])
-    # IPAM: a source with two subnets, one with a DHCP scope.
+    # IPAM: a source with two subnets, and a DHCP server with a scope and a lease on the first. The server is
+    # off, so the app's DHCP sync never calls its invented address and never replaces these rows.
     source = await db.create_ipam_source("netbox", "Invented IPAM", "https://ipam.example.com", enabled=False)
     for subnet, text in (("198.51.100.0/24", "Invented users"), ("203.0.113.0/24", "Invented servers")):
         await db.create_ipam_prefix(int(source["id"]), subnet, text)
@@ -263,6 +305,18 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
         "device_name": "invented-dhcp", "pool_name": "Invented users", "subnet": "198.51.100.0/24",
         "address_range": "198.51.100.10-198.51.100.200", "size": 191, "used": 40, "free": 151,
         "utilization_pct": 21, "level": "ok",
+    }])  # fmt: skip
+    # That pool is the one Monitoring > Capacity lists; the IPAM page's DHCP Servers card reads this server.
+    server = await db.create_dhcp_server(
+        "kea", "Invented DHCP", "https://dhcp.example.com", notes="Invented", enabled=False, created_by="seed"
+    )
+    await db.replace_dhcp_server_snapshot(int(server["id"]), [{
+        "external_id": "1", "subnet": "198.51.100.0/24", "name": "Invented users",
+        "range_start": "198.51.100.10", "range_end": "198.51.100.200",
+        "total_addresses": 191, "used_addresses": 40, "free_addresses": 151, "state": "active",
+    }], [{
+        "scope_subnet": "198.51.100.0/24", "address": "198.51.100.10", "mac_address": "02:00:5e:00:53:01",
+        "hostname": "inv-client-1", "state": "active",
     }])  # fmt: skip
     # Software: the first device gets a model and version; the app's own refresh tracks it (a row written
     # straight into the tracker is removed by the app's next refresh) and matches one advisory to it.
@@ -294,12 +348,50 @@ async def add_page_rows(host: dict, credential_id: int) -> None:
         "Invented NTP change", group_id, credential_id, "commands", "ntp server 192.0.2.123",
         risk_analysis_id=analysis_id, host_ids=json.dumps([int(host["id"])]), description="Invented", created_by="seed",
     )  # fmt: skip
-    # Delegator: a playbook and a queued job.
+    # Delegator: a playbook and a finished job. A job left queued is started by the app's queue at startup,
+    # against the invented devices.
     playbook_id = await db.create_playbook("Invented playbook", "invented.py", "Invented", content="print('x')")
-    await db.create_job(playbook_id, group_id, credential_id, launched_by="seed")
+    job_id = await db.create_job(playbook_id, group_id, credential_id, launched_by="seed")
+    await db.finish_job(job_id, "success", hosts_ok=1)
     # Lab: an environment with a device.
     environment_id = await db.create_lab_environment("Invented lab", "Invented environment", shared=True)
     await db.create_lab_device(environment_id, "inv-lab-1", "192.0.2.50", "cisco_ios", "Invented-48")
+
+
+async def add_login() -> int:
+    """The invented login, owned by the dev admin and set as the default credential. A user sees
+    only their own credentials, so the admin is made here when the app has not made it yet: the
+    dev sign-in (admin / netcontrol) gives the account its password."""
+    import routes.database as db
+    from routes.crypto import encrypt
+
+    admin = await db.get_user_by_username(ADMIN)
+    if admin is None:
+        await db.create_user(
+            ADMIN, secrets.token_hex(32), secrets.token_hex(16),
+            display_name="Administrator", role="admin", must_change_password=False,
+        )  # fmt: skip
+        admin = await db.get_user_by_username(ADMIN)
+    credential_id = await db.create_credential("Invented login", LOGIN[0], encrypt(LOGIN[1]), owner_id=int(admin["id"]))
+    stored = await db.get_auth_setting("auth_config") or {}
+    await db.set_auth_setting("auth_config", {**stored, "default_credential_id": credential_id})
+    return credential_id
+
+
+async def add_gate_users() -> None:
+    """The users of the gate checks (GATE_USERS): without `monitoring`, with read-only `monitoring`,
+    with `graph-templates` alone, with modify access to `monitoring`. Every device is theirs to read
+    (each group's scope is all), so what the app refuses them is refused by the feature or the role alone."""
+    import routes.database as db
+    from netcontrol.password_hashing import hash_password
+
+    for (name, password), group, features, display_name in GATE_USERS:
+        salt = secrets.token_hex(16)
+        user_id = await db.create_user(
+            name, hash_password(password, salt), salt, display_name=display_name, role="user"
+        )
+        group_id = await db.create_access_group(group, f"{group}: for gate checks", features)
+        await db.set_user_groups(user_id, [group_id])
 
 
 async def add_extras() -> dict:
@@ -326,7 +418,8 @@ async def add_extras() -> dict:
         {"name": "No telnet", "type": "must_not_contain", "pattern": "transport input telnet"},
     ]
     profile_id = await db.create_compliance_profile(PROFILE_NAME, "Invented rules", json.dumps(rules), "medium", "seed")
-    credential_id = await db.create_credential("Invented login", "invented", "")
+    credential_id = await add_login()
+    await add_gate_users()
     out = []
     assigned: dict[int, int] = {}
     for number, host in enumerate(hosts, start=1):
@@ -364,12 +457,29 @@ async def add_extras() -> dict:
         await db.create_compliance_scan_result(
             assignment_id, profile_id, host_id, "non-compliant", 2, 1, 1, json.dumps(findings), new_text
         )
-        await db.set_host_vendor_status(
-            host_id, "apc_ups" if number == 1 else "synology_dsm", UPS if number == 1 else NAS
-        )
         out.append(name)
+    # The device page picks its UPS or NAS card by the device's type, so each reading sits on a
+    # device of that type, with one poll (the page reads the type from the newest poll).
+    for name, ip, kind, reading in VENDOR_DEVICES:
+        vendor_id = await db.add_host(int(hosts[0]["group_id"]), name, ip, kind, address_confirmed=True)
+        await db.create_monitoring_poll(vendor_id, uptime_seconds=86400, response_time_ms=2.0, icmp_alive=True)
+        await db.set_host_vendor_status(vendor_id, kind, reading)
     await add_page_rows(hosts[0], credential_id)
-    return {"hosts": out, "pages": PAGE_ROWS}
+    # The stand-in device, with an alert whose show commands it answers (a CPU alert has some).
+    name, ip, kind = DEVICE
+    device_id = await db.add_host(int(hosts[0]["group_id"]), name, ip, kind, address_confirmed=True)
+    await db.create_monitoring_alert(
+        device_id, None, "threshold", "cpu", "Invented CPU 95%", severity="warning", value=95, threshold=90,
+        dedup_key="invented-cpu", hostname=name, notify=False,
+    )  # fmt: skip
+    return {
+        "hosts": out,
+        "vendor_hosts": [d[0] for d in VENDOR_DEVICES],
+        "pages": PAGE_ROWS,
+        "device": name,
+        "limited_user": LIMITED[0],
+        "gate_users": [user[0][0] for user in GATE_USERS],
+    }
 
 
 def run_extras(url: str) -> dict:
@@ -397,6 +507,139 @@ def _extras_child() -> int:
             await db.close_db_pool()
 
     print(json.dumps(asyncio.run(go())))
+    return 0
+
+
+def device_answer(line: str) -> str:
+    """What the stand-in device prints for one line it is sent."""
+    words = line.split()
+    if not words or words[0] == "terminal":
+        return ""
+    if words[0] != "show":
+        return "% Invalid input detected at '^' marker."
+    return f"Invented answer of {DEVICE[0]} to: {' '.join(words)}\nCPU utilization for five seconds: 12%/0%; one minute: 10%"
+
+
+def _device_session(client: socket.socket, key) -> None:
+    """One SSH session of the stand-in device: the invented login, a shell with an IOS prompt."""
+    import paramiko
+
+    class Gate(paramiko.ServerInterface):
+        def get_allowed_auths(self, username):
+            return "password"
+
+        def check_auth_password(self, username, password):
+            return paramiko.AUTH_SUCCESSFUL if (username, password) == LOGIN else paramiko.AUTH_FAILED
+
+        def check_channel_request(self, kind, chanid):
+            return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+        def check_channel_pty_request(self, *args):
+            return True
+
+        def check_channel_shell_request(self, channel):
+            return True
+
+    transport = paramiko.Transport(client)
+    try:
+        transport.add_server_key(key)
+        transport.start_server(server=Gate())
+        channel = transport.accept(30)
+        if channel is None:
+            return
+        prompt = f"{DEVICE[0]}#"
+        channel.sendall(f"\r\n{prompt}".encode())
+        line = ""
+        while data := channel.recv(1024):
+            for char in data.decode("utf-8", "replace"):
+                if char == "\r":
+                    continue
+                if char != "\n":
+                    line += char
+                    channel.sendall(char.encode())  # the echo a terminal session gives
+                    continue
+                if line.strip() in ("exit", "logout"):
+                    return
+                answer = device_answer(line).replace("\n", "\r\n")
+                channel.sendall(("\r\n" + (answer + "\r\n" if answer else "") + prompt).encode())
+                line = ""
+    except Exception as exc:  # noqa: BLE001 - one bad session must not end the device
+        print(f"seeded_app: stand-in device session ended: {type(exc).__name__}", file=sys.stderr)
+    finally:
+        transport.close()
+
+
+def serve_device(listener: socket.socket) -> None:
+    """Blocking: answer SSH on ``listener`` as the stand-in device until it is closed."""
+    import threading
+
+    import paramiko
+
+    key = paramiko.RSAKey.generate(2048)
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=_device_session, args=(client, key), daemon=True).start()
+
+
+def route_to_device(port: int) -> None:
+    """Send the SSH sessions this process opens to the stand-in device's address (and no other) to
+    127.0.0.1:``port``. The app reads ``netmiko.ConnectHandler`` at each sign-in."""
+    import netmiko
+
+    real = netmiko.ConnectHandler
+
+    def connect(*args, **kwargs):
+        if kwargs.get("host") == DEVICE[1]:
+            kwargs = {**kwargs, "host": "127.0.0.1", "port": port}
+        return real(*args, **kwargs)
+
+    netmiko.ConnectHandler = connect
+
+
+def pick_sweep(ident: str | None) -> tuple[str, dict]:
+    """The sweep ``ident`` names, or the only one running."""
+    states = read_states()
+    if not ident:
+        if len(states) != 1:
+            raise Refused(f"{len(states)} sweeps are running ({', '.join(states) or 'none'}); name one: <id>")
+        ident = next(iter(states))
+    if ident not in states:
+        raise Refused(f"no sweep {ident} (see: seeded_app.py list)")
+    return ident, states[ident]
+
+
+def backend(args: argparse.Namespace) -> int:
+    """Run the app on a sweep's database, with the stand-in device in this process."""
+    import runpy
+    import threading
+
+    ident, state = pick_sweep(args.id)
+    if not state.get("url"):
+        raise Refused(f"sweep {ident} was never filled; stop it and start again")
+    try:
+        import netmiko  # noqa: F401
+        import paramiko  # noqa: F401
+    except ImportError as exc:
+        raise Refused(f"{exc.name} is not installed in this Python; run with the repo's .venv") from exc
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    os.environ |= {"APP_DB_ENGINE": "postgres", "APP_DATABASE_URL": state["url"]}
+    os.environ.setdefault("APP_ENV", "dev")
+    os.environ.setdefault("APP_SECRET_KEY", secrets.token_hex(32))
+    for stream in (sys.stdout, sys.stderr):  # the app's banner is not cp1252 text
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    threading.Thread(target=serve_device, args=(listener,), daemon=True).start()
+    route_to_device(port)
+    print(f"seeded_app: {DEVICE[0]} ({DEVICE[1]}) answers SSH on 127.0.0.1:{port}", file=sys.stderr, flush=True)
+    script = ROOT / "templates" / "run.py"
+    os.chdir(ROOT)
+    sys.argv = [str(script), "--port", str(args.port)]
+    runpy.run_path(str(script), run_name="__main__")
     return 0
 
 
@@ -445,7 +688,8 @@ def start(args: argparse.Namespace) -> int:
     print(f"extras: {json.dumps(report['extras'])}")
     print(f"id: {ident}  (stop with: seeded_app.py stop {ident})")
     print(f"APP_DATABASE_URL={url}")
-    print("Launch the backend with APP_DB_ENGINE=postgres APP_ENV=dev and that URL (SKILL.md, Launch step 2).")
+    print("Launch the backend with APP_DB_ENGINE=postgres APP_ENV=dev and that URL (SKILL.md, Launch step 2),")
+    print(f"or, for a device that answers show commands: seeded_app.py backend --port <api> --id {ident}")
     return 0
 
 
@@ -475,12 +719,9 @@ def teardown(ident: str) -> str:
 
 
 def stop(args: argparse.Namespace) -> int:
-    states = read_states()
     ident = args.id
     if not ident:
-        if len(states) != 1:
-            raise Refused(f"{len(states)} sweeps are running ({', '.join(states) or 'none'}); name one: stop <id>")
-        ident = next(iter(states))
+        ident, _ = pick_sweep(None)
     print(f"{ident}: {teardown(ident)}")
     return 0
 
@@ -504,6 +745,10 @@ def main(argv: list[str] | None = None) -> int:
     three = sub.add_parser("extras", help="add the extra per-device rows to a filled database (once)")
     three.add_argument("url", help="the database's postgresql:// URL")
     three.set_defaults(func=lambda a: print(json.dumps(run_extras(a.url))) or 0)
+    four = sub.add_parser("backend", help="run the app on a sweep's database, with a device that answers SSH")
+    four.add_argument("--port", type=int, required=True, help="the port the app listens on")
+    four.add_argument("--id", help="the sweep (default: the only one running)")
+    four.set_defaults(func=backend)
     sub.add_parser("_extras").set_defaults(func=lambda _: _extras_child())
     sub.add_parser("list", help="show running sweeps").set_defaults(func=list_sweeps)
     args = parser.parse_args(argv)

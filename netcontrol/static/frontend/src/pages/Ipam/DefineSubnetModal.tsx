@@ -35,14 +35,16 @@ function parentProblem(parent: string): string | null {
  * + Define Subnet: a Plexus subnet from a CIDR the user types, or the next
  * free block of a length inside a parent range (the subnets IPAM knows in
  * the chosen VRF and namespace take space). Anyone with IPAM access sees the
- * free blocks; only admins define them.
+ * free blocks; only admins define them, so without the admin role the dialog
+ * is the free blocks alone (the page opens it with **Next Free Block**).
  */
 export function DefineSubnetModal({ onClose }: Props) {
   const formId = useId();
   const isAdmin = useIsAdmin();
   const create = useCreateIpamPrefix();
   const defineNext = useDefineNextPrefix();
-  const [mode, setMode] = useState<Mode>('cidr');
+  const [chosenMode, setMode] = useState<Mode>('cidr');
+  const mode: Mode = isAdmin ? chosenMode : 'next';
   const [subnet, setSubnet] = useState('');
   const [parent, setParent] = useState('');
   const [length, setLength] = useState('');
@@ -68,7 +70,7 @@ export function DefineSubnetModal({ onClose }: Props) {
     mode === 'next' && blockLengths(settledParent) && blockLengthError(settledParent, settledLength) === null
       ? { parent: settledParent, length: Number(settledLength), vrf: settledVrf, namespace_id: namespaceId }
       : null;
-  const showDefineFields = mode === 'cidr' || isAdmin;
+  const showDefineFields = isAdmin;
 
   const failed = (err: unknown, inputField: 'subnet' | 'parent') => {
     const fields = serverFieldErrors(err);
@@ -129,11 +131,11 @@ export function DefineSubnetModal({ onClose }: Props) {
     <Modal
       isOpen
       onClose={onClose}
-      title="Define a Subnet"
+      title={isAdmin ? 'Define a Subnet' : 'Next Free Block in a Range'}
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
-            {defined ? 'Close' : 'Cancel'}
+            {defined || !isAdmin ? 'Close' : 'Cancel'}
           </button>
           {mode === 'cidr' && (
             <button type="submit" form={formId} className="btn btn-primary" disabled={create.isPending}>
@@ -149,18 +151,20 @@ export function DefineSubnetModal({ onClose }: Props) {
       }
     >
       <form id={formId} onSubmit={submit}>
-        <div className="form-group">
-          <SegmentedControl
-            options={MODES}
-            value={mode}
-            aria-label="Subnet to define"
-            onChange={(next) => {
-              setMode(next);
-              setSaveError(null);
-              setDefined(null);
-            }}
-          />
-        </div>
+        {isAdmin && (
+          <div className="form-group">
+            <SegmentedControl
+              options={MODES}
+              value={mode}
+              aria-label="Subnet to define"
+              onChange={(next) => {
+                setMode(next);
+                setSaveError(null);
+                setDefined(null);
+              }}
+            />
+          </div>
+        )}
         {saveError && <Callout tone="danger">{saveError}</Callout>}
         {defined && <Callout tone="success">Defined {defined} as a Plexus subnet.</Callout>}
         {mode === 'cidr' ? (
