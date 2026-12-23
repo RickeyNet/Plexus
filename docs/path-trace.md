@@ -1764,7 +1764,23 @@ networks can this user not reach the server from?* The replies are traced
 with no user. The results then read *... with tcp/445 as user
 alice@example.com*, **Trace** on a row traces it as the same user (its
 **Reverse** with none), and the downloads add `-as-<user>` to their name.
-Leave the box empty to decide those rules by address only. A name longer
+Leave the box empty to decide those rules by address only.
+
+When the name is that of exactly one remote user connected with the Cato
+Client, that user's Split Tunnel applies only to the rows whose source
+network holds the user's VPN address: the user pool the address is from, in
+the same Cato source as the user, or a typed **Source** that holds it and
+has no device picked. Such a row is traced from the user's own device and
+VPN address, so traffic the user's Split Tunnel rule sends out of the device
+directly is shown leaving there (see [User and users group
+criteria](#user-and-users-group-criteria)). Every other row (a site VLAN, a
+cloud subnet, another pool, a network of another source that happens to
+hold the address) is traced from its own network and device, as with no
+user named, and the user decides only the rules that name users or users
+groups. A sweep does not move a row to the user, so the Source column always
+names the network that was traced or the pool the user is in.
+
+A name longer
 than 128 characters or one with a control character is outlined in red with
 a message under the box, and the sweep does not run until it is fixed.
 **List networks** traces nothing and ignores the box.

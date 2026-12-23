@@ -1092,6 +1092,44 @@ class Tracer:
             place["node"] = owners[0]
         return place
 
+    def _connected_users(self, user: str) -> tuple[dict[Any, tuple[Any, dict]], bool, bool]:
+        """The connected remote users named ``user`` (an ``apps.user_key``):
+        ``(found, listed, unkeyed)``. ``found`` maps the graph node of each
+        to ``(org_ref, snapshot node)``; ``listed`` says some source could
+        say who is connected, ``unkeyed`` that a Cato source's user nodes
+        were collected without ``user_keys`` (see ``_user_start``)."""
+        found: dict[Any, tuple[Any, dict]] = {}
+        listed = unkeyed = False
+        for org_ref, snapshot in self.snapshots.items():
+            listed = listed or snapshot.get("provider") == "cato"
+            for node in snapshot.get("nodes") or []:
+                if not isinstance(node, dict) or node.get("kind") != "user":
+                    continue
+                keys = node.get("user_keys")
+                if not isinstance(keys, list):
+                    unkeyed = unkeyed or snapshot.get("provider") == "cato"
+                    continue
+                listed = True
+                gid = self.graph_of.get((org_ref, str(node.get("id") or "")))
+                if gid is not None and user in {trace_apps.user_key(str(k).partition(":")[2]) for k in keys}:
+                    found.setdefault(gid, (org_ref, node))
+        return found, listed, unkeyed
+
+    def user_place(self, source_user: str | None) -> tuple[Any, Network, Any] | None:
+        """Where the one connected remote user named ``source_user`` is:
+        ``(graph node, VPN address, org_ref of its source)``, or ``None``
+        when no user is named, none or several are connected under the name,
+        or the one has no VPN address. A caller that traces many sources as
+        one user (the reachability sweep) asks this to tell which of them
+        are that user's (``trace`` ``place_user``)."""
+        user = trace_apps.user_key(source_user)
+        found = self._connected_users(user)[0] if user else {}
+        if len(found) != 1:
+            return None
+        [(gid, (org_ref, node))] = found.items()
+        address = net(node.get("ip"))
+        return None if address is None else (gid, address, org_ref)
+
     def _user_start(self, user: str, shown: str, src: Network) -> tuple[Network, Any, str]:
         """Where a trace asked about ``user`` (an ``apps.user_key``; ``shown``
         as typed) with no source node starts: ``(source, node, note)``.
@@ -1106,21 +1144,8 @@ class Tracer:
         on by address. A source whose user nodes were collected without
         ``user_keys`` (an older snapshot) cannot say who is connected, so
         no user found there adds no note."""
-        found: dict[Any, dict] = {}
-        listed = unkeyed = False
-        for org_ref, snapshot in self.snapshots.items():
-            listed = listed or snapshot.get("provider") == "cato"
-            for node in snapshot.get("nodes") or []:
-                if not isinstance(node, dict) or node.get("kind") != "user":
-                    continue
-                keys = node.get("user_keys")
-                if not isinstance(keys, list):
-                    unkeyed = unkeyed or snapshot.get("provider") == "cato"
-                    continue
-                listed = True
-                gid = self.graph_of.get((org_ref, str(node.get("id") or "")))
-                if gid is not None and user in {trace_apps.user_key(str(k).partition(":")[2]) for k in keys}:
-                    found.setdefault(gid, node)
+        users, listed, unkeyed = self._connected_users(user)
+        found = {gid: node for gid, (_, node) in users.items()}
         by_address = f"the trace starts where {show(src)} is collected, not at a user."
         if len(found) > 1:
             each = [self.label(g) + (f" ({n['ip']})" if n.get("ip") else "") for g, n in found.items()]
@@ -1516,6 +1541,7 @@ class Tracer:
         port: int | None = None,
         destination_app: str | None = None,
         source_user: str | None = None,
+        place_user: bool = True,
     ) -> dict[str, Any]:
         """Trace ``protocol``/``port`` from ``source`` to ``destination``
         (addresses or networks) and the replies. ``protocol`` ``""`` asks
@@ -1527,7 +1553,11 @@ class Tracer:
         addresses those users hold now, and a rule's user field (Panorama's
         ``source-user``) beside its addresses (``_source``); the result says
         who was asked about (``source_user``). The replies are not decided
-        by user. ``None`` or ``""`` asks about none.
+        by user. ``None`` or ``""`` asks about none. With no source node the
+        trace starts at that user's node when one is connected
+        (``_user_start``); ``place_user`` false leaves the source where it
+        is collected, for a source that is not that user's, and the user
+        still decides the rules.
 
         ``destination_app`` names what the flow is for, an application or a
         domain (``pathtrace.apps``): rules that name applications,
@@ -1569,7 +1599,7 @@ class Tracer:
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
         user = trace_apps.user_key(source_user)
         user_note = ""
-        if user and source_node is None and source_home is None:
+        if user and place_user and source_node is None and source_home is None:
             src, source_node, user_note = self._user_start(user, str(source_user).strip(), src)
         flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 

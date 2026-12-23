@@ -40,6 +40,7 @@ from netcontrol.integrations.pathtrace.model import (
     UNKNOWN,
     UNREACHABLE,
     Network,
+    contains,
     net,
 )
 
@@ -419,6 +420,24 @@ def list_rows(tracer: Tracer, rows: list[dict[str, Any]]) -> list[dict[str, Any]
     return sorted((_network_fields(tracer, row, _node_of(tracer, row), {}) for row in rows), key=_sort_key)
 
 
+def _users_row(row: dict[str, Any], source_node: Any, user_place: tuple[Any, Network, Any] | None) -> bool:
+    """Whether the source network of ``row``, owned by ``source_node``, is
+    the one the user connected at ``user_place`` (``Tracer.user_place``) is
+    in: it holds that user's VPN address and comes from the same source as
+    the user, or has no owner on the map. A typed row whose owner was picked
+    (``typed_row`` ``graph_node``) stays on that pick unless it is the
+    user's node."""
+    if user_place is None:
+        return False
+    node, address, org_ref = user_place
+    network = net(row.get("cidr"))
+    if network is None or not contains(network, address):
+        return False
+    if source_node is None or source_node == node:
+        return True
+    return not row.get("typed") and row.get("org_ref") is not None and int(row["org_ref"]) == org_ref
+
+
 def _result_row(
     tracer: Tracer,
     row: dict[str, Any],
@@ -429,19 +448,27 @@ def _result_row(
     port: int | None,
     traffic: str,
     source_user: str | None = None,
+    user_place: tuple[Any, Network, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Trace from the network of source ``row`` to ``destination`` (owned by
     ``destination_node``; ``target`` is its subnet index row in a matrix),
     as ``source_user`` when given (``Tracer.trace``): the result row and the
     trace (whose ``source`` / ``destination`` ends are missing when the
     tracer refused it). A typed row (``typed_row``) takes its site from the
-    trace's source end."""
+    trace's source end.
+
+    ``user_place`` is where that user is connected (``Tracer.user_place``).
+    Only a row that is the user's (``_users_row``) starts at the user's own
+    node, so that user's Split Tunnel routes are walked; any other row is
+    traced from its own network and owner, and the user decides the rules."""
     source_node = _node_of(tracer, row)
+    users = _users_row(row, source_node, user_place)
     try:
         result = tracer.trace(
             row["cidr"],
             destination,
-            source_node=source_node,
+            source_node=None if users else source_node,
+            place_user=users,
             destination_node=destination_node,
             protocol=protocol,
             port=port,
@@ -506,15 +533,18 @@ def run(
     rows, the counts by verdict, the traffic, the destination end of the
     first trace and, of a typed row, its source end (``None`` otherwise).
     ``source_user`` (cleaned by ``source_user.clean_source_user``) is the
-    user every request is traced as; ``None`` or ``""`` asks about none."""
+    user every request is traced as; ``None`` or ``""`` asks about none.
+    Only the rows that hold that user's VPN address start at the user's own
+    node (``_users_row``); the others are traced from their own network."""
     protocol = _protocol(protocol)
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     end: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
+    place = tracer.user_place(source_user)
     for row in rows:
         result, trace = _result_row(
-            tracer, row, destination, destination_node, None, protocol, port, traffic, source_user
+            tracer, row, destination, destination_node, None, protocol, port, traffic, source_user, place
         )
         start = _typed_start(start, row, trace)
         end = end or trace.get("destination")
@@ -540,9 +570,10 @@ def run_matrix(
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
+    place = tracer.user_place(source_user)
     for row, target in matrix:
         result, trace = _result_row(
-            tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic, source_user
+            tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic, source_user, place
         )
         start = _typed_start(start, row, trace)
         results.append(result)

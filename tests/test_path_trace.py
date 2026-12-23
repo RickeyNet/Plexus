@@ -2818,6 +2818,59 @@ def test_sweep_traces_each_request_as_the_user_asked_about():
     assert nobody["verdict"] != "blocked" and "Block engineering" not in nobody["decided_by"]
 
 
+def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn_address():
+    from netcontrol.integrations.pathtrace.sweep import iter_pairs, run, run_matrix
+
+    tracer = _cato_user_tracer()
+    lee = "meraki:3:cato:user:9004"
+    assert tracer.user_place(" LEE.PARK@example.com ") == (lee, net("10.88.0.14"), 3)
+    assert tracer.user_place("") is None and tracer.user_place("nobody@example.com") is None
+
+    # Neither row has an owner on the map: only the pool Lee's VPN address is in is Lee's.
+    madison = {"org_ref": 3, "node_id": "", "cidr": "10.60.20.0/24", "name": "Madison LAN", "kind": "range"}
+    pool = {"org_ref": 3, "node_id": "", "cidr": "10.88.0.0/24", "name": "Remote users", "kind": "pool"}
+    # A typed source that holds the address, on the device picked for it.
+    other = {"cidr": "10.88.0.0/16", "typed": True, "graph_node": _MADISON_OUT["source_node"]}
+    rows = [madison, pool, other]
+
+    plain = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS)["rows"]}
+    as_lee = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS, source_user="Lee Park")["rows"]}
+
+    # The pool row starts at Lee's own device, so Lee's Split Tunnel routes are walked.
+    assert as_lee["10.88.0.0/24"]["source_node"] == lee and as_lee["10.88.0.0/24"]["node_label"] == "Lee Park"
+    assert plain["10.88.0.0/24"]["source_node"] != lee
+    by_node = tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user="Lee Park")
+    assert as_lee["10.88.0.0/24"]["verdict"] == by_node["verdict"]
+    assert as_lee["10.88.0.0/24"]["summary"] == by_node["summary"]
+
+    # The other rows are traced from their own network, as with no user: not moved to Lee.
+    for cidr in ("10.60.20.0/24", "10.88.0.0/16"):
+        assert as_lee[cidr]["source_node"] == plain[cidr]["source_node"] != lee
+        assert as_lee[cidr]["node_label"] == plain[cidr]["node_label"] != "Lee Park"
+    direct = tracer.trace("10.60.20.0/24", "8.8.8.8", **_HTTPS, source_user="Lee Park", place_user=False)
+    assert direct["source_user"] == "Lee Park" and direct["source"]["address"] == "10.60.20.0/24"
+    assert not any("remote user" in note for note in direct["notes"])
+    assert as_lee["10.60.20.0/24"]["summary"] == direct["summary"]
+
+    # A matrix does the same for each pair.
+    dns = {"org_ref": 3, "node_id": "", "cidr": "8.8.8.8/32", "name": "DNS", "kind": "range"}
+    matrix = run_matrix(tracer, iter_pairs([madison, pool], [dns]), **_HTTPS, source_user="Lee Park")["rows"]
+    assert {r["cidr"]: r["source_node"] == lee for r in matrix} == {"10.60.20.0/24": False, "10.88.0.0/24": True}
+
+    # The user still decides the rules of a row that is not the user's.
+    grouped = _cato_user_tracer(
+        _cato_fw_rule(
+            1, "Block engineering", "BLOCK", source=_cato_endpoint(usersGroup=[_cato_ref("ug-3", "Engineering")])
+        )
+    )
+    site = {"org_ref": 3, "node_id": "d:5003", "cidr": "10.60.20.0/24", "name": "Madison LAN", "kind": "range"}
+    [nobody] = run(grouped, [site], "203.0.113.9", **_HTTPS)["rows"]
+    [member] = run(grouped, [site], "203.0.113.9", **_HTTPS, source_user="Lee Park")["rows"]
+    assert nobody["verdict"] != "blocked"
+    assert member["verdict"] == "blocked" and "Block engineering" in member["decided_by"]
+    assert member["source_node"] == nobody["source_node"] != lee
+
+
 def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
     import csv
     import io
