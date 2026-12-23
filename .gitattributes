@@ -1,3 +1,5 @@
 *.sh text eol=lf
 deploy/systemd/* text eol=lf
 agent-index/generated/** text eol=lf
+# Branches each add a bullet at the top of 'Unreleased'; a union merge keeps both sides' lines.
+CHANGELOG.md merge=union
