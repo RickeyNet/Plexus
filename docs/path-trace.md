@@ -491,7 +491,12 @@ can end there instead. The trace then says so and is never *allowed*:
   groups are not listed, since they are not on the way to the end you picked.
   This holds when that VPC or VNet has the address in its range but in no
   collected subnet: the flow stays there either way, so the result is
-  *unreachable*, not the *unknown* a trace with that VPC or VNet picked gets
+  *unreachable*, not the *unknown* a trace with that VPC or VNet picked gets.
+  The flow does not stay when a route of the subnet it comes into sends the
+  address on: to an appliance the trace follows (the walk goes on through
+  it and can reach the end you picked), or to one it cannot follow, such as
+  an Azure route to a virtual appliance or an Azure Firewall (*unknown*,
+  with the route shown)
 - it is delivered on another device, and the picked device is not on the
   path: *unknown*, "delivered at Hub 01 MX, but the destination asked about
   is on Other 01 MX (Other 01), which this path does not pass. Both use this

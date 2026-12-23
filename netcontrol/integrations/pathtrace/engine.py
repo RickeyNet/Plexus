@@ -3385,13 +3385,16 @@ class Tracer:
             # ends at its edge, before the routes and security groups of a
             # network that is not the end are read. An address of a device
             # the trace follows itself is that device's to take on, and is
-            # compared where it is delivered.
+            # compared where it is delivered. Nor does the flow stay when the
+            # network's own routes send the address on (an Azure route to a
+            # virtual appliance): the walk goes where they lead.
             followed = any(self.forwarding(g)[0] is not None for g in self.ip_owner.get(show(walk.flow.dst), []))
-            wrong = None if reached is None or followed else self._elsewhere(walk, reached)
+            sent_on = adapter.sends_on(walk.flow.dst, at.address, entered)
+            wrong = None if reached is None or followed or sent_on else self._elsewhere(walk, reached)
             if wrong is not None:
                 self._ends_in(at, walk, reached, wrong)
                 return None
-            if reached is not None and not adapter.holds(walk.flow.dst, entered):
+            if reached is not None and not sent_on and not adapter.holds(walk.flow.dst, entered):
                 text = (
                     f"Traffic to {show(walk.flow.dst)} reaches {self._place_names([reached])}: the address is in its "
                     "range, but in no collected subnet of it."

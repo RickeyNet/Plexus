@@ -25,6 +25,7 @@ from netcontrol.integrations.cato.normalize import build_snapshot as build_cato
 from netcontrol.integrations.gcp.normalize import build_snapshot as build_gcp
 from netcontrol.integrations.gcp.reachability import Reachability as GcpReachability
 from netcontrol.integrations.gcp.sample import build_sample as gcp_sample
+from netcontrol.integrations.meraki.forwarding import route
 from netcontrol.integrations.meraki.subnets import subnet_index
 from netcontrol.integrations.meraki.unified import merge_meraki_into_graph
 from netcontrol.integrations.pathtrace import offline, services
@@ -33,7 +34,7 @@ from netcontrol.integrations.pathtrace.model import net
 from netcontrol.routes import meraki_topology
 from netcontrol.routes.path_details import _cloud_holder_at
 
-from test_path_trace import _mx, _node, _snapshot
+from test_path_trace import _edge, _mx, _node, _snapshot, _vmx_map
 
 ACCOUNT = {"id": 1, "name": "Prod", "last_sync_at": "2026-10-01T12:00:00+00:00", "last_sync_status": "success"}
 _CLOUDS = {
@@ -1062,3 +1063,186 @@ def test_a_picked_device_is_not_reached_in_a_vpc_with_its_range_but_no_subnet_fo
     other = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=prod, protocol="tcp", port=5432)
     assert other["verdict"] == "unknown", other["summary"]
     assert "the address is in its range, but in no collected subnet" in other["summary"]
+
+
+def _onward_tracer() -> Tracer:
+    """The branch, vMX and VPC of ``_vmx_map``, with a firewall appliance in
+    a subnet of its own: the VPC's route table sends a part of the VPC's
+    range that no subnet has to the firewall, which carries it over AutoVPN
+    to a data center that has that range on a VLAN."""
+    graph, snapshots, rows = _vmx_map()
+    firewall = _mx(
+        {"LAN": ("10.50.3.10", "10.50.3.0/24")},
+        routes=[
+            route("10.50.9.0/24", "autovpn", peer={"site": "DC"}, source="AutoVPN from Data center"),
+            route("10.1.10.0/24", "static", next_hop="10.50.3.1", interface="LAN", source="Static route branches"),
+        ],
+    )
+    center = _mx(
+        {"Servers": ("10.50.9.1", "10.50.9.0/24")},
+        routes=[route("10.1.10.0/24", "autovpn", peer={"site": "FW"}, source="AutoVPN from Cloud firewall")],
+    )
+    snapshots[1]["nodes"] += [
+        _node("d:FW", "appliance", "FW", "Cloud firewall", firewall),
+        _node("d:DC", "appliance", "DC", "Data center MX", center),
+    ]
+    snapshots[1]["sites"] += [{"id": "FW", "name": "Cloud firewall"}, {"id": "DC", "name": "Data center"}]
+    snapshots[-1]["nodes"].append(_node("i:i-fw", "appliance", "vpc-1", "fw"))
+    for node_id, label, site in (
+        ("d:FW", "Cloud firewall", "Cloud firewall"),
+        ("d:DC", "Data center MX", "Data center"),
+    ):
+        ref = {"org_ref": 1, "node_id": node_id, "site_id": site, "site_name": site, "kind": "appliance"}
+        graph["nodes"].append({"id": f"meraki:1:{node_id}", "label": label, "meraki": {**ref, "provider": "meraki"}})
+    # The AWS instance collapsed into the firewall, as the vMX's is.
+    graph["nodes"][-2]["also_refs"] = [{"org_ref": -1, "node_id": "i:i-fw", "provider": "aws"}]
+    graph["edges"] += [
+        {"id": "meraki:-1:e2", "from": "meraki:1:d:FW", "to": "meraki:-1:vpc:vpc-1", "protocol": "cloud"},
+        {"id": "meraki:1:e3", "from": "meraki:1:d:FW", "to": "meraki:1:d:DC", "protocol": "vpn", "status": "reachable"},
+    ]
+    graph["edges"][-2]["status"] = "active"
+    for row in rows:
+        meta = row["metadata"]
+        if row["resource_type"] == "route_table":
+            meta["associated_subnet_ids"].append("subnet-c")
+            meta["routes"].append({"destination": "10.50.9.0/24", "target": "eni-fw", "state": "active"})
+        elif row["resource_type"] == "network_acl":
+            meta["subnet_ids"].append("subnet-c")
+    rows += [
+        {
+            "resource_uid": "aws:subnet:subnet-c",
+            "resource_type": "subnet",
+            "name": "fw-subnet",
+            "cidr": "10.50.3.0/24",
+            "metadata": {"vpc_id": "vpc-1"},
+        },
+        {
+            "resource_uid": "aws:instance:i-fw",
+            "resource_type": "instance",
+            "name": "fw",
+            "cidr": "",
+            "metadata": {
+                "vpc_id": "vpc-1",
+                "private_ip": "10.50.3.10",
+                "interfaces": [{"id": "eni-fw", "private_ips": ["10.50.3.10"]}],
+            },
+        },
+    ]
+    return Tracer(graph, snapshots, {-1: AwsReachability(rows, [])}, {}, [])
+
+
+def test_a_cloud_network_whose_routes_send_its_range_on_to_an_appliance_is_walked_to_the_picked_device():
+    """The VPC the flow comes into has the address in its range, and its
+    own route table sends it on to a firewall appliance: the flow does not
+    stay in the VPC, so the walk does not end at its edge."""
+    tracer = _onward_tracer()
+    asked = {"source_node": "meraki:1:d:BR", "protocol": "tcp", "port": 443}
+    result = tracer.trace("10.1.10.5", "10.50.9.20", destination_node="meraki:1:d:DC", **asked)
+
+    request = result["request"]
+    labels = [tracer.label(hop["node"]) for hop in request["hops"]]
+    assert labels == ["Branch 01 MX", "vMX", "cloud-vpc", "Cloud firewall", "Data center MX"], result["summary"]
+    assert request["verdict"] == "allowed", result["summary"]
+    assert "Several networks use this address range" not in result["summary"]
+    sent = [found["text"] for found in request["hops"][2]["items"] if found["stage"] == "route"]
+    assert any("hands it to instance fw, which is Cloud firewall" in text for text in sent), sent
+
+
+def test_an_address_of_a_followed_appliance_in_the_cloud_network_is_handed_to_that_appliance():
+    """The address is in the VPC's range and is the firewall appliance's
+    own, a device the trace follows: the VPC hands the flow to it, though a
+    device elsewhere was picked, and the two are compared where it is
+    delivered."""
+    tracer = _onward_tracer()
+    asked = {"source_node": "meraki:1:d:BR", "protocol": "tcp", "port": 443}
+    result = tracer.trace("10.1.10.5", "10.50.3.10", destination_node="meraki:1:d:DC", **asked)
+
+    request = result["request"]
+    labels = [tracer.label(hop["node"]) for hop in request["hops"]]
+    assert labels == ["Branch 01 MX", "vMX", "cloud-vpc", "Cloud firewall"], result["summary"]
+    assert "Several networks use this address range" not in result["summary"]
+    handed = [found["text"] for found in request["hops"][2]["items"]]
+    assert "10.50.3.10 is an address of Cloud firewall, which takes the flow from here." in handed, handed
+
+
+def _azure_hub_tracer(*, through_firewall: bool) -> Tracer:
+    """A branch reaching the hub VNet of the Azure sample through its vMX,
+    and a second branch with the range of the hub's management subnet on a
+    VLAN. ``through_firewall``: the route table of the vMX's subnet sends
+    the management subnet to the Azure Firewall, a virtual appliance."""
+    resources, connections = azure_sample()
+    by_name = {r["name"]: r for r in resources}
+    # Documentation addresses are not public; give the appliance a real one.
+    by_name["vmx-hub-1"]["metadata"]["public_ip"] = "8.8.4.4"
+    by_name["vmx-hub-1"]["metadata"]["interfaces"][0]["public_ips"] = ["8.8.4.4"]
+    if through_firewall:
+        table = json.loads(json.dumps(by_name["rt-prod"]))
+        table["resource_uid"] = table["resource_uid"].replace("rt-prod", "rt-hub")
+        table["name"] = "rt-hub"
+        via = {"next_hop_type": "VirtualAppliance", "next_hop_ip": "10.230.1.4"}
+        table["metadata"]["routes"] = [{"name": "mgmt-via-firewall", "prefix": "10.230.2.0/24", **via}]
+        table["metadata"]["subnet_ids"] = []
+        resources.append(table)
+        by_name["hub-nva"]["metadata"]["route_table"] = table["resource_uid"]
+    vmx = _mx(
+        {"LAN": ("10.230.3.10", "10.230.3.0/24")},
+        wan_ip="8.8.4.4",
+        routes=[
+            route("10.230.0.0/16", "static", next_hop="10.230.3.1", interface="LAN", source="Static route VNet"),
+            route("10.1.10.0/24", "autovpn", peer={"site": "BR"}, source="AutoVPN from Branch 01"),
+        ],
+    )
+    branch = _mx(
+        {"VLAN 10": ("10.1.10.1", "10.1.10.0/24")},
+        routes=[route("10.230.0.0/16", "autovpn", peer={"site": "CLOUD"}, source="AutoVPN from Cloud vMX")],
+    )
+    other = _mx({"Mgmt": ("10.230.2.1", "10.230.2.0/24")}, wan_ip="198.51.100.2", gateway="198.51.100.1")
+    meraki = _snapshot(
+        "Acme",
+        [
+            _node("d:BR", "appliance", "BR", "Branch 01 MX", branch),
+            _node("d:VMX", "appliance", "CLOUD", "vMX", vmx, ip="8.8.4.4"),
+            _node("d:BR2", "appliance", "BR2", "Branch 02 MX", other),
+        ],
+        [_edge("e1", "d:BR", "d:VMX")],
+        {"BR": "Branch 01", "CLOUD": "Cloud vMX", "BR2": "Branch 02"},
+    )
+    snapshots = {1: meraki, -2: build_azure([ACCOUNT], resources, connections)}
+    nodes: dict = {}
+    edges: list = []
+    merge_meraki_into_graph(
+        nodes, edges, list(snapshots.items()), host_node=lambda _h: None, resolve_external=lambda _n, _i: None
+    )
+    graph = {"nodes": list(nodes.values()), "edges": edges}
+    return Tracer(graph, snapshots, {-2: AzureReachability(resources, connections)}, {}, [])
+
+
+def test_an_azure_route_to_a_virtual_appliance_for_the_vnets_own_range_is_walked_when_a_device_elsewhere_is_picked():
+    """The VNet the flow comes into has the address in a subnet, and a
+    branch with the same range was picked. A route of the subnet the flow
+    comes into sends the address to a firewall appliance: what becomes of
+    it there is not known, so the picked branch is not called unreachable.
+    With no such route the flow stays in the VNet and the walk ends at its
+    edge."""
+    asked = {"protocol": "tcp", "port": 22}
+    tracer = _azure_hub_tracer(through_firewall=True)
+    source, picked = tracer.graph_of[(1, "d:BR")], tracer.graph_of[(1, "d:BR2")]
+    result = tracer.trace("10.1.10.5", "10.230.2.5", source_node=source, destination_node=picked, **asked)
+
+    assert result["verdict"] == "unknown", result["summary"]
+    assert "Several networks use this address range" not in result["summary"]
+    hub = result["request"]["hops"][-1]
+    assert tracer.label(hub["node"]) == "hub-vnet"
+    routed = [found for found in hub["items"] if found["stage"] == "route"]
+    assert [found["status"] for found in routed] == ["unknown"], routed
+    assert "mgmt-via-firewall (Virtual appliance 10.230.1.4) hands it to Azure Firewall azfw-hub." in routed[0]["text"]
+
+    kept = _azure_hub_tracer(through_firewall=False)
+    stays = kept.trace("10.1.10.5", "10.230.2.5", source_node=source, destination_node=picked, **asked)
+    assert stays["verdict"] == "unreachable", stays["summary"]
+    assert "Several networks use this address range: traffic to 10.230.2.5 reaches" in stays["summary"]
+    assert "not Branch 02 MX (Branch 02), the destination asked about." in stays["summary"]
+    listed = stays["request"]["hops"][-1]["items"]
+    assert [(found["stage"], found["status"], found["where"]) for found in listed] == [
+        ("route", "blocked", "Destination")
+    ], listed
