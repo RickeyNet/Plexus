@@ -123,6 +123,9 @@ def test_classic_ios_image_gets_its_release_from_the_name(image_client, monkeypa
 
     assert upload("c2960x-universalk9-tar.152-7.E8.tar")["version"] == "15.2(7)E8"
     assert upload("cat9k_iosxe.17.15.05.SPA.bin")["version"] == "17.15.05"
+    # IOS XE 3.x names its own release first, then the IOS one.
+    assert upload("cat3k_caa-universalk9.SPA.03.06.06E.152-2.E6.bin")["version"] == "03.06.06"
+    assert upload("cat3k_caa-universalk9.SPA.03.03.05SE.150-1.EZ5.bin")["version"] == "03.03.05"
     assert upload("custom.bin")["version"] == ""
 
     # A row stored before the name could be read, with no version.

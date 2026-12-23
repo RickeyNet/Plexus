@@ -28,8 +28,9 @@ from netcontrol.drivers.show_version import parse_show_version
 # name spells it (``.152-7.E8.bin``).
 _RELEASE = re.compile(r"(\d+)\.(\d+)\((\d+)([a-z]?)\)([A-Z]+)(\d*)([a-z]?)")
 _IMAGE_RELEASE = re.compile(r"\.(\d{2})(\d)-(\d+[a-z]?)\.?([A-Z]+\d*[a-z]?)\.(bin|tar)$")
-# An IOS XE 3.x name carries its own dotted release before the IOS one.
-_DOTTED_RELEASE = re.compile(r"\.\d{1,2}\.\d{1,2}\.\d{1,2}[a-z]?\.")
+# An IOS XE 3.x name carries its own dotted release before the IOS one, its
+# train after a dot or not: ``.03.06.06.E.``, ``.03.06.06E.``, ``.03.06.05bE.``.
+_DOTTED_RELEASE = re.compile(r"\.\d{1,2}\.\d{1,2}\.\d{1,2}[A-Za-z]*\.")
 
 _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _IMAGE_NAME = re.compile(_NAME)

@@ -132,6 +132,10 @@ BAD_NAMES = [
     "",
     "cat9k_iosxe.17.12.04.SPA.bin",
     "cat3k_caa-universalk9.SPA.03.06.06.E.152-2.E6.bin",  # IOS XE 3.x carries an IOS release too
+    "cat3k_caa-universalk9.SPA.03.06.06E.152-2.E6.bin",
+    "cat3k_caa-universalk9.SPA.03.06.05bE.152-2.E5b.bin",
+    "cat3k_caa-universalk9.SPA.03.03.05SE.150-1.EZ5.bin",
+    "cat4500e-universalk9.SPA.03.11.03a.E.152-7.E3a.bin",
     "c2960x-universalk9-mz.latest.bin",
     f"{NEW_BIN}\nreload",
     f"{NEW_BIN}\n",
