@@ -13,7 +13,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
   - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_retention_latest_rows.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_ipam_allocate.py`, `tests/test_retention_latest_rows.py`
 
 ## `tls_certificates`
 
@@ -32,7 +32,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/tls_certificates.py:list_certificates` uses `list_tls_certificates` · `GET /api/monitoring/certificates` ← `api/certificates.ts:useCertificates`
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `delete_scanned_certificates_except`, `get_tls_certificate`, `mark_certificate_missing`, `upsert_scanned_certificate`
   - `netcontrol/routes/tls_certificates.py:update_manual` uses `get_tls_certificate`, `set_tls_certificate_alert_state`, `update_manual_certificate` · `PUT /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useSaveManualCertificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`, `tests/test_retention_latest_rows.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`, `tests/test_ipam_allocate.py`, `tests/test_retention_latest_rows.py`
 
 ## `tool_history`
 

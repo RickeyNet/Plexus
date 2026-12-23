@@ -1320,6 +1320,7 @@ class AddressAdapter(Adapter):
                 dns_name=plan["dns_name"],
                 description=plan["description"],
                 prefix_subnet=plan["prefix"],
+                updated_by=ctx.user,
             )
 
 

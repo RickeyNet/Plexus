@@ -20,7 +20,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `audit_rule_overrides`: created in 0042_add_audit_report_tables
 - `audit_runs`: created in 0042_add_audit_report_tables
 - `audit_schedules`: created in 0043_add_audit_schedules
-- `auth_settings`: created in base schema; used by db/users
+- `auth_settings`: created in base schema; used by db/meraki, db/users
 - `autonomous_systems`: created in 0101_add_routing; used by db/routing
 - `availability_transitions`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
 - `baseline_alert_rules`: created in base schema; used by db/baselines
@@ -129,7 +129,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_dependencies`: created in base schema, 0159_down_root_cause; used by db/host_dependencies
 - `host_graphs`: created in base schema; used by db/graphs
 - `host_health_transitions`: created in base schema, 0222_host_health_transitions; used by db/host_health
-- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/discovery_crawl, db/flows, db/inventory
+- `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/discovery_crawl, db/flows, db/inventory, db/ipam
 - `host_poller_assignments`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
 - `host_skipped_interfaces`: created in base schema, 0210_interface_choices; used by db/metrics
 - `host_statuses`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle, db/inventory
@@ -325,12 +325,12 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `vendor_alert_feeds`: created in 0132_add_vendor_alerts; used by db/vendor_alerts
 - `vendor_alerts`: created in 0132_add_vendor_alerts; used by db/monitoring, db/vendor_alerts
 - `vendor_oid_registry`: created in base schema; used by db/metrics
-- `virtual_machines`: created in 0100_add_virtualization; used by db/virtualization
+- `virtual_machines`: created in 0100_add_virtualization; used by db/ipam, db/virtualization
 - `vlan_definitions`: created in 0042_add_audit_report_tables; used by db/network_objects, db/topology
 - `vlan_groups`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects
 - `vlans`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam_model, db/network_objects, db/virtualization
-- `vm_interface_addresses`: created in 0100_add_virtualization; used by db/virtualization
-- `vm_interfaces`: created in 0100_add_virtualization; used by db/virtualization
+- `vm_interface_addresses`: created in 0100_add_virtualization; used by db/ipam, db/virtualization
+- `vm_interfaces`: created in 0100_add_virtualization; used by db/ipam, db/virtualization
 - `vrf_route_targets`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam, db/ipam_model, db/network_objects, db/routing, db/virtualization
 - `webhook_deliveries`: created in 0092_add_webhooks; used by db/webhooks

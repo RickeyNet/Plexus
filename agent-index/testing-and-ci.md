@@ -56,7 +56,7 @@ each other's databases mid-test (masses of asyncpg errors).
 | `tests/snmp_health_fakes.py` | Fake SNMP `Agent`, `poll`, `add_host`, `res`, `evaluate`, `open_alerts` (poll health/alerts) |
 | `tests/ldap_fakes.py`, `tests/oidc_fake.py`, `tests/saml_fake.py` | Fake python-ldap module, OIDC provider, SAML IdP (no network) |
 | `tests/shell_harness.py` | `bash_path()`, `write_script()`: run `deploy/*.sh` on Linux and Windows |
-| `tests/xlsx_reader.py` | `sheets(payload)`: read an exported XLSX into rows |
+| `tests/xlsx_reader.py` | `sheets()`: exported XLSX rows; `banding()`: row shading |
 
 ### Finding the tests that cover a module
 

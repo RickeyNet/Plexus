@@ -295,3 +295,23 @@ async def test_infoblox_sends_the_network_view_and_applies_within():
     assert "within" not in network_params
     assert [p["subnet"] for p in snapshot["prefixes"]] == ["198.51.100.0/24"]
     assert [a["address"] for a in snapshot["allocations"]] == ["198.51.100.10"]
+
+
+@pytest.mark.asyncio
+async def test_infoblox_leaves_out_addresses_whose_status_is_unused():
+    base = "https://gm.example.com/wapi/v2.12"
+    fetch = _Recorder(
+        {
+            "/network": [{"_ref": "network/1", "network": "192.0.2.0/24"}],
+            "/ipv4address": [
+                {"ip_address": "192.0.2.10", "status": "USED", "names": ["core-sw1.example.com"]},
+                {"ip_address": "192.0.2.11", "status": "UNUSED", "names": []},
+                {"ip_address": "192.0.2.12", "status": "unused"},
+                {"ip_address": "192.0.2.13"},
+            ],
+        }
+    )
+    snapshot = await collect_ipam_snapshot(_source("infoblox", "", base), {"token": "t"}, fetch_json=fetch)
+    # A free address is no allocation; a row with no status is kept, as before.
+    assert [a["address"] for a in snapshot["allocations"]] == ["192.0.2.10", "192.0.2.13"]
+    assert snapshot["allocations"][0]["status"] == "USED"

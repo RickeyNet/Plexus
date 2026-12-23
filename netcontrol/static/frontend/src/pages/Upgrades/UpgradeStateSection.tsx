@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
-import { upgradeBackupDownloadUrl, useUpgradeDeviceState } from '@/api/upgrades';
+import { configBackupDownloadUrl } from '@/api/configuration';
+import { useUpgradeDeviceState, type UpgradeDeviceState } from '@/api/upgrades';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
@@ -34,24 +35,32 @@ export function UpgradeStateSection({ campaignId, deviceId }: { campaignId: numb
               Committed over a failed comparison by {state.override.by}: {state.override.reason}
             </Muted>
           )}
-          <Muted>
-            Config backups:{' '}
-            {[
-              ['before', state.before_backup],
-              ['after', state.after_backup],
-            ]
-              .filter((row): row is [string, string] => !!row[1])
-              .map(([label, file], i) => (
-                <span key={label}>
-                  {i > 0 && ', '}
-                  <a href={upgradeBackupDownloadUrl(file)}>{label}</a>
-                </span>
-              ))}
-            {!state.before_backup && !state.after_backup && 'none linked'}
-          </Muted>
+          <ConfigBackups state={state} />
         </div>
       )}
     </div>
+  );
+}
+
+function ConfigBackups({ state }: { state: UpgradeDeviceState }) {
+  const links = [
+    ['before', state.before_backup_id],
+    ['after', state.after_backup_id],
+  ].filter((row): row is [string, number] => row[1] !== null);
+  if (!links.length && state.hosts.some((host) => host.host_id === null)) {
+    return <Muted>No config backup: this device is not in the inventory</Muted>;
+  }
+  return (
+    <Muted>
+      Config backups:{' '}
+      {links.map(([label, id], i) => (
+        <span key={label}>
+          {i > 0 && ', '}
+          <a href={configBackupDownloadUrl(id)}>{label}</a>
+        </span>
+      ))}
+      {!links.length && 'none linked'}
+    </Muted>
   );
 }
 

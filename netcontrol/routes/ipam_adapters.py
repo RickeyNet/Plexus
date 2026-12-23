@@ -442,7 +442,9 @@ async def _collect_infoblox(source: dict, auth_config: dict, fetch_json, scope: 
     allocation_rows: list[dict] = []
     for item in _coerce_list(address_payload):
         raw = str(item.get("ip_address") or "").strip()
-        if not raw or raw.startswith("UNUSED"):
+        # WAPI lists every address of a network; a free one has status UNUSED
+        # (ip_address is always the address itself, never that word).
+        if not raw or str(item.get("status") or "").strip().upper() == "UNUSED":
             continue
         address = _normalize_address(raw)
         prefix_subnet = ""
