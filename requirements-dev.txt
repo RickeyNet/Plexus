@@ -12,11 +12,11 @@ pytest-xdist==3.9.0
 # Test-only: reads the workbooks the app writes, to prove a spreadsheet
 # program opens them without a repair prompt (tests/test_ipam_export.py).
 openpyxl==3.1.5
-ruff==0.17.7
-mypy==2.4.1
+ruff==0.17.8
+mypy==2.5.0
 pre-commit==4.7.0
 types-requests==2.33.0.20261030
 pip-audit==2.10.1
 bandit==1.9.4
 # Lock-file generator: `uv pip compile --universal --generate-hashes` (see DEVSETUP.md "Updating dependencies").
-uv>=0.13.15,<1
+uv>=0.14.0,<1
