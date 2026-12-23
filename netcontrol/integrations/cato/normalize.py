@@ -100,11 +100,10 @@ Defined" or "User Defined" decides the rule when only one rule that may
 apply has that mode. A report never overrides a rule decided from the
 configuration; one that disagrees is a plain note. "Route all
 to Cato except" keeps the default route into the PoP and sends the
-exceptions' addresses out directly; "route only selected" sends
-those addresses to the PoP and the default route out directly. A
-destination's addresses are its global IP ranges and any address, subnet or
-IP range given in place (``ip``, ``subnet``, ``ipRange``: fields the query
-does not ask for, read when a payload carries them). What routes
+exceptions' global IP ranges out directly; "route only selected" sends
+those ranges to the PoP and the default route out directly (a destination
+names addresses only as global IP ranges: Cato's schema gives it no address,
+subnet or IP range of its own). What routes
 cannot say (domain, FQDN and application destinations, web-only coverage, a
 user-defined file, an undetermined rule, the policy not collected) is a
 "Route table (...)" note, so a lookup only the default route answers is
@@ -1502,38 +1501,14 @@ def _report_disagrees(report: dict | None, item: dict) -> bool:
     return modes is not None and _split_mode(item) not in modes
 
 
-def _split_literals(destination: dict) -> tuple[list[tuple[str, list[str]]], list[str]]:
-    """``(found, unreadable)`` of the addresses a Split Tunnel rule's
-    destination gives in place (``ip``, ``subnet``, ``ipRange``): each as its
-    text with its CIDRs, and the texts of those that are no address. An IP
-    range is a ``{from, to}`` object or ``from-to`` text."""
-    found: list[tuple[str, list[str]]] = []
-    unreadable: list[str] = []
-    values = [("address", v) for v in _items_of(destination.get("ip"))]
-    values += [("subnet", v) for v in _items_of(destination.get("subnet"))]
-    values += [("range", _span(v) if isinstance(v, dict) else v) for v in _items_of(destination.get("ipRange"))]
-    for word, value in values:
-        text = _text(value).strip()
-        cidrs = _global_range_cidrs({"ipRange": text})
-        if cidrs:
-            found.append((text, cidrs))
-        else:
-            unreadable.append(f"{word} {text}")
-    return found, unreadable
-
-
 def _split_destinations(item: dict, book: AddressBook) -> tuple[list[tuple[str, list[str]]], list[str], list[str]]:
     """``(ranges, unresolved, other)`` of a Split Tunnel rule's destinations:
-    what resolves to addresses, each with its CIDRs (an address, subnet or
-    IP range given in place, then its global IP ranges); the address-typed
-    ones Plexus cannot resolve, as text (a global IP range not collected or
-    with a name several share, a value that is no address); and what is no
-    address (applications, domains, FQDNs)."""
+    its global IP ranges with their CIDRs; those Plexus cannot resolve, as
+    text (not collected, or a name several share); and what is no address
+    (applications, domains, FQDNs)."""
     destination = _obj(item.get("destination"))
-    literals, unreadable = _split_literals(destination)
     ranges, missing = _global_ranges(destination.get("globalIpRange"), book)
-    ranges = literals + ranges
-    unresolved = unreadable + [f"global IP range {name}" for name in missing]
+    unresolved = [f"global IP range {name}" for name in missing]
     other = [f"application {_ref_name(a)}" for a in _items_of(destination.get("application"))]
     other += [f"domain {_text(d)}" for d in _items_of(destination.get("domain")) if _text(d)]
     other += [f"FQDN {_text(f)}" for f in _items_of(destination.get("fqdn")) if _text(f)]
@@ -1610,10 +1585,8 @@ def split_tunnel_of(payload: Any, book: AddressBook) -> list[dict] | None:
     destinations to Cato), ``off``, ``user`` (a file the user uploads) or
     ``""`` for an action Plexus does not know; ``applies_to`` is who the rule
     is for, as text; ``cidrs`` are the destinations that resolved to
-    addresses (an address, subnet or IP range given in place, a global IP
-    range); ``unresolved`` names the destinations that are no address
-    (application, domain, FQDN) or did not resolve (a global IP range, a
-    value given in place that is no address)
+    addresses; ``unresolved`` names the destinations that are no address
+    (application, domain, FQDN) or a global IP range that did not resolve
     (empty: the CIDRs are all of them). ``[]`` when the policy is disabled or
     has no enabled rule; ``None`` when it was not read."""
     if not isinstance(payload, dict):
@@ -1651,9 +1624,7 @@ def _global_range_texts(refs: Any, book: AddressBook) -> list[str]:
 def _split_destination_texts(item: dict, book: AddressBook) -> list[str]:
     destination = _obj(item.get("destination"))
     _ranges, _unresolved, other = _split_destinations(item, book)
-    literals, unreadable = _split_literals(destination)
-    texts = [name for name, _cidrs in literals] + [f"{text} (not an address)" for text in unreadable]
-    return texts + _global_range_texts(destination.get("globalIpRange"), book) + other
+    return _global_range_texts(destination.get("globalIpRange"), book) + other
 
 
 def _split_rule_row(index: int, item: dict, book: AddressBook) -> list[Any]:
@@ -3112,9 +3083,8 @@ class _Builder:
         behind_ip: str = "",
     ) -> bool:
         """The routes and notes of the Split Tunnel rule that applies to a
-        user; whether the default route still goes to Cato. Only addresses
-        become routes (an address, subnet or IP range given in place, a
-        global IP range): a domain, FQDN or application destination, or
+        user; whether the default route still goes to Cato. Only global IP
+        ranges become routes: a domain, FQDN or application destination, or
         a web-only coverage, is a note that leaves a default-route lookup
         unknown. The direct interface carries ``behind_ip``, the public
         address the Client connects from, when it is a public one."""
