@@ -328,7 +328,7 @@ Click **Run transfer**. On each device the tool:
 | What the switch shows | Result |
 |---|---|
 | Already running the target version | Every step is marked done |
-| Running the target version, but it was never committed | Transfer is marked failed with "not committed". Run **Activate** to commit it (no reload), or run `install commit` on the switch |
+| Running the target version, but it was never committed | Transfer is marked failed with "not committed". Run **Activate**, then **Commit** with a reason (no reload), or run `install commit` on the switch |
 | An earlier install is still uncommitted (another version in state U, or a package in state D) | Transfer is marked failed with the same message Activate gives (see Appendix E). With **Commit a pending install before activating** on, when the uncommitted version is the running one, it is only a warning |
 | Image on flash, MD5 matches the server copy, `install add` artifacts present | Transfer is marked done, ready to activate |
 | Image on flash and complete, but not expanded | Transfer is marked failed. **Retry failed** finishes `install add` without re-copying the image |
@@ -370,7 +370,7 @@ On each device the tool will:
 
 > **Do not power cycle a switch that is slow to come back.** The first boot on a new release can upgrade ROMMON, CPLD and line card firmware before the switch answers on the network. Removing power in the middle of that can corrupt a supervisor or a line card. A chassis with several line cards takes longer than a fixed switch. If the wait feels too long, look at the console: it shows what the switch is doing. The tool repeats this warning in the device log when it sends the activate.
 
-If the switch already runs the target version, Activate does not reload it. When that version was never committed, the tool runs `install commit` first and marks the device done only when the commit succeeds.
+If the switch already runs the target version, Activate does not reload it. When that version was never committed (IOS-XE), for example after an activate that was interrupted, cancelled or failed after the reload, the tool does not commit it: the device waits for **Commit**, and because its state was not compared the Commit needs a reason. The device also waits for **Commit** when the install state cannot be read or the reply is not recognised, unless the switch booted in BUNDLE mode, which has nothing to commit. Commit reads the install state again and does nothing until it can.
 
 **How the activate reply is read.** The tool keeps the switch's reply to `install activate`:
 
@@ -401,8 +401,11 @@ While a device waits:
 
 - Its row shows **Waiting for Commit** and the switch's auto-abort timer as a countdown, for example "Rolls back at 14:32 (in 1 h 52 min), read at 12:40". The text turns to the warning colour under 30 minutes. Once the time has passed it says the switch has probably rolled back.
 - The rollback time is read from `show install summary` when the device is held and stored, so the wait survives a restart of Plexus. If the switch shows no time, the row shows the timer state read at the hold. Plexus does not guess a timer length.
+- **Read timer** on the row reads the timer from the switch again, after someone changed it there or when no time was shown. It changes nothing on the switch. It signs in with the campaign's credential, so only the campaign's creator or an admin can use it.
+- **Before / after** on a device whose state was compared shows what differs, and links to the configuration backups taken with the two captures (downloading one needs write access in Config Backups). A device that is not in the inventory has no backup.
 - Only **Commit** and **Check status** run on the device. Activate, Verify and the other phases refuse it with "This device is waiting for Commit; use Commit", so nothing reinstalls or commits it past its comparison.
-- **Cancel** on a waiting device marks it cancelled and logs "Not committed: the switch rolls back when its auto-abort timer runs out". Plexus sends no `install abort`.
+- Editing the campaign cannot remove a waiting device: its checkbox is locked, and it stays in the campaign even if its ad-hoc address is deleted from the list.
+- **Cancel** on a waiting device marks it cancelled and logs "Not committed: the switch rolls back when its auto-abort timer runs out". Plexus sends no `install abort`. Running **Activate** on it again while the switch still runs the uncommitted version does not commit it: it waits for **Commit** again, and the Commit needs a reason.
 
 **Commit** on one waiting device, or **Commit all waiting** in the campaign toolbar, opens a confirmation that names the devices. A device whose comparison did not pass lists its reasons, the dialog asks for an override reason of 10 to 500 characters, and the button reads **Commit anyway**. Only the campaign's creator or an admin can commit, with the campaign's credential as Activate uses it. Two clicks cannot commit the same device twice.
 

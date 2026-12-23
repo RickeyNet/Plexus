@@ -374,6 +374,8 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## routes/db/ipam.py
 
 - `create_local_ipam_allocation`: An ignored insert (address already allocated for this source in this VRF) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
+- `list_reclaimable_allocations`: They are judged by every device and sighting, in scope or not: an address in use elsewhere must not look free.
+- `_interface_addresses_in`: The addresses of `net` a device interface has (an SVI, a routed port: `interface_addresses`) in `vrf` (`_in_vrf`; `None` every VRF), of every device, in scope or not: next-IP must not hand one out, whether or not a host or allocation records it.
 - `record_ip_release`: recorded_by is intentionally not stored on release - it's an event, not a new assignment. Caller can pass via note if needed.
 
 ## routes/db/jobs.py
@@ -494,6 +496,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/DeviceDetail/interfaceTable.ts
 
 - `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
+
+## netcontrol/static/frontend/src/pages/Ipam/PrefixEditForm.tsx
+
+- `PrefixEditForm`: The values the form opened with: a reload of the record must not turn an untouched box into a change.
 
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
