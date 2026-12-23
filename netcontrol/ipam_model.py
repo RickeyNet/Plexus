@@ -29,8 +29,10 @@ from netcontrol.prefix_index import longest_prefix_match
 __all__ = [
     "DESCRIPTION_MAX",
     "GLOBAL_NAMESPACE_ID",
+    "IPAM_SUBNET_KINDS",
     "NAME_MAX",
     "NEXT_PREFIX_COUNT_MAX",
+    "OVERLAP_CHECKED_KINDS",
     "RT_DIRECTIONS",
     "aggregate_usage",
     "clean_aggregate_prefix",
@@ -46,6 +48,35 @@ __all__ = [
 
 # The Global namespace (migration 0110): the default of every namespace column.
 GLOBAL_NAMESPACE_ID = 1
+
+# The topology subnet index kinds IPAM lists: address space a platform has
+# configured on it. A Meraki VLAN, single LAN or switch SVI; the subnet of a
+# firewall interface (an FTD of a Cisco FMC, a Panorama or OPNsense
+# firewall); a Cato or Appgate network range (of a Cato site whose
+# configuration was read, only its configured ranges); a remote access VPN
+# address pool (Cato's: the ranges of its dynamic IP allocation policy); the
+# range a Meraki VLAN is advertised into the VPN as under VPN subnet
+# translation (``vpn_nat``).
+IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool", "vpn_nat")
+# The overlap check compares the listed kinds, so a new kind is in both unless
+# it is named here with the reason. Static routes and the subnets behind a VPN
+# peer are in neither: they are routes to someone else's space (a hub's summary
+# route legitimately covers its spokes' VLANs).
+# Listed, not checked:
+_LISTED_UNCHECKED_KINDS = (
+    # The subnet of a firewall interface. docs/ipam.md: listed but not checked.
+    "connected",
+)
+# Checked, not listed:
+_CHECKED_UNLISTED_KINDS = (
+    # A subnet of an AWS VPC in the subnet index. The topology listing leaves
+    # it out because it reaches IPAM as a Cloud Visibility resource; a row of
+    # this kind handed to the overview is still address space a site owns.
+    "subnet",
+)
+OVERLAP_CHECKED_KINDS = (
+    tuple(kind for kind in IPAM_SUBNET_KINDS if kind not in _LISTED_UNCHECKED_KINDS) + _CHECKED_UNLISTED_KINDS
+)
 NAME_MAX = 100
 RT_DIRECTIONS: tuple[str, ...] = ("import", "export")
 # Most free blocks one next free subnet lookup lists (the REST route and the

@@ -47,8 +47,9 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
   active page on a soft primary background. Plugin pages, Help, and every feature gate and per-user
   hidden-page rule the sidebar applies must apply here too. Dashboard and Settings have no row when
   they hold a single page.
-- **Page area**: centred, at most 1280px wide for form and dashboard pages; full width for tables,
-  maps and canvases. Background is the theme background with a faint 48px grid drawn at about 30%
+- **Page area**: centred, at most 1280px wide for form pages (Dashboards, Settings, Help,
+  Credentials); full width, inside the page's side padding, for the Dashboard (`/`), tables, maps
+  and canvases (`pageWidth` in `App.tsx`). Background is the theme background with a faint 48px grid drawn at about 30%
   of the border colour.
 - **Phone width (375px)**: the sections collapse behind one menu button, the section row scrolls
   sideways, nothing overflows the page.
@@ -59,7 +60,7 @@ below are under `netcontrol/static/frontend/src/` unless they start with a folde
 |---|---|
 | Page header | Title 30px semibold, a muted one-line summary beside it, actions on the right |
 | Dashboard header | One bar: title and the ? help button left; Updated, Refresh, Add source, the selector, Manage and the time range right (`PageHeader` `help`; the shell band is not drawn on `/`) |
-| Dashboard panels | Two columns above 900px: Site beside Device Type Health, Availability beside Response Time, Busiest Interfaces beside Top Talkers, Backups beside Recent Events; a lone panel takes the row; Needs attention, alerts, Network Health, the top five lists and Devices stay full width; one column on phones (`PanelPair`, `.dashboard-pair`) |
+| Dashboard panels | Span the full page area at every width (no 1280px limit). Two columns above 900px: Site beside Device Type Health, Availability beside Response Time, Busiest Interfaces beside Top Talkers, Backups beside Recent Events; a lone panel takes the row; Needs attention, alerts, Network Health, the top five lists and Devices stay full width; one column on phones (`PanelPair`, `.dashboard-pair`) |
 | Tabs | Text tabs on a bottom line, 2px primary underline on the active tab, 44px tall |
 | Tables | Card background, 1px border, 10px radius, header row in 12px muted semibold, 12px by 16px cells, row hover, numbers right-aligned in the mono font |
 | Cards | Card background, 1px border, 10px radius, no shadow |
@@ -116,10 +117,29 @@ unless a contrast check needs one.
    `-000002`) a route table, 3 hardware components, 2 config backups, a config drift event and a compliance
    scan result (a failing "No telnet" rule), one invented compliance profile, assignment and login, a UPS
    reading on the first and a NAS reading on the second. Other devices have none of those rows.
+   The login, Invented login, belongs to the dev admin and is the default credential. For gate rows there is
+   a second sign-in, `limited` / `invented-limited`: a user whose one access group (Invented no monitoring)
+   holds only `dashboard`, `inventory` and `topology` (`drive.py run --user limited --password
+   invented-limited`), and three more for the Monitoring gates, each in one access group: `readonly`
+   (`monitoring` without modify access), `graphs` (`graph-templates` alone of the page's features) and
+   `operator` (`monitoring` with modify access, no admin), password `invented-<name>`; the journeys are
+   in verify-plexus `features/seeded-pages.md`. One device,
+   `inv-cli-1`, has an open CPU alert and answers SSH when the backend is started with
+   `seeded_app.py backend --port <api> [--id <id>]` in place of `templates/run.py` (same UTF-8 variables and log
+   redirect; from the checkout `start` ran in): Run Show Commands on that alert's
+   page, and a Show Commands run on that device, then end with output. Every other device fails to connect.
    It also holds one row each for IPAM (an invented source with subnets `198.51.100.0/24` and `203.0.113.0/24`
-   and a DHCP scope on the first), Software (the first loaded router, model Invented-48 and version 15.2(1), with one open match of advisory INV-2026-0001), Sync
-   (a connection and a job), Changes (a risk analysis and a deployment), Delegator (a playbook and a queued
-   job) and Lab (an environment with device `inv-lab-1`).
+   and a DHCP server, Invented DHCP, off, with a scope and a lease on the first, all in the page's DHCP Servers
+   card), Monitoring > Capacity (a DHCP pool, Invented users, on `198.51.100.0/24`: its own rows, listed on
+   that tab and not on the IPAM page), Software (the first loaded router, model Invented-48 and version 15.2(1), with one open match of advisory INV-2026-0001), Sync
+   (a connection and a job), Changes (a risk analysis and a deployment), Delegator (a playbook and a finished
+   job, status success, so the app's job queue never runs it) and Lab (an environment with device `inv-lab-1`).
+   Some of these rows are not on the page's first view. On Changes the risk analysis (of `load-rtr-000001`)
+   is on the Risk Analysis tab and the deployment, Invented NTP change, on the Deployments tab
+   (`/change-management/deployments`). Lab shows "Select an environment" and no device until the
+   environment, Invented lab, is clicked in the list on the left; the selection is not in the URL. The Sync
+   connection is on the Connections tab and the Delegator playbook on the Tasks tab. The journeys in
+   `.claude/skills/verify-plexus/features/seeded-pages.md` open every one of them: run them first.
 2. Open every tab of the page in the Astral and Light themes at 1280px and 375px.
    Use `drive.py run --viewport 375x812`: it applies device-size emulation, because the
    headless window alone stops at about 496px. Confirm `innerWidth` reads 375.

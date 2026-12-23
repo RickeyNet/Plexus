@@ -57,6 +57,7 @@ __all__ = [
     "get_upgrade_device",
     "update_upgrade_device",
     "claim_upgrade_device_commit",
+    "set_upgrade_commit_timer",
     "reset_interrupted_upgrade_commits",
     "add_upgrade_event",
     "add_upgrade_events",
@@ -419,7 +420,10 @@ async def delete_upgrade_campaign(campaign_id):
 
 
 async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
-    """Delete a campaign's non-running devices, except those in ``keep_ips``.
+    """Delete a campaign's idle devices, except those in ``keep_ips``.
+
+    A device with a phase running, or waiting for Commit (``awaiting_commit``,
+    ``committing``), is never deleted: its row holds what Commit needs.
 
     Kept rows retain their per-phase status and event history (events
     cascade-delete with the device row), so a campaign edit passes the IPs
@@ -431,7 +435,7 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
     try:
         await db.execute(
             "DELETE FROM upgrade_devices WHERE campaign_id = ? "
-            "AND COALESCE(phase, 'pending') != 'running' "
+            "AND COALESCE(phase, 'pending') NOT IN ('running', 'awaiting_commit', 'committing') "
             "AND COALESCE(prestage_status, 'pending') != 'running' "
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
@@ -679,6 +683,26 @@ async def claim_upgrade_device_commit(device_id: int) -> bool:
         cursor = await db.execute(
             "UPDATE upgrade_devices SET phase = 'committing' WHERE id = ? AND phase = 'awaiting_commit'",
             (device_id,),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def set_upgrade_commit_timer(
+    device_id: int, commit_deadline: str | None, phase_detail: str, read_at: str
+) -> bool:
+    """Store a fresh read of a held device's auto-abort timer. ``read_at``
+    goes to ``held_at``, which the held row shows as when the timer was read.
+    ``False`` when the device no longer waits for Commit: a Commit that
+    started meanwhile keeps its own state."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE upgrade_devices SET commit_deadline = ?, phase_detail = ?, held_at = ? "
+            "WHERE id = ? AND phase = 'awaiting_commit'",
+            (commit_deadline, phase_detail, read_at, device_id),
         )
         await db.commit()
         return (cursor.rowcount or 0) == 1

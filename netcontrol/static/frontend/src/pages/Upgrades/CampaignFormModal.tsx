@@ -18,7 +18,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
 
-import { deviceSupport, holdBeforeCommit, imagesForDevices } from './helpers';
+import { deviceSupport, holdBeforeCommit, imagesForDevices, isLockedInEdit } from './helpers';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -165,15 +165,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     const set = new Set<string>();
     if (!existing) return set;
     for (const d of existing.devices) {
-      if (
-        d.phase === 'running' ||
-        d.prestage_status === 'running' ||
-        d.transfer_status === 'running' ||
-        d.activate_status === 'running' ||
-        d.verify_status === 'running'
-      ) {
-        set.add(d.ip_address);
-      }
+      if (isLockedInEdit(d)) set.add(d.ip_address);
     }
     return set;
   }, [existing]);
@@ -525,8 +517,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
             </legend>
             {lockedIps.size > 0 && (
               <p style={{ fontSize: '0.85em', color: 'var(--warning)', marginTop: 0 }}>
-                {lockedIps.size} device(s) are currently running and cannot be
-                removed.
+                {lockedIps.size} device(s) are running or waiting for Commit and
+                cannot be removed.
               </p>
             )}
             <div style={{ maxHeight: 250, overflowY: 'auto' }}>
@@ -583,7 +575,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                             )}
                             {locked && (
                               <span style={{ fontSize: '0.75em', opacity: 0.6 }}>
-                                (in progress)
+                                (running or waiting for Commit)
                               </span>
                             )}
                           </label>

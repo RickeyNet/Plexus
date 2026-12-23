@@ -45,33 +45,34 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/compliance.py` (7): `_require_assignment`, `_run_compliance_check_once`, `bulk_create_compliance_assignments` (+4)
   - `netcontrol/routes/config_backups.py` (7): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+4)
   - (+43 files)
-- Routes (60): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+54)
-- Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+283)
+- Routes (59): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+53)
+- Requested by (52): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+46)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+288)
 
 ## `ipam_allocations`
 
 - Created in: base schema, 0018_add_ipam_sync_tables
-- Queries (14):
-  - `routes/db/ipam.py` (13): `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_local_ipam_allocation` (+10)
+- Queries (15):
+  - `routes/db/ipam.py` (14): `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_local_ipam_allocation` (+11)
   - `routes/db/organization.py`: `set_allocation_tenant`
-- Callers (32 in 13 files):
+- Callers (34 in 14 files):
   - `netcontrol/app.py`: `_ipam_sync_pass`
   - `netcontrol/bulk_import.py`: `AddressAdapter.apply`, `AddressAdapter.load`
   - `netcontrol/chatops/commands.py`: `_ip`
   - `netcontrol/data_validation.py`: `_objects`
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`
   - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
+  - `netcontrol/routes/dhcp.py`: `_readable_records`
   - `netcontrol/routes/export_templates.py`: `_addresses`
-  - `netcontrol/routes/ipam.py` (15): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+12)
+  - `netcontrol/routes/ipam.py` (16): `allocate_ip_api`, `commit_allocation_api`, `create_ipam_allocation_api` (+13)
   - `netcontrol/routes/ipam_push.py`: `push_inventory_host_allocation`
   - `netcontrol/routes/ipam_reconciliation.py`: `resolve_diff`, `run_reconciliation`
   - `netcontrol/routes/opnsense_collection.py`: `_names_source`, `store_names`
   - `netcontrol/routes/topology.py`: `_build_topology`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_ip_addresses`
-- Routes (13): `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `DELETE /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/sources` (+7)
-- Requested by (10): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+4)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_organization.py` (+21)
+- Routes (13): `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `DELETE /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/prefixes/{prefix_id}`, `GET /api/ipam/sources` (+7)
+- Requested by (13): `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+7)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_ipam_allocate.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_history.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+23)
 
 ## `ipam_ip_history`
 
@@ -85,7 +86,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `prune_ip_history`
   - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_ipam_history_report_data`
   - `netcontrol/routes/reporting.py:export_ipam_history_csv` uses `generate_ipam_history_report_data` · `GET /api/reports/export/ipam_history`
-- Candidate tests: `tests/test_ipam_history.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reporting.py`, `tests/test_network_objects_db.py`
+- Candidate tests: `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reporting.py` (+1)
 
 ## `ipam_namespaces`
 
@@ -106,21 +107,22 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/network_objects.py:update_vrf` uses `get_vrf` · `PUT /api/ipam/vrfs/{vrf_id}` ← `api/networkObjects.ts:useUpdateVrf` (used by `pages/Ipam/NetworkObjectModals.tsx`)
   - `netcontrol/routes/routing.py:_instance_values` uses `get_vrf`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._load_vrfs` uses `list_vrfs`
-- Candidate tests: `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_db.py`, `tests/test_batched_writes.py`, `tests/test_ipam_allocate.py` (+7)
+- Candidate tests: `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_db.py`, `tests/test_batched_writes.py`, `tests/test_ipam_allocate.py` (+8)
 
 ## `ipam_pending_allocations`
 
 - Created in: base schema, 0026_add_ipam_pending_allocations
 - Queries (8):
   - `routes/db/ipam.py`: `_pending_addresses`, `allocate_next_ip`, `capture_subnet_utilization`, `expire_stale_pending_allocations`, `get_pending_allocation`, `list_pending_allocations`, `snapshot_subnet_utilization`, `update_pending_allocation_state`
-- Callers (6):
+- Callers (7):
   - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
-  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate`
-  - `netcontrol/routes/ipam.py:commit_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/commit`
-  - `netcontrol/routes/ipam.py:list_pending_allocations_api` uses `list_pending_allocations` · `GET /api/ipam/allocate/pending`
-  - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release`
+  - `netcontrol/routes/ipam.py:allocate_ip_api` uses `allocate_next_ip` · `POST /api/ipam/allocate` ← `api/ipam.ts:useTakeNextIp` (used by `pages/Ipam/TakeNextIp.tsx`)
+  - `netcontrol/routes/ipam.py:commit_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/commit` ← `api/ipam.ts:useCommitNextIp` (used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`)
+  - `netcontrol/routes/ipam.py:list_pending_allocations_api` uses `list_pending_allocations` · `GET /api/ipam/allocate/pending` ← `api/ipam.ts:usePendingNextIps` (used by `pages/Ipam/NextIp.tsx`)
+  - `netcontrol/routes/ipam.py:release_allocation_api` uses `get_pending_allocation`, `update_pending_allocation_state` · `POST /api/ipam/allocate/{allocation_id}/release` ← `api/ipam.ts:useReleaseNextIp` (used by `pages/Ipam/NextIp.tsx`, `pages/Ipam/TakeNextIp.tsx`)
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot` (used by `pages/Ipam/UtilizationTrend.tsx`)
-- Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_reporting.py` (+1)
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `expire_stale_pending_allocations`
+- Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_snapshot.py`, `tests/test_hot_handler_json_path.py` (+1)
 
 ## `ipam_prefixes`
 
@@ -131,16 +133,16 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/network_objects.py` (4): `_scoped_vrf_counts`, `get_vrf`, `get_vrf_detail` (+1)
   - `routes/db/organization.py`: `set_prefix_tenant`
 - Callers (49 in 16 files):
-  - `netcontrol/routes/ipam.py` (14): `_read_overview`, `allocate_ip_api`, `define_local_prefix` (+11)
+  - `netcontrol/routes/ipam.py` (14): `allocate_ip_api`, `define_local_prefix`, `delete_ipam_prefix_api` (+11)
   - `netcontrol/routes/ipam_model.py` (6): `get_aggregate`, `get_namespace`, `get_vrf_route_targets` (+3)
   - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.apply` (+2)
   - `netcontrol/routes/network_objects.py` (4): `delete_vrf`, `get_vrf`, `list_vrfs` (+1)
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_ipam_utilization_csv`, `export_ipam_utilization_pdf`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_prefixes`, `PlexusAdapter._load_vrfs`
   - (+10 files)
-- Routes (22): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}` (+16)
-- Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+8)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+29)
+- Routes (21): `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}`, `PATCH /api/ipam/prefixes/{prefix_id}` (+15)
+- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamPrefix`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+10)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_ipam_allocate.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py` (+30)
 
 ## `ipam_reach_rules`
 
@@ -148,20 +150,9 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Queries (5):
   - `routes/db/ipam_reach.py`: `create_ipam_reach_rule`, `delete_ipam_reach_rule`, `get_ipam_reach_rule`, `list_ipam_reach_rules`, `update_ipam_reach_rule`
 - Callers (5):
-  - `netcontrol/routes/ipam.py:_read_overview` uses `list_ipam_reach_rules`
+  - `netcontrol/routes/ipam.py:read_overview` uses `list_ipam_reach_rules`
   - `netcontrol/routes/ipam_model.py:create_reach_rule` uses `create_ipam_reach_rule` · `POST /api/ipam/reach-rules` ← `api/ipamReach.ts:useCreateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
   - `netcontrol/routes/ipam_model.py:delete_reach_rule` uses `delete_ipam_reach_rule` · `DELETE /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useDeleteReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
   - `netcontrol/routes/ipam_model.py:list_reach_rules` uses `list_ipam_reach_rules` · `GET /api/ipam/reach-rules` ← `api/ipamReach.ts:useReachRules` (used by `pages/Ipam/ReachRulesTab.tsx`)
   - `netcontrol/routes/ipam_model.py:update_reach_rule` uses `get_ipam_reach_rule`, `update_ipam_reach_rule` · `PUT /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useUpdateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
 - Candidate tests: `tests/test_ipam_reach_rules.py`
-
-## `ipam_reconciliation_diffs`
-
-- Created in: base schema, 0023_add_ipam_reconciliation
-- Queries (4):
-  - `routes/db/ipam.py`: `get_reconciliation_diff`, `insert_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`
-- Callers (3):
-  - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`)
-  - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
-  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `insert_reconciliation_diff`
-- Candidate tests: `tests/test_ipam_reconciliation.py`

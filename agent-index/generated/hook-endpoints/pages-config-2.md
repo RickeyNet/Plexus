@@ -18,7 +18,7 @@ Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `sr
 - `useLatestConfigBackupsPerHost`: `GET /api/config-backups/latest-per-host` → `netcontrol/routes/config_backups.py:list_latest_config_backups_per_host` · used by `pages/Configuration/DevicesView.tsx`, `pages/Dashboard/BackupStatusPanel.tsx`, `pages/Dashboard/CriticalIssuesBanner.tsx`
 - `useConfigBackupDetail`: `GET /api/config-backups/{id}` → `netcontrol/routes/config_backups.py:get_config_backup_detail` · used by `pages/Configuration/BackupModal.tsx`, `pages/Topology/HostDataTabs.tsx`
 - `useConfigBackupDiff`: `GET /api/config-backups/{id}/diff` → `netcontrol/routes/config_backups.py:get_config_backup_diff` · used by `pages/Configuration/BackupModal.tsx`
-- `configBackupDownloadUrl`: `/api/config-backups/{id}/download` (link) → `netcontrol/routes/config_backups.py:download_config_backup` · used by `pages/Configuration/BackupsTab.tsx`
+- `configBackupDownloadUrl`: `/api/config-backups/{id}/download` (link) → `netcontrol/routes/config_backups.py:download_config_backup` · used by `pages/Configuration/BackupsTab.tsx`, `pages/Upgrades/UpgradeStateSection.tsx`
 - `configBackupBulkDownloadUrl`: `/api/config-backups/download` (link) → `netcontrol/routes/config_backups.py:download_config_backups_bulk` · used by `pages/Configuration/BackupsTab.tsx`
 - `useUpdateDriftEventStatus`: `PUT /api/config-drift/events/{id}/status` → `netcontrol/routes/config_drift.py:update_config_drift_event_status` · used by `pages/Configuration/DriftTab.tsx`
 - `useBulkAcceptDriftEvents`: `POST /api/config-drift/events/bulk-accept` → `netcontrol/routes/config_drift.py:bulk_accept_drift_events` · used by `pages/Configuration/DriftTab.tsx`

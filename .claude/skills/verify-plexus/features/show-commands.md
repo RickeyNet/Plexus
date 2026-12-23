@@ -17,8 +17,10 @@ backend `netcontrol/routes/command_runs.py`.
 
 ## A device to answer
 
-The demo hosts do not answer SSH, so every device ends as failed. To prove
-output and comparison, in your scratch folder:
+The demo hosts do not answer SSH, so every device ends as failed. A sweep
+database has one that does, with a fixed answer: `inv-cli-1`, when the
+backend runs through `seeded_app.py backend --port <api>` (its docstring). To prove
+output and comparison (the answer must change between runs), in your scratch folder:
 
 1. A small `paramiko` server on a free loopback port that accepts any
    password, prints a `demo-sw#` prompt, answers `show ip interface brief`

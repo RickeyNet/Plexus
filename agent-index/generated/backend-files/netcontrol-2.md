@@ -6,6 +6,9 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `syslog_tls.py`: The server certificate of the syslog TLS receiver (RFC 5425) and the CA that signs device client certificates (mutual TLS).
+- `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
+- `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.
 - `telemetry.py`: Shared logging, redaction, and lightweight metrics helpers for Plexus.
 - `telemetry_receiver.py`: Streaming telemetry receiver: model-driven telemetry dialed out by devices.
 - `tls_pem.py`: TLS certificate helpers shared by the features that hold or read one.

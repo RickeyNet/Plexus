@@ -31,7 +31,8 @@ export interface ReachRule {
   updated_at: string;
 }
 
-/** A site of the latest Topology collections a rule may name. */
+/** A site of the latest Topology collections, or a cloud network (`site_key`
+ * starting `cloud:`, `org_name` its account), a rule may name. */
 export interface ReachSite {
   site_key: string;
   label: string;
