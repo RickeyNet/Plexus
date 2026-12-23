@@ -652,6 +652,18 @@ def test_epld_commands_take_an_epld_image_or_an_nxos_image_that_holds_one():
             DRIVER.upgrade_epld_command(f"bootflash:{name}")
 
 
+def test_epld_image_names():
+    assert DRIVER.upgrade_epld_image_version("n9000-epld.10.5.2.F.img") == "10.5(2)"
+    assert DRIVER.upgrade_epld_image_version(IMAGE) is None
+    assert DRIVER.upgrade_image_holds_epld(IMAGE) and DRIVER.upgrade_image_holds_epld("nxos64-cs.10.5.3.F.bin")
+    assert not DRIVER.upgrade_image_holds_epld("nxos64-cs.10.5.2.F.bin")
+    path = "bootflash:n9000-epld.10.5.2.F.img"
+    assert DRIVER.upgrade_epld_checksum_show_command(path) == f"show file {path} md5sum"
+    assert DRIVER.show_commands.allows(DRIVER.upgrade_epld_checksum_show_command(path))
+    with pytest.raises(DriverInputError):
+        DRIVER.upgrade_epld_checksum_show_command(path + " ; reload")
+
+
 def test_epld_tables():
     impact = DRIVER.parse_epld_impact(_epld())
     assert impact["unread"] == []
@@ -698,7 +710,7 @@ def test_epld_result_and_versions():
     table = "Module        Type  Upgrade-Result\n------  ------------------  --------------\n"
     assert DRIVER.parse_epld_result_problem(table + "     1           SUP         Success\n") == ""
     assert "module 1: Failed" in DRIVER.parse_epld_result_problem(table + "     1           SUP         Failed\n")
-    assert "no EPLD upgrade result" in DRIVER.parse_epld_result_problem("")
+    assert DRIVER.parse_epld_result_problem("") == ""  # cut off before it: the versions decide
     assert DRIVER.upgrade_epld_version_show_command(1) == "show version module 1 epld"
     text = "EPLD Device                     Version\n---------------------------------------\nMI FPGA                         0x5\n"
     assert DRIVER.parse_epld_versions(text) == {"MI FPGA": "0x5"}
@@ -814,7 +826,9 @@ def test_a_vpc_pair_is_named_the_same_by_both_peers():
         "peer": "00005e005312",
         "primary": True,  # the role it has now, not the one it was given
         "problems": [],
+        "up": [],
     }
+    assert _pair(brief=VPC_BRIEF.replace("down   success", "up     success"))["up"] == ["vpc 50"]
 
 
 @pytest.mark.parametrize(

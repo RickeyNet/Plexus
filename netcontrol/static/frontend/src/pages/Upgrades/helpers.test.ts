@@ -28,6 +28,8 @@ import {
   campaignSupportsStep,
   deviceSupport,
   imagesForDevices,
+  campaignShowsEpld,
+  isEpldImage,
 } from './helpers';
 
 describe('liveStreamStatus', () => {
@@ -327,6 +329,31 @@ describe('isLockedInEdit', () => {
     expect(isLockedInEdit({ phase: 'committing' })).toBe(true);
     expect(isLockedInEdit({ phase: 'transfer', transfer_status: 'running' })).toBe(true);
     expect(isLockedInEdit({ phase: 'verified', activate_status: 'completed' })).toBe(false);
+  });
+});
+
+describe('Upgrade EPLD', () => {
+  it('shows the step only when a device has it', () => {
+    expect(campaignShowsEpld([{ upgrade_steps: ['activate'] }, {}])).toBe(false);
+    expect(campaignShowsEpld([{ upgrade_steps: ['activate'] }, { upgrade_steps: ['activate', 'epld'] }])).toBe(true);
+  });
+
+  it('names the step, its results and a device that is done', () => {
+    expect(phaseLabel('epld')).toBe('Upgrade EPLD');
+    expect(campaignStatusLabel('epld_partial')).toBe('EPLDs partly done');
+    expect(campaignStatusLabel('epld_failed')).toBe('Upgrade EPLD failed');
+    expect(devicePhaseText({ phase: 'epld_done' })).toBe('EPLDs up to date');
+    expect(upgradeStepCopy(false).epld).toContain('reloads');
+  });
+
+  it('does not count a waiting device as done, and keeps a running one in the campaign', () => {
+    expect(phaseStatusDone('held')).toBe(false);
+    expect(isLockedInEdit({ phase: 'epld', epld_status: 'running' })).toBe(true);
+  });
+
+  it('tells an EPLD image from a software image', () => {
+    expect(isEpldImage({ platform: 'nxos_epld' })).toBe(true);
+    expect(isEpldImage({ platform: 'nxos' })).toBe(false);
   });
 });
 

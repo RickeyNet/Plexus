@@ -36,6 +36,7 @@ import {
   formatEta,
   formatScheduledTime,
   campaignShowsCpld,
+  campaignShowsEpld,
   campaignSupportsStep,
   commitWaitText,
   devicePhaseText,
@@ -74,6 +75,7 @@ interface DeviceStatusUpdate {
   activate_status?: string;
   verify_status?: string;
   cpld_status?: string;
+  epld_status?: string;
   error_message?: string | null;
 }
 
@@ -95,6 +97,7 @@ interface UpgradeEventMsg {
   activate_status?: string;
   verify_status?: string;
   cpld_status?: string;
+  epld_status?: string;
   error_message?: string | null;
   sent?: number;
   total?: number;
@@ -154,8 +157,8 @@ const WRAPPED_ERROR_STYLE: CSSProperties = {
 // the only scroll container. The full log is one click away.
 const LIVE_TAIL_LINES = 12;
 
-type ColumnPhase = 'prestage' | 'transfer' | 'activate' | 'verify' | 'cpld';
-const PHASE_COLUMNS: ColumnPhase[] = ['prestage', 'transfer', 'activate', 'verify', 'cpld'];
+type ColumnPhase = 'prestage' | 'transfer' | 'activate' | 'verify' | 'cpld' | 'epld';
+const PHASE_COLUMNS: ColumnPhase[] = ['prestage', 'transfer', 'activate', 'verify', 'cpld', 'epld'];
 
 function parseObject(value: unknown): Record<string, unknown> {
   if (typeof value === 'string') {
@@ -209,6 +212,12 @@ function statusIcon(s: string | null | undefined) {
           ✋
         </span>
       );
+    case 'held':
+      return (
+        <span title="Waiting (see the status)" style={{ color: 'var(--warning)' }}>
+          ⏸
+        </span>
+      );
     case 'waiting':
       return (
         <span title="Waiting for a confirmation (see the status)" style={{ color: 'var(--warning)' }}>
@@ -227,8 +236,9 @@ function statusIcon(s: string | null | undefined) {
 // Inline legend for the per-phase status glyphs rendered by statusIcon().
 // Waiting only occurs on APC Smart-UPS devices; Manual on a UPS, or a
 // supervisor CPLD that needs the operator's switchover; Not applicable on
-// a device the CPLD step skipped.
-function PhaseIconLegend({ ups, showCpld }: { ups: boolean; showCpld: boolean }) {
+// a device the CPLD or EPLD step skipped; Held in a campaign with NX-OS
+// switches, whose vPC peers wait for each other.
+function PhaseIconLegend({ ups, showCpld, showEpld }: { ups: boolean; showCpld: boolean; showEpld: boolean }) {
   const items: Array<[string, string]> = [
     ['completed', 'Completed'],
     ['running', 'Running'],
@@ -238,9 +248,10 @@ function PhaseIconLegend({ ups, showCpld }: { ups: boolean; showCpld: boolean })
     ['manual', 'Manual'],
     ...(ups
       ? ([['waiting', 'Waiting for Logic Reset']] as Array<[string, string]>)
-      : showCpld
+      : showCpld || showEpld
         ? ([['skipped', 'Not applicable']] as Array<[string, string]>)
         : []),
+    ...(showEpld ? ([['held', 'Waiting']] as Array<[string, string]>) : []),
   ];
   return (
     <div
@@ -555,7 +566,8 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   const steps = upgradeStepCopy(upsCampaign);
   // No CPLD column or step unless a device in the campaign has one to upgrade.
   const showCpld = campaignShowsCpld(devices, upsCampaign);
-  const tableColumns = showCpld ? PHASE_COLUMNS : PHASE_COLUMNS.filter((p) => p !== 'cpld');
+  const showEpld = campaignShowsEpld(devices);
+  const tableColumns = PHASE_COLUMNS.filter((p) => (p !== 'cpld' || showCpld) && (p !== 'epld' || showEpld));
 
   const status = campaign?.status || 'created';
   const hasActiveTask = Boolean(campaign?.is_actively_running);
@@ -598,6 +610,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
       activate: make(),
       verify: make(),
       cpld: make(),
+      epld: make(),
     };
     for (const d of devices) {
       for (const p of PHASE_COLUMNS) {
@@ -1222,11 +1235,29 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                     </button>
                   </PhaseStep>
                 )}
+
+                {showEpld && (
+                  <PhaseStep
+                    n={showCpld ? 6 : 5}
+                    title="Upgrade EPLD"
+                    desc={steps.epld}
+                    status={<StepStatus c={phaseCounts.epld} />}
+                  >
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => requestPhase('epld')}
+                      disabled={isRunning}
+                      title="Run after Verify. Asks the switch first and sends nothing where no EPLD needs it."
+                    >
+                      Upgrade EPLD
+                    </button>
+                  </PhaseStep>
+                )}
               </div>
             </div>
             </fieldset>
 
-            <PhaseIconLegend ups={upsCampaign} showCpld={showCpld} />
+            <PhaseIconLegend ups={upsCampaign} showCpld={showCpld} showEpld={showEpld} />
 
             <div className="table-scroll">
               <table

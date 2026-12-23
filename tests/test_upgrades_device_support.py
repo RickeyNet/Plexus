@@ -30,7 +30,7 @@ def test_apc_ups_has_no_commit_rollback_or_issu():
 
 
 def test_platform_that_commits_during_activate_has_no_commit_step():
-    assert upgrade_steps("cisco_nxos") == {"prestage", "transfer", "activate", "verify", "issu"}
+    assert upgrade_steps("cisco_nxos") == {"prestage", "transfer", "activate", "verify", "issu", "epld"}
 
 
 def test_classic_ios_inventory_entry_is_treated_as_the_platform_it_may_report():

@@ -17,7 +17,13 @@ from netcontrol.drivers.base import (
     flash_free_bytes,
     register_driver,
 )
-from netcontrol.drivers.nxos_tables import nxos_environment, nxos_module_rows, nxos_redundancy, nxos_vpc
+from netcontrol.drivers.nxos_tables import (
+    nxos_environment,
+    nxos_module_rows,
+    nxos_redundancy,
+    nxos_stack,
+    nxos_vpc,
+)
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.drivers.show_inventory import is_supervisor
 from netcontrol.drivers.show_version import parse_show_version
@@ -96,6 +102,11 @@ def _image_release(filename: str) -> _Release | None:
     return _release(found.groups()[1:]) if found else None
 
 
+def _epld_release(filename: str) -> _Release | None:
+    found = _EPLD_NAME.fullmatch(filename)
+    return _release(found.groups()) if found else None
+
+
 def _checked_path(path: str, *, epld: bool = False) -> str:
     """``path`` when it names an image file on the bootflash and nothing
     else. Every upgrade command is built from what this returns."""
@@ -103,7 +114,7 @@ def _checked_path(path: str, *, epld: bool = False) -> str:
     name = found.group(1) if found else ""
     release = _image_release(name)
     if epld:
-        accepted = _EPLD_NAME.fullmatch(name) is not None or (release is not None and release[:3] >= _EPLD_IN_IMAGE)
+        accepted = _epld_release(name) is not None or (release is not None and release[:3] >= _EPLD_IN_IMAGE)
     else:
         accepted = release is not None
     if not accepted:
@@ -365,6 +376,7 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     # taken for a go-ahead.
 
     image_platform = "nxos"
+    epld_image_platform = "nxos_epld"
     image_filesystem = "bootflash:"
 
     # Releases and image names
@@ -734,9 +746,21 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             "peer": peer,
             "primary": role.group(1).lower() == "primary" if role else None,
             "problems": problems,
+            "up": [name for name, state in nxos_stack(outputs.get("show vpc brief", "")).items() if state == "vpc up"],
         }
 
     # EPLD
+
+    def upgrade_epld_image_version(self, filename: str) -> str | None:
+        release = _epld_release(filename)
+        return str(release) if release else None
+
+    def upgrade_image_holds_epld(self, filename: str) -> bool:
+        release = _image_release(filename)
+        return release is not None and release[:3] >= _EPLD_IN_IMAGE
+
+    def upgrade_epld_checksum_show_command(self, file_path: str) -> str:
+        return f"show file {_checked_path(file_path, epld=True)} md5sum"
 
     def upgrade_epld_impact_show_command(self, file_path: str) -> str:
         return f"show install all impact epld {_checked_path(file_path, epld=True)}"
@@ -778,26 +802,26 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             return _other_question(line)
         if _asked_twice(output):
             return UpgradeAnswer("n", "The switch asked again after its question was answered")
+        problem = self.upgrade_epld_problem(output)
+        return UpgradeAnswer("n", problem) if problem else UpgradeAnswer("y")
+
+    def upgrade_epld_problem(self, output: str) -> str:
         impact = self.parse_epld_impact(output)
         if impact["unread"] or not impact["modules"] or not impact["versions"]:
-            return UpgradeAnswer("n", "The EPLD tables could not be read")
+            return "The EPLD tables could not be read"
         if sum(module["type"].upper() == "SUP" for module in impact["modules"]) > 1:
-            return UpgradeAnswer("n", "A chassis with two supervisors needs its EPLDs upgraded by hand, standby first")
+            return "A chassis with two supervisors needs its EPLDs upgraded by hand, standby first"
         required = {version["module"] for version in impact["versions"] if version["required"]}
         if not required:
-            return UpgradeAnswer("n", "No EPLD needs an upgrade")
+            return "No EPLD needs an upgrade"
         ready = {module["module"] for module in impact["modules"] if module["upgradable"]}
         blocked = sorted(required - ready)
-        if blocked:
-            return UpgradeAnswer("n", f"EPLD not upgradable on module {', '.join(str(module) for module in blocked)}")
-        return UpgradeAnswer("y")
+        return f"EPLD not upgradable on module {', '.join(str(module) for module in blocked)}" if blocked else ""
 
     def parse_epld_result_problem(self, output: str) -> str:
         rows, unread = _last_table(output, _EPLD_RESULT_HEADER, _EPLD_RESULT_ROW)
         failed = [f"module {module}: {result}" for module, _, result in rows if result.lower() != "success"]
-        if failed or unread:
-            return "EPLD upgrade failed on " + "; ".join(failed + unread)
-        return "" if rows else "The switch showed no EPLD upgrade result"
+        return "EPLD upgrade failed on " + "; ".join(failed + unread) if failed or unread else ""
 
     def upgrade_epld_version_show_command(self, module: int) -> str:
         return f"show version module {int(module)} epld"

@@ -1,6 +1,6 @@
 # Upgrading Cisco NX-OS with the upgrade tool
 
-Status: built, except the **Upgrade EPLD** step and the lab checks. The design calls were made by the assistant under
+Status: built, except the lab checks. The design calls were made by the assistant under
 the "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device types: `cisco_nxos`, `cisco_nxos_ssh`. It follows
@@ -243,6 +243,11 @@ and a separate EPLD image picked per model for releases through 10.5(2)F.
    check `show version module <slot> epld`. A module result other than
    `Success` fails the step.
 
+As built: the step copies its file when it is not on the switch (Transfer
+copies only the NX-OS image), a two-supervisor chassis is refused before the
+preview, and a session that closes before the result table is judged by the
+versions alone. The EPLD images are the campaign option `epld_image_map`.
+
 The `golden` form is never sent. A modular chassis with two supervisors needs
 a standby-first order with a switchover and is refused for EPLD. The step
 reloads the switch, so on a vPC pair it also follows "EPLD on a vPC pair"
@@ -391,6 +396,9 @@ on one peer at a time.
   the first reloaded. Until then it waits. No confirmation skips this wait: the
   releases match here, so the pair is expected to come back healthy.
 - A first peer that failed the step blocks the second, which is not touched.
+- The second waits in the step for up to 30 minutes (`EPLD_PAIR_WAIT`), then
+  is left `held` until the step is run again. A pair that is unhealthy before
+  the first is touched leaves the first `held` at once.
 - Each device stores its EPLD result and the vPCs that were up, so the wait
   survives a Plexus restart. A rerun that finds nothing to upgrade does not
   count as passed until the `show version module` check passes.

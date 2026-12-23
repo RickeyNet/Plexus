@@ -658,6 +658,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
 | ISSU | off | In-service upgrade. IOS-XE: dual-sup / StackWise Virtual only, and requires SSO with the standby in STANDBY HOT. NX-OS: see [Steps and commands](#steps-and-commands). Refused on unsupported platforms |
 | Skip EPLD upgrade (NX-OS) | off | From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. This adds `skip-epld` to the install, which leaves them as they are. Other platforms ignore it |
+| EPLD images (NX-OS) | none | Shown when the image library holds an EPLD image. Maps model patterns to the EPLD image that [Upgrade EPLD](#upgrade-epld) installs, for releases up to 10.5(2) |
 | Commit a pending install before activating | off | IOS-XE install mode. If the switch runs a version that was activated but never committed, run `install commit` before the activate (no reload). Only the running version is committed. Without this option the activate is refused and you close the install by hand |
 | Parallel Workers | 4 (max 8) | Devices upgraded concurrently |
 | SSH Retries | 2 | Connection retry attempts per device |
@@ -787,7 +788,7 @@ Upload the image with the name Cisco gave it. Plexus reads the release from the 
 | `nxos64-s1-dpu` | N9324C-SE1U and N9348Y2C6D-SE1U |
 | `nxos64-msx` | N9164E-NS4 |
 
-- The upload refuses an NX-OS file whose name is not an image name: a renamed image, an EPLD image (`n9000-epld...img`) or a software maintenance update. The name and the model are checked again in Transfer and Activate.
+- The upload refuses an NX-OS file whose name is not an image name: a renamed image or a software maintenance update. An EPLD image is accepted under the name Cisco gave it (`n9000-epld.10.5.2.F.img`). It is never offered as the image of a switch, only under **EPLD images** (see [Upgrade EPLD](#upgrade-epld)). The name and the model are checked again in Transfer and Activate.
 - The image library shows the release as the switch writes it (`10.6(2)`), and leaves **Model Pattern** empty. In the campaign's image map, use a part of the model as `show version` names it, for example `C93180YC`. A pattern such as `9300` does not match that model.
 - A campaign offers and uses NX-OS images for NX-OS switches only, and IOS-XE images for IOS-XE switches only. Images uploaded before Plexus told the two apart are corrected at the first start of this version.
 - The switch has to be in the inventory with one of the two device types above. An address typed into the campaign is taken as an IOS-XE switch.
@@ -801,6 +802,8 @@ Upload the image with the name Cisco gave it. Plexus reads the release from the 
 | **Activate** (outage) | Repeats the checks of the switch and the image (not the free space), reads the state, saves the configuration, installs, waits for the reload, then checks and compares. | `install all nxos bootflash:<image>`, with ` non-disruptive` for ISSU |
 | **Verify** | Checks the release, the install result, modules and supervisors again. Compares the state again when it has not passed yet. | `show version`, `show install all status`, `show module`, `show system redundancy status`, and the state reads |
 | **Check status** | Read only. Marks Transfer done when the image is on the switch, matches and is accepted, or when the switch already runs the target. It never marks Activate or Verify done. When the session drops while the switch checks the image, Transfer is marked failed: run Check status again. | The image checks of Transfer |
+
+| **Upgrade EPLD** (optional, outage) | Upgrades the EPLDs that the release left behind. See [Upgrade EPLD](#upgrade-epld). | `show install all impact epld bootflash:<file>`, `install epld bootflash:<file> module all`, `show version module <slot> epld` |
 
 There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPLD)** does not apply.
 
@@ -827,6 +830,35 @@ If Plexus restarts during the reload, run **Activate** or **Verify** again. The 
 **ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), when `show boot` or `show feature` does not say whether they are on, and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that. An ISSU that fails partway makes the switch reload, and traffic stops.
 
 **Skip EPLD upgrade (NX-OS)** adds `skip-epld` to the command.
+
+### Upgrade EPLD
+
+EPLDs are the programmable hardware of the modules. From 10.5(3) `install all` upgrades them with the release. **Upgrade EPLD** is an optional step after **Verify** for the cases it does not cover: the switch came from a release before 10.5(3), **Skip EPLD upgrade (NX-OS)** was on, the release is 10.5(2) or older, or the secure boot fix left the IO FPGA alone. No other step starts it, and it cannot be scheduled. It appears when the campaign holds an NX-OS switch; other devices are marked **Not applicable**.
+
+Which file it installs from:
+
+- From 10.5(3), the NX-OS image itself. Nothing has to be set.
+- Up to 10.5(2), a separate EPLD image. Upload it to the image library, then map a part of the model to it under **EPLD images (NX-OS)** in the campaign. Take the EPLD image of the release that the switch runs; another one is only a warning in the log.
+
+What it does on each switch:
+
+1. Checks that **Verify** has passed and the switch still runs the target, that no configuration session is open and no install is running, and that the modules are healthy.
+2. Compares the file on `bootflash:` with the server's copy, and copies it when it is missing or differs.
+3. Asks the switch which EPLDs need an upgrade (`show install all impact epld`). If none does, the step is done and nothing is sent.
+4. Saves the configuration and sends `install epld ... module all`. Plexus answers `y` once, and only when every module that needs an upgrade is `Upgradable`. No question within 30 minutes is a failure.
+5. **The switch reloads and stops forwarding.** Do not power cycle it while its EPLDs are programmed. Plexus waits up to 40 minutes for it to answer, then for its modules.
+6. Reads `show version module <slot> epld`. The step is done only when every EPLD shows the version from the table in step 3.
+
+If Plexus restarts during the reload, run **Upgrade EPLD** again. It asks the switch first, so nothing is installed twice.
+
+A chassis with two supervisors is refused: its EPLDs are upgraded by hand, the standby first. After an **ISSU**, a step that sends nothing does not replace the reload that the new BIOS and EPLD still need; the log says so again.
+
+**On a vPC pair** the switches go one at a time, the primary first, also when they are in different campaigns, and never while Plexus activates the other one.
+
+- Before a switch is reloaded, vPC must be healthy on it, and on its peer when the campaign holds the peer too.
+- The second switch goes only after the first one's versions were checked and the vPCs that were up before are up again. Plexus waits up to 30 minutes for that. After it, the switch shows "Waiting for the vPC pair" with what is missing. Repair the pair and run **Upgrade EPLD** again. Nobody can confirm this wait away.
+- If the first switch failed after the install was sent, or a restart cut it off, the second is not touched until **Upgrade EPLD** has passed on the first.
+- When the two are in different campaigns, Plexus reads the pair from one side only. Check yourself that every vPC is up again on the first switch before you start the second.
 
 ### Hold before commit on NX-OS
 
@@ -883,7 +915,11 @@ The device fails with the reason, before anything is installed.
 | **ISSU** is on and not possible | Activate |
 | The state before the upgrade cannot be read | Activate |
 | The vPC state, domain or role cannot be read, or the peer did not upgrade cleanly | Activate |
-| More than two devices of a campaign report the same vPC pair | Activate |
+| More than two devices of a campaign report the same vPC pair | Activate, Upgrade EPLD |
+| **Verify** has not passed, or the switch no longer runs the target | Upgrade EPLD |
+| The chassis has two supervisors, or a module that needs an EPLD upgrade is not `Upgradable` | Upgrade EPLD |
+| The release is 10.5(2) or older and the campaign has no EPLD image for the model | Upgrade EPLD |
+| The vPC peer did not pass **Upgrade EPLD**, or was cut off in it | Upgrade EPLD |
 
 In Activate, **Skip health check** lifts only the CPU, memory, power supply and fan checks, and **Allow a degraded chassis** only the module and standby checks. No option lifts the session, install, save, name, release and image checks; **Skip MD5 verification** replaces the MD5 with the file size.
 
@@ -891,7 +927,6 @@ Plexus knows only the release steps listed above. For every other step the switc
 
 ### Limits
 
-- There is no step that upgrades EPLDs. Where they need an upgrade of their own, run `install epld` on the switch by hand.
 - A switch in ACI mode is not recognised as one. Do not add it to a campaign.
 - Fabric extenders have no step of their own.
 

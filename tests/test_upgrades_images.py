@@ -223,6 +223,7 @@ def _upload(client, name: str):
     [
         ("nxos64-cs.10.6.2.F.bin", "nxos", "10.6(2)"),
         ("nxos.7.0.3.I7.9.bin", "nxos", "7.0(3)I7(9)"),
+        ("n9000-epld.10.5.2.F.img", "nxos_epld", "10.5(2)"),
         ("cat9k_iosxe.17.15.05.SPA.bin", "iosxe", "17.15.05"),
     ],
 )
@@ -235,7 +236,7 @@ def test_upload_records_the_platform_and_release_of_the_file(image_client, name,
     assert (stored["platform"], stored["version"]) == (platform, version)
 
 
-@pytest.mark.parametrize("name", ["nxos64-cs.latest.bin", "n9000-epld.10.6.1.F.img", "nxos.CSCxx00000-1.0.0.rpm"])
+@pytest.mark.parametrize("name", ["nxos64-cs.latest.bin", "n9000-epld.latest.img", "nxos.CSCxx00000-1.0.0.rpm"])
 def test_upload_refuses_an_nxos_file_that_is_not_an_image(image_client, name):
     client, images_dir = image_client
     resp = _upload(client, name)

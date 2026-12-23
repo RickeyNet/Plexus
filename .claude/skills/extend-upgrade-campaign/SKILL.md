@@ -23,9 +23,9 @@ A mistake here reloads a real switch. Refuse rather than guess.
 
 1. Phases run from `_run_phase`: `_device_prestage`, `_device_transfer`,
    `_device_verify_prestage` (Check status), `_device_activate`,
-   `_device_verify`, and the optional `_device_cpld` (Firmware (CPLD), after
-   Verify; Catalyst 9400 supervisor CPLD, `cpld_status`, a device it does not
-   apply to is `skipped`; it never sends the switchover).
+   `_device_verify`. Optional after it (else `skipped`): `_device_cpld`
+   (Catalyst 9400; never sends the switchover), `_device_epld` (NX-OS,
+   reloads; `_epld_pair_gate`).
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
    skips; `driver.implements("<method>")` picks a platform's path. A parser returns empty on unknown text, no guess.

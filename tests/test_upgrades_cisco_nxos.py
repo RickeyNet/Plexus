@@ -18,6 +18,7 @@ from routes.crypto import encrypt
 
 from mcp_helpers import admin_client, user_client
 from test_device_state import NXOS_ITEMS, NXOS_OUTPUT
+from test_upgrade_driver_cisco_nxos import EPLD_QUESTION, _epld
 
 IMAGE = "nxos64-cs.10.6.2.F.bin"
 PATH = f"bootflash:{IMAGE}"
@@ -65,6 +66,10 @@ RELOADING = (
     "Install is in progress, please wait.\n[####################] 100% -- SUCCESS\n"
     "Finishing the upgrade, switch will reboot in 10 seconds.\n"
 )
+EPLD_RESULT = (
+    "Proceeding to upgrade Modules.\nModule        Type  Upgrade-Result\n"
+    "------  ------------------  --------------\n     1         SUP         {}\n\nEPLDs upgraded.\n"
+)
 UP = {"interfaces": _area("ok", items={"Eth1/1": "up", "Eth1/2": "up"})}
 PORT_LOST = {"interfaces": _area("ok", items={"Eth1/1": "up", "Eth1/2": "down"})}
 
@@ -92,6 +97,13 @@ class Switch:
         self.state = dict(UP)
         self.state_after = dict(UP)
         self.on_install = lambda: None
+        # The EPLDs: the running version, the one the switch boots after
+        # ``install epld``, and what that prints after its go-ahead.
+        self.epld = "0x04"
+        self.epld_boots = "0x5"
+        self.epld_goes_on = EPLD_RESULT.format("Success") + "Reload in 10 seconds.\n"
+        self.epld_asks: str | None = None
+        self.on_epld = lambda: None
         self.replies: dict[str, str | Exception | list] = {
             "show module": SINGLE,
             "show system redundancy status": "",
@@ -117,6 +129,9 @@ class Switch:
         rows = [f"  {len(files[f])}    Dec 21 10:00:00 2026  {f}\n" for f in files if name in ("", f)]
         return "".join(rows) + f"\nUsage for bootflash://sup-local\n  1000 bytes used\n {self.free} bytes free\n"
 
+    def epld_table(self) -> str:
+        return _epld(required="Yes" if int(self.epld, 16) < 5 else "No").replace("0x04", self.epld)
+
     def answer(self, command: str) -> str:
         self.commands.append(command)
         reply = self.replies.get(command)
@@ -131,6 +146,12 @@ class Switch:
                 "Cisco Nexus Operating System (NX-OS) Software\nSoftware\n"
                 f"  NXOS: version {self.version}\nHardware\n  cisco Nexus9000 C93180YC-FX Chassis\n"
             )
+        if command.startswith("show install all impact epld "):
+            return self.epld_table()
+        if command == "show version module 1 epld":
+            return f"EPLD Device                     Version\n----\nMI FPGA                 {self.epld}\nIO FPGA                 0x9\n"
+        if command.endswith(".img md5sum") and command.split(":")[1].split()[0] in self.files:
+            return hashlib.md5(self.files[command.split(":")[1].split()[0]], usedforsecurity=False).hexdigest() + "\n"
         if command == STANDBY_DIR:
             return self.listing(self.standby_files)
         if command.startswith("dir bootflash:"):
@@ -159,6 +180,15 @@ class Session:
         self.switch.commands.append(typed)
         if typed.startswith("install all"):
             self.pending = f"{typed}\n{self.switch.asks}"
+        elif typed.startswith("install epld"):
+            self.installs_epld = True
+            asks = self.switch.epld_asks
+            self.pending = f"{typed}\n" + (self.switch.epld_table() + EPLD_QUESTION if asks is None else asks)
+        elif typed == "y" and self.installs_epld:
+            self.switch.on_epld()
+            self.pending = f"y\n{self.switch.epld_goes_on}"
+            self.switch.epld = self.switch.epld_boots
+            self.closes = True
         elif typed == "y":
             self.switch.on_install()
             self.pending = f"y\n{self.switch.goes_on}"
@@ -170,6 +200,7 @@ class Session:
 
     pending = ""
     closes = False
+    installs_epld = False
 
     def read_channel(self) -> str:
         if self.closed:
@@ -223,6 +254,8 @@ def _no_waiting(monkeypatch: pytest.MonkeyPatch, connect) -> None:
         "REDUNDANT_CHASSIS_HEALTH_WAIT",
         "STATE_SETTLE_WAIT",
         "STATE_SETTLE_INTERVAL",
+        "EPLD_PAIR_WAIT",
+        "EPLD_PAIR_CHECK_INTERVAL",
     ):
         monkeypatch.setattr(upgrades, name, 0)
 
@@ -1008,13 +1041,16 @@ class Peer(Switch):
         self.ip, self.macs, self.primary = ip, macs, primary
         self.other: Peer = self
         self.steady = self.vpc_lost = False
+        self.vpc = "enabled"
+        self.link = "up"  # vPC 50 on this switch
         self.role = "primary" if primary else "secondary"
         self.files[IMAGE] = CONTENT
 
     def answer(self, command: str) -> str:
         healthy = self.steady or self.version == self.other.version
         if command == "show feature":
-            reply = "Feature Name          Instance  State\nvpc                   1         enabled\n"
+            reply = "Feature Name          Instance  State\nscpServer             1         enabled\n"
+            reply += f"vpc                   1         {self.vpc}\n"
         elif command == "show vpc brief":
             reply = (
                 "vPC domain id                     : 10\n"
@@ -1022,7 +1058,9 @@ class Peer(Switch):
                 "vPC keep-alive status             : peer is alive\n"
                 "Configuration consistency status  : success\n\n"
                 "vPC Peer-link status\nid    Port   Status Active vlans\n"
-                f"1     Po1    {'up' if healthy else 'down'}   10,20\n"
+                f"1     Po1    {'up' if healthy else 'down'}   10,20\n\n"
+                "vPC status\nId    Port          Status Consistency Reason                Active vlans\n"
+                f"50    Po50          {self.link}     success     success               10\n"
             )
         elif command == "show vpc role":
             other = next(mac for ip, mac in self.macs.items() if ip != self.ip)
@@ -1057,6 +1095,7 @@ class Pair:
         self.log: list[tuple[int | None, str, str]] = []
         self.audits: list[tuple[str, str]] = []
         self.installs: list[str] = []
+        self.eplds: list[str] = []
         self.busy = 0
         self.most_busy = 0
 
@@ -1065,6 +1104,7 @@ class Pair:
         for peer, other in (peers, peers[::-1]):
             peer.other = other
             peer.on_install = lambda ip=peer.ip: self.installs.append(ip)  # type: ignore[misc]
+            peer.on_epld = lambda ip=peer.ip: self.eplds.append(ip)  # type: ignore[misc]
             self.switches[peer.ip] = peer
 
     async def campaign(self, *ips: str) -> int:
@@ -1074,12 +1114,20 @@ class Pair:
             await db.update_upgrade_device(did, target_image=IMAGE)
         return cid
 
-    async def phase(self, cid: int, phase: str, only: str = "", **kwargs) -> dict[str, dict]:
+    async def upgraded(self, *ips: str) -> int:
+        """A campaign whose switches run the target and are verified."""
+        cid = await self.campaign(*ips)
+        for device in await db.get_upgrade_devices(cid):
+            self.switches[device["ip_address"]].version = "10.6(2)"
+            await db.update_upgrade_device(device["id"], verify_status="completed", phase="verified")
+        return cid
+
+    async def phase(self, cid: int, phase: str, only: str = "", options: dict | None = None, **kwargs):
         """Run a phase from what is stored, as after a restart, and return
         the rows by address. The secondary is handed over first."""
         devices = sorted(await db.get_upgrade_devices(cid), key=lambda d: d["ip_address"], reverse=True)
         devices = [d for d in devices if only in ("", d["ip_address"])]
-        await upgrades._run_phase(cid, phase, devices, {}, [], {"check_interval": 0}, **kwargs)
+        await upgrades._run_phase(cid, phase, devices, {}, [], {"check_interval": 0, **(options or {})}, **kwargs)
         return {d["ip_address"]: d for d in await db.get_upgrade_devices(cid)}
 
     def says(self, text: str) -> bool:
@@ -1391,6 +1439,364 @@ def test_the_second_peer_is_confirmed_like_a_commit(monkeypatch, request) -> Non
     assert started == [[did]]
 
 
+# ── Upgrade EPLD, on the real database ──────────────────────────────────────
+
+EPLD_IMAGE = "n9000-epld.10.5.2.F.img"
+
+
+@pytest.fixture
+def lone(pair: Pair) -> Peer:
+    """A switch that is in no vPC pair."""
+    pair.switches[FIRST].vpc = "disabled"
+    return pair.switches[FIRST]
+
+
+def _epld_installs(switch: Switch) -> list[str]:
+    return [c for c in switch.commands if c.startswith("install ")]
+
+
+def _epld_failed(row: dict, switch: Switch, reason: str) -> None:
+    assert (row["epld_status"], row["verify_status"]) == ("failed", "completed")
+    assert reason in row["error_message"]
+    assert "y" not in switch.commands
+
+
+@pytest.mark.asyncio
+async def test_epld_is_upgraded_from_the_nxos_image_and_checked(pair: Pair, lone: Peer) -> None:
+    cid = await pair.upgraded(FIRST)
+    row = (await pair.phase(cid, "epld"))[FIRST]
+    assert (row["epld_status"], row["error_message"], row["phase"]) == ("completed", "", "epld_done")
+    assert json.loads(row["epld_state"])["step"] == "passed"
+    assert _epld_installs(lone) == [f"install epld {PATH} module all"]
+    assert lone.commands.count("y") == 1
+    # Read first, then the configuration saved, then the install.
+    order = [f"show install all impact epld {PATH}", SAVE, f"install epld {PATH} module all"]
+    assert sorted(order, key=lone.commands.index) == order
+    assert pair.says("EPLD upgraded: module 1 MI FPGA 0x05")
+    assert (await db.get_upgrade_campaign(cid))["status"] == "epld_complete"
+
+
+@pytest.mark.asyncio
+async def test_epld_sends_nothing_when_nothing_needs_it(pair: Pair, lone: Peer) -> None:
+    lone.epld = "0x5"
+    row = (await pair.phase(await pair.upgraded(FIRST), "epld", options={"issu": True}))[FIRST]
+    assert row["epld_status"] == "completed"
+    assert _epld_installs(lone) == [] and SAVE not in lone.commands
+    # After an ISSU the reload is still to come.
+    assert pair.says("Reload still needed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda s: setattr(s, "version", "10.5(4)"), "Not on the target release"),
+        (lambda s: s.replies.update({"show configuration session summary": "lab-s1 admin\n"}), "session is open"),
+        (lambda s: s.replies.update({"show install all status": "There is an on-going installation\n"}), "running"),
+        (lambda s: s.replies.update({"show module": CHASSIS.format(card="ok", standby="ha-standby")}), "by hand"),
+        (lambda s: s.replies.update({f"show install all impact epld {PATH}": "garbled\n"}), "could not be read"),
+        (lambda s: s.replies.update({f"show install all impact epld {PATH}": _epld(" No")}), "not upgradable"),
+        (lambda s: s.replies.update({SAVE: "% Permission denied\n"}), "was not sent"),
+        (lambda s: setattr(s, "epld_asks", _epld(" No") + EPLD_QUESTION), "not upgradable on module 1"),
+        (lambda s: setattr(s, "epld_asks", "Module 1 is busy\nlab-nx-01# "), "without asking"),
+        (lambda s: setattr(s, "epld_asks", "Retrieving EPLD versions.... Please wait.\n"), "did not ask whether"),
+    ],
+)
+async def test_epld_is_not_sent_when_a_gate_says_no(pair: Pair, lone: Peer, monkeypatch, change, reason: str) -> None:
+    if reason == "did not ask whether":
+        monkeypatch.setattr(upgrades, "IMAGE_CHECK_READ_TIMEOUT", 0)
+    cid = await pair.upgraded(FIRST)
+    change(lone)
+    row = (await pair.phase(cid, "epld"))[FIRST]
+    _epld_failed(row, lone, reason)
+    assert json.loads(row["epld_state"]) == {}
+
+
+@pytest.mark.asyncio
+async def test_epld_needs_a_verified_device(pair: Pair, lone: Peer) -> None:
+    row = (await pair.phase(await pair.campaign(FIRST), "epld"))[FIRST]
+    assert row["epld_status"] == "failed" and "run Verify first" in row["error_message"]
+    assert _epld_installs(lone) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"epld_boots": "0x04"}, "MI FPGA is 0x04, not 0x05"),
+        ({"epld_boots": "none"}, "version of MI FPGA could not be read"),
+        ({"epld_goes_on": EPLD_RESULT.format("Failed")}, "module 1: Failed"),
+        ({"comes_back": False}, "No SSH within"),
+    ],
+)
+async def test_epld_that_did_not_go_well_fails(pair: Pair, lone: Peer, change: dict, reason: str) -> None:
+    cid = await pair.upgraded(FIRST)
+    for name, value in change.items():
+        setattr(lone, name, value)
+    row = (await pair.phase(cid, "epld"))[FIRST]
+    assert (row["epld_status"], json.loads(row["epld_state"])["step"]) == ("failed", "failed")
+    assert reason in row["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_epld_image_of_its_own_is_copied_checked_and_installed(pair: Pair, lone: Peer, monkeypatch) -> None:
+    def file_transfer(_conn, *, dest_file, **_kwargs):
+        lone.files[dest_file] = CONTENT
+
+    monkeypatch.setattr(upgrades, "file_transfer", file_transfer, raising=False)
+    cid = await pair.upgraded(FIRST)
+    (device,) = await db.get_upgrade_devices(cid)
+    await db.update_upgrade_device(device["id"], target_image="nxos64-cs.10.5.2.F.bin")
+    lone.version = "10.5(2)"
+    row = (await pair.phase(cid, "epld"))[FIRST]
+    _epld_failed(row, lone, "the campaign has no EPLD image for")
+    row = (await pair.phase(cid, "epld", options={"epld_image_map": {"C93180": IMAGE}}))[FIRST]
+    _epld_failed(row, lone, "is not the name of an EPLD image")
+    row = (await pair.phase(cid, "epld", options={"epld_image_map": {"C93": IMAGE, "C93180": EPLD_IMAGE}}))[FIRST]
+    assert row["epld_status"] == "completed", row["error_message"]
+    assert _epld_installs(lone) == [f"install epld bootflash:{EPLD_IMAGE} module all"]
+
+
+@pytest.mark.asyncio
+async def test_epld_missing_from_the_server_is_not_installed(pair: Pair, lone: Peer, monkeypatch) -> None:
+    monkeypatch.setattr(upgrades, "_local_image_path", lambda _name: None)
+    row = (await pair.phase(await pair.upgraded(FIRST), "epld"))[FIRST]
+    _epld_failed(row, lone, "is not stored on the server")
+
+
+@pytest.mark.asyncio
+async def test_epld_does_not_apply_to_other_platforms(pair: Pair, lone: Peer, monkeypatch) -> None:
+    async def xe(_dev):
+        return "cisco_xe"
+
+    cid = await pair.upgraded(FIRST)
+    monkeypatch.setattr(upgrades, "_resolve_device_type", xe)
+    row = (await pair.phase(cid, "epld"))[FIRST]
+    assert row["epld_status"] == "skipped" and lone.commands == []
+
+
+@pytest.mark.asyncio
+async def test_epld_on_a_pair_goes_one_at_a_time_primary_first(pair: Pair) -> None:
+    rows = await pair.phase(await pair.upgraded(FIRST, SECOND), "epld")
+    assert pair.eplds == [FIRST, SECOND]
+    assert {row["epld_status"] for row in rows.values()} == {"completed"}
+    assert json.loads(rows[FIRST]["epld_state"]) == {"vpcs": ["vpc 50"], "peer_vpcs": ["vpc 50"], "step": "passed"}
+
+
+@pytest.mark.asyncio
+async def test_epld_waits_for_a_healthy_pair_and_no_confirmation_lifts_it(pair: Pair) -> None:
+    second = pair.switches[SECOND]
+    cid = await pair.upgraded(FIRST, SECOND)
+    second.version = "10.5(4)"  # the peer-link is down on both
+    rows = await pair.phase(cid, "epld", FIRST)
+    assert (rows[FIRST]["epld_status"], rows[FIRST]["phase"]) == ("held", "epld_waiting")
+    assert "vPC peer-link: down" in rows[FIRST]["error_message"]
+    assert (await db.get_upgrade_campaign(cid))["status"] == "epld_partial"
+    assert not upgrades._waits_for_peer(rows[FIRST])
+    # Healthy again: both, in their order.
+    second.version = "10.6(2)"
+    rows = await pair.phase(cid, "epld")
+    assert pair.eplds == [FIRST, SECOND] and {r["epld_status"] for r in rows.values()} == {"completed"}
+
+
+@pytest.mark.asyncio
+async def test_epld_first_peer_that_waits_keeps_the_second_waiting(pair: Pair, monkeypatch) -> None:
+    cid = await pair.upgraded(FIRST, SECOND)
+    real = upgrades._epld_pair_gate
+
+    async def gate(conn, dev, *args):
+        assert dev["ip_address"] == FIRST, "the second switch must not get here"
+        refusal, lacks, up = await real(conn, dev, *args)
+        return refusal, [*lacks, "vPC peer-link: down"], up
+
+    monkeypatch.setattr(upgrades, "_epld_pair_gate", gate)
+    rows = await pair.phase(cid, "epld")
+    assert pair.eplds == []
+    assert {row["epld_status"] for row in rows.values()} == {"held"}
+    assert "goes first" in rows[SECOND]["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_epld_second_peer_waits_until_the_first_ones_vpcs_are_back(pair: Pair, monkeypatch) -> None:
+    first, second = pair.switches[FIRST], pair.switches[SECOND]
+
+    def went() -> None:
+        pair.eplds.append(FIRST)
+        first.link = "down"
+
+    first.on_epld = went  # type: ignore[assignment]
+    cid = await pair.upgraded(FIRST, SECOND)
+    rows = await pair.phase(cid, "epld")
+    assert pair.eplds == [FIRST]
+    assert (rows[FIRST]["epld_status"], rows[SECOND]["epld_status"]) == ("completed", "held")
+    assert f"vpc 50 is not up again on {FIRST}" in rows[SECOND]["error_message"]
+    # Read from what is stored, as after a restart of Plexus: still waiting.
+    rows = await pair.phase(cid, "epld", SECOND)
+    assert pair.eplds == [FIRST] and rows[SECOND]["epld_status"] == "held"
+
+    # Within the wait it goes on by itself.
+    monkeypatch.setattr(upgrades, "EPLD_PAIR_WAIT", 30)
+    real, looks = upgrades._epld_pair_gate, []
+
+    async def gate(*args):
+        looks.append(1)
+        if len(looks) == 3:
+            first.link = "up"
+        return await real(*args)
+
+    monkeypatch.setattr(upgrades, "_epld_pair_gate", gate)
+    rows = await pair.phase(cid, "epld", SECOND)
+    assert len(looks) == 3 and pair.eplds == [FIRST, SECOND]
+    assert rows[SECOND]["epld_status"] == "completed"
+    assert second.epld == "0x5"
+
+
+@pytest.mark.asyncio
+async def test_epld_cancelled_while_it_waits_sends_nothing(pair: Pair, monkeypatch) -> None:
+    pair.switches[FIRST].on_epld = lambda: setattr(pair.switches[FIRST], "link", "down")  # type: ignore[assignment]
+    monkeypatch.setattr(upgrades, "EPLD_PAIR_WAIT", 30)
+    cid = await pair.upgraded(FIRST, SECOND)
+    second = next(d for d in await db.get_upgrade_devices(cid) if d["ip_address"] == SECOND)
+    real = upgrades._epld_pair_gate
+
+    async def gate(conn, dev, *args):
+        if dev["ip_address"] == SECOND:
+            await db.update_upgrade_device(second["id"], epld_status="cancelled")
+            pair.switches[FIRST].link = "up"
+        return await real(conn, dev, *args)
+
+    monkeypatch.setattr(upgrades, "_epld_pair_gate", gate)
+    rows = await pair.phase(cid, "epld")
+    assert rows[SECOND]["epld_status"] == "cancelled"
+    assert _epld_installs(pair.switches[SECOND]) == []
+
+
+@pytest.mark.asyncio
+async def test_epld_first_peer_that_failed_blocks_the_second(pair: Pair) -> None:
+    first = pair.switches[FIRST]
+    first.epld_boots = "0x04"
+    cid = await pair.upgraded(FIRST)
+    other = await pair.upgraded(SECOND)
+    await pair.phase(cid, "epld")
+    rows = await pair.phase(other, "epld")  # across campaigns, from what is stored
+    assert "did not pass Upgrade EPLD" in rows[SECOND]["error_message"]
+    assert pair.eplds == [FIRST]
+    # The first one again, then the second goes.
+    first.epld_boots = "0x5"
+    await pair.phase(cid, "epld")
+    rows = await pair.phase(other, "epld")
+    assert pair.eplds == [FIRST, FIRST, SECOND] and rows[SECOND]["epld_status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_epld_first_peer_that_failed_in_the_same_run_leaves_the_second_alone(pair: Pair) -> None:
+    pair.switches[FIRST].epld_boots = "0x04"
+    rows = await pair.phase(await pair.upgraded(FIRST, SECOND), "epld")
+    assert pair.eplds == [FIRST]
+    assert rows[SECOND]["epld_status"] == "failed" and rows[SECOND]["activate_status"] == "pending"
+    assert "not touched" in rows[SECOND]["error_message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("took", [True, False])
+async def test_epld_cut_off_by_a_restart_is_checked_before_the_second_goes(pair: Pair, took: bool) -> None:
+    """Plexus stopped while the first switch reloaded for its EPLDs."""
+    first = pair.switches[FIRST]
+
+    def stop() -> None:
+        pair.eplds.append(FIRST)
+        raise Stopped
+
+    first.on_epld = stop  # type: ignore[assignment]
+    cid = await pair.upgraded(FIRST, SECOND)
+    with contextlib.suppress(Stopped):
+        await pair.phase(cid, "epld")
+    rows = {d["ip_address"]: d for d in await db.get_upgrade_devices(cid)}
+    assert (rows[FIRST]["epld_status"], json.loads(rows[FIRST]["epld_state"])["step"]) == ("running", "sent")
+    first.on_epld = lambda: pair.eplds.append(FIRST)  # type: ignore[assignment]
+
+    # Neither step touches the second one before the first is looked at.
+    rows = await pair.phase(cid, "epld", SECOND)
+    assert "was cut off; run Upgrade EPLD on it first" in rows[SECOND]["error_message"]
+    assert pair.eplds == [FIRST]
+
+    if took:
+        first.epld = "0x5"
+        first.link = "down"  # it is not back in the pair yet
+        rows = await pair.phase(cid, "epld")
+        assert (rows[FIRST]["epld_status"], rows[SECOND]["epld_status"]) == ("completed", "held")
+        first.link = "up"
+    rows = await pair.phase(cid, "epld")
+    assert pair.eplds == ([FIRST, SECOND] if took else [FIRST, FIRST, SECOND])
+    assert {row["epld_status"] for row in rows.values()} == {"completed"}
+
+
+@pytest.mark.asyncio
+async def test_epld_cut_off_that_shows_other_versions_is_not_done(pair: Pair) -> None:
+    cid = await pair.upgraded(FIRST, SECOND)
+    first = pair.switches[FIRST]
+    first.epld = "0x5"
+    first.replies["show version module 1 epld"] = "MI FPGA                 0x4\nIO FPGA                 0x9\n"
+    rows = await pair.phase(cid, "epld")
+    assert "MI FPGA is 0x4, not 0x5" in rows[FIRST]["error_message"]
+    assert pair.eplds == [] and rows[SECOND]["epld_status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_epld_and_activate_never_run_on_a_pair_at_once(pair: Pair) -> None:
+    one, two = await pair.upgraded(FIRST), await pair.upgraded(SECOND)
+    busy: list[str] = []
+    real = upgrades._device_epld
+
+    async def step(campaign_id, dev, *args):
+        assert busy == []
+        busy.append(dev["ip_address"])
+        await asyncio.sleep(0.05)
+        await real(campaign_id, dev, *args)
+        busy.remove(dev["ip_address"])
+
+    upgrades._device_epld = step
+    try:
+        await asyncio.gather(pair.phase(one, "epld"), pair.phase(two, "epld"))
+    finally:
+        upgrades._device_epld = real
+    assert sorted(pair.eplds) == [FIRST, SECOND]
+    assert pair.says("Waiting: its vPC pair is being upgraded")
+
+
+@pytest.mark.asyncio
+async def test_epld_waits_for_a_peer_whose_activate_was_cut_off(pair: Pair) -> None:
+    one, two = await pair.upgraded(FIRST), await pair.upgraded(SECOND)
+    (device,) = await db.get_upgrade_devices(one)
+    key = "10/00005e00530a/00005e005311-00005e005312"
+    await db.update_upgrade_device(device["id"], pair_key=key, activate_status="running")
+    rows = await pair.phase(two, "epld")
+    assert "was cut off; run Activate or Verify on it first" in rows[SECOND]["error_message"]
+    assert pair.eplds == []
+
+
+@pytest.mark.asyncio
+async def test_activate_waits_for_a_peer_cut_off_in_its_epld_upgrade(pair: Pair) -> None:
+    one, two = await pair.upgraded(FIRST), await pair.campaign(SECOND)  # SECOND still runs the old release
+    (device,) = await db.get_upgrade_devices(one)
+    key = "10/00005e00530a/00005e005311-00005e005312"
+    await db.update_upgrade_device(device["id"], pair_key=key, epld_state='{"step": "sent"}')
+    rows = await pair.phase(two, "activate")
+    assert "The EPLD upgrade of its vPC peer" in rows[SECOND]["error_message"]
+    assert pair.installs == []
+
+
+@pytest.mark.asyncio
+async def test_a_new_install_starts_the_epld_step_over(pair: Pair, lone: Peer) -> None:
+    lone.steady = True
+    cid = await pair.campaign(FIRST)
+    (device,) = await db.get_upgrade_devices(cid)
+    await db.update_upgrade_device(device["id"], epld_status="completed", epld_state='{"step": "passed"}')
+    row = (await pair.phase(cid, "activate"))[FIRST]
+    assert pair.installs == [FIRST] and row["verify_status"] == "completed"
+    assert (row["epld_status"], row["epld_state"]) == ("pending", "{}")
+
+
 # ── A whole campaign: inventory, image library, state reads, all real ───────
 
 EARLIER = "nxos64-cs.10.5.4.M.bin"
@@ -1479,6 +1885,36 @@ async def test_a_whole_campaign_there_and_back(monkeypatch: pytest.MonkeyPatch, 
     # Besides the two installs, nothing but reads and saves.
     others = [c for c in switch.commands if not c.startswith(("show ", "dir ", "install all nxos bootflash:"))]
     assert set(others) == {SAVE, "y"} and others.count("y") == 2
+
+
+@pytest.mark.asyncio
+async def test_an_epld_image_stored_as_software_is_corrected() -> None:
+    async def add(name: str, version: str, platform: str) -> int:
+        return await db.create_upgrade_image(name, name, 1, "", "", version, platform, "", "admin")
+
+    ids = {
+        await add(EPLD_IMAGE, "10.5.2", "iosxe"): ("nxos_epld", "10.5(2)"),
+        await add("n9000-epld.10.4.3.F.img", "typed in", "nxos"): ("nxos_epld", "typed in"),
+        await add(IMAGE, "10.6(2)", "nxos"): ("nxos", "10.6(2)"),
+        await add("cat9k_iosxe.17.15.05.SPA.bin", "17.15.05", "iosxe"): ("iosxe", "17.15.05"),
+    }
+    migration = importlib.import_module("routes.migrations.0233_upgrade_epld_step")
+    for _ in range(2):  # run again, it changes nothing
+        conn = await db.get_db()
+        try:
+            await migration.up(conn)
+        finally:
+            await conn.close()
+        rows = {row["id"]: (row["platform"], row["version"]) for row in await db.get_all_upgrade_images()}
+        assert rows == ids
+
+
+@pytest.mark.parametrize("mapped", [["C93180"], {"C93180": 5}, {" ": EPLD_IMAGE}, {"C93180": ""}])
+def test_a_bad_epld_image_map_is_refused(mapped) -> None:
+    with pytest.raises(upgrades.HTTPException) as refused:
+        upgrades._normalise_options({"epld_image_map": mapped})
+    assert refused.value.status_code == 400
+    assert upgrades._normalise_options({"epld_image_map": {"C93180": EPLD_IMAGE}})["epld_image_map"]
 
 
 @pytest.mark.asyncio

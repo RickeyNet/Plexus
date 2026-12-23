@@ -16,6 +16,7 @@ every device is writable; ad-hoc addresses and the prestage backup files
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -42,6 +43,7 @@ from netcontrol.drivers import DriverCapabilityError, DriverInputError, get_driv
 from netcontrol.drivers.base import (
     DEFAULT_IMAGE_PLATFORM,
     Driver,
+    UpgradeAnswer,
     flash_free_bytes,
     image_file_driver,
     image_fits_device,
@@ -711,7 +713,8 @@ class CampaignUpdate(BaseModel):
 
 class CampaignPhaseRequest(BaseModel):
     # "prestage", "transfer", "activate", "verify", "verify_prestage" (check
-    # status) or "cpld" (Firmware (CPLD), after Verify; run now only).
+    # status), "cpld" (Firmware (CPLD)) or "epld" (Upgrade EPLD). The last two
+    # come after Verify and run now only.
     phase: str
     device_ids: list[int] = []  # empty = all devices in campaign
     scheduled_at: datetime | None = None  # optional future UTC/offset datetime (activate only)
@@ -736,7 +739,7 @@ _campaign_sockets_lock = asyncio.Lock()
 _running_campaigns: dict[int, asyncio.Task] = {}
 _running_campaign_operations: dict[int, int] = {}
 
-_SUPPORTED_PHASES = ("prestage", "transfer", "activate", "verify", "verify_prestage", "cpld", "commit")
+_SUPPORTED_PHASES = ("prestage", "transfer", "activate", "verify", "verify_prestage", "cpld", "epld", "commit")
 _PHASE_STATUS_KEY = {
     "prestage": "prestage_status",
     "transfer": "transfer_status",
@@ -747,6 +750,7 @@ _PHASE_STATUS_KEY = {
     # every column when the device already runs the target version.
     "verify_prestage": "transfer_status",
     "cpld": "cpld_status",
+    "epld": "epld_status",
     # Commit of a device held by Activate (``commit_devices``): its verdict
     # is the verify column.
     "commit": "verify_status",
@@ -758,6 +762,7 @@ _PHASE_LABEL = {
     "verify": "Verify",
     "verify_prestage": "Check Status",
     "cpld": "Firmware (CPLD)",
+    "epld": "Upgrade EPLD",
     "commit": "Commit",
 }
 # A device Activate held before ``install commit``: ``awaiting_commit``
@@ -802,7 +807,15 @@ def _normalise_options(options: dict) -> dict:
     """Campaign options as they are stored: ``hold_before_commit`` written
     by ``_hold_before_commit`` and the retired ``verify_upgrade`` dropped,
     so an older caller that still sends it keeps its meaning. A
-    ``state_rule`` must be one ``StateRule`` accepts (400 otherwise)."""
+    ``state_rule`` must be one ``StateRule`` accepts, and ``epld_image_map``
+    name a file for each model pattern (400 otherwise)."""
+    epld_images = options.get("epld_image_map")
+    if epld_images is not None and not (
+        isinstance(epld_images, dict)
+        and len(epld_images) <= 1000
+        and all(pattern.strip() and isinstance(name, str) and name for pattern, name in epld_images.items())
+    ):
+        raise HTTPException(400, "Invalid epld_image_map: it maps model patterns to EPLD image names")
     if options.get("state_rule") is not None:
         try:
             StateRule.model_validate(options["state_rule"])
@@ -1044,8 +1057,10 @@ def _derive_stale_phase_status(phase: str, devices: list[dict]) -> str:
         return f"{phase}_failed"
 
     # A device the phase does not apply to ("skipped") counts as done, and
-    # so does one Activate held for Commit ("held"): the run is over.
-    completed = sum(1 for d in devices if d.get(key) in ("completed", "skipped", "held"))
+    # so does one Activate held for Commit ("held"): the run is over. One that
+    # waits in Upgrade EPLD needs that step again.
+    done = ("completed", "skipped") if phase == "epld" else ("completed", "skipped", "held")
+    completed = sum(1 for d in devices if d.get(key) in done)
     failed = sum(1 for d in devices if d.get(key) == "failed")
     cancelled = sum(1 for d in devices if d.get(key) == "cancelled")
 
@@ -1208,7 +1223,12 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     # A platform that knows its own file names refuses what it cannot install
     # before the file is stored, and names the release itself.
     owner = image_file_driver(filename)
-    if owner is not None and (problem := owner.upgrade_image_problem(filename)):
+    epld_release = (
+        owner.upgrade_epld_image_version(filename)
+        if owner is not None and owner.implements("upgrade_epld_image_version")
+        else None
+    )
+    if owner is not None and not epld_release and (problem := owner.upgrade_image_problem(filename)):
         raise HTTPException(400, problem)
 
     # Stream to disk and compute MD5, enforcing size limit.  MD5 is the
@@ -1266,6 +1286,8 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     platform, notes = DEFAULT_IMAGE_PLATFORM, ""
     if owner is not None:
         platform, version = owner.image_platform, owner.upgrade_image_version(filename) or ""
+        if epld_release:
+            platform, version = owner.epld_image_platform, epld_release
 
     # APC Smart-UPS firmware: an .enc file, or a vendor .zip holding one
     # (extracted here). Its UPS ID is the model pattern a UPS matches on.
@@ -2568,7 +2590,7 @@ async def _run_phase(
                     )
                     return
                 device_images = image_map
-                if phase not in ("commit", "cpld"):
+                if phase not in ("commit", "cpld", "epld"):
                     device_type = await _resolve_device_type(dev)
                     refusal = upgrade_refusal(device_type)
                     if refusal:
@@ -2581,6 +2603,8 @@ async def _run_phase(
                     await _device_commit(
                         campaign_id, dev, credentials, options, override_reason=override_reason, user=requested_by
                     )
+                elif phase == "epld":
+                    await _device_epld(campaign_id, dev, credentials, options, _sign_in_refusal)
                 elif phase == "cpld":
                     # Supervisor CPLD: never handed to the UPS flow.
                     if await apc_upgrade.is_ups_device(dev):
@@ -2649,7 +2673,10 @@ async def _run_phase(
                     await _device_verify(campaign_id, first, credentials, [], options)
 
     async def _process_unit(unit) -> None:
-        pair_key = unit[0].get("pair_key") if phase in ("activate", "commit") else ""
+        pair_key = unit[0].get("pair_key") if phase in ("activate", "commit", "epld") else ""
+        # Commit answers for its second switch with the verify column, but the
+        # step that fails there is Activate.
+        failed_step = "epld_status" if phase == "epld" else "activate_status"
         if not pair_key:
             for dev in unit:
                 await _process_device(dev)
@@ -2669,6 +2696,7 @@ async def _run_phase(
                         dev["ip_address"],
                         "More than two devices report this vPC domain, so its peers cannot be told apart. "
                         "Upgrade each pair in a campaign of its own",
+                        status_keys=(failed_step,),
                     )
                 return
             if unit[0].get("pair_untouched") and not await _read_state_before_pair(
@@ -2679,16 +2707,24 @@ async def _run_phase(
             await _process_device(first)
             for dev in later:
                 row = await db.get_upgrade_device(first["id"]) or first
-                if row["activate_status"] == "failed":
+                if row[failed_step] == "failed":
                     await _fail_upgrade_device(
                         campaign_id,
                         dev["id"],
                         dev["ip_address"],
-                        f"Its vPC peer {_device_name(row)} did not upgrade cleanly",
+                        _epld_peer_failed(row)
+                        if phase == "epld"
+                        else f"Its vPC peer {_device_name(row)} did not upgrade cleanly",
+                        status_keys=(failed_step,),
                     )
                     return
+                if phase == "epld" and row["epld_status"] not in ("completed", "skipped"):
+                    lacks = [f"{_device_name(row)} goes first and has not passed Upgrade EPLD"]
+                    await _hold_epld(campaign_id, dev["id"], dev["ip_address"], lacks)
+                    return
                 await _process_device(dev)
-            await _compare_first_peer(unit[-1])
+            if phase != "epld":
+                await _compare_first_peer(unit[-1])
 
     async def _usable(dev) -> bool:
         """Whether this run may sign in to the device at all."""
@@ -2696,8 +2732,8 @@ async def _run_phase(
         return latest.get(status_key) != "cancelled" and not await _sign_in_refusal(dev)
 
     units = [[d] for d in devices]
-    if phase == "activate":
-        units = await _plan_pairs(campaign_id, devices, credentials, options, _usable, semaphore)
+    if phase in ("activate", "epld"):
+        units = await _plan_pairs(campaign_id, devices, credentials, options, _usable, semaphore, phase)
     tasks = [asyncio.create_task(_process_unit(unit)) for unit in units]
 
     try:
@@ -3831,13 +3867,22 @@ async def _read_activate_reply(
             return "timeout", text
         if elapsed - last_note >= 60:
             last_note = int(elapsed)
-            await _emit(campaign_id, dev_id, "dim", f"Activate still running on the switch ({last_note}s)...", host=ip)
+            await _emit(campaign_id, dev_id, "dim", f"Still running on the switch ({last_note}s)...", host=ip)
         await asyncio.sleep(ACTIVATE_REPLY_POLL_INTERVAL)
 
 
-async def _run_prompted_activate(conn, campaign_id, dev_id, ip, driver, command: str, issu: bool) -> tuple[str, str]:
-    """Send an activate that asks before it starts, on a platform whose
-    driver reads the question (``upgrade_activate_prompt``).
+async def _run_prompted_install(
+    conn,
+    campaign_id,
+    dev_id,
+    ip,
+    command: str,
+    failure_in: Callable[[str], str],
+    reply_to: Callable[[str], UpgradeAnswer | None],
+) -> tuple[str, str]:
+    """Send an install that asks before it starts, on a platform whose driver
+    reads the question: ``reply_to`` is its ``upgrade_activate_prompt`` or
+    ``upgrade_epld_prompt``, ``failure_in`` its ``upgrade_activate_failure``.
 
     Returns ``(outcome, text)`` as ``_read_activate_reply`` does, where
     ``refused`` means that the switch never got a go-ahead, so nothing
@@ -3846,10 +3891,10 @@ async def _run_prompted_activate(conn, campaign_id, dev_id, ip, driver, command:
     shown = ""
 
     async def answer(text: str) -> tuple[str, str] | None:
-        failure = driver.upgrade_activate_failure(text)
+        failure = failure_in(text)
         if failure:
             return "refused", failure
-        reply = driver.upgrade_activate_prompt(text, issu=issu)
+        reply = reply_to(text)
         if reply is None:
             return None
         if reply.answer:
@@ -3857,12 +3902,12 @@ async def _run_prompted_activate(conn, campaign_id, dev_id, ip, driver, command:
         return ("refused", reply.reason) if reply.reason else ("confirmed", text)
 
     async def watch(text: str) -> tuple[str, str] | None:
-        failure = driver.upgrade_activate_failure(shown + text)
+        failure = failure_in(shown + text)
         if failure:
             return "failed", failure
         # The echo of the go-ahead ends the question's line. Only a question
         # after it is a new one, and that never gets a second go-ahead.
-        reply = driver.upgrade_activate_prompt(shown + text, issu=issu) if text.strip() else None
+        reply = reply_to(shown + text) if text.strip() else None
         if reply is None or not reply.reason:
             return None
         if reply.answer:
@@ -4494,8 +4539,11 @@ def _image_refusal(image_name, dest_path, model, running, device_type, *, issu: 
     return ""
 
 
-async def _copied_image_problem(conn, image_name, dest_path, image_path, local_md5, device_type) -> str:
+async def _copied_image_problem(
+    conn, image_name, dest_path, image_path, local_md5, device_type, *, command: str = ""
+) -> str:
     """Why the image on the device is not the server's copy, or ``""``.
+    ``command`` shows its checksum when it is not a software image.
 
     Compares the MD5. Without ``local_md5`` (``skip_md5``) a driver that can
     read the file's size has that compared, so a copy that was cut off is
@@ -4512,7 +4560,7 @@ async def _copied_image_problem(conn, image_name, dest_path, image_path, local_m
         if size is None:
             raise ValueError(f"The size of {image_name} on {dest_path} could not be read")
         return "" if size == expected else f"Image size mismatch: {size} bytes on {dest_path}, {expected} expected"
-    command = driver.upgrade_checksum_show_command(f"{dest_path}{image_name}")
+    command = command or driver.upgrade_checksum_show_command(f"{dest_path}{image_name}")
     output = await asyncio.to_thread(conn.send_command, command, read_timeout=900) or ""
     digest = driver.parse_checksum(output)
     if digest is None:
@@ -5541,30 +5589,45 @@ async def _pair_peer(pair_key: str, dev: dict, expected: str | None, device_type
     return peer if target == expected else None
 
 
+async def _known_pair(conn, dev, device_type) -> tuple[dict, str]:
+    """``(pair, refusal)``: the device's side of its pair (``{}`` when it is
+    in none), or why it cannot be told. ``pair_key`` was stored, and the pair
+    locked, when the phase began (``_plan_pairs``)."""
+    try:
+        pair = await _read_pair(conn, device_type, dev.get("pair_key") or "")
+    except Exception as exc:
+        return {}, f"The vPC state could not be read: {exc}"
+    if not pair:
+        return {}, ""
+    if pair["on"] is None:
+        return {}, "Whether vPC is on could not be read (show feature)"
+    if not pair["key"] or pair["primary"] is None:
+        return {}, "vPC is on, but the domain or the role of this switch could not be read"
+    if pair["key"] != dev.get("pair_key"):
+        return {}, "The vPC pair was not known when the step began; run the step again"
+    return pair, ""
+
+
 async def _pair_gate(conn, campaign_id, dev, ip, device_type, expected, confirmed: bool) -> tuple[str, list[str], bool]:
     """Whether this switch of a pair may be upgraded now.
 
     Returns ``(refusal, waiting_for, peer_upgraded)``: why not, or what the
     pair still lacks after its first switch (someone has to confirm;
     ``confirmed`` lifts only that), and whether the peer already runs the
-    target. ``pair_key`` was stored, and the pair locked, when the phase
-    began (``_plan_pairs``)."""
+    target."""
     if not get_driver(device_type).implements("upgrade_pair_show_commands"):
         return "", [], False
     dev_id = dev["id"]
-    try:
-        pair = await _read_pair(conn, device_type, dev.get("pair_key") or "")
-    except Exception as exc:
-        return f"The vPC state could not be read: {exc}", [], False
+    pair, refusal = await _known_pair(conn, dev, device_type)
+    if refusal:
+        return refusal, [], False
     if not pair:
         await db.update_upgrade_device(dev_id, pair_key="", pair_state="")
         return "", [], False
-    if pair["on"] is None:
-        return "Whether vPC is on could not be read (show feature)", [], False
-    if not pair["key"] or pair["primary"] is None:
-        return "vPC is on, but the domain or the role of this switch could not be read", [], False
-    if pair["key"] != dev.get("pair_key"):
-        return "The vPC pair was not known when the step began; run Activate again", [], False
+    # A peer cut off while its EPLDs were upgraded may still be reloading.
+    others = [row for row in await db.get_upgrade_pair_devices(pair["key"]) if row["ip_address"] != dev["ip_address"]]
+    if others and pair["problems"] and _epld_state(others[0]).get("step") == EPLD_SENT:
+        return _epld_peer_cut_off(others[0]), [], False
 
     peer = await _pair_peer(pair["key"], dev, expected, device_type)
     # A peer whose install was never sent does not stand in the way: this
@@ -5613,11 +5676,14 @@ async def _hold_second_peer(campaign_id, dev_id, ip, missing: list[str]) -> None
     await _emit(campaign_id, dev_id, "warn", message, host=ip)
 
 
-async def _plan_pairs(campaign_id, devices, credentials, options, usable, semaphore) -> list[list[dict]]:
-    """The devices of an Activate in the units they run in: a device on its
-    own, or the two switches of a pair in their order: one that already runs
-    the target, then one whose earlier install did not end well (it blocks
-    the other until it does), then the primary. Reads each switch that can be in a pair,
+async def _plan_pairs(
+    campaign_id, devices, credentials, options, usable, semaphore, phase="activate"
+) -> list[list[dict]]:
+    """The devices of an Activate or Upgrade EPLD in the units they run in: a
+    device on its own, or the two switches of a pair in their order: one that
+    already runs the target, then one whose earlier install did not end well
+    (it blocks the other until it does), then, for the EPLDs, one that passed,
+    then the primary. Reads each switch that can be in a pair,
     and stores its ``pair_key``. A switch that cannot be read here is left to
     its own Activate, which says why."""
 
@@ -5649,16 +5715,25 @@ async def _plan_pairs(campaign_id, devices, credentials, options, usable, semaph
     units: dict[str, list[dict]] = {}
     for dev in devices:
         units.setdefault(pairs[dev["id"]].get("key") or f"device {dev['id']}", []).append(dev)
+
+    def unfinished(dev: dict) -> bool:
+        if phase == "epld":
+            return _epld_state(dev).get("step") in (EPLD_SENT, EPLD_FAILED)
+        return dev.get("pair_state") in (PAIR_TOUCHED, PAIR_FAILED)
+
     for unit in units.values():
         unit.sort(
             key=lambda d: (
                 not pairs[d["id"]].get("on_target"),
-                d.get("pair_state") not in (PAIR_TOUCHED, PAIR_FAILED),
+                not unfinished(d),
+                phase == "epld" and _epld_state(d).get("step") != EPLD_PASSED,
                 not pairs[d["id"]].get("primary"),
             )
         )
         for dev in unit:
-            dev["pair_untouched"] = len(unit) > 1 and not any(pairs[d["id"]]["on_target"] for d in unit)
+            dev["pair_untouched"] = (
+                phase == "activate" and len(unit) > 1 and not any(pairs[d["id"]]["on_target"] for d in unit)
+            )
     return list(units.values())
 
 
@@ -6294,7 +6369,19 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
             if driver.implements("upgrade_activate_prompt"):
                 if dev.get("pair_key"):
                     await db.update_upgrade_device(dev_id, pair_state=PAIR_TOUCHED)
-                outcome, output = await _run_prompted_activate(conn, campaign_id, dev_id, ip, driver, command, issu)
+                if driver.implements("upgrade_epld_command"):
+                    # What an earlier Upgrade EPLD found was for the old release.
+                    await db.update_upgrade_device(dev_id, epld_status="pending", epld_state="{}")
+                    await _emit_device_status(campaign_id, dev_id, epld_status="pending")
+                outcome, output = await _run_prompted_install(
+                    conn,
+                    campaign_id,
+                    dev_id,
+                    ip,
+                    command,
+                    driver.upgrade_activate_failure,
+                    functools.partial(driver.upgrade_activate_prompt, issu=issu),
+                )
                 if outcome == "refused":
                     untouched = {"pair_state": ""} if dev.get("pair_key") else {}
                     await _fail_upgrade_device(
@@ -7758,6 +7845,402 @@ async def _restore_cpld_config(conn, campaign_id, dev_id, ip, device_type) -> No
         f"'{'; '.join(undo)}' in configuration mode if it is still there",
         host=ip,
     )
+
+
+# ── UPGRADE EPLD (NX-OS) ─────────────────────────────────────────────────────
+#
+# Optional, after Verify: ``install epld`` for the EPLDs that the release did
+# not upgrade itself (docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md,
+# "EPLD images" and "EPLD on a vPC pair"). ``upgrade_devices.epld_state`` holds
+# what the order of a pair needs, so that it survives a restart: ``step``, and
+# the vPCs that were up on this switch (``vpcs``) and on its peer
+# (``peer_vpcs``) before the first of the two was reloaded.
+
+EPLD_SENT = "sent"  # the go-ahead was given; nothing said it went well
+EPLD_PASSED = "passed"  # the versions on the switch were checked
+EPLD_FAILED = "failed"  # sent, and it did not go well
+# How long the second switch of a pair waits for the pair after the first one.
+EPLD_PAIR_WAIT = 1800
+EPLD_PAIR_CHECK_INTERVAL = 30
+_EPLD_KEYS = ("epld_status",)
+_EPLD_DO_NOT_POWER_CYCLE = (
+    "Do not power cycle the switch while its EPLDs are programmed: that can leave a module unusable. "
+    "It reloads by itself at the end. Watch progress on the console."
+)
+
+
+def _epld_state(dev: dict) -> dict:
+    return json.loads(dev.get("epld_state") or "{}")
+
+
+def _epld_peer_cut_off(peer: dict) -> str:
+    return f"The EPLD upgrade of its vPC peer {_device_name(peer)} was cut off; run Upgrade EPLD on it first"
+
+
+def _epld_peer_failed(peer: dict) -> str:
+    return f"Its vPC peer {_device_name(peer)} did not pass Upgrade EPLD, so this switch is not touched"
+
+
+async def _epld_finish(campaign_id, dev_id, ip, status: str, message: str, **fields) -> None:
+    """Record an Upgrade EPLD outcome that is not a failure."""
+    phase = "epld_not_applicable" if status == "skipped" else "epld_done"
+    await db.update_upgrade_device(dev_id, epld_status=status, phase=phase, error_message="", **fields)
+    await _emit_device_status(campaign_id, dev_id, epld_status=status, error_message="")
+    await _emit(campaign_id, dev_id, "info" if status == "skipped" else "success", message, host=ip)
+
+
+async def _hold_epld(campaign_id, dev_id, ip, lacks: list[str]) -> None:
+    """Leave the switch alone until its pair is healthy. Nobody can confirm it
+    away: the two run the same release, so the pair is expected back."""
+    message = (
+        f"Waiting for the vPC pair: {'; '.join(lacks)}. Nothing was changed on this switch. "
+        "Run Upgrade EPLD again once the pair is healthy."
+    )
+    await db.update_upgrade_device(dev_id, epld_status="held", phase="epld_waiting", error_message=message)
+    await _emit_device_status(campaign_id, dev_id, epld_status="held", error_message=message)
+    await _emit(campaign_id, dev_id, "warn", message, host=ip)
+
+
+async def _epld_pair_gate(conn, dev, device_type, credentials, options, sign_in_refusal) -> tuple[str, list[str], dict]:
+    """Whether this switch of a pair may be reloaded for its EPLDs now.
+
+    Returns ``(refusal, lacks, up)``: why not, what the pair still lacks, and
+    the vPCs that are up now, as ``epld_state`` stores them. The peer is read
+    too when this campaign holds it; ``sign_in_refusal`` says why Plexus must
+    not sign in to it."""
+    pair, refusal = await _known_pair(conn, dev, device_type)
+    if refusal or not pair:
+        return refusal, [], {}
+    lacks = list(pair["problems"])
+    up = {"vpcs": pair["up"], "peer_vpcs": []}
+    peers = [row for row in await db.get_upgrade_pair_devices(pair["key"]) if row["ip_address"] != dev["ip_address"]]
+    if not peers:
+        return "", lacks, up
+    newest = peers[0]
+    name = _device_name(newest)
+    if newest["activate_status"] == "running":
+        return f"The upgrade of its vPC peer {name} was cut off; run Activate or Verify on it first", [], {}
+    first = _epld_state(newest)
+    if first.get("step") == EPLD_SENT:
+        return _epld_peer_cut_off(newest), [], {}
+    if first.get("step") == EPLD_FAILED:
+        return _epld_peer_failed(newest), [], {}
+    # The peer went first: what was up before it reloaded has to be up again.
+    before = first if first.get("step") == EPLD_PASSED else {}
+    lacks += [f"{vpc} is not up again on this switch" for vpc in before.get("peer_vpcs") or [] if vpc not in pair["up"]]
+    held_here = next((row for row in peers if row["campaign_id"] == dev["campaign_id"]), None)
+    if held_here is None:
+        return "", lacks, up
+    peer_conn = None
+    try:
+        problem = await sign_in_refusal(held_here)
+        other: dict = {}
+        if not problem:
+            peer_conn = await _connect_device(held_here["ip_address"], credentials, options, device_type=device_type)
+            other = await _read_pair(peer_conn, device_type, pair["key"])
+            problem = "" if other else "vPC is off"
+    except Exception as exc:
+        problem = f"the vPC state could not be read ({exc})"
+    finally:
+        await _disconnect_quietly(peer_conn, held_here["ip_address"])
+    if problem:
+        return "", [*lacks, f"{name}: {problem}"], up
+    up["peer_vpcs"] = other["up"]
+    lacks += [f"{name}: {found}" for found in other["problems"]]
+    lacks += [f"{vpc} is not up again on {name}" for vpc in before.get("vpcs") or [] if vpc not in other["up"]]
+    return "", lacks, up
+
+
+def _epld_file(model, image_name: str, device_type, options) -> tuple[str, str]:
+    """``(file, refusal)``: what the EPLDs are installed from. The software
+    image itself where it holds them, else the EPLD image the campaign maps to
+    the model."""
+    driver = get_driver(device_type)
+    if driver.upgrade_image_holds_epld(image_name):
+        return image_name, ""
+    mapped = sorted((options.get("epld_image_map") or {}).items(), key=lambda pair: len(pair[0]), reverse=True)
+    name = os.path.basename(_resolve_image(model, mapped) or "")
+    if not name:
+        return "", (
+            f"{image_name} does not hold the EPLDs, and the campaign has no EPLD image for {model or 'this model'}. "
+            "Upload the EPLD image of the release and add it to the campaign under EPLD images"
+        )
+    if not driver.upgrade_epld_image_version(name):
+        return "", f"{name} is not the name of an EPLD image, such as n9000-epld.10.5.2.F.img"
+    return name, ""
+
+
+async def _epld_file_problem(conn, campaign_id, dev_id, ip, name, dest_path, device_type, options) -> str:
+    """Have ``name`` on the switch, checked against the server's copy: it is
+    copied when it is missing or differs. Returns why it is not there."""
+    driver = get_driver(device_type)
+    command = driver.upgrade_epld_checksum_show_command(f"{dest_path}{name}")
+    exists = await asyncio.to_thread(_check_image_exists, conn, name, dest_path)
+    try:
+        local = _local_image_path(name)
+    except HTTPException:
+        local = None
+    if local is None:
+        if exists and options.get("skip_md5"):
+            return ""
+        return f"{name} is not stored on the server, so it cannot be copied or checked"
+    local_md5 = None if options.get("skip_md5") else await asyncio.to_thread(_compute_md5, local)
+
+    async def differs() -> str:
+        return await _copied_image_problem(conn, name, dest_path, local, local_md5, device_type, command=command)
+
+    if exists and not await differs():
+        await _emit(campaign_id, dev_id, "success", f"{name} is on the switch and matches", host=ip)
+        return ""
+    problem = await _storage_gate(conn, device_type, None, name, os.path.getsize(local), image_ready=False)
+    if not problem:
+        problem = await _read_problem(conn, driver.upgrade_transfer_show_command(), driver.parse_transfer_problem)
+    if problem:
+        return problem
+    await _emit(campaign_id, dev_id, "info", f"Copying {name} to the switch...", host=ip)
+    copied, error = await _transfer_image(conn, local, name, dest_path, options, campaign_id=campaign_id, dev_id=dev_id)
+    if not copied:
+        return f"{name} could not be copied: {error}"
+    return await differs()
+
+
+def _same_epld_version(shown: str, wanted: str) -> bool:
+    """``0x5`` and ``0x05`` are the same version."""
+    try:
+        return int(shown, 16) == int(wanted, 16)
+    except ValueError:
+        return shown.lower() == wanted.lower()
+
+
+async def _epld_versions_problem(conn, driver, versions: list[dict]) -> str:
+    """Compare what each module shows with the table of the preview: the new
+    version where an upgrade was needed, else the one that ran."""
+    problems = []
+    for module in sorted({entry["module"] for entry in versions}):
+        command = driver.upgrade_epld_version_show_command(module)
+        output = await asyncio.to_thread(conn.send_command, command, read_timeout=120) or ""
+        shown = driver.parse_epld_versions(output)
+        for entry in versions:
+            if entry["module"] != module:
+                continue
+            wanted, found = entry["new"] if entry["required"] else entry["running"], shown.get(entry["epld"])
+            if found is None:
+                problems.append(f"module {module}: the version of {entry['epld']} could not be read")
+            elif not _same_epld_version(found, wanted):
+                problems.append(f"module {module}: {entry['epld']} is {found}, not {wanted}")
+    return "; ".join(problems)
+
+
+async def _device_epld(campaign_id, dev, credentials, options, sign_in_refusal) -> None:
+    """Upgrade EPLD: install the EPLDs of the release that Verify passed.
+
+    Asks the switch first which ones need it, and sends nothing when none
+    does. The install reloads the switch, so the switches of a vPC pair go one
+    at a time (``_epld_pair_gate``). Done only when the switch shows the new
+    versions."""
+    ip = dev["ip_address"]
+    dev_id = dev["id"]
+    device_type = await _resolve_device_type(dev)
+    driver = get_driver(device_type)
+    if not driver.implements("upgrade_epld_command"):
+        await _epld_finish(
+            campaign_id, dev_id, ip, "skipped", f"Skipped - not applicable: {device_type} has no EPLD upgrade"
+        )
+        return
+    await _start_device_phase(campaign_id, dev_id, "epld_status", phase="epld")
+    state = _epld_state(await db.get_upgrade_device(dev_id) or dev)
+    sent = False
+
+    async def fail(message: str) -> None:
+        fields = {"epld_state": json.dumps({**state, "step": EPLD_FAILED})} if sent else {}
+        await _fail_upgrade_device(campaign_id, dev_id, ip, message, status_keys=_EPLD_KEYS, **fields)
+
+    if dev.get("verify_status") != "completed":
+        await fail("Upgrade EPLD runs only after Verify succeeded on this device: run Verify first")
+        return
+    await _emit(campaign_id, dev_id, "info", f"Connecting to {ip}...", host=ip)
+    conn = new_conn = None
+    try:
+        conn = await _connect_device(
+            ip, credentials, options, retries=options.get("retries", 2), device_type=device_type
+        )
+        await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
+        image_name = os.path.basename(dev.get("target_image") or "")
+        target = _image_release(image_name, device_type)
+        model, running = await _detect_release(conn, ip, device_type)
+        if not _runs_release(running, target, device_type):
+            await fail(
+                f"Not on the target release (running {running or 'unknown'}, target {target or 'unknown'}): "
+                "run Activate and Verify first; nothing was sent"
+            )
+            return
+
+        # Gates that read only.
+        problem = await _open_change_gate(conn, device_type)
+        if problem:
+            await fail(problem)
+            return
+        module_err, modules = await _module_gate(conn, campaign_id, dev_id, ip, device_type, False, options)
+        if module_err:
+            await fail(module_err)
+            return
+        if sum(1 for module in (modules or {}).get("modules") or [] if module.get("supervisor")) > 1:
+            await fail(
+                "A chassis with two supervisors needs its EPLDs upgraded by hand, the standby first; nothing was sent"
+            )
+            return
+        file_name, problem = _epld_file(model, image_name, device_type, options)
+        if problem:
+            await fail(problem)
+            return
+        dest_path = _image_filesystem(options, device_type)
+        file_release = driver.upgrade_epld_image_version(file_name)
+        if file_release and file_release != target:
+            await _emit(
+                campaign_id, dev_id, "warn", f"The EPLD image is of {file_release}, the switch runs {target}", host=ip
+            )
+        problem = await _epld_file_problem(conn, campaign_id, dev_id, ip, file_name, dest_path, device_type, options)
+        if problem:
+            await fail(problem)
+            return
+
+        path = f"{dest_path}{file_name}"
+        preview = driver.upgrade_epld_impact_show_command(path)
+        await _emit(campaign_id, dev_id, "info", f"Asking the switch which EPLDs need it: {preview}", host=ip)
+        output = await asyncio.to_thread(conn.send_command, preview, read_timeout=IMAGE_CHECK_READ_TIMEOUT) or ""
+        await _emit(campaign_id, dev_id, "info", output.strip() or "(no reply)", host=ip)
+        impact = driver.parse_epld_impact(output)
+        versions = impact["versions"]
+        if versions and not impact["unread"] and not any(entry["required"] for entry in versions):
+            # One that was cut off, or that its peer waits for, is done only
+            # when the versions say so.
+            if state.get("step") or dev.get("pair_key"):
+                problem = await _epld_versions_problem(conn, driver, versions)
+                if problem:
+                    await fail(f"The EPLD versions do not match: {problem}")
+                    return
+            passed = json.dumps({**state, "step": EPLD_PASSED})
+            await _epld_finish(
+                campaign_id, dev_id, ip, "completed", "No EPLD needs an upgrade - nothing was sent", epld_state=passed
+            )
+            if options.get("issu"):
+                reload = driver.upgrade_reload_still_needed(target, skip_epld=bool(options.get("skip_epld")))
+                if reload:
+                    await _emit(campaign_id, dev_id, "warn", reload, host=ip)
+            return
+        problem = driver.upgrade_epld_problem(output)
+        if problem:
+            await fail(f"{problem}; nothing was sent")
+            return
+
+        # The pair: after its first switch it gets time to come back.
+        rows = await db.get_upgrade_pair_devices(dev["pair_key"]) if dev.get("pair_key") else []
+        first_done = any(row["ip_address"] != ip and _epld_state(row).get("step") == EPLD_PASSED for row in rows)
+        give_up = time.monotonic() + (EPLD_PAIR_WAIT if first_done else 0)
+        told: list[str] = []
+        while True:
+            problem, lacks, up = await _epld_pair_gate(conn, dev, device_type, credentials, options, sign_in_refusal)
+            if ((await db.get_upgrade_device(dev_id)) or {}).get("epld_status") == "cancelled":
+                await _emit(campaign_id, dev_id, "warn", "Cancelled; nothing was sent", host=ip)
+                return
+            if problem:
+                await fail(problem)
+                return
+            if not lacks or time.monotonic() >= give_up:
+                break
+            if lacks != told:
+                told = lacks
+                await _emit(campaign_id, dev_id, "info", f"Waiting for the vPC pair: {'; '.join(lacks)}", host=ip)
+            await asyncio.sleep(EPLD_PAIR_CHECK_INTERVAL)
+        if lacks:
+            await _hold_epld(campaign_id, dev_id, ip, lacks)
+            return
+
+        problem = await _save_running_config(conn, device_type)
+        if problem:
+            await fail(f"{problem}. The EPLD upgrade was not sent")
+            return
+        # Run again after a cut-off or a failure, what was up before the first
+        # try still counts.
+        earlier = dict(state)
+        state = {**up, **(state if state.get("step") in (EPLD_SENT, EPLD_FAILED) else {})}
+        await db.update_upgrade_device(dev_id, epld_state=json.dumps({**state, "step": EPLD_SENT}))
+        command = driver.upgrade_epld_command(path)
+        await _emit(campaign_id, dev_id, "warn", _EPLD_DO_NOT_POWER_CYCLE, host=ip)
+        await _emit(campaign_id, dev_id, "cmd", f"Executing: {command}", host=ip)
+        outcome, output = await _run_prompted_install(
+            conn, campaign_id, dev_id, ip, command, driver.upgrade_activate_failure, driver.upgrade_epld_prompt
+        )
+        if outcome == "refused":
+            await db.update_upgrade_device(dev_id, epld_state=json.dumps(earlier))
+            await fail(f"EPLD upgrade not started, nothing was changed: {output}")
+            return
+        sent = True
+        await _emit(campaign_id, dev_id, "info", output.strip()[-2000:] or "(no more output)", host=ip)
+        if outcome == "failed":
+            await fail(f"The EPLD upgrade failed on the switch: {output}")
+            return
+        result = driver.parse_epld_result_problem(output)
+
+        verify_wait = int(options.get("verify_wait", REDUNDANT_VERIFY_WAIT))
+        await _emit(
+            campaign_id, dev_id, "info", f"Waiting for the reload (up to {verify_wait // 60} minutes)...", host=ip
+        )
+        if not await _wait_for_down(ip, timeout=DEFAULT_DOWN_TIMEOUT, campaign_id=campaign_id, dev_id=dev_id):
+            await _emit(campaign_id, dev_id, "warn", "The switch never went offline; checking it anyway", host=ip)
+        new_conn = await _wait_for_upgraded_switch(
+            ip,
+            credentials,
+            options,
+            verify_wait,
+            options.get("check_interval", 30),
+            campaign_id,
+            dev_id,
+            device_type=device_type,
+        )
+        if new_conn is None:
+            await fail(
+                f"No SSH within {verify_wait // 60} minutes after the EPLD upgrade. Do not power cycle the switch - "
+                "check the console first; it may still be programming"
+            )
+            return
+        await _emit(campaign_id, dev_id, "success", "Switch is back online!", host=ip)
+        if result:
+            await fail(result)
+            return
+        _, running = await _detect_release(new_conn, ip, device_type)
+        if not _runs_release(running, target, device_type):
+            await fail(f"The switch runs {running or 'an unknown release'} after the EPLD upgrade, not {target}")
+            return
+        outstanding = await _wait_for_chassis_health(
+            new_conn,
+            campaign_id,
+            dev_id,
+            ip,
+            device_type,
+            expected_version=target,
+            standby="skip",
+            baseline_modules=modules,
+            baseline_stack=None,
+            max_wait=int(options.get("chassis_health_wait", CHASSIS_HEALTH_WAIT)),
+        )
+        if outstanding:
+            await fail(f"The modules are not healthy after the EPLD upgrade: {'; '.join(outstanding)}")
+            return
+        problem = await _epld_versions_problem(new_conn, driver, versions)
+        if problem:
+            await fail(f"The EPLD versions are not the new ones: {problem}")
+            return
+        upgraded = ", ".join(
+            f"module {entry['module']} {entry['epld']} {entry['new']}" for entry in versions if entry["required"]
+        )
+        passed = json.dumps({**state, "step": EPLD_PASSED})
+        await _epld_finish(campaign_id, dev_id, ip, "completed", f"EPLD upgraded: {upgraded}", epld_state=passed)
+    except Exception as exc:
+        await fail(f"Upgrade EPLD failed: {exc}")
+    finally:
+        await _disconnect_quietly(conn, ip)
+        await _disconnect_quietly(new_conn, ip)
 
 
 # ═════════════════════════════════════════════════════════════════════════════

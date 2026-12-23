@@ -1129,11 +1129,30 @@ class Driver:
         when not readable. ``local`` and ``peer``: what tells the two apart,
         empty when not shown; another pair may show the same ``group``.
         ``primary``: whether it is upgraded first (None: not readable).
-        ``problems``: what keeps the pair from being healthy.
+        ``problems``: what keeps the pair from being healthy. ``up``: the
+        names of the shared links that are up on this device.
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_pair_state()")
 
     # ── EPLD (the separate step after the release is verified) ──
+
+    # ``upgrade_images.platform`` of a file that holds EPLDs only.
+    epld_image_platform: str = ""
+
+    def upgrade_epld_image_version(self, filename: str) -> str | None:
+        """The release of a file that holds EPLDs only, None for any other
+        file."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_image_version()")
+
+    def upgrade_image_holds_epld(self, filename: str) -> bool:
+        """Whether the software image ``filename`` holds the EPLDs too, so
+        that the EPLD step installs from it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_image_holds_epld()")
+
+    def upgrade_epld_checksum_show_command(self, file_path: str) -> str:
+        """``upgrade_checksum_show_command`` for a file EPLDs are installed
+        from."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_checksum_show_command()")
 
     def upgrade_epld_impact_show_command(self, file_path: str) -> str:
         """The command that says which EPLDs ``file_path`` would upgrade."""
@@ -1149,14 +1168,19 @@ class Driver:
         "required"}], "unread": [...]}`` from the last pair of tables."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_epld_impact()")
 
+    def upgrade_epld_problem(self, output: str) -> str:
+        """Why the EPLDs in these tables must not be upgraded, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_problem()")
+
     def upgrade_epld_prompt(self, output: str) -> UpgradeAnswer | None:
         """What to answer the question that ends the EPLD command's output.
         None while none is waiting."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_prompt()")
 
     def parse_epld_result_problem(self, output: str) -> str:
-        """Why the EPLD command's output does not show every module done, or
-        ``""``."""
+        """Which modules the EPLD command's output does not show as done, or
+        ``""``, also when the session closed before it showed any result: the
+        versions read afterwards decide."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_epld_result_problem()")
 
     def upgrade_epld_version_show_command(self, module: int) -> str:
@@ -1334,7 +1358,8 @@ def _upgrade_driver(device_type: str | None) -> Driver:
 def upgrade_steps(device_type: str | None) -> frozenset[str]:
     """The upgrade campaign steps a ``device_type`` supports, read from the
     ``upgrade_*`` methods of its driver: ``prestage``, ``transfer``,
-    ``activate``, ``verify``, ``commit``, ``rollback`` and ``issu``.
+    ``activate``, ``verify``, ``commit``, ``rollback``, ``issu`` and
+    ``epld``.
 
     A driver that cannot activate an image supports none of them. ``commit``
     needs a commit command of its own, ``rollback`` a release that stays
@@ -1350,6 +1375,8 @@ def upgrade_steps(device_type: str | None) -> frozenset[str]:
         steps.add("rollback")
     if driver.upgrade_supports_issu():
         steps.add("issu")
+    if driver.implements("upgrade_epld_command"):
+        steps.add("epld")
     return frozenset(steps)
 
 

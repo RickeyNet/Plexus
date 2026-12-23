@@ -115,6 +115,11 @@ export function campaignShowsCpld(
   return devices.some((d) => d.cpld_applies !== false);
 }
 
+/** Whether a device of the campaign has the Upgrade EPLD step (NX-OS). */
+export function campaignShowsEpld(devices: { upgrade_steps?: string[] }[]): boolean {
+  return devices.some((d) => d.upgrade_steps?.includes('epld'));
+}
+
 export interface UpgradeStepCopy {
   prestage: string;
   transfer: string;
@@ -122,6 +127,7 @@ export interface UpgradeStepCopy {
   activateNow: string;
   verify: string;
   cpld: string;
+  epld: string;
 }
 
 // What each campaign step does, for a switch campaign or a UPS campaign.
@@ -136,6 +142,7 @@ export function upgradeStepCopy(ups: boolean): UpgradeStepCopy {
       activateNow: 'Install now',
       verify: 'Reconnect and confirm each UPS reports the target firmware.',
       cpld: 'Not used for a UPS.',
+      epld: 'Not used for a UPS.',
     };
   }
   return {
@@ -146,6 +153,8 @@ export function upgradeStepCopy(ups: boolean): UpgradeStepCopy {
     verify: 'Reconnect and confirm each device is running the target version.',
     cpld:
       'Optional, after Verify: bring Catalyst 9400 supervisor CPLD up to the version the release lists. The standby reloads (a lone supervisor takes the chassis down); other devices are skipped.',
+    epld:
+      'Optional, after Verify, NX-OS only: upgrade the EPLDs the release left behind. The switch reloads where one needs it; vPC peers go one at a time.',
   };
 }
 
@@ -168,6 +177,7 @@ export type UpgradePhase =
   | 'verify'
   | 'verify_prestage'
   | 'cpld'
+  | 'epld'
   | 'commit';
 
 export function phaseLabel(phase: UpgradePhase | string): string {
@@ -179,6 +189,7 @@ export function phaseLabel(phase: UpgradePhase | string): string {
     // Phase key kept for stored history; it is the read-only status check.
     verify_prestage: 'Check Status',
     cpld: 'Firmware (CPLD)',
+    epld: 'Upgrade EPLD',
     commit: 'Commit',
   };
   return (
@@ -217,6 +228,9 @@ const STATUS_LABELS: Record<string, string> = {
   running_cpld: 'Upgrading supervisor CPLD…',
   cpld_complete: 'CPLD done',
   cpld_partial: 'CPLD partly done',
+  running_epld: 'Upgrading EPLDs…',
+  epld_complete: 'EPLDs done',
+  epld_partial: 'EPLDs partly done',
   prestage_complete: 'Prestage complete',
   transfer_complete: 'Transfer complete',
   activate_complete: 'Activated',
@@ -268,6 +282,7 @@ const PHASE_COLUMN_LABELS: Record<string, string> = {
   activate: 'Activate',
   verify: 'Verify',
   cpld: 'CPLD',
+  epld: 'EPLD',
 };
 
 export function phaseColumnLabel(phase: string): string {
@@ -300,6 +315,7 @@ export function waitsForPeer(device: { phase?: string | null; pair_state?: strin
 
 /** What the row says about where the device is, in words where the stored phase is only a key. */
 export function devicePhaseText(device: { phase?: string | null; phase_detail?: string | null }): string {
+  if (device.phase === 'epld_done') return 'EPLDs up to date';
   const worded = device.phase === 'pair_check_pending' || device.phase === 'not_compared';
   return (worded && device.phase_detail) || device.phase || 'pending';
 }
@@ -312,6 +328,7 @@ export function isLockedInEdit(device: {
   transfer_status?: string | null;
   activate_status?: string | null;
   verify_status?: string | null;
+  epld_status?: string | null;
 }): boolean {
   return (
     isAwaitingCommit(device) ||
@@ -322,6 +339,7 @@ export function isLockedInEdit(device: {
       device.transfer_status,
       device.activate_status,
       device.verify_status,
+      device.epld_status,
     ].includes('running')
   );
 }
@@ -480,6 +498,11 @@ export function imagesForDevices<T extends { platform?: string | null }>(
     deviceTypes.map((t) => deviceSupport(t, support)).flatMap((s) => (s?.steps.length ? [s.image_platform] : [])),
   );
   return wanted.size ? images.filter((img) => wanted.has(img.platform || 'iosxe')) : images;
+}
+
+/** A file that holds NX-OS EPLDs only: no switch runs it, so it is never offered as its image. */
+export function isEpldImage(image: { platform?: string | null }): boolean {
+  return image.platform === 'nxos_epld';
 }
 
 /** Whether a campaign step applies to any of the devices. A server that does

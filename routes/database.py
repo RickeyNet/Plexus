@@ -2988,6 +2988,8 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     activate_status TEXT    NOT NULL DEFAULT 'pending',
     verify_status   TEXT    NOT NULL DEFAULT 'pending',
     cpld_status     TEXT    NOT NULL DEFAULT 'pending',
+    epld_status     TEXT    NOT NULL DEFAULT 'pending',
+    epld_state      TEXT    NOT NULL DEFAULT '{}',
     error_message   TEXT    NOT NULL DEFAULT '',
     state_verdict   TEXT    NOT NULL DEFAULT '',
     state_reasons   TEXT    NOT NULL DEFAULT '[]',

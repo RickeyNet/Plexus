@@ -441,7 +441,8 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
             "AND COALESCE(verify_status, 'pending') != 'running' "
-            "AND COALESCE(cpld_status, 'pending') != 'running'" + keep_clause,
+            "AND COALESCE(cpld_status, 'pending') != 'running' "
+            "AND COALESCE(epld_status, 'pending') != 'running'" + keep_clause,
             (campaign_id, *keep),
         )
         await db.commit()
@@ -583,11 +584,17 @@ async def get_upgrade_devices(campaign_id):
 
 
 # One rule for "this device's upgrade succeeded": the verify step completed and
-# the Firmware (CPLD) step neither failed nor is still running.  It reads the
+# the Firmware (CPLD) and Upgrade EPLD steps neither failed nor are still running
+# (nor, for EPLD, wait for the vPC peer: ``held``).  It reads the
 # status columns, not a phase name, because a finished device ends in
 # ``completed``, ``verified`` or a ``cpld_*`` phase depending on the steps run.
-UPGRADE_DEVICE_DONE_SQL = "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running'))"
-UPGRADE_DEVICE_FAILED_SQL = f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed'))"
+UPGRADE_DEVICE_DONE_SQL = (
+    "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running') "
+    "AND epld_status NOT IN ('failed', 'running', 'held'))"
+)
+UPGRADE_DEVICE_FAILED_SQL = (
+    f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed' OR epld_status = 'failed'))"
+)
 
 
 async def get_upgrade_device_counts():
@@ -664,6 +671,8 @@ async def update_upgrade_device(device_id, **kwargs):
             "activate_status",
             "verify_status",
             "cpld_status",
+            "epld_status",
+            "epld_state",
             "error_message",
             "state_verdict",
             "state_reasons",
