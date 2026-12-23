@@ -2123,8 +2123,35 @@ def test_cato_pool_with_its_cato_cloud_picked_starts_at_the_one_connected_user_n
     assert _labels(sam["request"]) == _labels(by_name["request"]) and sam["verdict"] == by_name["verdict"]
     assert _labels(sam["request"]) != _labels(plain["request"])
 
-    # A user of another Cato source is not one of this Cato Cloud's.
-    assert tracer._user_start("sam okafor", "Sam Okafor", net("10.88.0.0/16"), {7})[1] is None
+
+def test_cato_pool_with_its_cato_cloud_picked_counts_only_that_cato_sources_users():
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    def sam_of(snapshot: dict) -> dict:
+        return next(n for n in snapshot["nodes"] if n.get("kind") == "user" and n.get("label") == "Sam Okafor")
+
+    # Two Cato accounts with the same pool, each with a connected Sam Okafor.
+    snapshots = {ref: build_cato_snapshot(build_cato_sample_raw()) for ref in (3, 7)}
+    sam_of(snapshots[7])["ip"] = "10.88.0.77"
+    subnets = [{"org_ref": ref, **s} for ref, snapshot in snapshots.items() for s in subnet_index(snapshot)]
+
+    def trace(ref: int) -> dict:
+        cloud = f"meraki:{ref}:{CATO_CLOUD_NODE_ID}"
+        tracer = _tracer(snapshots, subnets=subnets)
+        return tracer.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
+
+    for ref, address in ((3, "10.88.0.12"), (7, "10.88.0.77")):
+        sam = trace(ref)
+        assert sam["request"]["hops"][0]["node"] == f"meraki:{ref}:{sam_of(snapshots[ref])['id']}"
+        assert sam["source"]["address"] == address
+        assert not any(note.startswith("Several connected remote users") for note in sam["notes"])
+
+    # Connected in the other account only: not a user of the Cato Cloud picked.
+    sam_of(snapshots[3])["user_keys"] = []
+    other = trace(3)
+    assert other["request"]["hops"][0]["node"] == f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    assert any(note.startswith("No connected remote user is named Sam Okafor:") for note in other["notes"])
+    assert trace(7)["source"]["address"] == "10.88.0.77"
 
 
 def test_cato_pool_keeps_the_split_tunnel_note_when_the_user_named_is_not_one_connected_user():
