@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from typing import Any
 
 import pytest
 import routes.database as db
@@ -59,6 +60,7 @@ class IosConn:
             return f"......Done!\nverify /md5 (flash:{name}) = {digest}\n"
         return {
             "show version": self.version,
+            "show version | include IOS": "\n".join(line for line in self.version.splitlines() if "IOS" in line),
             "show boot": self.boot,
             "show bootvar": self.boot,
             "show switch": self.stack,
@@ -82,6 +84,7 @@ class Rig:
         self.updates: dict = {}
         self.log: list[tuple[str, str]] = []
         self.progress: list[dict] = []
+        self.file_transfer: Any = None  # the fake SCP copy
         self.copies = 0
         self.on_target: list[str] = []
         self.scp = lambda conn, data: data  # what of the image reaches flash
@@ -164,6 +167,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Rig:
     monkeypatch.setattr(upgrades, "_local_image_path", local_image)
     monkeypatch.setattr(upgrades, "file_transfer", file_transfer)
     monkeypatch.setattr(upgrades, "BACKUPS_DIR", str(tmp_path / "backups"))
+    rig.file_transfer = file_transfer
     return rig
 
 
@@ -484,6 +488,42 @@ async def test_check_status_after_transfer_keeps_it_done(rig: Rig) -> None:
     rig.conn()
     await upgrades._device_verify_prestage(1, {**_dev(), "transfer_status": "completed"}, {}, [], {})
     assert rig.updates["transfer_status"] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept", "options", "status"),
+    [
+        (IMAGE[:100], {}, "failed"),
+        (IMAGE[:100], {"skip_md5": True}, "failed"),
+        (b"x" * len(IMAGE), {"skip_md5": True}, "completed"),
+        (None, {}, "pending"),
+    ],
+)
+async def test_check_status_compares_the_file_as_transfer_does(rig: Rig, kept, options: dict, status: str) -> None:
+    if kept is not None:
+        rig.files[ios.NEW_BIN] = kept
+    rig.conn()
+    await upgrades._device_verify_prestage(1, {**_dev(), "transfer_status": "completed"}, {}, [], options)
+    assert rig.updates["transfer_status"] == status
+    assert_read_only(rig)
+
+
+@pytest.mark.asyncio
+async def test_check_status_session_lost_while_hashing_keeps_the_checkmark(rig: Rig) -> None:
+    rig.files[ios.NEW_BIN] = IMAGE
+    conn = rig.conn()
+    send = conn.send_command
+
+    def drop(command: str, **kwargs) -> str:
+        if command.startswith("verify "):
+            conn.alive = False
+        return send(command, **kwargs)
+
+    conn.send_command = drop  # type: ignore[method-assign]
+    await upgrades._device_verify_prestage(1, {**_dev(), "transfer_status": "completed"}, {}, [], {})
+    assert rig.updates["transfer_status"] == "completed"
+    assert "Socket is closed" in rig.updates["error_message"]
 
 
 def test_only_classic_ios_takes_the_image_file_path() -> None:
@@ -969,13 +1009,124 @@ async def test_hsrp_pair_in_one_campaign_is_warned_about(lab: Rig) -> None:
 # ── Through the campaign, with the real database ────────────────────────────
 
 
+class Live:
+    """A campaign in the real database, run on ``Box`` devices by address."""
+
+    def __init__(self, rig: Rig, admin) -> None:
+        self.rig, self.admin = rig, admin
+        self.boxes: dict[str, Box] = {}
+        self.said: list[str] = []
+        self.id = 0
+        self.image_map: dict[str, str] = {}
+        self.options: dict = {}
+
+    def create(self, image_map: dict[str, str], options: dict | None = None, **targets) -> None:
+        self.image_map, self.options = image_map, {**FAST, **(options or {})}
+        created = self.admin.post(
+            "/api/upgrades/campaigns",
+            json={"name": "classic", "image_map": image_map, "options": self.options, **targets},
+        )
+        assert created.status_code == 200, created.text
+        self.id = created.json()["id"]
+
+    def rows(self) -> dict[str, dict]:
+        return {row["ip_address"]: row for row in asyncio.run(db.get_upgrade_devices(self.id))}
+
+    def run(self, phase: str) -> dict[str, dict]:
+        devices = list(self.rows().values())
+        asyncio.run(upgrades._run_phase(self.id, phase, devices, {}, list(self.image_map.items()), self.options))
+        return self.rows()
+
+
+@pytest.fixture
+def live(rig: Rig, monkeypatch, request) -> Live:
+    monkeypatch.undo()
+    live = Live(rig, admin_client(monkeypatch, request))
+
+    async def emit(_campaign_id, _device_id, _level, message, host=""):
+        live.said.append(message)
+
+    async def down(*_args, **_kwargs):
+        return True
+
+    async def connect(ip, *_args, **_kwargs):
+        rig.opened.append(live.boxes[ip].session())
+        return rig.opened[-1]
+
+    def local_image(name):
+        path = os.path.join(rig.tmp, name)
+        with open(path, "wb") as handle:
+            handle.write(IMAGE)
+        return path
+
+    def file_transfer(conn, **kwargs):
+        rig.file_transfer(conn, **kwargs)
+        conn.box.missing.discard(f"flash:{kwargs['dest_file']}")
+
+    monkeypatch.setattr(upgrades, "NETMIKO_AVAILABLE", True)
+    monkeypatch.setattr(upgrades, "_emit", emit)
+    monkeypatch.setattr(upgrades, "_connect_device", connect)
+    monkeypatch.setattr(upgrades, "_wait_for_down", down)
+    monkeypatch.setattr(upgrades, "_local_image_path", local_image)
+    monkeypatch.setattr(upgrades, "file_transfer", file_transfer)
+    monkeypatch.setattr(upgrades, "BACKUPS_DIR", os.path.join(rig.tmp, "backups"))
+    asyncio.run(db.create_credential("svc", "svc-user", encrypt("svc-pass"), is_service=True))
+    return live
+
+
+def test_campaign_runs_every_step_on_a_switch_a_stack_and_a_router(live: Live) -> None:
+    """An address typed into the campaign (the stack) is taken as IOS XE until
+    the device answers; the others are ``cisco_ios`` inventory hosts."""
+    rig = live.rig
+
+    async def hosts() -> list[int]:
+        group = await db.create_group("lab")
+        return [
+            await db.add_host(group, "lab-sw-01", "192.0.2.20", "cisco_ios"),
+            await db.add_host(group, "lab-rtr-01", "192.0.2.22", "cisco_ios"),
+        ]
+
+    switch, stack, router = Box(rig), Box(rig, members=2), Box(rig, router=True)
+    live.boxes = {"192.0.2.20": switch, "192.0.2.21": stack, "192.0.2.22": router}
+    for box, name in ((switch, ios.NEW_TAR), (stack, ios.NEW_TAR), (router, ios.RTR_NEW)):
+        box.missing.add(f"flash:{name}")  # until Transfer copies it
+    live.create(
+        {"2960X": ios.NEW_TAR, "2911": ios.RTR_NEW},
+        {"hold_before_commit": True},
+        host_ids=asyncio.run(hosts()),
+        ad_hoc_ips=["192.0.2.21"],
+    )
+
+    for phase, status in (("prestage", "prestage_status"), ("transfer", "transfer_status")):
+        rows = live.run(phase)
+        assert {row[status] for row in rows.values()} == {"completed"}, [r["error_message"] for r in rows.values()]
+        assert_read_only(rig)
+    assert rig.copies == 3
+    assert {row["transfer_status"] for row in live.run("verify_prestage").values()} == {"completed"}
+
+    rows = live.run("activate")
+    assert {row["phase"] for row in rows.values()} == {"verified"}, [r["error_message"] for r in rows.values()]
+    assert {row["state_verdict"] for row in rows.values()} == {"passed"}
+    assert [box.reloads for box in live.boxes.values()] == [1, 1, 1]
+    assert rows["192.0.2.21"]["current_version"] == "15.2(7)E8"
+    assert rows["192.0.2.22"]["current_version"] == "15.9(3)M3"
+    assert (rows["192.0.2.21"]["previous_image"], rows["192.0.2.22"]["previous_image"]) == (OLD_PATH, router.old)
+
+    # Verify only reads, and nothing of the IOS XE workflow was ever sent.
+    sent = rig.commands()
+    rig.opened.clear()
+    assert {row["verify_status"] for row in live.run("verify").values()} == {"completed"}
+    assert_read_only(rig)
+    assert not any(command.startswith("install") for command in sent)
+    assert any("it runs Cisco IOS - using the steps for that platform" in message for message in live.said)
+
+
 @pytest.mark.parametrize("lost", [False, True])
-def test_held_campaign_then_commit(rig: Rig, monkeypatch, request, lost: bool) -> None:
+def test_held_campaign_then_commit(live: Live, lost: bool) -> None:
     """Classic IOS has nothing to hold: the comparison alone finishes the
     device, and Commit is refused, also with an override reason."""
-    monkeypatch.undo()
-    admin = admin_client(monkeypatch, request)
-    box = Box(rig)
+    rig, admin = live.rig, live.admin
+    box = live.boxes["192.0.2.20"] = Box(rig)
     boot = box.restart
 
     def restart() -> None:
@@ -984,45 +1135,9 @@ def test_held_campaign_then_commit(rig: Rig, monkeypatch, request, lost: bool) -
             box.interfaces["Gi1/0/2"] = "down"
 
     box.restart = restart  # type: ignore[method-assign]
-
-    said: list[str] = []
-
-    async def emit(_campaign_id, _device_id, _level, message, host=""):
-        said.append(message)
-
-    async def value(result):
-        return result
-
-    async def connect(*_args, **_kwargs):
-        rig.opened.append(box.session())
-        return rig.opened[-1]
-
-    image = os.path.join(rig.tmp, ios.NEW_BIN)
-    with open(image, "wb") as handle:
-        handle.write(IMAGE)
-    monkeypatch.setattr(upgrades, "NETMIKO_AVAILABLE", True)
-    monkeypatch.setattr(upgrades, "_emit", emit)
-    monkeypatch.setattr(upgrades, "_connect_device", connect)
-    monkeypatch.setattr(upgrades, "_wait_for_down", lambda *_a, **_k: value(True))
-    monkeypatch.setattr(upgrades, "_resolve_device_type", lambda _dev: value("cisco_ios"))
-    monkeypatch.setattr(upgrades, "_local_image_path", lambda _name: image)
-    asyncio.run(db.create_credential("svc", "svc-user", encrypt("svc-pass"), is_service=True))
-    created = admin.post(
-        "/api/upgrades/campaigns",
-        json={
-            "name": "classic",
-            "ad_hoc_ips": ["192.0.2.20"],
-            "image_map": {"2960X": ios.NEW_BIN},
-            "options": {**FAST, "hold_before_commit": True},
-        },
-    )
-    assert created.status_code == 200, created.text
-    cid = created.json()["id"]
-    devices = asyncio.run(db.get_upgrade_devices(cid))
-    options = {**FAST, "hold_before_commit": True}
-    asyncio.run(upgrades._run_phase(cid, "activate", devices, {}, [("2960X", ios.NEW_BIN)], options))
-
-    [row] = asyncio.run(db.get_upgrade_devices(cid))
+    live.create({"2960X": ios.NEW_BIN}, {"hold_before_commit": True}, ad_hoc_ips=["192.0.2.20"])
+    cid = live.id
+    [row] = live.run("activate").values()
     assert row["verify_status"] == ("failed" if lost else "completed"), row["error_message"]
     assert row["state_verdict"] == ("failed" if lost else "passed")
     assert (row["previous_image"], row["previous_boot"]) == (OLD_PATH, OLD_PATH)
@@ -1037,4 +1152,4 @@ def test_held_campaign_then_commit(rig: Rig, monkeypatch, request, lost: bool) -
     assert len(rig.commands()) == sent
     [again] = asyncio.run(db.get_upgrade_devices(cid))
     assert again["verify_status"] == row["verify_status"]
-    assert ("nothing to hold" in " ".join(said)) is not lost
+    assert ("nothing to hold" in " ".join(live.said)) is not lost

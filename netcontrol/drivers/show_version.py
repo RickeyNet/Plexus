@@ -65,7 +65,11 @@ _VERSION_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
 _GENERIC_VERSION = re.compile(r"\bVersion\s+(\d+\.\d+[\w.()\-]*)")
 
 # Model, per OS.
-_PROCESSOR_MODEL = re.compile(r"^\s*cisco\s+(\S+)\s+\([^)]*\)\s+processor", re.IGNORECASE | re.MULTILINE)
+# ``cisco WS-C2960X-24TS-L (APM86XXX) processor ... with``; a classic router
+# leaves the word out: ``Cisco CISCO2911/K9 (revision 1.0) with 483328K/...``.
+_PROCESSOR_MODEL = re.compile(
+    r"^\s*cisco\s+(\S+)\s+\([^)]*\)\s+(?:processor|with\s+\d+K)", re.IGNORECASE | re.MULTILINE
+)
 _MODEL_NUMBER = re.compile(r"^\s*Model\s+Number\s*:\s*(\S+)", re.IGNORECASE | re.MULTILINE)
 _MODEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     # A stack prints the active switch's "Model Number" first.

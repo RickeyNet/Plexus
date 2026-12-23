@@ -213,5 +213,6 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 
+- `NewImageModal.test.tsx`
 - `UpgradeStateSection.test.tsx`
 - `helpers.test.ts`

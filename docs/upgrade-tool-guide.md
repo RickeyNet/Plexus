@@ -664,11 +664,11 @@ A campaign can be edited later (devices, images, options) as long as no phase is
 
 #### Which devices can be upgraded
 
-Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry counts as IOS XE until the switch reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
+Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry, and an address typed into the campaign, counts as IOS XE until the device reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
 
 #### Classic Cisco IOS devices
 
-A `cisco_ios` device that reports classic IOS (not IOS XE) boots one image file from flash, so its steps differ from the ones above. See [Cisco IOS](#cisco-ios) for image names, steps, rollback and what is refused.
+A `cisco_ios` or `cisco_xe` device, or an address typed into the campaign, that reports classic IOS (not IOS XE) boots one image file from flash, so its steps differ from the ones above. See [Cisco IOS](#cisco-ios) for image names, steps, rollback and what is refused.
 
 #### Shared credentials and confirmed addresses
 
@@ -767,7 +767,7 @@ Use **Cancel scheduled reload** to cancel a pending schedule before it fires.
 
 Classic Cisco IOS devices (device type `cisco_ios`) are upgraded by the same campaigns, but not by the same steps as IOS-XE. A classic IOS device boots one image file from flash, chosen by its boot variable. There is no install mode, no `install commit` and no automatic rollback.
 
-This section applies when `show version` reports classic IOS. A `cisco_ios` device that reports IOS XE gets the IOS-XE steps above, and its log says so.
+This section applies when `show version` reports classic IOS. The device decides, not the inventory: a `cisco_ios` device that reports IOS XE gets the IOS-XE steps above, a `cisco_xe` device or an address typed into the campaign that reports classic IOS gets these, and the log says so.
 
 | Device | Image | Supported |
 |---|---|---|
@@ -792,9 +792,8 @@ Releases must match exactly: 15.2(7)E is not 15.2(7)E8. The platform must be `c2
 
 In the image library:
 
-- **Version** and **Model Pattern** stay empty after the upload of a classic image. Fill them in yourself. The upgrade reads the release from the file name, not from **Version**.
-- The campaign's image map matches the pattern against the model, for example `2960X`. A 2960-XR model also contains `2960X`, so give it its own row with `2960XR`: the longer pattern wins.
-- The upload window's file picker filters on `.bin`. To pick a `.tar`, show all files.
+- **Version** is read from the file name, for example `15.2(7)E8`. **Model Pattern** stays empty after the upload of a classic image: fill it in yourself. The upgrade reads the release from the file name, not from **Version**.
+- The campaign's image map matches the pattern against the model, for example `2960X`. A 2960-XR model also contains `2960X`, so give it its own row with `2960XR`: the longer pattern wins. A router's model is the one in the line of `show version` that gives its memory, for example `CISCO2911/K9`: the pattern `2911` matches it.
 - Compare the **MD5** with Cisco's download page. Plexus only proves that the copy on the device equals the copy on the server.
 
 ### Before you start
@@ -813,7 +812,7 @@ The commands use `flash:`, the default destination. `<new>` is the image file, `
 | Transfer | `dir flash:`; the copy by SCP; `verify /md5 flash:<new>`; `write memory` | Checks the space, copies the image and compares its MD5 with the server's. A matching image already on flash is not copied again. |
 | Activate | See below | Changes the boot variable, reloads and checks the result. **This is the outage.** |
 | Verify | `show` commands only | Repeats the checks and the comparison made after the reload. Never reloads. |
-| Check status | `show`, `dir` and `verify /md5` only | Reports whether the image is on flash or the device already runs the target. |
+| Check status | `show`, `dir` and `verify /md5` only | Reports whether the image on flash is the server's copy, compared as Transfer does, or the device already runs the target. A session lost during the check changes no checkmark. |
 
 **Space.** A `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size (1.2 times when it is already on flash), and 1.2 times its size on the flash of every stack member. The running image is never overwritten, so the new one must fit beside it.
 

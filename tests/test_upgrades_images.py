@@ -111,6 +111,28 @@ def test_upload_rejects_duplicate_filename(image_client):
     assert "already exists" in second.json()["error"]["message"].lower()
 
 
+def test_classic_ios_image_gets_its_release_from_the_name(image_client, monkeypatch):
+    client, _images_dir = image_client
+
+    def upload(name: str) -> dict:
+        reply = client.post(
+            "/api/upgrades/images", files={"file": (name, io.BytesIO(b"x"), "application/octet-stream")}
+        )
+        assert reply.status_code == 200, reply.text
+        return reply.json()
+
+    assert upload("c2960x-universalk9-tar.152-7.E8.tar")["version"] == "15.2(7)E8"
+    assert upload("cat9k_iosxe.17.15.05.SPA.bin")["version"] == "17.15.05"
+    assert upload("custom.bin")["version"] == ""
+
+    # A row stored before the name could be read, with no version.
+    old = upload("c2900-universalk9-mz.SPA.159-3.M3.bin")
+    assert client.patch(f"/api/upgrades/images/{old['id']}", json={"version": ""}).status_code == 200
+    assert client.get(f"/api/upgrades/images/{old['id']}").json()["version"] == "15.9(3)M3"
+    listed = {img["filename"]: img["version"] for img in client.get("/api/upgrades/images").json()}
+    assert listed["c2900-universalk9-mz.SPA.159-3.M3.bin"] == "15.9(3)M3"
+
+
 def test_losing_concurrent_upload_keeps_the_stored_file(image_client, monkeypatch):
     """Two uploads of one name can both pass the early duplicate check; the
     one whose row insert loses must leave the stored file as it was."""

@@ -15,12 +15,8 @@ chosen by `boot system`. There is no `install` workflow and no commit.
 
 A device inventoried as `cisco_ios` whose `show version` reports IOS XE keeps
 going to the `cisco_xe` driver (`_upgrade_device_type`). Nothing below applies
-to it.
-
-Today the driver (`netcontrol/drivers/cisco_ios.py`) has no upgrade methods
-except `show_version_command` and `save_config_commands`. Transfer copies the
-file by SCP and checks its MD5, Prestage does no `install add`, and Activate
-fails with "Activate not supported on this platform".
+to it. The reverse holds too: an address typed into a campaign, or a host
+inventoried as `cisco_xe`, that reports classic IOS gets the `cisco_ios` driver.
 
 Vendor pages used (read 2026-12-21):
 
@@ -50,9 +46,9 @@ guide, and any classic dual-supervisor procedure.
 Other classic switches (3560-CX, 2960-L and so on) follow the switch rows only
 after their own release notes are checked: **unconfirmed**.
 
-**Version from the file name.** Today `_extract_version` wants `x.y.z` and finds
-nothing in a classic name, and `_detect_model` drops a version like `15.2(7)E8`.
-Both need one classic parser in `netcontrol/drivers/`:
+**Version from the file name.** `_extract_version` and `_detect_model` know only
+`x.y.z` releases, so classic names and releases have their own parser
+(`parse_ios_image_name` in `netcontrol/drivers/cisco_ios.py`):
 
 - Match `.<major><minor>-<maintenance>[.]<train>` just before `.bin` or `.tar`:
   `\.(\d{2})(\d)-(\d+[a-z]?)\.?([A-Z]+\d*[a-z]?)\.(?:bin|tar)$`.
@@ -67,9 +63,12 @@ line (already read by `show_version.py`), and the file on the
 parsing, never by substring: `15.2(7)E` is a prefix of `15.2(7)E8` and is not the
 same release.
 
-Uploads are stored with platform `iosxe` today. A classic name is stored as
-`ios`, with the parsed version. An image uploaded before this change keeps its
-row, and its version is parsed from the name when it is read.
+A classic image is stored with the parsed version and, like an IOS XE one, with
+platform `iosxe`. A platform of its own would not help: whether a `cisco_ios`
+entry or a typed address runs classic IOS is only known once it answers, so the
+image list must offer both, and the refusals below stop a wrong pairing. An
+image uploaded before this change keeps its row, and its version is parsed from
+the name when it is read.
 
 ## Storage check
 
@@ -82,7 +81,7 @@ row, and its version is parsed from the name when it is read.
   not a Cisco figure.
 - On a stack, every member's `flash<n>:` needs room for the extracted files.
   SYS warns that `/leave-old-sw` fails when flash is too small.
-- Unreadable free space **refuses** a classic transfer (today it proceeds): a
+- Unreadable free space **refuses** a classic transfer (on IOS XE it proceeds): a
   full flash invites someone to delete the only good image.
 - DRAM: RTR says flash and DRAM must both fit the new image. No figures for the
   current releases were read, so Plexus shows a reminder and does not check DRAM.
@@ -105,7 +104,8 @@ mismatched file of the target's name is overwritten, unless it is the running
 image or the running image could not be read. No other file is touched.
 
 With `skip_md5` the file size is compared with the server's copy instead. A session
-lost during the check fails the transfer; it is not read as a mismatch.
+lost during the check fails the transfer; it is not read as a mismatch. Check
+status compares the file the same way, and a lost session leaves its checkmark.
 
 ## Prestage
 
@@ -259,7 +259,8 @@ is not covered by the rule. Whether every older release can go straight to
 ## Stacks and HA pairs
 
 - A stack is one device in a campaign and all members reload together. The
-  dialog says how many.
+  device log says how many before the reload; the confirmation dialog does not,
+  because the member count is not stored.
 - `.tar` with `archive download-sw` only. A `.bin` on a stack is refused: copying
   it to each member and `boot system switch all` is **unconfirmed**.
 - Before Activate every member is `Ready`. A member in `VERSION_MISMATCH` (STK)
@@ -290,7 +291,7 @@ switch areas.
 | `stp` | `show spanning-tree root`, `show spanning-tree` |
 | `trunks`, `port_channels` | `show interfaces trunk`, `show etherchannel summary` |
 | `stack` | `show switch`, `show redundancy` |
-| `environment` | **Change:** `show environment all` on switches (ENV: `show env` needs a keyword, so the bare `show environment` sent today is not a documented form). Routers keep `show environment`, **unconfirmed** |
+| `environment` | `show environment all` on switches (ENV: `show env` needs a keyword), then the bare `show environment` for a router that rejects it, **unconfirmed** |
 | `cdp_lldp` | `show cdp neighbors`, `show lldp neighbors` |
 | `fhrp` | `show standby brief`, `show vrrp brief` |
 | `vlans`, `poe`, `err_disabled` | `show vlan brief`, `show power inline`, `show interfaces status err-disabled` |
@@ -340,27 +341,29 @@ A change of feature set (LAN Lite to LAN Base and the like) is out of scope.
 Local runs cover only these files; the full suite and coverage gate are CI's.
 All output is invented (`lab-sw-01`, `lab-rtr-01`, `192.0.2.0/24`).
 
-- `tests/test_cisco_ios_upgrade.py` (new): the file-name parser (the three forms
+- `tests/test_upgrade_driver_cisco_ios.py`: the file-name parser (the three forms
   above, a `.M3a` name, an IOS XE name giving nothing); equality, so `15.2(7)E`
   does not match `15.2(7)E8`; boot-variable and register parsers; command lists
   for router, standalone `.bin` and `.tar`; no commit command and no hold.
-- `tests/test_cisco_ios_upgrade.py`, RN limits: 15.0(2)EX and 15.2(3)E to
+- `tests/test_upgrade_driver_cisco_ios.py`, RN limits: 15.0(2)EX and 15.2(3)E to
   15.2(7)E8 are refused; 15.0(2)EX to 15.2(3)E3 and 15.2(3)E3 to 15.2(7)E8 pass;
   15.2(7)E8 to 15.0(2)EX is refused. For a 15.2(7)E3 or later target, a
   `tacacs-server` line and a `server-private` line in a TACACS+ group each
   refuse; `server-private` in a RADIUS group does not.
-- `tests/test_cisco_ios_upgrade.py`, Type 6 keys: from 15.2(7)E8 to 15.2(7)E2,
+- `tests/test_upgrade_driver_cisco_ios.py`, Type 6 keys: from 15.2(7)E8 to 15.2(7)E2,
   `key 6` in a `tacacs server` block, on a `tacacs-server` line and on a
   `server-private` line in a TACACS+ group each refuse; a type 7 key and a RADIUS
   `key 6` do not; a 15.2(7)E3 target with `key 6` in a `tacacs server` block
   passes.
-- `tests/test_upgrades_activate_commit.py` (fake connection): previous boot
+- `tests/test_upgrades_cisco_ios.py` (fake connection): every phase of one
+  campaign with a switch, a stack and a router in the real database; previous boot
   stored before the first change; a wrong read-back restores it and sends no
   reload; each refusal sends no configuration command; back on the old release
   fails; a failed comparison fails the device; hold on only warns; each row of
   the interrupted-runs table.
-- Upload and migration tests: a classic name stored as `ios` with its version; an
-  old row with platform `iosxe` and an empty version still resolves; the new
+- Upload and migration tests: a classic name stored with its version
+  (`tests/test_upgrades_images.py`); an old row with an empty version still
+  resolves; the new
   columns default to empty.
 - `tests/test_device_state.py`: the switch environment command passes `allows`
   and its parser reads an invented sample.

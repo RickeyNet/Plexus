@@ -45,6 +45,7 @@ from netcontrol.drivers.base import (
     upgrade_refusal,
     upgrade_steps,
 )
+from netcontrol.drivers.cisco_ios import parse_ios_image_name
 from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
@@ -1167,6 +1168,19 @@ async def upload_image(request: Request):
         return await _store_uploaded_image(request, file)
 
 
+def _image_name_version(filename: str) -> str:
+    """The release an image file name spells, dotted (``17.15.05``) or classic
+    IOS (``15.2(7)E8``); ``""`` when it names none."""
+    classic = parse_ios_image_name(filename)
+    return classic.release if classic else _extract_version(filename) or ""
+
+
+def _with_version(image: dict) -> dict:
+    """``image`` with the version its file name spells when none is stored: a
+    classic IOS image uploaded before its name could be read."""
+    return image if image.get("version") else {**image, "version": _image_name_version(image["filename"])}
+
+
 def _remove_partial_upload(path: str) -> None:
     """Remove a temporary upload file, logging (not raising) a failure."""
     if os.path.isfile(path):
@@ -1243,8 +1257,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     original_name = filename
 
     # Auto-detect version from filename
-    ver_match = re.search(r"(\d+\.\d+\.\d+)", filename)
-    version = ver_match.group(1) if ver_match else ""
+    version = _image_name_version(filename)
 
     # Auto-detect model pattern from filename
     model_pattern = ""
@@ -1345,7 +1358,7 @@ async def list_upgrade_device_types():
 @router.get("/api/upgrades/images")
 @scope_exempt("shared software image catalogue: no host or inventory group data")
 async def list_images():
-    return await db.get_all_upgrade_images()
+    return [_with_version(img) for img in await db.get_all_upgrade_images()]
 
 
 @router.get("/api/upgrades/images/{image_id}")
@@ -1354,7 +1367,7 @@ async def get_image(image_id: int):
     img = await db.get_upgrade_image(image_id)
     if not img:
         raise HTTPException(404, "Image not found")
-    return img
+    return _with_version(img)
 
 
 @router.patch("/api/upgrades/images/{image_id}")
@@ -2480,7 +2493,7 @@ async def _run_phase(
             None,
             "info",
             "This campaign was saved with 'Verify upgrade after reboot' off. "
-            "It is now verified and held before commit.",
+            "It is now verified, and held before commit on a platform that has a commit to hold.",
         )
 
     semaphore = asyncio.Semaphore(max_workers)
@@ -3852,33 +3865,42 @@ async def _resolve_device_type(dev) -> str:
 
 
 async def _upgrade_device_type(conn, device_type: str, campaign_id: int, dev_id: int, ip: str) -> str:
-    """Pick the upgrade driver from what the switch reports, not just inventory.
+    """Pick the upgrade driver from what the device reports, not just inventory.
 
     The install workflow (install add / activate / commit) comes from the
     driver. A Catalyst running IOS XE is often inventoried as ``cisco_ios``,
     whose driver has no install-mode workflow: transfer would silently skip
     ``install add`` and activate could not run. When the inventory says
     ``cisco_ios`` and ``show version`` reports IOS XE, use ``cisco_xe``.
-    Any other type, or a switch that does not report IOS XE, is unchanged.
+    The other way round too: an address typed into the campaign is taken as
+    ``cisco_xe`` (``_DEFAULT_DEVICE_TYPE``), and install-mode commands are
+    wrong for one that reports classic IOS. Any other type is unchanged, and
+    so is a device whose answer names neither.
     """
     upgrade_as = get_driver(device_type).upgrade_as
-    if not upgrade_as:
+    if not upgrade_as and device_type != _DEFAULT_DEVICE_TYPE:
         return device_type
+    # The lines that name the OS are enough to confirm the default.
+    command = "show version" if upgrade_as else "show version | include IOS"
     try:
-        output = await asyncio.to_thread(conn.send_command, "show version", read_timeout=60)
+        output = await asyncio.to_thread(conn.send_command, command, read_timeout=60)
     except Exception as exc:
         LOGGER.debug("show version for upgrade driver selection failed on %s: %s", ip, exc)
         return device_type
-    if classify_show_version_os(output) != upgrade_as:
+    reported = classify_show_version_os(output)
+    if reported and reported == upgrade_as:
+        message = (
+            f"Inventory lists this device as {device_type}, but it runs IOS XE - using the IOS-XE install workflow"
+        )
+    elif reported and get_driver(reported).upgrade_as == device_type:
+        message = (
+            f"This device was taken as {device_type}, but it runs {get_driver(reported).display_name} - "
+            "using the steps for that platform"
+        )
+    else:
         return device_type
-    await _emit(
-        campaign_id,
-        dev_id,
-        "info",
-        f"Inventory lists this device as {device_type}, but it runs IOS XE - using the IOS-XE install workflow",
-        host=ip,
-    )
-    return upgrade_as
+    await _emit(campaign_id, dev_id, "info", message, host=ip)
+    return reported
 
 
 def _build_device_params(ip, credentials, options, device_type="cisco_xe"):
@@ -6724,7 +6746,10 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
             await _inconclusive(cli_err)
             return
 
-        if not await asyncio.to_thread(_check_image_exists, conn, image_name, dest_path):
+        # A platform that boots an image file is asked with its driver's own
+        # commands: a lost session raises, so it is not read as a bad copy.
+        driver = get_driver(device_type)
+        if not await asyncio.to_thread(_image_on_flash, conn, driver, image_name, dest_path):
             await _finish(
                 "pending",
                 "warn",
@@ -6733,26 +6758,31 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
             )
             return
 
-        if options.get("skip_md5"):
-            await _emit(campaign_id, dev_id, "warn", "MD5 check skipped by campaign options", host=ip)
-        else:
+        by_size = bool(options.get("skip_md5"))
+        if by_size:
+            how = " - comparing only the file size with the server copy" if state is not None else ""
+            await _emit(campaign_id, dev_id, "warn", f"MD5 check skipped by campaign options{how}", host=ip)
+        if not by_size or state is not None:
+            check = "size" if by_size else "MD5"
             try:
                 local_image = _local_image_path(image_name)
             except HTTPException:
                 local_image = None
             if local_image is None:
-                await _inconclusive(f"Image {image_name} is not stored on the server, so its MD5 cannot be compared")
+                await _inconclusive(
+                    f"Image {image_name} is not stored on the server, so its {check} cannot be compared"
+                )
                 return
-            await _emit(campaign_id, dev_id, "info", "Comparing MD5 with the server copy...", host=ip)
-            local_md5 = await asyncio.to_thread(_compute_md5, local_image)
-            if not await _verify_md5_on_switch(conn, image_name, dest_path, local_md5):
+            await _emit(campaign_id, dev_id, "info", f"Comparing {check} with the server copy...", host=ip)
+            local_md5 = None if by_size else await asyncio.to_thread(_compute_md5, local_image)
+            if not await _image_matches(conn, driver, image_name, dest_path, local_image, local_md5):
                 err_msg = "Image on flash does not match the server copy (incomplete or corrupt) - run Transfer"
-                await _finish("failed", "error", err_msg, "Image MD5 mismatch", err_msg)
+                await _finish("failed", "error", err_msg, f"Image {check} mismatch", err_msg)
                 return
-            await _emit(campaign_id, dev_id, "success", "Image on flash is complete (MD5 matches)", host=ip)
+            await _emit(campaign_id, dev_id, "success", f"Image on flash is complete ({check} matches)", host=ip)
 
         # Only an install add leaves unpacked files to look for.
-        expands = get_driver(device_type).upgrade_has_discrete_prestage()
+        expands = driver.upgrade_has_discrete_prestage()
         expanded_ok, expanded_err = True, None
         if expands:
             expanded_ok, expanded_err = await _verify_install_add_unpacked_files(
