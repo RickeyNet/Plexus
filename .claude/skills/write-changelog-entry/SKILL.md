@@ -20,7 +20,7 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
    usually gets none; add one when operators notice it. Never edit an existing
    bullet in the same change, since another branch might edit it too:
    `.gitattributes` merges `CHANGELOG.md` with `merge=union`, which keeps both
-   versions of a line instead of reporting a conflict.
+   versions of a line and reports no conflict.
 2. One line per bullet. Use a prefix in use: `- Fixed:`, `- Security:`,
    `- Upgrade guidance:`, `- Docs:`, `- Performance:`, or the area
    (`- Monitoring:`, `- IPAM:`, `- Jobs:`, `- Dashboard:`, `- Settings:`).
@@ -37,6 +37,8 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
    `## X.Y.Z` heading must equal `_FALLBACK_VERSION` and the tag.
 7. When a tag goes on a commit after its section was cut, move the Unreleased
    entries into that section: `docs(changelog): fold unreleased entries into X.Y.Z`.
+   After merging a release or fold, reread both sections: the union merge
+   can leave a bullet in both or drop a heading's blank line.
 8. `RELEASE_NOTES.md` is an older free-form summary that lags `CHANGELOG.md`;
    nothing checks it. Leave it unless the user asks.
 9. Commit message for the user, in a code block; never run `git commit`.
