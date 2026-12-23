@@ -29,6 +29,7 @@ A mistake here reloads a real switch. Refuse rather than guess.
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
    skips. A parser returns an empty result on unrecognised text, never a guess.
+   `_package_driver`: Junos installs from the file.
 3. A gate reads through `_read_upgrade_show` and runs before any config,
    install or reload command. An unreadable reply logs "skipped ... - continuing";
    only a positive bad reading blocks. A new gate that cannot tell must refuse.

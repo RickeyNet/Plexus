@@ -991,6 +991,11 @@ class Driver:
         be read is a reason too."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_refusals()")
 
+    def upgrade_member_count(self, outputs: dict[str, str]) -> int:
+        """The stack members in the replies of ``upgrade_refusal_commands()``;
+        1 for a device that is not stacked."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_member_count()")
+
     def upgrade_storage_commands(self, *, members: int = 1) -> list[str]:
         """The commands whose replies hold the free space an install needs."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_commands()")

@@ -1,6 +1,7 @@
 # Upgrading Juniper Junos devices with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: Prestage and Transfer are built; Check status, Activate and Verify are
+not. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Applies to device type `juniper_junos`. It builds on

@@ -303,6 +303,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 
 ## netcontrol/routes/vendor_alerts.py
 

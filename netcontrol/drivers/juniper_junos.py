@@ -565,6 +565,9 @@ class JuniperJunosDriver(Driver):
                 return "Two routing engines: upgrade by the vendor's dual-engine procedure"
         return ""
 
+    def upgrade_member_count(self, outputs: dict[str, str]) -> int:
+        return max(1, len(virtual_chassis_members(outputs.get("show virtual-chassis") or "")))
+
     # Storage check
 
     def upgrade_storage_commands(self, *, members: int = 1) -> list[str]:
