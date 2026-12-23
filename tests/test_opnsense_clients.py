@@ -379,8 +379,12 @@ def test_api_build_feeds_dhcp_leases_and_mac_tracking(api, monkeypatch):  # noqa
     job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     data = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     assert _kv(_node(data, FIREWALL), "Clients")["MAC tracking"].startswith("Not stored")
-    (server,) = [s for s in api.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "opnsense"]
+    # Two servers of the firewall: its DHCP leases, and its OpenVPN clients (the lease feed).
+    servers = [s for s in api.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "opnsense"]
+    server, openvpn = sorted(servers, key=lambda s: s["name"] != "Edge firewall (OPNsense)")
     assert server["name"] == "Edge firewall (OPNsense)" and server["lease_count"] == 6
+    assert openvpn["name"] == "Edge firewall (OPNsense OpenVPN)" and openvpn["lease_count"] == 1
+    assert api.post(f"/api/dhcp/servers/{openvpn['id']}/sync").status_code == 409
     leases = api.get(f"/api/dhcp/leases?server_id={server['id']}").json()["leases"]
     assert {lease["address"] for lease in leases} >= {"192.0.2.10", "2001:db8:10::100"}
     correlation = api.get(f"/api/dhcp/correlation?server_id={server['id']}").json()
@@ -404,7 +408,8 @@ def test_api_build_feeds_dhcp_leases_and_mac_tracking(api, monkeypatch):  # noqa
     _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     tables = api.get(f"/api/mac-tracking/host/{host['id']}").json()
     assert len(tables["arp_table"]) == 7
-    assert len([s for s in api.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "opnsense"]) == 1
+    # A second build makes no more servers: still the DHCP one and the OpenVPN one.
+    assert len([s for s in api.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "opnsense"]) == 2
 
 
 def test_collector_paths_are_read_only_searches():

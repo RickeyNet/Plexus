@@ -23,24 +23,37 @@ Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2). One li
 ## netcontrol/static/frontend/src/pages/Ipam/
 
 - `AddressHistoryModal.tsx`: The subnet drill-down's History dialog: who held an address, newest first, who held it at a chosen time, and every address a host name has…
+- `AllocationEditForm.tsx`: Edits the host name and description of a local IP allocation on its row of the subnet drilldown.
 - `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
+- `DhcpCard.tsx`: exports DhcpCard
+- `DhcpRangeConflicts.tsx`: Fixed addresses a DHCP server could also lease out; nothing when there are none.
+- `DhcpServerDialog.tsx`: What is inside one DHCP server: its scopes, and its leases with search and paging.
 - `DhcpServerModal.tsx`: exports DhcpServerModal
-- `Ipam.tsx` **[large: ~1k lines]**: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
+- `DhcpSyncSchedule.tsx`: The DHCP server sync schedule.
+- `Ipam.tsx`: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
 - `IpamRecordsTabs.tsx`: The IPAM page's Namespaces, Route targets, VLAN groups and Aggregates tabs: catalogue records on the shared record section (read with IPAM…
 - `IpamSourceModal.tsx`: exports IpamSourceModal
+- `LiveConflicts.tsx`: Addresses the ARP tables hold with two MACs; nothing without MAC Tracking.
 - `NetworkObjectModals.tsx`: Creates a VRF, or edits one's route distinguisher and description (the name cannot change).
 - `NetworkObjectParts.tsx`: Pieces the VRFs and VLANs tabs share.
 - `NextFreePrefix.tsx`: The next free subnet of an aggregate or a parent range: the free blocks a lookup found (shared with the Define Subnet modal), and the aggre…
+- `NextIp.tsx`: Next-IP in the drill-down: taking an address (admins), and the addresses being held.
 - `OverlapsCard.tsx`: The Overlapping Ranges panel of the IPAM page: range groups, nested ranges, shared local ranges and the site ranges inside cloud networks.
-- `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site, for the sources that do not report…
+- `PossiblyUnused.tsx`: Local allocations not seen for a while; admins remove them one at a time.
+- `PrefixEditForm.tsx`: Edits the description, site and VLAN of a Plexus subnet.
+- `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site or cloud network, for the sources th…
+- `ReconcileCard.tsx`: exports ReconcileCard
 - `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
+- `SourcesCard.tsx`: exports SourcesCard
 - `SubnetDrilldown.tsx`: exports SubnetDrilldown
+- `SyncScheduleBar.tsx`: The scheduled auto-sync bar of a card.
+- `TakeNextIp.tsx`: Takes the next free address of the subnet: the server holds it, then the admin allocates it or gives it back.
 - `UtilizationTrend.tsx`: The subnet drill-down's Utilization trend: the percent used of each snapshot of the subnet in its VRF over time, and (admins) Take snapshot.
 - `VlansTab.tsx`: The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes.
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.
 - `VrfsTab.tsx`: The IPAM page's VRFs tab: the VRF records, and the selected one's devices, addresses and prefixes.
 - `addressHistory.ts`: The subnet drill-down's address history and utilization trend: labels, sentences and chart points (pure, so they are tested without renderi…
-- `helpers.ts`: exports leaseHolderLabel, addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, REACH_LABELS, REACH_TITLES (+31)
+- `helpers.ts`: exports leaseHolderLabel, addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, REACH_LABELS, REACH_TITLES (+32)
 - `snapshotSchedule.ts`: The bounds the server holds the snapshot schedule and fill alert thresholds to.
 - `sourceSave.ts`: What a failed save of the IPAM source dialog shows, worded by the server.
 

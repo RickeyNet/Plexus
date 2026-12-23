@@ -4,6 +4,22 @@
 
 Modules imported mostly by `pages-network` files (part 4 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/networkObjects.ts
+
+- `useVrfs`: `GET /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:list_vrfs` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VrfsTab.tsx`, `pages/Routing/RoutingModals.tsx` (+1)
+- `useVrf`: `GET /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:get_vrf` · used by `pages/Ipam/VrfsTab.tsx`
+- `useVlans`: `GET /api/ipam/vlans` → `netcontrol/routes/network_objects.py:list_vlans` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VlansTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
+- `useVlan`: `GET /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:get_vlan` · used by `pages/Ipam/VlansTab.tsx`
+- `useHostInterfaceAddresses`: `GET /api/hosts/{hostId}/interface-addresses` → `netcontrol/routes/network_objects.py:host_interface_addresses` · used by `components/InterfaceAddressesTable.tsx`
+- `useCreateVrf`: `POST /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:create_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useUpdateVrf`: `PUT /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:update_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useDeleteVrf`: `DELETE /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:delete_vrf` · used by `pages/Ipam/VrfsTab.tsx`
+- `useCreateVlan`: `POST /api/ipam/vlans` → `netcontrol/routes/network_objects.py:create_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useUpdateVlan`: `PUT /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:update_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useDeleteVlan`: `DELETE /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:delete_vlan` · used by `pages/Ipam/VlansTab.tsx`
+- `useSetVrfRouteTargets`: `PUT /api/ipam/vrfs/{vrfId}/route-targets` → `netcontrol/routes/ipam_model.py:set_vrf_route_targets` · used by `pages/Ipam/VrfRouteTargetsModal.tsx`
+- `useRebuildInterfaceAddresses`: `POST /api/ipam/interface-addresses/rebuild` → `netcontrol/routes/network_objects.py:rebuild` · used by `pages/Ipam/VrfsTab.tsx`
+
 ## netcontrol/static/frontend/src/api/networkTools.ts
 
 - `useMacTrackingStats`: `GET /api/mac-tracking/stats` → `netcontrol/routes/mac_tracking.py:mac_tracking_stats` · used by `pages/NetworkTools/MacTracking.tsx`
@@ -65,26 +81,3 @@ Modules imported mostly by `pages-network` files (part 4 of 5). Each exported `s
 - `useUpdatePeering`: `POST /api/routing/peerings` → `netcontrol/routes/routing.py:create_bgp_peering`; `PUT /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:update_bgp_peering`; `DELETE /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:delete_bgp_peering` · used by `pages/Routing/RoutingModals.tsx`
 - `useDeletePeering`: `POST /api/routing/peerings` → `netcontrol/routes/routing.py:create_bgp_peering`; `PUT /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:update_bgp_peering`; `DELETE /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:delete_bgp_peering` · used by `pages/Routing/PeeringsTab.tsx`
 - `useAcceptSuggestions`: `POST /api/routing/suggestions/accept` → `netcontrol/routes/routing.py:accept_suggestions` · used by `pages/Routing/SuggestDialog.tsx`
-
-## netcontrol/static/frontend/src/api/savedPaths.ts
-
-- `useSavedPaths`: `GET /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:list_saved_paths_api` · used by `pages/Topology/SavedPathsModal.tsx`
-- `useSavedPathRuns`: `GET /api/topology/saved-paths/{id}/runs` → `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
-- `useSavedPathRun`: `GET /api/topology/saved-paths/{id}/runs/{runId}` → `netcontrol/routes/saved_paths.py:get_saved_path_run_api` · used by `pages/Topology/SavedPathsModal.tsx`
-- `useSavedPathComparison`: `GET /api/topology/saved-paths/{id}/compare` → `netcontrol/routes/saved_paths.py:compare_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
-- `useCreateSavedPath`: `POST /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:create_saved_path_api` · used by `pages/Topology/SavedPathFormModal.tsx`
-- `useUpdateSavedPath`: `PUT /api/topology/saved-paths/{id}` → `netcontrol/routes/saved_paths.py:update_saved_path_api` · used by `pages/Topology/SavedPathFormModal.tsx`
-- `useDeleteSavedPath`: `DELETE /api/topology/saved-paths/{id}` → `netcontrol/routes/saved_paths.py:delete_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
-- `useRunSavedPath`: `POST /api/topology/saved-paths/{id}/run` → `netcontrol/routes/saved_paths.py:run_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
-- `useAcceptSavedPath`: `POST /api/topology/saved-paths/{id}/accept` → `netcontrol/routes/saved_paths.py:accept_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
-
-## netcontrol/static/frontend/src/api/sourceImport.ts
-
-- `useImportableDevices`: `GET /api/sources/{orgRef}/importable-devices` → `netcontrol/routes/source_import.py:importable_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`
-- `useImportSourceDevices`: `POST /api/sources/{orgRef}/import-devices` → `netcontrol/routes/source_import.py:import_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`
-
-## netcontrol/static/frontend/src/api/toolHistory.ts
-
-- `useToolHistory`: `GET /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:list_tool_history` · used by `pages/Topology/HistoryMenu.tsx`
-- `useRecordToolHistory`: `POST /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:record_tool_history` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
-- `useDeleteToolHistory`: `DELETE /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:clear_tool_history`; `DELETE /api/topology/history/{kind}/{id}` → `netcontrol/routes/tool_history.py:delete_tool_history` · used by `pages/Topology/HistoryMenu.tsx`

@@ -370,3 +370,39 @@ async def test_activate_on_a_waiting_device_refuses(held, monkeypatch):
     assert any("saved with 'Verify upgrade after reboot' off" in m for _, m in held["emits"])
     dev = await db_module.get_upgrade_device(held["did"])
     assert (dev["phase"], dev["activate_status"]) == ("awaiting_commit", "held")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "summary, mode, held_for_commit",
+    [
+        ("% Invalid input detected", "INSTALL", True),
+        (OSError("read timed out"), "INSTALL", True),
+        ("", "BUNDLE", False),
+    ],
+)
+async def test_activate_on_target_with_an_unreadable_install_state(held, summary, mode, held_for_commit):
+    """Unread is not committed: only a BUNDLE-mode switch is marked done."""
+    await db_module.update_upgrade_device(held["did"], phase="failed", activate_status="failed")
+
+    class Unreadable(_Switch):
+        def send_command(self, command: str, **_: object) -> str:
+            if command.startswith("show version"):
+                self.commands.append(command)
+                return (
+                    f"Cisco IOS XE Software, Version 17.15.05\n"
+                    "Switch Ports Model SW Version SW Image Mode\n"
+                    f"* 1 41 C9300-48P 17.15.05 CAT9K_IOSXE {mode}\n"
+                )
+            if command == "show install summary" and isinstance(summary, Exception):
+                raise summary
+            return super().send_command(command)
+
+    switch = Unreadable("17.15.05", ["" if isinstance(summary, Exception) else summary])
+    held["switch"]["conn"] = switch
+    dev = await db_module.get_upgrade_device(held["did"])
+    await upgrades._device_activate(held["cid"], dev, {}, IMAGE_MAP, {})
+    dev = await db_module.get_upgrade_device(held["did"])
+    expected = ("awaiting_commit", "held") if held_for_commit else ("verified", "completed")
+    assert (dev["phase"], dev["activate_status"]) == expected
+    assert "install commit" not in switch.commands

@@ -15,14 +15,14 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/cloud_visibility.py:cloud_policy_rules_api` uses `get_cloud_policy_rules` · `GET /api/cloud/policies/rules` ← `api/cloud.ts:useCloudPolicyRules` (used by `pages/CloudVisibility/PolicyTab.tsx`)
   - `netcontrol/routes/cloud_visibility.py:run_scheduled_discovery` uses `replace_cloud_discovery_snapshot`
   - `netcontrol/routes/meraki_topology.py:_build_cloud_sample` uses `replace_cloud_discovery_snapshot`
-- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_postgres_backend.py`, `tests/test_virtualization.py`
+- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_reach_rules.py`, `tests/test_ipam_seen.py`, `tests/test_postgres_backend.py`, `tests/test_virtualization.py`
 
 ## `cloud_resources`
 
 - Created in: base schema, 0011_add_cloud_visibility_tables
-- Queries (16):
+- Queries (17):
   - `routes/db/cloud.py` (9): `get_cloud_account`, `get_cloud_connections`, `get_cloud_hybrid_links` (+6)
-  - `routes/db/ipam.py` (4): `_cloud_subnet_resources`, `_seen_addresses`, `_seen_details` (+1)
+  - `routes/db/ipam.py` (5): `_cloud_subnet_resources`, `_last_seen_times`, `_seen_addresses` (+2)
   - `routes/db/virtualization.py`: `get_cloud_resource_ref`, `get_virtual_machine`, `list_virtual_machines`
 - Callers (36 in 11 files):
   - `netcontrol/routes/cloud_visibility.py` (15): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_connections_api` (+12)
@@ -34,7 +34,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - (+5 files)
 - Routes (18): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+12)
 - Requested by (13): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull` (+7)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+16)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+19)
 
 ## `cloud_traffic_metric_sync_cursors`
 

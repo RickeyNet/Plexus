@@ -1,6 +1,6 @@
 import { FormEvent, type ReactNode, useId, useMemo, useState } from 'react';
 
-import { useAuthStatus } from '@/api/auth';
+import { useAuthStatus, useIsAdmin } from '@/api/auth';
 import {
   type CustomField,
   type ObjectRef,
@@ -21,6 +21,7 @@ import {
   useCreateIpamAllocation,
   useCreateIpamReservation,
   useDeleteIpamAllocation,
+  useDeleteIpamPrefix,
   useDeleteIpamReservation,
 } from '@/api/ipam';
 import type { InterfaceAddress } from '@/api/networkObjects';
@@ -39,8 +40,11 @@ import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraf
 import { StatGrid, StatTile } from '@/components/StatTile';
 
 import { AddressHistoryModal } from './AddressHistoryModal';
+import { AllocationEditForm } from './AllocationEditForm';
 import { historyVrf, vrfLabel } from './addressHistory';
 import { addressSighting, cloudResourceLabel, filterAllocations } from './helpers';
+import { NextIp } from './NextIp';
+import { PrefixEditForm } from './PrefixEditForm';
 import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
@@ -128,7 +132,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
         <div className="text-muted" style={{ lineHeight: 1.5 }}>
           {availablePreview.length
             ? availablePreview.join(', ')
-            : 'Preview unavailable for this subnet size.'}
+            : 'No free addresses to show.'}
         </div>
       </div>
 
@@ -138,7 +142,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
         onChanged={onRefresh}
       />
 
-      {(detail.prefixes ?? []).length > 0 && <PrefixTenantsSection prefixes={detail.prefixes ?? []} onChanged={onRefresh} />}
+      {(detail.prefixes ?? []).length > 0 && <PrefixTenantsSection subnet={subnet} prefixes={detail.prefixes ?? []} onChanged={onRefresh} />}
 
       <AllocationsSection
         subnet={subnet}
@@ -306,6 +310,7 @@ function ReservationsSection({
   onChanged,
 }: ReservationsSectionProps) {
   const fid = useId();
+  const isAdmin = useIsAdmin();
   const { confirm, alert } = useDialogs();
   const create = useCreateIpamReservation();
   const remove = useDeleteIpamReservation();
@@ -398,7 +403,7 @@ function ReservationsSection({
                 >
                   {item.kind || 'reserved'}
                 </span>
-                {item.kind === 'custom' && (
+                {isAdmin && item.kind === 'custom' && (
                   <DeleteButton
                     size="xs"
                     aria-label={`Delete reservation ${item.start_ip || ''}`.trim()}
@@ -491,7 +496,7 @@ function ReservationsSection({
             </button>
           </div>
         </form>
-      ) : (
+      ) : isAdmin ? (
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -500,17 +505,43 @@ function ReservationsSection({
         >
           + Add Reservation
         </button>
-      )}
+      ) : null}
     </div>
   );
 }
 
 /** The prefix records of the subnet with their tenant; an admin can change it in place. */
-function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRecord[]; onChanged: () => void }) {
+function PrefixTenantsSection({
+  subnet,
+  prefixes,
+  onChanged,
+}: {
+  subnet: string;
+  prefixes: IpamPrefixRecord[];
+  onChanged: () => void;
+}) {
   const fid = useId();
   const isAdmin = useAuthStatus().data?.role === 'admin';
   const setTenant = useSetIpamTenant();
-  const { alert } = useDialogs();
+  const removePrefix = useDeleteIpamPrefix();
+  const { confirm, alert } = useDialogs();
+  // The Plexus prefix whose description, site and VLAN are being edited.
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const handleDelete = async (p: IpamPrefixRecord) => {
+    const name = `${subnet}${p.vrf ? ` in VRF ${p.vrf}` : ''}`;
+    if (
+      !(await confirm({
+        title: 'Delete subnet',
+        message: `Delete the subnet ${name} defined in Plexus? Its IP allocations and reserved ranges stay.`,
+        confirmLabel: 'Delete subnet',
+      }))
+    )
+      return;
+    removePrefix.mutate(p.id, {
+      onSuccess: () => onChanged(),
+      onError: (e) => void alert({ message: `The subnet was not deleted: ${(e as Error).message} Try again.`, variant: 'error' }),
+    });
+  };
   const change = (id: number, tenantId: number | null) =>
     setTenant.mutate(
       { kind: 'prefixes', id, tenantId },
@@ -529,12 +560,33 @@ function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRec
               {p.source_name || p.provider || 'IPAM'}
               {p.vrf ? ` · VRF ${p.vrf}` : ''}
               {p.description ? ` · ${p.description}` : ''}
+              {p.site ? ` · Site ${p.site}` : ''}
+              {p.vlan ? ` · VLAN ${p.vlan}` : ''}
             </div>
             {isAdmin ? (
               <TenantSelect id={`${fid}-${p.id}`} value={p.tenant_id} disabled={setTenant.isPending} onChange={(v) => change(p.id, v)} />
             ) : (
               <div>Tenant: {p.tenant_name || '-'}</div>
             )}
+            {/* An external source's next sync would undo an edit, so only Plexus subnets have one. */}
+            {isAdmin && p.provider === 'plexus' &&
+              (editingId === p.id ? (
+                <PrefixEditForm prefix={p} onSaved={onChanged} onDone={() => setEditingId(null)} />
+              ) : (
+                <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: '0.4rem' }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingId(p.id)}>
+                    Edit subnet
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={removePrefix.isPending}
+                    onClick={() => void handleDelete(p)}
+                  >
+                    Delete subnet
+                  </button>
+                </div>
+              ))}
           </div>
         ))}
       </div>
@@ -577,6 +629,7 @@ function AllocationsSection({
   initialFilter = '',
 }: AllocationsSectionProps) {
   const fid = useId();
+  const isAdmin = useAuthStatus().data?.role === 'admin';
   // The typed filter, kept only while the list search that seeded it stands:
   // another subnet or search starts from its own seed again.
   const seed = `${subnet}|${vrf}|${initialFilter}`;
@@ -585,6 +638,8 @@ function AllocationsSection({
   const shown = useMemo(() => filterAllocations(allocations, filter), [allocations, filter]);
   // The address whose History dialog is open.
   const [historyOf, setHistoryOf] = useState<{ address: string; vrf: string } | null>(null);
+  // The local allocation whose host name and description are being edited.
+  const [editingId, setEditingId] = useState<number | null>(null);
   const carriers = useMemo(() => interfacesByAddress(interfaces), [interfaces]);
   const allocated = new Set(allocations.map((a) => a.ip_address ?? ''));
   const untracked = interfaces.filter((i) => !allocated.has(i.address));
@@ -772,7 +827,18 @@ function AllocationsSection({
                       History
                     </button>
                   )}
-                  {item.source_type === 'local' && item.allocation_id && (
+                  {isAdmin && item.source_type === 'local' && item.allocation_id && editingId !== item.allocation_id && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      title="Change the host name and description; the address keeps its history"
+                      aria-label={`Edit allocation ${item.ip_address || ''}`.trim()}
+                      onClick={() => setEditingId(item.allocation_id!)}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {isAdmin && item.source_type === 'local' && item.allocation_id && (
                     <DeleteButton
                       size="xs"
                       label="✕"
@@ -783,6 +849,17 @@ function AllocationsSection({
                   )}
                 </div>
               </div>
+              {item.source_type === 'local' && item.allocation_id && editingId === item.allocation_id && (
+                <AllocationEditForm
+                  key={item.allocation_id}
+                  allocationId={item.allocation_id}
+                  address={item.ip_address || ''}
+                  hostname={item.hostname || ''}
+                  description={item.description || ''}
+                  onSaved={onChanged}
+                  onDone={() => setEditingId(null)}
+                />
+              )}
             </div>
           ))}
         </div>
@@ -889,7 +966,7 @@ function AllocationsSection({
             </button>
           </div>
         </form>
-      ) : (
+      ) : isAdmin ? (
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -898,7 +975,9 @@ function AllocationsSection({
         >
           + Add IP Allocation
         </button>
-      )}
+      ) : null}
+      {/* Keyed: an address held in one subnet or VRF is not offered under another. */}
+      <NextIp key={`${subnet}|${vrf}`} subnet={subnet} vrf={vrf} isAdmin={isAdmin} onChanged={onChanged} />
       {historyOf && (
         <AddressHistoryModal
           key={`${historyOf.address}|${historyOf.vrf}`}

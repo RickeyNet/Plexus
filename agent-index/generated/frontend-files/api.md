@@ -24,7 +24,7 @@
 - `client.ts`: Thin fetch wrapper around the Plexus FastAPI backend.
 - `cloud.ts`: Cloud Visibility (AWS / Azure / GCP) API hooks.
 - `commandRuns.ts`: The command runner (`/api/command-runs`): read-only show commands run on devices, the output kept per device, two runs compared.
-- `compliance.ts`: exports ComplianceSummary, ComplianceProfile, ComplianceAssignment, ComplianceScanResult, ComplianceHostStatus, ComplianceFinding, Credential, RunScanResult, ScanJobStart, ScanJobStatus (+80)
+- `compliance.ts`: exports ComplianceSummary, ComplianceProfile, ComplianceAssignment, ComplianceScanResult, ComplianceHostStatus, ComplianceFinding, Credential, RunScanResult, ScanJobStart, ScanJobStatus (+81)
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
 - `customData.ts`: Custom fields and tags: admin-defined fields and tags on every object type of the server's registry (hosts, groups, prefixes, VRFs, VLANs,…

@@ -534,9 +534,9 @@ export interface UpgradeDeviceState {
   reasons: string[];
   commit_deadline: string | null;
   override: { by: string; reason: string } | null;
-  /** Config backups taken with the two captures, as file names (empty: none). */
-  before_backup: string | null;
-  after_backup: string | null;
+  /** Config Backups records taken with the two captures (null: none). */
+  before_backup_id: number | null;
+  after_backup_id: number | null;
 }
 
 export function useUpgradeDeviceState(campaignId: number, deviceId: number, enabled: boolean) {
