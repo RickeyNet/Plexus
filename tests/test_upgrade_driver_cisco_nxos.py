@@ -510,8 +510,39 @@ def test_failure_reason_is_read_as_the_install_log():
         "result": "FAILED",
         "reasons": ['Service "lab" in vdc 1: refused the upgrade'],
     }
-    for reply in ("", REFUSED, "No install all failed previously.\n"):
+    for reply in ("", REFUSED):
         assert DRIVER.parse_install_log(reply) == {}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "No install all failed previously.\n",
+        "\n-----\nno previous install all failure\n",
+        "No failure-reason recorded\r\n",
+        "No failures",
+    ],
+)
+def test_no_failed_install_is_no_failure_reason(reply):
+    assert DRIVER.parse_install_log(reply) == {}
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "No space left on device",
+        "No space left on device, install all failed",
+        "No response from module 2",
+        "No such file or directory",
+        "No failover supervisor found",
+        "No compatible image found; upgrade failed",
+        "Non-disruptive upgrade failed",
+        "No",
+    ],
+)
+def test_a_failure_reason_that_starts_with_no_is_kept(reason):
+    log = DRIVER.parse_install_log(f"\n{reason}\nReturn code 0x1\n")
+    assert (log["result"], log["reasons"]) == ("FAILED", [reason, "Return code 0x1"])
 
 
 def test_issu_is_ruled_out_by_poap_and_onepk():

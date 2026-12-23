@@ -134,6 +134,14 @@ _INSTALL_RUNNING = re.compile(
     r"^(?!.*\b(?:no|not)\b).*\b(?:on-?going install(?:ation)?|install(?:ation)?(?: all)?(?: is)? in progress)\b",
     re.IGNORECASE,
 )
+# "No install all failed previously.": the whole line says that no install
+# failed. The exact wording is unconfirmed, so any other line that starts with
+# "No" ("No space left on device") is taken as a reason and shown.
+_NO_FAILED_INSTALL = re.compile(
+    r"no(?=.*\bfail)(?:[\s-]+(?:previous(?:ly)?|prior|last|recent|install(?:ation)?s?|upgrades?|all|has|have|been|"
+    r"is|was|were|fail(?:ed|ures?)|reasons?|recorded|reported|logged|found|available|to|report|display|show))+[\s.!]*",
+    re.IGNORECASE,
+)
 
 _IMPACT_HEADER = re.compile(r"^\s*Module\s+bootable\s+Impact\s+Install-type\s+Reason\s*$", re.IGNORECASE)
 _IMPACT_ROW = re.compile(r"^\s*(\d+)\s+(yes|no)\s+(\S+)\s+(\S+)(?:\s+(\S.*?))?\s*$", re.IGNORECASE)
@@ -663,7 +671,7 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
 
     def parse_install_log(self, output: str) -> dict:
         reasons = [line.strip() for line in _lines(output) if line.strip("-= \t")]
-        if not reasons or command_rejected(output) or re.match(r"no\b", reasons[0], re.IGNORECASE):
+        if not reasons or command_rejected(output) or _NO_FAILED_INSTALL.fullmatch(reasons[0]):
             return {}
         return {"operation": "install all", "result": "FAILED", "reasons": reasons}
 

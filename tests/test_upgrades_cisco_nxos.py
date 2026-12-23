@@ -871,13 +871,14 @@ async def test_no_question_in_time_is_a_failure_and_not_a_wait(run: Run, switch:
 
 
 @pytest.mark.asyncio
-async def test_an_install_that_fails_partway_says_why_and_what_runs(run: Run, switch: Switch) -> None:
+@pytest.mark.parametrize("reason", ["Service lab-svc refused the upgrade", "No space left on device"])
+async def test_an_install_that_fails_partway_says_why_and_what_runs(run: Run, switch: Switch, reason: str) -> None:
     switch.boots = None
     switch.goes_on = "Install has failed. Return code 0x40930011 (lab).\nlab-nx-01# "
-    switch.replies["show install all failure-reason"] = "Service lab-svc refused the upgrade\n"
+    switch.replies["show install all failure-reason"] = f"{reason}\n"
     await _activate(switch)
     assert run.device["activate_status"] == "failed"
-    for text in ("Install has failed", "lab-svc refused", "The switch runs 10.5(4) now"):
+    for text in ("Install has failed", reason, "The switch runs 10.5(4) now"):
         assert text in run.device["error_message"]
     assert not _verified(run)
 
