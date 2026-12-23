@@ -13,7 +13,7 @@ import json
 import os
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -22,8 +22,9 @@ from netcontrol.integrations.cloud_addresses import ADDRESS_HOLDER_TYPES, held_a
 from netcontrol.integrations.cloud_alerts import utc_text
 from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES, usable_span
 from netcontrol.integrations.meraki.clients import search_entry as _meraki_client_entry
+from netcontrol.integrations.pathtrace.route_tables import interface_key
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
-from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID
+from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID, OVERLAP_CHECKED_KINDS
 from netcontrol.prefix_index import PrefixIndex
 
 import routes.database as _dbcore
@@ -36,11 +37,13 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.change_events import tracks_changes
+from routes.db.like import like_contains, search_clause
 from routes.db.network_objects import ensure_vrfs
 
 __all__ = [
     "find_subnet_overlaps",
     "get_ipam_overview",
+    "list_ipam_cloud_networks",
     "get_ipam_subnet_detail",
     "get_seen_addresses",
     "get_meraki_client_location",
@@ -62,16 +65,20 @@ __all__ = [
     "delete_ipam_prefix",
     "update_ipam_prefix",
     "update_ipam_allocation",
+    "get_ipam_allocation",
     "create_local_ipam_allocation",
     "delete_ipam_allocation",
     "list_ipam_allocations_for_source",
     "list_ipam_allocation_records",
+    "list_reclaimable_allocations",
+    "seen_days_kept",
     "list_ipam_prefix_records",
     "allocate_next_ip",
     "get_pending_allocation",
     "list_pending_allocations",
     "update_pending_allocation_state",
     "expire_stale_pending_allocations",
+    "pending_allocation_expired",
     "record_ip_assignment",
     "record_ip_release",
     "get_ip_history",
@@ -92,7 +99,7 @@ __all__ = [
     "generate_ipam_history_report_data",
     "create_reconciliation_run",
     "finalize_reconciliation_run",
-    "insert_reconciliation_diff",
+    "record_reconciliation_diffs",
     "list_reconciliation_runs",
     "list_reconciliation_diffs",
     "get_reconciliation_diff",
@@ -107,6 +114,7 @@ __all__ = [
     "set_dhcp_server_sync_status",
     "list_dhcp_scopes",
     "list_dhcp_leases",
+    "count_dhcp_leases",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -193,7 +201,6 @@ def _ip_in_reservation(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, rsv:
 # detail, the address context and the utilization snapshots count them
 # alike, each address once however many rows, sources or spellings name it.
 SEEN_WINDOW_DAYS = 7
-_SEEN_WINDOW = (f"-{SEEN_WINDOW_DAYS}",)
 _FREE_LEASE_STATES = tuple(sorted(FREE_LEASE_STATES))
 _ARP_LIVE = "a.last_seen >= datetime('now', ? || ' days')"
 _LEASE_LIVE = (
@@ -240,10 +247,10 @@ def _address_pattern(net: _Network) -> str:
     return "".join(f"{octet}." for octet in fixed) + "%"
 
 
-def _client_cutoff() -> str:
-    """The oldest ``meraki_clients.last_seen`` still in the seen window, in
+def _client_cutoff(days: int) -> str:
+    """The oldest ``meraki_clients.last_seen`` of the last ``days`` days, in
     the column's own UTC text form."""
-    return _days_ago(SEEN_WINDOW_DAYS).strftime(_CLIENT_STAMP)
+    return _days_ago(days).strftime(_CLIENT_STAMP)
 
 
 def _json_address_pattern(net: _Network) -> str:
@@ -273,8 +280,14 @@ class _SeenFilters(NamedTuple):
     cloud: _SeenQuery | None
 
 
-def _seen_filters(group_ids: Iterable[int] | None, network: _Network | None, vrf: str | None = None) -> _SeenFilters:
-    """The query of each source of live addresses. ``group_ids`` (object
+def _seen_filters(
+    group_ids: Iterable[int] | None,
+    network: _Network | None,
+    vrf: str | None = None,
+    days: int = SEEN_WINDOW_DAYS,
+) -> _SeenFilters:
+    """The query of each source of the addresses seen in the last ``days``
+    days (at most ``seen_days_kept``). ``group_ids`` (object
     scope; ``None``: every device) keeps the ARP rows of the devices in
     those inventory groups; a scoped caller sees no lease, no Meraki client
     and no cloud resource, since neither a DHCP server (scope model
@@ -288,12 +301,13 @@ def _seen_filters(group_ids: Iterable[int] | None, network: _Network | None, vrf
     is the global table ("")."""
     scope_sql, scope_params = _group_ids_condition("h.group_id", group_ids)
     arp_sql = (" JOIN hosts h ON h.id = a.host_id" if scope_sql else "") + " WHERE " + _ARP_LIVE
-    arp_params: list = [*_SEEN_WINDOW]
+    window = f"-{int(days)}"
+    arp_params: list = [window]
     lease_sql = " WHERE " + _LEASE_LIVE
-    lease_params: list = [*_SEEN_WINDOW, *_FREE_LEASE_STATES]
+    lease_params: list = [window, *_FREE_LEASE_STATES]
     client_sql = " WHERE " + _CLIENT_LIVE
-    client_params: list = [_client_cutoff()]
-    cloud_window, cloud_window_params = _time_compare("cr.updated_at", ">=", _days_ago(SEEN_WINDOW_DAYS))
+    client_params: list = [_client_cutoff(days)]
+    cloud_window, cloud_window_params = _time_compare("cr.updated_at", ">=", _days_ago(days))
     cloud_sql = f" WHERE lower(cr.resource_type) IN ({_CLOUD_HOLDER_MARKS}) AND {cloud_window}"
     cloud_params: list = [*ADDRESS_HOLDER_TYPES, *cloud_window_params]
     if network is None:
@@ -341,20 +355,36 @@ def _parse_address(text: object, network: _Network | None = None) -> _Address | 
 
 
 async def _seen_addresses(
-    db, *, group_ids: Iterable[int] | None = None, network: _Network | None = None, vrf: str | None = None
+    db,
+    *,
+    group_ids: Iterable[int] | None = None,
+    network: _Network | None = None,
+    vrf: str | None = None,
+    days: int = SEEN_WINDOW_DAYS,
+    interface_vrfs: Mapping[tuple[int, str], str] | None = None,
 ) -> list[tuple[str, _Address]]:
-    """The distinct ``(vrf, address)`` pairs seen live (``SEEN_WINDOW_DAYS``),
+    """The distinct ``(vrf, address)`` pairs seen in the last ``days`` days,
     of ``network`` only when it is given, of ``vrf`` only when it is not
     ``None`` (``_seen_filters``); an address several rows or spellings name
-    is one pair. One query per table."""
-    filters = _seen_filters(group_ids, network, vrf)
+    is one pair. One query per table. Collectors store no VRF with an ARP
+    row: with ``interface_vrfs`` (``(host_id, interface_key)`` -> VRF) such
+    a row is in the VRF of the interface it was learned on."""
+    filters = _seen_filters(group_ids, network, vrf, days)
     texts: dict[tuple[str, str], None] = {}
+    columns = "a.vrf, a.ip_address" + ("" if interface_vrfs is None else ", a.host_id, a.interface_name")
     cursor = await db.execute(
-        "SELECT DISTINCT a.vrf, a.ip_address FROM arp_table a" + filters.arp.sql,  # nosec B608 - fixed fragments, placeholders only
+        f"SELECT DISTINCT {columns} FROM arp_table a" + filters.arp.sql,  # nosec B608 - fixed fragments, placeholders only
         filters.arp.params,
     )
+    keys: dict[str, str] = {}
     for row in rows_to_list(await cursor.fetchall()):
-        texts[(_vrf_of(row, "vrf"), str(row.get("ip_address") or ""))] = None
+        row_vrf = _vrf_of(row, "vrf")
+        if interface_vrfs is not None and not row_vrf:
+            name = str(row.get("interface_name") or "")
+            if name not in keys:
+                keys[name] = interface_key(name)
+            row_vrf = interface_vrfs.get((int(row["host_id"]), keys[name]), "")
+        texts[(row_vrf, str(row.get("ip_address") or ""))] = None
     if filters.lease is not None:
         cursor = await db.execute(
             "SELECT DISTINCT l.address FROM dhcp_leases l" + filters.lease.sql,  # nosec B608 - fixed fragments, placeholders only
@@ -452,7 +482,7 @@ async def get_meraki_client_location(org_ref: int, network_id: str, address: str
             + f" WHERE {_CLIENT_LIVE} AND c.org_ref = ? AND c.network_id = ? AND c.{column} = ?"
             + _CLIENT_NEWEST_FIRST
             + " LIMIT 1",
-            (_client_cutoff(), org_ref, network_id, str(addr)),
+            (_client_cutoff(SEEN_WINDOW_DAYS), org_ref, network_id, str(addr)),
         )
         rows = rows_to_list(await cursor.fetchall())
     finally:
@@ -660,6 +690,105 @@ async def get_seen_addresses(
     return rows
 
 
+# Far enough back to take every sighting still stored.
+_ALL_SIGHTINGS_DAYS = 36500
+
+
+# The addresses one query of ``_last_seen_times`` asks for.
+_SIGHTING_IN_LIMIT = 1000
+
+
+def _sighting_batches(addresses: Iterable[_Address]) -> list[tuple[list[str], bool]]:
+    """``addresses`` as the batches ``_last_seen_times`` asks for, each the
+    IPv4 texts of one query and whether it also reads every IPv6 row (the
+    first batch only, when an IPv6 address is asked for)."""
+    wanted = set(addresses)
+    texts = sorted(str(addr) for addr in wanted if addr.version == 4)
+    batches = [texts[i : i + _SIGHTING_IN_LIMIT] for i in range(0, len(texts), _SIGHTING_IN_LIMIT)] or [[]]
+    any_v6 = any(addr.version == 6 for addr in wanted)
+    return [(batch, any_v6 and index == 0) for index, batch in enumerate(batches) if batch or (any_v6 and index == 0)]
+
+
+def _sighting_condition(columns: Mapping[int, str], texts: list[str], any_v6: bool) -> tuple[str, tuple]:
+    """An SQL condition (with its parameters) that keeps the rows whose
+    IPv4 column (``columns[4]``) is one of ``texts`` and, with ``any_v6``,
+    those whose IPv6 column holds IPv6 text (``_address_pattern``: its
+    spelling is not fixed, so the caller picks the addresses)."""
+    parts: list[str] = []
+    if texts:
+        parts.append(f"{columns[4]} IN ({','.join('?' * len(texts))})")
+    if any_v6:
+        parts.append(f"{columns[6]} LIKE '%:%'")
+    return " AND (" + " OR ".join(parts) + ")", tuple(texts)
+
+
+async def _last_seen_times(
+    db,
+    group_ids: Iterable[int] | None,
+    interface_vrfs: Mapping[tuple[int, str], str],
+    addresses: Iterable[_Address],
+) -> dict[_Address, list[tuple[str, str]]]:
+    """Per address of ``addresses``, ``(vrf, when)`` of its sightings still
+    stored, however old (``_seen_filters``; ``group_ids`` as there), ``when``
+    as ``utc_text``; ``interface_vrfs`` as for ``_seen_addresses``.
+
+    Only the rows of those addresses are read: an IPv4 address by its text
+    (``_SIGHTING_IN_LIMIT`` a query), IPv6 rows all at once when one is asked
+    for. The cloud resources, which hold their addresses in JSON, are read
+    whole (current rows only: ``SEEN_CURRENT_ONLY``)."""
+    wanted = set(addresses)
+    found: dict[_Address, list[tuple[str, str]]] = {}
+    if not wanted:
+        return found
+    filters = _seen_filters(group_ids, None, days=_ALL_SIGHTINGS_DAYS)
+
+    def add(vrf: str, text: object, when: object) -> None:
+        addr = _parse_address(text)
+        stamp = utc_text(when)
+        if addr in wanted and stamp:
+            found.setdefault(addr, []).append((vrf, stamp))
+
+    for texts, any_v6 in _sighting_batches(wanted):
+        only, only_params = _sighting_condition({4: "a.ip_address", 6: "a.ip_address"}, texts, any_v6)
+        cursor = await db.execute(
+            "SELECT a.vrf, a.ip_address, a.host_id, a.interface_name, MAX(a.last_seen) AS seen FROM arp_table a"
+            + filters.arp.sql  # nosec B608 - fixed fragments, placeholders only
+            + only
+            + " GROUP BY a.vrf, a.ip_address, a.host_id, a.interface_name",
+            (*filters.arp.params, *only_params),
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            learned_on = (int(row["host_id"]), interface_key(str(row.get("interface_name") or "")))
+            add(_vrf_of(row, "vrf") or interface_vrfs.get(learned_on, ""), row.get("ip_address"), row.get("seen"))
+        if filters.lease is not None:
+            only, only_params = _sighting_condition({4: "l.address", 6: "l.address"}, texts, any_v6)
+            cursor = await db.execute(
+                "SELECT l.address, l.discovered_at FROM dhcp_leases l" + filters.lease.sql + only,  # nosec B608 - fixed fragments, placeholders only
+                (*filters.lease.params, *only_params),
+            )
+            for row in rows_to_list(await cursor.fetchall()):
+                add("", row.get("address"), row.get("discovered_at"))
+        if filters.client is not None:
+            client_columns = {version: f"c.{column}" for version, column in _CLIENT_ADDRESS_COLUMNS.items()}
+            only, only_params = _sighting_condition(client_columns, texts, any_v6)
+            cursor = await db.execute(
+                "SELECT c.ip_address, c.ip6_address, c.last_seen FROM meraki_clients c" + filters.client.sql + only,  # nosec B608 - fixed fragments, placeholders only
+                (*filters.client.params, *only_params),
+            )
+            for row in rows_to_list(await cursor.fetchall()):
+                for column in _CLIENT_ADDRESS_COLUMNS.values():
+                    add("", row.get(column), row.get("last_seen"))
+    if filters.cloud is not None:
+        cursor = await db.execute(
+            "SELECT cr.resource_type, cr.metadata_json, cr.updated_at FROM cloud_resources cr" + filters.cloud.sql,  # nosec B608 - fixed fragments, placeholders only
+            filters.cloud.params,
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            for addr in held_addresses(row.get("resource_type"), _row_metadata(row)):
+                add("", addr, row.get("updated_at"))
+    return found
+
+
 class _SeenIndex:
     """Addresses (seen live, or of inventory hosts) as sorted integers per
     (VRF, IP version), to list those of an address range quickly (the
@@ -713,13 +842,7 @@ _CLOUD_RANGE_KEYS = (
     "secondary_ranges",
     "ipv6_cidr",
 )
-# Topology subnet kinds that are address space a site owns. Static routes and
-# the subnets behind a VPN peer are routes to someone else's space and are
-# listed but not checked for overlaps (a hub's summary route legitimately
-# covers its spokes' VLANs). ``vpn_nat``: the range a Meraki VLAN is
-# advertised into the VPN as (VPN subnet translation).
-_TOPOLOGY_OWNED_KINDS = ("vlan", "lan", "svi", "range", "pool", "subnet", "vpn_nat")
-# Owned kinds that are no LAN of the site: a VPN address pool and the range a
+# Checked kinds that are no LAN of the site: a VPN address pool and the range a
 # VLAN is advertised into the VPN as. Whether a site sits in a cloud network
 # is decided by its LAN ranges alone.
 _NOT_LAN_KINDS = ("pool", "vpn_nat")
@@ -827,6 +950,54 @@ def _cloud_network_uid(provider: str, metadata: Mapping[str, Any]) -> str:
     key, prefix = _CLOUD_NETWORK_OF_SUBNET.get(provider, ("", ""))
     network_id = str(metadata.get(key) or "") if key else ""
     return f"{prefix}{network_id}" if network_id else ""
+
+
+def _cloud_network_owner(row: Mapping[str, Any]) -> tuple[str, str] | None:
+    """The owner key and name of the cloud network whose ranges a
+    ``cloud_resources`` row gives: the network itself (a VPC, a VNet), or,
+    for a subnet of a provider whose networks have no range of their own
+    (GCP), the subnet's network. ``None`` for any other row."""
+    resource_type = str(row.get("resource_type") or "").lower()
+    provider = str(row.get("provider") or "")
+    if resource_type in _CLOUD_CONTAINER_TYPES:
+        name = str(row.get("name") or row.get("resource_uid") or "").strip()
+        return ipam_reach.cloud_owner_key(provider, str(row.get("resource_uid") or name)), name
+    if resource_type != "subnet" or provider not in _CLOUD_SUBNETS_HOLD_RANGES:
+        return None
+    metadata = _row_metadata(row)
+    network_uid = _cloud_network_uid(provider, metadata)
+    if not network_uid:
+        return None
+    name = str(metadata.get("network_name") or network_uid.rsplit(":", 1)[-1])
+    return ipam_reach.cloud_owner_key(provider, network_uid), name
+
+
+async def list_ipam_cloud_networks() -> list[dict[str, str]]:
+    """The cloud networks (VPCs, VNets) the overlap check of the overview
+    holds ranges for, each once: ``owner_key``, ``name``, ``provider`` and
+    ``account_name``. What a reach rule may name."""
+    db = await _dbcore.get_db()
+    try:
+        rows = await _cloud_subnet_resources(db)
+    finally:
+        await db.close()
+    networks: dict[str, dict[str, str]] = {}
+    for row in rows:
+        owner = _cloud_network_owner(row)
+        cidr = str(row.get("cidr") or "").strip()
+        if owner is None or _network_of(cidr) is None or not _cloud_ranges(cidr, _row_metadata(row)):
+            continue
+        key, name = owner
+        networks.setdefault(
+            key,
+            {
+                "owner_key": key,
+                "name": name,
+                "provider": str(row.get("provider") or ""),
+                "account_name": str(row.get("account_name") or ""),
+            },
+        )
+    return list(networks.values())
 
 
 class _CloudNetworks:
@@ -1247,8 +1418,9 @@ async def get_ipam_overview(
     ``SEEN_WINDOW_DAYS``; matched to subnets like inventory hosts),
     ``unrecorded_address_count`` those of them that no inventory host,
     device interface or IPAM allocation has and no reserved range holds.
-    ``in_use_address_count`` is the union of the host, allocation and seen
-    addresses; ``utilization_pct`` is its share of the usable addresses and
+    ``in_use_address_count`` is the union of the host, allocation, device
+    interface (of every device, in scope or not) and seen addresses;
+    ``utilization_pct`` is its share of the usable addresses and
     ``available_address_count`` the usable addresses neither in use nor
     reserved, each address counted once. ``seen=False`` reads no seen
     address (a caller that wants the subnet list only); the addresses cloud
@@ -1384,7 +1556,7 @@ async def get_ipam_overview(
                         cloud_providers.setdefault(k, set()).add(provider)
                 account = str(row.get("account_name") or "")
                 if resource_type in _CLOUD_CONTAINER_TYPES:
-                    owner = ipam_reach.cloud_owner_key(provider, str(row.get("resource_uid") or name))
+                    owner, _ = _cloud_network_owner(row)
                     if provider in _CLOUD_NETWORK_OF_SUBNET and provider not in _CLOUD_SUBNETS_HOLD_RANGES:
                         cloud_networks.setdefault(owner, {"ranges": [], "subnets": []})["ranges"].extend(ranges)
                     owned_ranges.extend(
@@ -1397,7 +1569,7 @@ async def get_ipam_overview(
                         # The network has no range of its own: it holds the
                         # ranges of its subnets (a GCP subnet's primary and
                         # secondary ranges).
-                        network_name = str(metadata.get("network_name") or network_uid.rsplit(":", 1)[-1])
+                        _, network_name = _cloud_network_owner(row)
                         cloud_networks.setdefault(owner, {"ranges": [], "subnets": []})["ranges"].extend(ranges)
                         owned_ranges.extend(_cloud_held_ranges(ranges, owner, network_name, account, provider, "vpc"))
             for owner, ranges, name in subnets_of_networks:
@@ -1436,7 +1608,7 @@ async def get_ipam_overview(
             vlan_match = _VLAN_IN_NAME.search(name)
             if vlan_match and kind in ("vlan", "svi", "range"):
                 topology_vlans.setdefault(k, set()).add(vlan_match.group(1))
-            if kind in _TOPOLOGY_OWNED_KINDS:
+            if kind in OVERLAP_CHECKED_KINDS:
                 owned_ranges.append(
                     {
                         "cidr": sn,
@@ -1597,6 +1769,24 @@ async def get_ipam_overview(
             if seen_key is not None:
                 seen_values.setdefault(seen_key, {})[int(addr)] = addr
 
+        # ── 3e. Device interface addresses, each into the subnet that holds it
+        # In use there, recorded or not, of every device (in scope or not):
+        # next-IP passes over them (``_interface_addresses_in``). Matched
+        # like the seen addresses.
+        interface_values: dict[tuple[str, str], set[int]] = {}
+        cursor = await db.execute("SELECT address, vrf_name FROM interface_addresses")
+        for row in rows_to_list(await cursor.fetchall()):
+            iface_addr = _parse_address(row.get("address"))
+            if iface_addr is None:
+                continue
+            vrf = _vrf_of(row)
+            iface_key = holding[vrf].match(iface_addr) if vrf in holding else None
+            if iface_key is None and inferred_keys:
+                guess_key = (_guess_subnet(iface_addr), vrf)
+                iface_key = guess_key if guess_key in inferred_keys else None
+            if iface_key is not None:
+                interface_values.setdefault(iface_key, set()).add(int(iface_addr))
+
         # ── 4. Merge all (subnet, vrf) keys ─────────────────────────────────
         inventory_keys = interface_keys | stated_keys | inferred_keys
         all_keys: set[tuple[str, str]] = inventory_keys | cloud_keys | external_keys | local_keys | topology_keys
@@ -1641,12 +1831,12 @@ async def get_ipam_overview(
                 total = usable = 0
             used = len(unique_ips)
             reserved = min(subnet_reserved.get(sn, 0), usable)
-            # In use: the hosts, the allocations inside the subnet and the
-            # seen addresses, each address once; one in a reserved range is
+            # In use: the hosts, the allocations inside the subnet, the
+            # device interface addresses and the seen addresses, each once; one in a reserved range is
             # in use but not counted again in what is left available.
             spans = reserved_spans.get(sn, [])
             seen_here = seen_values.get(k, {})
-            in_use = host_values.get(k, set()) | seen_here.keys()
+            in_use = host_values.get(k, set()) | interface_values.get(k, set()) | seen_here.keys()
             if subnet_net is not None:
                 in_use |= {int(a) for a in alloc_addresses.get(k, ()) if a.version == version and a in subnet_net}
             in_use_unreserved = sum(1 for v in in_use if not _in_spans(v, spans)) if spans else len(in_use)
@@ -1803,7 +1993,9 @@ async def get_ipam_subnet_detail(
 ) -> dict:
     """Return per-subnet utilisation detail: allocations, reservations, available preview.
     The preview also leaves out the addresses next-IP holds (unexpired
-    pending allocations of the VRF, ``_pending_addresses``).
+    pending allocations of the VRF, ``_pending_addresses``) and, outside a
+    named VRF, the DHCP dynamic ranges (``_dhcp_dynamic_spans``), which the
+    counts do not.
 
     ``vrf``: the subnet's VRF ("" the global table), as the overview keys
     its rows: only the inventory hosts, device interface addresses, IPAM
@@ -1836,7 +2028,8 @@ async def get_ipam_subnet_detail(
     ``unrecorded_address_count``). The summary counts them as in the
     overview: ``seen_address_count``, ``in_use_address_count`` (hosts,
     allocations and seen addresses, each once), ``utilization_pct``, and
-    ``available_address_count`` (usable, neither in use nor reserved)."""
+    ``available_address_count`` (usable, neither in use nor reserved). A
+    device interface address (``_interface_addresses_in``) is in use."""
     db = await _dbcore.get_db(read_only=True)
     try:
         net = ipaddress.ip_network(subnet, strict=False)
@@ -1932,22 +2125,15 @@ async def get_ipam_subnet_detail(
         else:
             usable = net.num_addresses - 2  # exclude network + broadcast
 
-        # Count IPs covered by reservations
-        reserved_ips: set[str] = set()
-        reserved_values: set[int] = set()
-        for rsv in raw_reservations:
-            try:
-                start = ipaddress.ip_address(rsv["start_ip"])
-                end = ipaddress.ip_address(rsv["end_ip"])
-                cur_ip = start
-                while cur_ip <= end:
-                    reserved_ips.add(str(cur_ip))
-                    reserved_values.add(int(cur_ip))
-                    cur_ip += 1
-            except ValueError:
-                continue
+        # The addresses reservations cover, as merged ranges: a range is
+        # compared, never listed (it can hold a whole IPv6 /64).
+        reserved_spans = _merge_spans(_reserved_spans(net, raw_reservations))
 
-        reserved_count = len(reserved_ips)
+        def _is_reserved(ip_text: str) -> bool:
+            addr = _parse_address(ip_text)
+            return addr is not None and addr.version == net.version and _in_spans(int(addr), reserved_spans)
+
+        reserved_count = sum(last - first + 1 for first, last in reserved_spans)
 
         # Unique inventory IPs in subnet
         inv_unique_ips: set[str] = {h["ip"] for h in inv_in_subnet}
@@ -1962,15 +2148,21 @@ async def get_ipam_subnet_detail(
                 continue
 
         # Allocated = unique IPs from all sources NOT already counted as reserved
-        allocated_ips = (inv_unique_ips | ext_unique_ips) - reserved_ips
+        allocated_ips = {ip for ip in inv_unique_ips | ext_unique_ips if not _is_reserved(ip)}
         allocated_count = len(allocated_ips)
 
         # ── Addresses seen live (ARP rows of the VRF; leases, Meraki, cloud: global)
         seen = await _seen_details(db, net, group_ids=group_ids, vrf=vrf)
         await _with_locations(seen.values(), group_ids=group_ids, mac_details=mac_details)
-        in_use_values = {int(ipaddress.ip_address(ip)) for ip in inv_unique_ips | ext_unique_ips} | seen.keys()
-        unrecorded = sorted(v for v in seen if v not in recorded_values and v not in reserved_values)
-        available_count = max(0, usable - reserved_count - len(in_use_values - reserved_values))
+        # A device's interface address is in use whether or not a host, an
+        # allocation or a sighting records it (next-IP passes over it), of
+        # every device, in scope or not.
+        interface_held = await _interface_addresses_in(db, net, vrf)
+        in_use_values = {int(ipaddress.ip_address(ip)) for ip in inv_unique_ips | ext_unique_ips | interface_held}
+        in_use_values |= seen.keys()
+        unrecorded = sorted(v for v in seen if v not in recorded_values and not _in_spans(v, reserved_spans))
+        in_use_unreserved = sum(1 for v in in_use_values if not _in_spans(v, reserved_spans))
+        available_count = max(0, usable - reserved_count - in_use_unreserved)
 
         # ── Build allocations list ──────────────────────────────────────────
         allocations_out: list[dict] = []
@@ -1985,7 +2177,7 @@ async def get_ipam_subnet_detail(
                     "hostname": h["hostname"],
                     "group_name": h["group"],
                     "description": "",
-                    "is_reserved": ip_s in reserved_ips,
+                    "is_reserved": _is_reserved(ip_s),
                     "allocation_id": None,
                     # The VRF the address history of the row is kept under.
                     "vrf_name": h["vrf"],
@@ -2007,7 +2199,7 @@ async def get_ipam_subnet_detail(
                     # The source's status ("reserved" for a DHCP reservation
                     # an OPNsense collection read; NetBox's statuses).
                     "status": ea.get("status") or "",
-                    "is_reserved": ip_s in reserved_ips,
+                    "is_reserved": _is_reserved(ip_s),
                     "allocation_id": ea.get("id"),
                     "tenant_id": ea.get("tenant_id"),
                     "tenant_name": ea.get("tenant_name"),
@@ -2077,10 +2269,14 @@ async def get_ipam_subnet_detail(
 
         # ── Available preview (first N free IPs) ────────────────────────────
         # A live address is not free, whatever the records say, nor one
-        # next-IP holds for a caller that has not committed it yet.
-        occupied = reserved_ips | inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
+        # next-IP holds for a caller that has not committed it yet, nor a
+        # device's interface address (next-IP passes over all three).
+        # Reserved and DHCP dynamic ranges are stepped over whole.
+        occupied = inv_unique_ips | ext_unique_ips | await _pending_addresses(db, net, vrf)
+        occupied |= interface_held
+        skipped = sorted([*reserved_spans, *await _dhcp_dynamic_spans(db, net, vrf)])
         available_preview: list[str] = []
-        for addr in net.hosts():
+        for addr in _hosts_outside(net, skipped):
             if len(available_preview) >= 20:
                 break
             if str(addr) not in occupied and int(addr) not in seen:
@@ -2106,7 +2302,7 @@ async def get_ipam_subnet_detail(
         # ── Prefix records of exactly this subnet (any source; of the VRF ──
         # when one is given), with tenant
         cursor = await db.execute(
-            """SELECT p.id, p.vrf, p.description, p.tenant_id, tn.name AS tenant_name,
+            """SELECT p.id, p.vrf, p.description, p.site, p.vlan, p.tenant_id, tn.name AS tenant_name,
                       s.provider, s.name AS source_name
                FROM ipam_prefixes p
                JOIN ipam_sources s ON s.id = p.source_id
@@ -2120,6 +2316,8 @@ async def get_ipam_subnet_detail(
                 "id": int(r["id"]),
                 "vrf": r["vrf"] or "",
                 "description": r["description"] or "",
+                "site": r["site"] or "",
+                "vlan": r["vlan"] or "",
                 "source_name": r["source_name"] or "",
                 "provider": r["provider"] or "",
                 "tenant_id": r["tenant_id"],
@@ -2249,6 +2447,7 @@ def _serialize_ipam_source(row: dict) -> dict:
         "enabled": bool(row.get("enabled")),
         "push_enabled": bool(row.get("push_enabled", 0)),
         "verify_tls": bool(row.get("verify_tls", 1)),
+        "auto_reconcile": bool(row.get("auto_reconcile", 0)),
         "last_sync_at": row.get("last_sync_at"),
         "last_sync_status": row.get("last_sync_status") or "never",
         "last_sync_message": row.get("last_sync_message") or "",
@@ -2301,6 +2500,7 @@ async def create_ipam_source(
     push_enabled: bool = False,
     verify_tls: bool = True,
     created_by: str = "",
+    auto_reconcile: bool = False,
 ) -> dict | None:
     from routes.crypto import encrypt as _enc
 
@@ -2313,8 +2513,8 @@ async def create_ipam_source(
         cursor = await db.execute(
             """INSERT INTO ipam_sources
                (provider, name, base_url, auth_type, auth_config_enc,
-                sync_scope, notes, enabled, push_enabled, verify_tls, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                sync_scope, notes, enabled, push_enabled, verify_tls, created_by, auto_reconcile)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 provider,
                 name,
@@ -2327,6 +2527,7 @@ async def create_ipam_source(
                 int(bool(push_enabled)),
                 int(bool(verify_tls)),
                 created_by,
+                int(bool(auto_reconcile)),
             ),
         )
         await db.commit()
@@ -2386,6 +2587,7 @@ async def update_ipam_source(source_id: int, **kwargs) -> dict | None:
         "enabled",
         "push_enabled",
         "verify_tls",
+        "auto_reconcile",
         "last_sync_at",
         "last_sync_status",
         "last_sync_message",
@@ -2403,7 +2605,7 @@ async def update_ipam_source(source_id: int, **kwargs) -> dict | None:
     for key, value in kwargs.items():
         if key not in allowed or value is None:
             continue
-        if key in ("enabled", "push_enabled", "verify_tls"):
+        if key in ("enabled", "push_enabled", "verify_tls", "auto_reconcile"):
             value = int(bool(value))
         sets.append(f"{key} = ?")
         vals.append(value)
@@ -2555,8 +2757,15 @@ async def set_ipam_source_sync_status(
         await db.close()
 
 
-async def list_ipam_reservations(subnet: str) -> list[dict]:
-    """Return all custom reservations for a subnet."""
+async def list_ipam_reservations(subnet: str | None = None) -> list[dict]:
+    """Custom reservations of a subnet (``None``: of every subnet)."""
+    if subnet is None:
+        db = await _dbcore.get_db(read_only=True)
+        try:
+            cursor = await db.execute("SELECT * FROM ipam_reservations ORDER BY subnet, start_ip")
+            return rows_to_list(await cursor.fetchall())
+        finally:
+            await db.close()
     try:
         net = ipaddress.ip_network(subnet, strict=False)
         subnet_key = str(net)
@@ -2863,10 +3072,13 @@ async def update_ipam_allocation(
     description: str | None = None,
     prefix_subnet: str | None = None,
     vrf_name: str | None = None,
+    updated_by: str = "",
 ) -> dict | None:
     """Change an allocation's DNS name, description, prefix and VRF; ``None``
     leaves a value as it is. Returns the row, ``None`` when it does not
-    exist. The address never changes (it is the allocation's key)."""
+    exist. The address never changes (it is the allocation's key). A new DNS
+    name goes into the address history (recorded by ``updated_by``)."""
+    before = await get_ipam_allocation(allocation_id)
     found = await _update_columns(
         "ipam_allocations",
         allocation_id,
@@ -2877,9 +3089,49 @@ async def update_ipam_allocation(
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT * FROM ipam_allocations WHERE id = ?", (int(allocation_id),))
-        return row_to_dict(await cursor.fetchone())
+        result = row_to_dict(await cursor.fetchone())
     finally:
         await db.close()
+    if result and before and dns_name is not None:
+        try:
+            await _record_allocation_rename(before, result, updated_by)
+        except Exception as exc:
+            _LOGGER.warning(
+                "Failed to record IP assignment for IPAM allocation %s (%s): %s",
+                allocation_id,
+                result.get("address"),
+                exc,
+            )
+    return result
+
+
+async def _record_allocation_rename(before: dict, after: dict, recorded_by: str) -> None:
+    """Put an allocation's new DNS name in its address history. The same name
+    sent again records it too when the open entry is this allocation's and
+    still has the old name (the app stopped between the two writes)."""
+    name = after.get("dns_name") or ""
+    address = after.get("address") or ""
+    vrf_name = _vrf_of(after)
+    source_ref = str(after.get("id") or "")
+    if name == (before.get("dns_name") or ""):
+        history = await get_ip_history(address, vrf_name)
+        if not any(
+            h["ended_at"] is None
+            and h["source_type"] == "ipam_allocation"
+            and h["source_ref"] == source_ref
+            and h["hostname"] != name
+            for h in history
+        ):
+            return
+    await record_ip_assignment(
+        address=address,
+        hostname=name,
+        vrf_name=vrf_name,
+        source_type="ipam_allocation",
+        source_ref=source_ref,
+        recorded_by=recorded_by,
+        note=after.get("description") or "",
+    )
 
 
 @tracks_changes("ip_address", "delete", id_arg="allocation_id")
@@ -2949,6 +3201,8 @@ async def list_ipam_allocation_records(
     prefix_subnets: list[str] | None = None,
     address: str | None = None,
     vrf_name: str | None = None,
+    provider: str | None = None,
+    allocated_before: datetime | None = None,
     scope_condition: tuple[str, tuple] = ("", ()),
     limit: int | None = None,
     offset: int = 0,
@@ -2957,8 +3211,9 @@ async def list_ipam_allocation_records(
     ``source_name`` (never ``metadata_json``), by address and id: those of
     the given ``prefix_subnets`` (``[]``: none), only ``address`` when it
     is given, only those of VRF ``vrf_name`` (``""``: no VRF), every one
-    when none is. ``scope_condition``: an object scope SQL condition on
-    alias ``a`` (``object_scope.sql_condition("ipam_allocation", ...)``).
+    when none is; only those of a source of ``provider``, and only those
+    recorded before ``allocated_before``, when given. ``scope_condition``:
+    an object scope SQL condition on alias ``a`` (``object_scope.sql_condition("ipam_allocation", ...)``).
     ``limit``/``offset`` page after every condition (not with
     ``prefix_subnets``)."""
     if prefix_subnets is not None and not prefix_subnets:
@@ -2973,6 +3228,13 @@ async def list_ipam_allocation_records(
     if vrf_name is not None:
         clauses.append("COALESCE(a.vrf_name, '') = ?")
         params.append(vrf_name)
+    if provider is not None:
+        clauses.append("s.provider = ?")
+        params.append(provider)
+    if allocated_before is not None:
+        older, older_params = _time_compare("a.discovered_at", "<", allocated_before)
+        clauses.append(older)
+        params.extend(older_params)
     if scope_condition[0]:
         clauses.append(scope_condition[0])
         params.extend(scope_condition[1])
@@ -3000,6 +3262,178 @@ async def list_ipam_allocation_records(
     return out
 
 
+# ── Allocations that may be free to reclaim ──────────────────────────────────
+# How far back each source of ``_seen_filters`` can answer:
+#   - arp_table: one row per device, VRF and address with its newest
+#     ``last_seen``; no age limit, a row goes only with its device.
+#   - meraki_clients: refreshed in place, until an admin runs the MAC tracking
+#     cleanup (``cleanup_stale_meraki_clients``, 30 days unless told another
+#     number), which records what it removed up to.
+#   - dhcp_leases and cloud_resources: only what the last sync or discovery of
+#     each server or account found (``SEEN_CURRENT_ONLY``). A lease that ended
+#     before it left no trace, whatever the window, so no limit in days could
+#     make up for that: callers are told instead.
+# So nothing is promised beyond the 30 days a cleanup keeps by default (one
+# that ran before Plexus recorded it is unknown), and less after a shorter one.
+SEEN_KEPT_DAYS = 30
+SEEN_CURRENT_ONLY = ("dhcp", "cloud")
+
+
+async def seen_days_kept() -> int:
+    """The longest window, in whole days, for which no sighting has been
+    pruned (at least 1)."""
+    from routes.db.meraki import CLIENTS_REMOVED_BEFORE
+
+    stored = await _dbcore.get_auth_setting(CLIENTS_REMOVED_BEFORE)
+    if not stored:
+        return SEEN_KEPT_DAYS
+    removed_before = datetime.strptime(stored["before"], _CLIENT_STAMP).replace(tzinfo=UTC)
+    return max(1, min(SEEN_KEPT_DAYS, (datetime.now(UTC) - removed_before).days))
+
+
+def _vrfs_by_address(pairs: Iterable[tuple[str, _Address]]) -> dict[_Address, set[str]]:
+    found: dict[_Address, set[str]] = {}
+    for vrf, addr in pairs:
+        found.setdefault(addr, set()).add(vrf)
+    return found
+
+
+def _may_be_in_vrf(vrf: str, vrfs: Iterable[str]) -> bool:
+    """Whether a record in one of ``vrfs`` may be the address of ``vrf``: a
+    blank VRF on either side is often one nobody recorded, so only two
+    different names keep them apart."""
+    return any(not vrf or not other or other == vrf for other in vrfs)
+
+
+async def list_reclaimable_allocations(
+    days: int,
+    *,
+    scope_condition: tuple[str, tuple] = ("", ()),
+    group_ids: Iterable[int] | None = None,
+) -> dict:
+    """``allocations``: the local allocations (the built-in source's)
+    recorded more than ``days`` days ago whose address no source saw in that
+    time (``_seen_filters``) and no inventory host, device interface or
+    recorded virtual machine has, by address; and ``silent_subnets``, how many subnets of such allocations
+    were left out because nothing at all was seen in them (in their VRF):
+    there Plexus may simply not be looking. ``current_only``:
+    ``SEEN_CURRENT_ONLY``.
+
+    ``scope_condition`` (as for ``list_ipam_allocation_records``) picks the
+    allocations listed. They are judged by every device and sighting, in
+    scope or not: an address in use elsewhere must not look free.
+
+    Each one's ``last_seen`` is its newest sighting still stored (all of
+    them older than ``days``; ``None``: none). It is shown to the caller, so
+    ``group_ids`` (as for ``_seen_filters``) limits it to what they may see."""
+    candidates = await list_ipam_allocation_records(
+        provider="plexus", allocated_before=_days_ago(days), scope_condition=scope_condition
+    )
+    if not candidates:
+        return {"allocations": [], "silent_subnets": 0, "current_only": list(SEEN_CURRENT_ONLY)}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT host_id, interface, address, vrf_name FROM interface_addresses")
+        interfaces = rows_to_list(await cursor.fetchall())
+        cursor = await db.execute(
+            "SELECT ip_address, vrf_name FROM hosts WHERE ip_address != '' AND ip_address IS NOT NULL"
+        )
+        hosts = rows_to_list(await cursor.fetchall())
+        # The other addresses of a device, learned over SNMP: all there is of
+        # one without a stored configuration. They have no VRF.
+        cursor = await db.execute("SELECT ip_address FROM host_ip_aliases")
+        hosts += rows_to_list(await cursor.fetchall())
+        # A recorded virtual machine: its primary addresses (no VRF, so they
+        # may be in any) and those of its interfaces, in the interface's VRF.
+        cursor = await db.execute(
+            """SELECT primary_ip4 AS ip_address, '' AS vrf_name FROM virtual_machines WHERE primary_ip4 != ''
+               UNION ALL
+               SELECT primary_ip6, '' FROM virtual_machines WHERE primary_ip6 != ''
+               UNION ALL
+               SELECT a.address, COALESCE(v.name, '')
+               FROM vm_interface_addresses a
+               JOIN vm_interfaces i ON i.id = a.vm_interface_id
+               LEFT JOIN vrfs v ON v.id = i.vrf_id"""
+        )
+        hosts += rows_to_list(await cursor.fetchall())
+        interface_vrfs = {(int(r["host_id"]), interface_key(str(r["interface"]))): _vrf_of(r) for r in interfaces}
+        seen_pairs = await _seen_addresses(db, days=days, interface_vrfs=interface_vrfs)
+    finally:
+        await db.close()
+    taken = [*seen_pairs]
+    for row, column in [*((r, "address") for r in interfaces), *((r, "ip_address") for r in hosts)]:
+        addr = _parse_address(str(row.get(column) or "").strip().split("/")[0])
+        if addr is not None:
+            taken.append((_vrf_of(row), addr))
+    in_use = _vrfs_by_address(taken)
+    seen = _SeenIndex(seen_pairs)
+
+    silent: dict[tuple[_Network, str], bool] = {}
+    found: list[tuple[tuple[int, int], dict]] = []
+    listed: dict[int, _Address] = {}
+    for row in candidates:
+        addr = _parse_address(row.get("address"))
+        if addr is None:
+            continue
+        vrf = _vrf_of(row)
+        if _may_be_in_vrf(vrf, in_use.get(addr, ())):
+            continue
+        # A row without a usable subnet is judged by the one guessed for it.
+        net = _network_of(row.get("prefix_subnet")) or ipaddress.ip_network(_guess_subnet(addr))
+        if (net, vrf) not in silent:
+            first, last = int(net.network_address), int(net.broadcast_address)
+            silent[(net, vrf)] = not seen.within(net.version, first, last, vrf)
+        if silent[(net, vrf)]:
+            continue
+        found.append(
+            (
+                (addr.version, int(addr)),
+                {
+                    "id": row["id"],
+                    "address": str(addr),
+                    "subnet": str(net),
+                    "vrf_name": vrf,
+                    "hostname": row.get("dns_name") or "",
+                    "description": row.get("description") or "",
+                    "tenant_id": row.get("tenant_id"),
+                    "allocated_at": utc_text(row.get("discovered_at")),
+                    "last_seen": None,
+                },
+            )
+        )
+        listed[int(row["id"])] = addr
+    if listed:
+        # Only the listed addresses need their older sightings.
+        db = await _dbcore.get_db(read_only=True)
+        try:
+            sightings = await _last_seen_times(db, group_ids, interface_vrfs, listed.values())
+        finally:
+            await db.close()
+        for _key, item in found:
+            times = sightings.get(listed[int(item["id"])], ())
+            item["last_seen"] = max(
+                (when for seen_vrf, when in times if _may_be_in_vrf(item["vrf_name"], (seen_vrf,))),
+                default=None,
+            )
+    found.sort(key=lambda item: (item[0], item[1]["vrf_name"], item[1]["id"]))
+    return {
+        "allocations": [item for _key, item in found],
+        "silent_subnets": sum(silent.values()),
+        "current_only": list(SEEN_CURRENT_ONLY),
+    }
+
+
+async def get_ipam_allocation(allocation_id: int) -> dict | None:
+    """One allocation with its source's ``provider`` and ``source_name``, as
+    ``list_ipam_allocation_records`` returns it."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(_ALLOCATION_RECORD_SELECT + " WHERE a.id = ?", (int(allocation_id),))
+        return row_to_dict(await cursor.fetchone())
+    finally:
+        await db.close()
+
+
 async def list_ipam_allocations_for_source(source_id: int) -> list[dict]:
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -3008,7 +3442,7 @@ async def list_ipam_allocations_for_source(source_id: int) -> list[dict]:
                       status, description, metadata_json, discovered_at
                FROM ipam_allocations
                WHERE source_id = ?
-               ORDER BY address""",
+               ORDER BY address, id""",
             (source_id,),
         )
         return [dict(r) for r in await cursor.fetchall()]
@@ -3049,6 +3483,14 @@ def _pending_live(row: dict, now_iso: str) -> bool:
     return not (expires and expires < now_iso)
 
 
+def pending_allocation_expired(row: dict) -> bool:
+    """Whether a next-IP hold ran out of time: still ``pending`` past its
+    ``expires_at``, or released at or after it (the retention pass)."""
+    if row.get("state") == "released":
+        return not _pending_live(row, row.get("released_at") or "")
+    return row.get("state") == "pending" and not _pending_live(row, _utc_now_iso())
+
+
 async def _pending_addresses(db, net: _Network, vrf: str | None) -> set[str]:
     """The addresses of ``net`` that next-IP holds and has not committed:
     the unexpired pending allocations of the subnet in ``vrf`` (``_in_vrf``;
@@ -3067,18 +3509,107 @@ async def _pending_addresses(db, net: _Network, vrf: str | None) -> set[str]:
     return held
 
 
+async def _interface_addresses_in(db, net: _Network, vrf: str | None) -> set[str]:
+    """The addresses of ``net`` a device interface has (an SVI, a routed
+    port: ``interface_addresses``) in ``vrf`` (``_in_vrf``; ``None`` every
+    VRF), of every device, in scope or not: next-IP must not hand one out,
+    whether or not a host or allocation records it."""
+    cursor = await db.execute(
+        "SELECT address, vrf_name FROM interface_addresses WHERE address LIKE ?",
+        (_address_pattern(net),),
+    )
+    held: set[str] = set()
+    for row in rows_to_list(await cursor.fetchall()):
+        addr = _parse_address(row.get("address"), net)
+        if addr is not None and _in_vrf(row, vrf):
+            held.add(str(addr))
+    return held
+
+
+async def _dhcp_dynamic_spans(db, net: _Network, vrf: str | None) -> list[tuple[int, int]]:
+    """The dynamic ranges of enabled DHCP servers, as sorted (first, last)
+    address values of ``net``'s version: a server may lease any of them, so
+    none is free. A scope has no VRF, as a lease has none, so a named ``vrf``
+    has none. A blank or invalid range is ignored."""
+    if vrf:
+        return []
+    cursor = await db.execute(
+        """SELECT p.range_start, p.range_end FROM dhcp_scopes p
+           JOIN dhcp_servers s ON s.id = p.server_id WHERE s.enabled = 1"""
+    )
+    spans: list[tuple[int, int]] = []
+    for row in rows_to_list(await cursor.fetchall()):
+        try:
+            start = ipaddress.ip_address((row["range_start"] or "").strip())
+            end = ipaddress.ip_address((row["range_end"] or "").strip())
+        except ValueError:
+            continue
+        if start.version == end.version == net.version and start <= end:
+            spans.append((int(start), int(end)))
+    return sorted(spans)
+
+
+def _hosts_outside(net: _Network, spans: list[tuple[int, int]]) -> Iterator[_Address]:
+    """``net.hosts()`` without the addresses of ``spans`` (sorted), stepping
+    over each span whole: an IPv6 range is too long to walk."""
+    value, last = int(net.network_address), int(net.broadcast_address)
+    if net.num_addresses > 2:
+        value += 1
+        if net.version == 4:
+            last -= 1
+    address = type(net.network_address)
+    for start, end in [*spans, (last + 1, last + 1)]:
+        while value < start and value <= last:
+            yield address(value)
+            value += 1
+        value = max(value, end + 1)
+
+
+def _reserved_spans(net: _Network, rows: Iterable[dict]) -> list[tuple[int, int]]:
+    """The reserved ranges of ``rows`` (``ipam_reservations``) as sorted
+    (first, last) address values of ``net``'s version. A range is never
+    enumerated: it can hold a whole IPv6 /64. An invalid one is ignored."""
+    spans: list[tuple[int, int]] = []
+    for row in rows:
+        try:
+            start = ipaddress.ip_address(row["start_ip"])
+            end = ipaddress.ip_address(row["end_ip"])
+        except ValueError:
+            continue
+        if start.version == end.version == net.version and start <= end:
+            spans.append((int(start), int(end)))
+    return sorted(spans)
+
+
+def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` (sorted by first value) with overlapping and adjoining
+    ranges joined, so each address counts once; an empty one is dropped."""
+    merged: list[tuple[int, int]] = []
+    for lo, hi in spans:
+        if lo > hi:
+            continue
+        if merged and lo <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
 async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
-    """Return the set of IPs already taken in this subnet+vrf.
+    """Return the set of single IPs already taken in this subnet+vrf.
 
     Combines:
       - inventory hosts (filtered to subnet, matching vrf if non-empty)
       - external/local IPAM allocations under this prefix (matching vrf when set)
-      - reservations (start..end ranges)
       - active pending allocations that have not expired
+      - device interface addresses (``_interface_addresses_in``)
       - addresses seen live on the network (``SEEN_WINDOW_DAYS``: an ARP or
         NDP row of the vrf when it is set, a DHCP lease, a Meraki client or
         a cloud resource for the global table), so next-IP never hands out
         an address a device answers on
+
+    Reserved ranges are not in the set: ``_reserved_spans`` has them as
+    ranges.
 
     A row's VRF is ``_vrf_of``'s, as for the subnet detail. With no
     ``vrf_name`` every VRF's rows take an address; an allocation with no
@@ -3088,8 +3619,10 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
         net = ipaddress.ip_network(subnet, strict=False)
     except ValueError:
         return set()
-    occupied: set[str] = set()
     only = vrf_name or None
+    # Read before the allocations: a commit saves the allocation, then closes
+    # its hold, so a hold committed during these reads is seen in one of them.
+    occupied = await _pending_addresses(db, net, only)
 
     cursor = await db.execute(
         "SELECT ip_address, vrf_name FROM hosts WHERE ip_address != '' AND ip_address IS NOT NULL"
@@ -3115,22 +3648,7 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
         if ip_s:
             occupied.add(ip_s)
 
-    cursor = await db.execute(
-        "SELECT start_ip, end_ip FROM ipam_reservations WHERE subnet = ?",
-        (str(net),),
-    )
-    for row in rows_to_list(await cursor.fetchall()):
-        try:
-            start = ipaddress.ip_address(row["start_ip"])
-            end = ipaddress.ip_address(row["end_ip"])
-            cur_ip = start
-            while cur_ip <= end:
-                occupied.add(str(cur_ip))
-                cur_ip += 1
-        except ValueError:
-            continue
-
-    occupied |= await _pending_addresses(db, net, only)
+    occupied |= await _interface_addresses_in(db, net, only)
 
     # A lease, a Meraki client or a cloud resource has no VRF (""), so it
     # takes an address of the global table only: the rule of
@@ -3139,6 +3657,11 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
         occupied.add(str(addr))
 
     return occupied
+
+
+# First key of the Postgres advisory lock next-IP holds on a subnet and VRF;
+# the second is their hash.
+_NEXT_IP_PG_LOCK_SPACE = 0x49504E58  # "IPNX"
 
 
 async def allocate_next_ip(
@@ -3152,6 +3675,12 @@ async def allocate_next_ip(
     created_by: str = "",
 ) -> dict:
     """Reserve the first available IP in `subnet` and persist a pending row.
+
+    Requests for one subnet and VRF take turns, across app processes: each
+    sees the addresses the earlier ones hold.
+
+    An address in a DHCP dynamic range (``_dhcp_dynamic_spans``) is never
+    handed out.
 
     Raises ValueError on bad subnet or when no addresses are available.
     Returns a serialized pending-allocation dict including `address` and `id`.
@@ -3167,21 +3696,28 @@ async def allocate_next_ip(
 
     db = await _dbcore.get_db()
     try:
+        # Held until the commit below, or the rollback when the section is
+        # released, so the next request reads this one's pending row.
+        async with db.atomic():
+            await db.execute(
+                "SELECT pg_advisory_xact_lock(?, hashtext(?))", (_NEXT_IP_PG_LOCK_SPACE, f"{net} {vrf_name}")
+            )
         occupied = await _occupied_ips_for_subnet(db, str(net), vrf_name)
 
-        chosen: str | None = None
-        if net.prefixlen == 32 or net.prefixlen == 128:
-            candidate_iter = iter([net.network_address])
-        else:
-            candidate_iter = net.hosts()
-        for addr in candidate_iter:
-            s = str(addr)
-            if s not in occupied:
-                chosen = s
-                break
+        cursor = await db.execute(
+            "SELECT start_ip, end_ip FROM ipam_reservations WHERE subnet = ?",
+            (str(net),),
+        )
+        reserved = _reserved_spans(net, rows_to_list(await cursor.fetchall()))
+        dynamic = await _dhcp_dynamic_spans(db, net, vrf_name)
+        taken = sorted(reserved + dynamic)
+        chosen = next((str(a) for a in _hosts_outside(net, taken) if str(a) not in occupied), None)
 
         if chosen is None:
-            raise ValueError(f"No available addresses in {net}")
+            reason = f"No available addresses in {net}"
+            if dynamic and any(str(a) not in occupied for a in _hosts_outside(net, reserved)):
+                reason += ": the only free ones are in a DHCP server's dynamic range"
+            raise ValueError(reason)
 
         cursor = await db.execute(
             """INSERT INTO ipam_pending_allocations
@@ -3235,9 +3771,12 @@ async def list_pending_allocations(
     limit: int = 200,
     *,
     subnets: Iterable[str] | None = None,
+    subnet: str | None = None,
+    vrf: str | None = None,
 ) -> list[dict]:
     """``subnets`` (object scope; ``None``: every row) keeps the rows of
-    those subnets."""
+    those subnets; ``subnet`` (canonical CIDR) and ``vrf`` ("" the global
+    table) keep one subnet's or VRF's. All apply before ``limit``."""
     clauses: list[str] = []
     params: list = []
     if subnets is not None:
@@ -3246,6 +3785,12 @@ async def list_pending_allocations(
             return []
         clauses.append(f"subnet IN ({','.join('?' * len(wanted))})")
         params.extend(wanted)
+    if subnet is not None:
+        clauses.append("subnet = ?")
+        params.append(subnet)
+    if vrf is not None:
+        clauses.append("TRIM(vrf_name) = ?")
+        params.append(vrf.strip())
     db = await _dbcore.get_db()
     try:
         if state:
@@ -3626,24 +4171,9 @@ def _utilization_counts(
 
     # Reserved ranges as merged integer intervals clamped to the usable
     # space: a range is never enumerated.
-    raw_intervals: list[tuple[int, int]] = []
-    for row in reservations:
-        try:
-            start = ipaddress.ip_address(row["start_ip"])
-            end = ipaddress.ip_address(row["end_ip"])
-        except ValueError:
-            continue
-        if start.version != net.version or end.version != net.version:
-            continue
-        lo, hi = max(int(start), usable_first), min(int(end), usable_last)
-        if lo <= hi:
-            raw_intervals.append((lo, hi))
-    merged: list[tuple[int, int]] = []
-    for lo, hi in sorted(raw_intervals):
-        if merged and lo <= merged[-1][1] + 1:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
-        else:
-            merged.append((lo, hi))
+    merged = _merge_spans(
+        (max(start, usable_first), min(end, usable_last)) for start, end in _reserved_spans(net, reservations)
+    )
     # An address in use is not counted again as reserved.
     reserved_total = sum(hi - lo + 1 for lo, hi in merged)
     reserved = max(0, reserved_total - sum(1 for v in used_ints if _in_spans(v, merged)))
@@ -3665,7 +4195,8 @@ def _utilization_counts(
     consumed = used + reserved + pending
     free = max(0, total - consumed)
     pct = (consumed / total * 100.0) if total > 0 else 0.0
-    return min(total, _INT64_MAX), used, reserved, pending, min(free, _INT64_MAX), pct
+    # ``used`` and ``pending`` count rows, so only the span counts can overflow.
+    return min(total, _INT64_MAX), used, min(reserved, _INT64_MAX), pending, min(free, _INT64_MAX), pct
 
 
 def _utc_now_iso() -> str:
@@ -4377,33 +4908,91 @@ async def finalize_reconciliation_run(
         await db.close()
 
 
-async def insert_reconciliation_diff(
-    *,
-    run_id: int,
-    source_id: int,
-    address: str,
-    drift_type: str,
-    plexus_state: dict | None = None,
-    ipam_state: dict | None = None,
-) -> int:
+def _drift_identity(address: str, drift_type: str, plexus_state: dict, ipam_state: dict) -> tuple:
+    """What makes two records the same drift: the values it compares. Row ids
+    and descriptions are left out (a sync replaces every allocation row)."""
+    return (
+        address,
+        drift_type,
+        str(plexus_state.get("hostname") or "").strip().lower(),
+        str(ipam_state.get("dns_name") or "").strip().lower(),
+        str(ipam_state.get("status") or "").strip().lower(),
+    )
+
+
+async def record_reconciliation_diffs(*, run_id: int, source_id: int, drifts: list[dict]) -> list[dict]:
+    """Store the drifts a run found, in one transaction, and return those
+    that are open.
+
+    A drift somebody ignored is not opened again. One that is already open
+    keeps its row (and id), moved to this run with the current values; further
+    open copies of it are removed. An open drift the run no longer finds is
+    closed as ``cleared``; it was nobody's action, so no run counts it as
+    resolved.
+    """
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """INSERT INTO ipam_reconciliation_diffs
-               (run_id, source_id, address, drift_type,
-                plexus_state_json, ipam_state_json)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                run_id,
-                source_id,
-                address,
-                drift_type,
-                json.dumps(plexus_state or {}, separators=(",", ":")),
-                json.dumps(ipam_state or {}, separators=(",", ":")),
-            ),
+            """SELECT id, address, drift_type, resolution, plexus_state_json, ipam_state_json
+               FROM ipam_reconciliation_diffs
+               WHERE source_id = ? AND (resolution IS NULL OR resolution IN ('', 'ignored'))
+               ORDER BY id DESC""",
+            (source_id,),
         )
+        ignored: set[tuple] = set()
+        open_rows: dict[tuple[str, str], list[int]] = {}
+        for raw in await cursor.fetchall():
+            row = _serialize_reconciliation_diff(dict(raw))
+            if row["resolution"]:
+                ignored.add(_drift_identity(row["address"], row["drift_type"], row["plexus_state"], row["ipam_state"]))
+            else:
+                open_rows.setdefault((row["address"], row["drift_type"]), []).append(row["id"])
+
+        recorded: list[dict] = []
+        for drift in drifts:
+            address, drift_type = drift["address"], drift["drift_type"]
+            plexus_state = drift.get("plexus_state") or {}
+            ipam_state = drift.get("ipam_state") or {}
+            existing = open_rows.pop((address, drift_type), [])
+            if _drift_identity(address, drift_type, plexus_state, ipam_state) not in ignored:
+                recorded.append(drift)
+                states = (
+                    json.dumps(plexus_state, separators=(",", ":")),
+                    json.dumps(ipam_state, separators=(",", ":")),
+                )
+                if existing:
+                    await db.execute(
+                        """UPDATE ipam_reconciliation_diffs
+                           SET run_id = ?, plexus_state_json = ?, ipam_state_json = ?
+                           WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
+                        (run_id, *states, existing[0]),
+                    )
+                    existing = existing[1:]
+                else:
+                    await db.execute(
+                        """INSERT INTO ipam_reconciliation_diffs
+                           (run_id, source_id, address, drift_type,
+                            plexus_state_json, ipam_state_json)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                        (run_id, source_id, address, drift_type, *states),
+                    )
+            for diff_id in existing:
+                await db.execute(
+                    """DELETE FROM ipam_reconciliation_diffs
+                       WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
+                    (diff_id,),
+                )
+        # What is left was open and is not drift any more.
+        for diff_id in (i for ids in open_rows.values() for i in ids):
+            await db.execute(
+                """UPDATE ipam_reconciliation_diffs
+                   SET resolution = 'cleared', resolved_at = datetime('now'),
+                       resolution_message = 'No longer found by a reconciliation run'
+                   WHERE id = ? AND (resolution IS NULL OR resolution = '')""",
+                (diff_id,),
+            )
         await db.commit()
-        return int(cursor.lastrowid or 0)
+        return recorded
     finally:
         await db.close()
 
@@ -4484,9 +5073,11 @@ async def mark_reconciliation_diff_resolved(
     resolved_by: str,
     message: str = "",
 ) -> dict | None:
+    """Close an open diff; ``None`` when it is gone or already closed, so two
+    requests for one diff record and count it once."""
     db = await _dbcore.get_db()
     try:
-        await db.execute(
+        updated = await db.execute(
             """UPDATE ipam_reconciliation_diffs
                SET resolution = ?, resolved_by = ?, resolution_message = ?,
                    resolved_at = datetime('now')
@@ -4494,6 +5085,8 @@ async def mark_reconciliation_diff_resolved(
             (resolution, resolved_by, message, diff_id),
         )
         await db.commit()
+        if not updated.rowcount:
+            return None
         cursor = await db.execute("SELECT * FROM ipam_reconciliation_diffs WHERE id = ?", (diff_id,))
         row = await cursor.fetchone()
         if not row:
@@ -4816,28 +5409,117 @@ async def list_dhcp_scopes(server_id: int | None = None) -> list[dict]:
         await db.close()
 
 
+# A search text that is a MAC or a part of one: colon or dash pairs, or the
+# dotted and dashed groups of four or six digits, or four or more bare digits.
+_MAC_PAIRS = re.compile(r"[0-9a-f]{1,2}([:-])(?:[0-9a-f]{2}\1)*[0-9a-f]{0,2}")
+_MAC_GROUPS = re.compile(r"[0-9a-f]{1,6}(?:[.-][0-9a-f]{0,6})+")
+_MAC_BARE = re.compile(r"[0-9a-f]{4,12}")
+
+
+def _mac_search_patterns(text: str) -> list[str]:
+    """The ``LIKE`` patterns ``text`` searches MAC addresses for, each over
+    the 12 digits of a MAC with no separators (none: it is no MAC, or a part
+    no MAC can hold). Bare digits match anywhere. Digits written with
+    separators match only where the separators fall in a MAC written that
+    way: ``53:0c`` is the bytes ``53`` and ``0c``, not a part of ``05:30:c0``."""
+    text = text.lower()
+    if _MAC_BARE.fullmatch(text):
+        return [like_contains(text)]
+    parts = re.split(r"[.:-]", text)
+    if _MAC_PAIRS.fullmatch(text):
+        group = 2
+    elif _MAC_GROUPS.fullmatch(text):
+        group = next((n for n in (6, 4) if any(len(part) == n for part in parts)), 0)
+    else:
+        group = 0
+    if not group:
+        return []
+    digits = "".join(parts)
+    if len(parts[0]) > group or len(parts[-1]) > group or any(len(part) != group for part in parts[1:-1]):
+        # Groups of mixed sizes say nothing of where they fall.
+        return [like_contains(digits)]
+    # The first separator falls on a group boundary of the MAC.
+    return ["_" * start + digits + "%" for start in range(12 - len(digits) + 1) if (start + len(parts[0])) % group == 0]
+
+
+def _dhcp_lease_where(
+    server_id: int | None, scope_subnet: str | None, q: str | None, server_ids: Iterable[int] | None
+) -> tuple[str, list]:
+    """The ``WHERE`` of ``list_dhcp_leases`` and ``count_dhcp_leases``."""
+    clauses: list[str] = []
+    params: list = []
+    if server_id is not None:
+        clauses.append("server_id = ?")
+        params.append(server_id)
+    if server_ids is not None:
+        ids = sorted({int(i) for i in server_ids})
+        clauses.append(f"server_id IN ({','.join('?' * len(ids))})" if ids else "1 = 0")
+        params.extend(ids)
+    if scope_subnet:
+        clauses.append("scope_subnet = ?")
+        params.append(scope_subnet)
+    text = str(q or "").strip()
+    if text:
+        found = [search_clause(("address", "hostname"), text, params)]
+        # A whole IPv6 address written long still matches the stored short form.
+        addr = _parse_address(text)
+        if addr is not None:
+            found.append("LOWER(address) = ?")
+            params.append(str(addr).lower())
+        for pattern in _mac_search_patterns(text):
+            # Stored MACs are compared without separators, however they were written.
+            found.append("REPLACE(REPLACE(REPLACE(LOWER(mac_address), ':', ''), '-', ''), '.', '') LIKE ?")
+            params.append(pattern)
+        clauses.append("(" + " OR ".join(found) + ")")
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
 async def list_dhcp_leases(
     server_id: int | None = None,
     scope_subnet: str | None = None,
-    limit: int = 500,
+    limit: int | None = 500,
+    *,
+    q: str | None = None,
+    offset: int = 0,
+    server_ids: Iterable[int] | None = None,
 ) -> list[dict]:
+    """Leases by address. ``q``: a part of an address, MAC (any common
+    format) or host name. ``server_ids`` (``None``: every server) limits the
+    rows to those DHCP servers, before ``offset`` and ``limit``.
+    ``limit`` ``None``: every match, from the first (no ``offset``)."""
+    where, params = _dhcp_lease_where(server_id, scope_subnet, q, server_ids)
+    page_sql = ""
+    if limit is not None:
+        page_sql = " LIMIT ? OFFSET ?"
+        params += [int(max(1, min(limit, 5000))), max(0, int(offset))]
     db = await _dbcore.get_db(read_only=True)
     try:
-        clauses: list[str] = []
-        params: list = []
-        if server_id is not None:
-            clauses.append("server_id = ?")
-            params.append(server_id)
-        if scope_subnet:
-            clauses.append("scope_subnet = ?")
-            params.append(scope_subnet)
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(int(max(1, min(limit, 5000))))
         cursor = await db.execute(
-            f"SELECT * FROM dhcp_leases{where} ORDER BY address LIMIT ?",
+            f"SELECT * FROM dhcp_leases{where} ORDER BY address, id{page_sql}",  # nosec B608 - fixed fragments, placeholders only
             tuple(params),
         )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
+    finally:
+        await db.close()
+
+
+async def count_dhcp_leases(
+    server_id: int | None = None,
+    scope_subnet: str | None = None,
+    *,
+    q: str | None = None,
+    server_ids: Iterable[int] | None = None,
+) -> int:
+    """How many leases ``list_dhcp_leases`` matches, over every page."""
+    where, params = _dhcp_lease_where(server_id, scope_subnet, q, server_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT COUNT(*) AS n FROM dhcp_leases{where}",  # nosec B608 - fixed fragments, placeholders only
+            tuple(params),
+        )
+        row = await cursor.fetchone()
+        return int(row["n"]) if row else 0
     finally:
         await db.close()

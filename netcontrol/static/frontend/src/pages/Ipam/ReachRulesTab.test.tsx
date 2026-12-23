@@ -73,6 +73,13 @@ const SITES = [
   { site_key: 'topology:1:N_7', label: 'Branch 7', provider: 'meraki', org_name: 'Example Org' },
 ];
 
+const VNET = {
+  site_key: 'cloud:azure:azure:vnet:sub-1:rg-example:hub',
+  label: 'hub',
+  provider: 'azure',
+  org_name: 'Example Subscription',
+};
+
 type Form = ReactElement<{ onSubmit: () => void; children: ReactNode }>;
 
 /** The `<option>` values and labels of rendered markup, in order. */
@@ -142,6 +149,37 @@ describe('ReachRuleModal', () => {
       ['local', 'Local'],
       ['routed', 'Routed'],
     ]);
+  });
+
+  it('offers the cloud networks in their own group, after the sites', () => {
+    const html = renderToStaticMarkup(
+      <ReachRuleModal rule={null} sites={[VNET, ...SITES]} sitesState="ready" onClose={() => {}} />,
+    );
+    const group = /<optgroup label="Cloud networks">(.*?)<\/optgroup>/.exec(html);
+    expect(options(group?.[1] ?? '')).toEqual([[VNET.site_key, 'hub (Example Subscription)']]);
+    expect(options(html).slice(0, 4).map((o) => o[0])).toEqual([
+      '',
+      'topology:1:N_2',
+      'topology:1:N_7',
+      VNET.site_key,
+    ]);
+    expect(renderToStaticMarkup(<ReachRuleModal rule={null} sites={SITES} sitesState="ready" onClose={() => {}} />)).not.toContain(
+      '<optgroup',
+    );
+  });
+
+  it('saves a rule of a cloud network with its key and name, listed or not', async () => {
+    const onClose = vi.fn();
+    const cloudRule = rule({ id: 3, site_key: VNET.site_key, site_label: 'hub' });
+    renderToStaticMarkup(<ReachRuleModal rule={cloudRule} sites={[VNET]} sitesState="ready" onClose={onClose} />);
+    submit();
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(state.update).toHaveBeenCalledWith({
+      id: 3,
+      body: { subnet: '192.0.2.0/24', site_key: VNET.site_key, site_label: 'hub', reach: 'local', note: '' },
+    });
+    const gone = renderToStaticMarkup(<ReachRuleModal rule={cloudRule} sites={SITES} sitesState="ready" onClose={onClose} />);
+    expect(gone).toMatch(/<optgroup label="Cloud networks"><option value="cloud:[^>]*>hub \(not in the latest discoveries\)/);
   });
 
   it('refuses an empty subnet or one address before sending anything', () => {

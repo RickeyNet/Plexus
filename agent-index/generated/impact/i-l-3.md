@@ -4,13 +4,24 @@
 
 Tables from i to l (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `ipam_reconciliation_diffs`
+
+- Created in: base schema, 0023_add_ipam_reconciliation
+- Queries (4):
+  - `routes/db/ipam.py`: `get_reconciliation_diff`, `list_reconciliation_diffs`, `mark_reconciliation_diff_resolved`, `record_reconciliation_diffs`
+- Callers (3):
+  - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`)
+  - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
+  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `record_reconciliation_diffs`
+- Candidate tests: `tests/test_ipam_reconciliation.py`
+
 ## `ipam_reconciliation_runs`
 
 - Created in: base schema, 0023_add_ipam_reconciliation
 - Queries (4):
   - `routes/db/ipam.py`: `create_reconciliation_run`, `finalize_reconciliation_run`, `list_reconciliation_runs`, `mark_reconciliation_diff_resolved`
 - Callers (3):
-  - `netcontrol/routes/ipam.py:list_reconciliation_runs_api` uses `list_reconciliation_runs` · `GET /api/ipam/reconciliation/runs` ← `api/ipam.ts:useReconcileRuns` (used by `pages/Ipam/Ipam.tsx`)
+  - `netcontrol/routes/ipam.py:list_reconciliation_runs_api` uses `list_reconciliation_runs` · `GET /api/ipam/reconciliation/runs` ← `api/ipam.ts:useReconcileRuns` (used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/ReconcileCard.tsx`)
   - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `mark_reconciliation_diff_resolved`
   - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `create_reconciliation_run`, `finalize_reconciliation_run`
 - Candidate tests: `tests/test_ipam_reconciliation.py`
@@ -19,39 +30,35 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 
 - Created in: base schema, 0018_add_ipam_sync_tables
 - Queries (8):
-  - `routes/db/ipam.py`: `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_ipam_reservation`, `delete_ipam_reservation`, `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_reservations`, `snapshot_subnet_utilization`
-- Callers (11):
-  - `netcontrol/chatops/commands.py:_ip` uses `get_ipam_subnet_detail`
-  - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
-  - `netcontrol/routes/ipam.py:_read_overview` uses `get_ipam_overview`
-  - `netcontrol/routes/ipam.py:create_ipam_reservation_api` uses `create_ipam_reservation` · `POST /api/ipam/subnets/{subnet:path}/reservations` ← `api/ipam.ts:useCreateIpamReservation`
-  - `netcontrol/routes/ipam.py:delete_ipam_reservation_api` uses `delete_ipam_reservation` · `DELETE /api/ipam/reservations/{reservation_id}` ← `api/ipam.ts:useDeleteIpamReservation`
-  - `netcontrol/routes/ipam.py:ipam_address_context_api` uses `get_ipam_overview` · `GET /api/ipam/address/{ip}` ← `api/deviceDetail.ts:useIpamAddressContext`
-  - `netcontrol/routes/ipam.py:ipam_reservations_api` uses `list_ipam_reservations` · `GET /api/ipam/subnets/{subnet:path}/reservations`
-  - `netcontrol/routes/ipam.py:ipam_subnet_detail_api` uses `get_ipam_subnet_detail` · `GET /api/ipam/subnets/{subnet:path}` ← `api/ipam.ts:useIpamSubnetDetail`
-  - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
-  - `netcontrol/routes/ipam.py:subnet_scope` uses `get_ipam_overview`
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_ipam_overview`
-- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam.py`, `tests/test_ipam_history.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_snapshot.py`, `tests/test_network_objects_api.py` (+11)
+  - `routes/db/ipam.py` (8): `allocate_next_ip`, `capture_subnet_utilization`, `create_ipam_reservation` (+5)
+- Callers (13 in 5 files):
+  - `netcontrol/chatops/commands.py`: `_ip`
+  - `netcontrol/ipam_snapshots.py`: `run_snapshot_pass`
+  - `netcontrol/routes/dhcp.py`: `dhcp_range_conflicts_api`
+  - `netcontrol/routes/ipam.py` (9): `allocate_ip_api`, `create_ipam_reservation_api`, `delete_ipam_reservation_api` (+6)
+  - `netcontrol/routes/topology.py`: `_build_topology`
+- Routes (7): `GET /api/dhcp/range-conflicts`, `POST /api/ipam/allocate`, `DELETE /api/ipam/reservations/{reservation_id}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/subnets/{subnet:path}/reservations`, `POST /api/ipam/subnets/{subnet:path}/reservations` (+1)
+- Requested by (6): `api/ipam.ts:useCreateIpamReservation`, `api/ipam.ts:useDeleteIpamReservation`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useIpamSubnetDetail`, `api/ipam.ts:useTakeNextIp`, `api/ipam.ts:useTakeUtilizationSnapshot`
+- Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_seen.py`, `tests/test_ipam_history.py`, `tests/test_ipam_snapshot.py`, `tests/test_opnsense_names.py`, `tests/test_ipam.py` (+13)
 
 ## `ipam_sources`
 
 - Created in: base schema, 0018_add_ipam_sync_tables
-- Queries (16):
-  - `routes/db/ipam.py` (13): `create_ipam_source`, `delete_ipam_source`, `get_ipam_overview` (+10)
+- Queries (17):
+  - `routes/db/ipam.py` (14): `create_ipam_source`, `delete_ipam_source`, `get_ipam_allocation` (+11)
   - `routes/db/ipam_model.py`: `get_aggregate_detail`, `get_namespace_detail`
   - `routes/db/network_objects.py`: `get_vrf_detail`
-- Callers (39 in 14 files):
-  - `netcontrol/routes/ipam.py` (15): `_read_overview`, `allocate_ip_api`, `commit_allocation_api` (+12)
+- Callers (42 in 15 files):
+  - `netcontrol/routes/ipam.py` (17): `allocate_ip_api`, `commit_allocation_api`, `create_ipam_allocation_api` (+14)
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_allocations`, `GraphQLContext.allocation_page`, `GraphQLContext.prefixes`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._builtin_source_id`, `PlexusAdapter._load_ip_addresses`, `PlexusAdapter._load_prefixes`
   - `netcontrol/app.py`: `_ipam_sync_pass`, `lifespan`
   - `netcontrol/bulk_import.py`: `AddressAdapter.load`, `PrefixAdapter.load`
   - `netcontrol/routes/export_templates.py`: `_addresses`, `_prefixes`
-  - (+8 files)
-- Routes (15): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}` (+9)
-- Requested by (11): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource`, `api/ipam.ts:useDeleteIpamSource` (+5)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_secret_destination_rule.py` (+21)
+  - (+9 files)
+- Routes (16): `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}` (+10)
+- Requested by (15): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCommitNextIp`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource`, `api/ipam.ts:useDeleteIpamSource` (+9)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py` (+23)
 
 ## `ipam_subnet_alerts`
 
@@ -158,21 +165,3 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
 - Routes (19): `DELETE /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}`, `PATCH /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}/runs`, `POST /api/lab/devices/{device_id}/simulate`, `GET /api/lab/drift/runs/{run_id}` (+13)
 - Requested by (14): `api/lab.ts:useCloneHost`, `api/lab.ts:useCreateDevice`, `api/lab.ts:useCreateEnvironment`, `api/lab.ts:useCreateTopology`, `api/lab.ts:useDeleteDevice`, `api/lab.ts:useDeleteEnvironment` (+8)
 - Candidate tests: `tests/test_lab.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_runtime.py`, `tests/test_deployment_lab_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_lab_drift.py` (+8)
-
-## `lab_runs`
-
-- Created in: base schema, 0029_add_lab_environments
-- Queries (5):
-  - `routes/db/lab.py`: `create_lab_run`, `get_lab_run`, `list_lab_devices`, `list_lab_runs`, `update_lab_run_status`
-- Callers (10):
-  - `netcontrol/routes/lab.py:apply_run_to_device` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/apply-to-device`
-  - `netcontrol/routes/lab.py:delete_environment` uses `list_lab_devices` · `DELETE /api/lab/environments/{env_id}` ← `api/lab.ts:useDeleteEnvironment` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:get_environment` uses `list_lab_devices` · `GET /api/lab/environments/{env_id}` ← `api/lab.ts:useEnvironment` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:get_run` uses `get_lab_run` · `GET /api/lab/runs/{run_id}` ← `api/lab.ts:useRun` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:list_devices` uses `list_lab_devices` · `GET /api/lab/environments/{env_id}/devices`
-  - `netcontrol/routes/lab.py:list_environments` uses `list_lab_devices` · `GET /api/lab/environments` ← `api/lab.ts:useEnvironments` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:list_runs` uses `list_lab_runs` · `GET /api/lab/devices/{device_id}/runs` ← `api/lab.ts:useRuns` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab.py:promote_run` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/promote`
-  - `netcontrol/routes/lab.py:simulate` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate` ← `api/lab.ts:useSimulate` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_runtime.py:simulate_live_endpoint` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate-live` ← `api/lab.ts:useSimulateLive` (used by `pages/Lab.tsx`)
-- Candidate tests: `tests/test_lab.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_runtime.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_drift.py` (+7)

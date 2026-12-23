@@ -352,6 +352,35 @@ async def test_campaign_edit_keeps_progress_of_still_selected_devices(monkeypatc
     assert any(e["device_id"] == kept_id for e in events)
 
 
+@pytest.mark.parametrize("phase", ["awaiting_commit", "committing"])
+@pytest.mark.asyncio
+async def test_update_campaign_keeps_a_device_waiting_for_commit(monkeypatch, phase):
+    """Deselecting a held device must not delete the row Commit needs."""
+    monkeypatch.setattr(upgrades, "_get_session", lambda request: {"user": "tester"})
+
+    async def no_audit(*args, **kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(upgrades, "_audit", no_audit)
+
+    campaign_id = await db.create_upgrade_campaign(
+        name="c1", description="", image_map={}, options={}, created_by="tester"
+    )
+    held_id = await db.add_upgrade_device(campaign_id, None, "192.0.2.1", "")
+    await db.update_upgrade_device(held_id, activate_status="held", phase=phase)
+    await db.add_upgrade_events([(campaign_id, held_id, "info", "Waiting for Commit", "192.0.2.1")])
+
+    body = upgrades.CampaignUpdate(name="c1", ad_hoc_ips=["192.0.2.2"])
+    result = await upgrades.update_campaign(campaign_id, body, request=None)  # type: ignore[arg-type]
+
+    assert result == {"ok": True, "total_devices": 2, "devices_added": 1}
+    devices = {d["ip_address"]: d for d in await db.get_upgrade_devices(campaign_id)}
+    assert devices["192.0.2.1"]["id"] == held_id
+    assert devices["192.0.2.1"]["phase"] == phase
+    events = await db.get_upgrade_events(campaign_id)
+    assert any(e["device_id"] == held_id for e in events)
+
+
 def test_progress_event_reports_percent_rate_and_eta() -> None:
     loop = asyncio.new_event_loop()
     try:

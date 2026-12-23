@@ -12,7 +12,12 @@ import {
   useUpdateIpamSource,
 } from '@/api/ipam';
 
-import { type ConnectionFieldErrors, connectionAuthConfig, validateConnectionForm } from './helpers';
+import {
+  type ConnectionFieldErrors,
+  connectionAuthConfig,
+  isCollectionFed,
+  validateConnectionForm,
+} from './helpers';
 import { sourceSaveFailure } from './sourceSave';
 
 interface Props {
@@ -39,11 +44,15 @@ export function IpamSourceModal({ source, onClose }: Props) {
   const [pushEnabled, setPushEnabled] = useState(source?.push_enabled ?? false);
   const [verifyTls, setVerifyTls] = useState(source?.verify_tls !== false);
 
+  const [autoReconcile, setAutoReconcile] = useState(source?.auto_reconcile ?? false);
+
   const [errors, setErrors] = useState<ConnectionFieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [scopeError, setScopeError] = useState<string | undefined>(undefined);
 
   const isPending = create.isPending || update.isPending;
+  // The built-in source is never synced, a collection-fed one never reconciled.
+  const canAutoReconcile = provider !== 'plexus' && !isCollectionFed(provider);
   // The accepted Sync Scope syntax of the chosen provider, from the server.
   const scopeHint = providers.data?.providers.find((p) => p.id === provider)?.sync_scope_hint;
 
@@ -66,6 +75,7 @@ export function IpamSourceModal({ source, onClose }: Props) {
       enabled,
       push_enabled: pushEnabled,
       verify_tls: verifyTls,
+      ...(canAutoReconcile && { auto_reconcile: autoReconcile }),
     };
     try {
       if (isEdit && source) {
@@ -261,6 +271,16 @@ export function IpamSourceModal({ source, onClose }: Props) {
             />{' '}
             Verify TLS
           </label>
+          {canAutoReconcile && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <input
+                type="checkbox"
+                checked={autoReconcile}
+                onChange={(e) => setAutoReconcile(e.target.checked)}
+              />{' '}
+              Reconcile after each sync
+            </label>
+          )}
         </div>
       </form>
     </Modal>

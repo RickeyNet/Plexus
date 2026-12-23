@@ -66,9 +66,11 @@ function HostDiff({ host }: { host: StateHostDiff }) {
         </tbody>
       </DataTable>
       {host.areas.filter((row) => row.items.length > 0).map((row) => <AreaChanges key={row.area} row={row} />)}
-      <div style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>
-        <DeviceLink hostId={host.host_id}>Open device page</DeviceLink>
-      </div>
+      {host.host_id !== null && (
+        <div style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>
+          <DeviceLink hostId={host.host_id}>Open device page</DeviceLink>
+        </div>
+      )}
     </Disclosure>
   );
 }

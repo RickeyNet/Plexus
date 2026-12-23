@@ -10,6 +10,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `authStatus.test.ts`
 - `client.test.ts`
 - `compliance.test.ts`
+- `complianceScanPoll.test.ts`
 - `dashboardRefresh.test.ts`: The summary hook the status panel reads carries the Dashboard's refresh interval, so a status panel refreshes on it.
 - `floorPlan.test.ts`: Floor plan API: the plan routes, the plan-scoped pin routes and what each mutation refreshes or writes into the cached floor.
 - `intendedConfig.test.ts`
@@ -261,18 +262,29 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Ipam/
 
 - `AddressHistoryModal.test.tsx`
+- `AllocationEditForm.test.tsx`: @vitest-environment jsdom
 - `DefineSubnetModal.test.tsx`
+- `DhcpRangeConflicts.test.tsx`: @vitest-environment jsdom
+- `DhcpServerDialog.test.tsx`: @vitest-environment jsdom
+- `DhcpSyncSchedule.test.tsx`: @vitest-environment jsdom
 - `IpamRecordsTabs.test.tsx`
-- `IpamSourceModal.test.tsx`
+- `IpamSourceModal.test.tsx`: @vitest-environment jsdom
+- `LiveConflicts.test.tsx`: @vitest-environment jsdom
 - `NetworkObjectModals.test.tsx`
 - `NextFreePrefix.test.tsx`
+- `NextIp.test.tsx`: @vitest-environment jsdom
 - `OverlapsCard.test.tsx`
+- `PossiblyUnused.test.tsx`: @vitest-environment jsdom
+- `PrefixEditForm.test.tsx`: @vitest-environment jsdom
 - `ReachRulesTab.test.tsx`
+- `ReconcileCard.test.tsx`: @vitest-environment jsdom
 - `SnapshotScheduleBar.test.tsx`
 - `SubnetDrilldown.test.tsx`
+- `TakeNextIp.test.tsx`: @vitest-environment jsdom
 - `VlansTab.test.tsx`
 - `VrfsTab.test.tsx`
 - `addressHistory.test.ts`
+- `adminControls.test.tsx`
 - `helpers.test.ts`
 - `sourceSave.test.ts`
 

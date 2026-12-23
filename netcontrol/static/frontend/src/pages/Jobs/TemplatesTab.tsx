@@ -125,7 +125,7 @@ function TemplateRow({
   return (
     <div className="card card-sm">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="template-card-title" style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600 }}>
             {template.name}
             {template.device_type ? (

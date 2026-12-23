@@ -1,8 +1,21 @@
-"""MCP IPAM tool ``ipam_next_prefix`` (``netcontrol.mcp.tools.ipam``): the
-answer of ``GET /api/ipam/next-prefix`` through the same function; the
-route's errors as tool errors; the ``ipam`` category and feature; an
-unscoped owner and one limited by access group scope rules (an aggregate
-of another tenant is "not found", as on the route)."""
+"""MCP IPAM tools (``netcontrol.mcp.tools.ipam``).
+
+``ipam_next_prefix``: the answer of ``GET /api/ipam/next-prefix`` through
+the same function; the route's errors as tool errors; the ``ipam`` category
+and feature; an unscoped owner and one limited by access group scope rules
+(an aggregate of another tenant is "not found", as on the route).
+
+``ipam_address_lookup``: the answer of ``GET /api/ipam/address/{ip}``
+through the same function for a known, an unknown and an invalid address;
+the MAC address only with ``mac-tracking``; an owner limited to inventory
+groups gets what the route gives that user.
+
+``ipam_subnets``: the subnets of ``GET /api/ipam/overview`` fullest first;
+the text, holder and minimum percent filters; the limit (default 25, at
+most 100) beside the total; an owner limited by scope rules gets the
+subnets the route gives that user.
+
+Every name, address and MAC below is invented test data."""
 
 from __future__ import annotations
 
@@ -16,7 +29,16 @@ from netcontrol.mcp import auth, registry
 from netcontrol.object_scope import MCP_SCOPED_DETAIL
 from netcontrol.routes import state
 
-from mcp_helpers import TOKENS, CsrfClient, admin_client, call, create_token, create_user, scope_rule_client
+from mcp_helpers import (
+    TOKENS,
+    CsrfClient,
+    admin_client,
+    call,
+    create_token,
+    create_user,
+    scope_rule_client,
+    user_client,
+)
 
 API = "/api/ipam"
 NEXT = f"{API}/next-prefix"
@@ -65,8 +87,8 @@ def _ctx(token: str) -> auth.McpContext:
     return ctx
 
 
-def _tool(ctx: auth.McpContext, args: dict) -> tuple:
-    return asyncio.run(call(ctx, TOOL, args))
+def _tool(ctx: auth.McpContext, args: dict, tool: str = TOOL) -> tuple:
+    return asyncio.run(call(ctx, tool, args))
 
 
 def test_the_tool_answers_what_the_route_answers(admin):
@@ -203,3 +225,311 @@ def test_a_scoped_owner_reads_only_the_aggregates_of_its_tenants(admin):
     assert scoped.get(NEXT, params={"aggregate_id": agg_b, "length": 25}).status_code == 404
     # An unknown aggregate gives the same answer.
     assert _tool(lifted, {"aggregate_id": 999, "length": 25}) == ("Aggregate not found", True)
+
+
+# ── ipam_address_lookup ──────────────────────────────────────────────────────
+
+LOOKUP = "ipam_address_lookup"
+ADDRESS = f"{API}/address"
+MAC = "00:00:5e:00:53:04"
+
+
+def _host(admin: CsrfClient, group: str, name: str, ip: str) -> tuple[int, int]:
+    """A new inventory group with one host: (group id, host id)."""
+    group_id = int(_ok(admin.post("/api/inventory", json={"name": group}), 201)["id"])
+    host = _ok(admin.post(f"/api/inventory/{group_id}/hosts", json={"hostname": name, "ip_address": ip}), 201)
+    return group_id, int(host["id"])
+
+
+async def _arp(*rows: tuple[int, str, str, str]) -> None:
+    """ARP rows (host id, address, MAC, VRF) seen now."""
+    conn = await db.get_db()
+    try:
+        for row in rows:
+            await conn.execute("INSERT INTO arp_table (host_id, ip_address, mac_address, vrf) VALUES (?, ?, ?, ?)", row)
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def network(admin) -> dict[str, int]:
+    """Two inventory groups with one switch each, both holding 192.0.2.20
+    (a conflict); the subnet 192.0.2.0/24 in the global table and in VRF
+    blue; a laptop the east switch sees at 192.0.2.4, and a device it sees
+    at 192.0.2.50 in VRF blue."""
+    east, east_sw = _host(admin, "east-site", "east-sw-01", "192.0.2.20")
+    west, _ = _host(admin, "west-site", "west-sw-01", "192.0.2.20")
+    _define(admin, "192.0.2.0/24")
+    _define(admin, "192.0.2.0/24", vrf="blue")
+    asyncio.run(_arp((east_sw, "192.0.2.4", MAC, ""), (east_sw, "192.0.2.50", "00:00:5e:00:53:50", "blue")))
+    return {"east": east, "west": west}
+
+
+def test_the_address_lookup_answers_what_the_route_answers(admin, network):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    cases = [
+        {"ip": "192.0.2.4"},  # known: in a subnet and seen
+        {"ip": "192.0.2.20"},  # known: on two hosts
+        {"ip": "192.0.2.50", "vrf": "blue"},
+        {"ip": "192.0.2.50", "vrf": ""},  # the global table only
+        {"ip": "203.0.113.9"},  # unknown: no subnet, never seen
+        {"ip": "2001:db8::9"},
+    ]
+    answers = []
+    for args in cases:
+        data, is_error = _tool(ctx, args, LOOKUP)
+        assert is_error is False, (args, data)
+        params = {"vrf": args["vrf"]} if "vrf" in args else {}
+        assert data == _ok(admin.get(f"{ADDRESS}/{args['ip']}", params=params)), args
+        answers.append(data)
+    seen, conflict, blue, not_blue, unknown, unknown_v6 = answers
+    assert (seen["matched_subnet"]["subnet"], seen["matched_subnet"]["vrf_name"]) == ("192.0.2.0/24", "")
+    assert seen["seen"]["last_seen"] and seen["seen"]["mac_address"] == MAC
+    assert (seen["is_conflict"], seen["conflict_groups"]) == (False, [])
+    assert conflict["is_conflict"] is True
+    assert len(conflict["conflict_groups"]) == 2
+    assert (blue["vrf_name"], blue["matched_subnet"]["vrf_name"]) == ("blue", "blue")
+    assert blue["seen"]["seen_via"] == ["arp"]
+    assert not_blue["seen"] is None
+    for miss in (unknown, unknown_v6):
+        assert (miss["matched_subnet"], miss["seen"], miss["is_conflict"]) == (None, None, False)
+        assert miss["interfaces"] == [] and miss["seen_window_days"]
+    # Spaces around the address are dropped.
+    data, is_error = _tool(ctx, {"ip": " 192.0.2.4 "}, LOOKUP)
+    assert (is_error, data) == (False, seen)
+
+
+def test_an_invalid_address_is_a_tool_error(admin, network):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    cases = [
+        ({"ip": "not-an-ip"}, "Invalid IP address"),
+        ({"ip": "192.0.2.300"}, "Invalid IP address"),
+        ({"ip": "192.0.2.0/24"}, "Invalid IP address"),
+        ({"ip": ""}, "Invalid IP address"),
+        # The argument schema, before the handler runs.
+        ({}, "'ip' is a required property"),
+        ({"ip": 3221225988}, f"Invalid arguments for {LOOKUP}: ip"),
+        ({"ip": "192.0.2.4", "vrf": 7}, f"Invalid arguments for {LOOKUP}: vrf"),
+        ({"ip": "192.0.2.4", "group_id": 1}, "group_id"),
+    ]
+    for args, needle in cases:
+        text, is_error = _tool(ctx, args, LOOKUP)
+        assert is_error is True, (args, text)
+        assert needle in text, (args, text)
+    assert admin.get(f"{ADDRESS}/not-an-ip").status_code == 400
+
+
+def test_the_address_lookup_needs_the_ipam_category_and_feature(admin, network):
+    args = {"ip": "192.0.2.4"}
+    unknown = (f"Unknown tool: {LOOKUP}", True)
+    assert _tool(_ctx(create_token(admin, categories=("inventory",), name="inventory-bot")), args, LOOKUP) == unknown
+    plain = create_user(admin, "inventory-reader", features=["inventory"])
+    ctx = _ctx(create_token(admin, owner=plain, categories=("ipam",), name="plain-bot"))
+    assert _tool(ctx, args, LOOKUP) == unknown
+
+
+def test_the_mac_of_a_seen_address_needs_mac_tracking(admin, network):
+    ipam_only = user_client(admin, "ipam-only", features=["ipam"])
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "ipam-only"), categories=("ipam",), name="ipam-only-bot"))
+    data, is_error = _tool(ctx, {"ip": "192.0.2.4"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(ipam_only.get(f"{ADDRESS}/192.0.2.4")))
+    assert data["seen"]["last_seen"] and data["seen"]["mac_address"] == ""
+
+    both = user_client(admin, "ipam-mac", features=["ipam", "mac-tracking"])
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "ipam-mac"), categories=("ipam",), name="ipam-mac-bot"))
+    data, is_error = _tool(ctx, {"ip": "192.0.2.4"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(both.get(f"{ADDRESS}/192.0.2.4")))
+    assert data["seen"]["mac_address"] == MAC
+
+
+def test_a_scoped_owner_looks_up_only_what_its_groups_hold(admin, network):
+    # Limited to the west group: the east switch, its ARP table and the
+    # subnets defined in Plexus (of no tenant in the scope) are out of reach.
+    scoped = user_client(admin, "west-reader", features=["ipam", "mac-tracking"], read_groups=[network["west"]])
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "west-reader"), categories=("ipam",), name="west-bot"))
+    assert ctx.object_scoped is True
+    assert _tool(ctx, {"ip": "192.0.2.4"}, LOOKUP) == (MCP_SCOPED_DETAIL, True)
+
+    # The tool applies the owner's scope itself: shown with that refusal lifted.
+    lifted = dataclasses.replace(ctx, object_scoped=False)
+    whole = _ok(admin.get(f"{ADDRESS}/192.0.2.4"))
+    data, is_error = _tool(lifted, {"ip": "192.0.2.4"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(scoped.get(f"{ADDRESS}/192.0.2.4")))
+    # The east switch saw it; the west reader does not.
+    assert whole["seen"]["mac_address"] == MAC and data["seen"] is None
+    assert data != whole
+
+    # Its own host is known; the second holder, in the east group, is not,
+    # so there is no conflict to show.
+    data, is_error = _tool(lifted, {"ip": "192.0.2.20"}, LOOKUP)
+    assert (is_error, data) == (False, _ok(scoped.get(f"{ADDRESS}/192.0.2.20")))
+    assert _ok(admin.get(f"{ADDRESS}/192.0.2.20"))["is_conflict"] is True
+    assert (data["is_conflict"], data["conflict_groups"]) == (False, [])
+
+
+# ── ipam_subnets ─────────────────────────────────────────────────────────────
+
+SUBNETS = "ipam_subnets"
+OVERVIEW = f"{API}/overview"
+
+
+async def _interface(host_id: int, name: str, address: str, network: str) -> None:
+    """A device interface address: the host holds ``network`` (On-prem)."""
+    conn = await db.get_db()
+    try:
+        await conn.execute(
+            """INSERT INTO interface_addresses
+               (host_id, interface, interface_key, address, prefix_length, network, vrf_name, role, protocol, svi_vid)
+               VALUES (?, ?, ?, ?, ?, ?, '', 'primary', 'ipv4', 0)""",
+            (host_id, name, name.lower(), address, int(network.split("/")[1]), network),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+def _listed(client: CsrfClient) -> list[dict]:
+    """The route's subnets as the tool lists them, fullest first."""
+    rows = [
+        {
+            "subnet": s["subnet"],
+            "vrf": s["vrf_name"],
+            "holders": s["used_by"],
+            "used": s["in_use_address_count"],
+            "free": s["available_address_count"],
+            "usable": s["total_count"],
+            "percent": s["utilization_pct"],
+        }
+        for s in _ok(client.get(OVERVIEW))["subnets"]
+    ]
+    return sorted(rows, key=lambda r: -r["percent"])
+
+
+def _names(data: dict) -> list[tuple[str, str]]:
+    return [(row["subnet"], row["vrf"]) for row in data["subnets"]]
+
+
+FULL, HALF, SIXTH, EMPTY = (
+    ("203.0.113.0/30", ""),
+    ("192.0.2.0/30", ""),
+    ("198.51.100.0/29", ""),
+    ("198.51.100.64/26", "blue"),
+)
+
+
+@pytest.fixture
+def space(admin) -> dict[str, int]:
+    """Four subnets: 203.0.113.0/30 defined in Plexus with both addresses
+    on hosts (full), 192.0.2.0/30 held by a switch interface (half),
+    198.51.100.0/29 defined in Plexus with one host (a sixth), and
+    198.51.100.64/26 of tenant east-co in VRF blue (empty)."""
+    east = _tenant(admin, "east-co")
+    _define(admin, "203.0.113.0/30")
+    _host(admin, "edge-a", "edge-rtr-01", "203.0.113.1")
+    _host(admin, "edge-b", "edge-rtr-02", "203.0.113.2")
+    _, core = _host(admin, "core-site", "core-sw-01", "192.0.2.1")
+    asyncio.run(_interface(core, "Vlan10", "192.0.2.1", "192.0.2.0/30"))
+    _define(admin, "198.51.100.0/29")
+    _host(admin, "lab-site", "lab-sw-01", "198.51.100.1")
+    _define(admin, "198.51.100.64/26", vrf="blue", tenant_id=east)
+    return {"east": east}
+
+
+def test_the_subnets_are_listed_fullest_first(admin, space):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    data, is_error = _tool(ctx, {}, SUBNETS)
+    assert is_error is False, data
+    assert data == {"total": 4, "limit": 25, "subnets": _listed(admin)}
+    assert _names(data) == [FULL, HALF, SIXTH, EMPTY]
+    assert data["subnets"][0] == {
+        "subnet": "203.0.113.0/30",
+        "vrf": "",
+        "holders": ["Plexus"],
+        "used": 2,
+        "free": 0,
+        "usable": 2,
+        "percent": 100.0,
+    }
+    assert [row["percent"] for row in data["subnets"]] == [100.0, 50.0, 16.7, 0.0]
+    assert data["subnets"][1]["holders"] == ["On-prem"]
+    assert (data["subnets"][3]["used"], data["subnets"][3]["free"]) == (0, 62)
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        # Text: part of a subnet, of a VRF name, of a holder name; case ignored.
+        ({"text": "198.51.100."}, [SIXTH, EMPTY]),
+        ({"text": "BLU"}, [EMPTY]),
+        ({"text": "on-prem"}, [HALF]),
+        ({"text": "no-such-thing"}, []),
+        # Holder: the whole name, case ignored; part of one is no match.
+        ({"holder": "Plexus"}, [FULL, SIXTH, EMPTY]),
+        ({"holder": "on-prem"}, [HALF]),
+        ({"holder": "Plex"}, []),
+        # Minimum percent: at least that full.
+        ({"min_percent": 50}, [FULL, HALF]),
+        ({"min_percent": 16.7}, [FULL, HALF, SIXTH]),
+        ({"min_percent": 50.1}, [FULL]),
+        ({"min_percent": 0}, [FULL, HALF, SIXTH, EMPTY]),
+        # Together: every filter must match.
+        ({"text": "198.51.100.", "holder": "plexus", "min_percent": 10}, [SIXTH]),
+    ],
+)
+def test_each_filter_narrows_the_subnets(admin, space, args, expected):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    data, is_error = _tool(ctx, args, SUBNETS)
+    assert is_error is False, data
+    assert (_names(data), data["total"]) == (expected, len(expected))
+
+
+def test_the_limit_cuts_the_list_and_the_total_counts_every_match(admin, space):
+    ctx = _ctx(create_token(admin, categories=("ipam",), name="ipam-bot"))
+    data, _ = _tool(ctx, {"limit": 2}, SUBNETS)
+    assert (_names(data), data["total"], data["limit"]) == ([FULL, HALF], 4, 2)
+    data, _ = _tool(ctx, {"limit": 1, "holder": "Plexus", "min_percent": 10}, SUBNETS)
+    assert (_names(data), data["total"]) == ([FULL], 2)
+
+    # 26 more subnets, 30 in all: 25 by default, all of them when asked.
+    for third in range(26):
+        _define(admin, f"203.0.113.{64 + 4 * third}/30")
+    data, _ = _tool(ctx, {}, SUBNETS)
+    assert (len(data["subnets"]), data["total"], data["limit"]) == (25, 30, 25)
+    assert _names(data)[:3] == [FULL, HALF, SIXTH]
+    data, _ = _tool(ctx, {"limit": 100}, SUBNETS)
+    assert (len(data["subnets"]), data["total"]) == (30, 30)
+    assert data["subnets"] == _listed(admin)
+
+    # More than 100, less than 1 and a percent out of range are refused.
+    for args in ({"limit": 101}, {"limit": 0}, {"min_percent": 101}, {"min_percent": -1}, {"group": "core-site"}):
+        _, is_error = _tool(ctx, args, SUBNETS)
+        assert is_error is True, args
+
+
+def test_the_subnet_list_needs_the_ipam_category_and_feature(admin, space):
+    unknown = (f"Unknown tool: {SUBNETS}", True)
+    assert _tool(_ctx(create_token(admin, categories=("inventory",), name="inv-bot")), {}, SUBNETS) == unknown
+    owner = create_user(admin, "no-ipam", features=["inventory"])
+    assert (
+        _tool(_ctx(create_token(admin, owner=owner, categories=("ipam",), name="no-ipam-bot")), {}, SUBNETS) == unknown
+    )
+
+
+def test_a_scoped_owner_lists_only_the_subnets_in_its_scope(admin, space):
+    # Limited to the prefixes of tenant east-co: the other tenants' subnets
+    # and the hosts and interfaces of every inventory group are out of reach.
+    rules = [{"model": "ipam_prefix", "attribute": "tenant", "value_id": space["east"]}]
+    scoped = scope_rule_client(admin, "east-reader", rules)
+    ctx = _ctx(create_token(admin, owner=_user_id(admin, "east-reader"), categories=("ipam",), name="east-bot"))
+    assert ctx.object_scoped is True
+    assert _tool(ctx, {}, SUBNETS) == (MCP_SCOPED_DETAIL, True)
+
+    # The tool applies the owner's scope itself: shown with that refusal lifted.
+    lifted = dataclasses.replace(ctx, object_scoped=False)
+    data, is_error = _tool(lifted, {}, SUBNETS)
+    assert (is_error, data) == (False, {"total": 1, "limit": 25, "subnets": _listed(scoped)})
+    assert _names(data) == [EMPTY]
+    # A filter cannot reach past the scope.
+    for args in ({"text": "203.0.113."}, {"holder": "On-prem"}, {"min_percent": 50}):
+        assert _tool(lifted, args, SUBNETS) == ({"total": 0, "limit": 25, "subnets": []}, False), args

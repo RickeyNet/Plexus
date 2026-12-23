@@ -11,12 +11,15 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 - `GET /api/dhcp/exhaustion` → `dhcp_exhaustion_api` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/dhcp/leases` → `list_dhcp_leases_api` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/dhcp/providers` → `list_dhcp_providers_api` · deps: `require_auth`, `require_feature('ipam')`
+- `GET /api/dhcp/range-conflicts` → `dhcp_range_conflicts_api` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/dhcp/scopes` → `list_dhcp_scopes_api` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/dhcp/servers/{server_id}` → `get_dhcp_server_api` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/dhcp/servers` → `list_dhcp_servers_api` · deps: `require_auth`, `require_feature('ipam')`
+- `GET /api/dhcp/sync-config` → `get_dhcp_sync_config_api` · deps: `require_auth`, `require_feature('ipam')`
 - `PATCH /api/dhcp/servers/{server_id}` → `update_dhcp_server_api` · deps: `require_auth`, `require_feature('ipam')`, `admin_session`
 - `POST /api/dhcp/servers/{server_id}/sync` → `sync_dhcp_server_api` · deps: `require_auth`, `require_feature('ipam')`, `admin_session`
 - `POST /api/dhcp/servers` → `create_dhcp_server_api` · deps: `require_auth`, `require_feature('ipam')`, `admin_session`
+- `PUT /api/dhcp/sync-config` → `update_dhcp_sync_config_api` · deps: `require_auth`, `require_feature('ipam')`, `admin_session`
 
 ## netcontrol/routes/dhcp_pools.py
 
