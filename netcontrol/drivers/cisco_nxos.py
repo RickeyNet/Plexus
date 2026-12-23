@@ -470,7 +470,9 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
 
     def parse_compatibility_problem(self, output: str) -> str:
         # Each kind of check has a heading and its own clean line, so one
-        # clean line does not speak for the others.
+        # clean line does not speak for the others. Cisco's published output
+        # ends each heading with a colon. The two known headings are accepted
+        # without one; any other line without one counts as a finding.
         if command_rejected(output):
             return f"The switch refused the compatibility check: {_text(output)}"
         clean = False
@@ -478,7 +480,13 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         for line in (line.strip() for line in _lines(output)):
             if re.fullmatch(r"No incompatible configurations?\.?", line, re.IGNORECASE):
                 clean = True
-            elif line.strip("-= ") and not re.match(r"Checking\b.*:$|show incompatibility-all\b", line, re.IGNORECASE):
+            elif line.strip("-= ") and not re.match(
+                r"Checking\b.*:$"
+                r"|Checking (?:incompatible configuration(?:\(s\)|s)?|dynamic incompatibilities)(?: for vdc '[^']*')?$"
+                r"|show incompatibility-all\b",
+                line,
+                re.IGNORECASE,
+            ):
                 found.append(line)
         if found:
             return "The image does not support this configuration: " + _text(" ".join(found))

@@ -249,6 +249,34 @@ def test_compatibility_reply_has_to_be_clean_in_every_section():
     assert "refused" in DRIVER.parse_compatibility_problem(REFUSED)
 
 
+# The layout of the replies in Cisco's bug reports CSCvx02717 and CSCwh29075.
+DYNAMIC = "\nChecking dynamic incompatibilities:\n-----------------------------------\nNo incompatible configurations\n"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("colon", [":", ""])
+def test_compatibility_headings_are_no_finding_with_or_without_a_colon(colon, newline):
+    reply = (CLEAN + DYNAMIC).replace(":\n", f"{colon}\n").replace("\n", newline)
+    assert DRIVER.parse_compatibility_problem(reply) == ""
+    # A heading alone is no clean answer.
+    assert "no answer" in DRIVER.parse_compatibility_problem(reply.replace("No incompatible configurations", ""))
+    found = reply.replace("No incompatible configurations", "1) Service : lab , Capability : CAP_LAB", 1)
+    problem = DRIVER.parse_compatibility_problem(found)
+    assert problem == "The image does not support this configuration: 1) Service : lab , Capability : CAP_LAB"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Checking failed",
+        "Checking dynamic incompatibilities failed",
+        "Checking incompatible configuration(s) for vdc 'lab-nx-01' timed out",
+    ],
+)
+def test_other_text_after_a_compatibility_heading_is_a_finding(line):
+    assert line in DRIVER.parse_compatibility_problem(f"{CLEAN}\n{line}\n")
+
+
 def _impact(*rows: str) -> str:
     return (
         "Installer will perform compatibility check first. Please wait.\n"

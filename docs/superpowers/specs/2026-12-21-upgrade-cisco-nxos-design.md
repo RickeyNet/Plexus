@@ -135,8 +135,12 @@ Prestage:
 At the end of Transfer, once the checksum matches, two read-only pre-checks:
 
 1. `show incompatibility-all nxos bootflash:<image>`: a clean reply is
-   `No incompatible configurations`. Anything else is shown in full and fails
-   the device.
+   `No incompatible configurations` under each heading. Anything else is shown
+   in full and fails the device. In Cisco's bug reports CSCvx02717 and
+   CSCwh29075 (9.3 releases) the headings are `Checking incompatible
+   configuration(s) for vdc '<name>':` and `Checking dynamic
+   incompatibilities:`; both are also accepted without the colon. The layout on
+   10.4 to 10.6 is **Unconfirmed**.
 2. `show install all impact nxos bootflash:<image>`: compares and changes
    nothing. Plexus stores the whole output on the campaign device and reads the
    compatibility table (`Module bootable Impact Install-type Reason`): per
