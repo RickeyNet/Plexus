@@ -13,6 +13,7 @@ import json
 import pytest
 import routes.database as db
 from netcontrol.device_state import _area
+from netcontrol.drivers.cisco_nxos import CiscoNXOSDriver
 from netcontrol.routes import state_captures, upgrades
 from routes.crypto import encrypt
 from routes.db import session_locks
@@ -2161,13 +2162,25 @@ async def test_a_whole_campaign_there_and_back(monkeypatch: pytest.MonkeyPatch, 
     assert set(others) == {SAVE, "y"} and others.count("y") == 2
 
 
+@pytest.fixture
+def changed_name_rules(monkeypatch) -> None:
+    """The driver as a later release could have it. A migration must do what it
+    did when it was written, whatever the driver says by then."""
+    monkeypatch.setattr(CiscoNXOSDriver, "image_platform", "later")
+    monkeypatch.setattr(CiscoNXOSDriver, "epld_image_platform", "later_epld")
+    monkeypatch.setattr(CiscoNXOSDriver, "upgrade_claims_file", lambda self, name: "iosxe" in name)
+    monkeypatch.setattr(CiscoNXOSDriver, "upgrade_image_version", lambda self, name: "later")
+    monkeypatch.setattr(CiscoNXOSDriver, "upgrade_epld_image_version", lambda self, name: "later")
+
+
 @pytest.mark.asyncio
-async def test_an_epld_image_stored_as_software_is_corrected() -> None:
+async def test_an_epld_image_stored_as_software_is_corrected(changed_name_rules) -> None:
     async def add(name: str, version: str, platform: str) -> int:
         return await db.create_upgrade_image(name, name, 1, "", "", version, platform, "", "admin")
 
     ids = {
         await add(EPLD_IMAGE, "10.5.2", "iosxe"): ("nxos_epld", "10.5(2)"),
+        await add("n9000-epld.7.0.3.I7.9.img", "", ""): ("nxos_epld", "7.0(3)I7(9)"),
         await add("n9000-epld.10.4.3.F.img", "typed in", "nxos"): ("nxos_epld", "typed in"),
         await add(IMAGE, "10.6(2)", "nxos"): ("nxos", "10.6(2)"),
         await add("cat9k_iosxe.17.15.05.SPA.bin", "17.15.05", "iosxe"): ("iosxe", "17.15.05"),
@@ -2192,7 +2205,7 @@ def test_a_bad_epld_image_map_is_refused(mapped) -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_image_stored_before_nxos_had_a_platform_is_corrected() -> None:
+async def test_an_image_stored_before_nxos_had_a_platform_is_corrected(changed_name_rules) -> None:
     async def add(name: str, version: str, platform: str = "iosxe") -> int:
         return await db.create_upgrade_image(name, name, 1, "", "", version, platform, "", "admin")
 
@@ -2200,6 +2213,9 @@ async def test_an_image_stored_before_nxos_had_a_platform_is_corrected() -> None
         await add(IMAGE, "10.6.2"): ("nxos", "10.6(2)"),
         await add("nxos.7.0.3.I7.9.bin", "", ""): ("nxos", "7.0(3)I7(9)"),
         await add("nxos.9.3.16.bin", "typed in"): ("nxos", "typed in"),
+        await add("nxos64-cs.10.6.3s.F.bin", "10.6.3"): ("nxos", "10.6(3s)"),
+        await add("nxos-renamed.10.6.2.bin", "10.6.2"): ("nxos", "10.6.2"),
+        await add(EPLD_IMAGE, "10.5.2"): ("nxos", "10.5.2"),
         await add("cat9k_iosxe.17.15.05.SPA.bin", "17.15.05"): ("iosxe", "17.15.05"),
     }
     migration = importlib.import_module("routes.migrations.0232_nxos_image_platform")

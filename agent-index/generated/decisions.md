@@ -431,6 +431,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: An SNMPv3 inform is authenticated against this engine ID, so it must not change.
 
+## routes/migrations/0232_nxos_image_platform.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
+
+## routes/migrations/0233_upgrade_epld_step.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
+
 ## routes/runner.py
 
 - `execute_playbook`: The summary goes out after the counting: its lines repeat the devices' errors and must not be counted as new ones.
