@@ -1402,7 +1402,10 @@ from (Cato's `remoteIP`), when it is a public one. The trace uses it this way:
   first hop, so its interface is picked by that address), and the replies
   are traced back to it. When no collected subnet holds the address, the
   walk goes on from the appliance that answers on the public address, and
-  the replies are not traced: nothing on the map says where they go.
+  the replies are not traced: nothing on the map says where they go. If the
+  traffic then crosses the internet to a cloud with that local address not
+  translated, the cloud's filters are checked against an unknown public
+  address, never the local one.
 - Without such a row, the source from there on is any address: a rule set
   that names a source decides only part of the traffic. Where the replies
   go is not known, so they are not traced and whether routing is

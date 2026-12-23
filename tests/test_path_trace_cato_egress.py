@@ -45,7 +45,7 @@ def _azure_rows() -> tuple[list[dict], list[dict]]:
     return resources, connections
 
 
-def _tracer(raw: dict | None = None, cato: dict | None = None) -> Tracer:
+def _tracer(raw: dict | None = None, cato: dict | None = None, *, subnets=(), placements=None) -> Tracer:
     cato = cato or build_cato_snapshot(raw or _cato_raw())
     aws_resources, aws_connections = build_aws_sample()
     azure_resources, azure_connections = _azure_rows()
@@ -63,7 +63,8 @@ def _tracer(raw: dict | None = None, cato: dict | None = None) -> Tracer:
         -1: AwsReachability(aws_resources, aws_connections),
         -2: AzureReachability(azure_resources, azure_connections),
     }
-    return Tracer({"nodes": list(nodes.values()), "edges": edges}, snapshots, clouds, {}, [])
+    graph = {"nodes": list(nodes.values()), "edges": edges}
+    return Tracer(graph, snapshots, clouds, {}, list(subnets), placements=placements)
 
 
 def _item(direction: dict, stage: str, where_starts: str) -> dict:
@@ -304,6 +305,50 @@ def test_a_request_sent_out_of_the_device_directly_reaches_a_clouds_filters_with
     assert result["asymmetric"]["status"] == "unknown"
     past = [i["text"] for h in request["hops"][1:] for i in h["items"]]
     assert all("10.88.0.14" not in text for text in past), past
+
+
+def test_a_device_placed_at_an_address_no_subnet_holds_reaches_a_clouds_filters_with_an_unknown_source():
+    """Sam's Split Tunnel rule sends the public SQL server's address out of
+    his device, which the client table places at a local address no collected
+    subnet holds, behind Branch-Madison. No NAT on the way gives that address
+    a public one the trace knows (a snapshot from before the network rules),
+    so at the cloud the source is an unknown public address, never the local
+    one, and the replies are not traced."""
+    import json
+
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    raw = _cato_raw()
+    for key in ("users", "vpn_users", "vpn_user_details", "client_reports"):
+        raw[key] = json.loads(json.dumps(raw[key]).replace('"198.51.100.12"', '"198.51.100.30"'))
+    raw["global_ip_ranges"].append(
+        {"id": "gr-8", "name": "Public-SQL", "description": "", "ipRange": None, "subnet": f"{_SQL}/32"}
+    )
+    raw["split_tunnel"]["rules"][0]["destination"] = {
+        "application": [],
+        "globalIpRange": [{"id": "gr-8", "name": "Public-SQL"}],
+        "domain": [],
+        "fqdn": [],
+    }
+    cato = build_cato_snapshot(raw)
+    block = next(n for n in cato["nodes"] if n["id"] == "cato:cloud")["forwarding"]
+    del block["egress_policy"]
+    block["nat"] = [nat(1, "interface_pat", name="Cato public address", translated_src=["interface"])]
+    sam = "meraki:3:cato:user:9002"
+    placed = {"ip": "10.99.9.9", "vlan": None, "org_ref": 3, "network_id": "1002", "source": "Meraki"}
+    tracer = _tracer(cato=cato, subnets=[{"org_ref": 3, **s} for s in subnet_index(cato)], placements={sam: placed})
+    result = tracer.trace("10.88.0.12", _SQL, source_node=sam, **_SQL_PORT)
+    request = result["request"]
+    labels = [h["label"] for h in request["hops"]]
+    assert request["hops"][0]["out"] == "Local network (direct)" and labels[:2] == ["Sam Okafor", "Branch-Madison"]
+    assert "10.99.9.9 is in no collected subnet" in _item(request, "link", "Link to Branch-Madison")["text"]
+    crossing = _item(request, "nat", "Internet")
+    assert crossing["status"] == "info" and "no NAT on the way translated 10.99.9.9" in crossing["text"]
+    assert crossing["text"].endswith("From here on the source is an unknown public address.")
+    group = _item(request, "security_group", "Security groups of instance sql-public-1")
+    assert group["status"] == "unknown" and "10.99.9.9, a private address, so whether" in group["text"]
+    assert result["reply"]["hops"] == [] and result["reply"]["summary"].startswith("Not traced: ")
+    assert result["asymmetric"]["status"] == "unknown"
 
 
 _MANAGER = "203.0.113.95"  # fw-manager-1, an invented firewall manager (10.232.1.20)

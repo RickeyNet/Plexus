@@ -3668,7 +3668,10 @@ class Tracer:
                 return None
             cloud = self._cloud_of(target)
             direct = walk.direct_source and flow.src.prefixlen > 0
-            if not walk.reply and not _public(flow.src) and (direct or (cloud is not None and not walk.source_unknown)):
+            # A source that is not known and still one private address is a
+            # device's local address no collected subnet holds.
+            private = not walk.source_unknown or flow.src.prefixlen > 0
+            if not walk.reply and not _public(flow.src) and (direct or (cloud is not None and private)):
                 # No NAT on the way gave the private source a public address
                 # the trace knows: a cloud's filters never see the private
                 # one, nor does any device on the map past the internet see
