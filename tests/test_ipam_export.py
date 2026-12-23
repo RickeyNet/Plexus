@@ -587,6 +587,29 @@ def shared_space(admin, address_space, monkeypatch) -> dict[str, int]:
     return address_space
 
 
+def _cloud_subnet(cidr: str) -> None:
+    """A subnet a cloud account's discovery found."""
+
+    async def _seed() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "INSERT INTO cloud_accounts (id, provider, name, account_identifier, enabled)"
+                " VALUES (1, 'aws', 'Lab AWS', '000000000000', 1)"
+            )
+            await db.execute(
+                "INSERT INTO cloud_resources"
+                " (account_id, provider, resource_uid, resource_type, name, region, cidr, metadata_json)"
+                " VALUES (1, 'aws', 'subnet-1', 'subnet', 'app-subnet', 'region-1', ?, '{}')",
+                (cidr,),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_seed())
+
+
 def test_export_has_a_sheet_per_source(admin, shared_space):
     sheets, summary = _source_sheets(admin)
     # By name; the shared subnet is on the sheet of each of its holders.
@@ -618,6 +641,17 @@ def test_source_sheets_follow_the_choices_of_the_export(admin, shared_space):
     # An inventory group: the sheets of its subnets' holders.
     edge, _ = _source_sheets(admin, f"?group_id={shared_space['edge']}")
     assert edge == {"On-prem": ["198.51.100.0/24"]}
+    # A cloud subnet, one of them shared with a device: on the cloud's sheet
+    # unless the export leaves the cloud subnets out.
+    _cloud_subnet("198.51.100.0/24")
+    cloud, cloud_summary = _source_sheets(admin)
+    assert list(cloud) == ["AWS", "Meraki", "On-prem", "Plexus"]
+    assert cloud["AWS"] == ["198.51.100.0/24"] and cloud_summary["Subnets held by AWS"] == "1"
+    assert cloud["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    no_cloud, no_cloud_summary = _source_sheets(admin, "?include_cloud=false")
+    assert list(no_cloud) == ["Meraki", "On-prem", "Plexus"] and "Subnets held by AWS" not in no_cloud_summary
+    assert no_cloud["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    assert no_cloud_summary["Cloud CIDRs"] == "Left out" and cloud_summary["Cloud CIDRs"] == "Included"
 
 
 def test_source_sheets_of_a_scoped_account_hold_its_subnets_only(admin, shared_space):
