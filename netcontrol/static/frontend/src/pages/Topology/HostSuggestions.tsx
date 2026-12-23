@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 
 import type { MerakiSubnet } from '@/api/meraki';
 
-import { hostAddress, type AppOption, type HostSuggestion } from './paths';
+import { hostAddress, subnetKey, type AppOption, type HostSuggestion } from './paths';
 
 const OPTION_STYLE: CSSProperties = { padding: '0.4rem 0.65rem', cursor: 'pointer', fontSize: '0.85rem' };
 const DETAIL_STYLE: CSSProperties = { fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
@@ -50,7 +50,7 @@ export function HostSuggestions({
     >
       {suggestions.map(({ host, dnsName }) => (
         <div
-          key={`${host.org_ref}|${host.node_id}|${host.cidr}`}
+          key={subnetKey(host)}
           role="option"
           aria-selected={false}
           // mousedown, not click: the input must not lose focus (and the list close) first.
