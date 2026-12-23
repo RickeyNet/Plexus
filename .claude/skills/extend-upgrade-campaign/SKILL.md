@@ -28,7 +28,7 @@ A mistake here reloads a real switch. Refuse rather than guess.
    apply to is `skipped`; it never sends the switchover).
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
-   skips. A parser returns an empty result on unrecognised text, never a guess.
+   skips; `driver.implements("<method>")` picks a platform's own path. A parser returns an empty result on unrecognised text, never a guess.
 3. A gate reads through `_read_upgrade_show` and runs before any config,
    install or reload command. An unreadable reply logs "skipped ... - continuing";
    only a positive bad reading blocks. A new gate that cannot tell must refuse.

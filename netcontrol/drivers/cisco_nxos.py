@@ -419,6 +419,13 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
                 )
         return "; ".join(problems)
 
+    def parse_image_size(self, output: str, filename: str) -> int | None:
+        #  1980000000    Dec 21 10:00:00 2026  nxos64-cs.10.6.2.F.bin
+        for words in (line.split() for line in _lines(output)):
+            if len(words) > 2 and words[0].isdecimal() and words[-1] == filename:
+                return int(words[0])
+        return None
+
     # Transfer and image check
 
     def upgrade_transfer_show_command(self) -> str:

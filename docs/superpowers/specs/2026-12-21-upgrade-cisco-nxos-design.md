@@ -1,6 +1,6 @@
 # Upgrading Cisco NX-OS with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under
+Status: the driver, Prestage and Transfer are built, the rest is not. The design calls were made by the assistant under
 the "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device types: `cisco_nxos`, `cisco_nxos_ssh`. It follows
@@ -452,7 +452,7 @@ Each is checked before anything that reloads, with the reason on the device.
 Local runs cover only these files; the full suite is CI's. All switch output is
 invented, with names such as `lab-nx-01` and `192.0.2.0/24` addresses.
 
-- New `tests/test_upgrades_nxos.py` (fake connection):
+- `tests/test_upgrades_cisco_nxos.py` (fake connection):
   - version from each file name form, `10.6(3)` not equal to `10.6(3s)`, and
     a running `10.6(2)` recognised;
   - `bootflash:` default, checksum command, standby space, scp-server refusal;

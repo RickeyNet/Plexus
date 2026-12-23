@@ -665,6 +665,17 @@ A campaign can be edited later (devices, images, options) as long as no phase is
 
 Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry counts as IOS XE until the switch reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
 
+#### Cisco NX-OS switches
+
+**Prestage**, **Transfer** and **Check status** work on NX-OS. **Activate** does not work yet: run `install all` on the switch yourself. What differs from IOS-XE:
+
+- **Prestage** reads `show module`, `show system redundancy status`, `show system resources` and `show environment`, and fails when a module or supervisor is not healthy or cannot be read. It also fails when a configuration session is open, an install is already running, or `copy running-config startup-config` does not report that it finished; **Skip health check** does not lift these. Nothing is removed from the switch.
+- **Transfer** copies to `bootflash:`. The image must be named as Cisco names it (`nxos64-cs.10.6.2.F.bin`), fit the model and be a release step Cisco supports.
+- Every supervisor needs free space of 1.1 times the image size, or a tenth of it when the right image is already there. Plexus deletes nothing: delete files you no longer need, but keep an earlier image for recovery.
+- The copy needs `feature scp-server`. Plexus does not turn it on; the message names the command.
+- After the copy the MD5 is compared with the server's copy (with **Skip MD5 verification**, only the file size). Then the switch itself checks the image with `show incompatibility-all nxos` and `show install all impact nxos`. Both replies are in the device log in full, and anything but a clear yes fails the device. This can take several minutes.
+- A switch that already runs the target gets only its Transfer step marked done.
+
 #### Shared credentials and confirmed addresses
 
 When a campaign runs with the site-wide service credential or the app-wide default credential, the tool signs in to an inventory device only when the host's address is one an admin set or confirmed. It decides this from the host as stored in inventory when each device's turn comes in a phase: Prestage, Transfer, Activate (also a scheduled one, and one resumed after a server restart), Verify, Check status, and the APC UPS phases. Running the campaign as an admin does not confirm anything.

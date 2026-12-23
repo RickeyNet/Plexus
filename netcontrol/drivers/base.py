@@ -672,6 +672,11 @@ class Driver:
     # The filesystem an image is copied to.
     image_filesystem: str = "flash:"
 
+    def implements(self, method: str) -> bool:
+        """Whether this driver has its own ``method``, so that a caller can
+        branch on what the platform can do instead of on its name."""
+        return getattr(type(self), method) is not getattr(Driver, method)
+
     def upgrade_has_discrete_prestage(self) -> bool:
         """Return True if the platform has a separate "stage image" step.
 
@@ -991,6 +996,11 @@ class Driver:
         for ``needed_bytes`` on every filesystem, or ``""``. A figure that
         cannot be read is a problem."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_problem()")
+
+    def parse_image_size(self, output: str, filename: str) -> int | None:
+        """The size in bytes of ``filename`` in a ``dir`` reply, or None when
+        the reply does not list it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_image_size()")
 
     def upgrade_transfer_show_command(self) -> str:
         """The command that shows whether the device accepts an SCP copy."""
