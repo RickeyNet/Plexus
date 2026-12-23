@@ -2873,7 +2873,10 @@ def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn
     pool = {"org_ref": 3, "node_id": "", "cidr": "10.88.0.0/24", "name": "Remote users", "kind": "pool"}
     # A typed source that holds the address, on the device picked for it.
     other = {"cidr": "10.88.0.0/16", "typed": True, "graph_node": _MADISON_OUT["source_node"]}
-    rows = [madison, pool, other]
+    # Listed networks that hold the address but are not of Lee's source, with no owner on the map.
+    foreign = {"org_ref": 7, "node_id": "", "cidr": "10.88.0.0/23", "name": "Other source", "kind": "range"}
+    sourceless = {"org_ref": None, "node_id": "", "cidr": "10.88.0.0/22", "name": "No source", "kind": "range"}
+    rows = [madison, pool, other, foreign, sourceless]
 
     plain = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS)["rows"]}
     as_lee = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS, source_user="Lee Park")["rows"]}
@@ -2886,7 +2889,7 @@ def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn
     assert as_lee["10.88.0.0/24"]["summary"] == by_node["summary"]
 
     # The other rows are traced from their own network, as with no user: not moved to Lee.
-    for cidr in ("10.60.20.0/24", "10.88.0.0/16"):
+    for cidr in ("10.60.20.0/24", "10.88.0.0/16", "10.88.0.0/23", "10.88.0.0/22"):
         assert as_lee[cidr]["source_node"] == plain[cidr]["source_node"] != lee
         assert as_lee[cidr]["node_label"] == plain[cidr]["node_label"] != "Lee Park"
     direct = tracer.trace("10.60.20.0/24", "8.8.8.8", **_HTTPS, source_user="Lee Park", place_user=False)

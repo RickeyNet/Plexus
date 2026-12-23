@@ -423,19 +423,22 @@ def list_rows(tracer: Tracer, rows: list[dict[str, Any]]) -> list[dict[str, Any]
 def _users_row(row: dict[str, Any], source_node: Any, user_place: tuple[Any, Network, Any] | None) -> bool:
     """Whether the source network of ``row``, owned by ``source_node``, is
     the one the user connected at ``user_place`` (``Tracer.user_place``) is
-    in: it holds that user's VPN address and comes from the same source as
-    the user, or has no owner on the map. A typed row whose owner was picked
-    (``typed_row`` ``graph_node``) stays on that pick unless it is the
-    user's node."""
+    in: it holds that user's VPN address and is owned by the user's node,
+    or is a listed row of the same source as the user, or is a typed row
+    with no owner picked (``typed_row`` ``graph_node``). A listed row of
+    another source is not the user's even when nothing on the map owns it:
+    its result row names that source's network, not the user's."""
     if user_place is None:
         return False
     node, address, org_ref = user_place
     network = net(row.get("cidr"))
     if network is None or not contains(network, address):
         return False
-    if source_node is None or source_node == node:
+    if source_node == node:
         return True
-    return not row.get("typed") and row.get("org_ref") is not None and int(row["org_ref"]) == org_ref
+    if row.get("typed"):
+        return source_node is None
+    return row.get("org_ref") is not None and int(row["org_ref"]) == org_ref
 
 
 def _result_row(
