@@ -50,8 +50,8 @@ The replies are walked from the destination back, with the addresses the
 request left with. Stateful rule sets accept them when the request passed
 the same device; stateless ones are matched again. Comparing the two walks
 tells whether routing is asymmetric. A request that left with a local
-address that was not collected has no known reply address: the replies are
-not traced.
+address that was not collected, or one in no collected subnet, has no known
+way back: the replies are not traced.
 
 A rule can name what a flow is for (applications, categories, domains) or
 who it is from (users and users groups, ``apps``). A trace that asks about
@@ -2515,7 +2515,9 @@ class Tracer:
         """Step 5 of a flow out into a device's own network, which was not
         collected: the flow leaves with the device's local address. Where a
         client table placed the device, that address, and the walk goes on
-        from the device that holds its subnet; else the source is not known
+        from the device that holds its subnet (when none on the map does,
+        from the device that answers on the public address, and the replies
+        are not traced); else the source is not known
         (any address from here on, so rule sets that name a source decide
         part of the traffic) and the walk goes on from the device that
         answers on the public address. Returns the arrival of step 7."""
@@ -2554,6 +2556,11 @@ class Tracer:
         if not holders:
             text = f"{show(address)} is in no collected subnet: {gap}"
             items.append(item(LINK, UNKNOWN, f"Link to {self.label(owner)}", text))
+            # No device on the map holds the address, so nothing says where
+            # its replies go: they are not walked (a default route would
+            # carry them off, through a PoP for one).
+            walk.source_unknown = True
+            walk.source_text = f"The device's local address {show(address)} is in no collected subnet"
             return _Arrival(node=owner, label=f"From the network behind {target['behind']}", prev=gid)
         holder = self._first_owner(holders)
         walk.placed_at, walk.placed_node = len(walk.hops), holder

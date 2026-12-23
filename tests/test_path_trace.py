@@ -4,6 +4,7 @@ cloud devices, in both directions (``netcontrol.integrations.pathtrace``)."""
 from __future__ import annotations
 
 import copy
+import json
 
 import netcontrol.app as app_module
 import pytest
@@ -2202,6 +2203,84 @@ def test_a_placed_device_starts_at_the_owner_of_its_local_address_and_the_replie
     tracer.placements[_USER] = {**placed, "network_id": "HUB"}
     other = tracer.trace("10.41.0.5", "10.0.10.20", source_node=_USER)
     assert other["reply"]["hops"] == []
+
+
+def _direct_through_cato(placed_ip: str = "") -> Tracer:
+    """The Cato account with Sam's Split Tunnel rule sending two of its
+    sites' ranges out of his device directly, from behind Branch-Madison's
+    WAN address. Sam's VPN address (10.88.0.12) is one the Cato Cloud
+    routes to, so replies sent to it would cross a PoP to reach him."""
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    raw = build_cato_sample_raw()
+    for key in ("users", "vpn_users", "vpn_user_details", "client_reports"):
+        raw[key] = json.loads(json.dumps(raw[key]).replace('"198.51.100.12"', '"198.51.100.30"'))
+    raw["split_tunnel"]["rules"][0]["destination"] = {
+        "application": [],
+        "globalIpRange": [],
+        "domain": [],
+        "fqdn": [],
+        "subnet": ["10.60.20.0/24", "10.50.10.0/24"],
+    }
+    snapshot = build_cato_snapshot(raw)
+    placed = {
+        "ip": placed_ip,
+        "vlan": None,
+        "org_ref": 3,
+        "network_id": "1002",
+        "network_name": "Branch-Madison",
+        "seen": "2026-10-23T10:00:00+00:00",
+        "description": "LT-SAM",
+        "source": "Meraki",
+    }
+    return _tracer(
+        {3: snapshot},
+        subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)],
+        placements={_SAM["source_node"]: placed} if placed_ip else None,
+    )
+
+
+_SAME_SITE, _OTHER_SITE = "10.60.20.20", "10.50.10.20"
+
+
+def test_replies_to_a_request_sent_out_of_the_device_directly_never_go_to_the_vpn_address():
+    # Placed on Branch-Madison's LAN: the replies go back to that local address.
+    tracer = _direct_through_cato("10.60.20.77")
+    near = tracer.trace("10.88.0.12", _SAME_SITE, **_SAM, **_HTTPS)
+    assert near["request"]["hops"][0]["out"] == "Local network (direct)"
+    assert _labels(near["request"]) == ["Sam Okafor", "Branch-Madison"]
+    assert near["reply"]["verdict"] == "allowed" and _labels(near["reply"]) == ["Branch-Madison"]
+
+    # To another site the request itself crosses Cato from the branch, and the
+    # replies take those hops back to the branch, never on to Sam's Cato Client.
+    far = tracer.trace("10.88.0.12", _OTHER_SITE, **_SAM, **_HTTPS)
+    assert _labels(far["request"])[:2] == ["Sam Okafor", "Branch-Madison"]
+    assert far["request"]["verdict"] == "allowed", far["request"]["summary"]
+    assert _labels(far["reply"]) == list(reversed(_labels(far["request"])[1:]))
+    assert far["reply"]["hops"][-1]["in"] == "Tunnel from PoP New York"
+    assert "delivered on Users (10.60.20.0/24)" in _route_item(far["reply"]["hops"][-1])["text"]
+    assert far["asymmetric"] == {"status": "no", "text": "Replies take the same hops back."}
+    for result in (near, far):
+        assert all("10.88.0.12" not in i["text"] for h in result["reply"]["hops"] for i in h["items"])
+
+
+def test_replies_to_a_directly_sent_request_are_not_traced_when_the_local_address_has_no_way_back():
+    # Not placed, then placed at an address no collected subnet holds: nothing
+    # says where the replies go, so no hop of theirs (a PoP least of all) is walked.
+    reasons = {
+        "": "the device's local address is not collected",
+        "10.99.9.9": "the device's local address 10.99.9.9 is in no collected subnet",
+    }
+    for placed_ip, reason in reasons.items():
+        tracer = _direct_through_cato(placed_ip)
+        for destination in (_SAME_SITE, _OTHER_SITE):
+            result = tracer.trace("10.88.0.12", destination, **_SAM, **_HTTPS)
+            assert result["request"]["hops"][0]["out"] == "Local network (direct)"
+            assert _labels(result["request"])[1] == "Branch-Madison"
+            assert result["reply"]["hops"] == [], (placed_ip, destination)
+            assert result["reply"]["summary"] == f"Not traced: {reason}, so where the replies go is not known."
+            assert result["asymmetric"]["status"] == "unknown" and reason in result["asymmetric"]["text"]
+            assert result["verdict"] == "unknown"
 
 
 def test_the_demo_places_sam_behind_the_branch_he_connects_from():

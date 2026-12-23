@@ -1365,7 +1365,9 @@ from (Cato's `remoteIP`), when it is a public one. The trace uses it this way:
   the address, VLAN, network, the Meraki device that saw it and when; the
   walk goes on from the device whose collected subnet holds the address (a
   first hop, so its interface is picked by that address), and the replies
-  are traced back to it.
+  are traced back to it. When no collected subnet holds the address, the
+  walk goes on from the appliance that answers on the public address, and
+  the replies are not traced: nothing on the map says where they go.
 - Without such a row, the source from there on is any address: a rule set
   that names a source decides only part of the traffic. Where the replies
   go is not known, so they are not traced and whether routing is
