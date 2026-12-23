@@ -1,7 +1,7 @@
-import type { MerakiSubnet, PathAppSuggestion } from '@/api/meraki';
+import { ORG_PROVIDERS, type MerakiSubnet, type PathAppSuggestion, type TopologySource } from '@/api/meraki';
 import type { TopologyEdge, TopologyNode } from '@/api/topology';
 
-import { isEdgeDown, isRemoteUserNode, PROVIDER_INVENTORY } from './helpers';
+import { isEdgeDown, isRemoteUserNode, providerLabel, PROVIDER_INVENTORY } from './helpers';
 import { layoutGroupKey, siteBoxName } from './layout';
 import { searchHost } from './merakiHelpers';
 
@@ -100,6 +100,21 @@ export function subnetPick(subnet: MerakiSubnet, node: NodeId, typed: string): P
     subnet,
     address,
   };
+}
+
+/** What tells one collected subnet from every other: its source, its owner and its range. */
+export function subnetKey(subnet: MerakiSubnet): string {
+  return `${subnet.org_ref}|${subnet.node_id}|${subnet.cidr}`;
+}
+
+/**
+ * The pick of `subnet` at its own map node in `owners` (by `subnetKey`, as
+ * two subnets may read alike in the picker), or null when its owner is not on
+ * the map. `typed` as in `subnetPick`.
+ */
+export function ownedSubnetPick(subnet: MerakiSubnet, owners: ReadonlyMap<string, NodeId>, typed: string): PathPick | null {
+  const owner = owners.get(subnetKey(subnet));
+  return owner === undefined ? null : subnetPick(subnet, owner, typed);
 }
 
 /**
@@ -333,9 +348,29 @@ export function subnetPlace(subnet: MerakiSubnet): string {
   return account && site && !site.startsWith(`${account} / `) ? `${account} / ${site}` : site;
 }
 
-/** Text of a subnet in an "is at" picker: the picker entry, with the account of a cloud network. */
-export function subnetChoiceLabel(subnet: MerakiSubnet): string {
-  return subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) });
+/**
+ * Name of every snapshot source (a Meraki organization, a Cato account, ...)
+ * by the org_ref its subnets carry. A cloud account is left out: its id is
+ * not an org_ref, and its subnets name the account themselves.
+ */
+export function sourceNames(sources: TopologySource[]): Map<number, string> {
+  const names = new Map<number, string>();
+  for (const s of sources) {
+    if (s.id !== null && s.name && (ORG_PROVIDERS as readonly string[]).includes(s.type)) names.set(s.id, s.name);
+  }
+  return names;
+}
+
+/**
+ * Text of a subnet in an "is at" picker: the picker entry, with the account
+ * of a cloud network, then the source that holds it, as two sources may have
+ * the same range at a site and subnet named alike. The source is its name in
+ * `names` (`sourceNames`), else its integration: a cloud, the inventory, or a
+ * source whose name is not loaded.
+ */
+export function subnetChoiceLabel(subnet: MerakiSubnet, names?: ReadonlyMap<number, string>): string {
+  const source = names?.get(subnet.org_ref) || providerLabel(subnet.provider);
+  return `${subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) })} (${source})`;
 }
 
 /** What Path Mode says when the typed address or network is at several places. */
@@ -392,10 +427,16 @@ function prefix(addr: number, len: number): number {
   return len === 0 ? 0 : addr >>> (32 - len);
 }
 
+/** The subnets whose picker entry `text` spells out: several when two sources name a subnet alike. */
+export function subnetsLabelled(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
+  const wanted = text.trim();
+  return wanted ? subnets.filter((s) => subnetOptionLabel(s) === wanted) : [];
+}
+
 /**
- * Subnets `text` stands for: the picker entry it spells out, else the most
- * specific subnets containing the typed IPv4 address or network (several when
- * sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
+ * Subnets `text` stands for: those whose picker entry it spells out, else the
+ * most specific subnets containing the typed IPv4 address or network (several
+ * when sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
  * another: when one of them wins, the best subnet of every other that holds
  * the address comes back too, since a collected host in one says nothing
  * about the same address in another. A cloud host still beats the range a
@@ -405,8 +446,8 @@ function prefix(addr: number, len: number): number {
 export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
   const wanted = text.trim();
   if (!wanted) return [];
-  const exact = subnets.find((s) => subnetOptionLabel(s) === wanted);
-  if (exact) return [exact];
+  const exact = subnetsLabelled(wanted, subnets);
+  if (exact.length) return exact;
   const query = parseV4(wanted);
   if (!query) return [];
   let best = -1;

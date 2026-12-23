@@ -8,9 +8,11 @@ import type {
   TopologySource,
 } from "@/api/meraki";
 
+import { subnetKey, subnetOptionLabel } from "./paths";
 import {
   activeFilterCount,
   endOwners,
+  listedEndPatch,
   namedEndError,
   pickedOwnerPatch,
   buildListQuery,
@@ -29,6 +31,7 @@ import {
   MATRIX_NARROW_ERROR,
   withSingleOwners,
   pairRollup,
+  rowNotes,
   rowsWithVerdict,
   rowTraceQuery,
   siteRollup,
@@ -59,6 +62,7 @@ function row(fields: Partial<ReachabilityRow>): ReachabilityRow {
     traffic: "tcp/445",
     decided_at: "",
     decided_by: "",
+    notes: [],
     dst_cidr: "10.0.10.20",
     dst_name: "",
     dst_site_name: "Hub",
@@ -756,6 +760,44 @@ describe("typed source", () => {
     });
   });
 
+  it("leaves a picked suggestion that two sources spell out alike without an owner", () => {
+    const vlan = (cidr: string, orgRef: number, nodeId: string): MerakiSubnet => ({
+      org_ref: orgRef,
+      provider: "meraki",
+      cidr,
+      name: "VLAN 10",
+      kind: "vlan",
+      site_id: "S",
+      site_name: "Site",
+      node_id: nodeId,
+      in_vpn: true,
+    });
+    const lone = vlan("192.0.2.0/24", 1, "d:A");
+    const east = vlan("198.51.100.0/24", 1, "d:B");
+    const west = vlan("198.51.100.0/24", 2, "d:C");
+    const all = [lone, east, west];
+    // One subnet reads so: its range, at its owner.
+    expect(listedEndPatch("destination", ` ${subnetOptionLabel(lone)} `, all)).toEqual({
+      patch: { destination: "192.0.2.0/24", destinationOrgRef: 1, destinationNodeId: "d:A" },
+      picked: subnetKey(lone),
+    });
+    // Two read alike: the range with no owner, and "is at" offers both.
+    expect(subnetOptionLabel(east)).toBe(subnetOptionLabel(west));
+    const twin = listedEndPatch("source", subnetOptionLabel(west), all);
+    expect(twin).toEqual({
+      patch: { source: "198.51.100.0/24", sourceOrgRef: undefined, sourceNodeId: undefined },
+      picked: "",
+    });
+    expect(endOwners(twin.patch.source ?? "", all)).toEqual([east, west]);
+    // The second of the two can then be picked, and is not placed at the first.
+    expect(pickedOwnerPatch("source", "198.51.100.0/24", west)).toEqual({ sourceOrgRef: 2, sourceNodeId: "d:C" });
+    // Text that is no list entry stays as typed, with any earlier owner cleared.
+    expect(listedEndPatch("source", "198.51.100.7", all)).toEqual({
+      patch: { source: "198.51.100.7", sourceOrgRef: undefined, sourceNodeId: undefined },
+      picked: "",
+    });
+  });
+
   it("places each typed end that one subnet holds at its owner", () => {
     const subnet = (
       cidr: string,
@@ -1009,6 +1051,14 @@ describe("list networks", () => {
         },
       },
     ]);
+  });
+});
+
+describe("rowNotes", () => {
+  it("is the notes of the row, and none for a row kept from before rows carried them", () => {
+    const note = "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them.";
+    expect(rowNotes(row({ notes: [note] }))).toEqual([note]);
+    expect(rowNotes(row({ notes: undefined }))).toEqual([]);
   });
 });
 
