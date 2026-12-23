@@ -813,7 +813,7 @@ The commands use `flash:`, the default destination. `<new>` is the image file, `
 | Step | Commands on the device | What it does |
 |---|---|---|
 | Prestage | `show version`; `show boot` (router: `show bootvar`); `show switch` (switches); `show processes cpu`; `show running-config`; `write memory` | Logs the running image, the configuration register and the stack members. Checks CPU and the stack, not memory. Backs up and saves the configuration. Deletes no image. |
-| Transfer | `dir flash:`; the copy by SCP; `verify /md5 flash:<new>`; `write memory` | Checks the space, copies the image and compares its MD5 with the server's. A matching image already on flash is not copied again. |
+| Transfer | `dir flash:`; the copy by SCP; `verify /md5 flash:<new>`; `write memory` | Checks the file type (`.bin` or `.tar`) and the space, copies the image and compares its MD5 with the server's. A matching image already on flash is not copied again. |
 | Activate | See below | Changes the boot variable, reloads and checks the result. **This is the outage.** |
 | Verify | `show` commands only | Repeats the checks and the comparison made after the reload. Never reloads. |
 | Check status | `show`, `dir` and `verify /md5` only | Reports whether the image on flash is the server's copy, compared as Transfer does, or the device already runs the target. A session lost during the check changes no checkmark. |
@@ -933,7 +933,7 @@ A 2960-X or 2960-XR is also refused in these cases, which come from Cisco's rele
 
 Plexus does not edit the configuration to lift a refusal.
 
-Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a configuration register that stops at ROMmon or ignores the startup configuration, and, unless **Skip health check** is on, on an unhealthy stack or the ISSU option. It also fails when the configuration cannot be backed up (unless **Skip config backup** is on) or saved. Transfer fails on an unreadable image name, an unhealthy stack, too little or unreadable free space, and a copy that would overwrite the running image. Neither checks the platform, the release limits or the TACACS+ configuration: those are first checked in Activate.
+Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a configuration register that stops at ROMmon or ignores the startup configuration, and, unless **Skip health check** is on, on an unhealthy stack or the ISSU option. It also fails when the configuration cannot be backed up (unless **Skip config backup** is on) or saved. Before it copies anything, Transfer fails on an unreadable image name, a `.bin` for a stack or a `.tar` for a router, an unhealthy stack, too little or unreadable free space, and a copy that would overwrite the running image. Neither checks the platform, the release limits or the TACACS+ configuration: those are first checked in Activate.
 
 A device that already runs the target release is not a refusal. It is marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed.
 

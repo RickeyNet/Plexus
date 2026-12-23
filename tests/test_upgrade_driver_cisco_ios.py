@@ -22,6 +22,7 @@ NEW_TAR = "c2960x-universalk9-tar.152-7.E8.tar"
 NEW_EXTRACTED = f"flash:/c2960x-universalk9-mz.152-7.E8/{NEW_BIN}"
 RTR_OLD = "c2900-universalk9-mz.SPA.157-3.M5.bin"
 RTR_NEW = "c2900-universalk9-mz.SPA.159-3.M3.bin"
+RTR_TAR = "c2900-universalk9-tar.159-3.M3.tar"
 
 MODERN_CONFIG = "hostname lab-sw-01\ntacacs server LAB\n address ipv4 192.0.2.10\n key 7 0000\nend\n"
 
@@ -291,7 +292,7 @@ def test_healthy_devices_have_no_refusal():
         (RTR_NEW, switch_state(), {}, "does not match this model"),
         ("c2960xr-universalk9-mz.152-7.E8.bin", switch_state(), {}, "does not match this model"),
         (NEW_BIN, router_state(), {}, "does not match this model"),
-        ("c2900-universalk9-tar.159-3.M3.tar", router_state(), {}, "Routers take a .bin"),
+        (RTR_TAR, router_state(), {}, "Routers take a .bin"),
         (NEW_BIN, stack_state("Ready", "Ready"), {}, "Use the .tar image for a stack"),
         (NEW_TAR, stack_state("Ready", "Version Mismatch"), {}, "Stack is not healthy: 2 Version Mismatch"),
         (NEW_TAR, stack_state("Ready", "VERSION_MISMATCH"), {}, "Stack is not healthy"),
@@ -315,6 +316,22 @@ def test_healthy_devices_have_no_refusal():
 )
 def test_refusal(image, state, options, message):
     assert message in refusals(image, state, **options)
+
+
+@pytest.mark.parametrize(
+    ("image", "state", "message"),
+    [
+        (NEW_BIN, stack_state("Ready", "Ready"), "Use the .tar image for a stack"),
+        (NEW_BIN, stack_state(members=2), "Use the .tar image for a stack"),  # ``show switch`` not read
+        (RTR_TAR, router_state(), "Routers take a .bin image"),
+        (NEW_TAR, stack_state("Ready", "Ready"), ""),
+        (NEW_BIN, switch_state(), ""),
+        (NEW_TAR, switch_state(), ""),
+        (RTR_NEW, router_state(), ""),
+    ],
+)
+def test_file_type_the_device_takes(image, state, message):
+    assert DRV.upgrade_file_type_refusal(image, state) == message
 
 
 @pytest.mark.parametrize(

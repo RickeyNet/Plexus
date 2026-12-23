@@ -395,6 +395,51 @@ async def test_transfer_refuses_a_stack_with_a_missing_member(rig: Rig) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kept", [None, IMAGE[:100], IMAGE], ids=["no file", "interrupted copy", "copied before"])
+@pytest.mark.parametrize(
+    ("image", "reason"),
+    [(ios.NEW_BIN, "Use the .tar image for a stack"), (ios.RTR_TAR, "Routers take a .bin image")],
+)
+async def test_transfer_refuses_the_file_type_activate_would(rig: Rig, image: str, reason: str, kept) -> None:
+    if kept is not None:
+        rig.files[image] = kept
+    before = dict(rig.files)
+    if image == ios.RTR_TAR:
+        rig.conn(version=ios.router_version(), boot=ios.router_boot(f"flash0:{ios.RTR_OLD}"))
+    else:
+        rig.conn(
+            version=ios.switch_version(image=OLD_PATH, members=2),
+            boot=ios.switch_boot(OLD_PATH, OLD_PATH),
+            stack=ios.show_switch("Ready", "Ready"),
+        )
+    assert await transfer(rig, image) == "failed"
+    assert rig.updates["error_message"] == reason
+    assert (rig.copies, rig.files) == (0, before)
+    assert_read_only(rig)
+    assert "write memory" not in rig.commands()
+
+
+@pytest.mark.asyncio
+async def test_transfer_names_the_file_type_and_the_missing_member_at_once(rig: Rig) -> None:
+    rig.conn(version=ios.switch_version(image=OLD_PATH, members=2))
+    assert await transfer(rig) == "failed"
+    assert rig.updates["error_message"].startswith("Use the .tar image for a stack; Stack is not healthy")
+    assert rig.copies == 0
+
+
+@pytest.mark.asyncio
+async def test_transfer_file_type_is_no_matter_on_the_target_release(rig: Rig) -> None:
+    rig.conn(
+        version=ios.switch_version("15.2(7)E8", image=OLD_PATH, members=2),
+        boot=ios.switch_boot(OLD_PATH, OLD_PATH),
+        stack=ios.show_switch("Ready", "Ready"),
+    )
+    await upgrades._device_transfer(1, _dev(ios.NEW_BIN), {}, [], {})
+    assert rig.on_target == ["15.2(7)E8"]
+    assert (rig.updates["error_message"], rig.copies) == ("", 0)
+
+
+@pytest.mark.asyncio
 async def test_transfer_hash_mismatch_fails(rig: Rig) -> None:
     rig.scp = lambda _conn, data: b"X" + data[1:]  # same size, one byte off
     rig.conn()
@@ -1129,6 +1174,24 @@ def test_campaign_prestage_run_again_after_a_lost_session_makes_the_backup(live:
     assert asyncio.run(db.get_newest_host_config_backup(host_id))["config_text"] == ios.MODERN_CONFIG
     names = os.listdir(os.path.join(rig.tmp, "backups"))
     assert any(name.startswith("backup_lab-sw-01_") for name in names)
+
+
+def test_campaign_copies_a_bin_to_the_switch_and_not_to_the_stack(live: Live) -> None:
+    """One image map row matches both, and a second run refuses the stack again."""
+    rig = live.rig
+    switch, stack = Box(rig), Box(rig, members=2)
+    live.boxes = {"192.0.2.20": switch, "192.0.2.21": stack}
+    rig.files.pop(ios.NEW_BIN)
+    for box in live.boxes.values():
+        box.missing.add(f"flash:{ios.NEW_BIN}")  # until Transfer copies it
+    live.create({"2960X": ios.NEW_BIN}, ad_hoc_ips=list(live.boxes))
+    live.run("prestage")
+    for _ in range(2):
+        rows = live.run("transfer")
+        assert [rows[ip]["transfer_status"] for ip in live.boxes] == ["completed", "failed"]
+        assert rows["192.0.2.21"]["error_message"] == "Use the .tar image for a stack"
+        assert rig.copies == 1
+    assert f"flash:{ios.NEW_BIN}" in stack.missing
 
 
 def test_campaign_runs_every_step_on_a_switch_a_stack_and_a_router(live: Live) -> None:

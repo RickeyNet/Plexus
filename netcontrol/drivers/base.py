@@ -956,6 +956,10 @@ class Driver:
         """Whether the device already runs the image's release."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_on_target()")
 
+    def upgrade_file_type_refusal(self, image_name: str, state: Any) -> str:
+        """Why the device cannot take this type of image file, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_file_type_refusal()")
+
     def upgrade_overwrite_refusal(self, path: str, state: Any) -> str:
         """Why no file may be copied to ``path`` (the running image is never
         overwritten), or ``""``."""

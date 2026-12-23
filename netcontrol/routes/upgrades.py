@@ -4599,10 +4599,13 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
                 )
                 await _mark_device_on_target_version(campaign_id, dev_id, state.release)
                 return
-            if state.stack_size > 1 and state.stack_problem:
-                await _fail_upgrade_device(
-                    campaign_id, dev_id, ip, state.stack_problem, status_keys=("transfer_status",)
-                )
+            # What Activate would refuse anyway, before the long copy.
+            refusals = [driver.upgrade_file_type_refusal(image_name, state)]
+            if state.stack_size > 1:
+                refusals.append(state.stack_problem)
+            refusal = "; ".join(filter(None, refusals))
+            if refusal:
+                await _fail_upgrade_device(campaign_id, dev_id, ip, refusal, status_keys=("transfer_status",))
                 return
         expected_version = _extract_version(image_name) if state is None else None
         if expected_version:

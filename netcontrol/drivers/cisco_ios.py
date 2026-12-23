@@ -165,6 +165,15 @@ def _image_at(path: str) -> IosImage:
     return image
 
 
+def _file_type_problem(image: IosImage, *, router: bool, stacked: bool) -> str:
+    """Why a device of this kind cannot take a ``.bin`` or a ``.tar``, or ``""``."""
+    if router and image.archive:
+        return "Routers take a .bin image"
+    if stacked and not image.archive:
+        return "Use the .tar image for a stack"
+    return ""
+
+
 def _tacacs_lines(config: str) -> tuple[bool, bool, bool]:
     """Whether a running configuration has ``tacacs-server`` lines,
     ``server-private`` lines in a TACACS+ group, and Type 6 TACACS+ keys."""
@@ -432,6 +441,15 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         image = parse_ios_image_name(image_name)
         return image is not None and same_ios_release(image.release, state.release)
 
+    def upgrade_file_type_refusal(self, image_name: str, state: IosUpgradeState) -> str:
+        """Known before the copy, so Transfer asks it too. Raises
+        ``DriverInputError`` for a name that is not a classic IOS image."""
+        return _file_type_problem(
+            self._require_image(image_name),
+            router=state.kind == "router",
+            stacked=state.kind == "switch" and state.stack_size > 1,
+        )
+
     def upgrade_refusals(
         self,
         image_name: str,
@@ -462,13 +480,7 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             problems.append("Image does not match this model: show version does not name the platform it runs")
         elif image.platform != expected:
             problems.append("Image does not match this model")
-        if state.kind == "router" and image.archive:
-            problems.append("Routers take a .bin image")
-        if state.kind == "switch":
-            if state.stack_size > 1 and not image.archive:
-                problems.append("Use the .tar image for a stack")
-            if state.stack_problem:
-                problems.append(state.stack_problem)
+        problems += filter(None, (self.upgrade_file_type_refusal(image_name, state), state.stack_problem))
         if any(entry["manual_boot"] for entry in entries) or (
             state.kind == "router" and state.config_register not in _BOOTING_REGISTERS
         ):
@@ -526,12 +538,11 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         image, path, previous = _image_at(image_path), _file_path(image_path), _file_path(previous_image)
         if _same_file(path, previous):
             raise DriverInputError("The new image is the running image")
+        wrong_type = _file_type_problem(image, router=router, stacked=stacked)
+        if wrong_type:
+            raise DriverInputError(wrong_type)
         if image.archive:
-            if router:
-                raise DriverInputError("Routers take a .bin image")
             return [f"archive download-sw /leave-old-sw {path}", "write memory"]
-        if stacked:
-            raise DriverInputError("Use the .tar image for a stack")
         if router:
             return self._boot_config("no boot system", f"boot system {path}", f"boot system {previous}")
         return self._boot_config(f"boot system {path}")

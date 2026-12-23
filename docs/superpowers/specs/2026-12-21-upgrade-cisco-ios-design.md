@@ -88,6 +88,9 @@ the name when it is read.
 
 ## Transfer and image check
 
+A `.bin` for a stack, a `.tar` for a router and an unhealthy stack are refused
+before the copy, with the messages under Refusals.
+
 1. SCP the file to `dest_path` (the existing `_transfer_image`). The device
    needs its SCP server on; the command for that is **unconfirmed**, so Plexus
    does not configure it and reports the transfer error.
