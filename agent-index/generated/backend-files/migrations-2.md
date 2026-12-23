@@ -85,3 +85,4 @@
 - `0229_state_capture_upgrade_links.py`: Migration 0229: link state captures to upgrade devices and config backups.
 - `0230_ipam_auto_reconcile.py`: Migration 0230: add the per-source IPAM automatic reconciliation toggle.
 - `0231_upgrade_device_previous_boot.py`: Migration 0231: the way back of an upgraded device that boots an image file.
+- `0232_upgrade_device_stack_members.py`: Migration 0232: how many stack members reload with an upgrade device.

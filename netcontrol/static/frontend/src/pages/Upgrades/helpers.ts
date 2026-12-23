@@ -102,6 +102,31 @@ export function isUpsCampaign(
   return images.length > 0 && images.every(isUpsFirmwareFile);
 }
 
+/** What the Activate dialog says about stacks among the devices to reload (no
+ * ids means all of them): each known stack, and how many devices have no
+ * member count yet. A device with a boot mode was read and runs IOS XE, which
+ * has no count. */
+export function stackReloads(
+  devices: {
+    id: number;
+    ip_address: string;
+    hostname?: string | null;
+    boot_mode?: string | null;
+    stack_members?: number | null;
+  }[],
+  deviceIds: number[],
+): { stacks: { id: number; name: string; members: number }[]; unread: number } {
+  const targets = deviceIds.length > 0 ? devices.filter((d) => deviceIds.includes(d.id)) : devices;
+  return {
+    stacks: targets.flatMap((d) => {
+      const members = d.stack_members ?? 0;
+      const name = d.hostname && d.hostname !== d.ip_address ? `${d.hostname} (${d.ip_address})` : d.ip_address;
+      return members > 1 ? [{ id: d.id, name, members }] : [];
+    }),
+    unread: targets.filter((d) => !d.stack_members && !d.boot_mode).length,
+  };
+}
+
 // The Firmware (CPLD) column and step show only when the campaign has a
 // device the step applies to. A UPS campaign never shows it. An answer
 // without the cpld_applies field (an older server) keeps showing it.

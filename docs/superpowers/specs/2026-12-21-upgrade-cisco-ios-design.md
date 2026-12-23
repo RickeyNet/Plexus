@@ -262,8 +262,9 @@ is not covered by the rule. Whether every older release can go straight to
 ## Stacks and HA pairs
 
 - A stack is one device in a campaign and all members reload together. The
-  device log says how many before the reload; the confirmation dialog does not,
-  because the member count is not stored.
+  confirmation dialog and the device log say how many. The dialog uses
+  `upgrade_devices.stack_members`, stored each time a step reads the device; 0
+  means not read yet, and the dialog says so.
 - `.tar` with `archive download-sw` only. A `.bin` on a stack is refused: copying
   it to each member and `boot system switch all` is **unconfirmed**.
 - Before Activate every member is `Ready`. A member in `VERSION_MISMATCH` (STK)

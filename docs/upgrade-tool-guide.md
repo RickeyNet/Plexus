@@ -898,7 +898,7 @@ If the device does not boot at all, boot the old image from ROMmon at the consol
 
 ### Stacks and HA pairs
 
-- **A stack is one device.** It takes the `.tar`, and all members reload together. Every member must be `Ready` and have the running image on its own flash before Activate starts. A member that is missing or not `Ready` after the reload fails the device.
+- **A stack is one device.** It takes the `.tar`, and all members reload together. The confirmation of **Activate now (reload)** and **Schedule…** names each stack and how many members will reload, as Plexus last read it in Prestage, Transfer, Activate, Verify or **Check status**. For a device that was not read yet it says that the stack size is not known: run **Check status** first. IOS-XE stacks are not counted there. Every member must be `Ready` and have the running image on its own flash before Activate starts. A member that is missing or not `Ready` after the reload fails the device.
 - **An HSRP or VRRP pair is two devices.** Activate them in separate runs and check the first before the second. Plexus warns when another device of the campaign shares the virtual IP and is not verified yet. It does not stop you, and it knows the other device's address only once that device has started its own Activate.
 - **A chassis with two supervisors** is refused, and so is **ISSU**.
 

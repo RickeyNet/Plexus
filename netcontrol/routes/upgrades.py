@@ -4244,6 +4244,16 @@ async def _read_image_file_state(conn, device_type):
     return state
 
 
+async def _record_detected(dev_id, model, version, state) -> None:
+    """Keep what a device was just read as. ``stack_members`` is what the
+    Activate dialog says will reload; without a ``state`` (a platform with an
+    install step) it is 0, not known, so no count of an earlier read stays."""
+    fields = {"stack_members": state.stack_size if state else 0}
+    if model:
+        fields.update(model=model, current_version=version or "")
+    await db.update_upgrade_device(dev_id, **fields)
+
+
 def _image_on_flash(conn, driver, image_name, dest_path) -> bool:
     path = f"{dest_path}{image_name}"
     try:
@@ -4349,8 +4359,8 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
             if state.members:
                 details.append("stack " + ", ".join(f"{n} {value}" for n, value in state.members.items()))
             await _emit(campaign_id, dev_id, "info", "; ".join(details), host=ip)
+        await _record_detected(dev_id, model, current_version, state)
         if model:
-            await db.update_upgrade_device(dev_id, model=model or "", current_version=current_version or "")
             await _emit(campaign_id, dev_id, "info", f"Model: {model}, Version: {current_version}", host=ip)
 
             # Resolve target image from image map
@@ -4549,7 +4559,7 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
         driver = get_driver(device_type)
         state = await _read_image_file_state(conn, device_type)
         if state is not None:
-            await db.update_upgrade_device(dev_id, model=state.model, current_version=state.release)
+            await _record_detected(dev_id, state.model, state.release, state)
         red = await _probe_redundancy(conn, device_type)
         chassis_redundant = bool(red and red.get("redundant"))
         install_add_timeout = _install_add_timeout(options, redundant=chassis_redundant)
@@ -5644,7 +5654,7 @@ async def _activate_image_file(campaign_id, dev, credentials, conn, device_type,
     driver = get_driver(device_type)
     path = f"{dest_path}{image_name}"
     router, stacked = state.kind == "router", state.stack_size > 1
-    await db.update_upgrade_device(dev_id, model=state.model, current_version=state.release)
+    await _record_detected(dev_id, state.model, state.release, state)
     # The row as it is now: a scheduled run holds the one of its planning.
     row = await db.get_upgrade_device(dev_id) or dev
     previous_image, previous_boot = row.get("previous_image") or "", row.get("previous_boot") or ""
@@ -6485,8 +6495,7 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
         # Detect current running version
         state = await _read_image_file_state(conn, device_type)
         model, running_version = (state.model, state.release) if state else await _detect_model(conn, ip)
-        if model:
-            await db.update_upgrade_device(dev_id, model=model, current_version=running_version or "")
+        await _record_detected(dev_id, model, running_version, state)
 
         if not running_version:
             await db.update_upgrade_device(
@@ -6671,8 +6680,7 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
 
         state = await _read_image_file_state(conn, device_type)
         model, running_version = (state.model, state.release) if state else await _detect_model(conn, ip)
-        if model:
-            await db.update_upgrade_device(dev_id, model=model, current_version=running_version or "")
+        await _record_detected(dev_id, model, running_version, state)
 
         # Read (and record) the boot mode for every device; it only blocks
         # below, once the device is known not to be on the target already.

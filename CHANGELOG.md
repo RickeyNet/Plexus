@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrades: the confirmation of **Activate now (reload)** and **Schedule…** now names each classic Cisco IOS stack and how many of its members will reload, and says when the stack size of a device has not been read yet. Before, only the device log gave the number, after the start. See [the upgrade guide](docs/upgrade-tool-guide.md#stacks-and-ha-pairs).
 - Fixed: Upgrades: Prestage now fails a device whose configuration could not be backed up or saved, for example because the session dropped, and removes nothing from its flash. Before, both were only warnings in the log and Prestage was marked completed without a backup. Tick the device and click **Run prestage** to run it again; **Skip config backup** still lets it finish without a backup. See [the upgrade guide](docs/upgrade-tool-guide.md#step-1-prestage-no-outage---skip-if-already-done-in-pre-work).
 - Fixed: Upgrades: a classic Cisco IOS router can be upgraded by a campaign. Its model was not read from `show version`, so no image map row matched it and Transfer failed with "No target image resolved". Inventory discovery now fills in the model of these routers too.
 - Fixed: Upgrades: an address typed into a campaign, or a host listed as `cisco_xe`, that runs classic Cisco IOS now gets the classic Cisco IOS steps. Before, it was sent the IOS-XE install workflow, which cannot work there.

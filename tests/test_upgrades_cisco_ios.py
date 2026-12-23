@@ -1304,6 +1304,8 @@ def test_campaign_runs_every_step_on_a_switch_a_stack_and_a_router(live: Live) -
         rows = live.run(phase)
         assert {row[status] for row in rows.values()} == {"completed"}, [r["error_message"] for r in rows.values()]
         assert_read_only(rig)
+        # What the Activate dialog says will reload.
+        assert [rows[ip]["stack_members"] for ip in live.boxes] == [1, 2, 1]
     assert rig.copies == 3
     assert {row["transfer_status"] for row in live.run("verify_prestage").values()} == {"completed"}
 
@@ -1322,6 +1324,31 @@ def test_campaign_runs_every_step_on_a_switch_a_stack_and_a_router(live: Live) -
     assert_read_only(rig)
     assert not any(command.startswith("install") for command in sent)
     assert any("it runs Cisco IOS - using the steps for that platform" in message for message in live.said)
+
+
+@pytest.mark.parametrize("phase", ["prestage", "transfer", "verify_prestage", "activate", "verify"])
+def test_every_step_stores_the_stack_size_it_read(live: Live, phase: str) -> None:
+    """A device starts as not read (0, as a row from before the column), and a
+    member added or removed since the last read shows after the next step."""
+    rig = live.rig
+    live.boxes["192.0.2.21"] = Box(rig, members=2)
+    live.create({"2960X": ios.NEW_TAR}, ad_hoc_ips=["192.0.2.21"])
+    [row] = live.rows().values()
+    assert row["stack_members"] == 0
+    live.run(phase)
+    campaign = live.admin.get(f"/api/upgrades/campaigns/{live.id}").json()
+    assert [device["stack_members"] for device in campaign["devices"]] == [2]
+
+    live.boxes["192.0.2.21"] = Box(rig, members=3)
+    [row] = live.run(phase).values()
+    assert row["stack_members"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_platform_without_a_count_clears_the_earlier_one(rig: Rig) -> None:
+    """A classic stack replaced by an IOS XE switch at the same address."""
+    await upgrades._record_detected(5, "C9300-48P", "17.9.4", None)
+    assert rig.updates == {"stack_members": 0, "model": "C9300-48P", "current_version": "17.9.4"}
 
 
 @pytest.mark.parametrize("lost", [False, True])

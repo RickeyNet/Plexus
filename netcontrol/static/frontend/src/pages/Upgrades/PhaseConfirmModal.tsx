@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 
 import {
+  type UpgradeDevice,
   type UpgradePhase,
   useExecuteUpgradePhase,
 } from '@/api/upgrades';
@@ -9,7 +10,7 @@ import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { toLocalInputValue } from '@/lib/datetime';
 
-import { phaseLabel } from './helpers';
+import { phaseLabel, stackReloads } from './helpers';
 
 interface Props {
   campaignId: number;
@@ -17,6 +18,8 @@ interface Props {
   schedule: boolean;
   selectedDeviceIds: number[];
   explicitDeviceIds?: number[];
+  /** The campaign's devices, to name the stacks that reload; none for a UPS campaign. */
+  devices: UpgradeDevice[];
   onClose: () => void;
 }
 
@@ -34,6 +37,7 @@ export function PhaseConfirmModal({
   schedule,
   selectedDeviceIds,
   explicitDeviceIds,
+  devices,
   onClose,
 }: Props) {
   const execute = useExecuteUpgradePhase();
@@ -61,6 +65,7 @@ export function PhaseConfirmModal({
   const label = phaseLabel(phase);
   const isActivate = phase === 'activate';
   const isCpld = phase === 'cpld';
+  const { stacks, unread } = stackReloads(isActivate ? devices : [], deviceIds);
   const title = schedule
     ? 'Schedule Reload (Activate)'
     : phase === 'verify'
@@ -161,6 +166,23 @@ export function PhaseConfirmModal({
     >
       <form id={formId} onSubmit={handleSubmit}>
         <p style={{ margin: '0 0 0.75rem', opacity: 0.85 }}>{body}</p>
+        {stacks.length > 0 && (
+          <>
+            <p style={{ margin: '0 0 0.25rem' }}>All members of a stack reload together:</p>
+            <ul style={{ margin: '0 0 0.75rem', paddingLeft: '1.25rem' }}>
+              {stacks.map((s) => (
+                <li key={s.id}>
+                  <strong>{s.name}</strong>: all {s.members} members will reload
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {unread > 0 && (
+          <p style={{ margin: '0 0 0.75rem', opacity: 0.85 }}>
+            {`The stack size of ${unread} device(s) has not been read yet. If one is a stack, all of its members reload. Check status reads the size of a Cisco IOS stack.`}
+          </p>
+        )}
         {schedule && (
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-run-at`}>Run At ({timezone})</label>
