@@ -44,6 +44,7 @@ import {
   cloudsToMerakiForm,
   emptyForm,
   endOwners,
+  listedEndPatch,
   endPatch,
   isListQuery,
   isTraceRow,
@@ -134,10 +135,10 @@ export function Reachability() {
   }
 
   function setEnd(side: SweepEnd, value: string) {
-    // A picked suggestion stands for its whole subnet, at its owner.
-    const exact = subnets.find((s) => subnetOptionLabel(s) === value.trim());
-    update(endPatch(side, exact ? exact.cidr : value, exact));
-    setPicked((p) => ({ ...p, [side]: exact ? subnetKey(exact) : '' }));
+    // A picked suggestion stands for its whole subnet, at its owner; look-alikes are chosen among in "is at".
+    const end = listedEndPatch(side, value, subnets);
+    update(end.patch);
+    setPicked((p) => ({ ...p, [side]: end.picked }));
   }
 
   // A host picked from those offered for the name being typed: its address, at its owner.

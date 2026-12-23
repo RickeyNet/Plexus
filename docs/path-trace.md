@@ -1675,7 +1675,9 @@ of every branch cannot reach a file server on `tcp/445`.
 
 Enter a **Destination** (an IP address or network; the suggestions are the
 collected subnets, and a picked suggestion stands for its whole subnet at its
-owner) and the **Traffic** (the [Traffic box](#the-traffic-box) syntax:
+owner; when two sources list a subnet with the same range, site name and
+subnet name, **Destination is at** or **Source is at** asks which one you
+mean) and the **Traffic** (the [Traffic box](#the-traffic-box) syntax:
 `tcp/445`, `udp 53`, `icmp`, or empty for any traffic), narrow the source
 networks with the filters below, and press **Run**. Plexus traces the flow
 from every network the filters keep to the destination, exactly as a Path
