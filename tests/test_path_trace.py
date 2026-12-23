@@ -3495,30 +3495,41 @@ def _as_collected(server: dict) -> dict:
     return server
 
 
-def _viewer_function(html: str, name: str) -> str:
-    """The body of the exported viewer's function ``name``."""
-    import re
+def _viewer_asks(html: str, tmp_path, steps: list[dict]) -> list[dict]:
+    """The trace requests the exported file's own scripts hand its path
+    tracer when a person does ``steps`` in Path Mode: the scripts are run by
+    Node against a stand-in page (``tests/viewer_harness.js``)."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
 
-    found = re.search(rf"\n  function {name}\([^)]*\) \{{\n(.*?)\n  \}}\n", html, re.S)
-    assert found is not None, name
-    return found.group(1)
-
-
-def _viewer_requests(html: str) -> list[dict[str, str]]:
-    """Each request the viewer's ``traceRequest`` builds: the viewer's own
-    expression by the field it is sent as."""
-    import re
-
-    literals = re.findall(r"return \{(.*?)\};", _viewer_function(html, "traceRequest"), re.S)
-    return [dict(re.findall(r"(\w+): ([^,]+?)\s*(?:,|$)", " ".join(text.split()))) for text in literals]
+    node = shutil.which("node")
+    if node is None:
+        if os.environ.get("CI"):
+            pytest.fail("Node.js is needed to run the exported viewer's scripts")
+        pytest.skip("Node.js is not installed; the exported viewer's scripts were not run")
+    page = tmp_path / "exported.html"
+    page.write_text(html, encoding="utf-8")
+    harness = Path(__file__).with_name("viewer_harness.js")
+    ran = subprocess.run(  # noqa: S603 - a fixed command on files this test wrote
+        [node, str(harness), str(page), json.dumps(steps)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stderr
+    return json.loads(ran.stdout)
 
 
 def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch):
     """A subnet picked in the exported file is traced with its owner node
-    and the user typed, as the page asks ``GET /api/topology/path``."""
+    and the user typed, as the page asks ``GET /api/topology/path``. The
+    file's scripts are run, so the requests are the ones it really sends."""
     import inspect
     import ipaddress
-    import json
     import re
 
     from netcontrol.integrations.pathtrace import offline
@@ -3528,24 +3539,6 @@ def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch
     response = api.get("/api/topology/export.html")
     exported, html = _export_data(response), response.text
 
-    # What the viewer sends: the node of each pick and the user, under the
-    # names the file's tracer reads.
-    to_app, to_subnet = _viewer_requests(html)
-    ends = {"source": "pickEnd(from)", "source_node": "from.n.id", "source_user": "user"}
-    flow = {"protocol": "t.protocol", "port": "t.port"}
-    assert to_app == {**ends, **flow, "destination_app": "to.app"}
-    assert to_subnet == {**ends, **flow, "destination": "pickEnd(to)", "destination_node": "to.n.id"}
-    read = set(re.findall(r'asked\.get\("(\w+)"\)', inspect.getsource(offline.open_session)))
-    assert set(to_app) | set(to_subnet) == read
-    # A subnet pick's node is the subnet's owner; the user is the source's
-    # only (the other way is a new connection, traced with no user).
-    assert "n: nodeById[s.node_id], subnet: s," in _viewer_function(html, "addSubnetPick")
-    leg = _viewer_function(html, "requestLeg")
-    assert "askTracer(traceRequest(from, to, t, t.user))" in leg and "askTracer(traceRequest(to, from, t, ''))" in leg
-    assert "run(JSON.stringify(msg.request))" in html
-
-    # The same request, built from the subnets the file lists, gives what
-    # the server gives the page.
     def owned(address: str) -> dict:
         inside = [
             s
@@ -3556,26 +3549,73 @@ def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch
 
     branch, hq = owned("10.2.10.5"), owned("10.0.10.20")
     assert {branch["node_id"], hq["node_id"]} <= {n["id"] for n in exported["nodes"]}
+
+    # In the file: the traffic and the user are typed, the branch subnet is
+    # picked from the list, an address at HQ and an internet application are
+    # typed. Every pair of picks is a leg: asked both ways, the way back
+    # with no user (it is a new connection); to an application one way only.
+    listed = f"{branch['cidr']} - {branch.get('site_name') or 'VPN peer'} - {branch['name']}"
+    asked = _viewer_asks(
+        html,
+        tmp_path,
+        [
+            {"set": {"p-proto": "tcp", "p-port": "443", "p-user": " alice@example.com "}},
+            {"pick": listed},
+            {"enter": "10.0.10.20"},
+            {"enter": "video.example.com"},
+        ],
+    )
+    flow = {"protocol": "tcp", "port": 443}
+    there = {"source": branch["cidr"], "source_node": branch["node_id"]}
+    back = {"source": "10.0.10.20", "source_node": hq["node_id"]}
+    assert asked == [
+        {
+            **there,
+            "destination": "10.0.10.20",
+            "destination_node": hq["node_id"],
+            **flow,
+            "source_user": "alice@example.com",
+        },
+        {**back, "destination": branch["cidr"], "destination_node": branch["node_id"], **flow, "source_user": ""},
+        {**there, "destination_app": "video.example.com", **flow, "source_user": "alice@example.com"},
+        {**back, "destination_app": "video.example.com", **flow, "source_user": "alice@example.com"},
+    ]
+    # Every name sent is one the file's tracer reads, and it is handed the
+    # request as sent.
+    read = set(re.findall(r'asked\.get\("(\w+)"\)', inspect.getsource(offline.open_session)))
+    assert {name for request in asked for name in request} == read
+    assert "run(JSON.stringify(msg.request))" in html
+    # With no user typed a leg traced one way is not asked the other way
+    # round again, and nothing is asked as a user.
+    plain = _viewer_asks(
+        html,
+        tmp_path,
+        [
+            {"set": {"p-proto": "tcp", "p-port": "443"}},
+            {"enter": "10.0.10.20"},
+            {"pick": listed},
+            {"enter": "10.0.10.20"},
+        ],
+    )
+    assert plain == [
+        {**back, "destination": branch["cidr"], "destination_node": branch["node_id"], **flow, "source_user": ""},
+        {**there, "destination": "10.0.10.20", "destination_node": hq["node_id"], **flow, "source_user": ""},
+    ]
+
+    # The requests the file sent give, from the data it carries, what the
+    # server gives the page.
     inputs = json.loads(_unpack(html, "tracer-inputs"))
     node_ids, edge_ids = set(inputs["export"]["nodes"]), inputs["export"]["edges"]
     path = tmp_path / "inputs.json"
     path.write_text(json.dumps(inputs), encoding="utf-8")
     run = offline.open_session(str(path))
-    for first, second, user in ((branch, hq, "alice@example.com"), (hq, branch, "")):
-        asked = {
-            "source": first["cidr"],
-            "destination": second["cidr"],
-            "source_node": first["node_id"],
-            "destination_node": second["node_id"],
-            "protocol": "tcp",
-            "port": 443,
-            "source_user": user,
-        }
-        mine = json.loads(run(json.dumps(asked)))
+    for request in asked[:2]:
+        mine = json.loads(run(json.dumps(request)))
         assert mine["applies"] is True, mine["summary"]
-        assert mine["source"]["node"] == first["node_id"] and mine["destination"]["node"] == second["node_id"]
-        assert mine.get("source_user") == (user or None)
-        served = api.get("/api/topology/path", params={k: v for k, v in asked.items() if v != ""})
+        assert mine["source"]["node"] == request["source_node"]
+        assert mine["destination"]["node"] == request["destination_node"]
+        assert mine.get("source_user") == (request["source_user"] or None)
+        served = api.get("/api/topology/path", params={k: v for k, v in request.items() if v != ""})
         assert served.status_code == 200, served.text
         assert mine == offline.export_trace(_as_collected(served.json()), node_ids, edge_ids)
 
