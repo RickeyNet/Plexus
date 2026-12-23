@@ -18,9 +18,9 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
 1. A user-visible change adds one bullet at the top of `## Unreleased` in
    `CHANGELOG.md`. A change only to CI, tests, refactors or dependency bumps
    usually gets none; add one when operators notice it. Never edit an existing
-   bullet in the same change, since another branch might edit it too:
-   `.gitattributes` merges `CHANGELOG.md` with `merge=union`, which keeps both
-   versions of a line and reports no conflict.
+   bullet in the same change: `merge=union` (`.gitattributes`) has a local
+   merge keep both versions of a line. GitHub ignores it: a pull request
+   still conflicts; merge the base in locally.
 2. One line per bullet. Use a prefix in use: `- Fixed:`, `- Security:`,
    `- Upgrade guidance:`, `- Docs:`, `- Performance:`, or the area
    (`- Monitoring:`, `- IPAM:`, `- Jobs:`, `- Dashboard:`, `- Settings:`).
