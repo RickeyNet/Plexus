@@ -3001,7 +3001,7 @@ def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn
     from netcontrol.integrations.pathtrace.sweep import iter_pairs, run, run_matrix
 
     tracer = _cato_user_tracer()
-    lee = "meraki:3:cato:user:9004"
+    lee, cloud = "meraki:3:cato:user:9004", "meraki:3:cato:cloud"
     assert tracer.user_place(" LEE.PARK@example.com ") == (lee, net("10.88.0.14"), 3)
     assert tracer.user_place("") is None and tracer.user_place("nobody@example.com") is None
 
@@ -3013,7 +3013,9 @@ def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn
     # Listed networks that hold the address but are not of Lee's source, with no owner on the map.
     foreign = {"org_ref": 7, "node_id": "", "cidr": "10.88.0.0/23", "name": "Other source", "kind": "range"}
     sourceless = {"org_ref": None, "node_id": "", "cidr": "10.88.0.0/22", "name": "No source", "kind": "range"}
-    rows = [madison, pool, other, foreign, sourceless]
+    # The same pool as the map lists it: owned by the Cato Cloud, of Lee's source.
+    owned = {"org_ref": 3, "node_id": "cato:cloud", "cidr": "10.88.0.0/25", "name": "Remote users", "kind": "pool"}
+    rows = [madison, pool, other, foreign, sourceless, owned]
 
     plain = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS)["rows"]}
     as_lee = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS, source_user="Lee Park")["rows"]}
@@ -3024,6 +3026,11 @@ def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn
     by_node = tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user="Lee Park")
     assert as_lee["10.88.0.0/24"]["verdict"] == by_node["verdict"]
     assert as_lee["10.88.0.0/24"]["summary"] == by_node["summary"]
+
+    # So does the pool row the Cato Cloud owns: its owner is passed over for the user.
+    assert plain["10.88.0.0/25"]["source_node"] == cloud and plain["10.88.0.0/25"]["node_label"] == "Cato Cloud"
+    assert as_lee["10.88.0.0/25"]["source_node"] == lee and as_lee["10.88.0.0/25"]["node_label"] == "Lee Park"
+    assert as_lee["10.88.0.0/25"]["summary"] == by_node["summary"]
 
     # The other rows are traced from their own network, as with no user: not moved to Lee.
     for cidr in ("10.60.20.0/24", "10.88.0.0/16", "10.88.0.0/23", "10.88.0.0/22"):
