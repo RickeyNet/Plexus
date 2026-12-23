@@ -733,16 +733,12 @@ def test_juniper_junos_upgrade_is_single_phase() -> None:
 
 
 def test_juniper_junos_activate_uses_single_combined_command() -> None:
-    # The Junos activate is a single command that validates, adds, and
-    # reboots in one shot.  ``no-validate`` is critical for non-
-    # interactive execution (without it Junos prompts for cross-platform
-    # validation confirmation and blocks the SSH session); the inline
-    # ``reboot`` keyword skips a second "reboot the system?" prompt.
-    # Both keywords being present is a regression guard - drop either
-    # and every Junos upgrade hangs at a prompt.
+    # One command validates (the device's default), installs and reboots, so
+    # no installed package is left waiting for some later reboot. The other
+    # forms are in tests/test_upgrade_driver_juniper_junos.py.
     drv = get_driver("juniper_junos")
     cmds = drv.upgrade_activate_commands("/var/tmp/jinstall-host-arm-22.4R3.tgz")
-    assert cmds == ["request system software add /var/tmp/jinstall-host-arm-22.4R3.tgz no-validate reboot"]
+    assert cmds == ["request system software add /var/tmp/jinstall-host-arm-22.4R3.tgz reboot"]
 
 
 def test_juniper_junos_commit_is_no_op() -> None:

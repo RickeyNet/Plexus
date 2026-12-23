@@ -611,6 +611,7 @@ JUNIPER_JUNOS = ShowCommands(
         "show system alarms",
         "show system processes",
         "show system storage",
+        "show system snapshot",
         "show interfaces",
         "show lldp neighbors",
         "show route",

@@ -34,6 +34,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
 from netcontrol.drivers.cisco_xe import parse_stack_members
+from netcontrol.drivers.juniper_junos import (
+    MEMBER_PRESENT,
+    chassis_environment,
+    fpc_states,
+    virtual_chassis_members,
+)
 from netcontrol.drivers.show_commands import JUNIPER_JUNOS, command_rejected
 from netcontrol.integrations.pathtrace.inventory import parse_route_table
 from netcontrol.integrations.pathtrace.route_tables import route_entry
@@ -918,47 +924,6 @@ def _junos_port_channels(text: str) -> dict[str, str]:
     return items
 
 
-_JUNOS_FPC = re.compile(r"^\s*(?P<slot>\d+)\s+(?P<state>Online|Offline|Onlining|Offlining|Present|Fault|Check)\b")
-
-
-def _junos_modules(text: str) -> dict[str, str]:
-    """The state of each filled slot of ``show chassis fpc``; temperatures and
-    utilisation are left out."""
-    return {f"fpc {m['slot']}": m["state"] for line in text.splitlines() if (m := _JUNOS_FPC.match(line))}
-
-
-_JUNOS_VC_MEMBER = re.compile(r"^\s*(?P<member>\d+)\s+\(FPC\s+\d+\)\s+(?P<status>\S+)(?P<rest>.*)$")
-_JUNOS_VC_ROLE = re.compile(r"\b(Primary|Master|Backup|Linecard)\b")
-_PRESENT = "Prsnt"
-
-
-def _junos_stack(text: str) -> dict[str, str]:
-    """The members of ``show virtual-chassis``: status and role."""
-    items: dict[str, str] = {}
-    for line in text.splitlines():
-        found = _JUNOS_VC_MEMBER.match(line)
-        if found:
-            role = _JUNOS_VC_ROLE.search(found["rest"])
-            items[f"member {found['member']}"] = f"{found['status']} {role[1] if role else '-'}"
-    return items
-
-
-def _junos_environment(text: str) -> dict[str, str]:
-    """The power supplies and fans of ``show chassis environment``: a status
-    each. The class is printed on the first line of its group only."""
-    items: dict[str, str] = {}
-    kind = ""
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        if not line[0].isspace():
-            kind, _, line = line.partition(" ")
-        columns = re.split(r"\s{2,}", line.strip())
-        if kind in ("Power", "Fans") and len(columns) >= 2:
-            items[columns[0]] = columns[1].lower()
-    return items
-
-
 def _junos_lldp(text: str) -> dict[str, str]:
     """The neighbor's system name (its chassis ID when it sends none) and port
     for each local port of ``show lldp neighbors``."""
@@ -1050,9 +1015,9 @@ _JUNOS_TABLE_READERS = {
     "stp": _junos_stp,
     "trunks": _junos_trunks,
     "port_channels": _junos_port_channels,
-    "modules": _junos_modules,
-    "stack": _junos_stack,
-    "environment": _junos_environment,
+    "modules": fpc_states,
+    "stack": virtual_chassis_members,
+    "environment": chassis_environment,
     "cdp_lldp": _junos_lldp,
     "fhrp": _junos_vrrp,
     "vlans": _junos_vlans,
@@ -1168,8 +1133,8 @@ def _stack_worse(before: str, after: str | None) -> bool:
     peer that is no longer ``STANDBY HOT`` (``STANDBY COLD`` is still
     syncing). A Junos member was present and is not; a change of role is no
     loss."""
-    if before.split()[0] == _PRESENT:
-        return after is None or after.split()[0] != _PRESENT
+    if before.split()[0] == MEMBER_PRESENT:
+        return after is None or after.split()[0] != MEMBER_PRESENT
     if " " in before and before.split()[0].islower():  # "sso STANDBY HOT"
         mode, _, peer = before.partition(" ")
         if after is None:

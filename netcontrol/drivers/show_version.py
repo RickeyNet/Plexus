@@ -145,6 +145,17 @@ def _first(patterns: tuple[re.Pattern[str], ...], text: str) -> str | None:
     return None
 
 
+def software_versions(output: str | None) -> list[str]:
+    """Every software version the output shows, one per member on a stack
+    that prints them all (Junos), in order."""
+    text = output or ""
+    for pattern in _VERSION_PATTERNS.get(classify_show_version_os(text) or "", ()):
+        found = [match.group(1).strip() for match in pattern.finditer(text)]
+        if found:
+            return found
+    return []
+
+
 def _serial(os_type: str | None, text: str) -> str | None:
     if os_type:
         try:
