@@ -3291,12 +3291,104 @@ def test_api_html_export_carries_the_path_tracer(api, tmp_path, monkeypatch):
     assert mine["verdict"] == "allowed"
     # The server adds what it has measured (routes/path_details.py); a file never carries it.
     assert "access" not in mine["source"] and "Interface utilization" not in str(mine["notes"])
+    assert all(server[end]["access"]["text"] for end in ("source", "destination"))
+    assert json.loads(json.dumps(mine)) == offline.export_trace(_as_collected(server), node_ids, edge_ids)
+
+
+def _as_collected(server: dict) -> dict:
+    """A trace of ``GET /api/topology/path`` without what the server measured
+    (routes/path_details.py), which an exported file never carries."""
     for end in ("source", "destination"):
-        assert server[end].pop("access")["text"]
+        server[end].pop("access", None)
     for hop in [*server["request"]["hops"], *server["reply"]["hops"]]:
         hop.pop("interfaces", None)
     server["notes"] = [n for n in server["notes"] if not n.startswith("Interface utilization")]
-    assert json.loads(json.dumps(mine)) == offline.export_trace(server, node_ids, edge_ids)
+    return server
+
+
+def _viewer_function(html: str, name: str) -> str:
+    """The body of the exported viewer's function ``name``."""
+    import re
+
+    found = re.search(rf"\n  function {name}\([^)]*\) \{{\n(.*?)\n  \}}\n", html, re.S)
+    assert found is not None, name
+    return found.group(1)
+
+
+def _viewer_requests(html: str) -> list[dict[str, str]]:
+    """Each request the viewer's ``traceRequest`` builds: the viewer's own
+    expression by the field it is sent as."""
+    import re
+
+    literals = re.findall(r"return \{(.*?)\};", _viewer_function(html, "traceRequest"), re.S)
+    return [dict(re.findall(r"(\w+): ([^,]+?)\s*(?:,|$)", " ".join(text.split()))) for text in literals]
+
+
+def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch):
+    """A subnet picked in the exported file is traced with its owner node
+    and the user typed, as the page asks ``GET /api/topology/path``."""
+    import inspect
+    import ipaddress
+    import json
+    import re
+
+    from netcontrol.integrations.pathtrace import offline
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    assert api.post("/api/sources/sample").status_code == 201
+    response = api.get("/api/topology/export.html")
+    exported, html = _export_data(response), response.text
+
+    # What the viewer sends: the node of each pick and the user, under the
+    # names the file's tracer reads.
+    to_app, to_subnet = _viewer_requests(html)
+    ends = {"source": "pickEnd(from)", "source_node": "from.n.id", "source_user": "user"}
+    flow = {"protocol": "t.protocol", "port": "t.port"}
+    assert to_app == {**ends, **flow, "destination_app": "to.app"}
+    assert to_subnet == {**ends, **flow, "destination": "pickEnd(to)", "destination_node": "to.n.id"}
+    read = set(re.findall(r'asked\.get\("(\w+)"\)', inspect.getsource(offline.open_session)))
+    assert set(to_app) | set(to_subnet) == read
+    # A subnet pick's node is the subnet's owner; the user is the source's
+    # only (the other way is a new connection, traced with no user).
+    assert "n: nodeById[s.node_id], subnet: s," in _viewer_function(html, "addSubnetPick")
+    leg = _viewer_function(html, "requestLeg")
+    assert "askTracer(traceRequest(from, to, t, t.user))" in leg and "askTracer(traceRequest(to, from, t, ''))" in leg
+    assert "run(JSON.stringify(msg.request))" in html
+
+    # The same request, built from the subnets the file lists, gives what
+    # the server gives the page.
+    def owned(address: str) -> dict:
+        inside = [
+            s
+            for s in exported["subnets"]
+            if ipaddress.ip_address(address) in ipaddress.ip_network(s["cidr"], strict=False)
+        ]
+        return max(inside, key=lambda s: ipaddress.ip_network(s["cidr"], strict=False).prefixlen)
+
+    branch, hq = owned("10.2.10.5"), owned("10.0.10.20")
+    assert {branch["node_id"], hq["node_id"]} <= {n["id"] for n in exported["nodes"]}
+    inputs = json.loads(_unpack(html, "tracer-inputs"))
+    node_ids, edge_ids = set(inputs["export"]["nodes"]), inputs["export"]["edges"]
+    path = tmp_path / "inputs.json"
+    path.write_text(json.dumps(inputs), encoding="utf-8")
+    run = offline.open_session(str(path))
+    for first, second, user in ((branch, hq, "alice@example.com"), (hq, branch, "")):
+        asked = {
+            "source": first["cidr"],
+            "destination": second["cidr"],
+            "source_node": first["node_id"],
+            "destination_node": second["node_id"],
+            "protocol": "tcp",
+            "port": 443,
+            "source_user": user,
+        }
+        mine = json.loads(run(json.dumps(asked)))
+        assert mine["applies"] is True, mine["summary"]
+        assert mine["source"]["node"] == first["node_id"] and mine["destination"]["node"] == second["node_id"]
+        assert mine.get("source_user") == (user or None)
+        served = api.get("/api/topology/path", params={k: v for k, v in asked.items() if v != ""})
+        assert served.status_code == 200, served.text
+        assert mine == offline.export_trace(_as_collected(served.json()), node_ids, edge_ids)
 
 
 def test_api_html_export_without_the_path_tracer(api, tmp_path, monkeypatch):
