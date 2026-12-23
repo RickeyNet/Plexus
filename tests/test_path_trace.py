@@ -2099,13 +2099,90 @@ def test_cato_split_tunnel_note_is_only_for_a_pool_source_with_no_user_named():
     named = tracer.trace("10.88.0.99", "10.77.128.5", source_user="Sam Okafor", **_HTTPS)
     assert _labels(named["request"])[0] == "Sam Okafor" and _split_notes(named["request"]) == []
     stranger = tracer.trace("10.88.0.99", "10.77.128.5", source_user="Robin Vale", **_HTTPS)
-    assert _labels(stranger["request"])[0] == "Cato Cloud" and _split_notes(stranger["request"]) == []
+    assert _labels(stranger["request"])[0] == "Cato Cloud" and len(_split_notes(stranger["request"])) == 1
     # A site's address through the Cato Cloud is not a remote user's.
     site = tracer.trace("10.50.10.20", "10.77.128.5", **_HTTPS)
     assert "Cato Cloud" in _labels(site["request"]) and _split_notes(site["request"]) == []
     # The Cato Cloud picked for an address outside every pool.
     picked = tracer.trace("192.0.2.9", "10.77.128.5", source_node=f"meraki:3:{CATO_CLOUD_NODE_ID}", **_HTTPS)
     assert _split_notes(picked["request"]) == []
+
+
+def test_cato_pool_with_its_cato_cloud_picked_starts_at_the_one_connected_user_named():
+    # Path Mode and the exported file always send the pool's owner as the source device.
+    tracer = _cato_pool_tracer()
+    cloud = f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    plain = tracer.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, **_HTTPS)
+    assert _labels(plain["request"])[0] == "Cato Cloud"
+    sam = tracer.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
+    assert _labels(sam["request"])[0] == "Sam Okafor" and _split_notes(sam["request"]) == []
+    assert sam["source"]["address"] == "10.88.0.12"
+    assert any("the trace starts at that user's VPN address, 10.88.0.12." in note for note in sam["notes"])
+    # The same trace as with no source device: Sam's own Split Tunnel routes decide it.
+    by_name = tracer.trace("10.88.0.0/16", "10.77.128.5", source_user="Sam Okafor", **_HTTPS)
+    assert _labels(sam["request"]) == _labels(by_name["request"]) and sam["verdict"] == by_name["verdict"]
+    assert _labels(sam["request"]) != _labels(plain["request"])
+
+    # A user of another Cato source is not one of this Cato Cloud's.
+    assert tracer._user_start("sam okafor", "Sam Okafor", net("10.88.0.0/16"), {7})[1] is None
+
+
+def test_cato_pool_keeps_the_split_tunnel_note_when_the_user_named_is_not_one_connected_user():
+    tracer = _cato_pool_tracer()
+    cloud = f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    for picked in ({"source_node": cloud}, {}):
+        robin = tracer.trace("10.88.0.0/16", "10.77.128.5", source_user="Robin Vale", **picked, **_HTTPS)
+        assert _labels(robin["request"])[0] == "Cato Cloud"
+        [(hop, status, text)] = _split_notes(robin["request"])
+        assert (hop, status) == (0, "unknown")
+        assert text.startswith(
+            "10.88.0.0/16 is a remote user address pool and the trace is not from the device of one connected "
+            "remote user named robin vale, so the trace starts at Cato Cloud as if the flow were sent to Cato."
+        )
+        assert "instead: Sam direct to the lab (Sam Okafor: an exception)," in text
+        assert text.endswith("it is decided when exactly one connected remote user has that name.")
+        assert robin["verdict"] != "allowed" and _split_notes(robin["reply"]) == []
+        assert any(note.startswith("No connected remote user is named Robin Vale:") for note in robin["notes"])
+
+    # Several connected users with the name: the trace stays on the Cato Cloud, with the item.
+    raw = build_cato_sample_raw()
+    snapshot = build_cato_snapshot(raw)
+    users = [n for n in snapshot["nodes"] if n.get("kind") == "user" and isinstance(n.get("user_keys"), list)]
+    sam_node = next(n for n in users if n.get("label") == "Sam Okafor")
+    twin = next(n for n in users if n is not sam_node)
+    twin["user_keys"] = list(sam_node["user_keys"])
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    twins = _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
+    both = twins.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
+    assert _labels(both["request"])[0] == "Cato Cloud" and len(_split_notes(both["request"])) == 1
+    assert any(note.startswith("Several connected remote users are named Sam Okafor") for note in both["notes"])
+
+
+def test_sweep_pool_row_as_a_user_not_connected_is_not_allowed_where_a_rule_could_send_it_direct():
+    from netcontrol.integrations.pathtrace.sweep import run
+
+    tracer = _cato_pool_tracer()
+    cloud = f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    pool = {"org_ref": 3, "node_id": CATO_CLOUD_NODE_ID, "cidr": "10.88.0.0/16", "name": "Remote users", "kind": "pool"}
+    [row] = run(tracer, [pool], "10.77.128.5", **_HTTPS, source_user="Robin Vale")["rows"]
+    assert row["source_node"] == cloud and row["verdict"] != "allowed"
+    # The sweep's own trace: the source is kept in place, and the item is still there.
+    kept = tracer.trace(
+        "10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Robin Vale", place_user=False, **_HTTPS
+    )
+    assert len(_split_notes(kept["request"])) == 1 and kept["verdict"] == row["verdict"]
+
+
+def test_a_picked_device_that_is_not_the_pools_cato_cloud_is_never_replaced_by_the_user_named():
+    tracer = _cato_pool_tracer()
+    site = _MADISON_TO_HQ["source_node"]
+    for source in ("10.60.20.5", "10.88.0.99", "10.88.0.0/16"):
+        plain = tracer.trace(source, "10.77.128.5", source_node=site, **_HTTPS)
+        named = tracer.trace(source, "10.77.128.5", source_node=site, source_user="Sam Okafor", **_HTTPS)
+        assert named["source"]["node"] == plain["source"]["node"] == site
+        assert _labels(named["request"])[0] == _labels(plain["request"])[0] != "Sam Okafor"
+        assert _split_notes(named["request"]) == [] and not any("remote user" in n for n in named["notes"])
 
 
 def test_cato_split_tunnel_note_names_a_user_file_and_an_unknown_action_and_counts_past_five():

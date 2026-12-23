@@ -1080,8 +1080,18 @@ path with addresses only) also starts at the user,
 when the name, e-mail or id is that of exactly one remote user connected
 with the Cato Client now. The first hop is then the user's own device, so
 its [Split Tunnel](cato-topology.md) routes decide whether the flow goes to
-Cato at all. In Path Mode the source is always a pick with its device, so
-the user's name does not move it there.
+Cato at all.
+
+A source device that was picked is kept, with one exception. In Path Mode
+(and in the exported topology file) the source is always a pick with its
+device, and for a Cato remote user address pool that device is the **Cato
+Cloud**, which holds no user's Split Tunnel routes. So a trace from a pool
+address or a whole pool with the pool's Cato Cloud as its source device
+also starts at the user, when the name is that of exactly one connected
+remote user of that same Cato source. Any other picked device (a site's
+Socket, a firewall, a switch) is never replaced by the user's name. When
+no connected user, or several, have the name, the trace stays on the Cato
+Cloud and says so in a note; see the next part for what it then shows.
 
 #### A pool address with no user named
 
@@ -1089,7 +1099,12 @@ A trace from a Cato remote user address pool (the Cato Cloud's **VPN
 address pools**), or from an address in one that no connected user holds,
 starts at the **Cato Cloud**: there is no device whose Split Tunnel routes
 it could follow, so the trace goes on as if the flow were sent to Cato.
-When no user is named and an enabled Split Tunnel rule could send the
+The same holds when a user is named but the trace still starts at the Cato
+Cloud: no connected remote user has the name, several have it, the one
+user's VPN address is not one the trace can use, or the source is a pool
+row of a [Reachability sweep](#user-name) that does not hold that user's
+VPN address.
+When an enabled Split Tunnel rule could send the
 destination out of the user's device directly instead, the Cato Cloud hop
 of the request has a *not decided* route item, **Split Tunnel policy**,
 that names each such rule with who it applies to and why:
@@ -1107,11 +1122,15 @@ that names each such rule with who it applies to and why:
 
 The item lists five rules and counts the rest. It makes the request *not
 decided*: which rule applies depends on the user, so name the user (or
-pick the user's device in Path Mode) to decide it. There is no item when
+pick the user's device in Path Mode) to decide it. With a user named the
+item says the trace is not from the device of one connected remote user
+with that name, and it is decided once exactly one such user is
+connected. There is no item when
 no rule could apply, when the policy is disabled or has no enabled rule,
 when the policy was not collected (the hop lists **Split Tunnel policy**
-among what was not collected), when a user is named, when the source is
-not in a pool of the account, or in the replies. Nor is there one on a
+among what was not collected), when the trace starts at a user's own
+device, when the source is not in a pool of the account, or in the
+replies. Nor is there one on a
 Cato Cloud hop the trace reaches later: when a user's rule sends the flow
 out of the device directly and the
 [local address](#a-remote-users-direct-traffic) the client table gives the

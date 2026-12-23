@@ -1147,9 +1147,14 @@ class Tracer:
         address = net(node.get("ip"))
         return None if address is None else (gid, address, org_ref)
 
-    def _user_start(self, user: str, shown: str, src: Network) -> tuple[Network, Any, str]:
+    def _user_start(
+        self, user: str, shown: str, src: Network, sources: set[int] | None = None
+    ) -> tuple[Network, Any, str]:
         """Where a trace asked about ``user`` (an ``apps.user_key``; ``shown``
-        as typed) with no source node starts: ``(source, node, note)``.
+        as typed) starts when it has no source node, or when the node picked
+        is the owner of a remote user address pool that holds ``src`` (the
+        Cato Cloud; ``sources`` are then that node's sources, and only their
+        users count): ``(source, node, note)``.
 
         The connected remote users are the snapshot nodes of kind ``user``
         that carry ``user_keys`` (the Cato normaliser's ``_user_keys``: id,
@@ -1162,7 +1167,7 @@ class Tracer:
         ``user_keys`` (an older snapshot) cannot say who is connected, so
         no user found there adds no note."""
         users, listed, unkeyed = self._connected_users(user)
-        found = {gid: node for gid, (_, node) in users.items()}
+        found = {gid: node for gid, (org_ref, node) in users.items() if sources is None or org_ref in sources}
         by_address = f"the trace starts where {show(src)} is collected, not at a user."
         if len(found) > 1:
             each = [self.label(g) + (f" ({n['ip']})" if n.get("ip") else "") for g, n in found.items()]
@@ -1184,12 +1189,14 @@ class Tracer:
 
     def _split_tunnel_note(self, gid: Any, org_ref: int | None, block: dict, flow: Flow, items: list[dict]) -> None:
         """On the node that carries the account's Split Tunnel policy (the
-        Cato Cloud's ``split_tunnel`` list), where a request with no user
-        named starts from a remote user address pool of that node: an
-        unknown route item naming the enabled rules that could send the
-        destination out of the user's device directly, so the flow may never
-        enter Cato. A trace from a connected user starts at the user's own
-        node, whose routes are its rule, and gets no item here.
+        Cato Cloud's ``split_tunnel`` list), where a request starts from a
+        remote user address pool of that node: an unknown route item naming
+        the enabled rules that could send the destination out of the user's
+        device directly, so the flow may never enter Cato. A trace from a
+        connected user starts at the user's own node, whose routes are its
+        rule, and gets no item here. A user named does not decide it when
+        the trace still starts here: no connected user, or several, have the
+        name (``_user_start``), or the caller kept the source in place.
 
         A rule could when it routes all to Cato except ranges that overlap
         the destination, routes only ranges that do not hold all of it, has
@@ -1197,10 +1204,9 @@ class Tracer:
         hold the destination sends it to Cato whatever else it names), is a
         file the user uploads, or has an action Plexus does not know. No
         item when no rule could, when the list is empty (the policy is off)
-        or absent (not collected: the hop says so), or when a user is named:
-        the rules are then that user's to decide."""
+        or absent (not collected: the hop says so)."""
         rules = block.get("split_tunnel")
-        if flow.user or not isinstance(rules, list) or not rules:
+        if not isinstance(rules, list) or not rules:
             return
         pool = self._user_pool(gid, flow.src)
         if pool is None:
@@ -1234,11 +1240,16 @@ class Tracer:
         source = (
             "is a remote user address pool" if flow.src == pool else f"is in the remote user address pool {show(pool)}"
         )
+        if flow.user:
+            why = f"the trace is not from the device of one connected remote user named {flow.user}"
+            decide = "the user's device: it is decided when exactly one connected remote user has that name."
+        else:
+            why, decide = "no user is named", "the user: name the user to decide it."
         text = (
-            f"{show(flow.src)} {source} and no user is named, so the trace "
+            f"{show(flow.src)} {source} and {why}, so the trace "
             f"starts at {self.label(gid)} as if the flow were sent to Cato. A Split Tunnel rule could send "
             f"{_dst_text(flow)} out of the user's device directly instead: {listed}. Which rule applies depends on "
-            "the user: name the user to decide it."
+            f"{decide}"
         )
         items.append(item(ROUTE, UNKNOWN, "Split Tunnel policy", text))
 
@@ -1590,9 +1601,12 @@ class Tracer:
         addresses those users hold now, and a rule's user field (Panorama's
         ``source-user``) beside its addresses (``_source``); the result says
         who was asked about (``source_user``). The replies are not decided
-        by user. ``None`` or ``""`` asks about none. With no source node the
-        trace starts at that user's node when one is connected
-        (``_user_start``); ``place_user`` false leaves the source where it
+        by user. ``None`` or ``""`` asks about none. With no source node, or
+        with the owner of a remote user address pool that holds the source
+        picked (the Cato Cloud, which holds no user's Split Tunnel routes),
+        the trace starts at that user's node when one is connected
+        (``_user_start``; for a picked owner, one of that owner's sources).
+        Any other picked node is never replaced. ``place_user`` false leaves the source where it
         is collected, for a source that is not that user's, and the user
         still decides the rules.
 
@@ -1636,8 +1650,16 @@ class Tracer:
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
         user = trace_apps.user_key(source_user)
         user_note = ""
-        if user and place_user and source_node is None and source_home is None:
-            src, source_node, user_note = self._user_start(user, str(source_user).strip(), src)
+        if user and place_user and source_home is None:
+            shown = str(source_user).strip()
+            if source_node is None:
+                src, source_node, user_note = self._user_start(user, shown, src)
+            elif self._user_pool(source_node, src) is not None:
+                # The pool's owner was picked: the page always sends it for a pool.
+                sources = {org_ref for org_ref, _node_id, _provider in self.refs_of.get(source_node, [])}
+                at, node, user_note = self._user_start(user, shown, src, sources)
+                if node is not None:
+                    src, source_node = at, node
         flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 
         # A name that was looked up may be a server's own, not an internet
