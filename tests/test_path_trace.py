@@ -3806,6 +3806,49 @@ def test_api_html_export_viewer_asks_which_of_two_subnets_that_read_alike(api, t
     assert "|| subnetsLabelled(text).length) return [];" in script
 
 
+@pytest.mark.parametrize("name", ["Lab ", " "])
+def test_api_html_export_viewer_picks_a_subnet_whose_name_ends_in_a_space(api, tmp_path, monkeypatch, name):
+    """The typed text is trimmed, so the list entry is too: one such subnet
+    is picked by its entry, and two that read alike are both offered."""
+    import re
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    assert api.post("/api/sources/sample").status_code == 201
+    response = api.get("/api/topology/export.html")
+    exported, html = _export_data(response), response.text
+    first = next(s for s in exported["subnets"] if s["cidr"].startswith("10.2.10."))
+    hq = next(s for s in exported["subnets"] if s["cidr"].startswith("10.0.10."))
+    owners = {s["node_id"] for s in exported["subnets"]} & {n["id"] for n in exported["nodes"]}
+    other = sorted(owners - {first["node_id"], hq["node_id"]})[0]
+    spaced = {**first, "name": name}
+    rest = [s for s in exported["subnets"] if s is not first]
+
+    def page(*subnets: dict) -> str:
+        data = json.dumps({**exported, "subnets": [*rest, *subnets]}).replace("</", "<\\/")
+        return re.sub(
+            r'(<script type="application/json" id="topology-data">).*?(</script>)',
+            lambda m: m.group(1) + data + m.group(2),
+            html,
+            count=1,
+            flags=re.S,
+        )
+
+    label = f"{first['cidr']} - {first.get('site_name') or 'VPN peer'} - {name}"
+    start = {"enter": "10.0.10.20"}
+    # The entry as the subnet is named, and as the list offers it.
+    for listed in (label, label.strip()):
+        for how in ("pick", "enter"):
+            asked = _viewer_asks(page(spaced), tmp_path, [start, {how: listed}])
+            assert [r["destination_node"] for r in asked] == [first["node_id"], hq["node_id"]], (how, listed)
+            # A twin, with the space or without it, is asked about.
+            for twin in ({**spaced, "node_id": other}, {**spaced, "name": name.strip(), "node_id": other}):
+                alike = page(spaced, twin)
+                assert _viewer_asks(alike, tmp_path, [start, {how: listed}]) == []
+                for place, node in enumerate((first["node_id"], other)):
+                    asked = _viewer_asks(alike, tmp_path, [start, {how: listed}, {"click": place}])
+                    assert [r["destination_node"] for r in asked] == [node, hq["node_id"]], (how, listed, place)
+
+
 def test_api_html_export_without_the_path_tracer(api, tmp_path, monkeypatch):
     from netcontrol.integrations.meraki.html_export import EXPORT_CSP
 

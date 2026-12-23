@@ -1358,9 +1358,10 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   var allSubnets = (DATA.subnets || []).filter(function (s) { return nodeById[s.node_id]; });
   // Two sources may list a subnet with the same range, site name and subnet
   // name, so a label keeps every subnet it stands for (subnetsLabelled of the
-  // Topology page): the person is asked which one is meant.
+  // Topology page): the person is asked which one is meant. The label is
+  // trimmed as the typed text is, for a name that ends in a space.
   var subnets = [], subnetsByLabel = {}, subnetOptionsFilled = false;
-  function subnetLabel(s) { return s.cidr + ' - ' + (s.site_name || 'VPN peer') + ' - ' + s.name; }
+  function subnetLabel(s) { return (s.cidr + ' - ' + (s.site_name || 'VPN peer') + ' - ' + s.name).trim(); }
   function subnetsLabelled(text) {
     var wanted = text.trim();
     return Object.prototype.hasOwnProperty.call(subnetsByLabel, wanted) ? subnetsByLabel[wanted] : [];
