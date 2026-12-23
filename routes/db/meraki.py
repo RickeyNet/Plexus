@@ -615,13 +615,30 @@ async def get_meraki_client_stats() -> dict:
         await db.close()
 
 
+# auth_settings key: ``{"before": <UTC time>}``, the latest time up to which a
+# cleanup removed clients. What was seen before it is no longer known
+# (``routes.db.ipam.seen_days_kept``).
+CLIENTS_REMOVED_BEFORE = "meraki_clients_removed_before"
+
+
 async def cleanup_stale_meraki_clients(days: int = 30) -> int:
-    """Remove clients not seen in the given number of days."""
+    """Remove clients not seen in the given number of days, and record up to
+    when in the same transaction."""
     cutoff = (datetime.now(UTC) - timedelta(days=int(days))).strftime("%Y-%m-%d %H:%M:%S")
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute("DELETE FROM meraki_clients WHERE last_seen < ?", (cutoff,))
+        removed = cursor.rowcount or 0
+        if removed > 0:
+            # One fixed form, so the texts sort by time: a later cleanup that
+            # keeps more days does not bring the removed clients back.
+            await db.execute(
+                """INSERT INTO auth_settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+                   WHERE excluded.value > auth_settings.value""",
+                (CLIENTS_REMOVED_BEFORE, json.dumps({"before": cutoff})),
+            )
         await db.commit()
-        return cursor.rowcount if cursor.rowcount is not None else 0
+        return removed
     finally:
         await db.close()

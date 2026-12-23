@@ -63,6 +63,11 @@ VALID_RESOLUTIONS = {
     RESOLUTION_IGNORED,
 }
 
+# What may be applied to many drifts at once: neither writes to the external
+# source, which stays one drift at a time.
+BULK_RESOLUTIONS = {RESOLUTION_ACCEPT_IPAM, RESOLUTION_IGNORED}
+BULK_RESOLVE_MAX = 200
+
 INACTIVE_STATUSES = {"deprecated", "reserved", "inactive", "disabled"}
 
 
@@ -227,15 +232,8 @@ async def run_reconciliation(
         ipam_allocations = await db.list_ipam_allocations_for_source(source_id)
         drifts = compute_drifts(plexus_hosts, ipam_allocations, ranges)
 
-        for drift in drifts:
-            await db.insert_reconciliation_diff(
-                run_id=run_id,
-                source_id=source_id,
-                address=drift["address"],
-                drift_type=drift["drift_type"],
-                plexus_state=drift.get("plexus_state") or {},
-                ipam_state=drift.get("ipam_state") or {},
-            )
+        # Leaves out what somebody ignored.
+        drifts = await db.record_reconciliation_diffs(run_id=run_id, source_id=source_id, drifts=drifts)
 
         counts: dict[str, int] = {}
         for drift in drifts:
@@ -282,6 +280,10 @@ async def resolve_diff(
     ``accept_ipam`` we update the cached IPAM allocation row locally so that a
     subsequent reconciliation sees no drift; the caller is responsible for any
     Plexus-side inventory changes (we deliberately do not auto-rename hosts).
+
+    When the drift is closed by someone else while a push is under way, the
+    push has still happened: the drift comes back as it now stands, with
+    ``pushed_after_close`` set and the push in ``push_message``.
     """
     if resolution not in VALID_RESOLUTIONS:
         raise ValueError(f"Unsupported resolution: {resolution}")
@@ -352,5 +354,11 @@ async def resolve_diff(
         message=message,
     )
     if not resolved:
-        raise ValueError("Failed to record resolution")
+        if resolution != RESOLUTION_ACCEPT_PLEXUS:
+            raise ValueError("Diff is already resolved")
+        # Someone closed (or a run removed) the drift while the push was under
+        # way. The external source is already changed: answer with what was
+        # done, so the caller records it, instead of an error that hides it.
+        current = await db.get_reconciliation_diff(diff_id) or diff
+        return {**current, "pushed_after_close": True, "push_message": message}
     return resolved

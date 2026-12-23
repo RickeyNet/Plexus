@@ -24,7 +24,7 @@ Keys from l to o. What each feature key gates and where it is enforced; grep ``^
 - Note: MAC and ARP tables: read with mac-tracking.
 - Routes: `netcontrol/routes/endpoint_tracking.py` 11 routes `/api/mac-tracking` (`require_feature`); `netcontrol/routes/mac_tracking.py` 14 routes `/api/mac-tracking` (`require_feature`)
 - Checks: `netcontrol/mcp/tools/traffic.py`: `(module)`; `netcontrol/routes/global_search.py`: `search`; `netcontrol/routes/ipam.py`: `MAC_TRACKING_FEATURE`, `sees_mac_tracking`
-- Frontend: `components/navItems.tsx`: nav `/network-tools`; `pages/Inventory/HostPanel.tsx`: tab `mac`; `pages/NetworkTools/NetworkTools.tsx`: tab `mac`
+- Frontend: `components/navItems.tsx`: nav `/network-tools`; `pages/Inventory/HostPanel.tsx`: tab `mac`; `pages/Ipam/LiveConflicts.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `mac`
 
 ## `monitoring` (Monitoring)
 

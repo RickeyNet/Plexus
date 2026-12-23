@@ -2664,6 +2664,20 @@ body {
     white-space: nowrap;
 }
 
+/* Help banners with a long title (Software Versions & Vulnerability Alerts) wrap
+   on a phone instead of pushing the page wider than the screen. */
+@media (max-width: 640px) {
+    .page-help-content strong,
+    .page-help-guide {
+        white-space: normal;
+    }
+
+    .page-help-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
 .page-help-icon {
     width: 18px;
     height: 18px;
@@ -4491,11 +4505,14 @@ code {
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     opacity: 0;
+    /* Unseen, it must not take taps: it covers the whole page on a phone. */
+    pointer-events: none;
     transition: opacity 0.3s ease;
 }
 
 .sidebar-backdrop.visible {
     opacity: 1;
+    pointer-events: auto;
 }
 
 @media (max-width: 768px) {
@@ -5366,6 +5383,14 @@ code {
     position: relative;
     max-width: 100%;
     overflow-x: auto;
+}
+
+/* IPAM Subnets: on a phone the 320px side column left the subnet list a sliver
+   and widened the page, so the two columns stack, list first. */
+@media (max-width: 768px) {
+    .ipam-split {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
 }
 
 @media (max-width: 768px) {
@@ -8144,20 +8169,6 @@ code {
     white-space: nowrap;
 }
 
-/* Help banners with a long title (Software Versions & Vulnerability Alerts) wrap
-   on a phone instead of pushing the page wider than the screen. */
-@media (max-width: 640px) {
-    [data-ui="next"] .page-help-content strong,
-    [data-ui="next"] .page-help-guide {
-        white-space: normal;
-    }
-
-    [data-ui="next"] .page-help-text {
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-}
-
 /* Cloud Visibility: the Provider and Account filters beside the tabs use the
    small field text for their labels, and on a phone they take their own row
    so the Account select no longer pushes the page wider than the screen. */
@@ -8386,16 +8397,19 @@ code {
 }
 
 /* IPAM header on a phone: the Source select took the width of its longest option (an inventory
-   group name) and pushed the page 30px wider than the screen; keep it within the screen. */
+   group name) and pushed the page 30px wider than the screen; keep it within the screen. The
+   IPAM label carries .ipam-source-filter so the old interface gets it too, on that page only. */
 @media (max-width: 640px) {
-  [data-ui="next"] .page-header-actions > label:has(> select.form-select) {
+  [data-ui="next"] .page-header-actions > label:has(> select.form-select),
+  .page-header-actions > label.ipam-source-filter {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     max-width: 100%;
   }
 
-  [data-ui="next"] .page-header-actions > label > select.form-select {
+  [data-ui="next"] .page-header-actions > label > select.form-select,
+  .page-header-actions > label.ipam-source-filter > select.form-select {
     min-width: 0;
     max-width: calc(100vw - 7rem);
   }

@@ -60,7 +60,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_mcp_tools_compliance_software.py`: MCP compliance and software tools, across CLI devices and other sources.
 - `test_mcp_tools_configs.py`: MCP config tools: search, read, diff and drift over stored backups.
 - `test_mcp_tools_inventory.py`: MCP inventory tools: ``list_groups``, ``search_hosts``, ``get_host``.
-- `test_mcp_tools_ipam.py`: MCP IPAM tool ``ipam_next_prefix`` (``netcontrol.mcp.tools.ipam``): the answer of ``GET /api/ipam/next-prefix`` through the same function;…
+- `test_mcp_tools_ipam.py`: MCP IPAM tools (``netcontrol.mcp.tools.ipam``).
 - `test_mcp_tools_monitoring_topology.py`: MCP monitoring and topology tools, including the stored-data path trace.
 - `test_mcp_tools_traffic_audit.py`: MCP traffic tools (MAC/IP location, flow rankings) and the audit log tool.
 - `test_meraki_advisories.py`: Meraki advisories: affected-version specifications from invented CSAF documents.
@@ -82,6 +82,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_opnsense_live_trace.py`: OPNsense live routes and addresses in the path trace.
 - `test_opnsense_names.py`: Tests for the OPNsense DNS names and DHCP reservations: Unbound host overrides, Dnsmasq hosts, ISC DHCP static mappings and Kea reservation…
 - `test_opnsense_netflow.py`: OPNsense NetFlow in the flow collector.
+- `test_opnsense_openvpn_address_use.py`: An OPNsense firewall's OpenVPN clients as addresses in use in IPAM.
 - `test_opnsense_rule_alerts.py`: OPNsense rule change alerts: a new config backup that brings in an any-to-any or shadowed rule raises an alert on the firewall's inventory…
 - `test_opnsense_rule_history.py`: OPNsense rule counter history: the filter rule counters kept across collections and counter resets, and the "unused for 90 days" flag.
 - `test_opnsense_rules.py`: OPNsense phase 2 (rules): config.xml read for path tracing and the rule views.

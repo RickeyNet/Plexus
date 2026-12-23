@@ -4,17 +4,6 @@
 
 Tables from d to h (part 2 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
-## `dhcp_pool_samples`
-
-- Created in: base schema, 0163_dhcp_pools
-- Queries (3):
-  - `routes/db/dhcp_pools.py`: `list_dhcp_pool_samples`, `purge_dhcp_pool_samples`, `save_dhcp_pools`
-- Callers (3):
-  - `netcontrol/dhcp_pools.py:apply_pools` uses `save_dhcp_pools`
-  - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `list_dhcp_pool_samples` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_dhcp_pool_samples`
-- Candidate tests: `tests/test_dhcp_pools.py`
-
 ## `dhcp_pools`
 
 - Created in: base schema, 0163_dhcp_pools
@@ -24,45 +13,40 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_seeded_app_extras.py`
+- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_opnsense_openvpn_address_use.py`, `tests/test_seeded_app_extras.py`
 
 ## `dhcp_scopes`
 
 - Created in: base schema, 0024_add_dhcp_tables
-- Queries (4):
-  - `routes/db/ipam.py`: `get_dhcp_server`, `list_dhcp_scopes`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
-- Callers (13):
-  - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
-  - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`, `list_dhcp_scopes`
-  - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
-  - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer` (used by `pages/Ipam/Ipam.tsx`)
-  - `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` uses `list_dhcp_scopes` · `GET /api/dhcp/exhaustion` ← `api/ipam.ts:useDhcpExhaustion` (used by `pages/Ipam/Ipam.tsx`)
-  - `netcontrol/routes/dhcp.py:get_dhcp_server_api` uses `get_dhcp_server` · `GET /api/dhcp/servers/{server_id}`
-  - `netcontrol/routes/dhcp.py:list_dhcp_scopes_api` uses `list_dhcp_scopes` · `GET /api/dhcp/scopes`
-  - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers` (used by `pages/Ipam/Ipam.tsx`)
-  - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
-  - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer` (used by `pages/Ipam/DhcpServerModal.tsx`)
-  - `netcontrol/routes/dhcp_adapters.py:collection_fed_server` uses `list_dhcp_servers`
-  - `netcontrol/routes/lease_feed.py:store_address_use` uses `replace_dhcp_server_snapshot`
-  - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `list_dhcp_scopes`, `replace_dhcp_server_snapshot`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_seeded_app_extras.py` (+2)
+- Queries (5):
+  - `routes/db/ipam.py` (5): `_dhcp_dynamic_spans`, `get_dhcp_server`, `list_dhcp_scopes` (+2)
+- Callers (14 in 6 files):
+  - `netcontrol/app.py`: `_dhcp_sync_pass`
+  - `netcontrol/dhcp_pools.py`: `record_server_scopes`
+  - `netcontrol/routes/dhcp.py` (9): `_visible_server_ids`, `delete_dhcp_server_api`, `dhcp_exhaustion_api` (+6)
+  - `netcontrol/routes/dhcp_adapters.py`: `collection_fed_server`
+  - `netcontrol/routes/lease_feed.py`: `store_address_use`
+  - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
+- Routes (7): `GET /api/dhcp/exhaustion`, `GET /api/dhcp/range-conflicts`, `GET /api/dhcp/scopes`, `GET /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}` (+1)
+- Requested by (6): `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpExhaustion`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useDhcpScopes`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
+- Candidate tests: `tests/test_dhcp.py`, `tests/test_opnsense_clients.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_ipam_allocate.py` (+4)
 
 ## `dhcp_servers`
 
 - Created in: base schema, 0024_add_dhcp_tables
-- Queries (10):
+- Queries (11):
   - `routes/db/dhcp_pools.py`: `save_dhcp_pools`
-  - `routes/db/ipam.py` (9): `_seen_details`, `create_dhcp_server`, `delete_dhcp_server` (+6)
-- Callers (13 in 6 files):
-  - `netcontrol/app.py`: `_dhcp_sync_loop`
+  - `routes/db/ipam.py` (10): `_dhcp_dynamic_spans`, `_seen_details`, `create_dhcp_server` (+7)
+- Callers (14 in 6 files):
+  - `netcontrol/app.py`: `_dhcp_sync_pass`
   - `netcontrol/dhcp_pools.py`: `apply_pools`, `record_server_scopes`
-  - `netcontrol/routes/dhcp.py` (7): `_visible_server_ids`, `create_dhcp_server_api`, `delete_dhcp_server_api` (+4)
+  - `netcontrol/routes/dhcp.py` (8): `_visible_server_ids`, `create_dhcp_server_api`, `delete_dhcp_server_api` (+5)
   - `netcontrol/routes/dhcp_adapters.py`: `collection_fed_server`
   - `netcontrol/routes/lease_feed.py`: `store_address_use`
   - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
-- Routes (5): `GET /api/dhcp/servers`, `POST /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}`, `PATCH /api/dhcp/servers/{server_id}`
-- Requested by (4): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+4)
+- Routes (6): `GET /api/dhcp/range-conflicts`, `GET /api/dhcp/servers`, `POST /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}`, `PATCH /api/dhcp/servers/{server_id}`
+- Requested by (5): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
+- Candidate tests: `tests/test_dhcp.py`, `tests/test_opnsense_clients.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+6)
 
 ## `discovery_crawl_finds`
 
@@ -174,3 +158,12 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/flow_collector.py:api_list_app_definitions` uses `list_flow_app_definitions` · `GET /api/flows/applications/definitions` ← `api/networkTools.ts:useFlowAppDefinitions` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
   - `netcontrol/routes/flow_collector.py:api_update_app_definition` uses `update_flow_app_definition` · `PUT /api/admin/flows/applications/definitions/{def_id}`
 - Candidate tests: `tests/test_flow_depth.py`
+
+## `flow_applications`
+
+- Created in: base schema, 0211_flow_depth
+- Queries (2):
+  - `routes/db/flows.py`: `get_flow_application_names`, `upsert_flow_application_names`
+- Callers (2):
+  - `netcontrol/routes/flow_collector.py:_flush_application_names` uses `upsert_flow_application_names`
+  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_application_names`

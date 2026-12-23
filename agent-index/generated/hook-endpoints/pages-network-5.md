@@ -4,6 +4,29 @@
 
 Modules imported mostly by `pages-network` files (part 5 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/savedPaths.ts
+
+- `useSavedPaths`: `GET /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:list_saved_paths_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPathRuns`: `GET /api/topology/saved-paths/{id}/runs` → `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPathRun`: `GET /api/topology/saved-paths/{id}/runs/{runId}` → `netcontrol/routes/saved_paths.py:get_saved_path_run_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPathComparison`: `GET /api/topology/saved-paths/{id}/compare` → `netcontrol/routes/saved_paths.py:compare_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useCreateSavedPath`: `POST /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:create_saved_path_api` · used by `pages/Topology/SavedPathFormModal.tsx`
+- `useUpdateSavedPath`: `PUT /api/topology/saved-paths/{id}` → `netcontrol/routes/saved_paths.py:update_saved_path_api` · used by `pages/Topology/SavedPathFormModal.tsx`
+- `useDeleteSavedPath`: `DELETE /api/topology/saved-paths/{id}` → `netcontrol/routes/saved_paths.py:delete_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useRunSavedPath`: `POST /api/topology/saved-paths/{id}/run` → `netcontrol/routes/saved_paths.py:run_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useAcceptSavedPath`: `POST /api/topology/saved-paths/{id}/accept` → `netcontrol/routes/saved_paths.py:accept_saved_path_api` · used by `pages/Topology/SavedPathsModal.tsx`
+
+## netcontrol/static/frontend/src/api/sourceImport.ts
+
+- `useImportableDevices`: `GET /api/sources/{orgRef}/importable-devices` → `netcontrol/routes/source_import.py:importable_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`
+- `useImportSourceDevices`: `POST /api/sources/{orgRef}/import-devices` → `netcontrol/routes/source_import.py:import_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`
+
+## netcontrol/static/frontend/src/api/toolHistory.ts
+
+- `useToolHistory`: `GET /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:list_tool_history` · used by `pages/Topology/HistoryMenu.tsx`
+- `useRecordToolHistory`: `POST /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:record_tool_history` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
+- `useDeleteToolHistory`: `DELETE /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:clear_tool_history`; `DELETE /api/topology/history/{kind}/{id}` → `netcontrol/routes/tool_history.py:delete_tool_history` · used by `pages/Topology/HistoryMenu.tsx`
+
 ## netcontrol/static/frontend/src/api/topology.ts
 
 - `useTopology`: `GET /api/topology` → `netcontrol/routes/topology.py:get_topology` · used by `pages/Topology/Topology.tsx`

@@ -52,6 +52,12 @@ is stored:
     API address and created on first use), so they show in IPAM's DHCP
     servers, lease listing and inventory correlation. The firewall's
     "Clients" section says what was stored.
+  - ``feed_openvpn_clients``: the connected OpenVPN clients' tunnel
+    addresses go to the lease feed (``netcontrol.routes.lease_feed``, feed
+    ``OPNSENSE``), which keeps them in a second ``dhcp_servers`` row of the
+    firewall, replaced only when the OpenVPN status was read. The two
+    servers never share rows, so a failed read of the DHCP leases or of the
+    OpenVPN status leaves the other's as they are.
   - ``store_names``: the Unbound host overrides, Dnsmasq hosts, ISC static
     mappings and Kea reservations config.xml holds (``names``, popped from
     the raw collection; see ``netcontrol.integrations.opnsense.names``)
@@ -136,6 +142,7 @@ from netcontrol.integrations.software.lifecycle import WARN_DAYS_SETTING, evalua
 from netcontrol.integrations.software.versions import canonical_version, snapshot_device_key, snapshot_devices
 from netcontrol.routes.dhcp_adapters import DHCP_PROVIDER_OPNSENSE, collection_fed_server
 from netcontrol.routes.ipam_adapters import IPAM_PROVIDER_OPNSENSE
+from netcontrol.routes.lease_feed import after_collection as feed_address_use
 from netcontrol.routes.opnsense_backup import store_firewall_backup
 from netcontrol.routes.opnsense_masking import BACKUP_CAPTURE_METHOD, OPNSENSE_DEVICE_TYPE
 from netcontrol.routes.route_capture import store_route_snapshot
@@ -440,6 +447,14 @@ async def sync_clients(raw: dict, snapshot: dict) -> dict[str, Any] | None:
     return result
 
 
+async def feed_openvpn_clients(raw: dict, snapshot: dict, org_ref: int) -> None:
+    """Hand the collection to the lease feed, which stores the connected
+    OpenVPN clients' tunnel addresses in the firewall's OpenVPN DHCP server
+    (named after the source, as the lease server is). Never raises."""
+    name = _lease_server_name(snapshot, raw).removesuffix(" (OPNsense)")
+    await feed_address_use(DHCP_PROVIDER_OPNSENSE, raw, snapshot, {"id": org_ref, "name": name})
+
+
 async def _names_source(snapshot: dict, raw: dict, base_url: str, create: bool) -> dict | None:
     """The ``ipam_sources`` row (provider ``opnsense``) that holds this
     firewall's names and reservations, matched by its API address; created
@@ -554,6 +569,9 @@ async def after_collection(raw: dict, snapshot: dict, org_ref: int) -> None:
         await sync_clients(raw, snapshot)
     except Exception as exc:  # noqa: BLE001 - the snapshot is stored anyway
         LOGGER.warning("opnsense: clients not synced: %s", type(exc).__name__)
+    # On its own: stored when the OpenVPN status was read, whatever became
+    # of the DHCP leases above.
+    await feed_openvpn_clients(raw, snapshot, org_ref)
     try:
         await store_names(raw, snapshot)
     except Exception as exc:  # noqa: BLE001 - the snapshot is stored anyway

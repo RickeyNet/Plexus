@@ -33,6 +33,9 @@ notification channels. Alert suppressions of the metric apply (the
 gateway's and its group's, or global ones). The level of each subnet in
 alert is kept in ``ipam_subnet_alerts`` between passes. Best effort: an
 alert that cannot be delivered is logged and never stops the pass.
+
+After each scheduled pass the addresses two devices answer on are judged for
+their own alerts (``netcontrol.ipam_conflict_alerts``).
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ import routes.database as db
 
 import netcontrol.routes.state as state
 from netcontrol.dhcp_pools import LEVEL_CRITICAL, LEVEL_OK, LEVEL_RANK, LEVEL_WARNING
+from netcontrol.ipam_conflict_alerts import evaluate_conflict_alerts
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, Forecast, forecast_to_target, in_use_pct
 from netcontrol.schedule_wake import ScheduleWake, run_on_schedule
 from netcontrol.telemetry import configure_logging
@@ -367,6 +371,19 @@ async def scheduled_pass() -> dict[str, int] | None:
         result["escalated"],
         result["resolved"],
     )
+    try:
+        conflicts = await evaluate_conflict_alerts()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - judged again after the next pass
+        LOGGER.warning("ipam snapshots: address conflicts not judged: %s", type(exc).__name__)
+    else:
+        LOGGER.info(
+            "ipam snapshots: %d address conflicts, alerts raised %d, resolved %d",
+            conflicts["conflicts"],
+            conflicts["raised"],
+            conflicts["resolved"],
+        )
     return result
 
 
