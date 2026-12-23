@@ -1444,8 +1444,8 @@ class Tracer:
         own, so the end asked about is not reached; whether a device's
         network is the one asked about, on a device this path does not pass,
         is not known. ``None`` when it is the end, and
-        when the end asked about routed the flow on itself: a note says so
-        when that was to a device of another site."""
+        when the end asked about routed the flow on itself
+        (``_routed_on_note``)."""
         if self._same_place(reached, walk, on):
             return None
         dest = walk.dest
@@ -1454,12 +1454,6 @@ class Tracer:
         end = "source" if walk.reply else "destination"
         shown = show(walk.flow.dst)
         if any(h["node"] == dest for h in walk.hops):
-            if self._cloud_of(reached) is None and self._sites_of(reached) and self._sites_of(dest):
-                walk.notes.append(
-                    f"The {what} to {shown} {'pass' if walk.reply else 'passes'} {asked}, the {end} asked about, "
-                    f"which routes {'them' if walk.reply else 'it'} on: "
-                    f"{'they are' if walk.reply else 'it is'} delivered at {self._with_site(reached)}."
-                )
             return None
         if self._cloud_of(reached) is not None:
             text = (
@@ -1473,6 +1467,22 @@ class Tracer:
             "whether they are the same network is not known."
         )
         return item(ROUTE, UNKNOWN, end.capitalize(), text)
+
+    def _routed_on_note(self, walk: _Walk, reached: Any, on: str = "") -> None:
+        """Notes that the end asked about routed the flow on to ``reached``, a
+        device of another site, which delivers it (on its interface ``on``).
+        Only for a flow that is delivered: called after the last rules."""
+        dest = walk.dest
+        if self._same_place(reached, walk, on) or not any(h["node"] == dest for h in walk.hops):
+            return
+        if not self._sites_of(reached) or not self._sites_of(dest):
+            return
+        what, end = ("replies", "source") if walk.reply else ("traffic", "destination")
+        walk.notes.append(
+            f"The {what} to {show(walk.flow.dst)} {'pass' if walk.reply else 'passes'} {self._with_site(dest)}, "
+            f"the {end} asked about, which routes {'them' if walk.reply else 'it'} on: "
+            f"{'they are' if walk.reply else 'it is'} delivered at {self._with_site(reached)}."
+        )
 
     def _with_site(self, gid: Any) -> str:
         """A device as a sentence names it, with its site when that says more."""
@@ -2265,6 +2275,7 @@ class Tracer:
                 if wrong is not None:
                     items.append(wrong)
                     return self._stop(walk, ctx)
+                self._routed_on_note(walk, gid, str(own.get("name") or ""))
                 walk.delivered = True
                 self._leftover_notes(walk, ctx)
                 return None
@@ -2379,6 +2390,7 @@ class Tracer:
                     items.append(item(NOTE, UNKNOWN, note_name, text))
             if _blocked(items):
                 return self._stop(walk, ctx)
+            self._routed_on_note(walk, gid, str((egress or {}).get("name") or ""))
             walk.delivered = True
             self._leftover_notes(walk, ctx)
             return None

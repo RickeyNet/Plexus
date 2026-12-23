@@ -525,8 +525,9 @@ A picked device that the flow passes on the way also counts, since it routed
 the flow on itself. When that leads to a device of another site, a note says
 so: "The traffic to 10.0.10.20 passes Branch 01 MX (Branch 01), the
 destination asked about, which routes it on: it is delivered at Hub 01 MX
-(Hub 01)." The replies are held to the same rules against the source you
-picked. A pick that is no longer on the map is
+(Hub 01)." There is no such note when a rule of that last device blocks the
+flow, since it is not delivered. The replies are held to the same rules
+against the source you picked. A pick that is no longer on the map is
 placed where its address is collected, and a note says so.
 
 A pick is kept even when nothing collected agrees with it. When the picked

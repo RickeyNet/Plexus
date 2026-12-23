@@ -5051,6 +5051,37 @@ def test_a_picked_device_that_routes_the_flow_on_to_another_site_gets_a_note():
         assert result["verdict"] == "allowed" and not any(passed in note for note in result["notes"])
 
 
+@pytest.mark.parametrize(
+    ("applies", "bound"),
+    [("lan_out", {}), ("any", {"interface": "Data", "direction": "out"})],
+)
+def test_a_flow_the_last_device_blocks_on_its_way_out_is_not_noted_as_delivered(applies, bound):
+    asked = {"protocol": "tcp", "port": 443}
+    there = ("192.0.2.10", "203.0.113.10")
+    note = "delivered at Core 01 (Site 02)."
+
+    def tracer(action: str) -> Tracer:
+        built = _two_routers(linked=True)
+        block = built.forwarding("meraki:1:d:CORE")[0]
+        name = next(i["name"] for i in block["interfaces"] if i.get("cidr") == "203.0.113.0/24")
+        on = {**bound, "interface": name} if bound else {}
+        block["policies"] = [policy_set("Outgoing", "acl", applies, [rule(1, action)], stateful=False, **on)]
+        return built
+
+    for action, verdict in (("allow", "allowed"), ("deny", "blocked")):
+        allowed = action == "allow"
+        # The request, with the device it passes picked as the destination.
+        result = tracer(action).trace(*there, destination_node="meraki:1:d:EDGE", **asked)
+        assert _labels(result["request"]) == ["Edge 01", "Core 01"]
+        assert result["request"]["verdict"] == verdict, result["summary"]
+        assert any(f"it is {note}" in n for n in result["notes"]) is allowed, result["notes"]
+        # The replies, with that device picked as the source.
+        result = tracer(action).trace(*reversed(there), source_node="meraki:1:d:EDGE", **asked)
+        assert _labels(result["reply"]) == ["Edge 01", "Core 01"]
+        assert result["reply"]["verdict"] == verdict, result["summary"]
+        assert any(f"they are {note}" in n for n in result["notes"]) is allowed, result["notes"]
+
+
 def _address_only_notes(hop: dict) -> list[dict]:
     return [i for i in hop["items"] if i["where"] == "Next hop"]
 
