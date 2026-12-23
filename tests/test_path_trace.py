@@ -2341,6 +2341,23 @@ def test_replies_to_a_request_sent_out_of_the_device_directly_never_go_to_the_vp
         assert all("10.88.0.12" not in i["text"] for h in result["reply"]["hops"] for i in h["items"])
 
 
+def test_a_device_placed_at_a_pool_address_gets_no_split_tunnel_item_where_the_trace_goes_on():
+    # The client table gives Sam's device a local address in the account's
+    # remote user pool, so the walk goes on from the Cato Cloud: a later hop,
+    # where his own rule has already sent the flow out of the device.
+    tracer = _direct_through_cato("10.88.0.77")
+    for destination in (_SAME_SITE, _OTHER_SITE):
+        request = tracer.trace("10.88.0.12", destination, **_SAM, **_HTTPS)["request"]
+        assert _labels(request)[:2] == ["Sam Okafor", "Cato Cloud"]
+        assert request["hops"][0]["out"] == "Local network (direct)"
+        assert _split_notes(request) == [] and "Split Tunnel policy" not in request["summary"]
+        # To the other site a WAN firewall rule that names a users group still leaves it not decided.
+        assert request["verdict"] == ("allowed" if destination == _SAME_SITE else "unknown"), request["summary"]
+    # The same address typed as the source, with no user or device: the trace starts there, and the item is given.
+    typed = tracer.trace("10.88.0.77", _SAME_SITE, **_HTTPS)["request"]
+    assert _labels(typed)[0] == "Cato Cloud" and [n[:2] for n in _split_notes(typed)] == [(0, "unknown")]
+
+
 def test_replies_to_a_directly_sent_request_are_not_traced_when_the_local_address_has_no_way_back():
     # Not placed, then placed at an address no collected subnet holds: nothing
     # says where the replies go, so no hop of theirs (a PoP least of all) is walked.

@@ -1111,7 +1111,12 @@ pick the user's device in Path Mode) to decide it. There is no item when
 no rule could apply, when the policy is disabled or has no enabled rule,
 when the policy was not collected (the hop lists **Split Tunnel policy**
 among what was not collected), when a user is named, when the source is
-not in a pool of the account, or in the replies. A Cato account collected
+not in a pool of the account, or in the replies. Nor is there one on a
+Cato Cloud hop the trace reaches later: when a user's rule sends the flow
+out of the device directly and the
+[local address](#a-remote-users-direct-traffic) the client table gives the
+device is in a pool of the account, the trace goes on from the Cato Cloud,
+and that rule has already decided the flow. A Cato account collected
 before the Cato Cloud kept the policy gets the item after its next
 collection.
 

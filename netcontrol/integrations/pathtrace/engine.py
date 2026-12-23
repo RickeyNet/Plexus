@@ -2153,7 +2153,10 @@ class Tracer:
 
         # 3. Policy-based routes, then the route lookup.
         flow = walk.flow
-        if at.first and not walk.reply:
+        # Only where the trace starts: a walk that goes on from the holder of
+        # a device's local address (``_local_source``) arrives first too, but
+        # the user's own Split Tunnel rule already sent that flow out.
+        if at.first and not walk.reply and current is walk.hops[0]:
             self._split_tunnel_note(gid, org_ref, block, flow, items)
         if flow.dst.prefixlen == flow.dst.max_prefixlen:
             own = next((i for i in interfaces if i.get("ip") == show(flow.dst)), None)
