@@ -19,6 +19,7 @@
   - [Physical System Drawings](#physical-system-drawings)
   - [Detailed Technical Drawings](#detailed-technical-drawings)
 - [Appendices](#appendices)
+- [Cisco IOS](#cisco-ios)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -667,20 +668,7 @@ Plexus reads what a device type can do from its driver. In the campaign form, a 
 
 #### Classic Cisco IOS devices
 
-A `cisco_ios` device that reports classic IOS (not IOS XE) boots one image file from flash, so its steps differ from the ones above.
-
-- **Prestage** logs the running image file, the configuration register (routers) and the stack members. The health check fails a stack with a member that is not `Ready` or is missing from `show switch`; it does not read memory. The configuration is backed up and saved as usual. Old images are kept: the running one is the way back.
-- **Transfer, space:** a `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size, and 1.2 times its size on every stack member. When the free space cannot be read, the transfer is refused. An image already on flash that matches the server's copy is not copied again. A damaged or partial copy of the image is copied over, but does not count as free space.
-- **Transfer, image check:** the MD5 on the device must match the server's. With **Skip MD5 verification** on, the file size is compared instead, which finds a copy that was cut short but not a damaged one.
-- **Transfer refuses** an image whose name does not carry a classic release (`c2960x-universalk9-mz.152-7.E8.bin` is 15.2(7)E8), a stack that is not whole, and a copy that would overwrite the running image.
-- Plexus does not check DRAM. Confirm in the release notes that the device has enough.
-- **Activate, before any change:** the image on flash must match the server's copy, the running image must still be on flash (on every stack member), every stack member must be `Ready`, and the model, release limits and TACACS+ configuration must allow the release. A stack takes the `.tar`, a router the `.bin`. The state is then stored, and the running image and the boot variable are recorded as the way back.
-- **Activate, the change:** Plexus sets the boot variable, saves, and reads it back on every member. If it does not name the new image, the recorded one is put back and nothing is reloaded. A router keeps the old image as its second boot choice. All members of a stack reload together.
-- **After the reload:** the device must run the exact release from the new file, every stack member must be `Ready`, the boot variable must still name the image, and the state must match the one stored before Activate. Only then is it verified.
-- **Hold before commit does not apply:** the new release is permanent once the device has restarted, so Plexus logs "This platform commits during the activate; there is nothing to hold" and Commit is not offered. A failed comparison marks the device failed, and no override reason changes that. Fix what is missing, then run **Verify** or **Activate** again: both compare with the stored state and do not reload a device that runs the target. Transfer and Check status do not mark it verified either.
-- **After an interrupted Activate**, run Activate again. Plexus reads the device first: it goes on to the reload, only compares, starts over, or puts the recorded boot variable back and asks you to run it once more.
-- **Roll back:** Plexus does not do it. The log of a device that failed after its reload lists the commands with its own image names. If the device does not boot at all, boot the old image from ROMmon at the console.
-- **HSRP or VRRP pairs:** put the two devices in separate runs and check the first before the second. Plexus warns when another device of the campaign that is not verified yet has the same virtual IP.
+A `cisco_ios` device that reports classic IOS (not IOS XE) boots one image file from flash, so its steps differ from the ones above. See [Cisco IOS](#cisco-ios) for image names, steps, rollback and what is refused.
 
 #### Shared credentials and confirmed addresses
 
@@ -707,7 +695,7 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "Insufficient flash space on flash: ..." or "Not enough free space on the standby ..." | Less than 2.2 times the image size is free (1.1 when the image is already there), on the active or on the standby supervisor's flash | Run Prestage (`install remove inactive`) and delete old images. On the standby: `dir stby-bootflash:` and `delete` what is not needed |
 | "The switch booted the previous release" (classic IOS) | The device restarted on the old image. The message shows the boot variable as read | Check the console log and the image, then run Activate again |
 | "The new image was not set to boot" or "The boot variable is neither the new image nor the recorded one" (classic IOS) | Nothing was reloaded. The message says whether the previous boot variable was put back | If it was not, correct `boot system` before the device restarts. Then run Activate again |
-| "Not enough space on flash: ..." or "Free space on flash: could not be read" (classic IOS) | The image does not fit, or `dir` gave no free space figure | Free space on the device, but never delete the running image: it is the way back. See [Classic Cisco IOS devices](#classic-cisco-ios-devices) |
+| "Not enough space on flash: ..." or "Free space on flash: could not be read" (classic IOS) | The image does not fit, or `dir` gave no free space figure | Free space on the device, but never delete the running image: it is the way back. See [Cisco IOS](#cisco-ios) |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |
@@ -772,6 +760,179 @@ Use **Schedule…** on the Activate step and pick a future date and time. The re
 - The campaign's credential must still be usable when the window arrives. It is checked when you schedule the reload and again when the reload starts, and the reload signs in with the password stored at that time. If the campaign creator's account has been disabled or deleted since, no longer owns the credential, or is no longer an admin while the campaign runs with the service credential, the reload does not start: the operation is marked failed with the reason, no device is contacted, and an audit entry (`upgrades` / `phase_execute_refused`) is written. Fix the credential and schedule the reload again.
 
 Use **Cancel scheduled reload** to cancel a pending schedule before it fires.
+
+---
+
+## Cisco IOS
+
+Classic Cisco IOS devices (device type `cisco_ios`) are upgraded by the same campaigns, but not by the same steps as IOS-XE. A classic IOS device boots one image file from flash, chosen by its boot variable. There is no install mode, no `install commit` and no automatic rollback.
+
+This section applies when `show version` reports classic IOS. A `cisco_ios` device that reports IOS XE gets the IOS-XE steps above, and its log says so.
+
+| Device | Image | Supported |
+|---|---|---|
+| Catalyst 2960-X and 2960-XR, standalone | `.bin` or `.tar` | Yes |
+| Catalyst 2960-X and 2960-XR, stacked | `.tar` only | Yes |
+| Classic IOS routers | `.bin` only | Yes, when the image is for the platform `show version` names |
+| Any other classic IOS switch | - | No: Activate refuses it |
+
+These steps are tested against simulated devices, not yet on real hardware. Try them on a lab device of the same model first.
+
+### Image names
+
+Keep Cisco's file name. Plexus reads the platform and the release from it:
+
+| File name | Platform | Release |
+|---|---|---|
+| `c2960x-universalk9-mz.152-7.E8.bin` | `c2960x` | 15.2(7)E8 |
+| `c2960x-universalk9-tar.152-7.E8.tar` | `c2960x` | 15.2(7)E8 |
+| `c2900-universalk9-mz.SPA.159-3.M3.bin` | `c2900` | 15.9(3)M3 |
+
+Releases must match exactly: 15.2(7)E is not 15.2(7)E8. The platform must be `c2960x` on a 2960-X, `c2960xr` on a 2960-XR, and on a router the platform of the software it runs now.
+
+In the image library:
+
+- **Version** and **Model Pattern** stay empty after the upload of a classic image. Fill them in yourself. The upgrade reads the release from the file name, not from **Version**.
+- The campaign's image map matches the pattern against the model, for example `2960X`. A 2960-XR model also contains `2960X`, so give it its own row with `2960XR`: the longer pattern wins.
+- The upload window's file picker filters on `.bin`. To pick a `.tar`, show all files.
+- Compare the **MD5** with Cisco's download page. Plexus only proves that the copy on the device equals the copy on the server.
+
+### Before you start
+
+- SSH version 2, the SCP server and privilege 15 are needed, as in [Appendix B](#appendix-b-switch-prerequisites). Install mode is not. Plexus does not turn the SCP server on.
+- Check in the release notes that the device has enough DRAM. Plexus does not check it.
+- Have console access. If the device does not boot, that is the only way in.
+
+### Steps and commands
+
+The commands use `flash:`, the default destination. `<new>` is the image file, `<old>` the image the device runs now.
+
+| Step | Commands on the device | What it does |
+|---|---|---|
+| Prestage | `show version`; `show boot` (router: `show bootvar`); `show switch` (switches); `show processes cpu`; `show running-config`; `write memory` | Logs the running image, the configuration register and the stack members. Checks CPU and the stack, not memory. Backs up and saves the configuration. Deletes no image. |
+| Transfer | `dir flash:`; the copy by SCP; `verify /md5 flash:<new>`; `write memory` | Checks the space, copies the image and compares its MD5 with the server's. A matching image already on flash is not copied again. |
+| Activate | See below | Changes the boot variable, reloads and checks the result. **This is the outage.** |
+| Verify | `show` commands only | Repeats the checks and the comparison made after the reload. Never reloads. |
+| Check status | `show`, `dir` and `verify /md5` only | Reports whether the image is on flash or the device already runs the target. |
+
+**Space.** A `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size (1.2 times when it is already on flash), and 1.2 times its size on the flash of every stack member. The running image is never overwritten, so the new one must fit beside it.
+
+**Skip MD5 verification** compares the file size instead. That finds a copy that was cut short, not a damaged one.
+
+**Activate** does this, in order:
+
+1. Runs every check under [What is refused](#what-is-refused). Nothing has changed yet.
+2. Reads and stores the state of the device, as in [State checks around the upgrade](#state-checks-around-the-upgrade), and records the running image and the boot variable as the way back.
+3. Sets the boot variable and saves:
+
+   Router (the old image stays as the second choice, used when the new file cannot be loaded):
+
+   ```
+   configure terminal
+   no boot system
+   boot system flash:<new>.bin
+   boot system flash:<old>.bin
+   end
+   write memory
+   ```
+
+   Standalone switch with a `.bin`:
+
+   ```
+   configure terminal
+   boot system flash:<new>.bin
+   end
+   write memory
+   ```
+
+   Switch or stack with a `.tar` (this unpacks the image and sets the boot variable):
+
+   ```
+   archive download-sw /leave-old-sw flash:<new>.tar
+   write memory
+   ```
+
+4. Reads the boot variable back on every member and checks that the file it names exists. If not, or if the device rejected a command, it puts the recorded boot variable back, fails the device and does not reload.
+5. Sends `reload` and confirms only the "Proceed with reload?" question. At any other prompt it stops and fails the device.
+6. Waits up to 20 minutes for SSH, then up to 20 minutes more for the stack members to return.
+7. Checks that the device runs the exact release from the new file, that every stack member is `Ready` and that the boot variable still names the new image. Then it compares the state with the one from step 2, and reads it again for up to 5 minutes while something is still missing.
+
+Only a device that passes step 7 is marked verified.
+
+**After an interruption** (Plexus restarted, or the session dropped), run Activate again. It reads the device first:
+
+| Found on the device | What Activate does |
+|---|---|
+| It runs the target release | Only checks and compares. No second reload. |
+| The boot variable names the new image | Repeats the checks, saves again and reloads |
+| The boot variable is as it was before | Starts from the beginning |
+| Any other boot variable | Puts the recorded one back, fails the device and asks you to run Activate again |
+
+An interrupted Transfer is run again the same way: a partial copy of the image is replaced.
+
+### Hold before commit on Cisco IOS
+
+**Hold before commit** has no effect here. The new release is permanent once the device has restarted, so there is nothing to commit and no timer that rolls back. With the option on, the log says "This platform commits during the activate; there is nothing to hold", and the device never shows **Waiting for Commit**.
+
+A failed comparison marks the device **failed**, on the new release. No override reason lifts this. Fix what is missing, then run **Verify** or **Activate**: both compare again with the state stored before the upgrade, without a reload. Or go back by hand, as below.
+
+### Rollback
+
+Plexus does not roll back classic IOS, and has no button for it. When a device fails after its reload, or does not come back, its log lists these steps with its own file names filled in:
+
+1. Check that the old image is still there: `dir flash:<old>.bin`.
+2. Point the boot variable at it and save.
+   - Router: `configure terminal`, `no boot system`, `boot system flash:<old>.bin`, `end`, `write memory`.
+   - Switch: `configure terminal`, `boot system flash:<old>.bin`, `end`, `write memory`.
+   - Stack: the same as a switch, with `boot system flash:<old>.bin switch all`.
+3. Check the boot variable of every member: `show boot` (router: `show bootvar`).
+4. Restart: `reload`.
+5. Check the release with `show version`, and compare with the state before the upgrade.
+
+These steps set only the old image. If the boot variable listed more files, the "Way back" line earlier in the log shows the full list.
+
+If the device does not boot at all, boot the old image from ROMmon at the console. Plexus cannot do that.
+
+### Stacks and HA pairs
+
+- **A stack is one device.** It takes the `.tar`, and all members reload together. Every member must be `Ready` and have the running image on its own flash before Activate starts. A member that is missing or not `Ready` after the reload fails the device.
+- **An HSRP or VRRP pair is two devices.** Activate them in separate runs and check the first before the second. Plexus warns when another device of the campaign shares the virtual IP and is not verified yet. It does not stop you, and it knows the other device's address only once that device has started its own Activate.
+- **A chassis with two supervisors** is refused, and so is **ISSU**.
+
+### What is refused
+
+Each of these fails the device before Activate changes anything. Only the MD5 check can be relaxed, with **Skip MD5 verification**. When an interrupted Activate is run again and refused, the boot variable can already name the new image: the message says so, and any restart would then boot it.
+
+| Refused | What to do |
+|---|---|
+| The release cannot be read from the image name (an IOS XE image, a renamed file) | Use Cisco's original file name |
+| The image is for another platform, or the switch is not a 2960-X or 2960-XR | Map the right image. Upgrade other switches by hand |
+| A `.bin` on a stack, or a `.tar` on a router | Use the other file type |
+| A stack member is not `Ready`, or `show switch` does not list every member | Repair the stack first |
+| The ISSU option, or a second supervisor | Turn ISSU off. Upgrade a chassis with two supervisors by hand |
+| Manual boot is on, or a router's configuration register is not `0x2102` or `0x102` | Correct it, or the device would not boot the new image by itself |
+| The boot variable or the running image cannot be read, or is not a file on local flash | There would be no way back. Boot from a local image first |
+| The running image is no longer on flash (on a stack: on any member) | Copy it back first |
+| The image is not on flash, is no longer stored on the server, or differs from the server's copy | Upload it if needed, then run Transfer |
+| There is not enough free space, or it cannot be read | Free some space, but keep the running image |
+| The state before Activate cannot be read | See the device log |
+
+A 2960-X or 2960-XR is also refused in these cases, which come from Cisco's release notes:
+
+| Refused | What to do |
+|---|---|
+| From a release before 15.2(3)E3 to one after it | Upgrade to 15.2(3)E3 first, then run a second upgrade |
+| From a release after 15.2(3)E3 to one before it | This downgrade is not supported |
+| To 15.2(7)E3 or later with `tacacs-server` lines in the configuration | Move them to the `tacacs server` form |
+| To 15.2(7)E3 or later with `server-private` in a TACACS+ group | Use a public server and `server name` |
+| To a release before 15.2(7)E3 with a Type 6 TACACS+ key | Remove the Type 6 encryption from the key |
+| The running configuration cannot be read in full | Give the account the privilege to show it |
+
+Plexus does not edit the configuration to lift a refusal.
+
+Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a configuration register that stops at ROMmon or ignores the startup configuration, and, unless **Skip health check** is on, on an unhealthy stack or the ISSU option. Transfer fails on an unreadable image name, an unhealthy stack, too little or unreadable free space, and a copy that would overwrite the running image. Neither checks the platform, the release limits or the TACACS+ configuration: those are first checked in Activate.
+
+A device that already runs the target release is not a refusal. It is marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed.
 
 ---
 
