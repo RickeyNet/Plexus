@@ -897,6 +897,8 @@ Two switches that form a vPC pair are upgraded one at a time, also when they are
 
 When the two switches are in different campaigns, or only one is in a campaign, run **Verify** on the first one after the other is upgraded. The wait and the order are stored, so they survive a restart of Plexus. A switch whose upgrade was cut off blocks its peer until **Activate** or **Verify** has run on it.
 
+An earlier upgrade counts only while the switches still run its release. If the pair was moved back outside Plexus, select both switches in one Activate: both are read, and the primary goes first again. With only one of them selected, Activate can stop with "Its vPC peer ... may have been moved back since". Run **Verify** on that peer first. If it runs the old release, Verify reports a version mismatch and the pair starts over. **Verify** on a switch that was not upgraded yet does not change the order either.
+
 ### What is refused
 
 The device fails with the reason, before anything is installed.
@@ -914,7 +916,7 @@ The device fails with the reason, before anything is installed.
 | The switch reports an incompatible configuration, a module that cannot boot the image, or gives no clear answer | Transfer, Activate |
 | **ISSU** is on and not possible | Activate |
 | The state before the upgrade cannot be read | Activate |
-| The vPC state, domain or role cannot be read, or the peer did not upgrade cleanly | Activate |
+| The vPC state, domain or role cannot be read, the peer did not upgrade cleanly, or it may have been moved back since an earlier upgrade | Activate |
 | More than two devices of a campaign report the same vPC pair | Activate, Upgrade EPLD |
 | **Verify** has not passed, or the switch no longer runs the target | Upgrade EPLD |
 | The chassis has two supervisors, or a module that needs an EPLD upgrade is not `Upgradable` | Upgrade EPLD |

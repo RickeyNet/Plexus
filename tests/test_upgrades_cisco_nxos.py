@@ -1374,6 +1374,119 @@ async def test_a_first_peer_upgraded_outside_plexus_still_makes_the_second_wait(
     assert (rows[SECOND]["phase"], rows[SECOND]["pair_state"]) == ("awaiting_commit", "waiting")
 
 
+async def _finished_then_moved_back(pair: Pair) -> int:
+    """A campaign that upgraded the pair, which then went back by hand."""
+    for peer in pair.switches.values():
+        peer.steady = True
+    cid = await pair.campaign(FIRST, SECOND)
+    rows = await pair.phase(cid, "activate")
+    assert set(_states(rows).values()) == {("completed", "passed")}
+    for peer in pair.switches.values():
+        peer.version = "10.5(4)"
+        peer.steady = False
+    pair.installs.clear()
+    pair.log.clear()
+    return cid
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_campaign", [True, False])
+async def test_an_earlier_upgrade_does_not_count_after_the_pair_moved_back(pair: Pair, same_campaign: bool) -> None:
+    """The first switch is again judged as the first one, and the second waits."""
+    old = await _finished_then_moved_back(pair)
+    rows = await pair.phase(old if same_campaign else await pair.campaign(FIRST, SECOND), "activate")
+    assert pair.installs == [FIRST]
+    assert _states(rows) == {FIRST: ("pending", "pending"), SECOND: ("pending", "waiting")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verify_in_old", [True, False])
+async def test_a_peer_that_may_have_moved_back_is_read_first(pair: Pair, verify_in_old: bool) -> None:
+    """Only one switch is selected, so nobody read the other. The refusal is
+    stored: it holds on a second try, as after a restart."""
+    old = await _finished_then_moved_back(pair)
+    new = await pair.campaign(FIRST, SECOND)
+    for _ in range(2):
+        rows = await pair.phase(new, "activate", FIRST)
+        assert f"Its vPC peer {SECOND} was upgraded to 10.6(2) earlier" in rows[FIRST]["error_message"]
+    assert pair.installs == []
+    rows = await pair.phase(old if verify_in_old else new, "verify", SECOND)
+    assert "Version mismatch" in rows[SECOND]["error_message"] and rows[SECOND]["pair_state"] == ""
+    rows = await pair.phase(new, "activate", FIRST)
+    assert pair.installs == [FIRST] and rows[FIRST]["pair_state"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_a_peer_that_did_not_move_back_still_counts_after_verify(pair: Pair) -> None:
+    old = await _finished_then_moved_back(pair)
+    pair.switches[FIRST].version = "10.6(2)"
+    new = await pair.campaign(SECOND)
+    rows = await pair.phase(new, "activate")
+    assert "Run Verify on it" in rows[SECOND]["error_message"]
+    rows = await pair.phase(old, "verify", FIRST)
+    assert rows[FIRST]["pair_state"] == "pending"
+    rows = await pair.phase(new, "activate")
+    assert pair.installs == [] and rows[SECOND]["pair_state"] == "waiting"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("seen", "goes"), [("10.5(4)", False), ("10.6(2)", True), ("", True)])
+async def test_a_verified_peer_the_inventory_saw_on_another_release_is_read_first(
+    pair: Pair, seen: str, goes: bool
+) -> None:
+    """The other switch was never upgraded by Plexus, so only the inventory
+    can tell that the first one was moved back."""
+    for peer in pair.switches.values():
+        peer.steady = True
+    old = await pair.campaign(FIRST)
+    await pair.phase(old, "activate")
+    rows = await pair.phase(old, "verify")
+    assert _states(rows)[FIRST] == ("completed", "passed")
+    group = await db.create_group("lab", "")
+    host = await db.add_host(group, "lab-sw1", FIRST, "cisco_nxos")
+    await db.update_host_device_info(host, "C93180", seen)
+    conn = await db.get_db()
+    try:
+        await conn.execute("UPDATE upgrade_devices SET host_id = ? WHERE id = ?", (host, rows[FIRST]["id"]))
+        await conn.commit()
+    finally:
+        await conn.close()
+    rows = await pair.phase(await pair.campaign(SECOND), "activate")
+    assert (SECOND in pair.installs) is goes
+    assert ("may have been moved back" in rows[SECOND]["error_message"]) is not goes
+
+
+@pytest.mark.asyncio
+async def test_verify_before_activate_does_not_change_the_order(pair: Pair) -> None:
+    """Both were seen in the pair by an Activate that sent nothing."""
+    for peer in pair.switches.values():
+        peer.steady = True
+    first = pair.switches[FIRST]
+    first.replies["show configuration session summary"] = "lab-s1 admin\n"
+    cid = await pair.campaign(FIRST, SECOND)
+    await pair.phase(cid, "activate")
+    rows = await pair.phase(cid, "verify", SECOND)
+    assert _states(rows)[SECOND] == ("failed", "")
+    first.replies["show configuration session summary"] = "There are no active configuration sessions\n"
+    rows = await pair.phase(cid, "activate")
+    assert pair.installs == [FIRST, SECOND]
+    assert set(_states(rows).values()) == {("completed", "passed")}
+
+
+@pytest.mark.asyncio
+async def test_verify_after_a_cut_off_install_that_did_not_take_still_blocks_the_peer(pair: Pair) -> None:
+    cid = await pair.campaign(FIRST, SECOND)
+    rows = {d["ip_address"]: d for d in await db.get_upgrade_devices(cid)}
+    key = "10/00005e00530a/00005e005311-00005e005312"
+    await db.update_upgrade_device(rows[FIRST]["id"], pair_key=key, pair_state="touched", activate_status="running")
+    for _ in range(2):
+        rows = await pair.phase(cid, "verify", FIRST)
+        assert rows[FIRST]["pair_state"] == "failed"
+    rows = await pair.phase(cid, "activate", SECOND)
+    assert "did not upgrade cleanly" in rows[SECOND]["error_message"]
+    assert pair.installs == []
+
+
 @pytest.mark.asyncio
 async def test_a_peer_whose_state_cannot_be_read_stops_both(pair: Pair) -> None:
     pair.switches[SECOND].read_state = dict  # type: ignore[method-assign]

@@ -351,6 +351,12 @@ IOS-XE, never with ISSU.
 - A device whose role cannot be read while `feature vpc` is on is refused.
 - After a Plexus restart the wait is rebuilt from stored results, not memory:
   each device stores its vPC domain key, verdict and pair-check state.
+- A stored result counts only while the switch runs that release. When Activate
+  or Verify reads another one, its results for the release it left are dropped,
+  in every campaign, and its peer's are kept as "recheck": alone, the switch is
+  refused until Verify has read the peer. So is it when the inventory shows
+  another release for a verified peer. Verify fails the pair only for a switch
+  whose install was sent.
 
 **Between the two peers.** While the releases differ, the keep-alive, the
 peer-link or both may not be up, and Cisco's vPC article calls this expected:

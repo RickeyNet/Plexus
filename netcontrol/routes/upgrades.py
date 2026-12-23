@@ -55,7 +55,7 @@ from netcontrol.drivers.base import (
 from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
-from netcontrol.integrations.software.versions import version_tokens
+from netcontrol.integrations.software.versions import compare_versions, version_tokens
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
     credential_is_shared,
@@ -5526,6 +5526,7 @@ PAIR_PENDING = "pending"  # upgraded, its own checks passed, not yet compared wi
 PAIR_PASSED = "passed"  # that comparison passed
 PAIR_LOST = "lost"  # that comparison failed
 PAIR_FAILED = "failed"  # its own checks failed
+PAIR_RECHECK = "recheck"  # was upgraded, but its peer has left that release since: read it before relying on it
 _PAIR_UPGRADED = (PAIR_PENDING, PAIR_PASSED, PAIR_LOST)
 _PAIR_WAITS = "This device waits for its vPC peer; confirm it, or run Activate once the pair is healthy"
 
@@ -5576,6 +5577,43 @@ async def _read_pair(conn, device_type, stored_key: str = "") -> dict:
         ours = (k for k in known if k.startswith(f"{group}/") and local and local in k.rsplit("/", 1)[-1].split("-"))
         key = next(ours, group)
     return {**pair, "key": key}
+
+
+async def _forget_moved_back(ip: str, running: str | None, device_type: str) -> None:
+    """The switch was just read running ``running``. A campaign row, of any
+    campaign, that says it was upgraded to another release no longer tells
+    where it stands (it was moved back outside Plexus, say).
+
+    Its peer was probably moved back too, but nobody read it: its rows for
+    that release become ``PAIR_RECHECK``. They are written first, so a stop in
+    between loses nothing."""
+    if not running:
+        return
+    # One at a time: the two switches of a pair are read side by side.
+    async with _pair_lock("moved back"):
+        for row in await db.get_upgrade_pair_rows_of(ip):
+            left = _image_release(os.path.basename(row.get("target_image") or ""), device_type)
+            if row["pair_state"] not in (*_PAIR_UPGRADED, PAIR_RECHECK) or not left or left == running:
+                continue
+            others = await db.get_upgrade_pair_devices(row["pair_key"]) if row["pair_state"] != PAIR_RECHECK else []
+            for other in others:
+                if (
+                    other["ip_address"] != ip
+                    and other["pair_key"] == row["pair_key"]
+                    and other["pair_state"] in _PAIR_UPGRADED
+                    and _image_release(os.path.basename(other.get("target_image") or ""), device_type) == left
+                ):
+                    await db.update_upgrade_device(other["id"], pair_state=PAIR_RECHECK)
+            await db.update_upgrade_device(row["id"], pair_state="")
+
+
+async def _seen_on_another_release(row: dict, expected: str | None) -> bool:
+    """Whether the inventory shows another release than ``expected`` for a
+    switch whose upgrade was verified, which wrote that release there."""
+    if row["pair_state"] != PAIR_PASSED or row["verify_status"] != "completed" or not row.get("host_id"):
+        return False
+    version = (await db.get_host(int(row["host_id"])) or {}).get("software_version")
+    return bool(version and expected) and compare_versions(version, expected) != 0
 
 
 async def _pair_peer(pair_key: str, dev: dict, expected: str | None, device_type: str) -> dict | None:
@@ -5638,6 +5676,12 @@ async def _pair_gate(conn, campaign_id, dev, ip, device_type, expected, confirme
         await db.update_upgrade_device(dev_id, pair_state="")
         return "", [], False
     name = _device_name(peer)
+    if peer["pair_state"] == PAIR_RECHECK or await _seen_on_another_release(peer, expected):
+        refusal = (
+            f"Its vPC peer {name} was upgraded to {expected} earlier, but may have been moved back since. "
+            "Run Verify on it, or Activate on both switches in one campaign"
+        )
+        return refusal, [], False
     if peer["pair_state"] not in _PAIR_UPGRADED:
         if peer["activate_status"] == "running":
             return f"The upgrade of its vPC peer {name} was cut off; run Activate or Verify on it first", [], False
@@ -5702,6 +5746,7 @@ async def _plan_pairs(
                     return {}
                 _, running = await _detect_release(conn, dev["ip_address"], device_type)
                 await db.update_upgrade_device(dev["id"], pair_key=pair["key"])
+                await _forget_moved_back(dev["ip_address"], running, device_type)
             except Exception as exc:
                 LOGGER.info("upgrade %s: pair not read: %s", dev["id"], type(exc).__name__)
                 return {}
@@ -6981,6 +7026,12 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
                 host=ip,
             )
         else:
+            # Only an install that was sent went wrong. A switch Activate never
+            # touched, or one moved back since, must not count as its pair's
+            # failed first switch.
+            if get_driver(device_type).implements("upgrade_pair_show_commands"):
+                await _forget_moved_back(ip, running_version, device_type)
+            touched = ((await db.get_upgrade_device(dev_id)) or dev).get("pair_state") == PAIR_TOUCHED
             await db.update_upgrade_device(
                 dev_id,
                 activate_status="failed",
@@ -6988,7 +7039,7 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
                 phase="failed",
                 error_message=f"Version mismatch: running {running_version}, expected {expected_version}",
                 current_version=running_version,
-                **({"pair_state": PAIR_FAILED} if dev.get("pair_key") else {}),
+                **({"pair_state": PAIR_FAILED} if touched else {}),
             )
             await _emit_device_status(
                 campaign_id,

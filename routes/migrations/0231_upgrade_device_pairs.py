@@ -8,8 +8,9 @@ Adds to ``upgrade_devices``:
   - pair_state - how far the device is in the pair's upgrade: ``waiting`` (the
     second switch, until someone confirms), ``touched`` (the install was
     sent), ``pending`` (upgraded, the comparison with its peer upgraded too
-    still to come), ``passed``, ``lost`` (that comparison failed) or
-    ``failed`` (its own checks failed).
+    still to come), ``passed``, ``lost`` (that comparison failed),
+    ``failed`` (its own checks failed) or ``recheck`` (upgraded, but its peer
+    has left that release since).
 
 Both are stored so that the order survives a restart. Existing rows get an
 empty text. Idempotent.

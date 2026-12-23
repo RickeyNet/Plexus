@@ -56,6 +56,7 @@ __all__ = [
     "get_upgrade_device_counts",
     "get_upgrade_device",
     "get_upgrade_pair_devices",
+    "get_upgrade_pair_rows_of",
     "update_upgrade_device",
     "claim_upgrade_device_commit",
     "set_upgrade_commit_timer",
@@ -649,6 +650,19 @@ async def get_upgrade_pair_devices(group: str) -> list[dict]:
             "SELECT * FROM upgrade_devices WHERE pair_key = ? OR substr(pair_key, 1, ?) = ? "
             "ORDER BY COALESCE(started_at, '') DESC, id DESC",
             (group, len(group) + 1, f"{group}/"),
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
+async def get_upgrade_pair_rows_of(ip_address: str) -> list[dict]:
+    """The campaign devices, of every campaign, at ``ip_address`` that were
+    seen in a pair. The same rule for callers as ``get_upgrade_pair_devices``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE ip_address = ? AND pair_key <> '' ORDER BY id", (ip_address,)
         )
         return [dict(r) for r in await cursor.fetchall()]
     finally:
