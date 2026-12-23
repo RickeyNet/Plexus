@@ -560,28 +560,60 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             self.upgrade_reload_command(),
         ]
 
+    @staticmethod
+    def _is_image(path: str, image_path: str) -> bool:
+        """Whether ``path`` is the image, or the file its archive holds (the
+        archive names its own directory)."""
+        image = _image_at(image_path)
+        if not image.archive:
+            return _same_file(path, image_path)
+        named = parse_ios_image_name(path.rsplit(":", 1)[-1].rsplit("/", 1)[-1])
+        return (
+            _is_file_path(path)
+            and named is not None
+            and not named.archive
+            and (named.platform, named.release) == (image.platform, image.release)
+        )
+
+    def upgrade_run_problem(self, image_path: str, state: IosUpgradeState) -> str:
+        image = _image_at(image_path)
+        if not self.upgrade_on_target(image.name, state):
+            return f"Version mismatch: running {state.release or 'an unknown release'}, expected {image.release}"
+        if not self._is_image(state.running_image, image_path):
+            return f"Running {state.release} from {state.running_image or 'an unread file'}, not from the new image"
+        return ""
+
+    def upgrade_record_holds(self, previous_image: str, state: IosUpgradeState) -> bool:
+        return _same_file(previous_image, state.running_image)
+
+    def upgrade_member_files(self, path: str, state: IosUpgradeState) -> list[str]:
+        if not _is_file_path(path):
+            return []
+        name = _file_path(path)
+        if state.stack_size < 2:
+            return [name]
+        return [f"flash{int(member)}:{name.split(':', 1)[1]}" for member in state.members]
+
+    def upgrade_boot_files(self, state: IosUpgradeState) -> list[str]:
+        files = []
+        for entry in state.boot.get("entries") or []:
+            if not _is_file_path(entry["boot"]):
+                return []
+            name = _file_path(entry["boot"])
+            member = re.fullmatch(r"switch (\d+)", entry["scope"])
+            files.append(f"flash{member[1]}:{name.split(':', 1)[1]}" if member else name)
+        return files
+
     def upgrade_boot_problem(self, image_path: str, state: IosUpgradeState) -> str:
         """Why the boot variable read back would not boot the image on every
         member, ``""`` when it would. The files it names must also exist
         (``upgrade_file_show_command``)."""
-        image = _image_at(image_path)
         entries = state.boot.get("entries") or []
         if len(entries) < state.stack_size:
             return "The boot variable could not be read on every member"
         for entry in entries:
             boot = entry["boot"]
-            if image.archive:
-                # The archive names its own directory: judge the file it holds.
-                named = parse_ios_image_name(boot.rsplit(":", 1)[-1].rsplit("/", 1)[-1])
-                matches = (
-                    _is_file_path(boot)
-                    and named is not None
-                    and not named.archive
-                    and (named.platform, named.release) == (image.platform, image.release)
-                )
-            else:
-                matches = _same_file(boot, image_path)
-            if not matches:
+            if not self._is_image(boot, image_path):
                 return f"The boot variable ({entry['scope']}) is {boot or 'empty'}, not the new image"
         return ""
 

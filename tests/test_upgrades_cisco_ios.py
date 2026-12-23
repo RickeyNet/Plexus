@@ -1,4 +1,4 @@
-"""Prestage and Transfer of an upgrade campaign on classic Cisco IOS devices.
+"""Every step of an upgrade campaign on classic Cisco IOS devices.
 
 A fake session answers the show commands and holds the files on flash; the SCP
 copy writes to it. All device output is invented.
@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 
 import pytest
 import routes.database as db
+from netcontrol.device_state import _area
 from netcontrol.drivers.base import DriverCapabilityError, get_driver, registered_device_types
+from netcontrol.drivers.cisco_ios import parse_ios_image_name
 from netcontrol.routes import upgrades
+from routes.crypto import encrypt
 
 import test_upgrade_driver_cisco_ios as ios
+from mcp_helpers import admin_client
 
 IMAGE = b"new classic image" * 1000
 OLD_NAME = "c2960x-universalk9-mz.152-7.E2.bin"
@@ -80,6 +85,15 @@ class Rig:
         self.copies = 0
         self.on_target: list[str] = []
         self.scp = lambda conn, data: data  # what of the image reaches flash
+        # Activate and later steps (``lab``)
+        self.tmp = ""
+        self.box: Box
+        self.row: dict = {}
+        self.states: dict = {}
+        self.before: dict = {}
+        self.taken: list[str] = []
+        self.others: list[dict] = []
+        self.comes_back = True
 
     def conn(self, **kwargs) -> IosConn:
         conn = IosConn(self.files, **kwargs)
@@ -96,6 +110,7 @@ class Rig:
 @pytest.fixture
 def rig(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Rig:
     rig = Rig()
+    rig.tmp = str(tmp_path)
 
     async def update(_dev_id, **fields):
         rig.updates.update(fields)
@@ -134,7 +149,12 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Rig:
         path.write_bytes(IMAGE)
         return str(path)
 
+    async def nothing(_dev_id):
+        return None
+
     monkeypatch.setattr(db, "update_upgrade_device", update)
+    monkeypatch.setattr(db, "get_upgrade_device", nothing)
+    monkeypatch.setattr(db, "get_upgrade_before_state", nothing)
     monkeypatch.setattr(upgrades, "_emit", emit)
     monkeypatch.setattr(upgrades, "_emit_device_status", noop)
     monkeypatch.setattr(upgrades, "_broadcast_upgrade_event", broadcast)
@@ -475,3 +495,546 @@ def test_only_classic_ios_takes_the_image_file_path() -> None:
         return True
 
     assert [name for name in registered_device_types() if capable(name)] == ["cisco_ios"]
+
+
+# ── Activate, Verify, Commit and Rollback ───────────────────────────────────
+
+NEW_PATH = f"flash:{ios.NEW_BIN}"
+STATE_OK = {"interfaces": _area("ok", items={"Gi1/0/1": "up", "Gi1/0/2": "up"})}
+STATE_LOSS = {"interfaces": _area("ok", items={"Gi1/0/1": "up", "Gi1/0/2": "down"})}
+FAST = {"verify_wait": 5, "check_interval": 0, "state_settle_wait": 0, "chassis_health_wait": 0}
+CONFIRM = "Proceed with reload? [confirm]"
+
+
+class Box:
+    """A device that keeps its boot variable and what it runs across sessions."""
+
+    def __init__(self, rig: Rig, *, members: int = 1, router: bool = False) -> None:
+        self.rig, self.members, self.router = rig, members, router
+        self.old = f"flash0:{ios.RTR_OLD}" if router else OLD_PATH
+        self.old_release = "15.7(3)M5" if router else "15.2(7)E2"
+        self.image, self.release = self.old, self.old_release
+        self.boot = [[self.old] for _ in range(members)]
+        self.saved = True
+        self.states = ["Ready"] * members
+        self.states_after: list[str] | None = None
+        self.boots_as: tuple[str, str] | None = None  # (release, image) the restart ends on
+        self.missing: set[str] = set()  # paths `dir` does not find
+        self.replies: dict[str, str] = {}
+        self.drop_on = ""  # the session closes on this command
+        self.reload_prompt = CONFIRM
+        self.archive_works = True
+        self.reloads = 0
+        self.interfaces = {"Gi1/0/1": "up", "Gi1/0/2": "up"}
+        rig.files[ios.NEW_BIN] = rig.files[ios.NEW_TAR] = rig.files[ios.RTR_NEW] = IMAGE
+
+    def session(self) -> BoxConn:
+        return BoxConn(self)
+
+    def restart(self) -> None:
+        self.reloads += 1
+        path = self.boot[0][0]
+        image = parse_ios_image_name(path.replace(":", "/").rsplit("/", 1)[-1])
+        assert image is not None
+        self.release, self.image = self.boots_as or (image.release, path)
+        self.states = self.states_after or self.states
+
+
+class BoxConn(IosConn):
+    def __init__(self, box: Box) -> None:
+        super().__init__(box.rig.files)
+        self.box, self.mode = box, "exec"
+
+    def send_command(self, command: str, **kwargs) -> str:
+        box = self.box
+        if self.alive and command == box.drop_on:
+            box.drop_on = ""
+            self.alive = False
+        if command in box.replies and self.alive:
+            self.commands.append(command)
+            return box.replies[command]
+        if box.router:
+            self.version = ios.router_version(box.release, image=box.image)
+            self.boot = ios.router_boot(*box.boot[0])
+        else:
+            self.version = ios.switch_version(box.release, image=box.image, members=box.members)
+            self.boot = ios.switch_boot(*(";".join(files) for files in box.boot))
+            self.stack = ios.show_switch(*box.states)
+        path = command.split()[1] if command.startswith("dir ") else ""
+        if path and "|" not in command:
+            assert self.alive
+            self.commands.append(command)
+            if path in box.missing:
+                return f"%Error opening {path} (File not found)"
+            name = path.replace(":", "/").rsplit("/", 1)[-1]
+            return f"Directory of {path}\n\n  5  -rwx  {len(IMAGE)}  Mar 1 2026 00:00:00 +00:00  {name}\n"
+        reply = super().send_command(command, **kwargs)
+        if command == "show interfaces description":
+            rows = "".join(f"{n:<31}{s:<15}{s}\n" for n, s in box.interfaces.items())
+            return f"Interface                      Status         Protocol Description\n{rows}"
+        if command == "configure terminal":
+            self.mode = "config"
+            return "Enter configuration commands, one per line.  End with CNTL/Z."
+        if command == "end":
+            self.mode = "exec"
+            return ""
+        if command == "no boot system":
+            assert self.mode == "config"
+            box.boot = [[] for _ in box.boot]
+            box.saved = False
+            return ""
+        if command.startswith("boot system "):
+            assert self.mode == "config" and kwargs["expect_string"]
+            value = command.split()[2]
+            if box.router:
+                box.boot[0].append(value)
+            else:
+                box.boot = [value.split(";") for _ in box.boot]
+            box.saved = False
+            return ""
+        if command.startswith("archive download-sw "):
+            if box.archive_works:
+                box.boot = [[ios.NEW_EXTRACTED] for _ in box.boot]
+            return "examining image...\nAll software images installed."
+        if command == "write memory":
+            box.saved = True
+        if command == "reload":
+            return box.reload_prompt
+        return reply
+
+    def write_channel(self, text: str) -> None:
+        assert (self.commands[-1], text) == ("reload", "\n")
+        assert self.box.saved, "nothing is left to ask about"
+        self.commands.append("<confirmed>")
+        self.box.restart()
+        self.alive = False
+
+
+@pytest.fixture
+def lab(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Rig:
+    """``rig`` with the device row kept, snapshots faked and a reload that takes no time."""
+    rig.row = {**_dev(), "previous_image": "", "previous_boot": "", "state_verdict": "", "state_reasons": "[]"}
+    rig.states = {"before": STATE_OK, "after": STATE_OK}
+    update = db.update_upgrade_device
+    connect = upgrades._connect_device
+
+    async def store(dev_id, **fields):
+        rig.row.update(fields)
+        await update(dev_id, **fields)
+
+    async def snapshot(_campaign_id, dev, conn, _device_type, _ip, phase, backup_id=None):
+        rig.taken.append(phase)
+        conn.commands.append(f"<state {phase}>")
+        state = rig.states[phase]
+        if state is None:
+            return {"status": "failed", "error": "nothing was read", "state": {}}, backup_id
+        if phase == "before":
+            rig.before[dev["id"]] = state
+        return {"status": "success", "error": "", "state": state}, backup_id
+
+    async def reconnect(*args, **kwargs):
+        if not rig.sessions and not rig.comes_back:
+            raise OSError("timed out")
+        if not rig.sessions:
+            rig.sessions.append(rig.box.session())
+        return await connect(*args, **kwargs)
+
+    async def returns(value):
+        return value
+
+    monkeypatch.setattr(db, "update_upgrade_device", store)
+    monkeypatch.setattr(db, "get_upgrade_device", lambda _id: returns(dict(rig.row)))
+    monkeypatch.setattr(db, "get_upgrade_devices", lambda _id: returns([rig.row, *rig.others]))
+    monkeypatch.setattr(db, "get_upgrade_before_state", lambda dev_id: returns(rig.before.get(dev_id)))
+    monkeypatch.setattr(upgrades, "_take_state_snapshot", snapshot)
+    monkeypatch.setattr(upgrades, "_connect_device", reconnect)
+    monkeypatch.setattr(upgrades, "_wait_for_down", lambda *_a, **_k: returns(True))
+    monkeypatch.setattr(upgrades, "_share_running_version", lambda *_a: returns(None))
+    monkeypatch.setattr(upgrades, "CHASSIS_HEALTH_CHECK_INTERVAL", 0)
+    return rig
+
+
+async def activate(rig: Rig, image: str = ios.NEW_BIN, **options) -> tuple[str, str]:
+    """One Activate on ``rig.box``: ``(activate_status, verify_status)``."""
+    rig.row["verify_status"] = "pending"
+    rig.opened.clear()
+    rig.log.clear()
+    if not rig.sessions:
+        rig.sessions.append(rig.box.session())
+    await upgrades._device_activate(1, _dev(image), {}, [], {**FAST, **options})
+    assert all(not conn.alive for conn in rig.opened), "every session is closed"
+    return rig.row["activate_status"], rig.row["verify_status"]
+
+
+def changes(rig: Rig) -> list[str]:
+    """What was sent that is not a read."""
+    return [c for c in rig.commands() if not c.startswith(("show ", "dir ", "verify /md5 "))]
+
+
+VERIFIED = ("completed", "completed")
+FAILED = ("failed", "failed")
+
+
+@pytest.mark.asyncio
+async def test_activate_upgrades_a_switch(lab: Rig) -> None:
+    lab.box = Box(lab)
+    assert await activate(lab) == VERIFIED
+    assert changes(lab) == [
+        "<state before>",
+        "configure terminal",
+        f"boot system {NEW_PATH}",
+        "end",
+        "write memory",
+        "reload",
+        "<confirmed>",
+        "<state after>",
+    ]
+    commands = lab.commands()
+    # Hashed before the change, and the boot variable read back before the reload.
+    assert commands.index(f"verify /md5 {NEW_PATH}") < commands.index("<state before>")
+    assert "show boot" in commands[commands.index("write memory") : commands.index("reload")]
+    assert (lab.row["previous_image"], lab.row["previous_boot"]) == (OLD_PATH, OLD_PATH)
+    assert (lab.row["phase"], lab.row["state_verdict"]) == ("verified", "passed")
+    assert lab.row["current_version"] == "15.2(7)E8"
+    assert not any("roll back" in message for _, message in lab.log)
+
+
+@pytest.mark.asyncio
+async def test_activate_keeps_the_old_image_as_a_routers_second_choice(lab: Rig) -> None:
+    lab.box = Box(lab, router=True)
+    assert await activate(lab, ios.RTR_NEW) == VERIFIED
+    assert lab.box.boot == [[f"flash:{ios.RTR_NEW}", f"flash0:{ios.RTR_OLD}"]]
+    assert "show switch" not in lab.commands()
+
+
+@pytest.mark.asyncio
+async def test_activate_upgrades_a_whole_stack(lab: Rig) -> None:
+    lab.box = Box(lab, members=2)
+    assert await activate(lab, ios.NEW_TAR) == VERIFIED
+    assert f"archive download-sw /leave-old-sw flash:{ios.NEW_TAR}" in changes(lab)
+    assert lab.said("info", "all 2 stack members reload")
+    # The old image and the new one are looked for on every member.
+    old = OLD_PATH.replace("flash:/", "flash2:")
+    new = ios.NEW_EXTRACTED.replace("flash:/", "flash2:")
+    assert f"dir {old}" in lab.commands() and f"dir {new}" in lab.commands()
+
+
+@pytest.mark.asyncio
+async def test_activate_stack_member_that_does_not_return_fails(lab: Rig) -> None:
+    lab.box = Box(lab, members=2)
+    lab.box.states_after = ["Ready", "Removed"]
+    assert await activate(lab, ios.NEW_TAR) == FAILED
+    assert "stack member 2" in lab.row["error_message"]
+    assert lab.taken == ["before"]
+    assert lab.said("warn", "switch all")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("setup", "image", "reason"),
+    [
+        (lambda box: box.missing.add(OLD_PATH.replace(":/", ":")), ios.NEW_BIN, "the running image is not on flash"),
+        (lambda box: box.missing.add(NEW_PATH), ios.NEW_BIN, "not found on flash"),
+        (lambda box: box.rig.files.update({ios.NEW_BIN: b"cut"}), ios.NEW_BIN, "does not match the server copy"),
+        (lambda box: box.replies.update({"show running-config": "% denied"}), ios.NEW_BIN, "configuration could not"),
+        (lambda box: box.replies.update({"show boot": "% denied"}), ios.NEW_BIN, "No way back could be recorded"),
+        (lambda box: None, ios.RTR_NEW, "does not match this model"),
+        (lambda box: None, "cat9k_iosxe.17.15.05.SPA.bin", "could not be read from the image name"),
+        (lambda box: box.rig.states.update(before=None), ios.NEW_BIN, "nothing was read"),
+    ],
+)
+async def test_activate_refuses_before_any_change(lab: Rig, setup, image: str, reason: str) -> None:
+    lab.box = Box(lab)
+    setup(lab.box)
+    assert (await activate(lab, image))[0] == "failed"
+    assert reason in lab.row["error_message"]
+    assert [c for c in changes(lab) if c != "<state before>"] == []
+    assert lab.row["previous_image"] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("states", "missing", "image", "reason"),
+    [
+        (["Ready", "Ready"], "", ios.NEW_BIN, "Use the .tar image for a stack"),
+        (["Ready", "Version Mismatch"], "", ios.NEW_TAR, "Stack is not healthy"),
+        (["Ready", "Ready"], OLD_PATH.replace("flash:/", "flash2:"), ios.NEW_TAR, "running image is not on flash"),
+    ],
+)
+async def test_activate_refuses_a_stack_that_could_not_go_back(lab: Rig, states, missing, image, reason) -> None:
+    lab.box = Box(lab, members=2)
+    lab.box.states = states
+    lab.box.missing.add(missing)
+    assert (await activate(lab, image))[0] == "failed"
+    assert reason in lab.row["error_message"]
+    assert changes(lab) == []
+
+
+@pytest.mark.asyncio
+async def test_activate_switch_that_does_not_come_back_fails_with_the_way_back(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.comes_back = False
+    assert await activate(lab, verify_wait=0) == FAILED
+    assert "Switch unreachable after reboot" in lab.row["error_message"]
+    assert lab.said("warn", f"boot system {OLD_PATH.replace(':/', ':')}")
+    assert lab.taken == ["before"]
+
+
+@pytest.mark.asyncio
+async def test_activate_wrong_version_after_the_reboot_fails(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.box.boots_as = ("15.2(7)E2", OLD_PATH)
+    assert await activate(lab) == FAILED
+    assert "The switch booted the previous release" in lab.row["error_message"]
+    assert f"Boot variable: active {NEW_PATH}" in lab.row["error_message"]
+    # 15.2(7)E8 is not 15.2(7)E8a, nor the old one: a third release fails as well.
+    lab.box = Box(lab)
+    lab.box.boots_as = ("15.2(7)E8a", "flash:other.bin")
+    assert await activate(lab) == FAILED
+    assert "running 15.2(7)E8a, expected 15.2(7)E8" in lab.row["error_message"]
+    assert "after" not in lab.taken
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after", [STATE_LOSS, None])
+async def test_failed_comparison_is_never_finished_by_another_step(lab: Rig, after) -> None:
+    lab.box = Box(lab)
+    lab.states["after"] = after
+    assert await activate(lab) == FAILED
+    assert lab.row["state_verdict"] == ("failed" if after else "unread")
+    assert lab.said("warn", "Plexus does not roll back by itself")
+
+    # Neither a second Activate, Verify, Transfer nor Check status marks it done.
+    assert await activate(lab) == FAILED
+    assert changes(lab) == ["<state after>"], "it is not reloaded again"
+    await upgrades._device_verify(1, _dev(), {}, [], FAST)
+    assert lab.row["verify_status"] == "failed"
+    await upgrades._device_transfer(1, _dev(), {}, [], FAST)
+    await upgrades._device_verify_prestage(1, _dev(), {}, [], FAST)
+    assert lab.row["transfer_status"] == "failed"
+    assert "has not passed the comparison" in lab.row["error_message"]
+    assert lab.on_target == []
+
+    # The port is back: Verify compares again with the stored state.
+    lab.states["after"] = STATE_OK
+    await upgrades._device_verify(1, _dev(), {}, [], FAST)
+    assert (lab.row["verify_status"], lab.row["state_verdict"]) == ("completed", "passed")
+    assert lab.box.reloads == 1
+
+
+@pytest.mark.asyncio
+async def test_device_already_on_the_target_is_verified_without_a_reload(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.box.release = "15.2(7)E8"
+    await activate(lab)
+    assert lab.on_target == ["15.2(7)E8"]
+    assert changes(lab) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lose", ["file", "readback", "config"])
+async def test_boot_variable_that_does_not_read_back_is_restored(lab: Rig, lose: str) -> None:
+    lab.box = Box(lab, members=2)
+    if lose == "file":
+        lab.box.missing.add(ios.NEW_EXTRACTED.replace("flash:/", "flash2:"))
+    elif lose == "readback":
+        lab.box.archive_works = False
+    else:
+        lab.box.replies[f"archive download-sw /leave-old-sw flash:{ios.NEW_TAR}"] = "%Error: flash2: is full"
+    assert (await activate(lab, ios.NEW_TAR))[0] == "failed"
+    assert "Nothing was reloaded. The previous boot variable was put back" in lab.row["error_message"]
+    assert "reload" not in lab.commands()
+    assert [[f.replace(":/", ":") for f in files] for files in lab.box.boot] == [[OLD_PATH.replace(":/", ":")]] * 2
+    assert lab.box.saved
+    # The device is as before, so the next Activate starts again.
+    lab.box.missing.clear()
+    lab.box.replies.clear()
+    lab.box.archive_works = True
+    assert await activate(lab, ios.NEW_TAR) == VERIFIED
+
+
+@pytest.mark.asyncio
+async def test_rejected_boot_command_leaves_configuration_mode(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.box.replies[f"boot system {NEW_PATH}"] = "% Invalid input detected at '^' marker."
+    assert (await activate(lab))[0] == "failed"
+    assert "% Invalid input" in lab.row["error_message"]
+    sent = changes(lab)
+    assert sent[sent.index(f"boot system {NEW_PATH}") + 1] == "end"
+    assert "reload" not in sent
+
+
+@pytest.mark.asyncio
+async def test_unknown_reload_prompt_is_not_answered(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.box.reload_prompt = "System configuration has been modified. Save? [yes/no]:"
+    assert (await activate(lab))[0] == "failed"
+    assert "not the reload confirmation" in lab.row["error_message"]
+    assert lab.box.reloads == 0
+
+
+@pytest.mark.asyncio
+async def test_activate_goes_on_after_a_restart_before_the_reload(lab: Rig) -> None:
+    """Interrupted once the boot variable was set, before it was saved."""
+    lab.box = Box(lab)
+    lab.box.drop_on = "write memory"
+    lab.comes_back = False
+    assert (await activate(lab))[0] == "failed"
+    assert "could NOT be put back" in lab.row["error_message"]
+    lab.comes_back = True
+    lab.states["before"] = STATE_LOSS  # a new read would hide the loss
+    assert await activate(lab) == VERIFIED
+    assert changes(lab) == ["write memory", "reload", "<confirmed>", "<state after>"]
+    assert lab.before[5] == STATE_OK
+    assert lab.row["previous_image"] == OLD_PATH
+
+
+@pytest.mark.asyncio
+async def test_activate_after_a_restart_during_the_reload_only_compares(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.comes_back = False
+    await activate(lab, verify_wait=0)
+    lab.comes_back = True
+    lab.states["after"] = STATE_LOSS
+    assert await activate(lab) == FAILED
+    lab.states["after"] = STATE_OK
+    assert await activate(lab) == VERIFIED
+    assert lab.box.reloads == 1
+    # Without the stored state there is nothing to pass.
+    lab.before.clear()
+    lab.row["state_verdict"] = ""
+    assert await activate(lab) == FAILED
+    assert "No state was stored" in lab.row["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_boot_variable_set_by_someone_else_during_an_interrupted_run(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.row.update(previous_image=OLD_PATH, previous_boot=OLD_PATH)
+    lab.box.boot = [["flash:/c2960x-universalk9-mz.152-7.E5.bin"]]
+    assert (await activate(lab))[0] == "failed"
+    assert "nothing was reloaded" in lab.row["error_message"]
+    assert lab.box.boot == [[OLD_PATH.replace(":/", ":")]]
+    assert await activate(lab) == VERIFIED
+
+
+@pytest.mark.asyncio
+async def test_staged_image_of_someone_else_is_named_before_it_is_replaced(lab: Rig) -> None:
+    lab.box = Box(lab)
+    staged = "flash:/c2960x-universalk9-mz.152-7.E5.bin"
+    lab.box.boot = [[staged]]
+    assert await activate(lab) == VERIFIED
+    assert lab.said("warn", f"The boot variable was {staged}")
+    assert (lab.row["previous_image"], lab.row["previous_boot"]) == (OLD_PATH, staged)
+
+
+@pytest.mark.asyncio
+async def test_rollback_steps_lead_back_and_a_new_activate_starts_over(lab: Rig) -> None:
+    lab.box = Box(lab)
+    lab.states["after"] = STATE_LOSS
+    assert await activate(lab) == FAILED
+    [step] = [m for _, m in lab.log if m.startswith("2. Point the boot variable")]
+    # The operator types the logged steps.
+    conn = lab.box.session()
+    for command in step.split(": ", 1)[1].split(" / "):
+        conn.send_command(command, expect_string="#")
+    conn.send_command("reload")
+    conn.write_channel("\n")
+    assert lab.box.release == "15.2(7)E2"
+    await upgrades._device_verify(1, _dev(), {}, [], FAST)
+    assert lab.row["verify_status"] == "failed"
+    assert "booted the previous release" in lab.row["error_message"]
+
+    lab.states["after"] = STATE_OK
+    assert await activate(lab) == VERIFIED
+    assert lab.taken[-2:] == ["before", "after"]
+
+
+@pytest.mark.asyncio
+async def test_hsrp_pair_in_one_campaign_is_warned_about(lab: Rig) -> None:
+    pair = {**STATE_OK, "fhrp": _area("ok", items={"hsrp Vl10 10": "Active 192.0.2.1"})}
+    lab.box = Box(lab)
+    lab.states.update(before=pair, after=pair)
+    lab.others = [{"id": 6, "ip_address": "192.0.2.21", "verify_status": "pending"}]
+    lab.before[6] = {"fhrp": _area("ok", items={"hsrp Vl10 10": "Standby 192.0.2.1"})}
+    assert await activate(lab) == VERIFIED
+    assert lab.said("warn", "Shares the virtual IP 192.0.2.1 with 192.0.2.21")
+    # Not once the peer was checked.
+    lab.others[0]["verify_status"] = "completed"
+    lab.box = Box(lab)
+    assert await activate(lab) == VERIFIED
+    assert not lab.said("warn", "Shares the virtual IP")
+
+
+# ── Through the campaign, with the real database ────────────────────────────
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_held_campaign_then_commit(rig: Rig, monkeypatch, request, lost: bool) -> None:
+    """Classic IOS has nothing to hold: the comparison alone finishes the
+    device, and Commit is refused, also with an override reason."""
+    monkeypatch.undo()
+    admin = admin_client(monkeypatch, request)
+    box = Box(rig)
+    boot = box.restart
+
+    def restart() -> None:
+        boot()
+        if lost:
+            box.interfaces["Gi1/0/2"] = "down"
+
+    box.restart = restart  # type: ignore[method-assign]
+
+    said: list[str] = []
+
+    async def emit(_campaign_id, _device_id, _level, message, host=""):
+        said.append(message)
+
+    async def value(result):
+        return result
+
+    async def connect(*_args, **_kwargs):
+        rig.opened.append(box.session())
+        return rig.opened[-1]
+
+    image = os.path.join(rig.tmp, ios.NEW_BIN)
+    with open(image, "wb") as handle:
+        handle.write(IMAGE)
+    monkeypatch.setattr(upgrades, "NETMIKO_AVAILABLE", True)
+    monkeypatch.setattr(upgrades, "_emit", emit)
+    monkeypatch.setattr(upgrades, "_connect_device", connect)
+    monkeypatch.setattr(upgrades, "_wait_for_down", lambda *_a, **_k: value(True))
+    monkeypatch.setattr(upgrades, "_resolve_device_type", lambda _dev: value("cisco_ios"))
+    monkeypatch.setattr(upgrades, "_local_image_path", lambda _name: image)
+    asyncio.run(db.create_credential("svc", "svc-user", encrypt("svc-pass"), is_service=True))
+    created = admin.post(
+        "/api/upgrades/campaigns",
+        json={
+            "name": "classic",
+            "ad_hoc_ips": ["192.0.2.20"],
+            "image_map": {"2960X": ios.NEW_BIN},
+            "options": {**FAST, "hold_before_commit": True},
+        },
+    )
+    assert created.status_code == 200, created.text
+    cid = created.json()["id"]
+    devices = asyncio.run(db.get_upgrade_devices(cid))
+    options = {**FAST, "hold_before_commit": True}
+    asyncio.run(upgrades._run_phase(cid, "activate", devices, {}, [("2960X", ios.NEW_BIN)], options))
+
+    [row] = asyncio.run(db.get_upgrade_devices(cid))
+    assert row["verify_status"] == ("failed" if lost else "completed"), row["error_message"]
+    assert row["state_verdict"] == ("failed" if lost else "passed")
+    assert (row["previous_image"], row["previous_boot"]) == (OLD_PATH, OLD_PATH)
+    assert row["phase"] == ("failed" if lost else "verified")
+    sent = len(rig.commands())
+    reply = admin.post(
+        f"/api/upgrades/campaigns/{cid}/commit",
+        json={"device_ids": [row["id"]], "override_reason": "The port was retired"},
+    )
+    assert reply.status_code == 409
+    assert "not waiting for Commit" in reply.text
+    assert len(rig.commands()) == sent
+    [again] = asyncio.run(db.get_upgrade_devices(cid))
+    assert again["verify_status"] == row["verify_status"]
+    assert ("nothing to hold" in " ".join(said)) is not lost

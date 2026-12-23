@@ -25,7 +25,7 @@ import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -3251,7 +3251,7 @@ async def _wait_for_chassis_health(
             campaign_id,
             dev_id,
             "dim",
-            f"Waiting for the chassis to settle before commit ({elapsed}s of {max_wait}s): {'; '.join(problems)}",
+            f"Waiting for the chassis to settle ({elapsed}s of {max_wait}s): {'; '.join(problems)}",
             host=ip,
         )
         await asyncio.sleep(CHASSIS_HEALTH_CHECK_INTERVAL)
@@ -4544,6 +4544,10 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
         # Check if device is already running the target version - skip transfer
         if state is not None:
             if driver.upgrade_on_target(image_name, state):
+                open_reason = await _uncompared_upgrade(dev_id, state.release)
+                if open_reason:
+                    await _fail_upgrade_device(campaign_id, dev_id, ip, open_reason, status_keys=("transfer_status",))
+                    return
                 await _emit(
                     campaign_id,
                     dev_id,
@@ -5137,6 +5141,624 @@ async def _mark_committed(campaign_id, dev_id, ip, running_version, how: str = "
     await _share_running_version(campaign_id, dev_id, running_version)
 
 
+async def _store_state_before(campaign_id, dev, conn, device_type, ip) -> dict | None:
+    """Store the state before Activate; None when it could not be read (the
+    device is then failed, before anything was sent)."""
+    dev_id = dev["id"]
+    # The state before the change, with the config saved beside it. Without
+    # it there is nothing to compare, so the switch is not touched.
+    await _emit(campaign_id, dev_id, "info", "Reading the switch state before Activate...", host=ip)
+    before, _ = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "before")
+    if before["status"] == "failed":
+        await _fail_upgrade_device(
+            campaign_id,
+            dev_id,
+            ip,
+            f"The state before Activate could not be read: {before['error']}. "
+            "Activate was NOT sent; nothing was changed on the switch.",
+        )
+        return None
+    before_state = before["state"]
+    unread = _unread_areas(before_state)
+    if unread:
+        await _emit(
+            campaign_id,
+            dev_id,
+            "warn",
+            f"Not read before Activate, so not compared afterwards: {', '.join(unread)}",
+            host=ip,
+        )
+    await _emit(campaign_id, dev_id, "success", "State before Activate stored", host=ip)
+    return before_state
+
+
+async def _wait_for_reload(
+    campaign_id, dev_id, ip, credentials, options, device_type, *, verify_wait, reply_wait, session_dropped, down_budget
+) -> tuple[bool, Any]:
+    """Wait for the switch to go offline and answer SSH again: ``(went_down,
+    connection)``. The connection is None when it did not come back in
+    ``verify_wait`` seconds; the device is then failed. ``down_budget`` is
+    ``_activate_down_timeouts``, of which ``reply_wait`` seconds are used."""
+    down_timeout, offline_cap = down_budget
+    check_interval = options.get("check_interval", 30)
+    await _emit(
+        campaign_id,
+        dev_id,
+        "info",
+        f"Waiting for switch to reboot (up to {verify_wait // 60} minutes)...",
+        host=ip,
+    )
+
+    # First: wait for switch to go DOWN (confirm reboot started)
+    await _emit(campaign_id, dev_id, "info", "Waiting for switch to go offline...", host=ip)
+    # Time already spent reading a still-running activate comes off
+    # this budget; a session that dropped still gets a short window
+    # for the port to close.  A stack's wider budget is for that
+    # reading: the offline wait itself keeps the usual window.
+    down_remaining = max(min(down_timeout - reply_wait, offline_cap), 60 if session_dropped else 0)
+    went_down = await _wait_for_down(
+        ip, timeout=down_remaining, check_interval=10, campaign_id=campaign_id, dev_id=dev_id
+    )
+    if went_down:
+        await _emit(campaign_id, dev_id, "info", "Switch is offline - reboot in progress", host=ip)
+    else:
+        await _emit(
+            campaign_id,
+            dev_id,
+            "warn",
+            "Switch never went offline - it may not have reloaded. Checking version anyway...",
+            host=ip,
+        )
+
+    # Then: wait for switch to come BACK online
+    new_conn = await _wait_for_reboot(
+        ip, credentials, options, verify_wait, check_interval, campaign_id, dev_id, device_type=device_type
+    )
+    if new_conn:
+        await _emit(campaign_id, dev_id, "success", "Switch is back online!", host=ip)
+        return went_down, new_conn
+
+    # A switch that is slow to answer is usually still booting
+    # or upgrading firmware; a power cycle then is what corrupts
+    # a supervisor.
+    unreachable = (
+        f"Switch unreachable after reboot: no SSH within {verify_wait // 60} minutes. Do not power "
+        "cycle it - check the console first; it may still be booting or upgrading firmware"
+    )
+    await _fail_upgrade_device(campaign_id, dev_id, ip, unreachable, status_keys=("activate_status", "verify_status"))
+    return went_down, None
+
+
+async def _compare_and_commit(
+    campaign_id, dev, conn, device_type, ip, before_state, options, expected_version, running_version
+) -> bool:
+    """Judge the state after the reload against ``before_state``, then commit
+    and mark the device verified. ``False`` when it failed or was held."""
+    dev_id = dev["id"]
+    # The state after the reload against the one before. A
+    # loss holds the device before the commit (the switch
+    # rolls back when its auto-abort timer runs out unless
+    # someone commits it); so does Hold before commit.
+    after, state_rows, state_reasons = await _state_after_reload(
+        campaign_id, dev, conn, device_type, ip, before_state, options
+    )
+    await _emit_state_differences(campaign_id, dev_id, ip, state_rows)
+    try:
+        commit_cmd = get_driver(device_type).upgrade_commit_command()
+    except DriverCapabilityError:
+        commit_cmd = ""
+    if state_reasons:
+        verdict = "unread" if after["status"] == "failed" else "failed"
+        if not commit_cmd:
+            # Nothing is left to hold back on this platform.
+            await _fail_upgrade_device(
+                campaign_id,
+                dev_id,
+                ip,
+                f"The state after the reload differs from the state before Activate: "
+                f"{'; '.join(state_reasons)}. This platform committed {running_version} during "
+                "the activate; check the switch.",
+                status_keys=("activate_status", "verify_status"),
+                current_version=running_version,
+                state_verdict=verdict,
+                state_reasons=json.dumps(state_reasons),
+            )
+            return False
+        await _hold_for_commit(
+            campaign_id,
+            dev_id,
+            ip,
+            conn,
+            device_type,
+            running_version,
+            verdict=verdict,
+            reasons=state_reasons,
+            why=(f"The state after the reload differs from the state before Activate: {'; '.join(state_reasons)}."),
+        )
+        return False
+    await db.update_upgrade_device(dev_id, state_verdict="passed", state_reasons="[]")
+    await _emit_device_status(campaign_id, dev_id, state_verdict="passed", state_reasons="[]")
+    await _emit(campaign_id, dev_id, "success", "State matches the snapshot before Activate", host=ip)
+
+    if _hold_before_commit(options):
+        if not commit_cmd:
+            await _emit(
+                campaign_id,
+                dev_id,
+                "warn",
+                "This platform commits during the activate; there is nothing to hold",
+                host=ip,
+            )
+        elif get_driver(device_type).upgrade_supports_commit_hold():
+            await _hold_for_commit(campaign_id, dev_id, ip, conn, device_type, running_version, verdict="passed")
+            return False
+        else:
+            await _emit(
+                campaign_id,
+                dev_id,
+                "warn",
+                "Hold before commit is for IOS-XE install mode only; committing",
+                host=ip,
+            )
+
+    # Commit the install to make the new version permanent,
+    # then confirm it held (Commit finishes the same way).
+    commit_err, running_version = await _commit_and_confirm(
+        conn, campaign_id, dev_id, ip, device_type, expected_version, running_version
+    )
+    if commit_err:
+        await _fail_upgrade_device(
+            campaign_id,
+            dev_id,
+            ip,
+            commit_err,
+            status_keys=("activate_status", "verify_status"),
+            current_version=running_version,
+        )
+        return False
+    how = "verified and committed" if commit_cmd else "verified"
+    await _mark_committed(campaign_id, dev_id, ip, running_version, how)
+    return True
+
+
+# ── Activate and Verify on a platform that boots an image file ──────────────
+#
+# Classic IOS (docs/superpowers/specs/2026-12-21-upgrade-cisco-ios-design.md).
+# The new release is permanent once the boot variable is saved and the device
+# has restarted: nothing to hold or commit. What makes it verified is the same
+# comparison of the state before and after that IOS-XE runs.
+
+
+async def _files_on_flash(conn, driver, paths: list[str]) -> bool:
+    """Whether every file is on the device; False when there is none to look for."""
+    for path in paths:
+        output = await asyncio.to_thread(conn.send_command, driver.upgrade_file_show_command(path), read_timeout=60)
+        if not driver.parse_file_size(path, output or ""):
+            return False
+    return bool(paths)
+
+
+async def _uncompared_upgrade(dev_id: int, release: str) -> str:
+    """Why a device on its target is not finished, or ``""``: this campaign
+    began its Activate and the comparison has not passed. A device Plexus
+    never activated here has nothing to compare."""
+    row = await db.get_upgrade_device(dev_id) or {}
+    if row.get("state_verdict") == "passed":
+        return ""
+    if not row.get("previous_image") and await db.get_upgrade_before_state(dev_id) is None:
+        return ""
+    reasons = "; ".join(json.loads(row.get("state_reasons") or "[]")) or "not compared yet"
+    return (
+        f"Running target {release}, but it has not passed the comparison with the state before Activate "
+        f"({reasons}). Run Activate or Verify to compare again (no reload)"
+    )
+
+
+async def _image_file_refusal(
+    conn, campaign_id, dev_id, ip, driver, state, image_name, dest_path, options, *, extracted: bool
+) -> str:
+    """Why the image must not be activated, or ``""``. Read before any change.
+    ``extracted``: an interrupted run already unpacked the archive."""
+    previous_on_flash = await _files_on_flash(conn, driver, driver.upgrade_member_files(state.running_image, state))
+    config = await asyncio.to_thread(conn.send_command, driver.capture_running_config_command(), read_timeout=120)
+    refusals = driver.upgrade_refusals(
+        image_name,
+        state,
+        previous_on_flash=previous_on_flash,
+        running_config=config or "",
+        issu=bool(options.get("issu")),
+    )
+    if refusals:
+        return "; ".join(refusals)
+    if not await _files_on_flash(conn, driver, [f"{dest_path}{image_name}"]):
+        return f"Image {image_name} not found on flash. Run Transfer first"
+    image_path = _local_image_path(image_name)
+    if image_path is None:
+        return f"Image {image_name} is not stored on the server, so the copy on flash cannot be checked"
+    local_md5 = None
+    if options.get("skip_md5"):
+        await _emit(
+            campaign_id, dev_id, "warn", "MD5 check skipped by campaign options - comparing only the file size", host=ip
+        )
+    else:
+        await _emit(campaign_id, dev_id, "info", "Comparing MD5 with the server copy...", host=ip)
+        local_md5 = await asyncio.to_thread(_compute_md5, image_path)
+    if not await _image_matches(conn, driver, image_name, dest_path, image_path, local_md5):
+        return "Image on flash does not match the server copy. Run Transfer"
+    if extracted:
+        return ""
+    return await _image_file_storage_gate(
+        conn, campaign_id, dev_id, ip, driver, state, image_path, image_name, dest_path, True
+    )
+
+
+async def _warn_shared_virtual_ips(campaign_id, dev_id, ip, before_state) -> None:
+    """Warn when another device of the campaign, not verified yet, has the same
+    HSRP or VRRP address: a pair is upgraded one device at a time."""
+
+    def virtual_ips(state: dict | None) -> set[str]:
+        items = ((state or {}).get("fhrp") or {}).get("items") or {}
+        return {str(value).split()[-1] for value in items.values() if value}
+
+    own = virtual_ips(before_state)
+    if not own:
+        return
+    for other in await db.get_upgrade_devices(campaign_id):
+        if other["id"] == dev_id or other.get("verify_status") == "completed":
+            continue
+        shared = own & virtual_ips(await db.get_upgrade_before_state(other["id"]))
+        if shared:
+            await _emit(
+                campaign_id,
+                dev_id,
+                "warn",
+                f"Shares the virtual IP {', '.join(sorted(shared))} with {other['ip_address']}, which is not verified "
+                "yet. Activate the two in separate runs and check the first before the second",
+                host=ip,
+            )
+
+
+# A line of an IOS CLI error (``% Invalid input``, ``%Error opening``), not a
+# warning or a log line (``%SYS-5-CONFIG_I``).
+_CLI_ERROR = re.compile(r"^\s*%(?!\s*warning|[A-Z0-9_]+-\d-).*$", re.IGNORECASE | re.MULTILINE)
+# ``archive download-sw`` unpacks the image on every stack member.
+BOOT_COMMAND_READ_TIMEOUT = 3600
+
+
+async def _send_boot_commands(conn, campaign_id, dev_id, ip, commands: list[str]) -> None:
+    """Send the driver's boot commands, configuration mode included. Raises
+    ``RuntimeError`` with the device's text at the first one it rejects."""
+    configuring = False
+    for command in commands:
+        await _emit(campaign_id, dev_id, "cmd", f"Executing: {command}", host=ip)
+        configuring = configuring or command == "configure terminal"
+        # The prompt changes in configuration mode, so it is not the one to wait for.
+        prompt = {"expect_string": r"#\s*$"} if configuring else {}
+        output = await asyncio.to_thread(
+            conn.send_command, command, read_timeout=BOOT_COMMAND_READ_TIMEOUT if not configuring else 60, **prompt
+        )
+        error = _CLI_ERROR.search(output or "")
+        if error:
+            if configuring and command != "end":
+                await asyncio.to_thread(conn.send_command, "end", read_timeout=60, **prompt)
+            raise RuntimeError(f"{command}: {error[0].strip()[:300]}")
+        if command == "end":
+            configuring = False
+
+
+async def _restore_previous_boot(
+    conn, campaign_id, dev_id, ip, device_type, state, path, previous_image, previous_boot
+) -> str:
+    """Put the recorded boot variable back and read it back; what to tell the
+    operator."""
+    driver = get_driver(device_type)
+    try:
+        await _send_boot_commands(
+            conn,
+            campaign_id,
+            dev_id,
+            ip,
+            driver.upgrade_restore_boot_commands(
+                previous_image, previous_boot, router=state.kind == "router", stacked=state.stack_size > 1
+            ),
+        )
+        now = await _read_image_file_state(conn, device_type)
+        step = driver.upgrade_resume_step(
+            path, now, previous_image=previous_image, previous_boot=previous_boot, boot_files_present=False
+        )
+        if step == "start":
+            return "The previous boot variable was put back. Run Activate again"
+        why = "it does not read back as recorded"
+    except Exception as exc:
+        why = str(exc)
+    return (
+        f"The previous boot variable ({previous_boot or previous_image}) could NOT be put back ({why}): "
+        "correct it before the device restarts, then run Activate again"
+    )
+
+
+async def _send_reload(conn, campaign_id, dev_id, ip, driver) -> str:
+    """Send the reload and answer only its own confirmation. Why it was not
+    sent, or ``""``; a session that closes is the reload starting."""
+    command = driver.upgrade_reload_command()
+    await _emit(campaign_id, dev_id, "cmd", f"Executing: {command}", host=ip)
+    try:
+        output = await asyncio.to_thread(
+            conn.send_command, command, expect_string=r"\[confirm\]|\[yes/no\]|#\s*$", read_timeout=60
+        )
+    except Exception as exc:
+        if _is_read_timeout(exc) and await _session_alive(conn):
+            return "it did not ask to confirm the reload"
+        return ""
+    reply = driver.upgrade_reload_reply(output)
+    if reply is None:
+        return f"its reply is not the reload confirmation: {(output or '').strip()[-300:] or 'empty'}"
+    try:
+        await asyncio.to_thread(conn.write_channel, reply)
+    except Exception as exc:
+        LOGGER.debug("session closed on the reload confirmation on %s: %s", ip, exc)
+    return ""
+
+
+async def _emit_rollback_steps(campaign_id, dev_id, ip, driver, state, previous_image: str) -> None:
+    """The way back for the operator: Plexus does not roll back by itself."""
+    steps = driver.upgrade_rollback_steps(previous_image, router=state.kind == "router", stacked=state.stack_size > 1)
+    await _emit(campaign_id, dev_id, "warn", "Plexus does not roll back by itself. To go back by hand:", host=ip)
+    for number, step in enumerate(steps, 1):
+        await _emit(campaign_id, dev_id, "warn", f"{number}. {step}", host=ip)
+
+
+async def _verify_image_file(
+    campaign_id, dev, conn, device_type, path, options, *, stack_before=None, went_down=True, stack_wait=0
+) -> None:
+    """Judge a device after its restart, and again on Verify or an Activate
+    that finds the target running: the release and the file it booted, every
+    stack member, the boot variable, then the state against the one stored
+    before Activate. Reads only. Nothing else marks such a device verified."""
+    ip, dev_id = dev["ip_address"], dev["id"]
+    driver = get_driver(device_type)
+    state = await _read_image_file_state(conn, device_type)
+    row = await db.get_upgrade_device(dev_id) or dev
+    previous_image = row.get("previous_image") or ""
+    before_state = await db.get_upgrade_before_state(dev_id)
+    started = bool(previous_image or before_state)
+
+    async def fail(message: str, **fields) -> None:
+        await _fail_upgrade_device(
+            campaign_id,
+            dev_id,
+            ip,
+            message,
+            status_keys=("activate_status", "verify_status"),
+            current_version=state.release,
+            **fields,
+        )
+        if previous_image:
+            await _emit_rollback_steps(campaign_id, dev_id, ip, driver, state, previous_image)
+
+    problem = driver.upgrade_run_problem(path, state)
+    if not driver.upgrade_on_target(os.path.basename(path.replace(":", "/")), state):
+        if previous_image and driver.upgrade_record_holds(previous_image, state):
+            what = "The switch booted the previous release" if went_down else "The device did not reload"
+            boots = ", ".join(f"{e['scope']} {e['boot'] or 'not set'}" for e in state.boot.get("entries") or [])
+            problem = f"{what}. {problem}. Boot variable: {boots or 'not read'}"
+        # A verdict of an earlier restart says nothing about the next one.
+        await fail(problem, state_verdict="", state_reasons="[]")
+        return
+    if not started:
+        if state.stack_size > 1 and state.stack_problem:
+            await fail(f"Running {state.release}, but {state.stack_problem}")
+            return
+        await _emit(campaign_id, dev_id, "success", f"Already running target version {state.release}", host=ip)
+        await _mark_device_on_target_version(campaign_id, dev_id, state.release)
+        return
+    if problem:
+        await fail(problem)
+        return
+    await _emit(campaign_id, dev_id, "success", f"Version verified: {state.release}", host=ip)
+
+    outstanding = await _wait_for_chassis_health(
+        conn,
+        campaign_id,
+        dev_id,
+        ip,
+        device_type,
+        expected_version=None,
+        standby="skip",
+        baseline_modules=None,
+        baseline_stack=stack_before or dict.fromkeys(state.members, "Ready"),
+        max_wait=stack_wait,
+    )
+    # The boot variable of a member is only listed once it has joined.
+    state = await _read_image_file_state(conn, device_type)
+    problem = "; ".join(outstanding) or state.stack_problem or driver.upgrade_boot_problem(path, state)
+    if problem:
+        await fail(f"Running {state.release}, but the device is not healthy: {problem}")
+        return
+    if row.get("state_verdict") == "passed":
+        await _mark_committed(campaign_id, dev_id, ip, state.release, "verified")
+        return
+    if before_state is None:
+        reason = "No state was stored before Activate to compare against"
+        await fail(reason, state_verdict="unread", state_reasons=json.dumps([reason]))
+        return
+    if not await _compare_and_commit(
+        campaign_id, dev, conn, device_type, ip, before_state, options, state.release, state.release
+    ):
+        if previous_image:
+            await _emit_rollback_steps(campaign_id, dev_id, ip, driver, state, previous_image)
+
+
+async def _activate_image_file(campaign_id, dev, credentials, conn, device_type, state, image_name, options) -> None:
+    """Activate by boot variable: the gates, the state before, the recorded
+    way back, the boot variable read back, the reload, then
+    ``_verify_image_file``. What an interrupted run left is read from the
+    device first (``upgrade_resume_step``)."""
+    ip, dev_id = dev["ip_address"], dev["id"]
+    dest_path = options.get("dest_path", "flash:")
+    driver = get_driver(device_type)
+    path = f"{dest_path}{image_name}"
+    router, stacked = state.kind == "router", state.stack_size > 1
+    await db.update_upgrade_device(dev_id, model=state.model, current_version=state.release)
+    # The row as it is now: a scheduled run holds the one of its planning.
+    row = await db.get_upgrade_device(dev_id) or dev
+    previous_image, previous_boot = row.get("previous_image") or "", row.get("previous_boot") or ""
+    if not driver.upgrade_record_holds(previous_image, state):
+        previous_image = previous_boot = ""  # of another upgrade
+
+    step = driver.upgrade_resume_step(
+        path,
+        state,
+        previous_image=previous_image,
+        previous_boot=previous_boot,
+        boot_files_present=await _files_on_flash(conn, driver, driver.upgrade_boot_files(state)),
+    )
+    if step == "compare":
+        await _emit(campaign_id, dev_id, "info", f"Running {state.release} already - nothing to reload", host=ip)
+        await _verify_image_file(
+            campaign_id,
+            dev,
+            conn,
+            device_type,
+            path,
+            options,
+            stack_wait=_seconds_option(options, "chassis_health_wait", CHASSIS_HEALTH_WAIT),
+        )
+        return
+    if step == "restore":
+        told = await _restore_previous_boot(
+            conn, campaign_id, dev_id, ip, device_type, state, path, previous_image, previous_boot
+        )
+        await _fail_upgrade_device(
+            campaign_id,
+            dev_id,
+            ip,
+            f"The boot variable is neither the new image nor the recorded one; nothing was reloaded. {told}",
+        )
+        return
+    resumed = step == "reload"
+    if resumed:
+        await _emit(
+            campaign_id,
+            dev_id,
+            "info",
+            "An earlier Activate stopped before the reload; its boot variable is in place. Repeating the checks...",
+            host=ip,
+        )
+
+    refusal = await _image_file_refusal(
+        conn, campaign_id, dev_id, ip, driver, state, image_name, dest_path, options, extracted=resumed
+    )
+    if refusal:
+        left = " The boot variable still names the new image, so any restart would boot it" if resumed else ""
+        await _fail_upgrade_device(campaign_id, dev_id, ip, f"Activate was NOT sent: {refusal}.{left}")
+        return
+
+    before_state = await db.get_upgrade_before_state(dev_id) if resumed else None
+    if before_state is None:
+        before_state = await _store_state_before(campaign_id, dev, conn, device_type, ip)
+        if before_state is None:
+            return
+    await _warn_shared_virtual_ips(campaign_id, dev_id, ip, before_state)
+
+    if not previous_image:
+        previous_image, previous_boot = state.running_image, state.previous_boot
+        if previous_boot and not driver.upgrade_record_holds(previous_boot.split(";")[0], state):
+            # Someone chose another image for the next restart.
+            await _emit(
+                campaign_id,
+                dev_id,
+                "warn",
+                f"The boot variable was {previous_boot}, not the running image; Activate replaces it",
+                host=ip,
+            )
+    # Before the first change, so that a restart of Plexus cannot lose it. An
+    # earlier verdict was of an earlier reload.
+    await db.update_upgrade_device(
+        dev_id, previous_image=previous_image, previous_boot=previous_boot, state_verdict="", state_reasons="[]"
+    )
+    await _emit(
+        campaign_id, dev_id, "info", f"Way back: {previous_image} (boot variable {previous_boot or 'not set'})", host=ip
+    )
+
+    try:
+        await _send_boot_commands(
+            conn,
+            campaign_id,
+            dev_id,
+            ip,
+            driver.save_config_commands()
+            if resumed
+            else driver.upgrade_boot_commands(path, previous_image=previous_image, router=router, stacked=stacked),
+        )
+        after = await _read_image_file_state(conn, device_type)
+        problem = after.stack_problem or driver.upgrade_boot_problem(path, after)
+        if not problem and not await _files_on_flash(conn, driver, driver.upgrade_boot_files(after)):
+            problem = "The file the boot variable names is not on flash"
+    except Exception as exc:
+        problem = str(exc)
+    if problem:
+        told = await _restore_previous_boot(
+            conn, campaign_id, dev_id, ip, device_type, state, path, previous_image, previous_boot
+        )
+        await _fail_upgrade_device(
+            campaign_id, dev_id, ip, f"The new image was not set to boot: {problem}. Nothing was reloaded. {told}"
+        )
+        return
+    await _emit(campaign_id, dev_id, "success", "The boot variable names the new image and is saved", host=ip)
+
+    down_budget = _activate_down_timeouts(False, False, len(state.members))
+    verify_wait = _seconds_option(options, "verify_wait", DEFAULT_VERIFY_WAIT)
+    reloads = f"all {state.stack_size} stack members reload" if stacked else "the device reloads"
+    await _emit(
+        campaign_id,
+        dev_id,
+        "info",
+        f"This will trigger a reload: {reloads}. Allowing up to {verify_wait // 60} minutes for SSH to answer again...",
+        host=ip,
+    )
+    await _emit(campaign_id, dev_id, "warn", _DO_NOT_POWER_CYCLE, host=ip)
+    unsent = await _send_reload(conn, campaign_id, dev_id, ip, driver)
+    if unsent:
+        await _fail_upgrade_device(
+            campaign_id,
+            dev_id,
+            ip,
+            f"The device was not reloaded: {unsent}. The boot variable names the new image, so any restart boots it. "
+            "Run Activate again",
+        )
+        return
+    went_down, new_conn = await _wait_for_reload(
+        campaign_id,
+        dev_id,
+        ip,
+        credentials,
+        options,
+        device_type,
+        verify_wait=verify_wait,
+        reply_wait=0,
+        session_dropped=True,
+        down_budget=down_budget,
+    )
+    if new_conn is None:
+        await _emit_rollback_steps(campaign_id, dev_id, ip, driver, state, previous_image)
+        return
+    try:
+        await _verify_image_file(
+            campaign_id,
+            dev,
+            new_conn,
+            device_type,
+            path,
+            options,
+            stack_before=state.members,
+            went_down=went_down,
+            stack_wait=_seconds_option(options, "chassis_health_wait", CHASSIS_HEALTH_WAIT),
+        )
+    finally:
+        await _disconnect_quietly(new_conn, ip)
+
+
 async def _device_activate(campaign_id, dev, credentials, image_map, options):
     """Activate: install activate commit (image already pre-staged during transfer), wait for reboot, verify."""
     ip = dev["ip_address"]
@@ -5188,6 +5810,17 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                 return
 
         image_name = os.path.basename(target_image)
+
+        image_file_state = await _read_image_file_state(conn, device_type)
+        if image_file_state is not None:
+            cli_err = _validate_cli_inputs(image_name, dest_path)
+            if cli_err:
+                await _fail_upgrade_device(campaign_id, dev_id, ip, cli_err)
+                return
+            await _activate_image_file(
+                campaign_id, dev, credentials, conn, device_type, image_file_state, image_name, options
+            )
+            return
 
         # Check if device is already running the target version - skip activate
         expected_version = _extract_version(image_name)
@@ -5303,30 +5936,9 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
             await _fail_upgrade_device(campaign_id, dev_id, ip, install_err)
             return
 
-        # The state before the change, with the config saved beside it. Without
-        # it there is nothing to compare, so the switch is not touched.
-        await _emit(campaign_id, dev_id, "info", "Reading the switch state before Activate...", host=ip)
-        before, _ = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "before")
-        if before["status"] == "failed":
-            await _fail_upgrade_device(
-                campaign_id,
-                dev_id,
-                ip,
-                f"The state before Activate could not be read: {before['error']}. "
-                "Activate was NOT sent; nothing was changed on the switch.",
-            )
+        before_state = await _store_state_before(campaign_id, dev, conn, device_type, ip)
+        if before_state is None:
             return
-        before_state = before["state"]
-        unread = _unread_areas(before_state)
-        if unread:
-            await _emit(
-                campaign_id,
-                dev_id,
-                "warn",
-                f"Not read before Activate, so not compared afterwards: {', '.join(unread)}",
-                host=ip,
-            )
-        await _emit(campaign_id, dev_id, "success", "State before Activate stored", host=ip)
 
         # Reboot windows.  ISSU takes far longer to reach the SSH-drop
         # point (the standby has to fully reload before the switchover
@@ -5470,45 +6082,19 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
         # Wait for the switch to come back, then verify it. Every campaign
         # does: one saved with 'Verify upgrade after reboot' off is verified
         # too, and held before the commit (``_hold_before_commit``).
-        check_interval = options.get("check_interval", 30)
-
-        await _emit(
+        went_down, new_conn = await _wait_for_reload(
             campaign_id,
             dev_id,
-            "info",
-            f"Waiting for switch to reboot (up to {verify_wait // 60} minutes)...",
-            host=ip,
+            ip,
+            credentials,
+            options,
+            device_type,
+            verify_wait=verify_wait,
+            reply_wait=reply_wait,
+            session_dropped=session_dropped,
+            down_budget=(down_timeout, offline_cap),
         )
-
-        # First: wait for switch to go DOWN (confirm reboot started)
-        await _emit(campaign_id, dev_id, "info", "Waiting for switch to go offline...", host=ip)
-        # Time already spent reading a still-running activate comes off
-        # this budget; a session that dropped still gets a short window
-        # for the port to close.  A stack's wider budget is for that
-        # reading: the offline wait itself keeps the usual window.
-        down_remaining = max(min(down_timeout - reply_wait, offline_cap), 60 if session_dropped else 0)
-        went_down = await _wait_for_down(
-            ip, timeout=down_remaining, check_interval=10, campaign_id=campaign_id, dev_id=dev_id
-        )
-        if went_down:
-            await _emit(campaign_id, dev_id, "info", "Switch is offline - reboot in progress", host=ip)
-        else:
-            await _emit(
-                campaign_id,
-                dev_id,
-                "warn",
-                "Switch never went offline - it may not have reloaded. Checking version anyway...",
-                host=ip,
-            )
-
-        # Then: wait for switch to come BACK online
-        new_conn = await _wait_for_reboot(
-            ip, credentials, options, verify_wait, check_interval, campaign_id, dev_id, device_type=device_type
-        )
-
         if new_conn:
-            await _emit(campaign_id, dev_id, "success", "Switch is back online!", host=ip)
-
             # Verify version
             expected_version = _extract_version(image_name)
             if expected_version:
@@ -5601,93 +6187,18 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                         )
                         return
 
-                    # The state after the reload against the one before. A
-                    # loss holds the device before the commit (the switch
-                    # rolls back when its auto-abort timer runs out unless
-                    # someone commits it); so does Hold before commit.
-                    after, state_rows, state_reasons = await _state_after_reload(
-                        campaign_id, dev, new_conn, device_type, ip, before_state, options
-                    )
-                    await _emit_state_differences(campaign_id, dev_id, ip, state_rows)
-                    try:
-                        commit_cmd = get_driver(device_type).upgrade_commit_command()
-                    except DriverCapabilityError:
-                        commit_cmd = ""
-                    if state_reasons:
-                        verdict = "unread" if after["status"] == "failed" else "failed"
-                        if not commit_cmd:
-                            # Nothing is left to hold back on this platform.
-                            await _fail_upgrade_device(
-                                campaign_id,
-                                dev_id,
-                                ip,
-                                f"The state after the reload differs from the state before Activate: "
-                                f"{'; '.join(state_reasons)}. This platform committed {running_version} during "
-                                "the activate; check the switch.",
-                                status_keys=("activate_status", "verify_status"),
-                                current_version=running_version,
-                                state_verdict=verdict,
-                                state_reasons=json.dumps(state_reasons),
-                            )
-                            return
-                        await _hold_for_commit(
-                            campaign_id,
-                            dev_id,
-                            ip,
-                            new_conn,
-                            device_type,
-                            running_version,
-                            verdict=verdict,
-                            reasons=state_reasons,
-                            why=(
-                                "The state after the reload differs from the state before Activate: "
-                                f"{'; '.join(state_reasons)}."
-                            ),
-                        )
+                    if not await _compare_and_commit(
+                        campaign_id,
+                        dev,
+                        new_conn,
+                        device_type,
+                        ip,
+                        before_state,
+                        options,
+                        expected_version,
+                        running_version,
+                    ):
                         return
-                    await db.update_upgrade_device(dev_id, state_verdict="passed", state_reasons="[]")
-                    await _emit_device_status(campaign_id, dev_id, state_verdict="passed", state_reasons="[]")
-                    await _emit(campaign_id, dev_id, "success", "State matches the snapshot before Activate", host=ip)
-
-                    if _hold_before_commit(options):
-                        if not commit_cmd:
-                            await _emit(
-                                campaign_id,
-                                dev_id,
-                                "warn",
-                                "This platform commits during the activate; there is nothing to hold",
-                                host=ip,
-                            )
-                        elif get_driver(device_type).upgrade_supports_commit_hold():
-                            await _hold_for_commit(
-                                campaign_id, dev_id, ip, new_conn, device_type, running_version, verdict="passed"
-                            )
-                            return
-                        else:
-                            await _emit(
-                                campaign_id,
-                                dev_id,
-                                "warn",
-                                "Hold before commit is for IOS-XE install mode only; committing",
-                                host=ip,
-                            )
-
-                    # Commit the install to make the new version permanent,
-                    # then confirm it held (Commit finishes the same way).
-                    commit_err, running_version = await _commit_and_confirm(
-                        new_conn, campaign_id, dev_id, ip, device_type, expected_version, running_version
-                    )
-                    if commit_err:
-                        await _fail_upgrade_device(
-                            campaign_id,
-                            dev_id,
-                            ip,
-                            commit_err,
-                            status_keys=("activate_status", "verify_status"),
-                            current_version=running_version,
-                        )
-                        return
-                    await _mark_committed(campaign_id, dev_id, ip, running_version)
                 else:
                     # Say why: the install state and the last install
                     # operation, read from the switch (IOS-XE).
@@ -5720,16 +6231,6 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                     return
 
         else:
-            # A switch that is slow to answer is usually still booting
-            # or upgrading firmware; a power cycle then is what corrupts
-            # a supervisor.
-            unreachable = (
-                f"Switch unreachable after reboot: no SSH within {verify_wait // 60} minutes. Do not power "
-                "cycle it - check the console first; it may still be booting or upgrading firmware"
-            )
-            await _fail_upgrade_device(
-                campaign_id, dev_id, ip, unreachable, status_keys=("activate_status", "verify_status")
-            )
             return
 
         await db.update_upgrade_device(
@@ -5934,8 +6435,11 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
 
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+
         # Detect current running version
-        model, running_version = await _detect_model(conn, ip)
+        state = await _read_image_file_state(conn, device_type)
+        model, running_version = (state.model, state.release) if state else await _detect_model(conn, ip)
         if model:
             await db.update_upgrade_device(dev_id, model=model, current_version=running_version or "")
 
@@ -5974,6 +6478,10 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
             return
 
         image_name = os.path.basename(target_image)
+        if state is not None:
+            path = f"{options.get('dest_path', 'flash:')}{image_name}"
+            await _verify_image_file(campaign_id, dev, conn, device_type, path, options)
+            return
         expected_version = _extract_version(image_name)
 
         if not expected_version:
@@ -5995,7 +6503,6 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
         if expected_version in running_version:
             # The running release is not the whole chassis: a line card or
             # the standby supervisor can be down or on another release.
-            device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
             problems, modules, red = await _chassis_outstanding(
                 conn, device_type, expected_version=expected_version, standby="if_redundant"
             )
@@ -6117,7 +6624,8 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
         device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
 
-        model, running_version = await _detect_model(conn, ip)
+        state = await _read_image_file_state(conn, device_type)
+        model, running_version = (state.model, state.release) if state else await _detect_model(conn, ip)
         if model:
             await db.update_upgrade_device(dev_id, model=model, current_version=running_version or "")
 
@@ -6127,7 +6635,7 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
         boot_err = await _boot_mode_gate(conn, campaign_id, dev_id, ip, device_type)
         boot_detail = "BUNDLE boot mode"
         if not boot_err:
-            boot_err = await _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type)
+            boot_err = await _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type, state)
             boot_detail = "Boot variables"
         # Modules are reported, never blocking: the Activate gate decides.
         modules, _ = await _read_upgrade_show(conn, device_type, "upgrade_module_show_command", "parse_module_state")
@@ -6154,6 +6662,12 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
         # same wording the activate gate uses.  Read-only: nothing is
         # committed here.
         install_state, _ = await _read_install_state(conn, device_type)
+        if state is not None and get_driver(device_type).upgrade_on_target(image_name, state):
+            open_reason = await _uncompared_upgrade(dev_id, state.release)
+            if open_reason:
+                await _finish("failed", "error", open_reason, "State not compared", open_reason)
+                return
+            expected_version = state.release
         if expected_version and running_version and expected_version in running_version:
             if install_state and any(
                 _same_release(v, expected_version) for v in install_state.get("uncommitted") or []

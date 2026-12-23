@@ -1,9 +1,9 @@
 # Upgrading classic Cisco IOS devices (`cisco_ios`)
 
 Status: the driver methods are built (`netcontrol/drivers/cisco_ios.py`,
-`tests/test_upgrade_driver_cisco_ios.py`), and Prestage and Transfer of a campaign
-use them (`tests/test_upgrades_cisco_ios.py`); Activate is still refused on classic
-IOS. The design calls were made by the assistant under the
+`tests/test_upgrade_driver_cisco_ios.py`), and every phase of a campaign uses them
+(`tests/test_upgrades_cisco_ios.py`). Not tried on lab hardware yet: every
+**unconfirmed** item below is still open. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 The snapshot, comparison and Hold before commit rules are those of
 [upgrade state verification](2026-12-21-upgrade-state-verification-design.md).

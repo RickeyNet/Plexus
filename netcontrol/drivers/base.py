@@ -991,6 +991,67 @@ class Driver:
         """The hash in the ``upgrade_md5_command`` reply, ``""`` when there is none."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_md5()")
 
+    def upgrade_refusals(
+        self,
+        image_name: str,
+        state: Any,
+        *,
+        previous_on_flash: bool,
+        running_config: str = "",
+        issu: bool = False,
+    ) -> list[str]:
+        """Why the image must not be activated, ``[]`` when nothing stands against it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_refusals()")
+
+    def upgrade_member_files(self, path: str, state: Any) -> list[str]:
+        """``path`` as each stack member holds it (``path`` itself off a stack);
+        ``[]`` when it is not a file on flash."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_member_files()")
+
+    def upgrade_boot_files(self, state: Any) -> list[str]:
+        """The file each member boots next; ``[]`` when one is not a file on flash."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_files()")
+
+    def upgrade_boot_commands(self, image_path: str, *, previous_image: str, router: bool, stacked: bool) -> list[str]:
+        """Make the next reload boot the image, saved but not reloaded."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_commands()")
+
+    def upgrade_restore_boot_commands(
+        self, previous_image: str, previous_boot: str = "", *, router: bool, stacked: bool
+    ) -> list[str]:
+        """Put the recorded boot variable back."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_restore_boot_commands()")
+
+    def upgrade_boot_problem(self, image_path: str, state: Any) -> str:
+        """Why the boot variable would not boot the image on every member, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_problem()")
+
+    def upgrade_run_problem(self, image_path: str, state: Any) -> str:
+        """Why the device does not run the image, by release and file, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_run_problem()")
+
+    def upgrade_record_holds(self, previous_image: str, state: Any) -> bool:
+        """Whether the device still runs the image recorded as its way back."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_record_holds()")
+
+    def upgrade_resume_step(
+        self, image_path: str, state: Any, *, previous_image: str, previous_boot: str, boot_files_present: bool
+    ) -> str:
+        """What an Activate does next: ``compare``, ``start``, ``reload`` or ``restore``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_resume_step()")
+
+    def upgrade_reload_command(self) -> str:
+        """The command that restarts the device."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_command()")
+
+    def upgrade_reload_reply(self, output: str) -> str | None:
+        """What to answer the reload's prompt; None for one that is not recognised."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_reply()")
+
+    def upgrade_rollback_steps(self, previous_image: str, *, router: bool, stacked: bool) -> list[str]:
+        """The rollback an operator types; Plexus does not run it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_rollback_steps()")
+
     # ── Supervisor CPLD (the upgrade campaign's "Firmware (CPLD)" phase) ──
     #
     # A platform whose release does not bring the supervisor's

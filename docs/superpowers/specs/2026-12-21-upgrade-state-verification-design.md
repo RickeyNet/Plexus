@@ -47,7 +47,7 @@ chassis and the snapshot comparison. With the option on, the device stops before
 |---|---|---|---|
 | `cisco_xe` in INSTALL mode (Catalyst 9000 and similar: stackables, StackWise Virtual pairs, dual-supervisor chassis), full reload or ISSU | Yes, every area in "New state areas" | Yes | Yes |
 | `cisco_xe` in BUNDLE mode | `_boot_mode_gate` already refuses the activate, so no snapshot is taken | n/a | n/a |
-| `cisco_ios` (classic IOS) | The campaign cannot activate it today: the driver raises `DriverCapabilityError` and the device fails with "Activate not supported on this platform". That stays the same. On-demand captures do read the new areas from it. | n/a | n/a |
+| `cisco_ios` (classic IOS) | Yes, as [its own design](2026-12-21-upgrade-cisco-ios-design.md) says. A failed comparison fails the device. | Ignored, as in the next row. | Never shown |
 | Platforms whose driver returns an empty `upgrade_commit_command` (NX-OS, Junos and others that commit by themselves) | Yes, with the areas their driver lists (the existing five for most). A failed comparison fails the device (`verify_status` failed, with the reasons), because there is no commit left to hold back. | Ignored. A `warn` event says "This platform commits during the activate; there is nothing to hold". | Never shown |
 | Other drivers with a commit command (IOS-XR) | Yes, with their driver's areas. A failed comparison holds the device the same way it does on IOS-XE (next row). | No: the form option says "IOS-XE only", and on these devices the comparison alone decides | Shown only for a device that was held because its comparison failed |
 | APC UPS devices (`apc_upgrade`) | No, the UPS flow does not run `_device_activate` | n/a | n/a |

@@ -62,6 +62,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `AristaEOSDriver.mac_table_show_command`: Arista's EOS CLI is deliberately IOS-flavoured (see module docstring); `show mac address-table` returns the same column layout the cisco-style normaliser already handles.
 - `AristaEOSDriver`: `upgrade_install_add_command` intentionally still raises `DriverCapabilityError` as defense-in-depth: the route should consult `upgrade_has_discrete_prestage()` and skip the prestage call entirely, but if a future caller bypasses the gate the raise surfaces the bug instead of silently shipping IO...
 
+## netcontrol/drivers/base.py
+
+- `Driver.upgrade_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
+
 ## netcontrol/drivers/cisco_ftd.py
 
 - `(module)`: For that reason this driver intentionally leaves `capture_running_config_command` at the base `DriverCapabilityError` - same line we hold for Fortinet and Palo Alto. NetFlow build, save, and the upgrade verbs intentionally remain at the base `DriverCapabilityError`.
@@ -307,6 +311,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
 
 ## netcontrol/routes/vendor_alerts.py
 

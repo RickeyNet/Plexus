@@ -653,6 +653,8 @@ async def update_upgrade_device(device_id, **kwargs):
             "held_at",
             "commit_override_by",
             "commit_override_reason",
+            "previous_image",
+            "previous_boot",
             "started_at",
             "completed_at",
             # APC Smart-UPS devices (netcontrol.integrations.apc.upgrade)
