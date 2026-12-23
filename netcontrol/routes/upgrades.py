@@ -4550,9 +4550,10 @@ async def _accepted_image_gate(
 ) -> str:
     """Ask the device itself whether it takes the image, or ``""`` on a
     platform with no such check. Changes nothing on the device. Both replies
-    go to the device's log in full, and a reply that is not a clear yes is
-    returned as the reason. ``activating``: with the ISSU option, a module
-    that would be disrupted is a reason too. Raises when a command fails."""
+    go to the device's log in full, and a reply that is not a clear yes, or no
+    reply because the session dropped, is returned as the reason.
+    ``activating``: with the ISSU option, a module that would be disrupted is
+    a reason too."""
     driver = get_driver(device_type)
     if not driver.implements("upgrade_compatibility_show_command"):
         return ""
@@ -4565,11 +4566,14 @@ async def _accepted_image_gate(
         await _emit(campaign_id, dev_id, "info", output.strip() or "(no reply)", host=ip)
         return output
 
-    problem = driver.parse_compatibility_problem(await ask(driver.upgrade_compatibility_show_command(path)))
-    if problem:
-        return problem
-    impact = await ask(driver.upgrade_impact_show_command(path, issu=issu))
-    problem = driver.upgrade_impact_problem(impact)
+    try:
+        problem = driver.parse_compatibility_problem(await ask(driver.upgrade_compatibility_show_command(path)))
+        if problem:
+            return problem
+        impact = await ask(driver.upgrade_impact_show_command(path, issu=issu))
+        problem = driver.upgrade_impact_problem(impact)
+    except Exception as exc:
+        return f"The switch could not be asked whether it takes the image: {exc}"
     if problem:
         return problem
     modules = driver.parse_upgrade_impact(impact)["modules"]
@@ -4844,12 +4848,7 @@ async def _finish_transfer(
         else:
             if save_err:
                 await _emit(campaign_id, dev_id, "warn", save_err, host=ip)
-    try:
-        image_err = await _accepted_image_gate(
-            conn, campaign_id, dev_id, ip, image_name, dest_path, device_type, options
-        )
-    except Exception as exc:
-        image_err = f"The switch could not be asked whether it takes the image: {exc}"
+    image_err = await _accepted_image_gate(conn, campaign_id, dev_id, ip, image_name, dest_path, device_type, options)
     if image_err:
         await _fail_upgrade_device(campaign_id, dev_id, ip, image_err, status_keys=("transfer_status",))
         return
@@ -6158,12 +6157,9 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
         if pair_lacks:
             await _hold_second_peer(campaign_id, dev_id, ip, pair_lacks)
             return
-        try:
-            refusal = await _accepted_image_gate(
-                conn, campaign_id, dev_id, ip, image_name, dest_path, device_type, options, activating=True
-            )
-        except Exception as exc:
-            refusal = f"The switch could not be asked whether it takes the image: {exc}"
+        refusal = await _accepted_image_gate(
+            conn, campaign_id, dev_id, ip, image_name, dest_path, device_type, options, activating=True
+        )
         if refusal:
             await _fail_upgrade_device(campaign_id, dev_id, ip, refusal)
             return
@@ -6942,9 +6938,12 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
     * otherwise the transfer column reflects the image on flash: completed
       when it is present, its MD5 matches the server copy and install add
       has expanded it; failed (with the reason) when it is partial/corrupt
-      or not yet expanded; pending when it is not on flash at all.
+      or not yet expanded; pending when it is not on flash at all;
+    * on a platform that checks the image itself, a check of the image that
+      gets no answer is failed too: completed there means the image matches
+      and the switch accepted it.
 
-    When the check itself cannot reach a verdict (connection or unexpected
+    Otherwise, when the check itself cannot reach a verdict (connection or unexpected
     error) the previous transfer status is restored, so a check never wipes
     a checkmark it could not disprove.
     """
@@ -7108,7 +7107,15 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
                 return
             await _emit(campaign_id, dev_id, "info", "Comparing MD5 with the server copy...", host=ip)
             local_md5 = await asyncio.to_thread(_compute_md5, local_image)
-            if await _copied_image_problem(conn, image_name, dest_path, local_image, local_md5, device_type):
+            try:
+                mismatch = await _copied_image_problem(conn, image_name, dest_path, local_image, local_md5, device_type)
+            except Exception as exc:
+                if not driver.implements("upgrade_compatibility_show_command"):
+                    raise
+                err_msg = f"The image on the switch could not be checked: {exc}"
+                await _finish("failed", "error", err_msg, "Image not checked", err_msg)
+                return
+            if mismatch:
                 err_msg = "Image on flash does not match the server copy (incomplete or corrupt) - run Transfer"
                 await _finish("failed", "error", err_msg, "Image MD5 mismatch", err_msg)
                 return

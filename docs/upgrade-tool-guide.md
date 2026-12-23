@@ -338,7 +338,7 @@ Click **Run transfer**. On each device the tool:
 | Image not on flash | Transfer is left pending |
 | Boot variables would not boot the new release (`show boot`) | Transfer is marked failed with the reason (see Appendix E). Fix the boot variables on the switch, save, and check again |
 | A module is not `ok`, two supervisors are installed and none is standby, or a chassis shows only one supervisor (`show module`) | A "Module check" warning in the device log. Check status does not fail on it; Activate will |
-| Switch unreachable, or the check errors | The previous checkmark is kept and the error is shown |
+| Switch unreachable, or the check errors | The previous checkmark is kept and the error is shown. On NX-OS, an error while the switch checks the image marks Transfer failed |
 
 ### Step 3. Activate (OUTAGE - maintenance window only)
 
@@ -800,7 +800,7 @@ Upload the image with the name Cisco gave it. Plexus reads the release from the 
 | **Transfer** | Checks the image name, model, release step, free space and SCP server. Copies the image to `bootflash:` with SCP, compares its MD5 with the server's copy, saves the configuration, and asks the switch whether it takes the image. | `dir bootflash:` (and `dir bootflash://sup-standby/`), `show feature`, `show file bootflash:<image> md5sum`, `copy running-config startup-config`, `show incompatibility-all nxos bootflash:<image>`, `show install all impact nxos bootflash:<image>` |
 | **Activate** (outage) | Repeats the checks of the switch and the image (not the free space), reads the state, saves the configuration, installs, waits for the reload, then checks and compares. | `install all nxos bootflash:<image>`, with ` non-disruptive` for ISSU |
 | **Verify** | Checks the release, the install result, modules and supervisors again. Compares the state again when it has not passed yet. | `show version`, `show install all status`, `show module`, `show system redundancy status`, and the state reads |
-| **Check status** | Read only. Marks Transfer done when the image is on the switch, matches and is accepted, or when the switch already runs the target. It never marks Activate or Verify done. | The image checks of Transfer |
+| **Check status** | Read only. Marks Transfer done when the image is on the switch, matches and is accepted, or when the switch already runs the target. It never marks Activate or Verify done. When the session drops while the switch checks the image, Transfer is marked failed: run Check status again. | The image checks of Transfer |
 
 There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPLD)** does not apply.
 

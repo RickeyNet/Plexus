@@ -623,7 +623,6 @@ async def test_a_release_that_only_starts_alike_is_not_the_target(run: Run, swit
         (CONTENT, _impact(), "completed", ""),
         (CONTENT[:300], _impact(), "failed", "does not match the server copy"),
         (CONTENT, "", "failed", "no compatibility table"),
-        (CONTENT, OSError("Socket is closed"), "completed", "Socket is closed"),
         (None, _impact(), "pending", ""),
     ],
 )
@@ -637,6 +636,50 @@ async def test_check_status_reads_the_image_on_the_switch(run: Run, switch: Swit
     assert text in run.device["error_message"]
     assert switch.copies == []
     _nothing_risky(switch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", ["completed", "failed", "pending"])
+@pytest.mark.parametrize("command", [CHECKSUM, COMPATIBILITY, IMPACT])
+async def test_check_status_that_loses_the_switch_during_the_image_checks_fails(
+    run: Run, switch: Switch, command: str, before: str
+) -> None:
+    """Without the switch's answer the image is not ready, whatever Transfer said before."""
+    switch.files[IMAGE] = CONTENT
+    answer = switch.replies.get(command)
+    switch.replies[command] = OSError("Socket is closed")
+    device = {**DEVICE, "target_image": IMAGE, "transfer_status": before}
+    await upgrades._device_verify_prestage(1, device, {}, [], {})
+    assert run.device["transfer_status"] == "failed"
+    assert "Socket is closed" in run.device["error_message"]
+    assert "completed_at" not in run.device
+    assert not run.says("ready to activate", "success")
+    assert all(session.closed for session in switch.sessions)
+
+    # Checking again once the switch answers is enough: nothing is copied.
+    if answer is None:
+        del switch.replies[command]
+    else:
+        switch.replies[command] = answer
+    await upgrades._device_verify_prestage(1, {**device, **run.device}, {}, [], {})
+    assert (run.device["transfer_status"], run.device["error_message"]) == ("completed", "")
+    assert switch.copies == []
+    _nothing_risky(switch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", ["completed", "failed", "pending"])
+async def test_check_status_that_cannot_connect_keeps_the_transfer_step(
+    run: Run, switch: Switch, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    async def refuse(*args, **kwargs):
+        raise OSError("No route to host")
+
+    monkeypatch.setattr(upgrades, "_connect_device", refuse)
+    device = {**DEVICE, "target_image": IMAGE, "transfer_status": before}
+    await upgrades._device_verify_prestage(1, device, {}, [], {})
+    assert run.device["transfer_status"] == before
+    assert "No route to host" in run.device["error_message"]
 
 
 @pytest.mark.asyncio
