@@ -339,7 +339,8 @@ IOS-XE, never with ISSU.
   report the same vPC domain ID and vPC system MAC (that field's exact name is
   **Unconfirmed**).
 - Plexus never runs Activate on both peers at once, whatever the campaign's
-  `parallel` setting and across campaigns. The second peer waits.
+  `parallel` setting, across campaigns and across Plexus processes on one
+  database (a database lock). The second peer waits.
 - Order: the primary (or operational primary) first, then the secondary, as
   Cisco's vPC article does. A campaign holding only one peer is allowed.
 - Before the first peer is touched, Plexus takes the BEFORE snapshot of every

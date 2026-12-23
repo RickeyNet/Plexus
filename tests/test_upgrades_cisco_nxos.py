@@ -15,6 +15,7 @@ import routes.database as db
 from netcontrol.device_state import _area
 from netcontrol.routes import state_captures, upgrades
 from routes.crypto import encrypt
+from routes.db import session_locks
 
 from mcp_helpers import admin_client, user_client
 from test_device_state import NXOS_ITEMS, NXOS_OUTPUT
@@ -1293,6 +1294,125 @@ async def test_two_campaigns_never_upgrade_the_pair_at_once(pair: Pair) -> None:
     assert state == "pending"
     rows = await pair.phase(first, "verify")
     assert set(_states(rows).values()) == {("completed", "passed")}
+
+
+PAIR_KEY = "10/00005e00530a/00005e005311-00005e005312"
+
+
+async def _drop_pair_lock() -> None:
+    """End the connection that holds the pair, as a database restart does."""
+    conn = await db.asyncpg.connect(db.APP_DATABASE_URL)
+    try:
+        ended = await conn.fetch(
+            "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            upgrades._PAIR_LOCK_SPACE,
+        )
+        assert len(ended) == 1
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_pair_another_plexus_process_works_on_is_waited_for(pair: Pair, monkeypatch) -> None:
+    """The other process has a connection of its own to this database. When it
+    dies, nothing it held stays behind."""
+    monkeypatch.setattr(session_locks, "_RETRY_SECONDS", 0.05)
+    pair.switches[SECOND].steady = pair.switches[FIRST].steady = True
+    other_process = db.SessionLock(upgrades._PAIR_LOCK_SPACE, PAIR_KEY)
+    await other_process.acquire()
+    cid = await pair.campaign(SECOND)
+    run = asyncio.create_task(pair.phase(cid, "activate"))
+    for _ in range(200):
+        await asyncio.sleep(0.05)
+        if pair.says("Waiting: its vPC pair is being upgraded"):
+            break
+    await asyncio.sleep(0.3)
+    assert pair.says("Waiting: its vPC pair is being upgraded") and pair.most_busy == 0 and not run.done()
+    other_process._conn.terminate()
+    await run
+    assert pair.installs == [SECOND]
+    # Nothing is left locked, and the run said once that it waits.
+    assert upgrades._pair_holds == {}
+    assert len([1 for _, _, message in pair.log if message.startswith("Waiting: its vPC pair")]) == 1
+    await asyncio.wait_for(other_process.acquire(), 5)
+    await other_process.release()
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_installed_once_the_pair_lock_was_lost(pair: Pair, monkeypatch) -> None:
+    save = upgrades._save_running_config
+
+    async def lose_then_save(*args):
+        await _drop_pair_lock()
+        return await save(*args)
+
+    monkeypatch.setattr(upgrades, "_save_running_config", lose_then_save)
+    rows = await pair.phase(await pair.campaign(FIRST, SECOND), "activate")
+    assert pair.installs == []
+    assert rows[FIRST]["error_message"] == upgrades._PAIR_NOT_LOCKED and rows[FIRST]["pair_state"] == ""
+    assert "did not upgrade cleanly" in rows[SECOND]["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_a_lock_lost_during_the_first_reload_is_taken_again_for_the_second(pair: Pair, monkeypatch) -> None:
+    for peer in pair.switches.values():
+        peer.steady = True
+    activate = upgrades._device_activate
+
+    async def activate_then_lose(campaign_id, dev, *args, **kwargs):
+        await activate(campaign_id, dev, *args, **kwargs)
+        if dev["ip_address"] == FIRST:
+            await _drop_pair_lock()
+
+    monkeypatch.setattr(upgrades, "_device_activate", activate_then_lose)
+    rows = await pair.phase(await pair.campaign(FIRST, SECOND), "activate")
+    assert pair.installs == [FIRST, SECOND]
+    assert set(_states(rows).values()) == {("completed", "passed")}
+
+
+@pytest.mark.asyncio
+async def test_a_pair_that_cannot_be_locked_is_left_alone(pair: Pair, monkeypatch) -> None:
+    async def no_database(*_args):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(db.SessionLock, "acquire", no_database)
+    rows = await pair.phase(await pair.campaign(FIRST, SECOND), "activate")
+    assert pair.installs == [] and pair.most_busy == 0
+    assert {row["error_message"] for row in rows.values()} == {upgrades._PAIR_NOT_LOCKED}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, says", [("running", "was cut off"), ("cancelled", "did not upgrade cleanly")])
+async def test_a_peer_cut_off_on_the_way_to_another_release_blocks_too(pair: Pair, status: str, says: str) -> None:
+    """The lock ends with the process; what is stored must hold the pair."""
+    other = await pair.campaign(FIRST)
+    (row,) = await db.get_upgrade_devices(other)
+    await db.update_upgrade_device(
+        row["id"],
+        target_image="nxos64-cs.10.5.3.F.bin",
+        pair_key=PAIR_KEY,
+        pair_state="touched",
+        activate_status=status,
+    )
+    rows = await pair.phase(await pair.campaign(SECOND), "activate")
+    assert says in rows[SECOND]["error_message"]
+    assert pair.installs == []
+
+
+@pytest.mark.asyncio
+async def test_no_epld_upgrade_is_sent_once_the_pair_lock_was_lost(pair: Pair, monkeypatch) -> None:
+    cid = await pair.upgraded(FIRST, SECOND)
+    save = upgrades._save_running_config
+
+    async def lose_then_save(*args):
+        await _drop_pair_lock()
+        return await save(*args)
+
+    monkeypatch.setattr(upgrades, "_save_running_config", lose_then_save)
+    rows = await pair.phase(cid, "epld")
+    assert pair.eplds == []
+    assert rows[FIRST]["error_message"] == upgrades._PAIR_NOT_LOCKED
 
 
 @pytest.mark.asyncio

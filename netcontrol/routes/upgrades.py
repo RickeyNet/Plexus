@@ -16,6 +16,7 @@ every device is writable; ad-hoc addresses and the prestage backup files
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import json
@@ -2681,13 +2682,23 @@ async def _run_phase(
             for dev in unit:
                 await _process_device(dev)
             return
-        lock = _pair_lock(pair_key)
-        if lock.locked():
+
+        async def tell_waiting() -> None:
             for dev in unit:
                 await _emit(
                     campaign_id, dev["id"], "info", "Waiting: its vPC pair is being upgraded", host=dev["ip_address"]
                 )
-        async with lock:
+
+        async def not_locked(devs) -> None:
+            for dev in devs:
+                await _fail_upgrade_device(
+                    campaign_id, dev["id"], dev["ip_address"], _PAIR_NOT_LOCKED, status_keys=(failed_step,)
+                )
+
+        async with _pair_held(pair_key, tell_waiting) as hold:
+            if hold is None:
+                await not_locked(unit)
+                return
             if len(unit) > 2:
                 for dev in unit:
                     await _fail_upgrade_device(
@@ -2721,6 +2732,11 @@ async def _run_phase(
                 if phase == "epld" and row["epld_status"] not in ("completed", "skipped"):
                     lacks = [f"{_device_name(row)} goes first and has not passed Upgrade EPLD"]
                     await _hold_epld(campaign_id, dev["id"], dev["ip_address"], lacks)
+                    return
+                # The first switch took long enough to lose the lock. Taken
+                # again here, all that this switch's step reads is read under it.
+                if not await hold.held() and not await _take_pair_lock(hold, tell_waiting):
+                    await not_locked([dev])
                     return
                 await _process_device(dev)
             if phase != "epld":
@@ -5530,8 +5546,15 @@ PAIR_RECHECK = "recheck"  # was upgraded, but its peer has left that release sin
 _PAIR_UPGRADED = (PAIR_PENDING, PAIR_PASSED, PAIR_LOST)
 _PAIR_WAITS = "This device waits for its vPC peer; confirm it, or run Activate once the pair is healthy"
 
-# Held while a pair is worked on, across campaigns.
+_PAIR_LOCK_SPACE = 0x76504350  # "vPCP"
+_PAIR_NOT_LOCKED = (
+    "Plexus could not make sure that nothing else upgrades its vPC peer now (the database did not answer). "
+    "Nothing was sent to this switch; run the step again"
+)
+# Orders the runs of this process; ``_pair_held`` is what keeps a pair to one
+# campaign, in every process.
 _pair_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+_pair_holds: dict[str, db.SessionLock] = {}
 
 
 def _pair_lock(pair_key: str) -> asyncio.Lock:
@@ -5539,6 +5562,42 @@ def _pair_lock(pair_key: str) -> asyncio.Lock:
     if lock is None:
         lock = _pair_locks[pair_key] = asyncio.Lock()
     return lock
+
+
+async def _take_pair_lock(hold: db.SessionLock, on_wait: Callable[[], Awaitable[None]]) -> bool:
+    try:
+        await hold.acquire(on_wait)
+    except Exception as exc:
+        LOGGER.warning("upgrades: a pair could not be locked: %s", type(exc).__name__)
+        return False
+    return True
+
+
+@contextlib.asynccontextmanager
+async def _pair_held(pair_key: str, on_wait: Callable[[], Awaitable[None]]):
+    """Hold the pair while it is worked on, across campaigns and across the
+    Plexus processes on this database. Gives the database lock, or ``None``
+    when it could not be taken: the pair must then be left alone."""
+    lock = _pair_lock(pair_key)
+    if lock.locked():
+        await on_wait()
+    async with lock:
+        hold = _pair_holds[pair_key] = db.SessionLock(_PAIR_LOCK_SPACE, pair_key)
+        try:
+            yield hold if await _take_pair_lock(hold, on_wait) else None
+        finally:
+            del _pair_holds[pair_key]
+            await hold.release()
+
+
+async def _pair_lock_lost(dev: dict) -> bool:
+    """Asked right before the command that reloads a switch: whether the pair
+    may have been free since the checks began."""
+    pair_key = dev.get("pair_key")
+    if not pair_key:
+        return False
+    hold = _pair_holds.get(pair_key)
+    return hold is None or not await hold.held()
 
 
 def _waits_for_peer(dev: dict) -> bool:
@@ -5646,6 +5705,13 @@ async def _known_pair(conn, dev, device_type) -> tuple[dict, str]:
     return pair, ""
 
 
+def _peer_not_finished(peer: dict) -> str:
+    name = _device_name(peer)
+    if peer["activate_status"] == "running":
+        return f"The upgrade of its vPC peer {name} was cut off; run Activate or Verify on it first"
+    return f"Its vPC peer {name} did not upgrade cleanly"
+
+
 async def _pair_gate(conn, campaign_id, dev, ip, device_type, expected, confirmed: bool) -> tuple[str, list[str], bool]:
     """Whether this switch of a pair may be upgraded now.
 
@@ -5666,6 +5732,10 @@ async def _pair_gate(conn, campaign_id, dev, ip, device_type, expected, confirme
     others = [row for row in await db.get_upgrade_pair_devices(pair["key"]) if row["ip_address"] != dev["ip_address"]]
     if others and pair["problems"] and _epld_state(others[0]).get("step") == EPLD_SENT:
         return _epld_peer_cut_off(others[0]), [], False
+    # An install that was sent, for whatever release, and not checked since: a
+    # stop of Plexus freed the pair, and the peer may still be reloading.
+    if others and others[0]["pair_state"] == PAIR_TOUCHED:
+        return _peer_not_finished(others[0]), [], False
 
     peer = await _pair_peer(pair["key"], dev, expected, device_type)
     # A peer whose install was never sent does not stand in the way: this
@@ -5683,9 +5753,7 @@ async def _pair_gate(conn, campaign_id, dev, ip, device_type, expected, confirme
         )
         return refusal, [], False
     if peer["pair_state"] not in _PAIR_UPGRADED:
-        if peer["activate_status"] == "running":
-            return f"The upgrade of its vPC peer {name} was cut off; run Activate or Verify on it first", [], False
-        return f"Its vPC peer {name} did not upgrade cleanly", [], False
+        return _peer_not_finished(peer), [], False
     missing = json.loads(peer.get("state_reasons") or "[]") if peer["pair_state"] != PAIR_PASSED else []
     missing = list(dict.fromkeys([*missing, *pair["problems"]]))
     if missing and confirmed:
@@ -6412,6 +6480,9 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
             await _emit(campaign_id, dev_id, "cmd", f"Executing: {command}", host=ip)
 
             if driver.implements("upgrade_activate_prompt"):
+                if await _pair_lock_lost(dev):
+                    await _fail_upgrade_device(campaign_id, dev_id, ip, _PAIR_NOT_LOCKED)
+                    return
                 if dev.get("pair_key"):
                     await db.update_upgrade_device(dev_id, pair_state=PAIR_TOUCHED)
                 if driver.implements("upgrade_epld_command"):
@@ -8210,6 +8281,9 @@ async def _device_epld(campaign_id, dev, credentials, options, sign_in_refusal) 
         problem = await _save_running_config(conn, device_type)
         if problem:
             await fail(f"{problem}. The EPLD upgrade was not sent")
+            return
+        if await _pair_lock_lost(dev):
+            await fail(_PAIR_NOT_LOCKED)
             return
         # Run again after a cut-off or a failure, what was up before the first
         # try still counts.

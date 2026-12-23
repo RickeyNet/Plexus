@@ -4965,6 +4965,7 @@ from routes.db.saved_paths import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
+from routes.db.session_locks import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.source_status import *  # noqa: E402,F403

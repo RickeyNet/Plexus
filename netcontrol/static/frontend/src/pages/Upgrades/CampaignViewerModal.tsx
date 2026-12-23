@@ -1597,6 +1597,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                 </label>
                 <textarea
                   id="commit-override-reason"
+                  className="form-input"
                   rows={3}
                   maxLength={OVERRIDE_REASON_MAX}
                   value={overrideText}

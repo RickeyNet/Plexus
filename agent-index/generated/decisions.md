@@ -399,6 +399,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `create_monitoring_alert`: Notification delivery must never break alert ingestion.
 - `_notify_escalated`: Hand an escalated alert to the alert-created hook as an `escalated` notice. Never raises: a notice must never break an escalation.
 
+## routes/db/session_locks.py
+
+- `SessionLock`: Ask `held()` right before a step that must not run without it.
+
 ## routes/db/webhooks.py
 
 - `(module)`: Encryption of the secret and the header map, validation and everything about sending live in `netcontrol.routes.webhooks`; this module stores and returns rows as they are (`*_enc` columns included), so callers outside that module must not hand a raw row to a client.
