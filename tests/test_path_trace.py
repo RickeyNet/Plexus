@@ -416,6 +416,30 @@ def test_an_address_picked_in_a_cloud_network_has_a_note_only_when_its_range_doe
     ]
 
 
+def test_an_instance_picked_for_an_address_of_its_own_cloud_network_is_told_the_network_has_it():
+    tracer = _vmx_tracer()
+    # In a subnet of the vMX's VPC, and in the VPC's range where no subnet has it: on no interface of the vMX.
+    for address in ("10.50.2.20", "10.50.9.9"):
+        for side, result in (
+            ("source", tracer.trace(address, "10.1.10.5", source_node="meraki:1:d:VMX")),
+            ("destination", tracer.trace("10.1.10.5", address, destination_node="meraki:1:d:VMX")),
+        ):
+            assert result[side]["node"] == "meraki:1:d:VMX" and _picked_note(result) == [], (address, side)
+            assert [n for n in result["notes"] if "is not an address of" in n] == [
+                f"{address} is not an address of vMX itself: it is in cloud-vpc, the network that device is an "
+                f"instance in. It was placed on the device because that was picked for the {side}. Pick cloud-vpc "
+                "to place it in the network instead."
+            ], (address, side)
+    # The vMX's own address has neither note; an address outside the VPC's range keeps the old one.
+    own = tracer.trace("10.50.1.10", "10.1.10.5", source_node="meraki:1:d:VMX")
+    assert not [n for n in own["notes"] if "is not an address of" in n or "Nothing collected" in n]
+    outside = tracer.trace("192.0.2.9", "10.1.10.5", source_node="meraki:1:d:VMX")
+    assert len(_picked_note(outside)) == 1 and not [n for n in outside["notes"] if "is not an address of" in n]
+    # A device that is no instance (the branch) picked for an address of the VPC keeps the old note.
+    branch = tracer.trace("10.50.2.20", "10.1.10.5", source_node="meraki:1:d:BR")
+    assert len(_picked_note(branch)) == 1 and not [n for n in branch["notes"] if "is not an address of" in n]
+
+
 def test_a_vpn_firewall_rule_that_denies_blocks_at_the_branch():
     deny = rule(1, "deny", src=["10.1.30.0/24"], dst=["10.0.0.0/8"], comment="Block guest over the VPN")
     result = _tracer(_branch_and_hub([deny]), subnets=_SUBNETS).trace("10.1.30.7", "10.0.10.20")

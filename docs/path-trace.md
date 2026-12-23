@@ -512,6 +512,16 @@ place the note names. A VPC or VNet whose range has the address gets no
 note, with or without a subnet for it. A device picked by its
 own address gets no note either.
 
+A device that is an instance in a VPC or VNet (a Meraki vMX, an FTDv, a Cato
+vSocket) and is picked for an address of that network which is not on one of
+its own interfaces gets a different note, because the device's own network
+does hold the address: "10.50.2.20 is not an address of vMX itself: it is in
+cloud-vpc, the network that device is an instance in. It was placed on the
+device because that was picked for the source. Pick cloud-vpc to place it in
+the network instead." A trace from such a source starts at the device, so the
+network's own route tables and security groups on the way to the device are
+not walked: pick the network to have them checked.
+
 A connected route that holds the destination delivers the flow there. A
 next hop whose address several devices have is followed to the one the map
 links to this device, or one of its site; when unrelated devices share the

@@ -1069,15 +1069,23 @@ class Tracer:
         """Where ``network`` is: on ``given``, the node the caller named,
         else on ``home``, the network of the service whose DNS name was
         typed, else wherever it is collected. A named node that nothing
-        collected ties to ``network`` (``_collected_on``) is kept, with
-        ``unconfirmed``: the other nodes it is collected on, for a note."""
+        collected ties to ``network`` (``_collected_on``) is kept, for a
+        note: with ``inside``, the VPC or VNet the node is an instance in
+        when that has ``network`` (the device's own network holds it, so
+        something collected does place it by the device), else with
+        ``unconfirmed``, the other nodes it is collected on."""
         place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
         given = self._node_id(given)
         if given is not None and given in self.nodes:
             place["node"] = given
             if not self._collected_on(given, network):
-                # Kept where it was picked, and said so: nothing collected agrees.
-                place["unconfirmed"] = [g for g in self._holders(network) if g != given]
+                home = self._home_network(given)
+                inside = self.graph_of.get((home[0].org_ref, home[1])) if home is not None else None
+                if home is not None and inside is not None and home[0].covers(network, home[0].network_id(home[1])):
+                    place["inside"] = inside
+                else:
+                    # Kept where it was picked, and said so: nothing collected agrees.
+                    place["unconfirmed"] = [g for g in self._holders(network) if g != given]
             return place
         # A device that was named and is not on the map is not replaced in
         # silence by wherever the address is collected.
@@ -1653,6 +1661,13 @@ class Tracer:
                 result["notes"].append(
                     f"The device picked for the {side} is not on the map: {place['address']} was placed on "
                     f"{self.label(place['node'])}, where it is collected."
+                )
+            if "inside" in place:
+                home = self.label(place["inside"])
+                result["notes"].append(
+                    f"{place['address']} is not an address of {self.label(place['node'])} itself: it is in {home}, "
+                    f"the network that device is an instance in. It was placed on the device because that was picked "
+                    f"for the {side}. Pick {home} to place it in the network instead."
                 )
             if "unconfirmed" in place:
                 where = self._place_names(place["unconfirmed"])
