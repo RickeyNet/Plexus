@@ -91,24 +91,43 @@ function fire(el, type, event) {
 }
 
 // The page: every element the file's markup gives an id, a script block with
-// the text it holds.
+// the text it holds. Tags are read in order as a browser reads them: names in
+// any case, comments skipped, and a script's text (which may hold markup) runs
+// to its end tag, "</script >" included.
 const byId = {};
 const tracerFiles = [];
 const scripts = [];
-const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script>/g;
-let found;
-while ((found = scriptTag.exec(html))) {
-  const id = /\bid="([^"]+)"/.exec(found[1]);
-  const file = /\bdata-tracer-file="([^"]+)"/.exec(found[1]);
-  const block = new Element('script');
-  block.text = found[2];
-  if (id) byId[id[1]] = block;
-  if (file) { block.attributes['data-tracer-file'] = file[1]; tracerFiles.push(block); }
-  if (!/\btype=/.test(found[1])) scripts.push(found[2]);
+const lower = html.toLowerCase();
+function endOf(mark, from) {
+  const at = html.indexOf(mark, from);
+  return at < 0 ? html.length : at + mark.length;
 }
-const idTag = /<([a-z0-9]+)\b[^>]*?\bid="([^"]+)"/g;
-const markup = html.replace(scriptTag, '');
-while ((found = idTag.exec(markup))) if (!byId[found[2]]) byId[found[2]] = new Element(found[1]);
+function scriptEnd(from) {
+  let at = lower.indexOf('</script', from);
+  while (at >= 0 && !' \t\r\n\f/>'.includes(lower.charAt(at + 8))) at = lower.indexOf('</script', at + 8);
+  return at < 0 ? html.length : at;
+}
+for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at)) {
+  if (html.startsWith('<!--', at)) { at = endOf('-->', at + 4); continue; }
+  const name = /^[a-z][a-z0-9]*/.exec(lower.slice(at + 1, at + 33));
+  if (!name) { at += 1; continue; }
+  const next = endOf('>', at);
+  const tag = html.slice(at, next);
+  const id = /\sid="([^"]+)"/i.exec(tag);
+  at = next;
+  if (name[0] !== 'script') {
+    if (id && !byId[id[1]]) byId[id[1]] = new Element(name[0]);
+    continue;
+  }
+  const end = scriptEnd(next);
+  const block = new Element('script');
+  block.text = html.slice(next, end);
+  if (id) byId[id[1]] = block;
+  const file = /\sdata-tracer-file="([^"]+)"/i.exec(tag);
+  if (file) { block.attributes['data-tracer-file'] = file[1]; tracerFiles.push(block); }
+  if (!/\stype=/i.test(tag)) scripts.push(block.text);
+  at = endOf('>', end);
+}
 
 const asked = [];
 function Worker() {
