@@ -66,6 +66,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: For that reason this driver intentionally leaves `capture_running_config_command` at the base `DriverCapabilityError` - same line we hold for Fortinet and Palo Alto. NetFlow build, save, and the upgrade verbs intentionally remain at the base `DriverCapabilityError`.
 
+## netcontrol/drivers/cisco_ios.py
+
+- `CiscoIOSDriver.upgrade_refusals`: Why the image must not be activated, `[]` when nothing stands against it. Flash space and the MD5 have their own checks.
+
 ## netcontrol/drivers/fortinet_fortios.py
 
 - `(module)`: NetFlow build, save, running-config capture, and the upgrade verbs intentionally remain at the base `DriverCapabilityError` - Plexus does not drive those flows for firewalls.

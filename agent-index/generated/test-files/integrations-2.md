@@ -7,4 +7,5 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 ## tests/ (continued)
 
 - `test_ubuntu_host_monitor.py`: Host report tests use sample Ubuntu/Docker outputs, without host privileges or network.
+- `test_upgrade_driver_cisco_ios.py`: Classic Cisco IOS upgrade methods of the driver.
 - `test_webhooks.py`: Outbound event webhooks (``netcontrol.routes.webhooks``): object-change events from the DB facade reach only the matching webhooks, filters…

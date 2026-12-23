@@ -2883,20 +2883,23 @@ def _boot_scope_label(scope: str) -> str:
     return scope[:1].upper() + scope[1:]
 
 
-def _boot_var_problems(state: dict) -> tuple[list[str], list[str]]:
+def _boot_var_problems(state: dict, *, install_mode: bool = True) -> tuple[list[str], list[str]]:
     """Blocking problems and warnings in parsed boot variables.
 
     The activated packages are only booted when the BOOT variable names
     the provisioning file (``packages.conf``), manual boot is off, and the
     config register neither stops at ROMMON (boot field 0) nor ignores
-    the startup configuration (bit 0x40).
+    the startup configuration (bit 0x40).  A platform without install mode
+    (classic IOS) boots an image file, so the file is not judged there.
     """
     problems: list[str] = []
     warnings: list[str] = []
     for entry in state.get("entries") or []:
         label = _boot_scope_label(str(entry.get("scope") or "switch"))
         boot = str(entry.get("boot") or "")
-        if not boot:
+        if not install_mode:
+            pass
+        elif not boot:
             problems.append(f"{label}: BOOT variable is empty, so the reload would not boot the activated packages")
         elif not boot.lower().endswith(".conf"):
             problems.append(
@@ -2935,13 +2938,14 @@ async def _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type) -> str | N
         if note:
             await _emit(campaign_id, dev_id, "warn", f"Boot variable check skipped: {note} - continuing", host=ip)
         return None
-    problems, warnings = _boot_var_problems(state)
+    problems, warnings = _boot_var_problems(state, install_mode=get_driver(device_type).upgrade_has_discrete_prestage())
     for warning in warnings:
         await _emit(campaign_id, dev_id, "warn", warning, host=ip)
     if problems:
         return "Boot variables would not boot the new release: " + "; ".join(problems)
     shown = ", ".join(
-        f"{_boot_scope_label(str(e.get('scope') or 'switch'))} {e.get('boot')}" for e in state.get("entries") or []
+        f"{_boot_scope_label(str(e.get('scope') or 'switch'))} {e.get('boot') or 'not set'}"
+        for e in state.get("entries") or []
     )
     await _emit(campaign_id, dev_id, "info", f"Boot variables OK ({shown})", host=ip)
     return None

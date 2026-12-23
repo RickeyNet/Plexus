@@ -1,6 +1,8 @@
 # Upgrading classic Cisco IOS devices (`cisco_ios`)
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: the driver methods are built (`netcontrol/drivers/cisco_ios.py`,
+`tests/test_upgrade_driver_cisco_ios.py`); the upgrade campaign does not use them
+yet and still refuses Activate on classic IOS. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 The snapshot, comparison and Hold before commit rules are those of
 [upgrade state verification](2026-12-21-upgrade-state-verification-design.md).
@@ -172,7 +174,8 @@ timeout says "still not reachable", not "failed to boot".
 |---|---|
 | Running the target | Compare against the stored "before" if there is one; never reload again |
 | Running the old release, boot variable names the new image | Keep the stored previous boot and "before" snapshot, repeat the gates, `write memory` again (the interruption may have come before the save), read the boot variable back as above, reload |
-| Running the old release, extraction incomplete or boot file missing | Restore `previous_boot`, save, fail with "run Activate again" |
+| Running the old release, boot variable as recorded in `previous_boot` (restored, or never changed) | Keep the stored previous boot, start again with all the gates |
+| Running the old release, any other boot variable, or its file is missing | Restore `previous_boot`, save, fail with "run Activate again" |
 
 The stored previous boot is not overwritten by a later attempt while the device
 still runs the release it names.
