@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from netcontrol.drivers.show_commands import NONE as NO_SHOW_COMMANDS, ShowCommands
 
@@ -937,6 +938,58 @@ class Driver:
         string so the caller can short-circuit.
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_commit_command()")
+
+    # ── Upgrades that boot an image file (no install step) ──
+    #
+    # A platform whose new release is one file on flash, chosen by the boot
+    # variable (classic IOS), implements all of these.  The route asks
+    # ``read_upgrade_state`` first and treats ``DriverCapabilityError`` as "not
+    # such a platform"; the state it returns is the driver's own type and is
+    # only handed back to the driver, save for the fields the route logs.
+
+    def read_upgrade_state(self, send: Callable[[str], str]) -> Any:
+        """What the device reports before an upgrade step.  ``send`` runs one
+        show command and returns its reply."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement read_upgrade_state()")
+
+    def upgrade_on_target(self, image_name: str, state: Any) -> bool:
+        """Whether the device already runs the image's release."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_on_target()")
+
+    def upgrade_overwrite_refusal(self, path: str, state: Any) -> str:
+        """Why no file may be copied to ``path`` (the running image is never
+        overwritten), or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_overwrite_refusal()")
+
+    def upgrade_storage_show_command(self, dest_path: str) -> str:
+        """The command that shows the free space of a filesystem."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_show_command()")
+
+    def upgrade_storage_needed(
+        self, image_name: str, image_size: int, *, image_on_flash: bool = False, stack_members: list[str] | None = None
+    ) -> dict[str, int]:
+        """Free bytes needed per filesystem; ``""`` is the campaign's destination."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_needed()")
+
+    def upgrade_storage_refusal(self, filesystem: str, output: str, needed: int) -> str:
+        """Why the ``upgrade_storage_show_command`` reply has no room, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_refusal()")
+
+    def upgrade_file_show_command(self, path: str) -> str:
+        """The command that lists one file on the device."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_file_show_command()")
+
+    def parse_file_size(self, path: str, output: str) -> int | None:
+        """The file's size in the ``upgrade_file_show_command`` reply, None when not listed."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_file_size()")
+
+    def upgrade_md5_command(self, path: str) -> str:
+        """The command that hashes a file on the device."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_md5_command()")
+
+    def parse_md5(self, output: str) -> str:
+        """The hash in the ``upgrade_md5_command`` reply, ``""`` when there is none."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_md5()")
 
     # ── Supervisor CPLD (the upgrade campaign's "Firmware (CPLD)" phase) ──
     #

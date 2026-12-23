@@ -1,8 +1,9 @@
 # Upgrading classic Cisco IOS devices (`cisco_ios`)
 
 Status: the driver methods are built (`netcontrol/drivers/cisco_ios.py`,
-`tests/test_upgrade_driver_cisco_ios.py`); the upgrade campaign does not use them
-yet and still refuses Activate on classic IOS. The design calls were made by the assistant under the
+`tests/test_upgrade_driver_cisco_ios.py`), and Prestage and Transfer of a campaign
+use them (`tests/test_upgrades_cisco_ios.py`); Activate is still refused on classic
+IOS. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 The snapshot, comparison and Hold before commit rules are those of
 [upgrade state verification](2026-12-21-upgrade-state-verification-design.md).
@@ -100,7 +101,11 @@ row, and its version is parsed from the name when it is read.
    the operator to compare it with the hash on Cisco's download page.
 
 A file already on flash with a matching MD5 is not copied again. A partial or
-mismatched file of the target's name is overwritten. No other file is touched.
+mismatched file of the target's name is overwritten, unless it is the running
+image or the running image could not be read. No other file is touched.
+
+With `skip_md5` the file size is compared with the server's copy instead. A session
+lost during the check fails the transfer; it is not read as a mismatch.
 
 ## Prestage
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from netcontrol.drivers import show_commands as show
@@ -88,6 +89,17 @@ class IosUpgradeState:
     @property
     def stack_size(self) -> int:
         return max(len(self.members), self.version_members, 1)
+
+    @property
+    def stack_problem(self) -> str:
+        """Why the stack is not whole, ``""`` when every member is ready (or
+        on a router). A switch lists itself, so no member read is a problem."""
+        if self.kind != "switch":
+            return ""
+        unready = [f"{number} {value}" for number, value in self.members.items() if value.lower() != "ready"]
+        if unready or len(self.members) < max(self.version_members, 1):
+            return f"Stack is not healthy: {', '.join(unready) or 'show switch does not list every member'}"
+        return ""
 
     @property
     def previous_boot(self) -> str:
@@ -297,8 +309,22 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
 
     def parse_file_present(self, path: str, output: str) -> bool:
         """Whether the ``upgrade_file_show_command`` reply lists the file with a size."""
+        return bool(self.parse_file_size(path, output))
+
+    def parse_file_size(self, path: str, output: str) -> int | None:
         name = re.escape(_file_path(path).rsplit(":", 1)[1].rsplit("/", 1)[-1])
-        return bool(re.search(rf"^\s*\d+\s+-\S+\s+[1-9]\d*\s.*\s{name}\s*$", output or "", re.MULTILINE))
+        match = re.search(rf"^\s*\d+\s+-\S+\s+(\d+)\s.*\s{name}\s*$", output or "", re.MULTILINE)
+        return int(match.group(1)) if match else None
+
+    def upgrade_overwrite_refusal(self, path: str, state: IosUpgradeState) -> str:
+        """The running image is the way back. The same file on any filesystem
+        counts: ``flash:`` and ``flash1:`` can be one on a stack."""
+        if not state.running_image:
+            return "The running image could not be read from show version, so nothing is copied to flash"
+        if not _is_file_path(state.running_image):
+            return ""  # not booted from flash
+        target, running = (_file_path(item).split(":", 1)[1].lower() for item in (path, state.running_image))
+        return f"{path} is the running image and is not overwritten" if target == running else ""
 
     def upgrade_md5_command(self, path: str) -> str:
         return f"verify /md5 {_file_path(path)}"
@@ -360,6 +386,15 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
                 entry["manual_boot"] = manual[1].lower() in ("yes", "1", "true")
         read = [{"scope": name, **entry} for name, entry in entries.items() if entry["boot"] is not None]
         return {"entries": read} if read else {}
+
+    def read_upgrade_state(self, send: Callable[[str], str]) -> IosUpgradeState:
+        version = send(self.show_version_command())
+        kind = self.parse_upgrade_state(version).kind
+        if not kind:
+            return IosUpgradeState()
+        router = kind == "router"
+        boot = send(self.upgrade_boot_vars_show_command(router=router))
+        return self.parse_upgrade_state(version, boot, "" if router else send(self.upgrade_stack_show_command()))
 
     def parse_upgrade_state(
         self, version_output: str, boot_output: str = "", stack_output: str = ""
@@ -432,12 +467,8 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         if state.kind == "switch":
             if state.stack_size > 1 and not image.archive:
                 problems.append("Use the .tar image for a stack")
-            unready = [f"{number} {value}" for number, value in state.members.items() if value.lower() != "ready"]
-            # No member read anywhere: it may be a stack.
-            if unready or len(state.members) < max(state.version_members, 1):
-                problems.append(
-                    f"Stack is not healthy: {', '.join(unready) or 'show switch does not list every member'}"
-                )
+            if state.stack_problem:
+                problems.append(state.stack_problem)
         if any(entry["manual_boot"] for entry in entries) or (
             state.kind == "router" and state.config_register not in _BOOTING_REGISTERS
         ):

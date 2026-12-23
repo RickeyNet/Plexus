@@ -665,6 +665,16 @@ A campaign can be edited later (devices, images, options) as long as no phase is
 
 Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry counts as IOS XE until the switch reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
 
+#### Classic Cisco IOS devices
+
+A `cisco_ios` device that reports classic IOS (not IOS XE) boots one image file from flash, so Prestage and Transfer differ from the steps above. Activate is still refused there with "Activate not supported on this platform".
+
+- **Prestage** logs the running image file, the configuration register (routers) and the stack members. The health check fails a stack with a member that is not `Ready` or is missing from `show switch`; it does not read memory. The configuration is backed up and saved as usual. Old images are kept: the running one is the way back.
+- **Transfer, space:** a `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size, and 1.2 times its size on every stack member. When the free space cannot be read, the transfer is refused. An image already on flash that matches the server's copy is not copied again. A damaged or partial copy of the image is copied over, but does not count as free space.
+- **Transfer, image check:** the MD5 on the device must match the server's. With **Skip MD5 verification** on, the file size is compared instead, which finds a copy that was cut short but not a damaged one.
+- **Transfer refuses** an image whose name does not carry a classic release (`c2960x-universalk9-mz.152-7.E8.bin` is 15.2(7)E8), a stack that is not whole, and a copy that would overwrite the running image.
+- Plexus does not check DRAM. Confirm in the release notes that the device has enough.
+
 #### Shared credentials and confirmed addresses
 
 When a campaign runs with the site-wide service credential or the app-wide default credential, the tool signs in to an inventory device only when the host's address is one an admin set or confirmed. It decides this from the host as stored in inventory when each device's turn comes in a phase: Prestage, Transfer, Activate (also a scheduled one, and one resumed after a server restart), Verify, Check status, and the APC UPS phases. Running the campaign as an admin does not confirm anything.
@@ -688,6 +698,7 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "Running ..., but the chassis is not healthy: ..." (Verify upgrade) | The version is right but a module is not `ok` or runs another version, or the standby is not STANDBY HOT | Same checks as above. Run **Verify upgrade** again once the chassis is whole |
 | "Switch unreachable after reboot: no SSH within N minutes. Do not power cycle it ..." | The switch did not answer SSH in the wait window. It may still be booting or upgrading firmware | Do not power cycle. Check the console (Roll Back / Backout, Scenario 3). When it is back, run **Verify upgrade**, then `install commit` if the tool did not get to it |
 | "Insufficient flash space on flash: ..." or "Not enough free space on the standby ..." | Less than 2.2 times the image size is free (1.1 when the image is already there), on the active or on the standby supervisor's flash | Run Prestage (`install remove inactive`) and delete old images. On the standby: `dir stby-bootflash:` and `delete` what is not needed |
+| "Not enough space on flash: ..." or "Free space on flash: could not be read" (classic IOS) | The image does not fit, or `dir` gave no free space figure | Free space on the device, but never delete the running image: it is the way back. See [Classic Cisco IOS devices](#classic-cisco-ios-devices) |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |
