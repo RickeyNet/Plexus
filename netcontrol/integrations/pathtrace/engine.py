@@ -161,6 +161,10 @@ _MISSING_NAT = ("NAT rules", "1:1 NAT", "Port forwarding", "1:Many NAT")
 # the source behind its uplink address, and only its collected deployment
 # mode says whether it is in that mode.
 _MISSING_SNAT = ("Uplink NAT (deployment mode)",)
+# Missing entries that only matter to what a remote user's device sends: a
+# note on a request from a remote user (``Tracer._from_remote_user``), and
+# nothing on any other flow through the device or on the replies.
+_USER_NOTES = ("Split Tunnel policy",)
 # Nothing at all is known beyond the device: delivery there is not checked.
 _DELIVERY_NOTES = ("Everything behind a non-Meraki VPN peer",)
 _ROUTE_NOTE_PREFIXES = (
@@ -1193,14 +1197,7 @@ class Tracer:
         rules = block.get("split_tunnel")
         if flow.user or not isinstance(rules, list) or not rules:
             return
-        pool = None
-        for entry in self.subnets:
-            cidr = net(entry.get("cidr"))
-            if entry.get("kind") != "pool" or cidr is None or not contains(cidr, flow.src):
-                continue
-            if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
-                pool = cidr
-                break
+        pool = self._user_pool(gid, flow.src)
         if pool is None:
             return
         dst = flow.dst
@@ -1239,6 +1236,28 @@ class Tracer:
             "the user: name the user to decide it."
         )
         items.append(item(ROUTE, UNKNOWN, "Split Tunnel policy", text))
+
+    def _user_pool(self, gid: Any, src: Network) -> Network | None:
+        """The remote user address pool of the node ``gid`` that holds
+        ``src``, if one does."""
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr"))
+            if entry.get("kind") != "pool" or cidr is None or not contains(cidr, src):
+                continue
+            if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
+                return cidr
+        return None
+
+    def _from_remote_user(self, gid: Any, walk: _Walk) -> bool:
+        """Whether the walk is the request of a flow a remote user sends: a
+        user is named, the walk starts at a remote user's node, or the
+        source is in a remote user address pool of the node ``gid``."""
+        if walk.reply:
+            return False
+        first = self.nodes.get(walk.hops[0]["node"]) if walk.hops else None
+        if walk.flow.user or (isinstance(first, dict) and first.get("kind") == "user"):
+            return True
+        return self._user_pool(gid, walk.flow.src) is not None
 
     def _collected_on(self, gid: Any, network: Network) -> bool:
         """Whether anything collected says ``network`` is on the node
@@ -2128,6 +2147,8 @@ class Tracer:
             ):
                 continue
             ctx.used.add(name)
+            if name in _USER_NOTES and not self._from_remote_user(gid, walk):
+                continue
             self._note(name, walk, items)
 
         # 3. Policy-based routes, then the route lookup.

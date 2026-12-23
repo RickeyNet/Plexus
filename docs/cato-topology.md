@@ -358,8 +358,10 @@ The snapshot also keeps the policy as a whole on the **Cato Cloud** node
 order with its mode, who it applies to, its destination CIDRs and the
 destinations that are not addresses or did not resolve. The list is empty
 when the policy is disabled. When the policy was not collected there is no
-list, and the Cato Cloud hop of a trace lists **Split Tunnel policy** among
-what was not collected. Path trace follows each connected user's own
+list, and the Cato Cloud hop of a request from a remote user (a user is
+named, the trace starts at a user, or the source is in a remote user
+address pool) lists **Split Tunnel policy** among what was not collected;
+other traces through the Cato Cloud, and the replies, do not. Path trace follows each connected user's own
 routes. It reads the list only for a trace that starts at the Cato Cloud
 from a remote user address pool, or from a pool address no connected user
 holds, with no user named: the Cato Cloud hop then names the rules that

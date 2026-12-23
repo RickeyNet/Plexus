@@ -2396,6 +2396,43 @@ def test_cato_split_tunnel_policy_not_collected_makes_a_users_default_route_unkn
     )
 
 
+def _not_collected_hops(direction: dict, name: str) -> list[str]:
+    """The labels of the hops with a "not collected" note named ``name``."""
+    return [
+        h["label"] for h in direction["hops"] if any(i["stage"] == "note" and i["where"] == name for i in h["items"])
+    ]
+
+
+def test_cato_split_tunnel_policy_not_collected_is_noted_only_for_a_flow_from_a_remote_user():
+    raw = build_cato_sample_raw()
+    raw["split_tunnel"] = None
+    tracer = _cato_pool_tracer(raw)
+    name, ending = "Split Tunnel policy", "Not checked: Split Tunnel policy."
+
+    # Between two sites, through the Cato Cloud both ways: no remote user's device decides anything.
+    site = tracer.trace("10.60.20.5", "10.50.10.20", **_MADISON_TO_HQ, **_HTTPS)
+    assert "Cato Cloud" in _labels(site["request"]) and "Cato Cloud" in _labels(site["reply"])
+    for direction in (site["request"], site["reply"]):
+        assert _not_collected_hops(direction, name) == [] and name not in direction["summary"]
+    # The same trace with the policy collected reads the same.
+    collected = _cato_pool_tracer().trace("10.60.20.5", "10.50.10.20", **_MADISON_TO_HQ, **_HTTPS)
+    assert (site["verdict"], site["summary"]) == (collected["verdict"], collected["summary"])
+
+    # From a remote user address pool with no user named: on the request, not on the replies.
+    pool = tracer.trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    assert _labels(pool["request"])[0] == "Cato Cloud"
+    assert _not_collected_hops(pool["request"], name) == ["Cato Cloud"]
+    assert pool["request"]["summary"].endswith(ending)
+    assert "Cato Cloud" in _labels(pool["reply"]) and _not_collected_hops(pool["reply"], name) == []
+    assert name not in pool["reply"]["summary"]
+
+    # With a user named who is not connected, the trace still starts at the Cato Cloud.
+    stranger = tracer.trace("10.60.20.5", "10.50.10.20", source_user="Robin Vale", **_MADISON_TO_HQ, **_HTTPS)
+    assert _not_collected_hops(stranger["request"], name) == ["Cato Cloud"]
+    assert stranger["request"]["summary"].endswith(ending)
+    assert _not_collected_hops(stranger["reply"], name) == []
+
+
 def test_cato_site_to_site_replies_take_the_same_hops_back():
     result = _cato_tracer().trace("10.60.20.5", "10.50.10.20", **_MADISON_TO_HQ, **_HTTPS)
 
