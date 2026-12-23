@@ -670,7 +670,7 @@ Plexus reads what a device type can do from its driver. In the campaign form, a 
 
 #### Juniper Junos devices
 
-Prestage, Transfer, Activate and Verify run on Juniper Junos devices (`juniper_junos`), with their own commands, checks and refusals. There is no Commit, and rollback is by hand. See [Juniper Junos](#juniper-junos) before you add one to a campaign.
+Prestage, Transfer, Check status, Activate and Verify run on Juniper Junos devices (`juniper_junos`), with their own commands, checks and refusals. There is no Commit, and rollback is by hand. See [Juniper Junos](#juniper-junos) before you add one to a campaign.
 
 #### Shared credentials and confirmed addresses
 
@@ -699,7 +699,7 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "The device did not accept the package: ..." (Junos) | `request system software validate` found a problem; the message is the device's own | Correct the configuration or pick the right image, then run Transfer again. The package is not copied again |
 | "The install command ended but the device did not go offline ..." (Activate, Junos) | The device finished the install command without reloading, so it still runs the old release | Read the device's output in the device log, correct what it names and run Activate again |
 | "The device runs the target ..., but its state was not compared ..." (Junos) | The upgrade was cut off and no state from before Activate is stored | Check the device by hand. Plexus does not mark it verified |
-| "An Activate of this device was cut off and may still be installing ..." (Verify, Junos) | Plexus restarted or the run was cancelled, and the device still runs the old release | Wait for the reload and run Verify again, or run Activate, which waits by itself |
+| "An Activate of this device was cut off and may still be installing ..." (Prestage, Transfer, Check status, Verify, Junos) | Plexus restarted or the run was cancelled, and the device still runs the old release | Wait for the reload and run Verify again, or run Activate, which waits by itself |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |
@@ -771,7 +771,7 @@ Use **Cancel scheduled reload** to cancel a pending schedule before it fires.
 
 The same campaigns upgrade Junos devices: EX and QFX switches, standalone or as a Virtual Chassis, MX and other routers with one routing engine, and SRX firewalls that are not in a chassis cluster. The device must be in the inventory with device type `juniper_junos`; an address typed into the campaign is treated as a Cisco switch. Scheduling, approval, cancel and the live log work as they do for Cisco switches.
 
-Prestage, Transfer, Activate and Verify are supported. **Check status is not**: it runs, but looks for the image the Cisco way and cannot see the package, so do not use it here.
+Prestage, Transfer, **Check status**, Activate and Verify are supported.
 
 The command output Plexus reads comes from vendor documentation and has not been checked on every platform and release. Upgrade one device of each model first. A refusal check, release, free space or MD5 that cannot be read stops the device.
 
@@ -783,7 +783,7 @@ The command output Plexus reads comes from vendor documentation and has not been
 
 ### Junos image names
 
-Upload the vendor's `.tgz` file in **Images** with its original name. The file picker offers `.bin`, `.enc` and `.zip` only, so choose to show all files. The upload does not fill in **Version** or **Model Pattern** for a Junos package. The upgrade does not need them: it reads the release from the file name and picks the image from the campaign's image map, where the pattern is part of the model `show version` prints (for example `EX4300`).
+Upload the vendor's `.tgz` file in **Images** with its original name. The upload fills in **Version** from the name, but not **Model Pattern**. The upgrade needs neither: it reads the release from the file name and picks the image from the campaign's image map, where the pattern is part of the model `show version` prints (for example `EX4300`).
 
 | Package name starts with | Accepted for |
 |---|---|
@@ -799,6 +799,7 @@ The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2
 |---|---|---|
 | Prestage | Checks what is refused, then CPU, memory, line cards, power supplies, fans and major alarms, and backs up the configuration. Lists the files a storage cleanup would delete (`request system storage cleanup dry-run`, which also rotates logs), writes them in the device log and deletes them | `request system storage cleanup no-confirm` |
 | Transfer | Checks what is refused and the free space (`show system storage`), copies the package to `/var/tmp/` with SCP, compares its MD5 (`file checksum md5 /var/tmp/<package>`) with the server copy, and has the device check its configuration against it (`request system software validate /var/tmp/<package>`). Installs nothing | The copy itself |
+| Check status | Reads the release and what is refused, and compares the MD5 of the package on the device with the server copy | None |
 | Activate (**outage**) | Checks what is refused, the package and its MD5, line cards, power supplies, fans and major alarms. Stores the state and the configuration. Then installs and reloads in one command, waits for SSH, and compares the device with what was there before | `request system software add /var/tmp/<package> reboot` |
 | Verify | Reads the release, the members, the chassis and the alarms. When an Activate was cut off or failed after the reload, compares the state as Activate does | None |
 
@@ -806,13 +807,29 @@ The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2
 
 - CPU over 80% or memory over 90% fails the health check. **Skip health check** skips only the health check, never the refusals.
 - The cleanup is skipped with a warning when the list cannot be read, when it holds the target package or anything in `/var/sw/pkg` (which a rollback needs), when no image matches the model, and on releases before 17.3R1.
-- A campaign created through the API can set the option `copy_to_alternate`. Prestage then copies the running release to the alternate partition of an EX switch with `request system snapshot slice alternate`, over what is there. A copy that fails fails the device. Other families and the EX4650 skip it with a warning. It is off by default and has no control in the campaign form.
+- A campaign created through the API can set the option `copy_to_alternate`. Prestage then copies the running release to the alternate partition of an EX switch with `request system snapshot slice alternate`, over what is there. A copy that fails fails the device. Other families and the EX4650 skip it with a warning, and so does a device that already runs the target release, so the old release stays there. It is off by default and has no control in the campaign form.
 
 **Transfer**
 
 - The campaign's flash destination is not used; packages go to `/var/tmp/` only.
 - It needs 2.2 times the package size free, or 1.1 times when the package is already there.
 - A package that is already there with the right MD5 is not copied again.
+
+**Check status**
+
+| What the device shows | Result |
+|---|---|
+| The target release on every member, and no Activate run here is still to be verified | Every step is marked done |
+| The target release after an Activate that was not verified | Transfer is marked done. The device is not marked upgraded: run **Verify** |
+| The target release, but not on every Virtual Chassis member | Transfer is marked failed and the message names what is missing |
+| The old release, and a cut-off Activate may still be installing | The checkmark is kept and the message says so |
+| Something that is [refused](#what-is-refused-on-junos) | Transfer is marked failed with the reason |
+| The package with the right MD5, after a Transfer that finished | Transfer is marked done, ready to activate |
+| The package with the right MD5, but Transfer did not finish | Transfer is left pending. Run it to have the device check its configuration; the package is not copied again |
+| The package with another MD5 | Transfer is marked failed. Run it again |
+| No package | Transfer is left pending |
+
+Major alarms and bad power supplies, fans or line cards are warnings here. Activate decides on them.
 
 **Activate**
 
@@ -832,6 +849,8 @@ The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2
 
 - On the target release, the device is compared with the state stored before the upgrade. It is not installed again. With no stored state it fails with "its state was not compared", and you check it by hand.
 - On the old release, the install may still be running. Plexus waits until 30 minutes after it was sent (45 for a Virtual Chassis, or when no state was stored) before it sends anything.
+
+Until that time has passed, Prestage and Transfer fail with "may still be installing" and change nothing on the device. Running them does not start the wait again.
 
 ### Hold before commit on Junos
 

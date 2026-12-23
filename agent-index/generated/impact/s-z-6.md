@@ -89,16 +89,16 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (16): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+13)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/commit` (+3)
 - Requested by (8): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase` (+2)
-- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py` (+14)
+- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py`, `tests/test_shared_credential_campaign_targets.py` (+15)
 
 ## `upgrade_devices`
 
 - Created in: base schema
 - Queries (10):
   - `routes/db/baselines.py` (10): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+7)
-- Callers (36 in 2 files):
+- Callers (37 in 2 files):
   - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
-  - `netcontrol/routes/upgrades.py` (30): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+27)
+  - `netcontrol/routes/upgrades.py` (31): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+28)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+3)
 - Requested by (9): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useReadUpgradeInstallState` (+3)
 - Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_state_view.py`, `tests/test_apc_ups_upgrade_api.py` (+17)
@@ -127,7 +127,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py:get_image` uses `get_upgrade_image` · `GET /api/upgrades/images/{image_id}`
   - `netcontrol/routes/upgrades.py:list_images` uses `get_all_upgrade_images` · `GET /api/upgrades/images` ← `api/upgrades.ts:useUpgradeImages` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`)
   - `netcontrol/routes/upgrades.py:update_image` uses `update_upgrade_image` · `PATCH /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useUpdateUpgradeImage` (used by `pages/Upgrades/EditImageModal.tsx`)
-- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_apc_ups_upgrade.py`, `tests/test_upgrades_device_support.py`
+- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_apc_ups_upgrade.py`, `tests/test_upgrades_device_support.py`, `tests/test_upgrades_juniper_junos.py`
 
 ## `upgrade_operations`
 

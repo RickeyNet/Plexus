@@ -9,10 +9,10 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0218_state_captures
 - Queries (8):
   - `routes/db/state_captures.py` (8): `_captures`, `create_state_capture`, `finish_state_capture` (+5)
-- Callers (14 in 3 files):
+- Callers (12 in 3 files):
   - `netcontrol/routes/deployments.py`: `_verify_state`, `get_deployment_state`
   - `netcontrol/routes/state_captures.py` (7): `_require_capture`, `capture_for_deployment`, `capture_for_upgrade` (+4)
-  - `netcontrol/routes/upgrades.py` (5): `_device_activate`, `_device_commit`, `_device_transfer` (+2)
+  - `netcontrol/routes/upgrades.py`: `_device_commit`, `_earlier_activate`, `get_device_state`
 - Routes (5): `GET /api/deployments/{deployment_id}/state`, `POST /api/state-captures`, `GET /api/state-captures/{capture_id}/compare/{other_id}`, `GET /api/state-captures/{capture_id}/hosts/{host_id}`, `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state`
 - Requested by (4): `api/stateCaptures.ts:useCompareStateCaptures`, `api/stateCaptures.ts:useDeploymentState`, `api/stateCaptures.ts:useStartStateCapture`, `api/upgrades.ts:useUpgradeDeviceState`
 - Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_juniper_junos.py`
@@ -22,7 +22,7 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0218_state_captures
 - Queries (9):
   - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `delete_upgrade_state_capture`, `finish_state_capture`, `get_state_capture`, `get_upgrade_before_state`, `touch_state_capture`
-- Callers (12):
+- Callers (10):
   - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
   - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
   - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
@@ -30,10 +30,8 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/state_captures.py:capture_for_upgrade` uses `create_state_capture`, `finish_state_capture`
   - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
   - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-  - `netcontrol/routes/upgrades.py:_device_activate` uses `get_upgrade_before_state`
   - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:_device_transfer` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:_device_verify` uses `get_upgrade_before_state`
+  - `netcontrol/routes/upgrades.py:_earlier_activate` uses `get_upgrade_before_state`
   - `netcontrol/routes/upgrades.py:_state_after_reload` uses `delete_upgrade_state_capture`
 - Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_juniper_junos.py`
 

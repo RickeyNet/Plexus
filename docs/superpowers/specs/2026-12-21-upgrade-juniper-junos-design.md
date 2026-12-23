@@ -1,7 +1,6 @@
 # Upgrading Juniper Junos devices with the upgrade tool
 
-Status: Prestage, Transfer, Activate and Verify are built; Check status is
-not. The design calls were made by the assistant under the
+Status: Prestage, Transfer, Check status, Activate and Verify are built. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Applies to device type `juniper_junos`. It builds on
@@ -100,6 +99,19 @@ know, gives no release.
 
 Transfer never sends `request system software add`.
 
+## Check status
+
+Sends reads only: no copy, cleanup, validation or install.
+
+- On the target: marked done only when no Activate run here is still to be
+  verified and every Virtual Chassis member shows the release. Otherwise it says
+  to run Verify, or names the member.
+- On the old release while a cut-off Activate may still be installing: the
+  checkmark is kept.
+- Else the refusals, then `file checksum md5` against the server copy. The
+  package counts as transferred only when Transfer finished (its last step is the
+  device's configuration check) or the move has no such check.
+
 ## Prestage
 
 In order, each on the driver's surface so the route does not branch on the type:
@@ -141,7 +153,8 @@ In order, each on the driver's surface so the route does not branch on the type:
    EX4300-MP lost the command in 21.4R3. A rejected command fails Prestage.
    `show system snapshot media internal` confirms the result (output
    **unconfirmed**). The command can run for many minutes (read timeout
-   **unconfirmed**).
+   **unconfirmed**). A device already on the target skips it with a `warn`: the
+   copy would replace the old release, which is the fallback.
 
 ## Activate and reload
 
@@ -204,6 +217,10 @@ The package must be the `junos-install-srsxme` one. Verify is unchanged.
 - Running the old release: the install may still be running on the device, and
   no confirmed command shows that. Wait out the reboot budget from the stored
   `started_at` before anything is sent; then start again from the gates.
+
+Prestage and Transfer on the old release fail until that budget has passed, and
+send nothing that changes the device. No other phase overwrites `started_at` of
+a cut-off Activate, so the wait does not start over.
 
 ## Verify
 
@@ -399,6 +416,8 @@ invented names (`lab-sw-01`) and `192.0.2.0/24` addresses.
   command carries `no-copy no-validate`, Transfer skips validation and warns;
   another source release and a later target are refused; SRX3400 and other
   models get the normal command.
+- `tests/test_upgrades_juniper_junos.py`: every phase on one device, Check status,
+  and a whole campaign through the phase runner and the database.
 - Docs in the implementation: `docs/upgrade-tool-guide.md`,
   `netcontrol/drivers/CLAUDE.md` if its rules change, and the changelog. The
   driver's comment that Junos cannot stage without activating is corrected.

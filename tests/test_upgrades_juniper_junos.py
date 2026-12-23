@@ -196,6 +196,7 @@ class _Run:
             "transfer": upgrades._device_transfer,
             "activate": upgrades._device_activate,
             "verify": upgrades._device_verify,
+            "check": upgrades._device_verify_prestage,
         }[phase]
         login = {"username": "lab", "password": "lab"}
         await step(1, dict(self.row), login, list(image_map), {"dest_path": "flash:", "retries": 1, **options})
@@ -981,3 +982,226 @@ async def test_device_upgraded_by_hand_is_done(ready: _Run, phase: str) -> None:
     await ready.phase(phase)
     assert ready.row["verify_status"] == "completed", ready.log
     assert _installs(ready) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["prestage", "transfer", "check"])
+async def test_nothing_is_changed_while_a_cut_off_install_may_run(ready: _Run, phase: str) -> None:
+    await _cut_off(ready, 5)
+    began = ready.row["started_at"]
+    await ready.phase(phase, copy_to_alternate=True)
+    assert "may still be installing" in ready.row["error_message"]
+    key = "prestage_status" if phase == "prestage" else "transfer_status"
+    assert ready.row[key] == ("completed" if phase == "check" else "failed")  # a check keeps what it was
+    assert ready.row["activate_status"] == "running"
+    assert ready.row["started_at"] == began  # the wait still counts from the install
+    assert ready.switch.copies == []
+    assert not any(command.startswith("request ") for command in ready.switch.commands)
+
+
+@pytest.mark.asyncio
+async def test_steps_run_again_once_a_cut_off_install_had_its_time(ready: _Run) -> None:
+    await _cut_off(ready, 60, "pending")
+    began = ready.row["started_at"]
+    for phase in ("prestage", "transfer", "check"):
+        await ready.phase(phase)
+        assert ready.row["error_message"] == "", ready.log
+    assert (ready.row["prestage_status"], ready.row["transfer_status"]) == ("completed", "completed")
+    assert ready.row["started_at"] == began  # none of them starts the wait over
+
+
+@pytest.mark.asyncio
+async def test_prestage_after_the_upgrade_keeps_the_old_release_on_the_alternate_partition(ready: _Run) -> None:
+    ready.switch.replies["show version"] = _version(TARGET)
+    await ready.phase("prestage", copy_to_alternate=True)
+    assert ready.row["prestage_status"] == "completed", ready.log
+    assert SNAPSHOT not in ready.switch.commands
+    assert ready.logged("warn", "already runs the target release")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["activate", "transfer", "check"])
+async def test_a_later_verify_that_failed_is_not_passed_over(ready: _Run, phase: str) -> None:
+    """The state was good after the reload, then Verify found a new alarm."""
+    await ready.phase("activate", **ONE_READ)
+    ready.switch.replies["show chassis alarms"] = MAJOR
+    await ready.phase("verify", **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    await ready.phase(phase, **ONE_READ)
+    assert ready.row["verify_status"] == "failed"
+    assert len(_installs(ready)) == 1
+
+
+# ── Check status ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_check_status_reads_the_package_and_changes_nothing(ready: _Run) -> None:
+    await ready.phase("check")
+    assert ready.row["transfer_status"] == "completed", ready.log
+    assert ready.logged("success", f"Image transferred for {TARGET} - ready to activate")
+    assert CHECKSUM in ready.switch.commands
+    assert ready.switch.copies == []
+    assert not any(command.startswith("request ") for command in ready.switch.commands)
+    _never_installs(ready)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("held", "earlier", "replies", "status", "text"),
+    [
+        (None, "completed", {}, "pending", "is not in /var/tmp/ - run Transfer"),
+        (IMAGE[:1000], "completed", {}, "failed", "does not match the server copy"),
+        (IMAGE, "failed", {}, "pending", "will not be copied again"),
+        (IMAGE, "running", {}, "pending", "will not be copied again"),  # Transfer cut off by a restart
+        # Nothing for the device to check on this move, so nothing is left for Transfer.
+        (IMAGE, "failed", {"show version": _version("20.4R3.8")}, "completed", "ready to activate"),
+        (IMAGE, "completed", {"show configuration | display set": CONFIG + GRES}, "failed", "GRES"),
+        (IMAGE, "completed", {"show version": _version("24.2R1.17")}, "failed", "does not downgrade"),
+        (IMAGE, "completed", {"show version": OSError("Socket is closed")}, "completed", "could not complete"),
+    ],
+)
+async def test_check_status_outcomes(ready: _Run, held, earlier: str, replies: dict, status: str, text: str) -> None:
+    ready.switch.files = {PATH: held} if held else {}
+    ready.switch.replies.update(replies)
+    ready.row["transfer_status"] = earlier
+    await ready.phase("check")
+    assert ready.row["transfer_status"] == status, ready.log
+    assert any(text in message for _, message in ready.log), ready.log
+    _never_installs(ready)
+
+
+@pytest.mark.asyncio
+async def test_check_status_without_the_server_copy(ready: _Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(upgrades, "_local_image_path", lambda _name: None)
+    await ready.phase("check")
+    assert ready.row["transfer_status"] == "completed"  # kept: the check could not tell
+    assert "not stored on the server" in ready.row["error_message"]
+    await ready.phase("check", skip_md5=True)
+    assert (ready.row["transfer_status"], ready.row["error_message"]) == ("completed", "")
+
+
+@pytest.mark.asyncio
+async def test_check_status_warns_of_an_alarm(ready: _Run) -> None:
+    ready.switch.replies["show chassis alarms"] = MAJOR
+    await ready.phase("check")
+    assert ready.row["transfer_status"] == "completed"
+    assert ready.logged("warn", "Major alarm")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("activate", ["running", "failed", "cancelled"])
+async def test_check_status_does_not_verify_an_activate(ready: _Run, activate: str) -> None:
+    await _cut_off(ready, 5, activate)
+    ready.switch.replies["show version"] = _version(TARGET)
+    await ready.phase("check")
+    assert (ready.row["activate_status"], ready.row["verify_status"]) == (activate, "pending")
+    assert "run Verify" in ready.row["error_message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", [TARGET, OLD])
+async def test_check_status_on_the_target_reads_every_member(ready: _Run, second: str) -> None:
+    ready.switch.replies.update(
+        {
+            "show version": _version(TARGET),
+            "show virtual-chassis": TWO_MEMBERS,
+            "show version all-members": TWO_VERSIONS.format(_version(TARGET), _version(second)),
+        }
+    )
+    await ready.phase("check")
+    if second == TARGET:
+        assert ready.row["verify_status"] == "completed", ready.log
+    else:
+        assert (ready.row["transfer_status"], ready.row["verify_status"]) == ("failed", "pending")
+        assert f"A member runs {OLD}" in ready.row["error_message"]
+
+
+# ── A whole campaign ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_campaign_from_prestage_to_verify(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Four devices through the phase runner, with the campaign, the state
+    captures and the config backups in the database. Only the SSH and SCP
+    calls and the waits are replaced. One switch loses a port in the reload."""
+    srx_package = "junos-srxsme-23.4R2.13.tgz"
+    images = {"EX4300": PACKAGE, "SRX": srx_package}
+    for name in images.values():
+        (tmp_path / name).write_bytes(IMAGE)
+        await db.create_upgrade_image(name, name, len(IMAGE), MD5, "", "", "iosxe", "", "lab")
+
+    switches = {f"192.0.2.{n}": _Device() for n in (11, 12, 13, 14)}
+    alone, stack, firewall, lossy = switches.values()
+    stack.replies["show virtual-chassis"] = TWO_MEMBERS
+    stack.replies["show system storage all-members"] = f"fpc0:\n{_storage()}fpc1:\n{_storage()}"
+    stack.replies["show version all-members"] = REJECTED
+    stack.after_reload = {"show version": TWO_VERSIONS.format(_version(TARGET), _version(TARGET))}
+    firewall.replies.update(
+        {
+            "show version": _version(model="srx345"),
+            "show virtual-chassis": REJECTED,
+            "show chassis cluster status": "error: Chassis cluster is not enabled.\n",
+            f"request system software validate /var/tmp/{srx_package}": "Validation succeeded\n",
+        }
+    )
+    firewall.after_reload = {"show version": _version(TARGET, "srx345")}
+    lossy.after_reload = {"show version": _version(TARGET), "show interfaces terse": _ports("down")}
+    for switch in switches.values():
+        for command in state_captures._read_plan("juniper_junos")[0]:
+            switch.replies.setdefault(command, REJECTED)
+
+    async def went_down(ip, **_kwargs):
+        return switches[ip].down
+
+    monkeypatch.setattr(upgrades, "ConnectHandler", lambda **login: switches[login["host"]].login())
+    monkeypatch.setattr(upgrades, "file_transfer", lambda session, **call: session.device.copy(session, **call))
+    monkeypatch.setattr(upgrades, "_wait_for_down", went_down)
+    monkeypatch.setattr(upgrades, "_local_image_path", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(upgrades, "BACKUPS_DIR", str(tmp_path / "backups"))
+    monkeypatch.setattr(upgrades.asyncio, "sleep", _no_wait(asyncio.sleep))
+
+    group = await db.create_group("Junos lab")
+    campaign = await db.create_upgrade_campaign("Junos", "", images, {}, "lab")
+    for number, ip in enumerate(switches):
+        host = await db.add_host(group, f"lab-{number}", ip, "juniper_junos", address_confirmed=True)
+        await db.add_upgrade_device(campaign, host, ip, f"lab-{number}")
+
+    async def run_phase(phase: str) -> list[dict]:
+        options = {"dest_path": "flash:", "retries": 1, "hold_before_commit": True, **ONE_READ}
+        devices = await db.get_upgrade_devices(campaign)
+        login = {"username": "lab", "password": "lab"}
+        await upgrades._run_phase(campaign, phase, devices, login, list(images.items()), options)
+        return sorted(await db.get_upgrade_devices(campaign), key=lambda dev: dev["ip_address"])
+
+    for phase, key in (("prestage", "prestage_status"), ("transfer", "transfer_status")):
+        rows = await run_phase(phase)
+        assert [row[key] for row in rows] == ["completed"] * 4, [row["error_message"] for row in rows]
+    rows = await run_phase("verify_prestage")
+    assert [row["transfer_status"] for row in rows] == ["completed"] * 4, [row["error_message"] for row in rows]
+    assert [row["target_image"] for row in rows] == [PACKAGE, PACKAGE, srx_package, PACKAGE]
+
+    rows = await run_phase("activate")
+    assert [row["verify_status"] for row in rows] == ["completed"] * 3 + ["failed"], [r["error_message"] for r in rows]
+    assert [row["state_verdict"] for row in rows] == ["passed"] * 3 + ["failed"]
+    assert "request system software rollback" in rows[3]["error_message"]
+    assert not any(row["phase"] in upgrades._HELD_PHASES for row in rows)  # nothing to hold
+    assert (await db.get_upgrade_campaign(campaign))["status"] == "activate_partial"
+    for row in rows:
+        before, after = await db.get_upgrade_state_captures(row["id"])
+        assert before and after
+
+    # A check does not pass the switch that differs; Verify does once its port is back.
+    assert (await run_phase("verify_prestage"))[3]["verify_status"] == "failed"
+    lossy.replies["show interfaces terse"] = _ports()
+    rows = await run_phase("verify")
+    assert [row["verify_status"] for row in rows] == ["completed"] * 4, [row["error_message"] for row in rows]
+    assert [row["current_version"] for row in rows] == [TARGET] * 4
+    rows = await run_phase("cpld")
+    assert [row["cpld_status"] for row in rows] == ["skipped"] * 4
+
+    for switch in switches.values():
+        assert len([command for command in switch.commands if "software add" in command]) == 1
+        for command in switch.commands:
+            assert command.startswith(("show ", "file checksum md5 ", "request system s")), command
+            assert "rollback" not in command and "flash:" not in command and "show install" not in command
