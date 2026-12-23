@@ -38,10 +38,12 @@ import {
   campaignShowsCpld,
   campaignSupportsStep,
   commitWaitText,
+  devicePhaseText,
   isAwaitingCommit,
   OVERRIDE_REASON_MAX,
   overrideReasonError,
   planCommit,
+  waitsForPeer,
   stateReasons,
   isUpsCampaign,
   type LiveStreamState,
@@ -429,7 +431,7 @@ function PhaseStep({
   );
 }
 
-/** A held device: its wait text, Read timer and Commit. */
+/** A held device: its wait text, Read timer and Commit, or what the second switch of a vPC pair waits for. */
 function HeldDevice({
   device,
   now,
@@ -448,6 +450,20 @@ function HeldDevice({
   const wait = commitWaitText(device.commit_deadline, device.held_at, device.phase_detail, now);
   const reasons = stateReasons(device.state_reasons);
   const failed = device.state_verdict !== 'passed';
+  if (waitsForPeer(device)) {
+    return (
+      <div onClick={(e) => e.stopPropagation()} style={{ marginTop: '0.35rem' }}>
+        <Badge tone="warning" size="sm">
+          Waiting for confirmation
+        </Badge>
+        <div style={{ marginTop: '0.25rem' }}>
+          <button type="button" className="btn btn-sm btn-primary" onClick={onCommit} disabled={!canAct || busy}>
+            Upgrade second peer
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div onClick={(e) => e.stopPropagation()} style={{ marginTop: '0.35rem' }}>
       <Badge tone={failed ? 'warning' : 'info'} size="sm">
@@ -794,7 +810,13 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   };
 
   const commitPlan = planCommit(devices, commitIds ?? undefined);
-  const waitingCount = devices.filter(isAwaitingCommit).length;
+  const commitTitle = commitPlan.secondPeer
+    ? 'Upgrade second peer'
+    : commitPlan.needsOverride
+      ? 'Commit anyway'
+      : 'Commit';
+  const commitAll = planCommit(devices).ids;
+  const waitingCount = commitAll.length;
   const closeCommit = () => {
     setCommitIds(null);
     setOverrideText('');
@@ -1075,7 +1097,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                 {anyWaiting && !readOnly && (
                   <button
                     className="btn btn-sm btn-primary"
-                    onClick={() => setCommitIds(devices.filter(isAwaitingCommit).map((d) => d.id))}
+                    onClick={() => setCommitIds(commitAll)}
                     disabled={isRunning || commit.isPending}
                     title="Commit every device waiting for it. Each is checked again first."
                   >
@@ -1310,7 +1332,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                             </div>
                           ) : (
                             <span style={{ opacity: 0.5 }}>
-                              {d.phase || 'pending'}
+                              {devicePhaseText(d)}
                             </span>
                           )}
                           {isAwaitingCommit(d) && (
@@ -1493,7 +1515,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
         onClose={() => {
           if (!commit.isPending) closeCommit();
         }}
-        title={commitPlan.needsOverride ? 'Commit anyway' : 'Commit'}
+        title={commitTitle}
         size="small"
         footer={
           <>
@@ -1506,24 +1528,27 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
               onClick={handleCommitConfirm}
               disabled={commit.isPending || commitPlan.ids.length === 0}
             >
-              {commit.isPending ? 'Committing…' : commitPlan.needsOverride ? 'Commit anyway' : 'Commit'}
+              {commit.isPending ? (commitPlan.secondPeer ? 'Starting…' : 'Committing…') : commitTitle}
             </button>
           </>
         }
       >
         <div className="stack stack-sm">
           <div>
-            Commit {commitPlan.ids.length} device{commitPlan.ids.length === 1 ? '' : 's'}:{' '}
+            {commitPlan.secondPeer ? 'Upgrade' : 'Commit'} {commitPlan.ids.length} device{commitPlan.ids.length === 1 ? '' : 's'}:{' '}
             {commitPlan.ids
               .map((id) => devices.find((d) => d.id === id))
               .map((d) => d?.hostname || d?.ip_address)
               .join(', ') || 'none are waiting any more'}
-            . Each is checked again first, then the new version is made permanent.
+            .{' '}
+            {commitPlan.secondPeer
+              ? 'This installs the new version and reloads the switch. Hosts may lose connectivity if the first switch of the pair is not forwarding for them.'
+              : 'Each is checked again first, then the new version is made permanent.'}
           </div>
           {commitPlan.failed.length > 0 && (
             <>
               <Callout tone="warning">
-                The state comparison did not pass for:
+                {commitPlan.secondPeer ? 'The vPC pair is not healthy:' : 'The state comparison did not pass for:'}
                 <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>
                   {commitPlan.failed.map((f) => {
                     const d = devices.find((x) => x.id === f.id);
@@ -1536,7 +1561,9 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                 </ul>
               </Callout>
               <div className="form-group">
-                <label htmlFor="commit-override-reason">Reason for committing anyway</label>
+                <label htmlFor="commit-override-reason">
+                  {commitPlan.secondPeer ? 'Reason for upgrading it anyway' : 'Reason for committing anyway'}
+                </label>
                 <textarea
                   id="commit-override-reason"
                   rows={3}

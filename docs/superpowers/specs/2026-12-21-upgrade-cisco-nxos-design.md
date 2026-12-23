@@ -1,6 +1,6 @@
 # Upgrading Cisco NX-OS with the upgrade tool
 
-Status: the driver, Prestage and Transfer are built, the rest is not. The design calls were made by the assistant under
+Status: built, except the **Upgrade EPLD** step and the lab checks. The design calls were made by the assistant under
 the "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device types: `cisco_nxos`, `cisco_nxos_ssh`. It follows

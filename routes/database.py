@@ -2995,6 +2995,8 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     held_at         TEXT,
     commit_override_by     TEXT NOT NULL DEFAULT '',
     commit_override_reason TEXT NOT NULL DEFAULT '',
+    pair_key        TEXT    NOT NULL DEFAULT '',
+    pair_state      TEXT    NOT NULL DEFAULT '',
     started_at      TEXT,
     completed_at    TEXT,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),

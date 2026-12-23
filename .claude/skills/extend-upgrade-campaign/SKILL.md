@@ -28,7 +28,7 @@ A mistake here reloads a real switch. Refuse rather than guess.
    apply to is `skipped`; it never sends the switchover).
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
-   skips; `driver.implements("<method>")` picks a platform's own path. A parser returns an empty result on unrecognised text, never a guess.
+   skips; `driver.implements("<method>")` picks a platform's path. A parser returns empty on unknown text, no guess.
 3. A gate reads through `_read_upgrade_show` and runs before any config,
    install or reload command. An unreadable reply logs "skipped ... - continuing";
    only a positive bad reading blocks. A new gate that cannot tell must refuse.
@@ -36,11 +36,12 @@ A mistake here reloads a real switch. Refuse rather than guess.
    problems, never with ISSU. `skip_health_check` skips only the Prestage
    health check. Nothing lifts `_boot_vars_gate`. After the reload
    `_post_reload_chassis_gate` withholds `install commit` until the chassis is whole.
+   `_finish_on_target` compares first.
 5. Access: `_require_campaign` with `write=True` for edit, run, cancel, delete
    (creator or admin); the team reads. Keep `can_manage` and
    `AUTHORIZATION_MATRIX.md` in step.
 6. Scheduled phases go through `_start_scheduled_phase`, which resolves the
-   credential when the time comes. Keep that for any new unattended path.
+   credential at run time. Keep it for new unattended paths.
 7. A new gate or message changes the guide too: the Step 3 list, the
    Appendix E troubleshooting row, and the campaign form option.
 8. Tests: parsers in `tests/test_cisco_xe_chassis_parsers.py`; gates in

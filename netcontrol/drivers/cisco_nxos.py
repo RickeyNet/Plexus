@@ -17,7 +17,7 @@ from netcontrol.drivers.base import (
     flash_free_bytes,
     register_driver,
 )
-from netcontrol.drivers.nxos_tables import nxos_environment, nxos_module_rows, nxos_redundancy
+from netcontrol.drivers.nxos_tables import nxos_environment, nxos_module_rows, nxos_redundancy, nxos_vpc
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.drivers.show_inventory import is_supervisor
 from netcontrol.drivers.show_version import parse_show_version
@@ -208,6 +208,13 @@ def _feature_states(output: str) -> dict[str, list[str]]:
         if found := re.match(r"^\s*(\S+)\s+\d+\s+(enabled|disabled)\b", line, re.IGNORECASE):
             states.setdefault(found[1].lower().replace("-", ""), []).append(found[2].lower())
     return states
+
+
+def _mac(text: str) -> str:
+    """A MAC address as twelve hex digits, or ``""``. One that is all zeros
+    names no switch."""
+    digits = re.sub(r"[:.\-]", "", text.strip().lower())
+    return digits if re.fullmatch(r"[0-9a-f]{12}", digits) and int(digits, 16) else ""
 
 
 @register_driver
@@ -662,6 +669,45 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             return ""
         parts, verb = ("BIOS", "takes") if skip_epld else ("BIOS and EPLD", "take")
         return f"Reload still needed: the new {parts} {verb} effect only after the switch is reloaded"
+
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        return (
+            f"The install already made {running_version} permanent. Check the switch; going back is a new "
+            "campaign with the earlier image."
+        )
+
+    # vPC pairs
+
+    def upgrade_pair_show_commands(self) -> list[str]:
+        return ["show feature", "show vpc brief", "show vpc role"]
+
+    def parse_pair_state(self, outputs: dict[str, str]) -> dict:
+        features = _feature_states(outputs.get("show feature", ""))
+        on = "enabled" in features.get("vpc", []) if features else None
+        values, peer_link = nxos_vpc(outputs.get("show vpc brief", ""))
+        roles, _ = nxos_vpc(outputs.get("show vpc role", ""))
+        # "secondary, operational primary": the role it has now counts.
+        role = re.search(r"^(?:.*\boperational )?(primary|secondary)\b", roles.get("vpc role", ""), re.IGNORECASE)
+        domain = values.get("vpc domain id", "")
+        system, local, peer = (_mac(roles.get(f"vpc {name}system-mac", "")) for name in ("", "local ", "peer "))
+        problems = []
+        for label, name, good in (
+            ("peer status", "peer", "peer adjacency formed ok"),
+            ("vpc keep-alive status", "keep-alive", "peer is alive"),
+            ("configuration consistency status", "configuration consistency", "success"),
+        ):
+            if values.get(label, "").lower() != good:
+                problems.append(f"vPC {name}: {values.get(label) or 'not readable'}")
+        if peer_link != "up":
+            problems.append(f"vPC peer-link: {peer_link or 'not readable'}")
+        return {
+            "on": on,
+            "group": f"{domain}/{system}" if domain.isdecimal() and system else "",
+            "local": local,
+            "peer": peer,
+            "primary": role.group(1).lower() == "primary" if role else None,
+            "problems": problems,
+        }
 
     # EPLD
 

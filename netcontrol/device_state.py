@@ -1068,6 +1068,17 @@ def compare_states(before: dict[str, dict] | None, after: dict[str, dict] | None
     return rows
 
 
+def without_peer(state: dict[str, dict] | None) -> dict[str, dict]:
+    """The part of a state that does not depend on the device's vPC peer:
+    modules, supervisor redundancy, power supplies and fans."""
+    own = {area: read for area, read in (state or {}).items() if area in ("modules", "stack", "environment")}
+    stack = own.get("stack")
+    if stack and stack["items"]:
+        items = {name: text for name, text in stack["items"].items() if not name.startswith("vpc ")}
+        own["stack"] = {**stack, "items": items, "count": len(items)}
+    return own
+
+
 def _named(row: dict[str, Any], most: int = 3) -> str:
     """The first few losses of a row: ``: Gi0/1, Gi0/2 and 4 more``."""
     names = [c["item"] for c in row["items"] if c["worse"]][:most]

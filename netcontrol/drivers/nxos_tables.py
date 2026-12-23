@@ -77,6 +77,7 @@ def nxos_redundancy(text: str) -> tuple[str, str]:
     return mode, standby
 
 
+_PEER_LINK_ROW = re.compile(r"^\d+\s+Po\d+\s+(?P<status>up|down)\b", re.IGNORECASE)
 _VPC_ROW = re.compile(r"^\d+\s+Po\d+\s+(?P<status>up|down)\*?\s", re.IGNORECASE)
 
 
@@ -105,6 +106,24 @@ def nxos_stack(text: str) -> dict[str, str]:
     if adjacency:
         items["vpc peer"] = f"{adjacency}, {alive or '-'}"
     return items
+
+
+def nxos_vpc(text: str) -> tuple[dict[str, str], str]:
+    """The ``label : value`` lines of ``show vpc brief`` or ``show vpc role``
+    (labels in lower case), and the state of the peer-link."""
+    values: dict[str, str] = {}
+    peer_link = ""
+    in_link = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        label, colon, value = (part.strip() for part in line.partition(":"))
+        if line in ("vPC status", "vPC Peer-link status"):
+            in_link = line == "vPC Peer-link status"
+        elif in_link and (row := _PEER_LINK_ROW.match(line)):
+            peer_link = row["status"].lower()
+        elif colon and label:
+            values.setdefault(label.lower(), value)
+    return values, peer_link
 
 
 _SUPPLY_ROW = re.compile(r"^(?P<number>\d+)\s+\S+\s.*\bW\s+(?P<status>[A-Za-z][A-Za-z /_-]*?)\s*$")

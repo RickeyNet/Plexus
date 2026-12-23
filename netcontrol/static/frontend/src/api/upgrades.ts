@@ -282,6 +282,8 @@ export interface UpgradeDevice {
   // When the held switch rolls back on its own, and when the device was held.
   commit_deadline?: string | null;
   held_at?: string | null;
+  // 'waiting': a vPC pair's second switch, not upgraded until someone confirms.
+  pair_state?: string | null;
   commit_override_by?: string | null;
   commit_override_reason?: string | null;
 }

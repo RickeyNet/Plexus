@@ -1096,6 +1096,36 @@ class Driver:
         needs a reload, or ``""``."""
         return ""
 
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        """What to tell the operator of a device that runs the new release
+        but did not come back healthy. ``timer`` is the state of its
+        auto-abort timer."""
+        return (
+            f"install commit was NOT sent ({timer}). Check the chassis, then either run 'install commit' "
+            f"on the switch to keep {running_version}, or run 'install abort' (or let an active auto-abort "
+            "timer expire) to roll back to the previous release."
+        )
+
+    # ── Pairs: two devices that carry each other's traffic (NX-OS vPC) ──
+
+    def upgrade_pair_show_commands(self) -> list[str]:
+        """The commands that show whether the device is one of a pair, which
+        role it has and how the pair is. Only a platform whose pairs are
+        upgraded one device at a time implements this."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_pair_show_commands()")
+
+    def parse_pair_state(self, outputs: dict[str, str]) -> dict:
+        """Parse the replies of ``upgrade_pair_show_commands()``.
+
+        ``on``: whether the device is set up for a pair (None: not
+        readable). ``group``: the text both peers show for their pair, empty
+        when not readable. ``local`` and ``peer``: what tells the two apart,
+        empty when not shown; another pair may show the same ``group``.
+        ``primary``: whether it is upgraded first (None: not readable).
+        ``problems``: what keeps the pair from being healthy.
+        """
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_pair_state()")
+
     # ── EPLD (the separate step after the release is verified) ──
 
     def upgrade_epld_impact_show_command(self, file_path: str) -> str:

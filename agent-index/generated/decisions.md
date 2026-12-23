@@ -301,9 +301,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Stored filenames must stay safe for IOS-XE CLI interpolation (_SAFE_IMAGE_NAME_RE).
 - `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
+- `_run_phase._sign_in_refusal`: Why the credential must not go to the device's address, or `""`.
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
-- `_image_refusal`: Why this image must not be copied to this device, or `""`: its name, the model, the release step or the filesystem.
+- `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem.
 
 ## netcontrol/routes/vendor_alerts.py
 

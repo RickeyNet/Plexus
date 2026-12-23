@@ -10,4 +10,4 @@ What each feature key gates and where it is enforced; grep ``^## `<key>` `` with
 | [d-k.md](d-k.md) | Keys from d to k | 9.5 |
 | [l-o.md](l-o.md) | Keys from l to o | 8.9 |
 | [p-z.md](p-z.md) | Keys from p to z | 8.7 |
-| [check.md](check.md) | Mismatches between the registry and the places that check it | 1.1 |
+| [check.md](check.md) | Mismatches between the registry and the places that check it | 1.2 |

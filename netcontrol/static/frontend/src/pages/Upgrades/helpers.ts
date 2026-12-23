@@ -293,6 +293,17 @@ export function isAwaitingCommit(device: { phase?: string | null }): boolean {
   return device.phase === 'awaiting_commit';
 }
 
+/** A vPC pair's second switch, not upgraded yet: Commit of it upgrades and reloads it. */
+export function waitsForPeer(device: { phase?: string | null; pair_state?: string | null }): boolean {
+  return isAwaitingCommit(device) && device.pair_state === 'waiting';
+}
+
+/** What the row says about where the device is, in words where the stored phase is only a key. */
+export function devicePhaseText(device: { phase?: string | null; phase_detail?: string | null }): string {
+  const worded = device.phase === 'pair_check_pending' || device.phase === 'not_compared';
+  return (worded && device.phase_detail) || device.phase || 'pending';
+}
+
 /** A device a campaign edit cannot remove: a phase is running on it, or it
  *  is waiting for Commit or being committed. The server keeps these rows. */
 export function isLockedInEdit(device: {
@@ -350,24 +361,36 @@ export interface CommitPlan {
   failed: { id: number; reasons: string[] }[];
   /** The dialog asks for a reason and its button reads "Commit anyway". */
   needsOverride: boolean;
+  /** The device is a vPC pair's second switch: the dialog confirms its upgrade, not a commit. */
+  secondPeer: boolean;
 }
 
-/** What a Commit click covers: the given devices, or every device waiting, keeping only those still waiting. */
+/**
+ * What a Commit click covers: the given devices, or every device waiting,
+ * keeping only those still waiting. A vPC pair's second switch is only
+ * covered when it is given: confirming it reloads it.
+ */
 export function planCommit(
   devices: {
     id: number;
     phase?: string | null;
+    pair_state?: string | null;
     state_verdict?: string | null;
     state_reasons?: string[] | string | null;
   }[],
   onlyIds?: number[],
 ): CommitPlan {
   const wanted = onlyIds ? new Set(onlyIds) : null;
-  const waiting = devices.filter((d) => isAwaitingCommit(d) && (!wanted || wanted.has(d.id)));
+  const waiting = devices.filter((d) => isAwaitingCommit(d) && (wanted ? wanted.has(d.id) : !waitsForPeer(d)));
   const failed = waiting
     .filter(commitNeedsOverride)
     .map((d) => ({ id: d.id, reasons: stateReasons(d.state_reasons) }));
-  return { ids: waiting.map((d) => d.id), failed, needsOverride: failed.length > 0 };
+  return {
+    ids: waiting.map((d) => d.id),
+    failed,
+    needsOverride: failed.length > 0,
+    secondPeer: waiting.some(waitsForPeer),
+  };
 }
 
 export interface CommitWait {

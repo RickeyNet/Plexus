@@ -661,6 +661,7 @@ def test_every_show_command_is_on_the_allow_list(device_type):
         driver.upgrade_resources_show_command(),
         driver.upgrade_session_show_command(),
         *driver.upgrade_issu_show_commands(),
+        *driver.upgrade_pair_show_commands(),
         driver.upgrade_install_status_show_command(),
         driver.upgrade_install_log_show_command(),
         driver.upgrade_epld_impact_show_command(PATH),
@@ -677,7 +678,103 @@ def test_other_platforms_raise_for_the_nxos_checks():
         lambda: other.upgrade_image_version(IMAGE),
         lambda: other.upgrade_activate_prompt(QUESTION),
         lambda: other.upgrade_epld_command(PATH),
+        lambda: other.upgrade_pair_show_commands(),
+        lambda: other.parse_pair_state({}),
     ):
         with pytest.raises(DriverCapabilityError):
             call()
     assert other.upgrade_reload_still_needed("17.15.05") == ""
+
+
+VPC_ON = "Feature Name          Instance  State\nvpc                   1         enabled\n"
+VPC_BRIEF = """\
+vPC domain id                     : 10
+Peer status                       : peer adjacency formed ok
+vPC keep-alive status             : peer is alive
+Configuration consistency status  : success
+Per-vlan consistency status       : success
+
+vPC Peer-link status
+---------------------------------------------------------------------
+id    Port   Status Active vlans
+--    ----   ------ --------------------------------------------------
+1     Po1    up     10,20
+
+vPC status
+----------------------------------------------------------------------------
+Id    Port          Status Consistency Reason                Active vlans
+--    ------------  ------ ----------- ------                ---------------
+50    Po50          down   success     success               10
+"""
+VPC_ROLE = """\
+vPC Role status
+----------------------------------------------------
+vPC role                        : secondary, operational primary
+Dual Active Detection Status    : 0
+vPC system-mac                  : 00:00:5e:00:53:0a
+vPC system-priority             : 32667
+vPC local system-mac            : 00:00:5e:00:53:11
+vPC peer system-mac             : 0000.5e00.5312
+"""
+
+
+def _pair(feature: str = VPC_ON, brief: str = VPC_BRIEF, role: str = VPC_ROLE) -> dict:
+    return DRIVER.parse_pair_state({"show feature": feature, "show vpc brief": brief, "show vpc role": role})
+
+
+def test_a_vpc_pair_is_named_the_same_by_both_peers():
+    assert _pair() == {
+        "on": True,
+        "group": "10/00005e00530a",
+        "local": "00005e005311",
+        "peer": "00005e005312",
+        "primary": True,  # the role it has now, not the one it was given
+        "problems": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "primary"),
+    [
+        ("primary", True),
+        ("secondary", False),
+        ("primary, operational secondary", False),
+        ("none established", None),
+        ("", None),
+    ],
+)
+def test_vpc_role(text, primary):
+    assert _pair(role=VPC_ROLE.replace("secondary, operational primary", text))["primary"] is primary
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("peer adjacency formed ok", "peer link is down", "vPC peer: peer link is down"),
+        ("peer is alive", "peer is not reachable through peer-keepalive", "vPC keep-alive: peer is not reachable"),
+        (
+            "Configuration consistency status  : success",
+            "Configuration consistency status  : failed",
+            "vPC configuration consistency: failed",
+        ),
+        ("1     Po1    up ", "1     Po1    down ", "vPC peer-link: down"),
+    ],
+)
+def test_vpc_problems(old, new, problem):
+    (found,) = _pair(brief=VPC_BRIEF.replace(old, new))["problems"]
+    assert problem in found
+
+
+def test_vpc_that_is_off_or_cannot_be_read():
+    assert _pair(feature="vpc                   1         disabled\n")["on"] is False
+    assert _pair(feature="% Permission denied\n")["on"] is None
+    unread = _pair(brief="", role="")
+    assert (unread["group"], unread["primary"]) == ("", None)
+    assert unread["problems"] == [
+        "vPC peer: not readable",
+        "vPC keep-alive: not readable",
+        "vPC configuration consistency: not readable",
+        "vPC peer-link: not readable",
+    ]
+    # A peer that is not seen is shown as zeros, which is no address.
+    assert _pair(role=VPC_ROLE.replace("0000.5e00.5312", "00:00:00:00:00:00"))["peer"] == ""

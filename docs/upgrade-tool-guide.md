@@ -667,7 +667,7 @@ Plexus reads what a device type can do from its driver. In the campaign form, a 
 
 #### Cisco NX-OS switches
 
-**Prestage**, **Transfer** and **Check status** work on NX-OS. **Activate** does not work yet: run `install all` on the switch yourself. What differs from IOS-XE:
+All steps work on NX-OS, except **Commit**, which NX-OS does not have, and upgrading EPLD on its own. What differs from IOS-XE:
 
 - **Prestage** reads `show module`, `show system redundancy status`, `show system resources` and `show environment`, and fails when a module or supervisor is not healthy or cannot be read. It also fails when a configuration session is open, an install is already running, or `copy running-config startup-config` does not report that it finished; **Skip health check** does not lift these. Nothing is removed from the switch.
 - **Transfer** copies to `bootflash:`. The image must be named as Cisco names it (`nxos64-cs.10.6.2.F.bin`), fit the model and be a release step Cisco supports.
@@ -675,6 +675,12 @@ Plexus reads what a device type can do from its driver. In the campaign form, a 
 - The copy needs `feature scp-server`. Plexus does not turn it on; the message names the command.
 - After the copy the MD5 is compared with the server's copy (with **Skip MD5 verification**, only the file size). Then the switch itself checks the image with `show incompatibility-all nxos` and `show install all impact nxos`. Both replies are in the device log in full, and anything but a clear yes fails the device. This can take several minutes.
 - A switch that already runs the target gets only its Transfer step marked done.
+- **Activate** repeats those checks, reads the state before the upgrade, saves the configuration and sends `install all nxos`. It answers the switch's question with `y` once, and only when the table above it says every module can take the image; anything else is answered `n` or not at all, and nothing is changed. It then waits for the reload and for the install to end, checks the release, modules, supervisors and environment, and compares the state.
+- The install is permanent at once, so **Hold before commit** has nothing to hold, and a comparison that does not pass fails the device. Look at the switch, then run **Verify** to compare again. Another **Activate** compares too and installs nothing.
+- A switch found on the target with no state from before the upgrade (upgraded outside Plexus) shows **On target, not compared** and is not verified.
+- **ISSU** adds `non-disruptive`, and is refused when any module would be disrupted. To 10.5(3)F or later the log then warns that the new BIOS and EPLD take effect only after a reload.
+- To roll back, make a campaign with the earlier image. It is a disruptive upgrade like any other, and a step Cisco does not support is refused.
+- **vPC pairs** are upgraded one switch at a time, the primary first, also when the two are in different campaigns. When the first switch fails, the second is not touched. While the two run different releases the first shows **Upgraded, pair check pending**. If the pair is healthy, the second goes on by itself. If not, it shows **Waiting for confirmation** with what is wrong: hosts may lose connectivity when it reloads. **Upgrade second peer** goes on; the campaign's creator or an admin gives a reason, which is logged. **Commit all waiting** never includes such a switch. Once both run the target, both are compared with the state from before the first was touched. When a campaign holds only one switch of the pair, run **Verify** on it after the other one is upgraded.
 
 #### Shared credentials and confirmed addresses
 

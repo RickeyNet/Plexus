@@ -84,3 +84,4 @@
 - `0228_alert_reopens.py`: Migration 0228: keep each time an alert cleared and came back.
 - `0229_state_capture_upgrade_links.py`: Migration 0229: link state captures to upgrade devices and config backups.
 - `0230_ipam_auto_reconcile.py`: Migration 0230: add the per-source IPAM automatic reconciliation toggle.
+- `0231_upgrade_device_pairs.py`: Migration 0231: which pair an upgrade device belongs to.

@@ -21,6 +21,7 @@ import {
   phaseLabel,
   phaseStatusDone,
   phaseStatusLabel,
+  devicePhaseText,
   planCommit,
   stateReasons,
   upgradeStepCopy,
@@ -258,15 +259,37 @@ describe('hold before commit', () => {
       ids: [1, 2],
       failed: [{ id: 2, reasons: ['1 interface down'] }],
       needsOverride: true,
+      secondPeer: false,
     });
   });
 
+  it('upgrades the second switch of a vPC pair only when it is picked, with a reason', () => {
+    const pair = [
+      ...devices,
+      { id: 9, phase: 'awaiting_commit', pair_state: 'waiting', state_verdict: '', state_reasons: '["peer-link: down"]' },
+    ];
+    expect(planCommit(pair).ids).toEqual([1, 2]);
+    expect(planCommit(pair, [9])).toEqual({
+      ids: [9],
+      failed: [{ id: 9, reasons: ['peer-link: down'] }],
+      needsOverride: true,
+      secondPeer: true,
+    });
+  });
+
+  it('words the phases that are neither done nor failed', () => {
+    const pending = { phase: 'pair_check_pending', phase_detail: 'Upgraded, pair check pending' };
+    expect(devicePhaseText(pending)).toBe('Upgraded, pair check pending');
+    expect(devicePhaseText({ phase: 'completed', phase_detail: 'Upgraded, pair check pending' })).toBe('completed');
+    expect(devicePhaseText({})).toBe('pending');
+  });
+
   it('plans one device without asking for an override when it passed', () => {
-    expect(planCommit(devices, [1])).toEqual({ ids: [1], failed: [], needsOverride: false });
+    expect(planCommit(devices, [1])).toEqual({ ids: [1], failed: [], needsOverride: false, secondPeer: false });
   });
 
   it('drops a device that no longer waits', () => {
-    expect(planCommit(devices, [3, 4])).toEqual({ ids: [], failed: [], needsOverride: false });
+    expect(planCommit(devices, [3, 4])).toEqual({ ids: [], failed: [], needsOverride: false, secondPeer: false });
   });
 
   it('counts the time left to the auto-abort and warns under 30 minutes', () => {
