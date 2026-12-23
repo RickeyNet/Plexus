@@ -1235,8 +1235,8 @@ class Tracer:
     def _collected_on(self, gid: Any, network: Network) -> bool:
         """Whether anything collected says ``network`` is on the node
         ``gid``: a subnet row of it, the range or a subnet of the VPC or VNet
-        it is, an interface address or range, a connected route, or a NAT
-        that answers on the address."""
+        it is, the node's own address, an interface address or range, a
+        connected route, or a NAT that answers on the address."""
         if self._network_asked(gid, network) is not None:
             return True
         for entry in self.subnets:
@@ -1245,8 +1245,13 @@ class Tracer:
                 continue
             if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
                 return True
-        if network.prefixlen == network.max_prefixlen and gid in self.ip_owner.get(show(network), []):
-            return True
+        if network.prefixlen == network.max_prefixlen:
+            # The node's own address counts for any node: ``ip_owner`` has it
+            # only for an inventory host, and the page picks a vendor device,
+            # VPN peer or neighbor by that address too.
+            own = net((self.nodes.get(gid) or {}).get("ip"))
+            if own == network or gid in self.ip_owner.get(show(network), []):
+                return True
         block = self.forwarding(gid)[0] or {}
         ranges = [i.get("cidr") for i in block.get("interfaces") or [] if isinstance(i, dict)]
         ranges += [r.get("prefix") for r in block.get("routes") or [] if r.get("kind") == "connected"]

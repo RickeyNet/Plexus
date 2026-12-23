@@ -509,7 +509,8 @@ if anywhere: "Nothing collected says 10.0.10.20 is on Branch 01 MX: it was
 placed there only because that was picked for the destination. It is
 collected on Hub 01 MX." Read the result with that in mind, or pick the
 place the note names. A VPC or VNet whose range has the address gets no
-note, with or without a subnet for it.
+note, with or without a subnet for it. A device picked by its
+own address gets no note either.
 
 A connected route that holds the destination delivers the flow there. A
 next hop whose address several devices have is followed to the one the map

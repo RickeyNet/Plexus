@@ -383,6 +383,24 @@ def test_an_address_picked_on_a_device_that_collects_it_has_no_note():
     assert _picked_note(gone) == [] and any("not on the map" in n for n in gone["notes"])
 
 
+def test_a_device_that_is_not_an_inventory_host_picked_by_its_own_address_has_no_note():
+    snapshots = _branch_and_hub()
+    # A vendor device whose own address is on none of its collected interfaces, and one with no block at all.
+    snapshots[1]["nodes"][0]["ip"] = "192.0.2.10"
+    snapshots[1]["nodes"].append(_node("d:PEER", "peer", "HUB", "Partner peer", ip="192.0.2.20"))
+    snapshots[1]["edges"].append(_edge("e2", "d:HUB", "d:PEER"))
+    tracer = _tracer(snapshots, subnets=_SUBNETS)
+    for address, node in (("192.0.2.10", "meraki:1:d:BR"), ("192.0.2.20", "meraki:1:d:PEER")):
+        result = tracer.trace(address, "10.0.10.20", source_node=node)
+        assert result["source"]["node"] == node and _picked_note(result) == [], address
+        result = tracer.trace("10.0.10.20", address, destination_node=node)
+        assert result["destination"]["node"] == node and _picked_note(result) == [], address
+    # Another address picked on the same device still gets the note, and so does a range that holds its address.
+    for address in ("192.0.2.11", "192.0.2.0/24"):
+        other = tracer.trace(address, "10.0.10.20", source_node="meraki:1:d:PEER")
+        assert len(_picked_note(other)) == 1 and other["source"]["node"] == "meraki:1:d:PEER", address
+
+
 def test_an_address_picked_in_a_cloud_network_has_a_note_only_when_its_range_does_not_have_it():
     tracer = _vmx_tracer()
     asked = {"source_node": "meraki:1:d:BR", "destination_node": "meraki:-1:vpc:vpc-1", "protocol": "tcp", "port": 443}
