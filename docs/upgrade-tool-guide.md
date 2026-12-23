@@ -145,7 +145,7 @@ The procedure is well understood and Cisco's install-mode upgrade is the vendor-
 Risk mitigations built into this procedure:
 
 - Pre-flight health check fails the device and stops it there on any switch that is not healthy enough to upgrade.
-- Running configuration is backed up before any change is made and is downloadable from the Backups tab.
+- Running configuration is backed up before any change is made and is downloadable from the Backups tab. Prestage fails on a switch whose configuration could not be backed up or saved.
 - The software image is MD5-verified after transfer, so a corrupt image is never installed.
 - The unpacked packages are verified on flash after `install add`, and can be re-verified any time before the reload window.
 - On redundant chassis, the standby supervisor must be STANDBY HOT before both Transfer and Activate. A cold or absent standby blocks the operation. "Skip health check" does not lift this; only the explicit **Allow a degraded chassis** option does.
@@ -306,7 +306,9 @@ Click **Run prestage**. On each device the tool:
 
 **What you will see, per device:** model and version detected, image resolved, boot variables, health check result, backup saved, config saved, inactive packages removed.
 
-**If it fails:** The most common cause is a health-check failure or "No image map match for model". Open the device log for the specific warnings. Do not upgrade an unhealthy switch. Fix the cause and use **Retry failed (N)** to re-run only the devices that failed.
+A device whose config could not be backed up or saved, for example because the session dropped, fails Prestage at that point, and nothing is removed from its flash. Only **Skip config backup** lets Prestage finish without a backup; the save has no such option.
+
+**If it fails:** The most common cause is a health-check failure or "No image map match for model". Open the device log for the specific warnings. Do not upgrade an unhealthy switch. Fix the cause, tick the devices that failed and click **Run prestage** again.
 
 ### Step 2. Transfer (no outage, slow) - skip if already done in Pre-Work
 
@@ -650,7 +652,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 
 | Option | Default | Meaning |
 |---|---|---|
-| Skip config backup | off | Skips saving `show running-config` during Prestage |
+| Skip config backup | off | Skips saving `show running-config` during Prestage. With it off, a backup that fails fails Prestage |
 | Skip MD5 verification | off | Skips checksum verification after the image copy |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
@@ -698,6 +700,8 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "Not enough space on flash: ..." or "Free space on flash: could not be read" (classic IOS) | The image does not fit, or `dir` gave no free space figure | Free space on the device, but never delete the running image: it is the way back. See [Cisco IOS](#cisco-ios) |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
+| "Config backup failed, run Prestage again: ..." (Prestage) | The session dropped or timed out while the running configuration was read, the device returned none, or Plexus could not store it. The end of the message gives the reason | Fix the cause, tick the device and click **Run prestage** again. If you already have a copy, **Skip config backup** passes this step |
+| "Configuration not saved (write memory), run Prestage again: ..." (Prestage) | The session dropped or `write memory` did not finish within 5 minutes, so it is not known whether the startup-config matches the running-config | Run `write memory` on the switch by hand: it may be waiting for a confirmation. Then tick the device and click **Run prestage** again |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |
 | "Device is booted in BUNDLE mode" (Prestage, Transfer, Check status or Activate); **Mode** shows BUNDLE | The switch boots the `.bin` directly, not `packages.conf` | Convert the switch to install mode first, then re-run the step. No image is copied while it is in bundle mode |
 | "ISSU not supported on this platform" | The device does not support in-service upgrade | Untick the ISSU option. The device will do a normal reload |
@@ -929,7 +933,7 @@ A 2960-X or 2960-XR is also refused in these cases, which come from Cisco's rele
 
 Plexus does not edit the configuration to lift a refusal.
 
-Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a configuration register that stops at ROMmon or ignores the startup configuration, and, unless **Skip health check** is on, on an unhealthy stack or the ISSU option. Transfer fails on an unreadable image name, an unhealthy stack, too little or unreadable free space, and a copy that would overwrite the running image. Neither checks the platform, the release limits or the TACACS+ configuration: those are first checked in Activate.
+Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a configuration register that stops at ROMmon or ignores the startup configuration, and, unless **Skip health check** is on, on an unhealthy stack or the ISSU option. It also fails when the configuration cannot be backed up (unless **Skip config backup** is on) or saved. Transfer fails on an unreadable image name, an unhealthy stack, too little or unreadable free space, and a copy that would overwrite the running image. Neither checks the platform, the release limits or the TACACS+ configuration: those are first checked in Activate.
 
 A device that already runs the target release is not a refusal. It is marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed.
 

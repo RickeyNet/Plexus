@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Upgrades: Prestage now fails a device whose configuration could not be backed up or saved, for example because the session dropped, and removes nothing from its flash. Before, both were only warnings in the log and Prestage was marked completed without a backup. Tick the device and click **Run prestage** to run it again; **Skip config backup** still lets it finish without a backup. See [the upgrade guide](docs/upgrade-tool-guide.md#step-1-prestage-no-outage---skip-if-already-done-in-pre-work).
 - Fixed: Upgrades: a classic Cisco IOS router can be upgraded by a campaign. Its model was not read from `show version`, so no image map row matched it and Transfer failed with "No target image resolved". Inventory discovery now fills in the model of these routers too.
 - Fixed: Upgrades: an address typed into a campaign, or a host listed as `cisco_xe`, that runs classic Cisco IOS now gets the classic Cisco IOS steps. Before, it was sent the IOS-XE install workflow, which cannot work there.
 - Fixed: Upgrades: **Check status** on a classic Cisco IOS device compares the image as Transfer does: by size with **Skip MD5 verification** on (before, any file of that name passed), and a session lost during the check no longer marks a good image as corrupt.

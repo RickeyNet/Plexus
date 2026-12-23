@@ -265,18 +265,49 @@ async def test_prestage_refuses_manual_boot(rig: Rig) -> None:
 
 
 @pytest.mark.asyncio
-async def test_prestage_dropped_session_fails(rig: Rig) -> None:
+@pytest.mark.parametrize(
+    ("lost_at", "reason", "backups"),
+    [
+        ("show switch", "", 0),
+        ("show running-config", "Config backup failed", 0),
+        # The backup is whole; the next command finds the session gone.
+        ("show running-config all", "Configuration not saved", 1),
+        ("write memory", "Configuration not saved", 1),
+    ],
+)
+async def test_prestage_dropped_session_fails(rig: Rig, tmp_path, lost_at: str, reason: str, backups: int) -> None:
     conn = rig.conn()
     send = conn.send_command
 
     def drop(command: str, **kwargs) -> str:
-        if command == "show switch":
+        if command == lost_at:
             conn.alive = False
         return send(command, **kwargs)
 
     conn.send_command = drop  # type: ignore[method-assign]
     assert await prestage(rig) == "failed"
-    assert "Socket is closed" in rig.updates["error_message"]
+    assert rig.updates["phase"] == "failed"
+    assert reason in rig.updates["error_message"] and "Socket is closed" in rig.updates["error_message"]
+    assert rig.said("error", reason) and not rig.said("success", "Prestage complete")
+    assert len(list(tmp_path.glob("backups/*"))) == backups
+
+
+@pytest.mark.asyncio
+async def test_prestage_without_a_configuration_to_keep_fails(rig: Rig, monkeypatch, tmp_path) -> None:
+    rig.conn()
+    monkeypatch.setattr(ios, "MODERN_CONFIG", "\n")
+    assert await prestage(rig) == "failed"
+    assert "the device returned no configuration" in rig.updates["error_message"]
+    assert "write memory" not in rig.commands()
+    assert not list(tmp_path.glob("backups/*"))
+
+
+@pytest.mark.asyncio
+async def test_prestage_with_the_backup_skipped_still_saves(rig: Rig, tmp_path) -> None:
+    rig.conn()
+    assert await prestage(rig, skip_backup=True) == "completed"
+    assert "show running-config" not in rig.commands() and "write memory" in rig.commands()
+    assert not list(tmp_path.glob("backups/*"))
 
 
 # ── Transfer ────────────────────────────────────────────────────────────────
@@ -1072,6 +1103,32 @@ def live(rig: Rig, monkeypatch, request) -> Live:
     monkeypatch.setattr(upgrades, "BACKUPS_DIR", os.path.join(rig.tmp, "backups"))
     asyncio.run(db.create_credential("svc", "svc-user", encrypt("svc-pass"), is_service=True))
     return live
+
+
+def test_campaign_prestage_run_again_after_a_lost_session_makes_the_backup(live: Live) -> None:
+    """The other device is not held up, and the failed one is not shown as done."""
+    rig = live.rig
+
+    async def host() -> int:
+        return await db.add_host(await db.create_group("lab"), "lab-sw-01", "192.0.2.20", "cisco_ios")
+
+    host_id = asyncio.run(host())
+    live.boxes = {"192.0.2.20": Box(rig), "192.0.2.21": Box(rig)}
+    live.boxes["192.0.2.20"].drop_on = "show running-config"  # once
+    live.create({"2960X": ios.NEW_BIN}, host_ids=[host_id], ad_hoc_ips=["192.0.2.21"])
+
+    rows = live.run("prestage")
+    assert [rows[ip]["prestage_status"] for ip in live.boxes] == ["failed", "completed"]
+    assert rows["192.0.2.20"]["error_message"].startswith("Config backup failed")
+    assert asyncio.run(db.get_newest_host_config_backup(host_id)) is None
+    campaign = live.admin.get(f"/api/upgrades/campaigns/{live.id}").json()
+    assert campaign["status"] == "prestage_partial"
+
+    rows = live.run("prestage")
+    assert {row["prestage_status"] for row in rows.values()} == {"completed"}
+    assert asyncio.run(db.get_newest_host_config_backup(host_id))["config_text"] == ios.MODERN_CONFIG
+    names = os.listdir(os.path.join(rig.tmp, "backups"))
+    assert any(name.startswith("backup_lab-sw-01_") for name in names)
 
 
 def test_campaign_runs_every_step_on_a_switch_a_stack_and_a_router(live: Live) -> None:

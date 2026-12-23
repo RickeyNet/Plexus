@@ -184,6 +184,35 @@ async def test_boot_vars_block_prestage(monkeypatch: pytest.MonkeyPatch, _patche
     assert "manual boot is enabled" in err
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lost_at", "options", "reason"),
+    [
+        ("show running-config", {}, "Config backup failed"),
+        ("write memory", {}, "Configuration not saved"),
+        ("write memory", {"skip_backup": True}, "Configuration not saved"),
+        (None, {}, ""),
+    ],
+)
+async def test_prestage_session_lost_in_backup_or_save_fails(
+    monkeypatch: pytest.MonkeyPatch, _patched, tmp_path, lost_at: str | None, options: dict, reason: str
+) -> None:
+    monkeypatch.setattr(upgrades, "BACKUPS_DIR", str(tmp_path))
+    scripts: dict = {"show boot": [_boot()], "show running-config": ["hostname sw1"], "write memory": ["[OK]"]}
+    if lost_at:
+        scripts[lost_at] = [OSError("Socket is closed")]
+    conn = _ChassisConn(["17.15.04"], scripts=scripts)
+    _patched["holder"]["conn"] = conn
+    dev = {"id": 42, "ip_address": "192.0.2.10"}
+    await upgrades._device_prestage(1, dev, {}, [], {"skip_health_check": True, **options})
+    assert _final_status(_patched["db"], "prestage_status") == ("failed" if lost_at else "completed")
+    # The files of the release before stay until both are done.
+    assert ("install remove inactive" in conn.commands) == (lost_at is None)
+    if lost_at:
+        _, err = _final_verify_state(_patched["db"])
+        assert err.startswith(reason) and "Socket is closed" in err
+
+
 # ── Module problems (pure) ──────────────────────────────────────────────────
 
 

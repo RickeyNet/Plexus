@@ -4306,7 +4306,10 @@ async def _image_file_storage_gate(
 
 
 async def _device_prestage(campaign_id, dev, credentials, image_map, options):
-    """Prestage: health check, backup config, write memory, remove inactive packages."""
+    """Prestage: health check, backup config, write memory, remove inactive packages.
+
+    A backup (unless ``skip_backup``) or a save that fails, a lost session
+    included, fails the device before anything is removed from it."""
     ip = dev["ip_address"]
     dev_id = dev["id"]
     device_type = await _resolve_device_type(dev)
@@ -4399,6 +4402,8 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
             await _emit(campaign_id, dev_id, "info", "Backing up running-config...", host=ip)
             try:
                 config, config_full = await asyncio.to_thread(_read_device_configs, conn, device_type)
+                if not config.strip():
+                    raise ValueError("the device returned no configuration")
                 if dev.get("host_id"):
                     # The same record every other feature reads (Config Backups).
                     await store_device_config(int(dev["host_id"]), config, config_full, capture_method="upgrade")
@@ -4410,19 +4415,34 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
                 backup_file = _safe_path_in(BACKUPS_DIR, f"backup_{clean}_{ts}_campaign{int(campaign_id)}.txt")
                 if backup_file is None:
                     raise ValueError("backup file name is not inside the backups directory")
-                with open(backup_file, "w") as f:
+                with open(backup_file, "w", encoding="utf-8") as f:
                     f.write(config)
                 await _emit(campaign_id, dev_id, "success", f"Config backed up to {backup_file}", host=ip)
             except Exception as e:
-                await _emit(campaign_id, dev_id, "warn", f"Backup failed: {e}", host=ip)
+                await _fail_upgrade_device(
+                    campaign_id,
+                    dev_id,
+                    ip,
+                    f"Config backup failed, run Prestage again: {str(e) or type(e).__name__}",
+                    status_keys=("prestage_status",),
+                )
+                return
 
         # Write memory
         await _emit(campaign_id, dev_id, "info", "Running 'write memory'...", host=ip)
         try:
-            output = await asyncio.to_thread(conn.send_command, "write memory", read_timeout=60)
+            # A stack can take minutes to save, and running out of time fails the device.
+            await asyncio.to_thread(conn.send_command, "write memory", read_timeout=300)
             await _emit(campaign_id, dev_id, "success", "Configuration saved", host=ip)
         except Exception as e:
-            await _emit(campaign_id, dev_id, "warn", f"Write memory failed: {e}", host=ip)
+            await _fail_upgrade_device(
+                campaign_id,
+                dev_id,
+                ip,
+                f"Configuration not saved (write memory), run Prestage again: {str(e) or type(e).__name__}",
+                status_keys=("prestage_status",),
+            )
+            return
 
         # Remove inactive packages (an old image file is the way back: kept)
         if state is None:
