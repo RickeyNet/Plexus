@@ -1028,3 +1028,37 @@ def test_a_site_vlan_picked_as_the_destination_is_not_reached_when_cato_routes_i
     assert other["verdict"] == "allowed", other["summary"]
     read = [found for hop in other["request"]["hops"] if hop["node"] == prod for found in hop["items"]]
     assert any("ecurity group" in found["where"] + found["text"] for found in read), read
+
+
+@pytest.mark.parametrize("kind", ["vsocket", "ipsec"])
+def test_a_picked_device_is_not_reached_in_a_vpc_with_its_range_but_no_subnet_for_the_address(kind):
+    """The VPC the flow comes into has the address in its range and in no
+    collected subnet. A device elsewhere was picked: the flow stays in the
+    VPC whatever is at the address there, so the pick is not reached
+    (unreachable), which says more than that no subnet is collected."""
+    branch = _mx({"Data": ("10.99.1.1", "10.99.1.0/24")}, wan_ip="198.51.100.2", gateway="198.51.100.1")
+    meraki = _snapshot("Acme", [_node("d:BR", "appliance", "BR", "Branch 01 MX", branch)], [], {"BR": "Branch 01"})
+    vlan = {"org_ref": 1, "provider": "meraki", "node_id": "d:BR", "cidr": "10.99.1.0/24", "kind": "vlan"}
+    tracer = _cato_aws_tracer(
+        kind, {"prod": [_SHARED_RANGE]}, prod=_PROD_ONLY, extra={1: meraki}, extra_subnets=(vlan,)
+    )
+    picked, prod = tracer.graph_of[(1, "d:BR")], tracer.graph_of[(-1, "vpc:vpc-prod")]
+    result = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=picked, protocol="tcp", port=5432)
+
+    visited = [hop["node"] for hop in result["request"]["hops"]]
+    assert visited[-1] == prod and picked not in visited
+    assert result["verdict"] == "unreachable", result["summary"]
+    assert (
+        f"Several networks use this address range: traffic to {_TWIN_ADDRESS} reaches {_PLACES['prod']}, not "
+        "Branch 01 MX (Branch 01), the destination asked about."
+    ) in result["summary"]
+    assert "in no collected subnet" not in result["summary"]
+    assert result["ports"]["allowed"] == {} and result["reply"]["hops"] == []
+    listed = [found for hop in result["request"]["hops"] if hop["node"] == prod for found in hop["items"]]
+    assert [(found["stage"], found["status"], found["where"]) for found in listed] == [
+        ("route", "blocked", "Destination")
+    ], listed
+    # The VPC picked: whether the address is in use there is not known.
+    other = tracer.trace(_USER, _TWIN_ADDRESS, destination_node=prod, protocol="tcp", port=5432)
+    assert other["verdict"] == "unknown", other["summary"]
+    assert "the address is in its range, but in no collected subnet" in other["summary"]
