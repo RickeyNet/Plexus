@@ -2314,8 +2314,10 @@ async def read_device_install_state(campaign_id: int, device_id: int, request: R
         LOGGER.warning("upgrade %s: timer not read, connection failed: %s", device_id, type(exc).__name__)
         raise HTTPException(502, "Could not connect to the device") from None
     try:
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, device_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, device)
         state, note = await _read_install_state(conn, device_type)
+    except AssumedTypeError:
+        raise HTTPException(409, "The device does not report IOS XE, so its timer was not read") from None
     finally:
         try:
             await asyncio.to_thread(conn.disconnect)
@@ -4096,20 +4098,55 @@ async def _resolve_device_type(dev) -> str:
     those flows working.  When ``host_id`` is set we read the device
     type off the ``hosts`` row, which is also the value Netmiko needs
     to open the session with the right CLI handler.
+
+    ``dev["device_type_assumed"]`` says that the type is the fallback:
+    ``_upgrade_device_type`` then has the switch confirm it.
     """
-    host_id = dev.get("host_id")
-    if not host_id:
-        return "cisco_xe"
+    stored = ""
+    if dev.get("host_id"):
+        try:
+            stored = (await db.get_host(dev["host_id"]) or {}).get("device_type") or ""
+        except Exception as exc:
+            LOGGER.warning("upgrade %s: device type not read: %s", dev.get("id"), type(exc).__name__)
+    dev["device_type_assumed"] = not stored
+    return stored or _DEFAULT_DEVICE_TYPE
+
+
+class AssumedTypeError(Exception):
+    """A device taken as ``_DEFAULT_DEVICE_TYPE`` did not say that it is one."""
+
+
+async def _confirm_assumed_type(conn, dev) -> None:
+    """Refuse a device whose type nobody recorded unless ``show version`` says
+    IOS XE: any other switch would get the IOS-XE commands."""
     try:
-        host = await db.get_host(host_id)
-    except Exception:
-        return "cisco_xe"
-    if not host:
-        return "cisco_xe"
-    return host.get("device_type") or "cisco_xe"
+        output = await asyncio.to_thread(conn.send_command, "show version", read_timeout=60)
+    except Exception as exc:
+        LOGGER.warning("upgrade %s: show version failed: %s", dev["id"], type(exc).__name__)
+        output = ""
+    reported = classify_show_version_os(output)
+    if reported == _DEFAULT_DEVICE_TYPE:
+        return
+    if dev.get("host_id"):
+        why = "Its device type could not be read from the inventory"
+    else:
+        why = "It is not in the inventory"
+    if not reported:
+        raise AssumedTypeError(
+            f"{why}, and its show version does not say that it runs IOS XE. Nothing was changed on it. "
+            "Run the step again, or select it from the inventory with its device type"
+        )
+    message = f"{why}, so it was taken as an IOS-XE switch, but it reports {reported}. Nothing was changed on it. "
+    if not get_driver(reported).implements("upgrade_activate_commands"):
+        advice = "Plexus cannot upgrade that platform"
+    elif dev.get("host_id"):
+        advice = f"Check that its device type in the inventory is {reported}, then run the step again"
+    else:
+        advice = f"Add it to the inventory with device type {reported} and select it there in the campaign"
+    raise AssumedTypeError(message + advice)
 
 
-async def _upgrade_device_type(conn, device_type: str, campaign_id: int, dev_id: int, ip: str) -> str:
+async def _upgrade_device_type(conn, device_type: str, campaign_id: int, dev: dict) -> str:
     """Pick the upgrade driver from what the switch reports, not just inventory.
 
     The install workflow (install add / activate / commit) comes from the
@@ -4118,7 +4155,15 @@ async def _upgrade_device_type(conn, device_type: str, campaign_id: int, dev_id:
     ``install add`` and activate could not run. When the inventory says
     ``cisco_ios`` and ``show version`` reports IOS XE, use ``cisco_xe``.
     Any other type, or a switch that does not report IOS XE, is unchanged.
+
+    A type that was only assumed (``_resolve_device_type``) must be confirmed
+    by the switch, else ``AssumedTypeError``. Call it before anything
+    that changes the device.
     """
+    if dev.get("device_type_assumed"):
+        await _confirm_assumed_type(conn, dev)
+        return device_type
+    ip = dev["ip_address"]
     upgrade_as = get_driver(device_type).upgrade_as
     if not upgrade_as:
         return device_type
@@ -4131,7 +4176,7 @@ async def _upgrade_device_type(conn, device_type: str, campaign_id: int, dev_id:
         return device_type
     await _emit(
         campaign_id,
-        dev_id,
+        dev["id"],
         "info",
         f"Inventory lists this device as {device_type}, but it runs IOS XE - using the IOS-XE install workflow",
         host=ip,
@@ -4745,7 +4790,7 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
 
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
 
         # Detect model and current version
         model, current_version = await _detect_release(conn, ip, device_type)
@@ -4980,7 +5025,7 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
 
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
         driver = get_driver(device_type)
         dest_path = _image_filesystem(options, device_type)
         # Only a platform whose install add unpacks the image needs room
@@ -6174,7 +6219,7 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
     new_conn = None
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
         driver = get_driver(device_type)
         dest_path = _image_filesystem(options, device_type)
         issu = bool(options.get("issu"))
@@ -6830,7 +6875,7 @@ async def _device_commit(campaign_id, dev, credentials, options, *, override_rea
         await refuse(f"Connection failed: {e}")
         return
     try:
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
         _, running_version = await _detect_model(conn, ip)
         on_target = bool(expected_version and running_version and expected_version in running_version)
         state, note = await _read_install_state(conn, device_type)
@@ -6997,6 +7042,7 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
 
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
 
         # Detect current running version
         model, running_version = await _detect_release(conn, ip, device_type)
@@ -7075,7 +7121,6 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
         elif _runs_release(running_version, expected_version, device_type):
             # The running release is not the whole chassis: a line card or
             # the standby supervisor can be down or on another release.
-            device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
             problems, modules, red = await _chassis_outstanding(
                 conn, device_type, expected_version=expected_version, standby="if_redundant"
             )
@@ -7204,7 +7249,7 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
 
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
         driver = get_driver(device_type)
         dest_path = _image_filesystem(options, device_type)
 
@@ -7597,7 +7642,7 @@ async def _device_cpld(campaign_id, dev, credentials, image_map, options):
     conn_usable = True
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
-        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev)
         driver = get_driver(device_type)
         if not _cpld_driver_supports(device_type):
             await _cpld_finish(
@@ -7943,6 +7988,8 @@ async def _device_cpld(campaign_id, dev, credentials, image_map, options):
             "success",
             "cpld_upgraded",
         )
+    except AssumedTypeError as e:
+        await _fail(str(e))
     finally:
         if config_added:
             await _restore_cpld_config(conn if conn_usable else None, campaign_id, dev_id, ip, device_type)

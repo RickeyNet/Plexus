@@ -646,7 +646,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
    - **Campaign Name / Description** - for example `Q2 2026 IOS-XE 17.15 Upgrade`.
    - **Image map** - one row per hardware family: a model pattern (for example `9200`) and the image to install on devices matching it. Longer or more specific patterns win when several match. A device whose model matches no pattern is skipped with a warning.
    - **Credential** - pick your credential, or (admins only) leave "Use default service credential". With no service credential configured, the fallback is the default credential in Settings, and only when it is your own: a default credential that belongs to another user is refused (`403`).
-   - **Devices** - tick inventory groups and hosts, and/or paste ad-hoc IPs (one per line).
+   - **Devices** - tick inventory groups and hosts, and/or paste ad-hoc IPs (one per line). Ad-hoc IPs are for IOS-XE switches only; any other switch has to be in the inventory.
 3. Options (defaults are sensible; change only with a reason):
 
 | Option | Default | Meaning |
@@ -688,6 +688,8 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | Symptom | Likely cause | Action |
 |---|---|---|
 | Device shows "No image map match for model" | The model pattern on the image or in the campaign's image map does not match this device | Add or fix the model pattern on the image (Images tab) or in the campaign's image map |
+| "It is not in the inventory, so it was taken as an IOS-XE switch, but it reports ..." (any step) | The address was typed into the campaign, and the switch does not run IOS XE. Nothing was changed on it | Add the switch to the inventory with the device type the message names, then edit the campaign: remove the address and select the switch |
+| "... its show version does not say that it runs IOS XE" (any step) | The switch is not in the inventory, or its device type could not be read from there, and `show version` failed or was not recognised | Run the step again. If it stays, select the switch from the inventory with its device type |
 | Transfer refused: standby not STANDBY HOT | The standby supervisor is cold, absent, or not synced | Fix the standby sup (reseat, boot, sync) before transferring. Do not bypass unless you accept an unsynced standby. The bypass is **Allow a degraded chassis**, not "Skip health check" |
 | "Boot variables would not boot the new release: ..." (Prestage, Check status, Activate) | `show boot` shows a BOOT variable that is empty or points at a `.bin`, manual boot enabled, or a configuration register that stops at ROMMON (boot field 0) or skips the startup-config (0x40). The message names the supervisor or stack member | On the switch: `no boot system`, `boot system flash:packages.conf` (`bootflash:` on a chassis), `no boot manual`, `config-register 0x2102` as needed, then `write memory` and confirm with `show boot`. Re-run the step. No option skips this check |
 | "Boot variable check skipped: ... - continuing" (warning) | `show boot` failed or its reply was not recognised | The step went on without the check. Read `show boot` on the switch by hand |
@@ -791,7 +793,7 @@ Upload the image with the name Cisco gave it. Plexus reads the release from the 
 - The upload refuses an NX-OS file whose name is not an image name: a renamed image or a software maintenance update. An EPLD image is accepted under the name Cisco gave it (`n9000-epld.10.5.2.F.img`). It is never offered as the image of a switch, only under **EPLD images** (see [Upgrade EPLD](#upgrade-epld)). The name and the model are checked again in Transfer and Activate.
 - The image library shows the release as the switch writes it (`10.6(2)`), and leaves **Model Pattern** empty. In the campaign's image map, use a part of the model as `show version` names it, for example `C93180YC`. A pattern such as `9300` does not match that model.
 - A campaign offers and uses NX-OS images for NX-OS switches only, and IOS-XE images for IOS-XE switches only. Images uploaded before Plexus told the two apart are corrected at the first start of this version.
-- The switch has to be in the inventory with one of the two device types above. An address typed into the campaign is taken as an IOS-XE switch.
+- The switch has to be in the inventory with one of the two device types above. An address typed into the campaign is taken as an IOS-XE switch: each step first reads `show version`, and stops before it changes anything when the switch does not report IOS XE.
 
 ### Steps and commands
 

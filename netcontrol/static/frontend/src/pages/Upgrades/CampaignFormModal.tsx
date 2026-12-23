@@ -679,7 +679,11 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                   setTargetError(null);
                 }}
                 placeholder={'192.0.2.1\n192.0.2.2'}
+                aria-describedby={`${formId}-adhoc-ips-help`}
               />
+              <div className="form-help" id={`${formId}-adhoc-ips-help`}>
+                For Cisco IOS-XE switches only. Add any other switch, such as NX-OS, to the inventory and select it above.
+              </div>
             </div>
             <FieldError>{targetError}</FieldError>
           </fieldset>

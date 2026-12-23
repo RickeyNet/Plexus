@@ -71,6 +71,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_upgrade_cli_validation.py`: Regression tests for _validate_cli_inputs (upgrades.py).
 - `test_upgrade_script.py`: deploy/upgrade.sh, run for real against a throwaway checkout.
 - `test_upgrades_activate_commit.py`: Regression guard for the activate-phase commit/verify contract.
+- `test_upgrades_assumed_type.py`: A switch whose device type nobody recorded is taken as IOS XE only when it says so itself: any other one gets no command but ``show version…
 - `test_upgrades_cancel.py`: defines test_all_cancelled_phase_derives_cancelled_campaign_status, test_all_failed_phase_derives_failed_campaign_status, test_run_phase_skips_devices_cancelled_before_worker_starts, test_cancel_campaign_devices_marks_selected_activate_devices, test_execute_phase_resets_cancelled_devices_before_running
 - `test_upgrades_chassis_health.py`: Upgrade safety gates for modular and stacked IOS-XE chassis.
 - `test_upgrades_cpld.py`: The upgrade campaign's Firmware (CPLD) phase on a Catalyst 9400 chassis.

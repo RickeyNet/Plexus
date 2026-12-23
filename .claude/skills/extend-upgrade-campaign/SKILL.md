@@ -37,6 +37,8 @@ A mistake here reloads a real switch. Refuse rather than guess.
    health check. Nothing lifts `_boot_vars_gate`. After the reload
    `_post_reload_chassis_gate` withholds `install commit` until the chassis is whole.
    `_finish_on_target` compares first.
+   A typed address has no known type: `_upgrade_device_type` runs right after
+   the connect of a phase and refuses it unless it reports IOS XE.
 5. Access: `_require_campaign` with `write=True` for edit, run, cancel, delete
    (creator or admin); the team reads. Keep `can_manage` and
    `AUTHORIZATION_MATRIX.md` in step.
