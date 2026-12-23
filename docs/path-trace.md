@@ -35,7 +35,15 @@ picks is a leg of the path.
   specific collected subnet that holds it is used; when several sites have
   it, an **is at** list appears next to the box with those sites: pick the
   one you mean (the suggestion list only matches the text typed, so it
-  cannot offer them). A typed address is kept as the
+  cannot offer them). The same list appears when you choose a subnet that
+  two sources list with the same range, site name and subnet name: each
+  entry is traced at its own device. Every entry ends with the source that
+  holds it in brackets (the name of the Meraki organization or Cato account,
+  for example, or **AWS**, **Azure**, **GCP** or **Inventory**), so two
+  entries that otherwise read the same can be told apart. The exported
+  topology file asks the same way, in the list below its subnet box: it
+  carries no source names, so each entry there ends with the name of the
+  device that holds it. A typed address is kept as the
   end, so rules and security groups are matched against that address
   rather than the whole subnet. The private address of a virtual machine in
   an AWS VPC, an Azure VNet or a GCP network counts as a network of its own,
@@ -474,7 +482,91 @@ no collected subnet there. The result is *unknown*, never *allowed*, when:
   collected instance or VPN gateway
 - the VPC behind the site has no range or subnet with the address
 
+The end you picked is the one the trace must reach. Routes are followed by
+address, so when another network uses the picked subnet's range, the flow
+can end there instead. The trace then says so and is never *allowed*:
+
+- it ends in a VPC or VNet, and the pick is a site's or a device's subnet:
+  *unreachable*, "Several networks use this address range: traffic to
+  10.99.1.10 reaches Prod / prod-vpc (us-east-1), not Branch 01 MX
+  (Branch 01), the destination asked about". The trace ends where the flow
+  comes into that VPC or VNet: its route tables, network ACLs and security
+  groups are not listed, since they are not on the way to the end you picked.
+  This holds when that VPC or VNet has the address in its range but in no
+  collected subnet: the flow stays there either way, so the result is
+  *unreachable*, not the *unknown* a trace with that VPC or VNet picked gets.
+  The flow does not stay when a route of the subnet it comes into sends the
+  address on: to an appliance the trace follows (the walk goes on through
+  it and can reach the end you picked), or to one it cannot follow, such as
+  an Azure route to a virtual appliance or an Azure Firewall (*unknown*,
+  with the route shown)
+- it is delivered on another device, and the picked device is not on the
+  path: *unknown*, "delivered at Hub 01 MX, but the destination asked about
+  is on Other 01 MX (Other 01), which this path does not pass. Both use this
+  address range: whether they are the same network is not known"
+
+A flow counts as arrived on the picked device, on a device of the same site
+(a warm spare, the switch behind the appliance), on the other member of a
+stack or HA pair, or in the VPC or VNet the picked device is an instance in.
+It also counts on a device linked to the picked one when the two share that
+LAN. A link alone does not say so: a transit or WAN link joins routers that
+can each have their own copy of the range. The trace decides by, in order:
+
+- the ports of the link, when either is an interface with an address: the
+  LAN is shared when the link is on the interface the flow is delivered on
+  (or a subinterface of the link's port is), not when it is on another
+- the sites, when the ports do not say (switch ports, or none collected):
+  linked devices of two different sites are not one place. A device with no
+  site that delivers the flow shares the LAN with the picked one; a picked
+  device with no site shares it unless it has the range on an interface of
+  its own
+- the inventory groups, for inventory hosts without a site: linked hosts of
+  two different groups are not one place when the picked one has a copy of
+  the range of its own. Hosts of one group share the LAN
+
+A picked device that the flow passes on the way also counts, since it routed
+the flow on itself. When that leads to a device of another site,
+or to an inventory host of another group, a note says so: "The traffic to
+10.0.10.20 passes Branch 01 MX (Branch 01), the destination asked about,
+which routes it on: it is delivered at Hub 01 MX (Hub 01)." There is no such note when a rule of that last device blocks the
+flow, since it is not delivered. The replies are held to the same rules
+against the source you picked. A pick that is no longer on the map is
+placed where its address is collected, and a note says so.
+
+A pick is kept even when nothing collected agrees with it. When the picked
+device has no subnet, interface address, connected route or NAT with the
+address, the trace still starts or ends there, and a note says the address
+was placed there only because it was picked, and names where it is collected
+if anywhere: "Nothing collected says 10.0.10.20 is on Branch 01 MX: it was
+placed there only because that was picked for the destination. It is
+collected on Hub 01 MX." Read the result with that in mind, or pick the
+place the note names. A VPC or VNet whose range has the address gets no
+note, with or without a subnet for it. A device picked by its
+own address gets no note either.
+
+A device that is an instance in a VPC or VNet (a Meraki vMX, an FTDv, a Cato
+vSocket) and is picked for an address of that network which is not on one of
+its own interfaces gets a different note, because the device's own network
+does hold the address: "10.50.2.20 is not an address of vMX itself: it is in
+cloud-vpc, the network that device is an instance in. It was placed on the
+device because that was picked for the source. Pick cloud-vpc to place it in
+the network instead." A trace from such a source starts at the device, so the
+network's own route tables and security groups on the way to the device are
+not walked: pick the network to have them checked.
+
 A connected route that holds the destination delivers the flow there. A
+next hop whose address several devices have is followed to the one the map
+links to this device, or one of its site; when unrelated devices share the
+address and none is linked, the hop is *unknown* and names them. A next
+hop that only one device has, which the map does not link to this device
+and which is not of its site, is matched by its address alone. The trace
+follows it, and a **Next hop** note on the hop names the device: "Next hop
+198.51.100.2 was matched to Core 01 by its address only: no link on the map
+joins them." Check that the two devices really are neighbors: another
+network may use the same address. When the route names the interface the
+flow leaves by and that interface's subnet does not hold the next hop, the
+match is too weak to follow: the route is *unknown*, names the device, and
+the trace stops at that hop. A
 next hop that is none of the above is *unknown*, and the trace stops at that
 hop after its egress rules and NAT. A device reached twice with the same
 destination is a routing loop and blocks the flow; a trace stops after 32
@@ -913,7 +1005,9 @@ machine in the VNet `vnet-app-example` of the subscription
      To trace as a user, pick the user's own address as the source (a Cato
      Client user owns a `/32` in the list when the client is collected),
      then type the user name in **User name (optional)**. That box decides
-     the rules that name users or user groups; it does not place the source.
+     the rules that name users or user groups; in Path Mode it does not
+     place the source (a trace with no source device is [placed at the
+     user](#user-and-users-group-criteria)).
    - **A public address in a collected subnet, picked as the source**, is
      used as it is, unless a NAT on the way changes it.
    - **A private source behind a collected firewall or appliance with source
@@ -1002,6 +1096,89 @@ users group Engineering". A rule that names users matches from any address
 then, and a rule whose users have no address now (none connected) can
 still match. The replies are not decided by user. The result carries
 `source_user`.
+
+A trace that names a user and no source device (no `source_node`: the
+Software page's Check connectivity, the `trace_path` tool, the ChatOps
+command, a Reachability sweep from one typed source, or the API or a saved
+path with addresses only) also starts at the user,
+when the name, e-mail or id is that of exactly one remote user connected
+with the Cato Client now. The first hop is then the user's own device, so
+its [Split Tunnel](cato-topology.md) routes decide whether the flow goes to
+Cato at all.
+
+A source device that was picked is kept, with one exception. In Path Mode
+(and in the exported topology file) the source is always a pick with its
+device, and for a Cato remote user address pool that device is the **Cato
+Cloud**, which holds no user's Split Tunnel routes. So a trace from a pool
+address or a whole pool with the pool's Cato Cloud as its source device
+also starts at the user, when the name is that of exactly one connected
+remote user of that same Cato source. Any other picked device (a site's
+Socket, a firewall, a switch) is never replaced by the user's name. When
+no connected user, or several, have the name, the trace stays on the Cato
+Cloud and says so in a note; see the next part for what it then shows.
+
+#### A pool address with no user named
+
+A trace from a Cato remote user address pool (the Cato Cloud's **VPN
+address pools**), or from an address in one that no connected user holds,
+starts at the **Cato Cloud**: there is no device whose Split Tunnel routes
+it could follow, so the trace goes on as if the flow were sent to Cato.
+The same holds when a user is named but the trace still starts at the Cato
+Cloud: no connected remote user has the name, several have it, the one
+user's VPN address is not one the trace can use, or the source is a pool
+row of a [Reachability sweep](#user-name) that does not hold that user's
+VPN address.
+When an enabled Split Tunnel rule could send the
+destination out of the user's device directly instead, the Cato Cloud hop
+of the request has a *not decided* route item, **Split Tunnel policy**,
+that names each such rule with who it applies to and why:
+
+- *an exception*: a *route all to Cato except* rule whose ranges overlap
+  the destination;
+- *not selected*: a *route only selected* rule whose ranges do not hold
+  all of the destination;
+- *exceptions* or *selected destinations that are not addresses*: the rule
+  names domains, FQDNs, applications or a global IP range that was not
+  read (a *route only selected* rule whose ranges hold the destination
+  sends it to Cato whatever else it names, and is not listed);
+- *a file the user uploads* (a user-defined rule) and *an action Plexus
+  does not know*.
+
+The item lists five rules and counts the rest. It makes the request *not
+decided*: which rule applies depends on the user, so name the user (or
+pick the user's device in Path Mode) to decide it. With a user named the
+item says the trace is not from the device of one connected remote user
+with that name, and it is decided once exactly one such user is
+connected. There is no item when
+no rule could apply, when the policy is disabled or has no enabled rule,
+when the policy was not collected (the hop lists **Split Tunnel policy**
+among what was not collected), when the trace starts at a user's own
+device, when the source is not in a pool of the account, or in the
+replies. Nor is there one on a
+Cato Cloud hop the trace reaches later: when a user's rule sends the flow
+out of the device directly and the
+[local address](#a-remote-users-direct-traffic) the client table gives the
+device is in a pool of the account, the trace goes on from the Cato Cloud,
+and that rule has already decided the flow. A Cato account collected
+before the Cato Cloud kept the policy gets the item after its next
+collection.
+
+- A source address that is the user's VPN address is traced as typed.
+- Another source address is replaced by the user's VPN address, and a note
+  names both: "192.0.2.10 is not an address of the connected remote user
+  Lee Park: the trace starts at that user's VPN address, 198.51.100.14."
+- Several connected users with that name (one user on two devices, or two
+  users of one name): the trace starts where the address is collected, as
+  it does with no user, and a note lists them with their VPN addresses.
+  Name the user by e-mail, or pick the user's device as the source.
+- No connected user with that name: the trace starts where the address is
+  collected, and a note says "No connected remote user is named ...". A
+  user who is registered but not connected has no device on the map.
+- A Cato snapshot collected before this was added does not say who its
+  connected users are: the trace starts where the address is collected,
+  with no note, until the account is collected again. The same holds for a
+  [trace as of a past date](#a-trace-as-of-a-past-date) that reads such a
+  snapshot.
 
 Where it applies: Cato's WAN and internet firewall rules and its Network
 Rules and their exceptions, so the rule that routes a user's traffic out,
@@ -1248,7 +1425,15 @@ from (Cato's `remoteIP`), when it is a public one. The trace uses it this way:
   device on the map answers on the address, the trace ends at the user and
   the item names the address it looked for.
 - A public destination of the default route goes to the internet, as
-  before.
+  before. It leaves with the device's local address, and the network behind
+  that public address gives it a public one on hops the trace does not
+  walk. A *Local address* item on the user's hop says so. The replies go
+  to that public address, never to the user's VPN address, so they are not
+  traced and whether routing is asymmetric is *unknown*; the result is
+  the request's. When a cloud or a device on the map holds the public
+  destination, the request reaches it with an unknown public source (an
+  *Internet* item says so), so a rule set there that names a source
+  decides only part of the traffic.
 - The traffic leaves with the device's local address, which no Cato field
   holds. When the Meraki client table of the network of the appliance that
   answers on the public address lists the device, that address is used: the
@@ -1258,7 +1443,12 @@ from (Cato's `remoteIP`), when it is a public one. The trace uses it this way:
   the address, VLAN, network, the Meraki device that saw it and when; the
   walk goes on from the device whose collected subnet holds the address (a
   first hop, so its interface is picked by that address), and the replies
-  are traced back to it.
+  are traced back to it. When no collected subnet holds the address, the
+  walk goes on from the appliance that answers on the public address, and
+  the replies are not traced: nothing on the map says where they go. If the
+  traffic then crosses the internet to a cloud with that local address not
+  translated, the cloud's filters are checked against an unknown public
+  address, never the local one.
 - Without such a row, the source from there on is any address: a rule set
   that names a source decides only part of the traffic. Where the replies
   go is not known, so they are not traced and whether routing is
@@ -1563,7 +1753,9 @@ of every branch cannot reach a file server on `tcp/445`.
 
 Enter a **Destination** (an IP address or network; the suggestions are the
 collected subnets, and a picked suggestion stands for its whole subnet at its
-owner) and the **Traffic** (the [Traffic box](#the-traffic-box) syntax:
+owner; when two sources list a subnet with the same range, site name and
+subnet name, **Destination is at** or **Source is at** asks which one you
+mean) and the **Traffic** (the [Traffic box](#the-traffic-box) syntax:
 `tcp/445`, `udp 53`, `icmp`, or empty for any traffic), narrow the source
 networks with the filters below, and press **Run**. Plexus traces the flow
 from every network the filters keep to the destination, exactly as a Path
@@ -1655,7 +1847,23 @@ networks can this user not reach the server from?* The replies are traced
 with no user. The results then read *... with tcp/445 as user
 alice@example.com*, **Trace** on a row traces it as the same user (its
 **Reverse** with none), and the downloads add `-as-<user>` to their name.
-Leave the box empty to decide those rules by address only. A name longer
+Leave the box empty to decide those rules by address only.
+
+When the name is that of exactly one remote user connected with the Cato
+Client, that user's Split Tunnel applies only to the rows whose source
+network holds the user's VPN address: the user pool the address is from, in
+the same Cato source as the user, or a typed **Source** that holds it and
+has no device picked. Such a row is traced from the user's own device and
+VPN address, so traffic the user's Split Tunnel rule sends out of the device
+directly is shown leaving there (see [User and users group
+criteria](#user-and-users-group-criteria)). Every other row (a site VLAN, a
+cloud subnet, another pool, a network of another source that happens to
+hold the address) is traced from its own network and device, as with no
+user named, and the user decides only the rules that name users or users
+groups. A sweep does not move a row to the user, so the Source column always
+names the network that was traced or the pool the user is in.
+
+A name longer
 than 128 characters or one with a control character is outlined in red with
 a message under the box, and the sweep does not run until it is fixed.
 **List networks** traces nothing and ignores the box.
@@ -1697,6 +1905,20 @@ icmp are allowed between each pair, which makes a sweep the way to test
 which ports are allowed from many networks at once; with `tcp/445` typed, it
 covers that port only.
 
+**Notes** says when the trace placed an end or a next hop by something other
+than collected data, as the notes under a Path Mode trace do: an address
+placed on a device only because that device was picked (*Nothing collected
+says 203.0.113.77 is on Edge 01: it was placed there only because that was
+picked for the source.*), a picked device that is not on the map, a **User
+name** that matches no connected remote user, or several, or whose VPN
+address is not the source, and each next hop of the request or the replies
+that was matched to a device by its address only (*Next hop 198.51.100.2 was
+matched to Core 01 by its address only: no link on the map joins them.*).
+Read such a verdict as resting on that placement, and check it in the row's
+**Trace**. The other notes of the trace are here too, for example that a
+source's snapshot is too old to hold forwarding data. A row whose trace has
+no notes has an empty cell.
+
 A **Check incomplete** row means the trace could not decide: something the
 flow depends on was not collected (the deciding item names it, for example a
 rule set that a source does not collect, or everything behind a non-Meraki
@@ -1722,9 +1944,10 @@ tab with only the rows on screen (the selected chip's verdict,
 column widths, with the same counts by verdict after the rows, under an
 empty line. All have the columns: Source, Provider, Site, Network, Kind,
 VLAN, CIDR, In VPN, Destination site, Destination network, Destination
-CIDR, Verdict, Decided at, Decided by, Ports, Summary. With one destination,
-Destination CIDR is the destination as typed and Destination network is
-empty; Ports is the ports end to end, empty when the trace has none. A
+CIDR, Verdict, Decided at, Decided by, Ports, Summary, Notes. With one
+destination, Destination CIDR is the destination as typed and Destination
+network is empty; Ports is the ports end to end, empty when the trace has
+none; Notes is the row's notes one after the other, empty when it has none. A
 download of [many destinations](#many-destinations) is named
 `reachability-matrix-<traffic>`; one of a [typed source](#one-source)
 `reachability-from-<source>-to-<destination or matrix>-<traffic>`, and a

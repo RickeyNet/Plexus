@@ -40,12 +40,18 @@ the best verdict, and an item at the hop that has the choice says where the
 others lead: a worse one makes the verdict partial or unknown, since the
 device picks a path per connection.
 
+Routes are followed by address, so a walk can end in another network that
+uses the range of the end asked about. Every place a walk is delivered
+compares where it is with that end (``_elsewhere``): delivered elsewhere,
+the direction is unreachable (a VPC or VNet) or unknown (a device the path
+does not pass), never allowed.
+
 The replies are walked from the destination back, with the addresses the
 request left with. Stateful rule sets accept them when the request passed
 the same device; stateless ones are matched again. Comparing the two walks
 tells whether routing is asymmetric. A request that left with a local
-address that was not collected has no known reply address: the replies are
-not traced.
+address that was not collected, or one in no collected subnet, has no known
+way back: the replies are not traced.
 
 A rule can name what a flow is for (applications, categories, domains) or
 who it is from (users and users groups, ``apps``). A trace that asks about
@@ -85,6 +91,7 @@ from netcontrol.integrations.pathtrace.model import (
     INVENTORY_ORG_REF,
     LINK,
     NAT,
+    NEXT_HOP,
     NONE,
     NOTE,
     OK,
@@ -101,6 +108,7 @@ from netcontrol.integrations.pathtrace.model import (
     dst_cover,
     equal_routes,
     hop,
+    interface_key,
     is_default,
     is_public,
     item,
@@ -155,6 +163,10 @@ _MISSING_NAT = ("NAT rules", "1:1 NAT", "Port forwarding", "1:Many NAT")
 # the source behind its uplink address, and only its collected deployment
 # mode says whether it is in that mode.
 _MISSING_SNAT = ("Uplink NAT (deployment mode)",)
+# Missing entries that only matter to what a remote user's device sends: a
+# note on a request from a remote user (``Tracer._from_remote_user``), and
+# nothing on any other flow through the device or on the replies.
+_USER_NOTES = ("Split Tunnel policy",)
 # Nothing at all is known beyond the device: delivery there is not checked.
 _DELIVERY_NOTES = ("Everything behind a non-Meraki VPN peer",)
 _ROUTE_NOTE_PREFIXES = (
@@ -248,6 +260,8 @@ class Flow:
     # (``apps.user_key``): rules whose source names users or users groups
     # are decided for it (``_source``). ``""`` when none was asked about.
     user: str = ""
+    # ``user`` as typed, for texts that say who was asked about.
+    user_shown: str = ""
 
 
 @dataclass
@@ -311,6 +325,11 @@ class _Walk:
     # ``source_text`` for the latter.
     source_unknown: bool = False
     source_text: str = ""
+    # The request left to the internet with the device's local address
+    # (``Tracer._direct_source``): the flow keeps the source it started
+    # with until it crosses the internet to a place on the map, where it is
+    # an unknown public address (``Tracer._internet``).
+    direct_source: bool = False
     # Where that local address was placed instead: the index of the hop the
     # walk goes on from, and that hop's node.
     placed_at: int | None = None
@@ -1062,12 +1081,28 @@ class Tracer:
     def _locate(self, network: Network, given: Any, home: Any = None) -> dict[str, Any]:
         """Where ``network`` is: on ``given``, the node the caller named,
         else on ``home``, the network of the service whose DNS name was
-        typed, else wherever it is collected."""
+        typed, else wherever it is collected. A named node that nothing
+        collected ties to ``network`` (``_collected_on``) is kept, for a
+        note: with ``inside``, the VPC or VNet the node is an instance in
+        when that has ``network`` (the device's own network holds it, so
+        something collected does place it by the device), else with
+        ``unconfirmed``, the other nodes it is collected on."""
         place: dict[str, Any] = {"address": show(network), "node": None, "ambiguous": []}
         given = self._node_id(given)
         if given is not None and given in self.nodes:
             place["node"] = given
+            if not self._collected_on(given, network):
+                home = self._home_network(given)
+                inside = self.graph_of.get((home[0].org_ref, home[1])) if home is not None else None
+                if home is not None and inside is not None and home[0].covers(network, home[0].network_id(home[1])):
+                    place["inside"] = inside
+                else:
+                    # Kept where it was picked, and said so: nothing collected agrees.
+                    place["unconfirmed"] = [g for g in self._holders(network) if g != given]
             return place
+        # A device that was named and is not on the map is not replaced in
+        # silence by wherever the address is collected.
+        place["missing"] = given is not None
         if home is not None:
             place["node"] = home
             return place
@@ -1077,6 +1112,201 @@ class Tracer:
         elif owners:
             place["node"] = owners[0]
         return place
+
+    def _connected_users(self, user: str) -> tuple[dict[Any, tuple[Any, dict]], bool, bool]:
+        """The connected remote users named ``user`` (an ``apps.user_key``):
+        ``(found, listed, unkeyed)``. ``found`` maps the graph node of each
+        to ``(org_ref, snapshot node)``; ``listed`` says some source could
+        say who is connected, ``unkeyed`` that a Cato source's user nodes
+        were collected without ``user_keys`` (see ``_user_start``)."""
+        found: dict[Any, tuple[Any, dict]] = {}
+        listed = unkeyed = False
+        for org_ref, snapshot in self.snapshots.items():
+            listed = listed or snapshot.get("provider") == "cato"
+            for node in snapshot.get("nodes") or []:
+                if not isinstance(node, dict) or node.get("kind") != "user":
+                    continue
+                keys = node.get("user_keys")
+                if not isinstance(keys, list):
+                    unkeyed = unkeyed or snapshot.get("provider") == "cato"
+                    continue
+                listed = True
+                gid = self.graph_of.get((org_ref, str(node.get("id") or "")))
+                if gid is not None and user in {trace_apps.user_key(str(k).partition(":")[2]) for k in keys}:
+                    found.setdefault(gid, (org_ref, node))
+        return found, listed, unkeyed
+
+    def user_place(self, source_user: str | None) -> tuple[Any, Network, Any] | None:
+        """Where the one connected remote user named ``source_user`` is:
+        ``(graph node, VPN address, org_ref of its source)``, or ``None``
+        when no user is named, none or several are connected under the name,
+        or the one has no VPN address. A caller that traces many sources as
+        one user (the reachability sweep) asks this to tell which of them
+        are that user's (``trace`` ``place_user``)."""
+        user = trace_apps.user_key(source_user)
+        found = self._connected_users(user)[0] if user else {}
+        if len(found) != 1:
+            return None
+        [(gid, (org_ref, node))] = found.items()
+        address = net(node.get("ip"))
+        return None if address is None else (gid, address, org_ref)
+
+    def _user_start(
+        self, user: str, shown: str, src: Network, sources: set[int] | None = None
+    ) -> tuple[Network, Any, str]:
+        """Where a trace asked about ``user`` (an ``apps.user_key``; ``shown``
+        as typed) starts when it has no source node, or when the node picked
+        is the owner of a remote user address pool that holds ``src`` (the
+        Cato Cloud; ``sources`` are then that node's sources, and only their
+        users count): ``(source, node, note)``.
+
+        The connected remote users are the snapshot nodes of kind ``user``
+        that carry ``user_keys`` (the Cato normaliser's ``_user_keys``: id,
+        e-mail and name, each tagged). Exactly one of them named ``user``
+        is the node, so its own block (its Split Tunnel routes) is walked;
+        ``src`` stays the source when anything collected says it is on that
+        node, else the source is the user's VPN address and the note names
+        both. Several, or none, give ``(src, None, note)``: the trace goes
+        on by address. A source whose user nodes were collected without
+        ``user_keys`` (an older snapshot) cannot say who is connected, so
+        no user found there adds no note."""
+        users, listed, unkeyed = self._connected_users(user)
+        found = {gid: node for gid, (org_ref, node) in users.items() if sources is None or org_ref in sources}
+        by_address = f"the trace starts where {show(src)} is collected, not at a user."
+        if len(found) > 1:
+            each = [self.label(g) + (f" ({n['ip']})" if n.get("ip") else "") for g, n in found.items()]
+            names = ", ".join(sorted(each))
+            return src, None, f"Several connected remote users are named {shown} ({names}): {by_address}"
+        if not found:
+            if unkeyed or not listed:
+                return src, None, ""
+            return src, None, f"No connected remote user is named {shown}: {by_address}"
+        [(gid, node)] = found.items()
+        if self._collected_on(gid, src):
+            return src, gid, ""
+        address = net(node.get("ip"))
+        who = f"{show(src)} is not an address of the connected remote user {self.label(gid)}"
+        if address is None or address.version != src.version:
+            note = f"{who}, whose VPN address is not one the trace can use: {by_address}"
+            return src, None, note
+        return address, gid, f"{who}: the trace starts at that user's VPN address, {show(address)}."
+
+    def _split_tunnel_note(self, gid: Any, org_ref: int | None, block: dict, flow: Flow, items: list[dict]) -> None:
+        """On the node that carries the account's Split Tunnel policy (the
+        Cato Cloud's ``split_tunnel`` list), where a request starts from a
+        remote user address pool of that node: an unknown route item naming
+        the enabled rules that could send the destination out of the user's
+        device directly, so the flow may never enter Cato. A trace from a
+        connected user starts at the user's own node, whose routes are its
+        rule, and gets no item here. A user named does not decide it when
+        the trace still starts here: no connected user, or several, have the
+        name (``_user_start``), or the caller kept the source in place.
+
+        A rule could when it routes all to Cato except ranges that overlap
+        the destination, routes only ranges that do not hold all of it, has
+        destinations that are no address (a "route only" rule whose ranges
+        hold the destination sends it to Cato whatever else it names), is a
+        file the user uploads, or has an action Plexus does not know. No
+        item when no rule could, when the list is empty (the policy is off)
+        or absent (not collected: the hop says so)."""
+        rules = block.get("split_tunnel")
+        if not isinstance(rules, list) or not rules:
+            return
+        pool = self._user_pool(gid, flow.src)
+        if pool is None:
+            return
+        dst = flow.dst
+        could: list[str] = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            ranges = [c for c in (net(value) for value in rule.get("cidrs") or []) if c is not None]
+            ranges = [c for c in ranges if c.version == dst.version]
+            mode = str(rule.get("mode") or "")
+            names = bool(rule.get("unresolved"))
+            if mode == "except":
+                why = "an exception" if any(c.overlaps(dst) for c in ranges) else ""
+                why = why or ("exceptions that are not addresses" if names else "")
+            elif mode == "only":
+                held = any(contains(c, dst) for c in ranges)
+                why = "" if held else "selected destinations that are not addresses" if names else "not selected"
+            elif mode == "off":
+                why = ""
+            else:
+                why = "a file the user uploads" if mode == "user" else "an action Plexus does not know"
+            if why:
+                who = str(rule.get("applies_to") or "").strip()
+                name = str(rule.get("name") or f"Rule {rule.get('index')}")
+                could.append(f"{name} ({f'{who}: ' if who else ''}{why})")
+        if not could:
+            return
+        listed = ", ".join(could[:5]) + (f" and {len(could) - 5} more" if len(could) > 5 else "")
+        source = (
+            "is a remote user address pool" if flow.src == pool else f"is in the remote user address pool {show(pool)}"
+        )
+        if flow.user:
+            why = f"the trace is not from the device of one connected remote user named {flow.user_shown}"
+            decide = "the user's device: it is decided when exactly one connected remote user has that name."
+        else:
+            why, decide = "no user is named", "the user: name the user to decide it."
+        text = (
+            f"{show(flow.src)} {source} and {why}, so the trace "
+            f"starts at {self.label(gid)} as if the flow were sent to Cato. A Split Tunnel rule could send "
+            f"{_dst_text(flow)} out of the user's device directly instead: {listed}. Which rule applies depends on "
+            f"{decide}"
+        )
+        items.append(item(ROUTE, UNKNOWN, "Split Tunnel policy", text))
+
+    def _user_pool(self, gid: Any, src: Network) -> Network | None:
+        """The remote user address pool of the node ``gid`` that holds
+        ``src``, if one does."""
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr"))
+            if entry.get("kind") != "pool" or cidr is None or not contains(cidr, src):
+                continue
+            if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
+                return cidr
+        return None
+
+    def _from_remote_user(self, gid: Any, walk: _Walk) -> bool:
+        """Whether the walk is the request of a flow a remote user sends: a
+        user is named, the walk starts at a remote user's node, or the
+        source is in a remote user address pool of the node ``gid``."""
+        if walk.reply:
+            return False
+        first = self.nodes.get(walk.hops[0]["node"]) if walk.hops else None
+        if walk.flow.user or (isinstance(first, dict) and first.get("kind") == "user"):
+            return True
+        return self._user_pool(gid, walk.flow.src) is not None
+
+    def _collected_on(self, gid: Any, network: Network) -> bool:
+        """Whether anything collected says ``network`` is on the node
+        ``gid``: a subnet row of it, the range or a subnet of the VPC or VNet
+        it is, the node's own address, an interface address or range, a
+        connected route, or a NAT that answers on the address."""
+        if self._network_asked(gid, network) is not None:
+            return True
+        for entry in self.subnets:
+            cidr = net(entry.get("cidr"))
+            if cidr is None or not contains(cidr, network):
+                continue
+            if self.graph_of.get((int(entry.get("org_ref", 0)), str(entry.get("node_id") or ""))) == gid:
+                return True
+        if network.prefixlen == network.max_prefixlen:
+            # The node's own address counts for any node: ``ip_owner`` has it
+            # only for an inventory host, and the page picks a vendor device,
+            # VPN peer or neighbor by that address too.
+            own = net((self.nodes.get(gid) or {}).get("ip"))
+            if own == network or gid in self.ip_owner.get(show(network), []):
+                return True
+        block = self.forwarding(gid)[0] or {}
+        ranges = [i.get("cidr") for i in block.get("interfaces") or [] if isinstance(i, dict)]
+        ranges += [r.get("prefix") for r in block.get("routes") or [] if r.get("kind") == "connected"]
+        for value in ranges:
+            cidr = net(value)
+            if cidr is not None and contains(cidr, network):
+                return True
+        return any(g == gid and contains(public, network) for public, g in self.nat_owner)
 
     def _holders(self, network: Network) -> list[Any]:
         """The devices whose collected subnets hold ``network`` (the longest
@@ -1120,6 +1350,162 @@ class Tracer:
             if not owners:
                 owners = list(dict.fromkeys(g for public, g in self.nat_owner if contains(public, network)))
         return owners
+
+    def _same_place(self, reached: Any, walk: _Walk, on: str = "") -> bool:
+        """Whether a flow delivered at ``reached``, on its interface ``on``
+        when known, is at the end asked about, ``walk.dest``: that node, a
+        device of the same site (the spare of a warm-spare pair, the switch
+        behind the appliance), a linked device on the same LAN
+        (``_on_one_lan``), or the VPC or VNet the device is an instance in.
+        An end that is nowhere on the map, and one that is a cloud network or
+        service (``_network_asked`` compares those), is not compared."""
+        dest = walk.dest
+        if dest is None or reached is None or reached == dest or self._cloud_of(dest) is not None:
+            return True
+        home = self._home_network(dest)
+        if home is not None and self.graph_of.get((home[0].org_ref, home[1])) == reached:
+            return True
+        if self._cloud_of(reached) is not None:
+            return False
+        if self._sites_of(reached) & self._sites_of(dest):
+            return True
+        passed = any(h["node"] == dest for h in walk.hops)
+        return self._on_one_lan(reached, dest, on, walk.flow.dst, passed)
+
+    def _on_one_lan(self, reached: Any, dest: Any, on: str, network: Network, passed: bool = False) -> bool:
+        """Whether a link on the map puts ``dest`` on the LAN ``reached``
+        delivers ``network`` on. A link alone does not: a transit or WAN link
+        joins routers that each have a LAN of their own. The link's ports
+        decide when either is an interface with an address (``_port_holds``).
+        When neither is (a switch port, a port not collected), devices of two
+        known sites are apart; a device with no site shares the LAN, except
+        an end asked about that has the range on an interface of its own
+        while the delivering device has a site, or is in another inventory
+        group (``_groups_apart``). Of two groups, an end that routed the flow
+        on itself (``passed``) is apart as well. The members of a stack or an
+        HA pair are one place."""
+        silent = False
+        for edge in self.between.get(_pair(reached, dest), []):
+            protocol = str(edge.get("protocol") or "")
+            if protocol.startswith("vpn"):
+                continue
+            if protocol == "stack":
+                return True
+            near, far = str(edge.get("source_interface") or ""), str(edge.get("target_interface") or "")
+            if edge.get("from") != reached:
+                near, far = far, near
+            ends = (self._port_holds(reached, near, network, on), self._port_holds(dest, far, network))
+            known = [holds for holds in ends if holds is not None]
+            if known and all(known):
+                return True
+            silent = silent or not known
+        if not silent:
+            return False
+        grouped = self._groups_apart(reached, dest)
+        if not self._sites_of(reached) and not grouped:
+            return True
+        if self._sites_apart(reached, dest) or (grouped and passed):
+            return False
+        # A site is not known for both. With the address itself, or with
+        # no copy of the range, it is no second network that uses the range.
+        has_it = dest in self.ip_owner.get(show(network), []) or net(self.nodes[dest].get("ip")) == network
+        return has_it or not self._collected_on(dest, network)
+
+    def _port_holds(self, gid: Any, port: str, network: Network, on: str = "") -> bool | None:
+        """Whether the link port ``port`` of the device ``gid`` is on the LAN
+        that holds ``network``: the port, or a subinterface of it, is the
+        interface ``on``, or has the network in its range when ``on`` is not
+        known. ``None`` when the port is no interface with an address."""
+        key = interface_key(port)
+        if not key:
+            return None
+        rows = [
+            i
+            for i in (self.forwarding(gid)[0] or {}).get("interfaces") or []
+            if (i.get("ip") or i.get("cidr")) and f"{interface_key(i.get('name') or '')}.".startswith(f"{key}.")
+        ]
+        if not rows:
+            return None
+        if on:
+            return any(i.get("name") == on for i in rows)
+        ranges = [net(i.get("cidr")) for i in rows]
+        return any(cidr is not None and contains(cidr, network) for cidr in ranges)
+
+    def _sites_of(self, gid: Any) -> set[tuple[int, str]]:
+        """The sites of the sources a device is collected from."""
+        found = set()
+        for org_ref, node_id, _provider in self.refs_of.get(gid, []):
+            site = str((self.snap_nodes.get((org_ref, node_id)) or {}).get("site") or "")
+            if site:
+                found.add((org_ref, site))
+        return found
+
+    def _sites_apart(self, a: Any, b: Any) -> bool:
+        """Whether the sites of both devices are known and none is shared."""
+        ours, theirs = self._sites_of(a), self._sites_of(b)
+        return bool(ours and theirs) and not ours & theirs
+
+    def _groups_apart(self, a: Any, b: Any) -> bool:
+        """Whether two inventory hosts are in different inventory groups. A
+        group stands for the site a host does not have, but says less: it may
+        be a role (core, access) within one place, so it is weighed with what
+        else is collected (``_on_one_lan``)."""
+        ours, theirs = ((self.nodes.get(gid) or {}).get("group_id") for gid in (a, b))
+        return ours is not None and theirs is not None and ours != theirs
+
+    def _elsewhere(self, walk: _Walk, reached: Any, on: str = "") -> dict | None:
+        """The item that ends a flow delivered at ``reached`` (on its
+        interface ``on``, when known), which is not the end asked about
+        (``_same_place``): the address is in use in both places, and the
+        routes lead to this one. A VPC or VNet has an address space of its
+        own, so the end asked about is not reached; whether a device's
+        network is the one asked about, on a device this path does not pass,
+        is not known. ``None`` when it is the end, and
+        when the end asked about routed the flow on itself
+        (``_routed_on_note``)."""
+        if self._same_place(reached, walk, on):
+            return None
+        dest = walk.dest
+        asked = self._with_site(dest)
+        what = "replies" if walk.reply else "traffic"
+        end = "source" if walk.reply else "destination"
+        shown = show(walk.flow.dst)
+        if any(h["node"] == dest for h in walk.hops):
+            return None
+        if self._cloud_of(reached) is not None:
+            text = (
+                f"Several networks use this address range: {what} to {shown} reach{'' if walk.reply else 'es'} "
+                f"{self._place_names([reached])}, not {asked}, the {end} asked about."
+            )
+            return item(ROUTE, BLOCKED, end.capitalize(), text)
+        text = (
+            f"The {what} to {shown} {'are' if walk.reply else 'is'} delivered at {self.label(reached)}, but the "
+            f"{end} asked about is on {asked}, which this path does not pass. Both use this address range: "
+            "whether they are the same network is not known."
+        )
+        return item(ROUTE, UNKNOWN, end.capitalize(), text)
+
+    def _routed_on_note(self, walk: _Walk, reached: Any, on: str = "") -> None:
+        """Notes that the end asked about routed the flow on to ``reached``, a
+        device of another site or inventory group, which delivers it (on its
+        interface ``on``).
+        Only for a flow that is delivered: called after the last rules."""
+        dest = walk.dest
+        if self._same_place(reached, walk, on) or not any(h["node"] == dest for h in walk.hops):
+            return
+        if not self._sites_apart(reached, dest) and not self._groups_apart(reached, dest):
+            return
+        what, end = ("replies", "source") if walk.reply else ("traffic", "destination")
+        walk.notes.append(
+            f"The {what} to {show(walk.flow.dst)} {'pass' if walk.reply else 'passes'} {self._with_site(dest)}, "
+            f"the {end} asked about, which routes {'them' if walk.reply else 'it'} on: "
+            f"{'they are' if walk.reply else 'it is'} delivered at {self._with_site(reached)}."
+        )
+
+    def _with_site(self, gid: Any) -> str:
+        """A device as a sentence names it, with its site when that says more."""
+        label, site = self.label(gid), self._site(gid)
+        return f"{label} ({site})" if site and site != label else label
 
     def _first_owner(self, owners: list[Any]) -> Any:
         """The owner of an address the flow goes to: the device that stands
@@ -1301,6 +1687,7 @@ class Tracer:
         port: int | None = None,
         destination_app: str | None = None,
         source_user: str | None = None,
+        place_user: bool = True,
     ) -> dict[str, Any]:
         """Trace ``protocol``/``port`` from ``source`` to ``destination``
         (addresses or networks) and the replies. ``protocol`` ``""`` asks
@@ -1312,7 +1699,14 @@ class Tracer:
         addresses those users hold now, and a rule's user field (Panorama's
         ``source-user``) beside its addresses (``_source``); the result says
         who was asked about (``source_user``). The replies are not decided
-        by user. ``None`` or ``""`` asks about none.
+        by user. ``None`` or ``""`` asks about none. With no source node, or
+        with the owner of a remote user address pool that holds the source
+        picked (the Cato Cloud, which holds no user's Split Tunnel routes),
+        the trace starts at that user's node when one is connected
+        (``_user_start``; for a picked owner, one of that owner's sources).
+        Any other picked node is never replaced. ``place_user`` false leaves the source where it
+        is collected, for a source that is not that user's, and the user
+        still decides the rules.
 
         ``destination_app`` names what the flow is for, an application or a
         domain (``pathtrace.apps``): rules that name applications,
@@ -1353,7 +1747,18 @@ class Tracer:
         ports = (port, port) if port is not None and protocol in ("tcp", "udp") else None
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
         user = trace_apps.user_key(source_user)
-        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
+        shown = str(source_user).strip() if user else ""
+        user_note = ""
+        if user and place_user and source_home is None:
+            if source_node is None:
+                src, source_node, user_note = self._user_start(user, shown, src)
+            elif self._user_pool(source_node, src) is not None:
+                # The pool's owner was picked: the page always sends it for a pool.
+                sources = {org_ref for org_ref, _node_id, _provider in self.refs_of.get(source_node, [])}
+                at, node, user_note = self._user_start(user, shown, src, sources)
+                if node is not None:
+                    src, source_node = at, node
+        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user, user_shown=shown)
 
         # A name that was looked up may be a server's own, not an internet
         # application's: rules still read the name, the result does not call it one.
@@ -1382,7 +1787,7 @@ class Tracer:
             "request": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "reply": {"verdict": UNKNOWN, "summary": "Not traced.", "hops": [], "ports": None},
             "ports": None,
-            "notes": [n for n in (named_source, named_destination, looked_up) if n],
+            "notes": [n for n in (named_source, user_note, named_destination, looked_up) if n],
         }
         if server:
             assert app is not None
@@ -1390,11 +1795,31 @@ class Tracer:
         elif app is not None:
             result["destination_app"] = app.summary(None if unknown else show(dst))
         if user:
-            result["source_user"] = str(source_user).strip()
+            result["source_user"] = shown
         which = which_source or which_destination
         if which:
             result["summary"] = which
             return result
+        for place, side in ((start, "source"), (end, "destination")):
+            if place.get("missing") and place["node"] is not None:
+                result["notes"].append(
+                    f"The device picked for the {side} is not on the map: {place['address']} was placed on "
+                    f"{self.label(place['node'])}, where it is collected."
+                )
+            if "inside" in place:
+                home = self.label(place["inside"])
+                result["notes"].append(
+                    f"{place['address']} is not an address of {self.label(place['node'])} itself: it is in {home}, "
+                    f"the network that device is an instance in. It was placed on the device because that was picked "
+                    f"for the {side}. Pick {home} to place it in the network instead."
+                )
+            if "unconfirmed" in place:
+                where = self._place_names(place["unconfirmed"])
+                collected = f"It is collected on {where}." if where else "It is not collected anywhere."
+                result["notes"].append(
+                    f"Nothing collected says {place['address']} is on {self.label(place['node'])}: it was placed "
+                    f"there only because that was picked for the {side}. {collected}"
+                )
         for place in (start, end):
             if place["ambiguous"]:
                 where = self._place_names(place["ambiguous"])
@@ -1847,16 +2272,28 @@ class Tracer:
             ):
                 continue
             ctx.used.add(name)
+            if name in _USER_NOTES and not self._from_remote_user(gid, walk):
+                continue
             self._note(name, walk, items)
 
         # 3. Policy-based routes, then the route lookup.
         flow = walk.flow
+        # Only where the trace starts: a walk that goes on from the holder of
+        # a device's local address (``_local_source``) arrives first too, but
+        # the user's own Split Tunnel rule already sent that flow out.
+        if at.first and not walk.reply and current is walk.hops[0]:
+            self._split_tunnel_note(gid, org_ref, block, flow, items)
         if flow.dst.prefixlen == flow.dst.max_prefixlen:
             own = next((i for i in interfaces if i.get("ip") == show(flow.dst)), None)
             if own is not None:
                 items.append(
                     item(ROUTE, OK, "Interfaces", f"{show(flow.dst)} is an address of this device ({own['name']}).")
                 )
+                wrong = self._elsewhere(walk, gid, str(own.get("name") or ""))
+                if wrong is not None:
+                    items.append(wrong)
+                    return self._stop(walk, ctx)
+                self._routed_on_note(walk, gid, str(own.get("name") or ""))
                 walk.delivered = True
                 self._leftover_notes(walk, ctx)
                 return None
@@ -1954,6 +2391,11 @@ class Tracer:
                 )
                 items.append(item(ROUTE, UNKNOWN, source, text))
                 return self._stop(walk, ctx)
+            wrong = self._elsewhere(walk, gid, str((egress or {}).get("name") or ""))
+            if wrong is not None:
+                items.append(item(ROUTE, INFO, source, f"{route['prefix']} is connected on {name}."))
+                items.append(wrong)
+                return self._stop(walk, ctx)
             items.append(item(ROUTE, OK, source, f"{route['prefix']} is connected: delivered on {name}."))
             self._route_info(route_notes, walk, ctx)
             current["out"] = name
@@ -1966,6 +2408,7 @@ class Tracer:
                     items.append(item(NOTE, UNKNOWN, note_name, text))
             if _blocked(items):
                 return self._stop(walk, ctx)
+            self._routed_on_note(walk, gid, str((egress or {}).get("name") or ""))
             walk.delivered = True
             self._leftover_notes(walk, ctx)
             return None
@@ -2137,11 +2580,44 @@ class Tracer:
             out = (egress or {}).get("name") or hop_ip
             out_kind = _iface_class(egress)
             owners = [g for g in self.ip_owner.get(hop_ip, []) if g != gid]
+            linked = [g for g in owners if _pair(gid, g) in self.between]
+            near = linked or [g for g in owners if self._sites_of(g) & self._sites_of(gid)]
+            if len(owners) > 1 and not near and not set.intersection(*(self._sites_of(g) for g in owners)):
+                # The address alone does not say which device: unrelated sites reuse it.
+                names = ", ".join(sorted(self.label(g) for g in owners))
+                text = (
+                    f"{text[:-1]}: {hop_ip} is an address of several devices ({names}), and the map links none "
+                    "of them to this one. Which of them is the next hop is not known."
+                )
+                items.append(item(ROUTE, UNKNOWN, source, text))
+                return {"node": None, "out": out, "out_kind": out_kind, "egress": egress}
+            if len(owners) == 1 and not near:
+                # An address match alone: no link on the map, no shared site.
+                name = self.label(owners[0])
+                subnet, hop_net = net((egress or {}).get("cidr")), net(hop_ip)
+                if egress is not None and subnet is not None and hop_net is not None and not contains(subnet, hop_net):
+                    text = (
+                        f"{text[:-1]}: {hop_ip} is an address of {name}, but the map does not link that device "
+                        f"to this one, and {show(subnet)}, the subnet of {egress['name']}, does not hold {hop_ip}. "
+                        "Whether that device is the next hop is not known."
+                    )
+                    items.append(item(ROUTE, UNKNOWN, source, text))
+                    return {"node": None, "out": out, "out_kind": out_kind, "egress": egress}
+                items.append(item(ROUTE, OK, source, text))
+                # A note, so the route item stays the last of its stage for the lookup text.
+                text = f"Next hop {hop_ip} was matched to {name} by its address only: no link on the map joins them."
+                items.append(item(NOTE, INFO, NEXT_HOP, text))
+                return {
+                    "node": owners[0],
+                    "out": out,
+                    "out_kind": out_kind,
+                    "via_ip": hop_ip,
+                    "egress": egress,
+                }
             if owners:
-                linked = [g for g in owners if _pair(gid, g) in self.between]
                 items.append(item(ROUTE, OK, source, text))
                 return {
-                    "node": self._first_owner(linked or owners),
+                    "node": self._first_owner(near or owners),
                     "out": out,
                     "out_kind": out_kind,
                     "via_ip": hop_ip,
@@ -2240,7 +2716,9 @@ class Tracer:
         """Step 5 of a flow out into a device's own network, which was not
         collected: the flow leaves with the device's local address. Where a
         client table placed the device, that address, and the walk goes on
-        from the device that holds its subnet; else the source is not known
+        from the device that holds its subnet (when none on the map does,
+        from the device that answers on the public address, and the replies
+        are not traced); else the source is not known
         (any address from here on, so rule sets that name a source decide
         part of the traffic) and the walk goes on from the device that
         answers on the public address. Returns the arrival of step 7."""
@@ -2279,12 +2757,44 @@ class Tracer:
         if not holders:
             text = f"{show(address)} is in no collected subnet: {gap}"
             items.append(item(LINK, UNKNOWN, f"Link to {self.label(owner)}", text))
+            # No device on the map holds the address, so nothing says where
+            # its replies go: they are not walked (a default route would
+            # carry them off, through a PoP for one).
+            walk.source_unknown = True
+            walk.source_text = f"The device's local address {show(address)} is in no collected subnet"
             return _Arrival(node=owner, label=f"From the network behind {target['behind']}", prev=gid)
         holder = self._first_owner(holders)
         walk.placed_at, walk.placed_node = len(walk.hops), holder
         text = f"{show(address)} is in a subnet of {self.label(holder)}: the trace goes on from there."
         items.append(item(LINK, INFO, f"Link to {self.label(holder)}", text))
         return _Arrival(node=holder, first=True, prev=gid)
+
+    def _direct_source(self, gid: Any, walk: _Walk, ctx: _Hop, egress: dict | None) -> None:
+        """Step 5 of a request sent to the internet out of an interface into
+        a device's own network (``behind_ip``; a Cato user's Split Tunnel
+        rule sends it so): it leaves with the device's local address, and the
+        network it is in gives it a public one on hops that are not walked.
+        The replies go to that public address, never to the address the
+        trace started with (a VPN address, which only the tunnel carries), so
+        they are not traced. A source NAT of the hop itself that made the
+        source public is the address the replies go to: nothing is changed."""
+        behind = str((egress or {}).get("behind_ip") or "")
+        if not behind or _public(walk.flow.src):
+            return
+        owners = [g for g in self.ip_owner.get(behind, []) if g != gid]
+        placed = self._placement(gid, self._first_owner(owners), walk.flow) if owners else None
+        local = f"the device's local address{f' {show(placed[0])}' if placed else ''}"
+        through = f"the network behind {behind}"
+        text = (
+            f"The traffic leaves with {local}, not {show(walk.flow.src)}, and reaches the internet through "
+            f"{through}. The hops there are not walked, so the public address it crosses the internet with "
+            "is not known."
+        )
+        ctx.items.append(item(NAT, INFO, "Local address", text))
+        walk.source_unknown = walk.direct_source = True
+        walk.source_text = (
+            f"The request leaves with {local} and reaches the internet through {through}, on hops that are not walked"
+        )
 
     def _leave(
         self,
@@ -2323,6 +2833,8 @@ class Tracer:
             self._snat(gid, block, ctx, egress, out_kind, route, walk)
         if target.get("behind") and target.get("node") is not None:
             target = {**target, "arrival": self._local_source(gid, walk, ctx, target)}
+        elif target.get("internet") and not walk.reply:
+            self._direct_source(gid, walk, ctx, target.get("egress") or egress)
 
         # 6. A policy-based VPN on the egress interface. As on an ASA or FTD,
         # NAT comes first: the selectors see the translated source, which is
@@ -3048,7 +3560,21 @@ class Tracer:
                 )
                 self._ends_in(at, walk, reached, item(ROUTE, BLOCKED, "Destination", text))
                 return None
-            if reached is not None and not adapter.holds(walk.flow.dst, entered):
+            # An end asked about that is no cloud network (a device, a site
+            # VLAN with this range): the flow stays in this network, so it
+            # ends at its edge, before the routes and security groups of a
+            # network that is not the end are read. An address of a device
+            # the trace follows itself is that device's to take on, and is
+            # compared where it is delivered. Nor does the flow stay when the
+            # network's own routes send the address on (an Azure route to a
+            # virtual appliance): the walk goes where they lead.
+            followed = any(self.forwarding(g)[0] is not None for g in self.ip_owner.get(show(walk.flow.dst), []))
+            sent_on = adapter.sends_on(walk.flow.dst, at.address, entered)
+            wrong = None if reached is None or followed or sent_on else self._elsewhere(walk, reached)
+            if wrong is not None:
+                self._ends_in(at, walk, reached, wrong)
+                return None
+            if reached is not None and not sent_on and not adapter.holds(walk.flow.dst, entered):
                 text = (
                     f"Traffic to {show(walk.flow.dst)} reaches {self._place_names([reached])}: the address is in its "
                     "range, but in no collected subnet of it."
@@ -3119,6 +3645,11 @@ class Tracer:
                     walk.ended = True
                     return None
                 return _Arrival(node=device, edge=edge_id, via_ip=show(walk.flow.dst), prev=last["node"])
+            wrong = self._elsewhere(walk, self._network_node(adapter, last["node"], entered))
+            if wrong is not None and device != walk.dest:
+                last["items"].append(wrong)
+                walk.ended = True
+                return None
             walk.delivered = True
             if not walk.reply and len(self._networks_holding(walk.flow.dst)) > 1:
                 where = self._place_names([last["node"]])
@@ -3155,6 +3686,16 @@ class Tracer:
             via_ip=address,
             prev=last["node"],
         )
+
+    def _network_node(self, adapter: CloudAdapter, gid: Any, entered: str) -> Any:
+        """The VPC or VNet a flow delivered at the cloud node ``gid`` is in:
+        the node's own, else the one the flow came into, else the node."""
+        own = [adapter.network_id(n) for o, n, _p in self.refs_of.get(gid, []) if o == adapter.org_ref]
+        for network in (*own, entered):
+            found = self.graph_of.get((adapter.org_ref, adapter.node_of(network))) if network else None
+            if found is not None:
+                return found
+        return gid
 
     def _networks_holding(self, address: Network) -> set[Any]:
         """The VPCs and VNets that have ``address`` in their range or in a
@@ -3248,13 +3789,21 @@ class Tracer:
                 walk.ended = True
                 return None
             cloud = self._cloud_of(target)
-            if cloud is not None and not walk.reply and not walk.source_unknown and not _public(flow.src):
+            direct = walk.direct_source and flow.src.prefixlen > 0
+            # A source that is not known and still one private address is a
+            # device's local address no collected subnet holds.
+            private = not walk.source_unknown or flow.src.prefixlen > 0
+            if not walk.reply and not _public(flow.src) and (direct or (cloud is not None and private)):
                 # No NAT on the way gave the private source a public address
-                # the trace knows: a cloud's filters never see the private one.
+                # the trace knows: a cloud's filters never see the private
+                # one, nor does any device on the map past the internet see
+                # the address a directly sent request started with.
                 why = (
                     f"The address the flow crosses the internet with is not known: no NAT on the way translated "
                     f"{show(flow.src)}, a private address"
                 )
+                if direct:
+                    why = f"The address the flow crosses the internet with is not known: {_sentence_item(walk.source_text)}"
                 items.append(
                     item(NAT, INFO, "Internet", f"{why}. From here on the source is an unknown public address.")
                 )

@@ -341,6 +341,34 @@ networks, or an OS or country Cato did not report), and the policy itself
 when it was not collected. A rule that keeps traffic for the device's local
 subnet on the LAN is a note: that subnet is not collected.
 
+Which kinds of destination a rule's routes decide:
+
+| Destination kind | Decided | How |
+|---|---|---|
+| Global IP range | Yes | The range's subnet or first-last addresses, as CIDRs. A range that was not read, or whose name several ranges share, is *not decided*. |
+| Application | No | Not addresses: a lookup that only the default route answers is *not decided*. |
+| Domain | No | As for an application. |
+| FQDN | No | As for an application. |
+
+A rule names addresses only as global IP ranges: Cato's API gives a Split
+Tunnel destination no single address, subnet or IP range of its own. The DNS
+exclusions of a rule are shown and do not change the routes.
+
+The snapshot also keeps the policy as a whole on the **Cato Cloud** node
+(the `split_tunnel` list of its forwarding block): each enabled rule in
+order with its mode, who it applies to, its destination CIDRs and the
+destinations that are not addresses or did not resolve. The list is empty
+when the policy is disabled. When the policy was not collected there is no
+list, and the Cato Cloud hop of a request from a remote user (a user is
+named, the trace starts at a user, or the source is in a remote user
+address pool) lists **Split Tunnel policy** among what was not collected;
+other traces through the Cato Cloud, and the replies, do not. Path trace follows each connected user's own
+routes. It reads the list only for a trace that starts at the Cato Cloud
+from a remote user address pool, or from a pool address no connected user
+holds, with no user named: the Cato Cloud hop then names the rules that
+could send the destination out of the device directly (see [the path trace
+guide](path-trace.md#a-pool-address-with-no-user-named)).
+
 Whether a device is on a managed network cannot be told from the
 configuration: Cato's API has no query for the managed network definitions,
 and the user snapshot has no flag for it. A rule whose source network is

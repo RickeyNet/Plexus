@@ -891,6 +891,10 @@ export interface ReachabilityRow extends NetworkRow {
   /** `<where>: <text>` of the deciding item. */
   decided_by: string;
   ports?: PathPorts | null;
+  /** How the trace placed its ends and next hops when collected data alone did
+   *  not: an end placed only because it was picked, a next hop matched by its
+   *  address only. Empty when there is nothing to say. */
+  notes?: string[];
   /** The destination network (matrix mode); in one mode the destination as typed. */
   dst_cidr: string;
   dst_name: string;
