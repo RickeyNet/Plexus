@@ -15,6 +15,26 @@ non-Meraki VPN peer the private subnets it was configured with. Meraki
 address syntax (``VLAN(30).*``, ``Any``, comma lists) is resolved here; what
 cannot be turned into addresses is kept in a rule's ``unresolved`` list.
 
+Optional keys, set only by the integration that has the data:
+
+``split_tunnel`` (the Cato Cloud node)
+    The account's Split Tunnel policy, which decides what a remote user's
+    Client sends into the tunnel: a list with one entry per enabled rule, in
+    the order the rules are checked (the first that matches a user applies).
+    Each entry has ``index``, ``name``, ``mode`` (``except``: all traffic to
+    Cato except the destinations; ``only``: only the destinations to Cato;
+    ``off``; ``user``: a routing file the user uploads; ``""``: not known),
+    ``applies_to`` (who the rule is for, as text), ``cidrs`` (the
+    destinations that are addresses) and ``unresolved`` (the names of the
+    destinations that are no address or did not resolve; empty when
+    ``cidrs`` is all of them). An empty list is a disabled policy, or one
+    with no enabled rule. The key is absent when the policy was not read
+    (``not_collected`` then has "Split Tunnel policy") or the account's
+    users are not collected. Each connected user's own block carries the
+    routes of the rule that applies to it; path tracing reads the list only
+    for a request that starts on this node from a remote user address pool
+    with no user named (``Tracer._split_tunnel_note``).
+
 Pure (no I/O).
 """
 

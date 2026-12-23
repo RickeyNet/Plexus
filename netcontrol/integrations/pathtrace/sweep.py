@@ -36,10 +36,13 @@ from netcontrol.integrations.pathtrace.engine import PROTOCOLS, Tracer
 from netcontrol.integrations.pathtrace.model import (
     ALLOWED,
     BLOCKED,
+    NEXT_HOP,
+    NOTE,
     PARTIAL,
     UNKNOWN,
     UNREACHABLE,
     Network,
+    contains,
     net,
 )
 
@@ -354,6 +357,23 @@ def _deciding(result: dict[str, Any]) -> tuple[str, str]:
     return "", ""
 
 
+def _notes(result: dict[str, Any]) -> list[str]:
+    """What a trace says about how its ends and next hops were placed, for a
+    result row: the notes of the result (an end placed only because it was
+    picked, a device not on the map, a remote user not found, ...), then the
+    text of each next hop of the request and reply that was matched to a
+    device by its address only. Each text once, in that order."""
+    notes = [str(note) for note in result.get("notes") or []]
+    for walk in (result.get("request"), result.get("reply")):
+        for hop in (walk or {}).get("hops") or []:
+            notes.extend(
+                str(each["text"])
+                for each in hop.get("items") or []
+                if each.get("stage") == NOTE and each.get("where") == NEXT_HOP
+            )
+    return list(dict.fromkeys(note for note in notes if note))
+
+
 def _network_key(site: Any, vlan: Any, cidr: Any) -> tuple:
     network = net(cidr)
     return (
@@ -419,6 +439,27 @@ def list_rows(tracer: Tracer, rows: list[dict[str, Any]]) -> list[dict[str, Any]
     return sorted((_network_fields(tracer, row, _node_of(tracer, row), {}) for row in rows), key=_sort_key)
 
 
+def _users_row(row: dict[str, Any], source_node: Any, user_place: tuple[Any, Network, Any] | None) -> bool:
+    """Whether the source network of ``row``, owned by ``source_node``, is
+    the one the user connected at ``user_place`` (``Tracer.user_place``) is
+    in: it holds that user's VPN address and is owned by the user's node,
+    or is a listed row of the same source as the user, or is a typed row
+    with no owner picked (``typed_row`` ``graph_node``). A listed row of
+    another source is not the user's even when nothing on the map owns it:
+    its result row names that source's network, not the user's."""
+    if user_place is None:
+        return False
+    node, address, org_ref = user_place
+    network = net(row.get("cidr"))
+    if network is None or not contains(network, address):
+        return False
+    if source_node == node:
+        return True
+    if row.get("typed"):
+        return source_node is None
+    return row.get("org_ref") is not None and int(row["org_ref"]) == org_ref
+
+
 def _result_row(
     tracer: Tracer,
     row: dict[str, Any],
@@ -429,19 +470,27 @@ def _result_row(
     port: int | None,
     traffic: str,
     source_user: str | None = None,
+    user_place: tuple[Any, Network, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Trace from the network of source ``row`` to ``destination`` (owned by
     ``destination_node``; ``target`` is its subnet index row in a matrix),
     as ``source_user`` when given (``Tracer.trace``): the result row and the
     trace (whose ``source`` / ``destination`` ends are missing when the
     tracer refused it). A typed row (``typed_row``) takes its site from the
-    trace's source end."""
+    trace's source end.
+
+    ``user_place`` is where that user is connected (``Tracer.user_place``).
+    Only a row that is the user's (``_users_row``) starts at the user's own
+    node, so that user's Split Tunnel routes are walked; any other row is
+    traced from its own network and owner, and the user decides the rules."""
     source_node = _node_of(tracer, row)
+    users = _users_row(row, source_node, user_place)
     try:
         result = tracer.trace(
             row["cidr"],
             destination,
-            source_node=source_node,
+            source_node=None if users else source_node,
+            place_user=users,
             destination_node=destination_node,
             protocol=protocol,
             port=port,
@@ -473,6 +522,8 @@ def _result_row(
         "decided_at": decided_at,
         "decided_by": decided_by,
         "ports": result.get("ports"),
+        # How the ends and next hops were placed, when not by collected data alone.
+        "notes": _notes(result),
     }, result
 
 
@@ -506,15 +557,18 @@ def run(
     rows, the counts by verdict, the traffic, the destination end of the
     first trace and, of a typed row, its source end (``None`` otherwise).
     ``source_user`` (cleaned by ``source_user.clean_source_user``) is the
-    user every request is traced as; ``None`` or ``""`` asks about none."""
+    user every request is traced as; ``None`` or ``""`` asks about none.
+    Only the rows that hold that user's VPN address start at the user's own
+    node (``_users_row``); the others are traced from their own network."""
     protocol = _protocol(protocol)
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     end: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
+    place = tracer.user_place(source_user)
     for row in rows:
         result, trace = _result_row(
-            tracer, row, destination, destination_node, None, protocol, port, traffic, source_user
+            tracer, row, destination, destination_node, None, protocol, port, traffic, source_user, place
         )
         start = _typed_start(start, row, trace)
         end = end or trace.get("destination")
@@ -540,9 +594,10 @@ def run_matrix(
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
+    place = tracer.user_place(source_user)
     for row, target in matrix:
         result, trace = _result_row(
-            tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic, source_user
+            tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic, source_user, place
         )
         start = _typed_start(start, row, trace)
         results.append(result)
@@ -590,6 +645,7 @@ CSV_COLUMNS = (
     "Decided by",
     "Ports",
     "Summary",
+    "Notes",
 )
 # The columns of a list of networks (``list_rows``): the source network's.
 LIST_COLUMNS = CSV_COLUMNS[:8]
@@ -643,7 +699,8 @@ def sheet_groups(rows: list[dict[str, Any]], verdict: str | None = None) -> list
 def csv_row(row: dict[str, Any], columns: tuple[str, ...] = CSV_COLUMNS) -> list[str]:
     """A result row as the cells of ``columns`` (of ``CSV_COLUMNS``, such
     as ``LIST_COLUMNS`` for a ``list_rows`` row). **Ports** is the tracer's
-    text of the ports allowed end to end (any traffic asked)."""
+    text of the ports allowed end to end (any traffic asked); **Notes** is
+    the row's notes (``_notes``), one after the other."""
     in_vpn = row.get("in_vpn")
     ports = row.get("ports") or {}
     cells = [
@@ -663,6 +720,7 @@ def csv_row(row: dict[str, Any], columns: tuple[str, ...] = CSV_COLUMNS) -> list
         str(row.get("decided_by") or ""),
         str(ports.get("text") or ""),
         str(row.get("summary") or ""),
+        " ".join(str(note) for note in row.get("notes") or []),
     ]
     # Names and summaries come from vendor dashboards: no cell may open as a formula.
     cells = [csv_text_cell(cell) for cell in cells]

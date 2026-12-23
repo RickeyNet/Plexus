@@ -208,6 +208,31 @@ class CloudAdapter:
             return True
         return self.holds(network, network_id)
 
+    def sends_on(self, network: Any, entry_address: str, entry_network: str) -> bool:
+        """Whether the routes of the VPC or VNet ``entry_network`` do not
+        keep an address of its own range that came in at ``entry_address``:
+        the route table of the subnet it came into sends it out of the
+        network (a narrower route to an appliance the trace follows), or
+        hands it to something the cloud does not describe (an Azure route
+        to a virtual appliance or an Azure Firewall). ``False`` when the
+        routes deliver it or have no place for it, and when the flow came in
+        at no collected subnet (through a gateway)."""
+        if not entry_address:
+            return False
+        try:
+            origin = self.locate(entry_address, entry_network)
+            target = self.locate(network, entry_network)
+        except ValueError:
+            return False
+        if origin["subnet"] is None:
+            return False
+        steps: list[dict] = []
+        left = self.engine.walk(origin, target, FORWARD, steps, self.carriers)
+        if left["kind"] == "exit":
+            return True
+        last = steps[-1] if steps else {}
+        return left["kind"] == "stop" and last.get("stage") == "route" and last.get("status") == UNKNOWN
+
     def interfaces_at(self, address: Any) -> list[tuple[str, str]]:
         """``(VPC id, what the interface is)`` of each VPC with a collected
         network interface at the private ``address``, whatever service made

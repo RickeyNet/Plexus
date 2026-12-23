@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { MerakiSubnet } from '@/api/meraki';
+import type { MerakiSubnet, TopologySource } from '@/api/meraki';
 import type { TopologyEdge, TopologyNode } from '@/api/topology';
 
 import {
@@ -17,6 +17,7 @@ import {
   pathSites,
   pickEnd,
   severalPlacesNote,
+  sourceNames,
   subnetChoiceLabel,
   subnetOptionLabel,
   suggestHosts,
@@ -171,11 +172,13 @@ describe('path mode', () => {
     const all = [wide, own, other, host, azure];
     const found = findSubnets('192.0.2.10', all);
     expect(found).toEqual([host, other, azure]);
-    expect(found.map(subnetChoiceLabel)).toEqual([
-      '192.0.2.10/32 - Prod / shared (a) - Instance db',
-      '192.0.2.0/25 - Lab / shared (b) - data-b',
-      '192.0.2.0/24 - Prod / shared (a) - data-a',
+    expect(found.map((s) => subnetChoiceLabel(s))).toEqual([
+      '192.0.2.10/32 - Prod / shared (a) - Instance db (AWS)',
+      '192.0.2.0/25 - Lab / shared (b) - data-b (AWS)',
+      '192.0.2.0/24 - Prod / shared (a) - data-a (Azure)',
     ]);
+    // The same range, account, network and subnet name in two clouds: the source tells them apart.
+    expect(subnetChoiceLabel(own)).toBe('192.0.2.0/24 - Prod / shared (a) - data-a (AWS)');
     expect(severalPlacesNote(' 192.0.2.10 ', [host, other])).toBe(
       '192.0.2.10 is at 2 places (Prod / shared (a), Lab / shared (b)) - pick the one you mean in "is at".',
     );
@@ -183,6 +186,27 @@ describe('path mode', () => {
     expect(findSubnets('192.0.2.11', [wide, own])).toEqual([own, wide]);
     // One network holding it twice is one place.
     expect(findSubnets('192.0.2.10', [own, host])).toEqual([host]);
+  });
+
+  it('names the source of an "is at" entry, as two sources may hold a subnet that reads alike', () => {
+    const source = (id: number | null, type: string, name: string) => ({ key: `${type}:${id}`, type, id, name }) as TopologySource;
+    // A cloud account's id is not an org_ref: it must not name the organization with that number.
+    const names = sourceNames([
+      source(1, 'meraki', 'Org East'),
+      source(2, 'cato', 'Org West'),
+      source(1, 'aws', 'Cloud account'),
+      source(null, 'inventory', 'Inventory'),
+    ]);
+    expect([...names]).toEqual([[1, 'Org East'], [2, 'Org West']]);
+    const east = subnet('192.0.2.0/24', 'a', 'Branch', { org_ref: 1, provider: 'meraki' });
+    const west = subnet('192.0.2.0/24', 'a', 'Branch', { org_ref: 2, provider: 'cato' });
+    const labels = [east, west].map((s) => subnetChoiceLabel(s, names));
+    expect(labels).toEqual([`${subnetOptionLabel(east)} (Org East)`, `${subnetOptionLabel(west)} (Org West)`]);
+    expect(subnetOptionLabel(east)).toBe(subnetOptionLabel(west));
+    // Until the names are loaded, and for a source with none, the integration is named.
+    expect(subnetChoiceLabel(west)).toBe(`${subnetOptionLabel(west)} (Cato)`);
+    expect(subnetChoiceLabel({ ...east, org_ref: 9 }, names)).toBe(`${subnetOptionLabel(east)} (Meraki)`);
+    expect(subnetChoiceLabel({ ...east, org_ref: -4, provider: 'inventory' }, names)).toBe(`${subnetOptionLabel(east)} (Inventory)`);
   });
 
   it('keeps a cloud host ahead of a Cato, Meraki or static range with the same addresses', () => {

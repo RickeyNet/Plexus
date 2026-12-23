@@ -172,6 +172,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `MonitoringSummary.test.tsx`
 - `NodeDetails.test.tsx`: The topology details panes, rendered without a DOM with invented nodes: an inventory device's name and status open its device page (whose h…
 - `PathTracePanel.test.tsx`
+- `Reachability.test.tsx`
 - `RunOnMapCard.test.tsx`
 - `SavedPathsModal.test.tsx`
 - `SavedViews.test.tsx`: @vitest-environment jsdom

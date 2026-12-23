@@ -477,6 +477,11 @@ INTERNET_FIREWALL_QUERY_BASIC = _policy_query(
 # CLI repository (``queryPayloads/query.policy.splitTunnel.policy.txt``).
 # Domains, FQDNs and the DNS exclusions are plain strings; destination IP
 # ranges are global IP range objects, resolved like the firewall rules' ones.
+# A destination (``SplitTunnelDestination`` in Cato's published API schema)
+# has four fields: ``application``, ``globalIpRange``, ``domain`` and
+# ``fqdn``. ``globalIpRange`` is its only address-typed one: the type has no
+# ``ip``, ``subnet`` or ``ipRange``, so none is asked for (a field the schema
+# lacks makes Cato refuse the whole query) and the normalizer reads none.
 SPLIT_TUNNEL_QUERY = _policy_query(
     "splitTunnel",
     "@BASE@ action source { user @REF@ usersGroup @REF@ } platform country @REF@ "

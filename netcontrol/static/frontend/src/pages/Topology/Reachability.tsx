@@ -35,7 +35,7 @@ import { PathTrace } from './PathTracePanel';
 import { reachabilityHistoryLabel, restoreReachabilityForm, type ReachabilityHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
 import { HostSuggestions } from './HostSuggestions';
-import { hostAddress, subnetChoiceLabel, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
+import { hostAddress, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
 import { portsText, reverseTraceQuery, verdictLabel } from './pathTrace';
 import { FilterFields } from './SweepFilterFields';
 import {
@@ -44,12 +44,14 @@ import {
   cloudsToMerakiForm,
   emptyForm,
   endOwners,
+  listedEndPatch,
   endPatch,
   isListQuery,
   isTraceRow,
   isTypedSource,
   LIST_TYPED_SOURCE_ERROR,
   pairRollup,
+  rowNotes,
   rowsWithVerdict,
   rowTraceQuery,
   siteRollup,
@@ -84,10 +86,6 @@ function endWhere(end: Partial<PathEnd>): string {
   return [end.label, end.site].filter(Boolean).join(' · ');
 }
 
-function subnetKey(subnet: MerakiSubnet): string {
-  return `${subnet.org_ref}|${subnet.node_id}|${subnet.cidr}`;
-}
-
 
 /**
  * The Reachability view of the Topology page: one destination and traffic,
@@ -115,6 +113,7 @@ export function Reachability() {
   const subnets = useMemo(() => subnetsQuery.data?.subnets ?? [], [subnetsQuery.data]);
   const sources = useMemo(() => sweepSources(sourcesQuery.data?.sources ?? [], subnets), [sourcesQuery.data, subnets]);
   const providers = useMemo(() => sweepProviders(subnets), [subnets]);
+  const ownerSources = useMemo(() => sourceNames(sourcesQuery.data?.sources ?? []), [sourcesQuery.data]);
   const owners = useMemo<Record<SweepEnd, MerakiSubnet[]>>(
     () => ({ source: endOwners(form.source, subnets), destination: endOwners(form.destination, subnets) }),
     [form.source, form.destination, subnets],
@@ -137,10 +136,10 @@ export function Reachability() {
   }
 
   function setEnd(side: SweepEnd, value: string) {
-    // A picked suggestion stands for its whole subnet, at its owner.
-    const exact = subnets.find((s) => subnetOptionLabel(s) === value.trim());
-    update(endPatch(side, exact ? exact.cidr : value, exact));
-    setPicked((p) => ({ ...p, [side]: exact ? subnetKey(exact) : '' }));
+    // A picked suggestion stands for its whole subnet, at its owner; look-alikes are chosen among in "is at".
+    const end = listedEndPatch(side, value, subnets);
+    update(end.patch);
+    setPicked((p) => ({ ...p, [side]: end.picked }));
   }
 
   // A host picked from those offered for the name being typed: its address, at its owner.
@@ -241,6 +240,7 @@ export function Reachability() {
                 onChange={(value) => setEnd(side, value)}
                 onEnter={() => run()}
                 owners={owners[side]}
+                sourceNames={ownerSources}
                 picked={picked[side]}
                 onPick={(key) => pickOwner(side, key)}
                 suggestions={suggestHosts(form[side], subnets)}
@@ -383,6 +383,8 @@ interface EndFieldProps {
   onEnter: () => void;
   /** The subnets that hold the typed text; a picker is shown when there are several. */
   owners: MerakiSubnet[];
+  /** Name of each snapshot source by org_ref, shown with every owner. */
+  sourceNames: ReadonlyMap<number, string>;
   /** Key of the owner picked among several. */
   picked: string;
   onPick: (key: string) => void;
@@ -400,6 +402,7 @@ function EndField({
   onChange,
   onEnter,
   owners,
+  sourceNames: names,
   picked,
   onPick,
   suggestions,
@@ -432,7 +435,7 @@ function EndField({
           <select className="form-select form-select-sm" value={picked} onChange={(e) => onPick(e.target.value)}>
             <option value="">Pick the subnet you mean</option>
             {owners.map((s) => (
-              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s)}</option>
+              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s, names)}</option>
             ))}
           </select>
         </label>
@@ -710,7 +713,7 @@ function PairTable({ pairs }: { pairs: PairRollup[] }) {
   );
 }
 
-function RowTable({
+export function RowTable({
   report,
   query,
   rows,
@@ -725,7 +728,7 @@ function RowTable({
 }) {
   const matrix = report.mode === 'matrix';
   const listed = report.mode === 'list';
-  const columns = matrix ? 12 : 10;
+  const columns = matrix ? 13 : 11;
   // A matrix sweep returns up to 20,000 rows: render a page of them at a time.
   const { visible, hiddenCount, showMore } = useShowMore(rows);
   return (
@@ -752,6 +755,7 @@ function RowTable({
                 <th style={HEAD_STYLE}>Decided by</th>
                 <th style={HEAD_STYLE}>Ports</th>
                 <th style={HEAD_STYLE}>Summary</th>
+                <th style={HEAD_STYLE}>Notes</th>
                 <th style={HEAD_STYLE} aria-label="Trace" />
               </>
             )}
@@ -808,6 +812,11 @@ function RowTable({
                   <td style={TEXT_CELL_STYLE}>{row.decided_by}</td>
                   <td style={{ ...TEXT_CELL_STYLE, maxWidth: 320 }} className="text-muted">{portsText(row.ports) ?? ''}</td>
                   <td style={{ ...TEXT_CELL_STYLE, maxWidth: 420 }} className="text-muted">{row.summary}</td>
+                  <td style={{ ...TEXT_CELL_STYLE, maxWidth: 420 }} className="text-muted">
+                    {rowNotes(row).map((note) => (
+                      <div key={note}>{note}</div>
+                    ))}
+                  </td>
                   <td style={DETAIL_CELL_STYLE}>
                     <button
                       type="button"

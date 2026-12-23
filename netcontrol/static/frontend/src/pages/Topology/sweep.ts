@@ -12,7 +12,7 @@ import {
 import { sourceUserError } from '@/lib/sourceUser';
 
 import { INVENTORY_ORG_REF, providerLabel, PROVIDER_INVENTORY, PROVIDER_ORDER } from './helpers';
-import { findNamedHosts, findSubnets, hostAddress, parseTraffic } from './paths';
+import { findNamedHosts, findSubnets, hostAddress, parseTraffic, subnetKey, subnetsLabelled } from './paths';
 
 // Reachability sweep: one destination traced from every source network the
 // filters keep, or (matrix mode, no destination) every kept source traced to
@@ -170,6 +170,23 @@ export function endOwnerPatch(side: SweepEnd, owner?: EndOwner): Partial<Reachab
   return side === 'source'
     ? { sourceOrgRef: owner?.org_ref, sourceNodeId: owner?.node_id }
     : { destinationOrgRef: owner?.org_ref, destinationNodeId: owner?.node_id };
+}
+
+/**
+ * The form fields and the picked owner (a subnet key, '' for none) of an end
+ * as its box now reads. A list entry stands for its whole subnet, at its
+ * owner; one that several subnets spell out alike (two sources may name a
+ * subnet the same) has no owner until one is picked in "is at".
+ */
+export function listedEndPatch(
+  side: SweepEnd,
+  value: string,
+  subnets: MerakiSubnet[],
+): { patch: Partial<ReachabilityForm>; picked: string } {
+  const listed = subnetsLabelled(value, subnets);
+  if (!listed.length) return { patch: endPatch(side, value), picked: '' };
+  const owner = listed.length === 1 ? listed[0] : undefined;
+  return { patch: endPatch(side, listed[0].cidr, owner), picked: owner ? subnetKey(owner) : '' };
 }
 
 /**
@@ -395,6 +412,13 @@ export function isMatrixQuery(query: ReachabilityQuery): boolean {
 
 function sameSet(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value) => b.includes(value));
+}
+
+/** The notes of a result row, for its Notes cell: how the trace placed an end
+ *  or a next hop when collected data alone did not. A report kept from before
+ *  rows carried notes has none. */
+export function rowNotes(row: Pick<ReachabilityRow, 'notes'>): string[] {
+  return row.notes ?? [];
 }
 
 /** The rows of one verdict, or every row for null. */
