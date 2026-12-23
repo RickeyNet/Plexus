@@ -56,6 +56,9 @@ __all__ = [
     "get_upgrade_device_counts",
     "get_upgrade_device",
     "update_upgrade_device",
+    "claim_upgrade_device_commit",
+    "set_upgrade_commit_timer",
+    "reset_interrupted_upgrade_commits",
     "add_upgrade_event",
     "add_upgrade_events",
     "get_upgrade_events",
@@ -417,7 +420,10 @@ async def delete_upgrade_campaign(campaign_id):
 
 
 async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
-    """Delete a campaign's non-running devices, except those in ``keep_ips``.
+    """Delete a campaign's idle devices, except those in ``keep_ips``.
+
+    A device with a phase running, or waiting for Commit (``awaiting_commit``,
+    ``committing``), is never deleted: its row holds what Commit needs.
 
     Kept rows retain their per-phase status and event history (events
     cascade-delete with the device row), so a campaign edit passes the IPs
@@ -429,7 +435,7 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
     try:
         await db.execute(
             "DELETE FROM upgrade_devices WHERE campaign_id = ? "
-            "AND COALESCE(phase, 'pending') != 'running' "
+            "AND COALESCE(phase, 'pending') NOT IN ('running', 'awaiting_commit', 'committing') "
             "AND COALESCE(prestage_status, 'pending') != 'running' "
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
@@ -575,12 +581,21 @@ async def get_upgrade_devices(campaign_id):
         await db.close()
 
 
+# One rule for "this device's upgrade succeeded": the verify step completed and
+# the Firmware (CPLD) step neither failed nor is still running.  It reads the
+# status columns, not a phase name, because a finished device ends in
+# ``completed``, ``verified`` or a ``cpld_*`` phase depending on the steps run.
+UPGRADE_DEVICE_DONE_SQL = "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running'))"
+UPGRADE_DEVICE_FAILED_SQL = f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed'))"
+
+
 async def get_upgrade_device_counts():
     """Per-campaign device tallies via a single grouped query.
 
     Lets the campaigns list compute device_count / devices_completed /
     devices_failed without an N+1 over get_upgrade_devices (which fetched and
     materialized every device row of every campaign just to count them).
+    A device counts as completed by ``UPGRADE_DEVICE_DONE_SQL``.
     Returns ``{campaign_id: {device_count, devices_completed, devices_failed}}``.
     """
     db = await _dbcore.get_db(read_only=True)
@@ -588,8 +603,8 @@ async def get_upgrade_device_counts():
         cursor = await db.execute(
             "SELECT campaign_id, "
             "COUNT(*) AS device_count, "
-            "SUM(CASE WHEN phase = 'completed' THEN 1 ELSE 0 END) AS devices_completed, "
-            "SUM(CASE WHEN phase = 'failed' THEN 1 ELSE 0 END) AS devices_failed "
+            f"SUM(CASE WHEN {UPGRADE_DEVICE_DONE_SQL} THEN 1 ELSE 0 END) AS devices_completed, "
+            f"SUM(CASE WHEN {UPGRADE_DEVICE_FAILED_SQL} THEN 1 ELSE 0 END) AS devices_failed "
             "FROM upgrade_devices GROUP BY campaign_id"
         )
         out = {}
@@ -632,6 +647,12 @@ async def update_upgrade_device(device_id, **kwargs):
             "verify_status",
             "cpld_status",
             "error_message",
+            "state_verdict",
+            "state_reasons",
+            "commit_deadline",
+            "held_at",
+            "commit_override_by",
+            "commit_override_reason",
             "started_at",
             "completed_at",
             # APC Smart-UPS devices (netcontrol.integrations.apc.upgrade)
@@ -650,6 +671,62 @@ async def update_upgrade_device(device_id, **kwargs):
         await db.execute(sql, sql_params)
         await db.commit()
         return True
+    finally:
+        await db.close()
+
+
+async def claim_upgrade_device_commit(device_id: int) -> bool:
+    """Move a device that waits for Commit to ``committing``. Only one caller
+    wins: two clicks, or two servers, cannot both send the commit."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE upgrade_devices SET phase = 'committing' WHERE id = ? AND phase = 'awaiting_commit'",
+            (device_id,),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def set_upgrade_commit_timer(
+    device_id: int, commit_deadline: str | None, phase_detail: str, read_at: str
+) -> bool:
+    """Store a fresh read of a held device's auto-abort timer. ``read_at``
+    goes to ``held_at``, which the held row shows as when the timer was read.
+    ``False`` when the device no longer waits for Commit: a Commit that
+    started meanwhile keeps its own state."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE upgrade_devices SET commit_deadline = ?, phase_detail = ?, held_at = ? "
+            "WHERE id = ? AND phase = 'awaiting_commit'",
+            (commit_deadline, phase_detail, read_at, device_id),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def reset_interrupted_upgrade_commits() -> list[dict]:
+    """At start-up: every device left ``committing`` by a stopped server
+    waits for Commit again. Returns the devices reset."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "SELECT id, campaign_id, ip_address FROM upgrade_devices WHERE phase = 'committing' ORDER BY id"
+        )
+        rows = [dict(r) for r in await cursor.fetchall()]
+        for row in rows:
+            await db.execute(
+                "UPDATE upgrade_devices SET phase = 'awaiting_commit', verify_status = 'pending'"
+                " WHERE id = ? AND phase = 'committing'",
+                (row["id"],),
+            )
+        await db.commit()
+        return rows
     finally:
         await db.close()
 

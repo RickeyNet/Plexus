@@ -4,6 +4,21 @@
 
 Tables from s to z (part 8 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `vm_interfaces`
+
+- Created in: 0100_add_virtualization
+- Queries (9):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
+  - `routes/db/virtualization.py` (8): `create_vm_interface`, `delete_vm_interface`, `get_virtual_machine` (+5)
+- Callers (14 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._load_vm_interfaces`
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam.py`: `ipam_reclaimable_api`
+  - `netcontrol/routes/virtualization.py` (10): `_require_vm`, `_sync_interfaces`, `_vm_interface` (+7)
+- Routes (8): `GET /api/ipam/reclaimable`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces` (+2)
+- Requested by (6): `api/ipam.ts:useIpamReclaimable`, `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`, `tests/test_ipam_reclaimable.py`
+
 ## `vrf_route_targets`
 
 - Created in: 0110_add_ipam_and_device_model_gaps

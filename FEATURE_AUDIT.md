@@ -164,6 +164,101 @@ To do (rough sizes):
 - [ ] Cato: API checks (1-2 weeks)
 - [ ] Netgear, APC, Synology: small hygiene profile at most (low value)
 
+#### Missing CIS IOS controls
+
+The nine Cisco IOS built-in profiles check the controls listed below as
+missing. Each line gives the IOS command the check should look for and the
+profile it belongs in. The list was written from knowledge of the CIS Cisco
+IOS benchmark, not checked against its text; confirm each control against the
+benchmark before building its check. Commands marked "where supported" depend
+on platform.
+
+Ticked: the rules added in recent commits.
+
+- [x] `access-class` on every `line vty` (fails when the access list is not defined in the config): Management Plane
+- [x] `service-policy input` under `control-plane` (control-plane policing applied): Control Plane
+
+Management Plane:
+
+- [ ] `login block-for <seconds> attempts <n> within <seconds>`: login throttling after failed logins
+- [ ] `login on-failure log` and `login on-success log`: logging of login attempts
+- [ ] `ip ssh source-interface <interface>`: SSH uses a fixed source address
+- [ ] `ip ssh server algorithm encryption` (strong ciphers only): SSH cipher list
+- [ ] `ip ssh server algorithm mac` (strong MACs only): SSH MAC list
+- [ ] `ip ssh dh min size 2048`: SSH key-exchange group size
+- [ ] `ip ssh logging events`: SSH session events logged
+- [ ] `transport output none` on `line vty`: no outbound sessions from VTY lines
+- [ ] `session-timeout` on `line vty` and `line con 0`: idle session limit
+- [ ] `transport input none` on `line aux 0` (or `no exec`): AUX port disabled
+- [ ] `ip http authentication local` or `ip http authentication aaa`: HTTP server requires login
+- [ ] `ip http timeout-policy idle <s> life <s> requests <n>`: HTTP session limits
+- [ ] `ip http max-connections <n>`: HTTP connection limit
+- [ ] `security passwords min-length <n>`: minimum password length
+
+Control Plane:
+
+- [ ] `logging source-interface <interface>`: syslog uses a fixed source address
+- [ ] `logging trap <level>` (informational or more detailed): syslog severity sent to servers
+- [ ] `logging monitor <level>`: terminal log severity
+- [ ] `service sequence-numbers`: log message sequence numbers
+- [ ] `service timestamps debug datetime msec localtime show-timezone`: debug timestamps
+- [ ] `ntp source <interface>`: NTP uses a fixed source address
+- [ ] `ntp access-group peer|serve|serve-only|query-only <acl>`: NTP access restricted by ACL
+- [ ] `ntp authentication-key <n> md5 <key>` together with `ntp trusted-key <n>`: NTP keys trusted
+- [ ] `ntp server ... key <n>`: each NTP server uses a key
+- [ ] `no ip gratuitous-arps`: gratuitous ARP disabled
+
+Data Plane:
+
+- [ ] `no ip redirects` on each routed interface: ICMP redirects off
+- [ ] `no ip unreachables` on each routed interface: ICMP unreachables off
+- [ ] `no ip mask-reply` on each routed interface: ICMP mask reply off
+- [ ] `no ipv6 redirects` and `no ipv6 unreachables` on routed IPv6 interfaces
+- [ ] `ip access-group <acl> in` on untrusted (external) interfaces: inbound filtering
+- [ ] `no service dhcp`: DHCP server service off unless used
+- [ ] `no ip bootp server`: BOOTP server off
+
+Switch Port Security:
+
+- [ ] `switchport nonegotiate` on access ports: DTP negotiation off
+- [ ] `switchport port-security violation shutdown` (or `restrict`): violation action set
+
+AAA:
+
+- [ ] `login authentication <aaa-list>` on `line con 0`: console uses a named AAA list (the existing check accepts `login local`)
+- [ ] `login authentication <aaa-list>` on `line vty 0 4` and `line vty 5 15`: VTY logins use AAA
+- [ ] `aaa accounting exec default start-stop group <tacacs+|radius>`: exec session accounting (only command accounting is checked)
+- [ ] `aaa accounting connection` and `aaa accounting network`: connection and network accounting
+- [ ] `aaa authorization commands <level> default group <tacacs+|radius>`: command authorization for each privilege level
+- [ ] `aaa authorization network default group <tacacs+|radius>`: network authorization
+- [ ] `aaa authentication enable default group <tacacs+|radius>`: enable password checked by AAA
+
+Routing Protocol Authentication:
+
+- [ ] `ip rip authentication mode md5` and `ip rip authentication key-chain` (when RIP is configured): RIP authentication
+- [ ] `key chain` with `key-string` and send/accept lifetimes (when routing keys are used): key chain in use
+
+Encryption & VPN:
+
+- [ ] `crypto key generate rsa modulus 2048` (or larger): RSA key length, not just a key being present
+- [ ] `ip http secure-ciphersuite` with no weak suites: HTTPS cipher suites
+
+SNMP Hardening:
+
+- [ ] `snmp-server community <name> RW`: must not exist (read-write community)
+- [ ] `snmp-server group <name> v3 priv access <acl>`: SNMPv3 group restricted by ACL (the existing check accepts any group)
+- [ ] `snmp-server user <name> <group> v3 auth sha ... priv aes <bits>`: SNMPv3 privacy algorithm (the existing check looks at auth only)
+- [ ] `snmp-server host <ip> version 3 priv`: trap host uses SNMPv3 with privacy
+- [ ] `snmp-server enable traps`: traps enabled
+- [ ] `snmp-server view <name> <oid> included|excluded`: MIB view restricts what SNMP can read
+- [ ] `no snmp-server system-shutdown`: SNMP cannot reload the device
+
+Device Hygiene:
+
+- [ ] `no service pad`: X.3 PAD service off
+- [ ] `no service config`: network autoconfig off
+- [ ] `no ip domain-lookup` (when DNS names are not used): DNS lookup off
+
 ### Change Management: 2.5
 
 - [ ] Tried on a real install

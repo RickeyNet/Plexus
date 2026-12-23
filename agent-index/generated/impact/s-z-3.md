@@ -7,32 +7,32 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 ## `state_capture_hosts`
 
 - Created in: base schema, 0218_state_captures
-- Queries (6):
-  - `routes/db/state_captures.py`: `_captures`, `create_state_capture`, `finish_state_capture`, `finish_state_capture_host`, `get_state_capture`, `get_state_capture_states`
-- Callers (8):
-  - `netcontrol/routes/deployments.py:_verify_state` uses `get_state_capture_states`
-  - `netcontrol/routes/deployments.py:get_deployment_state` uses `get_state_capture_states` · `GET /api/deployments/{deployment_id}/state` ← `api/stateCaptures.ts:useDeploymentState` (used by `pages/Deployments/DeploymentStateSection.tsx`)
-  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
-  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`, `get_state_capture_states`
-  - `netcontrol/routes/state_captures.py:compare_captures` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/compare/{other_id}` ← `api/stateCaptures.ts:useCompareStateCaptures` (used by `pages/StateCaptures/StateCaptureView.tsx`)
-  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`, `finish_state_capture_host`
-  - `netcontrol/routes/state_captures.py:get_capture_host` uses `get_state_capture_states` · `GET /api/state-captures/{capture_id}/hosts/{host_id}`
-  - `netcontrol/routes/state_captures.py:start_capture` uses `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-- Candidate tests: `tests/test_state_captures.py`
+- Queries (8):
+  - `routes/db/state_captures.py` (8): `_captures`, `create_state_capture`, `finish_state_capture` (+5)
+- Callers (11 in 3 files):
+  - `netcontrol/routes/deployments.py`: `_verify_state`, `get_deployment_state`
+  - `netcontrol/routes/state_captures.py` (7): `_require_capture`, `capture_for_deployment`, `capture_for_upgrade` (+4)
+  - `netcontrol/routes/upgrades.py`: `_device_commit`, `get_device_state`
+- Routes (5): `GET /api/deployments/{deployment_id}/state`, `POST /api/state-captures`, `GET /api/state-captures/{capture_id}/compare/{other_id}`, `GET /api/state-captures/{capture_id}/hosts/{host_id}`, `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state`
+- Requested by (4): `api/stateCaptures.ts:useCompareStateCaptures`, `api/stateCaptures.ts:useDeploymentState`, `api/stateCaptures.ts:useStartStateCapture`, `api/upgrades.ts:useUpgradeDeviceState`
+- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`
 
 ## `state_captures`
 
 - Created in: base schema, 0218_state_captures
-- Queries (7):
-  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `finish_state_capture`, `get_state_capture`, `touch_state_capture`
-- Callers (6):
+- Queries (9):
+  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `delete_upgrade_state_capture`, `finish_state_capture`, `get_state_capture`, `get_upgrade_before_state`, `touch_state_capture`
+- Callers (9):
   - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
   - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
   - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
   - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`
+  - `netcontrol/routes/state_captures.py:capture_for_upgrade` uses `create_state_capture`, `finish_state_capture`
   - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
   - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-- Candidate tests: `tests/test_state_captures.py`
+  - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
+  - `netcontrol/routes/upgrades.py:_state_after_reload` uses `delete_upgrade_state_capture`
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py`
 
 ## `stp_port_states`
 

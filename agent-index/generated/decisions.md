@@ -47,6 +47,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: The messages are general on purpose: table, column and constraint names are logged, not returned.
 
+## netcontrol/device_state.py
+
+- `(module)`: The five areas every capture reads, and the eleven only a capture on demand or an upgrade's snapshot reads: a deployment's capture keeps the five, so its timing and its stored rule do not change.
+
 ## netcontrol/docs_catalog.py
 
 - `(module)`: Documents under docs/ that are deliberately not pages. Every other file in docs/ must be in PAGES, so a new document cannot be forgotten.
@@ -110,6 +114,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/integrations/pathtrace/model.py
 
 - `(module)`: Address space that is never routed on the internet. The documentation ranges are left out on purpose: samples and examples use them as public addresses.
+
+## netcontrol/integrations/software/meraki_advisories.py
+
+- `_read_cpe_match`: A per-model CPE names one model: its version must not become a range for the whole family, so only the model is kept and the family stays open.
 
 ## netcontrol/ipam_reach.py
 

@@ -69,7 +69,26 @@ TOPICS: tuple[str, ...] = (
 # What a state capture reads (``netcontrol/device_state.py``), beside the
 # route table (``Driver.route_table_commands``). A platform leaves out what
 # it does not have: a firewall no MAC table.
-STATE_READS: tuple[str, ...] = ("bgp", "ospf", "isis", "eigrp", "interfaces", "mac", "arp")
+STATE_READS: tuple[str, ...] = (
+    "bgp",
+    "ospf",
+    "isis",
+    "eigrp",
+    "interfaces",
+    "mac",
+    "arp",
+    "stp",
+    "trunks",
+    "port_channels",
+    "modules",
+    "stack",
+    "environment",
+    "cdp_lldp",
+    "fhrp",
+    "vlans",
+    "poe",
+    "err_disabled",
+)
 
 # One word of a command. Letters, digits and what names, addresses, prefixes
 # and interfaces are written with; never ``| > < ; & ? ! " ' ` $ \``, a
@@ -238,6 +257,16 @@ _IOS_STATE: dict[str, tuple[str, ...]] = {
     "interfaces": ("show interfaces description",),
     "mac": ("show mac address-table",),
     "arp": ("show ip arp",),
+    "stp": ("show spanning-tree root", "show spanning-tree"),
+    "trunks": ("show interfaces trunk",),
+    "port_channels": ("show etherchannel summary",),
+    "stack": ("show switch", "show redundancy"),
+    "environment": ("show environment",),
+    "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+    "fhrp": ("show standby brief", "show vrrp brief"),
+    "vlans": ("show vlan brief",),
+    "poe": ("show power inline",),
+    "err_disabled": ("show interfaces status err-disabled",),
 }
 
 CISCO_IOS = ShowCommands(_IOS_ALLOWED, {**_IOS_SETS, "environment": ("show environment",)}, _IOS_TOPICS, _IOS_STATE)
@@ -254,7 +283,11 @@ CISCO_XE = ShowCommands(
         "environment": ("show environment all",),
         "modules": ("show platform", "show module"),
     },
-    _IOS_STATE,
+    {
+        **_IOS_STATE,
+        "modules": ("show module",),
+        "environment": ("show environment status", "show environment all"),
+    },
 )
 
 CISCO_NXOS = ShowCommands(

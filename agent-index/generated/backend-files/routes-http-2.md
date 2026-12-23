@@ -6,6 +6,7 @@
 
 ## netcontrol/routes/ (continued)
 
+- `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
 - `source_status.py`: Status-only reads of the topology sources.
 - `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
 - `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").
@@ -21,7 +22,7 @@
 - `topology_sla.py`: SLA targets of topology (API-collected) entities.
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
 - `topology_views.py`: Saved map views of the topology page.
-- `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
+- `upgrades.py` **[large: ~7k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
 - `validation_rules.py`: Data validation rules admin API: ``/api/validation-rules``.
 - `vendor_alerts.py`: Vendor alert feeds: near-real-time alerts read from a vendor's API feed.
 - `virtualization.py`: Virtualization API: cluster types, cluster groups, clusters (with their member hypervisor hosts), virtual machines and VM interfaces, under…

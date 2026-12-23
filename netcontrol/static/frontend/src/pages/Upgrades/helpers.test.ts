@@ -1,20 +1,32 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isLockedInEdit,
   bootModeDisplay,
+  campaignShowsCpld,
   campaignStatusBadgeClass,
   campaignStatusLabel,
+  commitNeedsOverride,
+  commitWaitText,
   formatBytes,
   formatEta,
   formatScheduledTime,
+  holdBeforeCommit,
+  isAwaitingCommit,
   isUpsCampaign,
   isUpsFirmwareFile,
   liveStreamStatus,
+  overrideReasonError,
   phaseColumnLabel,
   phaseLabel,
   phaseStatusDone,
   phaseStatusLabel,
+  planCommit,
+  stateReasons,
   upgradeStepCopy,
+  campaignSupportsStep,
+  deviceSupport,
+  imagesForDevices,
 } from './helpers';
 
 describe('liveStreamStatus', () => {
@@ -54,6 +66,16 @@ describe('formatEta', () => {
     expect(formatEta(undefined)).toBe('--:--');
     expect(formatEta(-1)).toBe('--:--');
     expect(formatEta(Infinity)).toBe('--:--');
+  });
+});
+
+describe('holdBeforeCommit', () => {
+  it('reads the option, or the retired verify option turned off', () => {
+    expect(holdBeforeCommit({ hold_before_commit: true })).toBe(true);
+    expect(holdBeforeCommit({ hold_before_commit: false, verify_upgrade: false })).toBe(false);
+    expect(holdBeforeCommit({ verify_upgrade: false })).toBe(true);
+    expect(holdBeforeCommit({ verify_upgrade: true })).toBe(false);
+    expect(holdBeforeCommit({})).toBe(false);
   });
 });
 
@@ -175,5 +197,140 @@ describe('Firmware (CPLD) step', () => {
 
   it('describes the reload in the switch step copy', () => {
     expect(upgradeStepCopy(false).cpld).toContain('standby reloads');
+  });
+});
+
+describe('campaignShowsCpld', () => {
+  it('hides the CPLD step when no device applies', () => {
+    expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: false }], false)).toBe(false);
+  });
+  it('shows it when one device applies', () => {
+    expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: true }], false)).toBe(true);
+  });
+  it('shows it while a device is not known yet', () => {
+    expect(campaignShowsCpld([{ cpld_applies: false }, { cpld_applies: null }], false)).toBe(true);
+  });
+  it('hides it for a UPS campaign', () => {
+    expect(campaignShowsCpld([{ cpld_applies: true }], true)).toBe(false);
+  });
+  it('keeps showing it when the server does not send the field', () => {
+    expect(campaignShowsCpld([{}, {}], false)).toBe(true);
+  });
+});
+
+describe('hold before commit', () => {
+  const NOW = Date.parse('2026-12-21T12:40:00Z');
+
+  it('knows a held device and what its comparison needs', () => {
+    expect(isAwaitingCommit({ phase: 'awaiting_commit' })).toBe(true);
+    expect(isAwaitingCommit({ phase: 'verified' })).toBe(false);
+    expect(commitNeedsOverride({ state_verdict: 'passed' })).toBe(false);
+    expect(commitNeedsOverride({ state_verdict: 'failed' })).toBe(true);
+    expect(commitNeedsOverride({ state_verdict: '' })).toBe(true);
+    expect(commitNeedsOverride({})).toBe(true);
+  });
+
+  it('reads stored reasons from text, a list, or nothing', () => {
+    expect(stateReasons('["2 neighbors lost","VLAN 10 gone"]')).toEqual(['2 neighbors lost', 'VLAN 10 gone']);
+    expect(stateReasons(['a', ''])).toEqual(['a']);
+    expect(stateReasons('not json')).toEqual([]);
+    expect(stateReasons('{"a":1}')).toEqual([]);
+    expect(stateReasons(null)).toEqual([]);
+  });
+
+  it('counts the override reason trimmed, 10 to 500 characters', () => {
+    expect(overrideReasonError('too short')).toMatch(/at least 10/);
+    expect(overrideReasonError('   short   ')).toMatch(/at least 10/);
+    expect(overrideReasonError('Neighbor was unplugged on purpose')).toBeUndefined();
+    expect(overrideReasonError('x'.repeat(501))).toMatch(/500/);
+    expect(overrideReasonError('x'.repeat(500))).toBeUndefined();
+  });
+
+  const devices = [
+    { id: 1, phase: 'awaiting_commit', state_verdict: 'passed', state_reasons: '[]' },
+    { id: 2, phase: 'awaiting_commit', state_verdict: 'failed', state_reasons: '["1 interface down"]' },
+    { id: 3, phase: 'verified', state_verdict: 'failed', state_reasons: '[]' },
+    { id: 4, phase: 'committing', state_verdict: 'passed' },
+  ];
+
+  it('plans Commit all waiting over only the devices that wait', () => {
+    expect(planCommit(devices)).toEqual({
+      ids: [1, 2],
+      failed: [{ id: 2, reasons: ['1 interface down'] }],
+      needsOverride: true,
+    });
+  });
+
+  it('plans one device without asking for an override when it passed', () => {
+    expect(planCommit(devices, [1])).toEqual({ ids: [1], failed: [], needsOverride: false });
+  });
+
+  it('drops a device that no longer waits', () => {
+    expect(planCommit(devices, [3, 4])).toEqual({ ids: [], failed: [], needsOverride: false });
+  });
+
+  it('counts the time left to the auto-abort and warns under 30 minutes', () => {
+    const ok = commitWaitText('2026-12-21T14:32:00Z', '2026-12-21T12:40:00Z', '', NOW);
+    expect(ok.tone).toBe('neutral');
+    expect(ok.text).toMatch(/^Rolls back at .+ \(in 1 h 52 min\), read at /);
+    const soon = commitWaitText('2026-12-21T13:05:00Z', null, '', NOW);
+    expect(soon.tone).toBe('warning');
+    expect(soon.text).toMatch(/\(in 25 min\)$/);
+    expect(commitWaitText('2026-12-21T12:40:30Z', null, '', NOW).text).toMatch(/under 1 min/);
+  });
+
+  it('says the time has passed, and that Verify reads the switch', () => {
+    const gone = commitWaitText('2026-12-21T12:00:00Z', null, '', NOW);
+    expect(gone.tone).toBe('danger');
+    expect(gone.text).toMatch(/probably rolled back.*Verify/);
+  });
+
+  it('shows the stored timer text when there is no deadline', () => {
+    expect(commitWaitText(null, null, 'Auto-abort timer is inactive.', NOW)).toEqual({
+      text: 'Auto-abort timer is inactive.',
+      tone: 'neutral',
+    });
+    expect(commitWaitText('', null, '', NOW).text).toMatch(/Read timer/);
+  });
+
+  it('labels the commit phase', () => {
+    expect(phaseLabel('commit')).toBe('Commit');
+  });
+});
+
+describe('isLockedInEdit', () => {
+  it('locks a device that is running, waiting for Commit or being committed', () => {
+    expect(isLockedInEdit({ phase: 'awaiting_commit' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'committing' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'transfer', transfer_status: 'running' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'verified', activate_status: 'completed' })).toBe(false);
+  });
+});
+
+describe('device type support', () => {
+  const support = {
+    default_device_type: 'xe',
+    device_types: {
+      xe: { steps: ['activate', 'issu'], image_platform: 'iosxe', refusal: '' },
+      ups: { steps: ['activate'], image_platform: 'ups', refusal: '' },
+    },
+  };
+
+  it('treats a host with no type as the default, and an unlisted type as unsupported', () => {
+    expect(deviceSupport('', support)?.steps).toContain('issu');
+    expect(deviceSupport('other', support)?.steps).toEqual([]);
+    expect(deviceSupport('other', undefined)).toBeNull();
+  });
+
+  it('offers the images that fit the chosen devices', () => {
+    const images = [{ platform: 'iosxe' }, { platform: 'ups' }];
+    expect(imagesForDevices(images, ['ups'], support)).toEqual([{ platform: 'ups' }]);
+    expect(imagesForDevices(images, [], support)).toEqual(images);
+  });
+
+  it('keeps a step button only when some device supports it', () => {
+    expect(campaignSupportsStep([{ upgrade_steps: [] }], 'activate')).toBe(false);
+    expect(campaignSupportsStep([{ upgrade_steps: [] }, { upgrade_steps: ['activate'] }], 'activate')).toBe(true);
+    expect(campaignSupportsStep([{}], 'activate')).toBe(true);
   });
 });

@@ -10,12 +10,15 @@ import {
   useCreateUpgradeCampaign,
   useUpdateUpgradeCampaign,
   useUpgradeCampaign,
+  useUpgradeDeviceTypes,
   useUpgradeImages,
 } from '@/api/upgrades';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
+
+import { deviceSupport, holdBeforeCommit, imagesForDevices, isLockedInEdit } from './helpers';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -32,7 +35,7 @@ const DEFAULT_OPTIONS: Required<UpgradeCampaignOptions> = {
   skip_backup: false,
   skip_md5: false,
   skip_health_check: false,
-  verify_upgrade: true,
+  hold_before_commit: false,
   issu: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
@@ -44,7 +47,7 @@ type BooleanOptionKey =
   | 'skip_backup'
   | 'skip_md5'
   | 'skip_health_check'
-  | 'verify_upgrade'
+  | 'hold_before_commit'
   | 'issu'
   | 'commit_pending_install'
   | 'allow_degraded_chassis';
@@ -59,7 +62,14 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'Skips the Prestage health check only. The standby supervisor, module ' +
       'and boot variable checks still apply.',
   },
-  { key: 'verify_upgrade', label: 'Verify upgrade after reboot' },
+  {
+    key: 'hold_before_commit',
+    label: 'Hold before commit',
+    help:
+      'After the reload and every check pass, wait for someone to click Commit ' +
+      'instead of committing. The switch rolls back on its own if nobody commits ' +
+      'before its auto-abort timer runs out. IOS-XE install mode only.',
+  },
   { key: 'issu', label: 'ISSU (in-service; dual-sup / StackWise Virtual only)' },
   {
     key: 'commit_pending_install',
@@ -90,6 +100,8 @@ function parseObject(value: unknown): Record<string, unknown> {
   return {};
 }
 
+type PickerHost = { id: number; device_type?: string | null };
+
 function autoSelectImage(pattern: string, images: UpgradeImage[]): string {
   if (!pattern) return images[0]?.filename ?? '';
   const match = images.find((img) =>
@@ -103,6 +115,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const create = useCreateUpgradeCampaign();
   const update = useUpdateUpgradeCampaign();
   const imagesQ = useUpgradeImages();
+  const supportQ = useUpgradeDeviceTypes();
   const groupsQ = useInventoryGroupsFull(true);
   const credsQ = useCredentials();
   const campaignQ = useUpgradeCampaign(isEdit ? campaignId ?? null : null);
@@ -133,19 +146,26 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const formId = useId();
   const [hydrated, setHydrated] = useState(false);
 
+  const support = supportQ.data;
+  const pickedHosts: PickerHost[] = groups.flatMap((g) => g.hosts || []).filter((h) => hostIds.has(h.id));
+  const fittingImages = imagesForDevices(
+    images,
+    pickedHosts.map((h) => h.device_type),
+    support,
+  );
+  const issuUnavailable =
+    pickedHosts.length > 0 &&
+    !pickedHosts.some((h) => deviceSupport(h.device_type, support)?.steps.includes('issu') ?? true);
+  // A device type with no upgrade methods cannot be added. One already in the
+  // campaign can still be unticked.
+  const refusalFor = (h: PickerHost) => deviceSupport(h.device_type, support)?.refusal || '';
+  const addable = (h: PickerHost) => !refusalFor(h);
+
   const lockedIps = useMemo(() => {
     const set = new Set<string>();
     if (!existing) return set;
     for (const d of existing.devices) {
-      if (
-        d.phase === 'running' ||
-        d.prestage_status === 'running' ||
-        d.transfer_status === 'running' ||
-        d.activate_status === 'running' ||
-        d.verify_status === 'running'
-      ) {
-        set.add(d.ip_address);
-      }
+      if (isLockedInEdit(d)) set.add(d.ip_address);
     }
     return set;
   }, [existing]);
@@ -178,7 +198,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_backup: Boolean(opts.skip_backup),
           skip_md5: Boolean(opts.skip_md5),
           skip_health_check: Boolean(opts.skip_health_check),
-          verify_upgrade: opts.verify_upgrade !== false,
+          hold_before_commit: holdBeforeCommit(opts),
           issu: Boolean(opts.issu),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
@@ -215,7 +235,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const addRow = () => {
     setImageMapRows((rows) => [
       ...rows,
-      { pattern: '', image: images[0]?.filename ?? '' },
+      { pattern: '', image: fittingImages[0]?.filename ?? '' },
     ]);
   };
 
@@ -241,6 +261,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     setHostIds((prev) => {
       const next = new Set(prev);
       for (const h of editableHosts) {
+        if (checked && !addable(h)) continue;
         if (checked) next.add(h.id);
         else next.delete(h.id);
       }
@@ -252,7 +273,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     const hosts = group.hosts || [];
     if (hosts.length === 0) return 'none';
     const editable = hosts.filter((h) => !lockedIps.has(h.ip_address));
-    const scope = editable.length > 0 ? editable : hosts;
+    const scope = (editable.length > 0 ? editable : hosts).filter((h) => addable(h) || hostIds.has(h.id));
+    if (scope.length === 0) return 'none';
     const checked = scope.filter((h) => hostIds.has(h.id)).length;
     if (checked === 0) return 'none';
     if (checked === scope.length) return 'all';
@@ -430,7 +452,9 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                   style={{ flex: 2 }}
                 >
                   {images.length === 0 && <option value="">No images uploaded</option>}
-                  {images.map((img) => (
+                  {images
+                    .filter((img) => fittingImages.includes(img) || img.filename === row.image)
+                    .map((img) => (
                     <option key={img.id} value={img.filename}>
                       {img.filename} ({img.model_pattern || 'no pattern'} / v
                       {img.version || '?'})
@@ -493,8 +517,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
             </legend>
             {lockedIps.size > 0 && (
               <p style={{ fontSize: '0.85em', color: 'var(--warning)', marginTop: 0 }}>
-                {lockedIps.size} device(s) are currently running and cannot be
-                removed.
+                {lockedIps.size} device(s) are running or waiting for Commit and
+                cannot be removed.
               </p>
             )}
             <div style={{ maxHeight: 250, overflowY: 'auto' }}>
@@ -536,7 +560,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                             <input
                               type="checkbox"
                               checked={hostIds.has(h.id)}
-                              disabled={locked}
+                              disabled={locked || (!addable(h) && !hostIds.has(h.id))}
                               onChange={(e) => toggleHost(h.id, e.target.checked)}
                             />
                             {h.hostname || h.ip_address}{' '}
@@ -544,9 +568,14 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                             {h.model && (
                               <code style={{ fontSize: '0.8em' }}>{h.model}</code>
                             )}
+                            {!addable(h) && (
+                              <span style={{ fontSize: '0.75em', opacity: 0.6 }} title={refusalFor(h)}>
+                                (cannot be upgraded)
+                              </span>
+                            )}
                             {locked && (
                               <span style={{ fontSize: '0.75em', opacity: 0.6 }}>
-                                (in progress)
+                                (running or waiting for Commit)
                               </span>
                             )}
                           </label>
@@ -604,6 +633,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                     <input
                       type="checkbox"
                       checked={options[key]}
+                      disabled={key === 'issu' && issuUnavailable && !options.issu}
                       aria-describedby={help ? `${formId}-${key}-help` : undefined}
                       onChange={(e) =>
                         setOptions((o) => ({ ...o, [key]: e.target.checked }))

@@ -10,6 +10,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `authStatus.test.ts`
 - `client.test.ts`
 - `compliance.test.ts`
+- `complianceScanPoll.test.ts`
 - `dashboardRefresh.test.ts`: The summary hook the status panel reads carries the Dashboard's refresh interval, so a status panel refreshes on it.
 - `floorPlan.test.ts`: Floor plan API: the plan routes, the plan-scoped pin routes and what each mutation refreshes or writes into the cached floor.
 - `intendedConfig.test.ts`
