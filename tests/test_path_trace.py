@@ -1781,6 +1781,41 @@ def test_a_trace_asked_about_a_user_who_is_not_one_connected_cato_user_goes_on_b
     assert old["request"] == by_address["request"] and not any("remote user" in n for n in old["notes"])
 
 
+def test_a_trace_asked_about_a_connected_cato_user_with_no_usable_vpn_address_goes_on_by_address():
+    # The Madison range is in the subnet list, so a trace with no node picked starts at its Socket.
+    madison = [{"org_ref": 3, "node_id": "d:5003", "cidr": "10.60.20.0/24", "kind": "vlan"}]
+
+    def trace(ip: str | None) -> dict:
+        snapshot = build_cato_snapshot(build_cato_sample_raw())
+        lee = next(n for n in snapshot["nodes"] if n["id"] == "cato:user:9004")
+        if ip is None:
+            lee.pop("ip", None)
+        else:
+            lee["ip"] = ip
+        tracer = _tracer({3: snapshot}, subnets=madison)
+        return tracer.trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="Lee Park")
+
+    by_address = _tracer({3: build_cato_snapshot(build_cato_sample_raw())}, subnets=madison).trace(
+        "10.60.20.5", "203.0.113.9", **_HTTPS
+    )
+    # One connected user is named, but the typed source is not that user's, and the user's VPN address
+    # is not collected, is of the other IP version, or is no address: the typed source stays the start.
+    for ip in (None, "", "2001:db8::14", "not-an-address"):
+        result = trace(ip)
+        assert result["source"] == by_address["source"], ip
+        assert result["source"]["address"] == "10.60.20.5" and result["source"]["node"] != "meraki:3:cato:user:9004"
+        assert _labels(result["request"]) == _labels(by_address["request"]), ip
+        assert _labels(result["request"])[0] == "Branch-Madison"
+        assert result["notes"][0] == (
+            "10.60.20.5 is not an address of the connected remote user Lee Park, whose VPN address is not one the "
+            "trace can use: the trace starts where 10.60.20.5 is collected, not at a user."
+        ), ip
+
+    # The same user with a VPN address of the source's IP version is the start.
+    usable = trace("10.88.0.14")
+    assert usable["source"]["address"] == "10.88.0.14" and usable["source"]["node"] == "meraki:3:cato:user:9004"
+
+
 def test_an_application_whose_address_is_not_known_goes_to_the_internet_and_may_match_address_rules():
     branch = _mx(
         {"VLAN 10": ("10.1.10.1", "10.1.10.0/24")},
