@@ -91,6 +91,7 @@ from netcontrol.integrations.pathtrace.model import (
     INVENTORY_ORG_REF,
     LINK,
     NAT,
+    NEXT_HOP,
     NONE,
     NOTE,
     OK,
@@ -2506,7 +2507,7 @@ class Tracer:
                 items.append(item(ROUTE, OK, source, text))
                 # A note, so the route item stays the last of its stage for the lookup text.
                 text = f"Next hop {hop_ip} was matched to {name} by its address only: no link on the map joins them."
-                items.append(item(NOTE, INFO, "Next hop", text))
+                items.append(item(NOTE, INFO, NEXT_HOP, text))
                 return {
                     "node": owners[0],
                     "out": out,

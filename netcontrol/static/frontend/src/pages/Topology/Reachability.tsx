@@ -51,6 +51,7 @@ import {
   isTypedSource,
   LIST_TYPED_SOURCE_ERROR,
   pairRollup,
+  rowNotes,
   rowsWithVerdict,
   rowTraceQuery,
   siteRollup,
@@ -712,7 +713,7 @@ function PairTable({ pairs }: { pairs: PairRollup[] }) {
   );
 }
 
-function RowTable({
+export function RowTable({
   report,
   query,
   rows,
@@ -727,7 +728,7 @@ function RowTable({
 }) {
   const matrix = report.mode === 'matrix';
   const listed = report.mode === 'list';
-  const columns = matrix ? 12 : 10;
+  const columns = matrix ? 13 : 11;
   // A matrix sweep returns up to 20,000 rows: render a page of them at a time.
   const { visible, hiddenCount, showMore } = useShowMore(rows);
   return (
@@ -754,6 +755,7 @@ function RowTable({
                 <th style={HEAD_STYLE}>Decided by</th>
                 <th style={HEAD_STYLE}>Ports</th>
                 <th style={HEAD_STYLE}>Summary</th>
+                <th style={HEAD_STYLE}>Notes</th>
                 <th style={HEAD_STYLE} aria-label="Trace" />
               </>
             )}
@@ -810,6 +812,11 @@ function RowTable({
                   <td style={TEXT_CELL_STYLE}>{row.decided_by}</td>
                   <td style={{ ...TEXT_CELL_STYLE, maxWidth: 320 }} className="text-muted">{portsText(row.ports) ?? ''}</td>
                   <td style={{ ...TEXT_CELL_STYLE, maxWidth: 420 }} className="text-muted">{row.summary}</td>
+                  <td style={{ ...TEXT_CELL_STYLE, maxWidth: 420 }} className="text-muted">
+                    {rowNotes(row).map((note) => (
+                      <div key={note}>{note}</div>
+                    ))}
+                  </td>
                   <td style={DETAIL_CELL_STYLE}>
                     <button
                       type="button"

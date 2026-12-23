@@ -31,6 +31,7 @@ import {
   MATRIX_NARROW_ERROR,
   withSingleOwners,
   pairRollup,
+  rowNotes,
   rowsWithVerdict,
   rowTraceQuery,
   siteRollup,
@@ -61,6 +62,7 @@ function row(fields: Partial<ReachabilityRow>): ReachabilityRow {
     traffic: "tcp/445",
     decided_at: "",
     decided_by: "",
+    notes: [],
     dst_cidr: "10.0.10.20",
     dst_name: "",
     dst_site_name: "Hub",
@@ -1049,6 +1051,14 @@ describe("list networks", () => {
         },
       },
     ]);
+  });
+});
+
+describe("rowNotes", () => {
+  it("is the notes of the row, and none for a row kept from before rows carried them", () => {
+    const note = "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them.";
+    expect(rowNotes(row({ notes: [note] }))).toEqual([note]);
+    expect(rowNotes(row({ notes: undefined }))).toEqual([]);
   });
 });
 

@@ -4029,6 +4029,7 @@ def test_api_reachability_sweep_as_json_and_csv(api):
         "Decided by",
         "Ports",
         "Summary",
+        "Notes",
     ]
     # The rows, then an empty line and the counts by verdict with a total.
     blocked = [r for r in body["rows"] if r["verdict"] == "blocked"]
@@ -4082,7 +4083,7 @@ def test_api_reachability_sweep_as_json_and_csv(api):
     for page in pages[1:]:
         assert page.count('customWidth="1"') == len(table[0]) and 'state="frozen"' in page
         assert '<c r="A1" t="inlineStr" s="1"><is><t xml:space="preserve">Source</t></is></c>' in page
-    assert f'<autoFilter ref="A1:P{len(blocked) + 1}"/>' in blocked_tab
+    assert f'<autoFilter ref="A1:Q{len(blocked) + 1}"/>' in blocked_tab
 
     # `verdict` keeps only the rows of one verdict: a single tab, named after
     # it, after the summary of the whole sweep.
@@ -4262,8 +4263,10 @@ def test_api_reachability_matrix_of_cloud_and_cato_networks_to_meraki_vlans(api)
         "Decided by",
         "Ports",
         "Summary",
+        "Notes",
     ]
     lines = table[1 : len(body["rows"]) + 1]
+    assert [line[header.index("Notes")] for line in lines] == [" ".join(r["notes"]) for r in body["rows"]]
     assert [line[header.index("Ports")] for line in lines] == [
         (r["ports"] or {}).get("text") or "" for r in body["rows"]
     ]
@@ -4892,6 +4895,87 @@ def test_an_address_only_next_hop_out_of_an_interface_with_no_subnet_is_followed
     assert note["text"] == (
         "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
     )
+
+
+_PLACED_BY_PICK = (
+    "Nothing collected says 203.0.113.77 is on Edge 01: it was placed there only because that was picked "
+    "for the source. It is collected on Core 01."
+)
+_TO_CORE_BY_ADDRESS = "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
+_TO_EDGE_BY_ADDRESS = "Next hop 198.51.100.1 was matched to Edge 01 by its address only: no link on the map joins them."
+
+
+def test_a_sweep_row_carries_the_notes_of_its_trace_and_its_address_only_next_hops():
+    from netcontrol.integrations.pathtrace import sweep
+
+    tracer = _two_routers()
+    edge, core = "meraki:1:d:EDGE", "meraki:1:d:CORE"
+
+    # An end placed only because it was picked: the note of the result.
+    report = sweep.run(
+        tracer,
+        [sweep.typed_row("203.0.113.77", graph_node=edge)],
+        "203.0.113.10",
+        destination_node=core,
+        protocol="tcp",
+        port=443,
+    )
+    (picked,) = report["rows"]
+    assert _PLACED_BY_PICK in picked["notes"]
+
+    # A next hop matched by its address only, on the request and on the replies.
+    listed = {"org_ref": 1, "node_id": "d:EDGE", "cidr": "192.0.2.0/25", "kind": "lan", "name": "Lan"}
+    (row,) = sweep.run(tracer, [listed], "203.0.113.10", destination_node=core, protocol="tcp", port=443)["rows"]
+    assert row["notes"] == [_TO_CORE_BY_ADDRESS, _TO_EDGE_BY_ADDRESS]
+    cells = dict(zip(sweep.CSV_COLUMNS, sweep.csv_row(row), strict=True))
+    assert cells["Notes"] == f"{_TO_CORE_BY_ADDRESS} {_TO_EDGE_BY_ADDRESS}"
+    assert sweep.sheet_row(row)[-1] == cells["Notes"] and sweep.CSV_COLUMNS[-1] == "Notes"
+    assert "Notes" not in sweep.LIST_COLUMNS
+
+    # Linked devices: nothing was placed by address or pick alone, so no notes and an empty cell.
+    (plain,) = sweep.run(_two_routers(linked=True), [listed], "203.0.113.10", protocol="tcp", port=443)["rows"]
+    assert plain["notes"] == [] and sweep.csv_row(plain)[-1] == ""
+    # A row from before rows carried notes still makes a line.
+    assert sweep.csv_row({k: v for k, v in plain.items() if k != "notes"})[-1] == ""
+    # A refused trace has no notes either.
+    (refused,) = sweep.run(tracer, [{**listed, "cidr": "2001:db8::/64"}], "203.0.113.10")["rows"]
+    assert refused["notes"] == []
+
+
+def test_api_reachability_returns_the_notes_of_each_row_as_json_and_as_a_csv_column(api, monkeypatch):
+    import csv
+    import io
+
+    from netcontrol.integrations.pathtrace import sweep
+    from netcontrol.routes import meraki_topology
+
+    from xlsx_reader import sheets
+
+    tracer = _two_routers()
+    edge, core = "meraki:1:d:EDGE", "meraki:1:d:CORE"
+    report = sweep.run(
+        tracer,
+        [sweep.typed_row("203.0.113.77", graph_node=edge)],
+        "203.0.113.10",
+        destination_node=core,
+        protocol="tcp",
+        port=443,
+    )
+    monkeypatch.setattr(meraki_topology.reach_sweep, "run", lambda *args, **kwargs: report)
+    assert api.post("/api/sources/sample").status_code == 201
+
+    query = "destination=10.0.10.20&protocol=tcp&port=443&within=10.2.30.0/24"
+    body = api.get(f"/api/topology/reachability?{query}").json()
+    (row,) = body["rows"]
+    assert row["notes"] == [_PLACED_BY_PICK, _TO_CORE_BY_ADDRESS]
+
+    table = list(csv.reader(io.StringIO(api.get(f"/api/topology/reachability?{query}&format=csv").text)))
+    assert table[0][-1] == "Notes"
+    assert table[1][-1] == " ".join(row["notes"])
+    book = api.get(f"/api/topology/reachability?{query}&format=xlsx")
+    assert book.status_code == 200
+    header, line = sheets(book.content)["All"][:2]
+    assert header[-1] == "Notes" and line[-1] == table[1][-1]
 
 
 @pytest.mark.parametrize("related", [{"linked": True}, {"same_site": True}])

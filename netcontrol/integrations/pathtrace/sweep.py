@@ -36,6 +36,8 @@ from netcontrol.integrations.pathtrace.engine import PROTOCOLS, Tracer
 from netcontrol.integrations.pathtrace.model import (
     ALLOWED,
     BLOCKED,
+    NEXT_HOP,
+    NOTE,
     PARTIAL,
     UNKNOWN,
     UNREACHABLE,
@@ -355,6 +357,23 @@ def _deciding(result: dict[str, Any]) -> tuple[str, str]:
     return "", ""
 
 
+def _notes(result: dict[str, Any]) -> list[str]:
+    """What a trace says about how its ends and next hops were placed, for a
+    result row: the notes of the result (an end placed only because it was
+    picked, a device not on the map, a remote user not found, ...), then the
+    text of each next hop of the request and reply that was matched to a
+    device by its address only. Each text once, in that order."""
+    notes = [str(note) for note in result.get("notes") or []]
+    for walk in (result.get("request"), result.get("reply")):
+        for hop in (walk or {}).get("hops") or []:
+            notes.extend(
+                str(each["text"])
+                for each in hop.get("items") or []
+                if each.get("stage") == NOTE and each.get("where") == NEXT_HOP
+            )
+    return list(dict.fromkeys(note for note in notes if note))
+
+
 def _network_key(site: Any, vlan: Any, cidr: Any) -> tuple:
     network = net(cidr)
     return (
@@ -503,6 +522,8 @@ def _result_row(
         "decided_at": decided_at,
         "decided_by": decided_by,
         "ports": result.get("ports"),
+        # How the ends and next hops were placed, when not by collected data alone.
+        "notes": _notes(result),
     }, result
 
 
@@ -624,6 +645,7 @@ CSV_COLUMNS = (
     "Decided by",
     "Ports",
     "Summary",
+    "Notes",
 )
 # The columns of a list of networks (``list_rows``): the source network's.
 LIST_COLUMNS = CSV_COLUMNS[:8]
@@ -677,7 +699,8 @@ def sheet_groups(rows: list[dict[str, Any]], verdict: str | None = None) -> list
 def csv_row(row: dict[str, Any], columns: tuple[str, ...] = CSV_COLUMNS) -> list[str]:
     """A result row as the cells of ``columns`` (of ``CSV_COLUMNS``, such
     as ``LIST_COLUMNS`` for a ``list_rows`` row). **Ports** is the tracer's
-    text of the ports allowed end to end (any traffic asked)."""
+    text of the ports allowed end to end (any traffic asked); **Notes** is
+    the row's notes (``_notes``), one after the other."""
     in_vpn = row.get("in_vpn")
     ports = row.get("ports") or {}
     cells = [
@@ -697,6 +720,7 @@ def csv_row(row: dict[str, Any], columns: tuple[str, ...] = CSV_COLUMNS) -> list
         str(row.get("decided_by") or ""),
         str(ports.get("text") or ""),
         str(row.get("summary") or ""),
+        " ".join(str(note) for note in row.get("notes") or []),
     ]
     # Names and summaries come from vendor dashboards: no cell may open as a formula.
     cells = [csv_text_cell(cell) for cell in cells]

@@ -414,6 +414,13 @@ function sameSet(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value) => b.includes(value));
 }
 
+/** The notes of a result row, for its Notes cell: how the trace placed an end
+ *  or a next hop when collected data alone did not. A report kept from before
+ *  rows carried notes has none. */
+export function rowNotes(row: Pick<ReachabilityRow, 'notes'>): string[] {
+  return row.notes ?? [];
+}
+
 /** The rows of one verdict, or every row for null. */
 export function rowsWithVerdict(rows: ReachabilityRow[], verdict: PathVerdict | null): ReachabilityRow[] {
   return verdict ? rows.filter((row) => row.verdict === verdict) : rows;

@@ -1884,6 +1884,20 @@ icmp are allowed between each pair, which makes a sweep the way to test
 which ports are allowed from many networks at once; with `tcp/445` typed, it
 covers that port only.
 
+**Notes** says when the trace placed an end or a next hop by something other
+than collected data, as the notes under a Path Mode trace do: an address
+placed on a device only because that device was picked (*Nothing collected
+says 203.0.113.77 is on Edge 01: it was placed there only because that was
+picked for the source.*), a picked device that is not on the map, a **User
+name** that matches no connected remote user, or several, or whose VPN
+address is not the source, and each next hop of the request or the replies
+that was matched to a device by its address only (*Next hop 198.51.100.2 was
+matched to Core 01 by its address only: no link on the map joins them.*).
+Read such a verdict as resting on that placement, and check it in the row's
+**Trace**. The other notes of the trace are here too, for example that a
+source's snapshot is too old to hold forwarding data. A row whose trace has
+no notes has an empty cell.
+
 A **Check incomplete** row means the trace could not decide: something the
 flow depends on was not collected (the deciding item names it, for example a
 rule set that a source does not collect, or everything behind a non-Meraki
@@ -1909,9 +1923,10 @@ tab with only the rows on screen (the selected chip's verdict,
 column widths, with the same counts by verdict after the rows, under an
 empty line. All have the columns: Source, Provider, Site, Network, Kind,
 VLAN, CIDR, In VPN, Destination site, Destination network, Destination
-CIDR, Verdict, Decided at, Decided by, Ports, Summary. With one destination,
-Destination CIDR is the destination as typed and Destination network is
-empty; Ports is the ports end to end, empty when the trace has none. A
+CIDR, Verdict, Decided at, Decided by, Ports, Summary, Notes. With one
+destination, Destination CIDR is the destination as typed and Destination
+network is empty; Ports is the ports end to end, empty when the trace has
+none; Notes is the row's notes one after the other, empty when it has none. A
 download of [many destinations](#many-destinations) is named
 `reachability-matrix-<traffic>`; one of a [typed source](#one-source)
 `reachability-from-<source>-to-<destination or matrix>-<traffic>`, and a

@@ -40,6 +40,7 @@ __all__ = [
     "INVENTORY_ORG_REF",
     "LINK",
     "NAT",
+    "NEXT_HOP",
     "NONE",
     "NOTE",
     "OK",
@@ -78,6 +79,9 @@ POLICY, ACL, SECURITY_GROUP, NAT, ROUTE, LINK, NOTE = (
     "link",
     "note",
 )
+# Where the note of a next hop matched to a device by its address only is
+# filed (``Tracer``); a reachability sweep carries those notes on its rows.
+NEXT_HOP = "Next hop"
 ALLOWED = "allowed"
 # The subnets of Plexus inventory hosts are listed under this ``org_ref``
 # (no organization or cloud has it; AWS, Azure and GCP are -1 to -3) and this
