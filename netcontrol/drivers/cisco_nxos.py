@@ -356,9 +356,13 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     # Unconfirmed are read strictly: a reply that is not recognised is never
     # taken for a go-ahead.
 
+    image_platform = "nxos"
     image_filesystem = "bootflash:"
 
     # Releases and image names
+
+    def upgrade_claims_file(self, filename: str) -> bool:
+        return filename.lower().startswith(("nxos", "n9000-epld"))
 
     def upgrade_image_version(self, filename: str) -> str | None:
         release = _image_release(filename)

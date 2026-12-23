@@ -85,3 +85,4 @@
 - `0229_state_capture_upgrade_links.py`: Migration 0229: link state captures to upgrade devices and config backups.
 - `0230_ipam_auto_reconcile.py`: Migration 0230: add the per-source IPAM automatic reconciliation toggle.
 - `0231_upgrade_device_pairs.py`: Migration 0231: which pair an upgrade device belongs to.
+- `0232_nxos_image_platform.py`: Migration 0232: stored NX-OS images get their own platform.

@@ -966,6 +966,12 @@ class Driver:
     # driver. A method named ``*_problem`` returns the reason to stop, or
     # ``""``.
 
+    def upgrade_claims_file(self, filename: str) -> bool:
+        """Whether an uploaded file's name says it is this platform's, an
+        image that cannot be installed included. The platform then judges it
+        (``upgrade_image_problem``) and names its release."""
+        return False
+
     def upgrade_image_version(self, filename: str) -> str | None:
         """The release an image file name carries, written as ``show version``
         writes it, or None when the name is not one of this platform's."""
@@ -1362,6 +1368,13 @@ def upgrade_image_platform(device_type: str | None) -> str:
 def image_fits_device(image_platform: str | None, device_type: str | None) -> bool:
     """Whether an image recorded as ``image_platform`` is for a ``device_type``."""
     return (image_platform or DEFAULT_IMAGE_PLATFORM) == upgrade_image_platform(device_type)
+
+
+def image_file_driver(filename: str) -> Driver | None:
+    """The driver whose platform an uploaded file belongs to by its name
+    (``Driver.upgrade_claims_file``), or None when no platform claims it."""
+    drivers = (cls() for cls in dict.fromkeys(_REGISTRY.values()))
+    return next((driver for driver in drivers if driver.upgrade_claims_file(filename)), None)
 
 
 def registered_device_types() -> tuple[str, ...]:

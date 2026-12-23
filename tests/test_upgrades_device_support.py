@@ -43,6 +43,9 @@ def test_images_go_only_to_devices_of_their_platform():
     assert not image_fits_device("apc_ups", "cisco_xe")
     assert image_fits_device("apc_ups", "apc_ups")
     assert not image_fits_device("iosxe", "apc_ups")
+    assert image_fits_device("nxos", "cisco_nxos") and image_fits_device("nxos", "cisco_nxos_ssh")
+    assert not image_fits_device("iosxe", "cisco_nxos")
+    assert not image_fits_device("nxos", "cisco_xe")
 
 
 def test_campaign_image_map_drops_images_for_another_platform():

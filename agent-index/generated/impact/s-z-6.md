@@ -127,7 +127,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py:get_image` uses `get_upgrade_image` · `GET /api/upgrades/images/{image_id}`
   - `netcontrol/routes/upgrades.py:list_images` uses `get_all_upgrade_images` · `GET /api/upgrades/images` ← `api/upgrades.ts:useUpgradeImages` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`)
   - `netcontrol/routes/upgrades.py:update_image` uses `update_upgrade_image` · `PATCH /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useUpdateUpgradeImage` (used by `pages/Upgrades/EditImageModal.tsx`)
-- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_apc_ups_upgrade.py`, `tests/test_upgrades_device_support.py`
+- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_apc_ups_upgrade.py`, `tests/test_upgrades_device_support.py`
 
 ## `upgrade_operations`
 

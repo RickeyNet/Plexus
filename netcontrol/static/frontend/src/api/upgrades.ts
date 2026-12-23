@@ -318,8 +318,11 @@ export interface UpgradeCampaignOptions {
   skip_health_check?: boolean;
   // Wait for an operator's Commit after the reload and every check pass.
   hold_before_commit?: boolean;
-  // In-service upgrade (install activate issu) - dual-sup chassis / SVL only.
+  // In-service upgrade: IOS-XE dual-sup chassis / SVL (install activate issu),
+  // NX-OS where the switch's own impact check allows it (non-disruptive).
   issu?: boolean;
+  // NX-OS: leave the EPLD images as they are (install all ... skip-epld).
+  skip_epld?: boolean;
   // Run install commit first when the running version was activated but
   // never committed (IOS-XE install mode); otherwise activate is refused.
   commit_pending_install?: boolean;

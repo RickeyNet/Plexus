@@ -43,6 +43,7 @@ from netcontrol.drivers.base import (
     DEFAULT_IMAGE_PLATFORM,
     Driver,
     flash_free_bytes,
+    image_file_driver,
     image_fits_device,
     registered_device_types,
     upgrade_image_platform,
@@ -1204,6 +1205,12 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             f'An image named "{filename}" already exists. Delete it first or rename the file.',
         )
 
+    # A platform that knows its own file names refuses what it cannot install
+    # before the file is stored, and names the release itself.
+    owner = image_file_driver(filename)
+    if owner is not None and (problem := owner.upgrade_image_problem(filename)):
+        raise HTTPException(400, problem)
+
     # Stream to disk and compute MD5, enforcing size limit.  MD5 is the
     # checksum IOS-XE's `verify /md5` reports, so it must be MD5; it is an
     # integrity check against the vendor image, not a security primitive.
@@ -1257,6 +1264,8 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     elif "cat9k" in filename.lower():
         model_pattern = "9300"
     platform, notes = DEFAULT_IMAGE_PLATFORM, ""
+    if owner is not None:
+        platform, version = owner.image_platform, owner.upgrade_image_version(filename) or ""
 
     # APC Smart-UPS firmware: an .enc file, or a vendor .zip holding one
     # (extracted here). Its UPS ID is the model pattern a UPS matches on.

@@ -37,6 +37,7 @@ const DEFAULT_OPTIONS: Required<UpgradeCampaignOptions> = {
   skip_health_check: false,
   hold_before_commit: false,
   issu: false,
+  skip_epld: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
   parallel: 4,
@@ -49,6 +50,7 @@ type BooleanOptionKey =
   | 'skip_health_check'
   | 'hold_before_commit'
   | 'issu'
+  | 'skip_epld'
   | 'commit_pending_install'
   | 'allow_degraded_chassis';
 
@@ -68,9 +70,25 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
     help:
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
-      'before its auto-abort timer runs out. IOS-XE install mode only.',
+      'before its auto-abort timer runs out. IOS-XE install mode only: NX-OS ' +
+      'commits during the activate, so nothing is held there.',
   },
-  { key: 'issu', label: 'ISSU (in-service; dual-sup / StackWise Virtual only)' },
+  {
+    key: 'issu',
+    label: 'ISSU (in-service upgrade)',
+    help:
+      'IOS-XE: two supervisors or StackWise Virtual only. NX-OS: only when the ' +
+      'switch says no module is disrupted. If an NX-OS ISSU fails partway, the ' +
+      'switch reloads and traffic stops. After one to 10.5(3) or later the switch ' +
+      'still needs a reload for its new BIOS and EPLD; Plexus does not reload it.',
+  },
+  {
+    key: 'skip_epld',
+    label: 'Skip EPLD upgrade (NX-OS)',
+    help:
+      'From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. Turn this ' +
+      'on to leave them as they are. Other platforms ignore it.',
+  },
   {
     key: 'commit_pending_install',
     label: 'Commit a pending install before activating',
@@ -200,6 +218,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_health_check: Boolean(opts.skip_health_check),
           hold_before_commit: holdBeforeCommit(opts),
           issu: Boolean(opts.issu),
+          skip_epld: Boolean(opts.skip_epld),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
           parallel,

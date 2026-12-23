@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import importlib
 import json
 
 import pytest
@@ -16,6 +17,7 @@ from netcontrol.routes import state_captures, upgrades
 from routes.crypto import encrypt
 
 from mcp_helpers import admin_client, user_client
+from test_device_state import NXOS_ITEMS, NXOS_OUTPUT
 
 IMAGE = "nxos64-cs.10.6.2.F.bin"
 PATH = f"bootflash:{IMAGE}"
@@ -1340,3 +1342,115 @@ def test_the_second_peer_is_confirmed_like_a_commit(monkeypatch, request) -> Non
     assert started == []
     assert admin.post(url, json=named).status_code == 202
     assert started == [[did]]
+
+
+# ── A whole campaign: inventory, image library, state reads, all real ───────
+
+EARLIER = "nxos64-cs.10.5.4.M.bin"
+STATE_REPLIES = {
+    **NXOS_OUTPUT,
+    "show module": CHASSIS.format(card="ok", standby="ha-standby"),
+    "show system redundancy status": _redundancy("HA standby"),
+    "show environment": NXOS_OUTPUT["show environment"].replace("Not Ok", "Ok").replace("Shutdown", "Ok"),
+}
+
+
+class Chassis(Switch):
+    """Answers every command itself; only its reload takes no time."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.files[EARLIER] = CONTENT  # the release it runs, kept for recovery
+        self.standby_files[EARLIER] = CONTENT
+        self.replies.update(STATE_REPLIES)
+
+    def answer(self, command: str) -> str:
+        for name in self.files:
+            path = f"bootflash:{name}"
+            known = {
+                f"show file {path} md5sum": MD5 + "\n",
+                f"show incompatibility-all nxos {path}": self.replies[COMPATIBILITY],
+                f"show install all impact nxos {path}": self.replies[IMPACT],
+            }
+            if command in known:
+                self.commands.append(command)
+                return known[command]
+        return super().answer(command)
+
+
+@pytest.mark.asyncio
+async def test_a_whole_campaign_there_and_back(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    switch = Chassis()
+    group = await db.create_group("lab")
+    host = await db.add_host(group, "lab-nx-01", IP, device_type="cisco_nxos")
+    for name, version in ((IMAGE, "10.6(2)"), (EARLIER, "10.5(4)")):
+        (tmp_path / name).write_bytes(CONTENT)
+        await db.create_upgrade_image(name, name, SIZE, MD5, "", version, "nxos", "", "admin")
+
+    async def connect(*_args, **_kwargs):
+        return Session(switch)
+
+    def file_transfer(_conn, *, dest_file, file_system, **_kwargs):
+        switch.copies.append({"file": dest_file, "file_system": file_system})
+        switch.files[dest_file] = CONTENT
+
+    monkeypatch.setattr(upgrades, "_connect_device", connect)
+    monkeypatch.setattr(upgrades, "file_transfer", file_transfer, raising=False)
+    monkeypatch.setattr(upgrades, "_local_image_path", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(upgrades, "BACKUPS_DIR", str(tmp_path / "backups"))
+    _no_waiting(monkeypatch, connect)
+
+    async def campaign(image: str) -> dict:
+        """Every phase of a campaign for ``image``, each from what is stored."""
+        options = {"hold_before_commit": True, "check_interval": 0}
+        # The pattern of an IOS-XE image also matches: that image is not for this switch.
+        await db.create_upgrade_image(f"cat9k-{image}", "", 1, "", "", "", "iosxe", "", "admin")
+        images = {"C93180YC-FX": f"cat9k-{image}", "C93180": image}
+        cid = await db.create_upgrade_campaign(image, "", images, options, "admin")
+        did = await db.add_upgrade_device(cid, host, IP, "lab-nx-01")
+        for phase in ("prestage", "transfer", "verify_prestage", "activate", "verify"):
+            await upgrades._run_phase(cid, phase, await db.get_upgrade_devices(cid), {}, list(images.items()), options)
+            row = await db.get_upgrade_device(did)
+            assert row["error_message"] == "", phase
+        assert [row[f"{p}_status"] for p in ("prestage", "transfer", "activate", "verify")] == ["completed"] * 4
+        assert (row["target_image"], row["state_verdict"], row["phase"]) == (image, "passed", "verified")
+        before, after = await db.get_upgrade_state_captures(did)
+        assert before["id"] != after["id"] and "failed" not in (before["status"], after["status"])
+        state = await db.get_upgrade_before_state(did)
+        assert {name for name, area in state.items() if area["status"] == "ok"} >= set(NXOS_ITEMS)
+        return row
+
+    assert (await campaign(IMAGE))["current_version"] == "10.6(2)"
+    assert switch.copies == [{"file": IMAGE, "file_system": "bootflash:"}]
+
+    # Rolling back is a campaign with the earlier image, which is still there.
+    switch.boots = "10.5(4)"
+    assert (await campaign(EARLIER))["current_version"] == "10.5(4)"
+    assert len(switch.copies) == 1
+
+    assert _installs(switch) == [f"install all nxos {PATH}", f"install all nxos bootflash:{EARLIER}"]
+    # Besides the two installs, nothing but reads and saves.
+    others = [c for c in switch.commands if not c.startswith(("show ", "dir ", "install all nxos bootflash:"))]
+    assert set(others) == {SAVE, "y"} and others.count("y") == 2
+
+
+@pytest.mark.asyncio
+async def test_an_image_stored_before_nxos_had_a_platform_is_corrected() -> None:
+    async def add(name: str, version: str, platform: str = "iosxe") -> int:
+        return await db.create_upgrade_image(name, name, 1, "", "", version, platform, "", "admin")
+
+    ids = {
+        await add(IMAGE, "10.6.2"): ("nxos", "10.6(2)"),
+        await add("nxos.7.0.3.I7.9.bin", "", ""): ("nxos", "7.0(3)I7(9)"),
+        await add("nxos.9.3.16.bin", "typed in"): ("nxos", "typed in"),
+        await add("cat9k_iosxe.17.15.05.SPA.bin", "17.15.05"): ("iosxe", "17.15.05"),
+    }
+    migration = importlib.import_module("routes.migrations.0232_nxos_image_platform")
+    for _ in range(2):  # run again, it changes nothing
+        conn = await db.get_db()
+        try:
+            await migration.up(conn)
+        finally:
+            await conn.close()
+        rows = {row["id"]: (row["platform"], row["version"]) for row in await db.get_all_upgrade_images()}
+        assert rows == ids

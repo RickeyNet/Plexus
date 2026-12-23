@@ -269,6 +269,7 @@ The tool supports the following platforms:
 - Cisco Catalyst 9300 / 9300L
 - Cisco Catalyst 9400 (including dual-supervisor chassis)
 - Cisco Catalyst 9600 (including dual-supervisor chassis and StackWise Virtual pairs)
+- Cisco Nexus 9000 in NX-OS mode, with steps of its own (see [Cisco NX-OS](#cisco-nx-os))
 
 Before using a new target version or a new switch model in production, upgrade one lab or non-critical switch first. Create a separate campaign containing only that device and run all four phases. Confirm the lab switch returns on the expected version, that its configuration is intact, and that attached devices work normally. Record the result:
 
@@ -603,7 +604,7 @@ None
 ### Appendix A. Uploading and verifying the software image
 
 1. Go to **Network → Software → Upgrades → Images**.
-2. Upload the IOS-XE `.bin` file. Keep Cisco's original filename (letters, numbers, dot, hyphen, underscore only). The version number is auto-detected from it.
+2. Upload the IOS-XE `.bin` file. Keep Cisco's original filename (letters, numbers, dot, hyphen, underscore only). The version number is auto-detected from it. For NX-OS images see [Image names](#image-names).
 3. After upload, check the row in the Images table:
    - **Version** - auto-detected from the filename (for example `17.15.3`). Verify it.
    - **Model Pattern** - the substring used to match device models (for example `9200`, `9300`). Auto-detected for common images. Edit it if it is blank or wrong.
@@ -655,7 +656,8 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
 | Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
-| ISSU | off | In-service upgrade for dual-sup / StackWise Virtual only. Requires SSO with the standby in STANDBY HOT. Refused on unsupported platforms |
+| ISSU | off | In-service upgrade. IOS-XE: dual-sup / StackWise Virtual only, and requires SSO with the standby in STANDBY HOT. NX-OS: see [Steps and commands](#steps-and-commands). Refused on unsupported platforms |
+| Skip EPLD upgrade (NX-OS) | off | From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. This adds `skip-epld` to the install, which leaves them as they are. Other platforms ignore it |
 | Commit a pending install before activating | off | IOS-XE install mode. If the switch runs a version that was activated but never committed, run `install commit` before the activate (no reload). Only the running version is committed. Without this option the activate is refused and you close the install by hand |
 | Parallel Workers | 4 (max 8) | Devices upgraded concurrently |
 | SSH Retries | 2 | Connection retry attempts per device |
@@ -785,9 +787,10 @@ Upload the image with the name Cisco gave it. Plexus reads the release from the 
 | `nxos64-s1-dpu` | N9324C-SE1U and N9348Y2C6D-SE1U |
 | `nxos64-msx` | N9164E-NS4 |
 
-- The name and model are checked in Transfer and again in Activate, not at upload. EPLD images (`n9000-epld...img`) and software maintenance updates are refused.
-- The image library shows the first three numbers of the name as the version (`10.6.2`), and leaves **Model Pattern** empty. In the campaign's image map, use a part of the model as `show version` names it, for example `C93180YC`. A pattern such as `9300` does not match that model.
-- The library does not tell NX-OS images from IOS-XE images, so check the image map. A wrong image is refused in Transfer.
+- The upload refuses an NX-OS file whose name is not an image name: a renamed image, an EPLD image (`n9000-epld...img`) or a software maintenance update. The name and the model are checked again in Transfer and Activate.
+- The image library shows the release as the switch writes it (`10.6(2)`), and leaves **Model Pattern** empty. In the campaign's image map, use a part of the model as `show version` names it, for example `C93180YC`. A pattern such as `9300` does not match that model.
+- A campaign offers and uses NX-OS images for NX-OS switches only, and IOS-XE images for IOS-XE switches only. Images uploaded before Plexus told the two apart are corrected at the first start of this version.
+- The switch has to be in the inventory with one of the two device types above. An address typed into the campaign is taken as an IOS-XE switch.
 
 ### Steps and commands
 
@@ -821,7 +824,9 @@ There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPL
 
 If Plexus restarts during the reload, run **Activate** or **Verify** again. The state read before the install is stored, so the comparison is still made and nothing is installed twice. A switch that was upgraded outside Plexus has no such state: it shows **On target, not compared** and is not verified.
 
-**ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that.
+**ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that. An ISSU that fails partway makes the switch reload, and traffic stops.
+
+**Skip EPLD upgrade (NX-OS)** adds `skip-epld` to the command.
 
 ### Hold before commit on NX-OS
 
