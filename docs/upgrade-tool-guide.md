@@ -824,7 +824,7 @@ There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPL
 
 If Plexus restarts during the reload, run **Activate** or **Verify** again. The state read before the install is stored, so the comparison is still made and nothing is installed twice. A switch that was upgraded outside Plexus has no such state: it shows **On target, not compared** and is not verified.
 
-**ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that. An ISSU that fails partway makes the switch reload, and traffic stops.
+**ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), when `show boot` or `show feature` does not say whether they are on, and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that. An ISSU that fails partway makes the switch reload, and traffic stops.
 
 **Skip EPLD upgrade (NX-OS)** adds `skip-epld` to the command.
 

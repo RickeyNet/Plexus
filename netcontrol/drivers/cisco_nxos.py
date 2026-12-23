@@ -624,8 +624,15 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         # How the spanning tree and boot mode replies read is unconfirmed:
         # the operator sees them and the impact table decides.
         problems = []
-        if re.search(r"^\s*Boot POAP\s*:?\s*Enabled\b", outputs.get("show boot", ""), re.MULTILINE | re.IGNORECASE):
+        # "Boot POAP Disabled", once for the running boot and once for the next.
+        states = re.findall(
+            r"^[ \t]*Boot POAP\b[ \t:]*(\w*)", outputs.get("show boot") or "", re.MULTILINE | re.IGNORECASE
+        )
+        poap = {state.lower() for state in states}
+        if "enabled" in poap:
             problems.append("POAP is turned on for the next boot (boot poap enable)")
+        elif poap != {"disabled"}:
+            problems.append("show boot could not be read, so POAP may be on for the next boot")
         features = _feature_states(outputs.get("show feature", ""))
         if not features:
             problems.append("show feature could not be read, so onePK may be on")

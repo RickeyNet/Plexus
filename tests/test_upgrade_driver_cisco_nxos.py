@@ -552,7 +552,32 @@ def test_issu_is_ruled_out_by_poap_and_onepk():
         {"show boot": "Boot POAP Enabled\n", "show feature": _features(onep="enabled")}
     )
     assert len(problems) == 2 and "POAP" in problems[0] and "onePK" in problems[1]
-    assert "could not be read" in DRIVER.parse_issu_problems({})[0]
+    problems = DRIVER.parse_issu_problems({})
+    assert len(problems) == 2 and all("could not be read" in problem for problem in problems)
+
+
+_BOOT = (
+    "Current Boot Variables:\n\nsup-1\nNXOS variable = bootflash:/nxos64-cs.10.5.4.M.bin\nBoot POAP {now}\n\n"
+    "Boot Variables on next reload:\n\nsup-1\nNXOS variable = bootflash:/nxos64-cs.10.5.4.M.bin\nBoot POAP {next}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("reply", "says"),
+    [
+        (_BOOT.format(now="Disabled", next="Disabled"), ""),
+        (_BOOT.format(now="Disabled", next="Disabled").replace("\n", "\r\n"), ""),
+        (_BOOT.format(now="Disabled", next="Enabled"), "POAP is turned on"),
+        (_BOOT.format(now="Disabled", next="Pending"), "show boot could not be read"),
+        (_BOOT.format(now="Disabled", next=""), "show boot could not be read"),
+        ("", "show boot could not be read"),
+        ("Current Boot Variables:\n\nsup-1\nNXOS variable = bootflash:/lab.bin\n", "show boot could not be read"),
+        ("          ^\n% Invalid command at '^' marker.\n", "show boot could not be read"),
+    ],
+)
+def test_issu_needs_a_show_boot_that_says_poap_is_off(reply, says):
+    problems = DRIVER.parse_issu_problems({"show boot": reply, "show feature": _features()})
+    assert len(problems) == bool(says) and all(says in problem for problem in problems)
 
 
 @pytest.mark.parametrize(

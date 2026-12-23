@@ -106,6 +106,7 @@ class Switch:
             "show running-config all": "hostname lab-nx-01\nno shutdown\n",
             SAVE: "[########################################] 100%\nCopy complete.\n",
             "show feature": "Feature Name          Instance  State\nscpServer             1         enabled\n",
+            "show boot": "Current Boot Variables:\n\nsup-1\nBoot POAP Disabled\n",
             COMPATIBILITY: "Checking incompatible configuration(s):\n---------\nNo incompatible configurations\n",
             IMPACT: _impact(),
         }
@@ -818,6 +819,8 @@ async def test_a_rollback_cisco_does_not_support_is_refused(run: Run, switch: Sw
         ({"show feature": "vpc                   1         enabled\n"}, {}, "role of this switch could not be read"),
         ({f"{IMPACT} non-disruptive": _impact()}, {"issu": True}, "Turn the ISSU option off"),
         ({"show feature": "onep                  1         enabled\n"}, {"issu": True}, "onePK is on"),
+        ({"show boot": "Boot POAP Enabled\n"}, {"issu": True}, "POAP is turned on"),
+        ({"show boot": ""}, {"issu": True}, "show boot could not be read"),
     ],
 )
 async def test_nothing_is_installed_when_a_gate_says_no(run: Run, switch: Switch, change, options, reason) -> None:

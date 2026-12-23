@@ -1075,7 +1075,8 @@ class Driver:
 
     def parse_issu_problems(self, outputs: dict[str, str]) -> list[str]:
         """What in the replies of ``upgrade_issu_show_commands()`` rules an
-        in-service upgrade out."""
+        in-service upgrade out. A reply that decides and cannot be read is a
+        problem too."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_issu_problems()")
 
     def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
