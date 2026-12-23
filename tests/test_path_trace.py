@@ -2393,6 +2393,38 @@ def test_replies_to_a_directly_sent_request_are_not_traced_when_the_local_addres
             assert result["verdict"] == "unknown"
 
 
+def test_replies_to_a_request_sent_to_the_internet_directly_are_not_traced_to_the_vpn_address():
+    # Lee's rule sends 8.8.8.8 out of the device, never into Cato: the replies
+    # go to the public address his network gives him, not to his VPN address.
+    result = _cato_tracer().trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS)
+    assert _labels(result["request"]) == ["Lee Park", "Internet"]
+    assert result["request"]["verdict"] == "allowed", result["request"]["summary"]
+    [local] = [i for i in result["request"]["hops"][0]["items"] if i["where"] == "Local address"]
+    assert local["status"] == "info" and "the device's local address, not 10.88.0.14" in local["text"]
+    assert result["reply"]["hops"] == []
+    assert result["reply"]["summary"].startswith("Not traced: the request leaves with the device's local address")
+    assert result["reply"]["summary"].endswith("so where the replies go is not known.")
+    assert "10.88.0.14" not in result["reply"]["summary"] + result["asymmetric"]["text"]
+    assert result["asymmetric"]["status"] == "unknown"
+    assert (result["verdict"], result["summary"]) == ("allowed", result["request"]["summary"])
+
+    # The same for any device behind a public address, and a placed local address is named.
+    placed = {"ip": "10.0.10.77", "vlan": None, "org_ref": 1, "network_id": "BR"}
+    for placements, named in ((None, "local address and"), ({_USER: placed}, "local address 10.0.10.77 and")):
+        tracer = _behind_tracer(_behind_branch(default_direct=True), placements)
+        web = tracer.trace("10.41.0.5", "8.8.8.8", source_node=_USER)
+        assert _labels(web["request"]) == ["Kelechi", "Internet"] and web["reply"]["hops"] == []
+        assert named in web["reply"]["summary"] and "198.51.100.2" in web["reply"]["summary"]
+
+    # To a public address a firewall on the map holds, the request crosses the
+    # internet with an unknown public source: its rules never see 10.41.0.5.
+    held = tracer.trace("10.41.0.5", "198.51.100.2", source_node=_USER)["request"]
+    assert _labels(held) == ["Kelechi", "Internet", "Branch 01 MX"]
+    [crossing] = [i for i in held["hops"][1]["items"] if i["stage"] == "nat"]
+    assert crossing["text"].endswith("From here on the source is an unknown public address.")
+    assert all("10.41.0.5" not in i["text"] for h in held["hops"][1:] for i in h["items"])
+
+
 def test_the_demo_places_sam_behind_the_branch_he_connects_from():
     from netcontrol.integrations.meraki.normalize import build_snapshot as build_meraki_snapshot
     from netcontrol.integrations.meraki.sample import build_sample_raw as build_meraki_sample_raw

@@ -321,6 +321,11 @@ class _Walk:
     # ``source_text`` for the latter.
     source_unknown: bool = False
     source_text: str = ""
+    # The request left to the internet with the device's local address
+    # (``Tracer._direct_source``): the flow keeps the source it started
+    # with until it crosses the internet to a place on the map, where it is
+    # an unknown public address (``Tracer._internet``).
+    direct_source: bool = False
     # Where that local address was placed instead: the index of the hop the
     # walk goes on from, and that hop's node.
     placed_at: int | None = None
@@ -2642,6 +2647,33 @@ class Tracer:
         items.append(item(LINK, INFO, f"Link to {self.label(holder)}", text))
         return _Arrival(node=holder, first=True, prev=gid)
 
+    def _direct_source(self, gid: Any, walk: _Walk, ctx: _Hop, egress: dict | None) -> None:
+        """Step 5 of a request sent to the internet out of an interface into
+        a device's own network (``behind_ip``; a Cato user's Split Tunnel
+        rule sends it so): it leaves with the device's local address, and the
+        network it is in gives it a public one on hops that are not walked.
+        The replies go to that public address, never to the address the
+        trace started with (a VPN address, which only the tunnel carries), so
+        they are not traced. A source NAT of the hop itself that made the
+        source public is the address the replies go to: nothing is changed."""
+        behind = str((egress or {}).get("behind_ip") or "")
+        if not behind or _public(walk.flow.src):
+            return
+        owners = [g for g in self.ip_owner.get(behind, []) if g != gid]
+        placed = self._placement(gid, self._first_owner(owners), walk.flow) if owners else None
+        local = f"the device's local address{f' {show(placed[0])}' if placed else ''}"
+        through = f"the network behind {behind}"
+        text = (
+            f"The traffic leaves with {local}, not {show(walk.flow.src)}, and reaches the internet through "
+            f"{through}. The hops there are not walked, so the public address it crosses the internet with "
+            "is not known."
+        )
+        ctx.items.append(item(NAT, INFO, "Local address", text))
+        walk.source_unknown = walk.direct_source = True
+        walk.source_text = (
+            f"The request leaves with {local} and reaches the internet through {through}, on hops that are not walked"
+        )
+
     def _leave(
         self,
         at: _Arrival,
@@ -2679,6 +2711,8 @@ class Tracer:
             self._snat(gid, block, ctx, egress, out_kind, route, walk)
         if target.get("behind") and target.get("node") is not None:
             target = {**target, "arrival": self._local_source(gid, walk, ctx, target)}
+        elif target.get("internet") and not walk.reply:
+            self._direct_source(gid, walk, ctx, target.get("egress") or egress)
 
         # 6. A policy-based VPN on the egress interface. As on an ASA or FTD,
         # NAT comes first: the selectors see the translated source, which is
@@ -3633,13 +3667,18 @@ class Tracer:
                 walk.ended = True
                 return None
             cloud = self._cloud_of(target)
-            if cloud is not None and not walk.reply and not walk.source_unknown and not _public(flow.src):
+            direct = walk.direct_source and flow.src.prefixlen > 0
+            if not walk.reply and not _public(flow.src) and (direct or (cloud is not None and not walk.source_unknown)):
                 # No NAT on the way gave the private source a public address
-                # the trace knows: a cloud's filters never see the private one.
+                # the trace knows: a cloud's filters never see the private
+                # one, nor does any device on the map past the internet see
+                # the address a directly sent request started with.
                 why = (
                     f"The address the flow crosses the internet with is not known: no NAT on the way translated "
                     f"{show(flow.src)}, a private address"
                 )
+                if direct:
+                    why = f"The address the flow crosses the internet with is not known: {_sentence_item(walk.source_text)}"
                 items.append(
                     item(NAT, INFO, "Internet", f"{why}. From here on the source is an unknown public address.")
                 )

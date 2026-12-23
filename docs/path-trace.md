@@ -1382,7 +1382,15 @@ from (Cato's `remoteIP`), when it is a public one. The trace uses it this way:
   device on the map answers on the address, the trace ends at the user and
   the item names the address it looked for.
 - A public destination of the default route goes to the internet, as
-  before.
+  before. It leaves with the device's local address, and the network behind
+  that public address gives it a public one on hops the trace does not
+  walk. A *Local address* item on the user's hop says so. The replies go
+  to that public address, never to the user's VPN address, so they are not
+  traced and whether routing is asymmetric is *unknown*; the result is
+  the request's. When a cloud or a device on the map holds the public
+  destination, the request reaches it with an unknown public source (an
+  *Internet* item says so), so a rule set there that names a source
+  decides only part of the traffic.
 - The traffic leaves with the device's local address, which no Cato field
   holds. When the Meraki client table of the network of the appliance that
   answers on the public address lists the device, that address is used: the

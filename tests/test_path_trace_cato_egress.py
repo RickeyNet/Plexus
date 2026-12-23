@@ -285,6 +285,27 @@ def test_a_private_source_never_reaches_a_clouds_filters():
     assert group["status"] == "unknown" and "10.88.0.11, a private address, so whether" in group["text"]
 
 
+def test_a_request_sent_out_of_the_device_directly_reaches_a_clouds_filters_with_an_unknown_source():
+    """Lee's Split Tunnel rule sends the public SQL server's address out of
+    his device, never into Cato: at the cloud the source is an unknown public
+    address, never his VPN address, and the replies are not traced."""
+    lee = {"source_node": "meraki:3:cato:user:9004"}
+    result = _tracer().trace("10.88.0.14", _SQL, **lee, **_SQL_PORT)
+    request = result["request"]
+    assert request["hops"][0]["out"] == "Local network (direct)"
+    assert [h["label"] for h in request["hops"]][:2] == ["Lee Park", "Internet"]
+    crossing = _item(request, "nat", "Internet")
+    assert crossing["status"] == "info" and "the device's local address" in crossing["text"]
+    assert crossing["text"].endswith("From here on the source is an unknown public address.")
+    group = _item(request, "security_group", "Security groups of instance sql-public-1")
+    assert group["status"] == "unknown", group["text"]
+    assert request["verdict"] == "unknown" and result["verdict"] == "unknown", request["summary"]
+    assert result["reply"]["hops"] == [] and result["reply"]["summary"].startswith("Not traced: ")
+    assert result["asymmetric"]["status"] == "unknown"
+    past = [i["text"] for h in request["hops"][1:] for i in h["items"]]
+    assert all("10.88.0.14" not in text for text in past), past
+
+
 _MANAGER = "203.0.113.95"  # fw-manager-1, an invented firewall manager (10.232.1.20)
 _TYPED = "198.51.100.7"  # a public address typed as the source
 _ASHBURN = "192.0.2.101"  # the Cato sample's Ashburn allocated IP
