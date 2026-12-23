@@ -2144,6 +2144,37 @@ def test_cato_split_tunnel_note_names_a_user_file_and_an_unknown_action_and_coun
     assert "Direct 6 (Any user: not selected) and 2 more. Which rule" in text
 
 
+def test_cato_split_tunnel_note_skips_entries_that_are_no_rule_and_ranges_that_are_no_address():
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    def trace(*entries) -> dict:
+        # A stored snapshot is read as it is: put the list on the Cato Cloud's block directly.
+        snapshot = build_cato_snapshot(build_cato_sample_raw())
+        cloud = next(n for n in snapshot["nodes"] if n["id"] == CATO_CLOUD_NODE_ID)
+        cloud["forwarding"]["split_tunnel"] = list(entries)
+        tracer = _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
+        return tracer.trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+
+    junk = ["not a rule", None, 7, ["except"]]
+    unreadable = {"index": 1, "name": "Bad ranges", "mode": "except", "cidrs": ["not-a-cidr", None, "10.77.300.0/22"]}
+    mixed = {"index": 2, "name": "Mixed ranges", "mode": "except", "applies_to": "Any user"}
+    mixed["cidrs"] = ["nope", 12, "2001:db8::/32", "10.77.128.0/22"]
+    selected = {"index": 3, "mode": "only", "cidrs": ["bogus"], "unresolved": None}
+    no_ranges = {"index": 4, "name": "No ranges", "mode": "except", "cidrs": None}
+
+    result = trace(*junk, unreadable, mixed, selected, no_ranges)
+    assert _labels(result["request"])[0] == "Cato Cloud"
+    [(hop, status, text)] = _split_notes(result["request"])
+    assert (hop, status) == (0, "unknown")
+    # The readable range still counts; a rule with none left selects nothing, and excepts nothing.
+    assert "instead: Mixed ranges (Any user: an exception), Rule 3 (not selected). Which rule" in text
+    assert "Bad ranges" not in text and "No ranges" not in text
+
+    # Nothing in the list can apply: no note, and the trace still runs.
+    none = trace(*junk, unreadable, no_ranges)
+    assert _labels(none["request"])[0] == "Cato Cloud" and _split_notes(none["request"]) == []
+
+
 # ── A device behind a public address ─────────────────────────────────────────
 
 _USER = "meraki:2:cato:user:1"
