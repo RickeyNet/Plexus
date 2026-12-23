@@ -312,7 +312,9 @@ def test_global_access_list_follows_the_interface_ones():
     inside = next(i for i in config.interfaces if i.zone == "inside")
     merged = inside.access_groups["in"]
     assert merged == "IN, then global GLOBAL"
-    assert [e.dst_ports for e in config.access_lists[merged]] == ["22", "443"]
+    # Numbered on, so each rule has a number of its own: which line of the global list it is stays its name.
+    entries = [(e.sequence, e.name, e.dst_ports) for e in config.access_lists[merged]]
+    assert entries == [(1, "", "22"), (2, "GLOBAL line 1", "443")]
     glob = _policy(config, "Global ACL GLOBAL")
     assert (glob.kind, glob.default, glob.stateful) == ("acl", "deny", True)
     assert [(e.action, e.src_zones, e.dst_ports) for e in glob.entries] == [
@@ -388,6 +390,7 @@ def test_ftd_advanced_entries_match_by_ifc_and_flag_snort_rules():
     # An L7 rule is decided by Snort: a flow it matches is unknown.
     assert [(e.protocol, e.dst_ports) for e in (web_tcp, web_udp)] == [("tcp", "443"), ("udp", "443")]
     assert web_tcp.unresolved == ["FTD access control rule Inside_Web (conditions Snort decides)"]
+    assert [e.name for e in acl if e.opaque] == ["Inside_Web", "Inside_Web"]
     assert (default.action, default.unresolved, default.name) == ("deny", [], "DEFAULT ACTION RULE")
     glob = _policy(config, "Global ACL CSM_FW_ACL_")
     assert len(glob.entries) == len(acl) and glob.default == "deny"
@@ -533,6 +536,28 @@ def test_trace_through_an_asa():
     assert deny["where"] == SECURITY_LEVELS and "inter-interface" in deny["text"]
 
 
+def test_a_rule_whose_effect_is_not_read_leaves_the_flow_undecided():
+    # An FTD hands what an L7 rule matches to Snort, which reads the rules after it itself: whatever the
+    # rules Plexus reads do with the rest (here they allow it), that traffic is unknown.
+    allows = FTD_CONFIG.replace("advanced deny ip any any", "advanced permit ip any any")
+    allows = allows.replace("webvpn\n", "same-security-traffic permit inter-interface\nwebvpn\n")
+    node = {"id": 7, "label": "branch-ftd1", "ip": "10.10.0.1", "in_inventory": True, "device_type": "cisco_ftd"}
+    host = {"ip_address": "10.10.0.1", "device_type": "cisco_ftd"}
+    block = forwarding_for_host(host, [], None, [], config_backup={"config_text": allows})
+    tracer = _tracer({}, hosts={7: block}, extra_nodes=[node], subnets=subnets_for_host(node, block))
+    for port, verdict, said in ((443, "unknown", "(conditions Snort decides)"), (22, "allowed", "DEFAULT ACTION RULE")):
+        result = tracer.trace("10.10.0.20", "198.51.100.77", source_node=7, protocol="tcp", port=port)
+        assert result["request"]["verdict"] == verdict, result["summary"]
+        assert said in _item(result["request"]["hops"][0], "Global ACL CSM_FW_ACL_")["text"]
+
+    # A global access list the configuration does not define can say anything of what no interface's list decides.
+    missing = _asa_hosts(ASA_CONFIG + "access-group NOWHERE global\n")
+    result = missing.trace("10.2.0.20", "172.16.5.10", protocol="tcp", port=22)
+    assert result["verdict"] == "unknown"
+    item = _item(result["request"]["hops"][0], "Global ACL NOWHERE")
+    assert item["status"] == "unknown" and "access list NOWHERE (not in the configuration)" in item["text"]
+
+
 # ── Users ────────────────────────────────────────────────────────────────────
 
 # User object groups: a user is DOMAIN\name, a directory group DOMAIN\\name.
@@ -610,7 +635,7 @@ def test_trace_from_a_user_decides_the_user_argument():
     # Asked about no user: unknown, as it always was.
     verdict, status, text = _ssh_from(tracer)
     assert (verdict, status) == ("unknown", "unknown")
-    assert text.endswith("also matches on user EXAMPLE\\alice, which Plexus cannot evaluate.")
+    assert "also matches on user EXAMPLE\\alice, which Plexus cannot evaluate." in text
 
     # That user, with the domain or without it: allowed.
     for user in ("alice", "example\\Alice"):
@@ -622,9 +647,7 @@ def test_trace_from_a_user_decides_the_user_argument():
         assert (verdict, status) == ("blocked", "blocked")
     # The ASA knows no e-mail address: unknown.
     verdict, _status, text = _ssh_from(tracer, "alice@example.com")
-    assert verdict == "unknown" and text.endswith(
-        "it names user EXAMPLE\\alice, whose e-mail address is not collected."
-    )
+    assert verdict == "unknown" and "it names user EXAMPLE\\alice, whose e-mail address is not collected." in text
 
 
 def test_trace_from_a_user_decides_user_keywords_and_object_groups():
@@ -642,12 +665,14 @@ def test_trace_from_a_user_decides_user_keywords_and_object_groups():
     staff = _asa_hosts(_with_users("permit tcp object-group-user STAFF any any eq 2222"))
     assert _ssh_from(staff, "dave")[0] == "allowed"
     verdict, _status, text = _ssh_from(staff, "bob")
-    assert verdict == "unknown" and text.endswith(
-        "may match user bob: it names object-group-user STAFF, which holds user-group EXAMPLE\\Staff, "
-        "whose members are not collected."
+    assert (
+        verdict == "unknown"
+        and (
+            "may match user bob: it names object-group-user STAFF, which holds user-group EXAMPLE\\Staff, "
+            "whose members are not collected."
+        )
+        in text
     )
     group = _asa_hosts(_with_users(r"permit tcp user-group EXAMPLE\\Staff any any eq 2222"))
     verdict, _status, text = _ssh_from(group, "bob")
-    assert verdict == "unknown" and text.endswith(
-        "it names user-group EXAMPLE\\\\Staff, whose members are not collected."
-    )
+    assert verdict == "unknown" and "it names user-group EXAMPLE\\\\Staff, whose members are not collected." in text

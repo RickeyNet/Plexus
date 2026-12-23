@@ -17,8 +17,8 @@ Access list entries come out in the forwarding rule terms
 into those (an object or object group the configuration does not define,
 an FQDN object, a time range, an ICMP type, a user or security group, an
 FTD rule whose application or URL conditions Snort decides) is kept in the
-entry's ``unresolved`` list, so a flow it matches is unknown rather than
-decided. An address object that is only partly resolved matches any
+entry's ``unresolved`` list, so whether the entry applies to a flow stays
+open (for the FTD rule, what it does: ``opaque``). An address object that is only partly resolved matches any
 address, for the same reason. An entry's user argument (``user``,
 ``user-group``, ``object-group-user``) is also a condition beside its
 source address (the entry's ``src_users``): a trace from a user decides
@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from netcontrol.integrations.meraki.forwarding import ANY, INTERFACE, canonical, is_address, nat
@@ -553,13 +553,15 @@ def _ace(tokens: list[str], acl: _Acl, sequence: int, comment: str) -> list[AclE
         dst_ports, i = acl.ports(tokens, i)
     icmp = all(s.protocol.startswith("icmp") for s in services)
     enabled = acl.rest(tokens[i:], icmp)
-    name = ""
+    name, opaque = "", False
     rule = _FTD_RULE.search(comment)
     if rule:
         name = rule.group(2).strip()
         if rule.group(1) != "4" and tokens[0].lower() != "deny":
-            # LINA passes it to Snort, whose application, URL or user conditions decide.
+            # LINA passes it to Snort, which decides by application, URL or
+            # user, and may block it: the rule's own action is not here.
             acl.unresolved.append(f"FTD access control rule {name} (conditions Snort decides)")
+            opaque = True
     return [
         AclEntry(
             sequence,
@@ -576,6 +578,7 @@ def _ace(tokens: list[str], acl: _Acl, sequence: int, comment: str) -> list[AclE
             dst_zones=dst_zones,
             enabled=enabled,
             src_users=list(acl.users),
+            opaque=opaque,
         )
         for service in services
     ]
@@ -791,9 +794,16 @@ def _bind(reader: _Reader) -> set[str]:
             decided.add(nameif.lower())
         if direction == "in" and global_acl and name in config.access_lists:
             # The global entries follow the interface's own, then the implicit deny.
+            # They are numbered on: each line is a rule of its own.
             merged = f"{name}, then global {global_acl}"
-            config.access_lists[merged] = config.access_lists[name] + [
-                entry
+            own = config.access_lists[name]
+            last = max((entry.sequence or 0 for entry in own), default=0)
+            config.access_lists[merged] = own + [
+                replace(
+                    entry,
+                    sequence=last + (entry.sequence or 0),
+                    name=entry.name or f"{global_acl} line {entry.sequence}",
+                )
                 for entry in global_entries
                 if not entry.src_zones or nameif.lower() in {z.lower() for z in entry.src_zones}
             ]
@@ -813,7 +823,8 @@ def _bind(reader: _Reader) -> set[str]:
         if global_acl in config.access_lists:
             rules += global_entries
         else:
-            rules.append(AclEntry(None, "allow", unresolved=[f"access list {global_acl} (not in the configuration)"]))
+            missing = f"access list {global_acl} (not in the configuration)"
+            rules.append(AclEntry(None, "allow", unresolved=[missing], opaque=True))
         config.policies.append(ConfigPolicy(f"Global ACL {global_acl}", rules, kind="acl", default="deny"))
     return decided
 

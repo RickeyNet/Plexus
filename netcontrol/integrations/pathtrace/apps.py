@@ -33,7 +33,10 @@ user's VPN address); asked about a user (``user_key``), it decides it: the
 criteria are a rule's ``src_names``, alternatives to the addresses its
 other source objects list (``src_cidrs``), each carrying the ``keys`` its
 user or members are known by (id, name, e-mail), ``None`` for a users group
-whose members were not collected. ``identity_match`` decides one and
+whose members were not collected. A system group (Cato's ``All SDP Users``)
+has no member list: what is known of the user and of the connection decides
+it (``pathtrace.identity``, whose ``Who`` is the user of a flow; a plain
+name or e-mail is taken for one). ``identity_match`` decides one and
 ``source_cover`` the field.
 
 A firewall whose user field is a condition of its own, matched beside the
@@ -59,6 +62,17 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any
 
+from netcontrol.integrations.pathtrace.identity import (
+    SITE,
+    Members,
+    Who,
+    is_all_sites,
+    same_user,
+    system_group,
+    user_key,
+    who_of,
+)
+
 # How much of the flow a criterion covers: ``model.FULL``, ``PART`` and
 # ``NONE``. Not imported: ``meraki.forwarding``, which ``model`` reaches
 # through the AWS engine, imports this module.
@@ -83,9 +97,11 @@ ADDRESS = "address"
 OTHER = "other"
 # Who a flow is from (a rule's ``src_names`` or ``src_users``): a user, and
 # a users group, each decided by the ``keys`` its user or members are known
-# by.
+# by; a group the account has built in, decided by what it stands for
+# (``identity.system_group``).
 USER = "user"
 USERS_GROUP = "users_group"
+SYSTEM_GROUP = "system_group"
 # Who a flow is from, in a rule's ``src_users`` only: any user the firewall
 # knows by name (PAN-OS ``known-user``); only traffic it knows no user for
 # (``unknown``, ``pre-logon``), never a named user's; a name that may be a
@@ -154,26 +170,6 @@ def criterion(
     if why:
         found["why"] = why
     return found
-
-
-def user_key(name: Any) -> str:
-    """A user's name, e-mail or id as it is compared: trimmed, lower case."""
-    return str(name or "").strip().lower()
-
-
-def same_user(name: Any, user: Any) -> bool:
-    """Whether a rule's user ``name`` is ``user``: the same ``user_key``, or
-    the same name after a ``domain\\`` prefix only one of them carries
-    (``example\\alice`` is ``alice``; ``corp\\alice`` is not
-    ``example\\alice``)."""
-    named, asked = user_key(name), user_key(user)
-    if not named or not asked:
-        return False
-    if named == asked:
-        return True
-    named_domain, _, named_name = named.rpartition("\\")
-    asked_domain, _, asked_name = asked.rpartition("\\")
-    return bool(named_domain) != bool(asked_domain) and bool(named_name) and named_name == asked_name
 
 
 def directory_criterion(value: str, text: str, why: str = "") -> dict[str, Any]:
@@ -428,21 +424,32 @@ def any_of(results: Iterable[tuple[int, str, str]]) -> tuple[int, list[str], lis
 # ── Identities ──────────────────────────────────────────────────────────────
 
 
-def identity_match(item: dict, user: str) -> tuple[int, str]:
+def identity_match(item: dict, user: str | Who) -> tuple[int, str]:
     """Whether one criterion of a rule's source matches a flow from
-    ``user`` (``user_key``): ``(cover, reason)``, as ``match``. A user or a
-    users group matches when ``user`` is one of its ``keys`` (``same_user``:
+    ``user`` (a name or an e-mail, or all that is known of who the flow is
+    from): ``(cover, reason)``, as ``match``. A user or a users group matches
+    when ``user`` is one of its ``keys`` (``identity.Members``:
     ``example\\alice`` is ``alice``) and does not when it is not one; one
-    whose keys were not collected (a users group
-    whose members were not read), or a user whose e-mail address is not
-    known (``email_unknown``) asked about by an e-mail, may match. Any known
-    user (``known_user``) matches; traffic no user is known for
-    (``unknown_user``) is never a named user's. A name that may be a user
-    or a group (``user_or_group``) matches when it is the user
-    (``same_user``) and may match otherwise: never no, as a group it may
-    hold the user. Anything else a source names that Plexus cannot evaluate
-    (a host, a system group) may match too. A criterion's ``why`` words
-    the reason it may match."""
+    whose keys were not collected (a users group whose members were not
+    read), or a user whose e-mail address is not known (``email_unknown``)
+    asked about by an e-mail, may match, and so does one that is only some of
+    the users who share the name asked about. A system group is decided by
+    what it stands for (``identity.system_group``). Any known user
+    (``known_user``) matches; traffic no user is known for
+    (``unknown_user``) is never a named user's. A name that may be a user or
+    a group (``user_or_group``) matches when it is the user and may match
+    otherwise: never no, as a group it may hold the user. Anything else a
+    source names that Plexus cannot evaluate (a host) may match too. A
+    criterion's ``why`` words the reason it may match. What is decided is
+    kept with ``user`` (``Who.decided``)."""
+    who = who_of(user)
+    kept = who.decided.get(id(item))
+    if kept is None:
+        kept = who.decided[id(item)] = (item, _identity_match(item, who))
+    return kept[1]
+
+
+def _identity_match(item: dict, who: Who) -> tuple[int, str]:
     kind = str(item.get("kind") or "")
     text = criterion_text(item)
     why = str(item.get("why") or "")
@@ -450,8 +457,11 @@ def identity_match(item: dict, user: str) -> tuple[int, str]:
         return _FULL, ""
     if kind == UNKNOWN_USER:
         return _NONE, ""
+    if kind == SYSTEM_GROUP:
+        found, reason = system_group(item.get("value"), who)
+        return found, f"it names {text}, {reason}" if reason else ""
     if kind == USER_OR_GROUP:
-        if same_user(item.get("value"), user):
+        if _held([item.get("value")], who) is True:
             return _FULL, ""
         return _FULL, f"it names {text}, {why or 'which may be a group whose members are not collected'}"
     if kind not in (USER, USERS_GROUP):
@@ -460,14 +470,38 @@ def identity_match(item: dict, user: str) -> tuple[int, str]:
     if keys is None:
         missing = "whose members are not collected" if kind == USERS_GROUP else "who is not collected"
         return _FULL, f"it names {text}, {why or missing}"
-    if any(same_user(k, user) for k in keys):
+    held = _held(keys, who)
+    if held is None:
+        return _FULL, f"it names {text}, and {len(who.users)} users of the account are named {who.name}"
+    if held:
         return _FULL, ""
-    if item.get("email_unknown") and "@" in user:
+    if item.get("email_unknown") and who.known and all("@" in key for user_keys in who.users for key in user_keys):
         return _FULL, f"it names {text}, whose e-mail address is not collected"
     return _NONE, ""
 
 
-def source_cover(names: Any, user: str, addresses: int) -> tuple[int, list[str], list[str], set[str]]:
+def _held(keys: Iterable[Any], who: Who) -> bool | None:
+    """Whether the user is one of those the ``keys`` stand for; ``None``
+    when only some of the users who share the name asked about are."""
+    members = Members(keys)
+    found = [any(own in members for own in user) for user in who.users]
+    return None if any(found) and not all(found) else bool(found) and found[0]
+
+
+def decides_source(names: Any, who: Who) -> bool:
+    """Whether the criteria a rule's source names (its ``src_names``) are
+    decided for a flow from ``who`` (``source_cover``), rather than read as
+    the addresses they stand for now: when the user is known, and, for a
+    flow from a site, when they hold the group of every site, which such a
+    flow is from whoever sends it and whatever its address."""
+    if who.known or not isinstance(names, list):
+        return bool(names) and isinstance(names, list)
+    return who.origin == SITE and any(
+        isinstance(c, dict) and c.get("kind") == SYSTEM_GROUP and is_all_sites(c.get("value")) for c in names
+    )
+
+
+def source_cover(names: Any, user: str | Who, addresses: int) -> tuple[int, list[str], list[str], set[str]]:
     """How a rule's source covers a flow from ``user`` when it names users
     or users groups (``names``, its ``src_names``) beside addresses that
     cover the flow's source address by ``addresses`` (its ``src_cidrs``),
@@ -479,7 +513,7 @@ def source_cover(names: Any, user: str, addresses: int) -> tuple[int, list[str],
     return found, reasons, matched, consumed
 
 
-def users_cover(items: Any, user: str) -> tuple[int, list[str], list[str], set[str]]:
+def users_cover(items: Any, user: str | Who) -> tuple[int, list[str], list[str], set[str]]:
     """How a rule's user field (``items``, its ``src_users``), a condition
     the flow must meet beside its source addresses, covers a flow from
     ``user``: any of its criteria matches. ``(cover, reasons, matched,
@@ -489,11 +523,12 @@ def users_cover(items: Any, user: str) -> tuple[int, list[str], list[str], set[s
     return found, reasons, matched, consumed
 
 
-def _identities(items: Any, user: str) -> tuple[list[tuple[int, str, str]], set[str]]:
+def _identities(items: Any, user: str | Who) -> tuple[list[tuple[int, str, str]], set[str]]:
     """``identity_match`` of each criterion of ``items`` with its text, and
     the ``unresolved`` entries they stand for."""
+    who = who_of(user)
     criteria = [c for c in items or [] if isinstance(c, dict)]
-    results = [(*identity_match(c, user), criterion_text(c)) for c in criteria]
+    results = [(*identity_match(c, who), criterion_text(c)) for c in criteria]
     return results, {str(c.get("text") or "") for c in criteria}
 
 
@@ -678,17 +713,20 @@ __all__ = [
     "KNOWN_USER",
     "MAX_LENGTH",
     "OTHER",
+    "SYSTEM_GROUP",
     "UNKNOWN_USER",
     "USER",
     "USERS_GROUP",
     "USER_OR_GROUP",
     "WILDCARD",
     "Target",
+    "Who",
     "all_groups",
     "any_of",
     "catalog_entry",
     "catalog_of",
     "criterion",
+    "decides_source",
     "directory_criterion",
     "group_criteria",
     "host",

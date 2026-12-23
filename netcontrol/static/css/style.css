@@ -6594,7 +6594,8 @@ code {
 .menu-item[role="menuitemcheckbox"] { flex-direction: row; align-items: center; }
 .menu-item:hover,
 .menu-item:focus { background: var(--bg-secondary); outline: none; }
-.menu-item:focus-visible {
+.menu-item:focus-visible,
+.menu-item[aria-selected="true"] {
     background: var(--primary-soft-strong);
     outline: 2px solid var(--primary);
     outline-offset: -2px;
