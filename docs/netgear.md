@@ -99,6 +99,24 @@ anything that needs a session (a configuration capture or restore, a show
 command, a playbook) is refused with a message saying the device has no
 command line.
 
+## State captures
+
+A state capture of a managed switch reads its routes, OSPF neighbors,
+interfaces, MAC and ARP counts, spanning tree (root, port role and state;
+per VLAN as well under per-VLAN spanning tree), trunks, LAGs, stack units,
+power modules and fans, CDP (ISDP) and LLDP neighbors, VRRP groups, VLANs,
+PoE ports and err-disabled ports. Temperatures, fan speeds, watts, timers
+and costs are left out. A command the switch rejects is skipped, and an area
+with no command accepted is not compared (a switch that is not a stack or
+has no VRRP, for one).
+
+- Modules are not read, and BGP peers are not compared.
+- Trunks are the ports `show interfaces switchport trunk` lists, with their
+  native VLAN and allowed list; the active and forwarding VLANs are not read.
+- The layouts come from the M4250 / M4350 and M4300 CLI manuals and have not
+  been checked against a switch. The manuals show no sample of
+  `show port-channel brief`, and do not list `show vlan brief`.
+
 ## Software advisories
 
 Netgear publishes security advisories as web pages, with no version-matched
