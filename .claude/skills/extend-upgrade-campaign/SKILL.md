@@ -27,13 +27,13 @@ A mistake here reloads a real switch. Refuse, never guess.
    reloads; `_epld_pair_gate`).
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
-   skips; `driver.implements("<method>")` picks a platform's path.
-   A parser returns empty on unknown text.
+   skips; `driver.implements(...)` picks a path after
+   `_package_driver` (Junos). If unsure, parse to empty.
 3. A gate reads through `_read_upgrade_show` and runs before any config,
    install or reload command. An unreadable reply logs "skipped ... - continuing";
    only a positive bad reading blocks. A new gate in doubt refuses.
 4. Overrides: `allow_degraded_chassis` lifts a cold standby and module
-   problems, never with ISSU. `skip_health_check` skips only the Prestage
+   problems, not with ISSU. `skip_health_check` skips only the Prestage
    health check. Nothing lifts `_boot_vars_gate`. After the reload
    `_post_reload_chassis_gate` withholds `install commit` until the chassis is whole.
    `_finish_on_target` compares first.

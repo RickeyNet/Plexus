@@ -20,6 +20,7 @@
   - [Detailed Technical Drawings](#detailed-technical-drawings)
 - [Appendices](#appendices)
 - [Cisco NX-OS](#cisco-nx-os)
+- [Juniper Junos](#juniper-junos)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -445,6 +446,8 @@ An Arista EOS switch is read on the same areas, where stack and redundancy means
 
 On Cisco IOS-XR (`cisco_xr`) the areas compared are bundles (as Port-channels: a bundle that was Up is not, or a member that was Active is not), Modules (the nodes of `show platform`: one that was running is not, or is gone), Stack and redundancy (a standby node that was ready is not, or is gone), Power supplies and fans, CDP and LLDP neighbors, and HSRP and VRRP. A router has no MAC table, spanning tree, trunks, VLANs, PoE or err-disabled reading.
 
+Juniper Junos devices are read on the same areas, except err-disabled ports, which Junos has no table for: port-channels are the members of each `ae` interface, the stack is the Virtual Chassis, modules are the FPC slots, neighbors come from LLDP only and first-hop redundancy from VRRP only.
+
 For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
 
 ### Step 4. Verify each switch
@@ -679,6 +682,10 @@ Plexus reads what a device type can do from its driver. In the campaign form, a 
 
 NX-OS switches use the same campaigns with other commands and checks, and have no **Commit**. See [Cisco NX-OS](#cisco-nx-os).
 
+#### Juniper Junos devices
+
+Prestage, Transfer, Check status, Activate and Verify run on Juniper Junos devices (`juniper_junos`), with their own commands, checks and refusals. There is no Commit, and rollback is by hand. See [Juniper Junos](#juniper-junos) before you add one to a campaign.
+
 #### Shared credentials and confirmed addresses
 
 When a campaign runs with the site-wide service credential or the app-wide default credential, the tool signs in to an inventory device only when the host's address is one an admin set or confirmed. It decides this from the host as stored in inventory when each device's turn comes in a phase: Prestage, Transfer, Activate (also a scheduled one, and one resumed after a server restart), Verify, Check status, and the APC UPS phases. Running the campaign as an admin does not confirm anything.
@@ -704,6 +711,11 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "Running ..., but the chassis is not healthy: ..." (Verify upgrade) | The version is right but a module is not `ok` or runs another version, or the standby is not STANDBY HOT | Same checks as above. Run **Verify upgrade** again once the chassis is whole |
 | "Switch unreachable after reboot: no SSH within N minutes. Do not power cycle it ..." | The switch did not answer SSH in the wait window. It may still be booting or upgrading firmware | Do not power cycle. Check the console (Roll Back / Backout, Scenario 3). When it is back, run **Verify upgrade**, then `install commit` if the tool did not get to it |
 | "Insufficient flash space on flash: ..." or "Not enough free space on the standby ..." | Less than 2.2 times the image size is free (1.1 when the image is already there), on the active or on the standby supervisor's flash | Run Prestage (`install remove inactive`) and delete old images. On the standby: `dir stby-bootflash:` and `delete` what is not needed |
+| "Not enough free space for /var/tmp/ ..." or "The free space for /var/tmp/ ... could not be read" (Junos) | Less than 2.2 times the package size is free (1.1 when the package is already there) on the device or a Virtual Chassis member | Run Prestage, delete old files in `/var/tmp`, check `show system storage` and run Transfer again |
+| "The device did not accept the package: ..." (Junos) | `request system software validate` found a problem; the message is the device's own | Correct the configuration or pick the right image, then run Transfer again. The package is not copied again |
+| "The install command ended but the device did not go offline ..." (Activate, Junos) | The device finished the install command without reloading, so it still runs the old release | Read the device's output in the device log, correct what it names and run Activate again |
+| "The device runs the target ..., but its state was not compared ..." (Junos) | The upgrade was cut off and no state from before Activate is stored | Check the device by hand. Plexus does not mark it verified |
+| "An Activate of this device was cut off and may still be installing ..." (Prestage, Transfer, Check status, Verify, Junos) | Plexus restarted or the run was cancelled, and the device still runs the old release | Wait for the reload and run Verify again, or run Activate, which waits by itself |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |
@@ -942,6 +954,134 @@ Plexus knows only the release steps listed above. For every other step the switc
 
 - A switch in ACI mode is not recognised as one. Do not add it to a campaign.
 - Fabric extenders have no step of their own.
+
+## Juniper Junos
+
+The same campaigns upgrade Junos devices: EX and QFX switches, standalone or as a Virtual Chassis, MX and other routers with one routing engine, and SRX firewalls that are not in a chassis cluster. The device must be in the inventory with device type `juniper_junos`; an address typed into the campaign is treated as a Cisco switch. Scheduling, approval, cancel and the live log work as they do for Cisco switches.
+
+Prestage, Transfer, **Check status**, Activate and Verify are supported.
+
+The command output Plexus reads comes from vendor documentation and has not been checked on every platform and release. Upgrade one device of each model first. A refusal check, release, free space or MD5 that cannot be read stops the device.
+
+### Junos prerequisites
+
+- An account that can run the `request system` commands below, read the whole configuration, and open a shell: the copy needs one.
+- No graceful switchover (GRES), nonstop routing or nonstop bridging in the configuration. Plexus never removes them; take them out before the upgrade and put them back afterwards.
+- Nobody else's work open on the device. Plexus cannot see uncommitted configuration edits, a pending `commit confirmed` or a package someone else has added, and a reload can discard or apply them.
+
+### Junos image names
+
+Upload the vendor's `.tgz` file in **Images** with its original name. The upload fills in **Version** from the name, but not **Model Pattern**. The upgrade needs neither: it reads the release from the file name and picks the image from the campaign's image map, where the pattern is part of the model `show version` prints (for example `EX4300`).
+
+| Package name starts with | Accepted for |
+|---|---|
+| `junos-install` | Every supported family. When the name carries a family (`-ex-`, `-qfx-`, `-mx-`, `-srx-`, `-srxsme-`), it must be the device's; EX4600-series models also take a QFX package |
+| `jinstall` | QFX, MX and other routers. EX switches need a name that carries `-ex-`, such as `jinstall-ex-...` |
+| `junos-srxsme` | SRX |
+
+The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2-S4.11` or `15.1X49-D75.5`. For example, `junos-install-ex-x86-64-23.4R2.13.tgz` gives `23.4R2.13`. Releases are compared whole: a device on `23.4R2-S4.11` is not on `23.4R2.13`.
+
+### Junos steps and commands
+
+| Step | What it does | Commands that change the device |
+|---|---|---|
+| Prestage | Checks what is refused, then CPU, memory, line cards, power supplies, fans and major alarms, and backs up the configuration. Lists the files a storage cleanup would delete (`request system storage cleanup dry-run`, which also rotates logs), writes them in the device log and deletes them | `request system storage cleanup no-confirm` |
+| Transfer | Checks what is refused and the free space (`show system storage`), copies the package to `/var/tmp/` with SCP, compares its MD5 (`file checksum md5 /var/tmp/<package>`) with the server copy, and has the device check its configuration against it (`request system software validate /var/tmp/<package>`). Installs nothing | The copy itself |
+| Check status | Reads the release and what is refused, and compares the MD5 of the package on the device with the server copy | None |
+| Activate (**outage**) | Checks what is refused, the package and its MD5, line cards, power supplies, fans and major alarms. Stores the state and the configuration. Then installs and reloads in one command, waits for SSH, and compares the device with what was there before | `request system software add /var/tmp/<package> reboot` |
+| Verify | Reads the release, the members, the chassis and the alarms. When an Activate was cut off or failed after the reload, compares the state as Activate does | None |
+
+**Prestage**
+
+- CPU over 80% or memory over 90% fails the health check. **Skip health check** skips only the health check, never the refusals.
+- The cleanup is skipped with a warning when the list cannot be read, when it holds the target package or anything in `/var/sw/pkg` (which a rollback needs), when no image matches the model, and on releases before 17.3R1.
+- A campaign created through the API can set the option `copy_to_alternate`. Prestage then copies the running release to the alternate partition of an EX switch with `request system snapshot slice alternate`, over what is there. A copy that fails fails the device. Other families and the EX4650 skip it with a warning, and so does a device that already runs the target release, so the old release stays there. It is off by default and has no control in the campaign form.
+
+**Transfer**
+
+- The campaign's flash destination is not used; packages go to `/var/tmp/` only.
+- It needs 2.2 times the package size free, or 1.1 times when the package is already there.
+- A package that is already there with the right MD5 is not copied again.
+
+**Check status**
+
+| What the device shows | Result |
+|---|---|
+| The target release on every member, and no Activate run here is still to be verified | Every step is marked done |
+| The target release after an Activate that was not verified | Transfer is marked done. The device is not marked upgraded: run **Verify** |
+| The target release, but not on every Virtual Chassis member | Transfer is marked failed and the message names what is missing |
+| The old release, and a cut-off Activate may still be installing | The checkmark is kept and the message says so |
+| Something that is [refused](#what-is-refused-on-junos) | Transfer is marked failed with the reason |
+| The package with the right MD5, after a Transfer that finished | Transfer is marked done, ready to activate |
+| The package with the right MD5, but Transfer did not finish | Transfer is left pending. Run it to have the device check its configuration; the package is not copied again |
+| The package with another MD5 | Transfer is marked failed. Run it again |
+| No package | Transfer is left pending |
+
+Major alarms and bad power supplies, fans or line cards are warnings here. Activate decides on them.
+
+**Activate**
+
+- **Allow a degraded chassis** accepts a bad line card, power supply, fan or major alarm that is there before the reload. It lifts none of the refusals.
+- No question the device asks is ever answered. The device fails instead, and the session is closed.
+- Plexus waits up to 30 minutes for SSH after the reload, 45 for a Virtual Chassis. Do not power cycle a slow device.
+- The device passes when it runs exactly the target release, no line card, supply or fan is newly bad, there is no new major alarm, and its state matches the one from before (see [State checks around the upgrade](#state-checks-around-the-upgrade)). The chassis has 20 minutes to settle, 30 for a Virtual Chassis, and the state 5 more.
+
+**When the configuration check is left out.** The vendor's procedure does not allow it for these moves. Transfer skips `request system software validate`, and Transfer and Activate log a warning.
+
+| Move | Command Activate sends |
+|---|---|
+| From a release before 21.2R1 to 21.2R1 or later | `request system software add /var/tmp/<package> no-validate reboot` |
+| SRX300, SRX320, SRX340, SRX345 or SRX380 to 24.4R1, from 23.4R2-S3 or 24.2R2 with the `junos-install-srxsme` package | `request system software add /var/tmp/<package> no-copy no-validate reboot` |
+
+**When Activate is cut off.** If Plexus restarts or the run is cancelled during Activate, run Activate again:
+
+- On the target release, the device is compared with the state stored before the upgrade. It is not installed again. With no stored state it fails with "its state was not compared", and you check it by hand.
+- On the old release, the install may still be running. Plexus waits until 30 minutes after it was sent (45 for a Virtual Chassis, or when no state was stored) before it sends anything.
+
+Until that time has passed, Prestage and Transfer fail with "may still be installing" and change nothing on the device. Running them does not start the wait again.
+
+### Hold before commit on Junos
+
+There is nothing to hold. A Junos device runs the release it booted, so there is no software commit, no auto-abort timer and no **Commit** button. With **Hold before commit** on, Activate logs "This platform commits during the activate; there is nothing to hold" and finishes as usual. The Junos commands `commit` and `commit confirmed` act on the configuration, not on the software.
+
+A failed comparison therefore fails the device, and no override reason can accept it. The device stays **failed** until **Verify**, or Activate again, finds its state back. Neither installs the release a second time.
+
+### Junos rollback
+
+Plexus never sends a rollback. The failure message gives the steps for the device:
+
+1. `request system software rollback` returns to the package installed before this one. On an EX4200 Virtual Chassis, add `all-members`.
+2. `request system reboot` makes it take effect. This is a second outage.
+3. If Prestage copied the old release to the alternate partition and the switch cannot run its current one, `request system reboot slice alternate` boots the copy.
+
+SRX300-series firewalls cannot roll back from 24.4R1 or later this way. Install the older package by hand as a downgrade.
+
+### Junos stacks and HA pairs
+
+| Setup | Supported |
+|---|---|
+| EX or QFX Virtual Chassis | Yes, without GRES, nonstop routing or nonstop bridging. One install is sent to the primary and **every member reloads together**, so the whole stack is off the network |
+| Two routing engines | No. Use the vendor's dual-engine procedure |
+| SRX chassis cluster | No |
+| MX Virtual Chassis, QFabric, Junos Fusion | No |
+
+On a Virtual Chassis, every member must be present before each step and needs the free space on its own. After the reload every member must be present again and show the target release. Prestage cleans the primary member only.
+
+### What is refused on Junos
+
+Prestage, Transfer and Activate check these before they change anything. No campaign option lifts them:
+
+- GRES, nonstop routing or nonstop bridging in the configuration, also inside a configuration group. A deactivated line does not count.
+- Two routing engines, an SRX chassis cluster, a Virtual Chassis of anything but EX or QFX, QFabric and Junos Fusion.
+- A Virtual Chassis member that is not present.
+- Junos OS Evolved, and VM host platforms and packages.
+- The **ISSU** option: in-service upgrades are not supported.
+- A downgrade, or two releases Plexus cannot put in order.
+- A package that does not fit the model, or whose name gives no single release.
+- An SRX300-series firewall going from a release before 24.4R1 to one after it, or to 24.4R1 from anything but 23.4R2-S3 or 24.2R2.
+- A device whose model, release, configuration, routing engines, Virtual Chassis or (on SRX) cluster state cannot be read.
+
+For the messages and what to do about them, see [Troubleshooting](#appendix-e-troubleshooting).
 
 ---
 

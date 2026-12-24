@@ -35,6 +35,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
 from netcontrol.drivers.base import vlan_csv
 from netcontrol.drivers.cisco_xe import parse_stack_members
+from netcontrol.drivers.juniper_junos import (
+    MEMBER_PRESENT,
+    chassis_environment,
+    fpc_states,
+    virtual_chassis_members,
+)
 from netcontrol.drivers.nxos_tables import nxos_environment, nxos_modules, nxos_stack
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.integrations.pathtrace.inventory import parse_route_table
@@ -839,6 +845,237 @@ def _err_disabled(text: str) -> dict[str, str]:
     """The ports of ``show interfaces status err-disabled`` (EOS:
     ``errdisabled``) and why."""
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
+
+
+# ── Junos tables ─────────────────────────────────────────────────────────────
+#
+# Junos prints every table above in its own layout, so none of the readers above
+# reads it. Where a value is compared by the same loss rule it keeps the same
+# shape (spanning tree, trunks, neighbors, VRRP, PoE).
+
+_JUNOS_BRIDGE = re.compile(r"^STP bridge parameters(?:\s+for\s+(?P<instance>.+?))?\s*$", re.IGNORECASE)
+_JUNOS_PORTS = re.compile(r"^Spanning tree interface parameters\s+for\s+(?P<instance>.+?)\s*$", re.IGNORECASE)
+_JUNOS_FIELD = re.compile(r"^\s*(?P<key>[A-Za-z][A-Za-z ]*?)\s*:\s*(?P<value>\S+)")
+_JUNOS_BRIDGE_ID = re.compile(r"^(?P<prio>\d+)\.(?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})$", re.IGNORECASE)
+_JUNOS_STP_PORT = re.compile(
+    r"^(?P<name>[a-z]+-?\d\S*)\s+\d+:\d+\s.*\s(?P<state>FWD|BLK|LRN|LIS|DIS)\s+(?P<role>ROOT|DESG|ALT|BKUP|MSTR|DIS)\b"
+)
+
+
+def _junos_instance(name: str | None) -> str:
+    """One name for a spanning-tree instance in both commands: ``instance 0``
+    and an RSTP bridge (which names none) are ``CIST``."""
+    words = (name or "CIST").split()
+    if words[0].lower() == "instance":
+        return "CIST" if words[-1] == "0" else f"MSTI {words[-1]}"
+    return " ".join((words[0].upper(), *words[1:]))
+
+
+def _junos_stp(text: str) -> dict[str, str]:
+    """The root of each instance (``show spanning-tree bridge``) and the role
+    and state of each port (``show spanning-tree interface``). Costs, port
+    IDs and timers are left out."""
+    items: dict[str, str] = {}
+    roots: dict[str, list[str]] = {}  # instance -> [root ID, root port]
+    bridge = ports = routing = ""
+    for line in text.splitlines():
+        heading = _JUNOS_BRIDGE.match(line.strip())
+        if heading:
+            bridge = routing + _junos_instance(heading["instance"])
+            continue
+        heading = _JUNOS_PORTS.match(line.strip())
+        if heading:
+            ports, bridge = _junos_instance(heading["instance"]), ""
+            continue
+        field = _JUNOS_FIELD.match(line)
+        if field:
+            key, value = field["key"].lower(), field["value"]
+            if key == "routing instance name":
+                routing = "" if value.upper() == "GLOBAL" else f"{value} "
+                bridge = routing + "CIST" if bridge else ""
+            elif bridge and key in ("root id", "msti regional root") and (found := _JUNOS_BRIDGE_ID.match(value)):
+                roots.setdefault(bridge, ["", "-"])[0] = f"{found['prio']} {found['mac'].lower()}"
+            elif bridge and key == "root port":
+                roots.setdefault(bridge, ["", "-"])[1] = value
+            continue
+        port = _JUNOS_STP_PORT.match(line)
+        if port and ports:
+            items[f"{ports} {port['name']}"] = f"{port['role'].capitalize()} {port['state']}"
+    items.update({f"{name} root": f"{root} via {via}" for name, (root, via) in roots.items() if root})
+    return items
+
+
+# A member VLAN on its own line or after the port: name, tag, then on the newer
+# layout the MAC limit and STP state, on the older one the tagging and blocking.
+# Both are read from the start of the row: a name may end in digits or be all
+# digits, and the tag is the whole column after it.
+_JUNOS_ELS_MEMBER = re.compile(
+    r"^\s*(?:[a-z]+-?[\d/:]*\d\.\d+\s+)?\S+\s+(?P<tag>\d+)\s+\d+\s+(?:\d+\s+)?"
+    r"(?P<state>Forwarding|Discarding|Learning|Blocking)\b"
+)
+_JUNOS_MEMBER = re.compile(
+    r"^\s*(?:[a-z]+-?[\d/:]*\d\.\d+\s+(?:up|down)\s+)?\S+\s+(?P<tag>\d+)\s+(?P<tagging>tagged|untagged)\s+"
+    r"(?P<state>\S.*?)\s*$"
+)
+_JUNOS_LOGICAL = re.compile(r"^(?P<name>[a-z]+-?[\d/:]*\d\.\d+)\b")
+
+
+def _junos_trunks(text: str) -> dict[str, str]:
+    """The tagged ports of ``show ethernet-switching interfaces``: their VLANs
+    and the ones forwarding, spelled as the IOS trunk value is so that one
+    loss rule reads both. An untagged VLAN of such a port is its native one."""
+    ports: dict[str, dict[str, Any]] = {}
+    port = ""
+    for line in text.splitlines():
+        named = _JUNOS_LOGICAL.match(line)
+        if named:
+            port = named["name"]
+            ports.setdefault(port, {"tagged": False, "native": "none", "all": [], "fwd": []})
+        elif not line[:1].isspace():
+            port = ""
+        if not port:
+            continue
+        entry = ports[port]
+        words = line.split()
+        if words and words[-1] == "tagged":
+            entry["tagged"] = True
+        newer = _JUNOS_ELS_MEMBER.match(line)
+        older = None if newer else _JUNOS_MEMBER.match(line)
+        if newer:
+            tag, forwarding = newer["tag"], newer["state"] == "Forwarding"
+            untagged = words[-1] == "untagged"
+        elif older:
+            tag, forwarding = older["tag"], older["state"] == "unblocked"
+            untagged = older["tagging"] == "untagged"
+            entry["tagged"] = entry["tagged"] or not untagged
+        else:
+            continue
+        entry["all"].append(tag)
+        if forwarding:
+            entry["fwd"].append(tag)
+        if untagged:
+            entry["native"] = tag
+    items: dict[str, str] = {}
+    for name, entry in ports.items():
+        if entry["tagged"]:
+            vlans = _vlan_ranges(",".join(entry["all"]))
+            items[name] = (
+                f"trunk trunking native {entry['native']} allowed {vlans} active {vlans}"
+                f" fwd {_vlan_ranges(','.join(entry['fwd']))}"
+            )
+    return items
+
+
+_JUNOS_AE = re.compile(r"^\s*Aggregated interface:\s*(?P<name>ae\d+)", re.IGNORECASE)
+_JUNOS_MUX = re.compile(
+    r"^\s+(?P<member>[a-z]+-\d+/\d+/\d+(?::\d+)?)\s.*?\s"
+    r"(?P<mux>Collecting distributing|Collecting|Distributing|Attached|Waiting|Detached)\s*$"
+)
+_JUNOS_BUNDLED = "Collecting distributing"
+_JUNOS_JOINING = ("Waiting", "Attached", "Collecting")  # mux states on the way to bundled
+
+
+def _junos_port_channels(text: str) -> dict[str, str]:
+    """Each member of each ``ae`` interface of ``show lacp interfaces`` and its
+    LACP mux state. The flag table and the protocol timers are left out."""
+    items: dict[str, str] = {}
+    bundle = ""
+    for line in text.splitlines():
+        named = _JUNOS_AE.match(line)
+        if named:
+            bundle = named["name"]
+            continue
+        member = _JUNOS_MUX.match(line)
+        if member and bundle:
+            items[f"{bundle} {member['member']}"] = member["mux"]
+    return items
+
+
+def _junos_lldp(text: str) -> dict[str, str]:
+    """The neighbor's system name (its chassis ID when it sends none) and port
+    for each local port of ``show lldp neighbors``."""
+    found: dict[str, list[str]] = {}
+    before_chassis = 0  # columns before the chassis ID; 0 until the header
+    for line in text.splitlines():
+        columns = re.split(r"\s{2,}", line.strip())
+        if columns[0] == "Local Interface":
+            before_chassis = 2 if "Parent Interface" in columns else 1
+            continue
+        if not before_chassis or len(columns) < before_chassis + 2:
+            continue
+        chassis, port, *name = columns[before_chassis:]
+        device = name[0].split(".")[0] if name else chassis
+        found.setdefault(f"lldp {columns[0]}", []).append(f"{device.lower()} {port}")
+    return {key: ", ".join(sorted(values)) for key, values in found.items()}
+
+
+_JUNOS_VRRP = re.compile(r"^(?P<iface>\S+)\s+(?:up|down)\s+(?P<group>\d+)\s+(?P<state>[a-z]+)\b", re.IGNORECASE)
+_JUNOS_VIP = re.compile(r"(?:^|\s)vip\s+(?P<ip>\S+)\s*$")
+
+
+def _junos_vrrp(text: str) -> dict[str, str]:
+    """The groups of ``show vrrp summary``: state and virtual addresses (each
+    on a ``vip`` line of its own). The local address is left out."""
+    groups: dict[str, tuple[str, list[str]]] = {}
+    current = ""
+    for line in text.splitlines():
+        found = _JUNOS_VRRP.match(line)
+        if found:
+            current = f"vrrp {found['iface']} {found['group']}"
+            groups[current] = (found["state"].capitalize(), [])
+        vip = _JUNOS_VIP.search(line)
+        if vip and current and _address(vip["ip"]):
+            groups[current][1].append(_address(vip["ip"]))
+    return {name: f"{state} {','.join(sorted(vips)) or '-'}" for name, (state, vips) in groups.items()}
+
+
+def _junos_vlans(text: str) -> dict[str, str]:
+    """The VLANs of ``show vlans``: tag (the name when it has none) -> name.
+    The newer layout starts a line with the routing instance. The member
+    interfaces, on indented lines, are left out."""
+    items: dict[str, str] = {}
+    layout = ""
+    for line in text.splitlines():
+        words = line.split()
+        if not words or line[0].isspace():
+            continue
+        if line.startswith("Routing instance"):
+            layout = "instance"
+        elif words[:2] == ["Name", "Tag"]:
+            layout = "name"
+        elif layout:
+            instance = words.pop(0) if layout == "instance" else "default-switch"
+            if not words:
+                continue
+            name = words[0]
+            tag = words[1] if len(words) > 1 and words[1].isdigit() else name
+            items[tag if instance == "default-switch" else f"{tag} ({instance})"] = name
+    return items
+
+
+_JUNOS_POE_ROW = re.compile(
+    r"^(?P<port>[a-z]+-\d+/\d+/\d+)\s+(?:Enabled|Disabled)\s+(?P<oper>\S+)\s+.*\s(?P<class>\S+)\s*$"
+)
+
+
+def _junos_poe(text: str) -> dict[str, str]:
+    """The ports of ``show poe interface``: operating status and class."""
+    rows = (_JUNOS_POE_ROW.match(line) for line in text.splitlines())
+    return {m["port"]: f"{m['oper'].lower()} {m['class'].lower()}" for m in rows if m}
+
+
+_JUNOS_READERS: dict[str, Callable[[str], dict[str, str] | None]] = {
+    "stp": _junos_stp,
+    "trunks": _junos_trunks,
+    "port_channels": _junos_port_channels,
+    "modules": fpc_states,
+    "stack": virtual_chassis_members,
+    "environment": chassis_environment,
+    "cdp_lldp": _junos_lldp,
+    "fhrp": _junos_vrrp,
+    "vlans": _junos_vlans,
+    "poe": _junos_poe,
+}
 
 
 # ── Arista EOS ───────────────────────────────────────────────────────────────
@@ -1809,6 +2046,7 @@ _PLATFORM_READERS: dict[str, dict[str, _Reader]] = {
         "stack": _xr_redundancy,
         "environment": _xr_environment,
     },
+    "juniper_junos": _JUNOS_READERS,
     "cisco_nxos": _NXOS_READERS,
     "cisco_nxos_ssh": _NXOS_READERS,
 }
@@ -1888,7 +2126,10 @@ _BUNDLED = ("P", "Active")
 def _channel_worse(before: str, after: str | None) -> bool:
     """A channel that was up and is not, or a member that was bundled
     (``P``; ``Active`` on IOS-XR) and is now neither bundled nor still
-    joining (``w``)."""
+    joining (``w``). A Junos value is one member's state, judged the same
+    way (``_JUNOS_JOINING``)."""
+    if before in (_JUNOS_BUNDLED, "Collecting", "Distributing", "Attached", "Waiting", "Detached"):
+        return before == _JUNOS_BUNDLED and after not in (_JUNOS_BUNDLED, *_JUNOS_JOINING)
     if after is None:
         return True
     old, new = before.split(), after.split()
@@ -1905,7 +2146,9 @@ def _module_healthy(value: str) -> bool:
     or ``Provisioned`` on an in-chassis standby supervisor; on NX-OS also
     ``active``, ``standby`` and ``ha-standby``, which the supervisors and
     system controllers trade on a reload. An IOS-XR node is healthy when it
-    runs."""
+    runs, a Junos slot when it is ``Online``."""
+    if value == "Online":
+        return True
     from netcontrol.routes.upgrades import _module_status_ok
 
     if value.endswith(_XR_RUNNING):
@@ -1919,12 +2162,14 @@ def _module_healthy(value: str) -> bool:
 def _module_worse(before: str, after: str | None) -> bool:
     """A module that was healthy (``ok``, or an in-chassis standby idling as
     ``Provisioned``) and is gone or not; one still ``booting`` (NX-OS:
-    ``initializing`` or ``testing``) is settling."""
+    ``initializing`` or ``testing``; Junos: ``Onlining``) is settling. Junos
+    ``Present`` is a loss: it also says the release does not support the card."""
     if not _module_healthy(before):
         return False
-    return after is None or not (
-        _module_healthy(after) or "booting" in after.lower() or bool({"initializing", "testing"} & set(after.split()))
-    )
+    if after is None:
+        return True
+    settling = after == "Onlining" or "booting" in after.lower() or {"initializing", "testing"} & set(after.split())
+    return not (_module_healthy(after) or settling)
 
 
 # A healthy stack member, and a healthy VSX ISL and keepalive.
@@ -1937,7 +2182,10 @@ def _stack_worse(before: str, after: str | None) -> bool:
     that fell from SSO or a peer that is no longer ``STANDBY HOT`` (``STANDBY
     COLD`` is still syncing). On NX-OS: an HA standby supervisor, the vPC
     peer or a vPC that was up and no longer is. A Netgear unit that was
-    ``OK`` and is gone or not (``Updating Code`` is settling)."""
+    ``OK`` and is gone or not (``Updating Code`` is settling). A Junos
+    member was present and is not; a change of role is no loss."""
+    if before.split()[0] == MEMBER_PRESENT:
+        return after is None or after.split()[0] != MEMBER_PRESENT
     if before == "OK":
         return after not in ("OK", "Updating Code")
     if before.startswith("mode "):
@@ -1981,13 +2229,15 @@ def _fhrp_worse(before: str, after: str | None) -> bool:
         return False
     if after is None:
         return True
-    return (
-        after.split()[0] in ("Init", "Initial", "Listen", "Speak", "Disabled", "Stopped")
-        or after.split()[-1] != before.split()[-1]
-    )
+    down = ("Init", "Initial", "Listen", "Speak", "Disabled", "Stopped", "Idle", "Transition", "Bringup")
+    return after.split()[0] in down or after.split()[-1] != before.split()[-1]
 
 
 def _vlan_lost(before: str, after: str | None) -> bool:
+    """A VLAN that was active and is not; a Junos value is the name alone, so
+    one that is gone."""
+    if " " not in before:
+        return after is None
     return before.endswith(" active") and (after is None or not after.endswith(" active"))
 
 

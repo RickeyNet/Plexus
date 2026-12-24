@@ -72,6 +72,21 @@ def image_client(tmp_path, monkeypatch):
         client.__exit__(None, None, None)
 
 
+@pytest.mark.parametrize(
+    ("name", "version"),
+    [
+        ("cat9k_iosxe.17.09.04a.SPA.bin", "17.09.04"),
+        ("junos-install-ex-x86-64-23.4R2-S4.11.tgz", "23.4R2-S4.11"),
+        ("junos-install-ex-x86-64.tgz", ""),
+    ],
+)
+def test_upload_reads_the_version_from_the_name(image_client, name, version):
+    client, _images_dir = image_client
+    resp = client.post("/api/upgrades/images", files={"file": (name, io.BytesIO(b"x"), "application/octet-stream")})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["version"] == version
+
+
 def test_upload_and_delete_image(image_client):
     client, images_dir = image_client
     payload = b"fake-iosxe-image-bytes"

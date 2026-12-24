@@ -410,7 +410,9 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
                 return f"{filename} does not fit the {model}, which takes {' or '.join(prefixes)} images"
         return ""
 
-    def upgrade_release_problem(self, running: str | None, target: str | None, *, issu: bool = False) -> str:
+    def upgrade_release_problem(
+        self, running: str | None, target: str | None, *, issu: bool = False, model: str | None = None
+    ) -> str:
         now, then = _shown_release(running), _shown_release(target)
         if now is None or then is None:
             which = "running" if now is None else "target"
@@ -431,11 +433,11 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     def upgrade_standby_flash_filesystems(self) -> list[str]:
         return ["bootflash://sup-standby/"]
 
-    def upgrade_storage_commands(self, *, dual_supervisor: bool = False) -> list[str]:
+    def upgrade_storage_commands(self, *, dual_supervisor: bool = False, members: int = 1) -> list[str]:
         standby = self.upgrade_standby_flash_filesystems() if dual_supervisor else []
         return [f"dir {filesystem}" for filesystem in (self.image_filesystem, *standby)]
 
-    def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int) -> str:
+    def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
         problems = [] if outputs else ["The free space on bootflash: was not read"]
         for command, output in outputs.items():
             filesystem = command.removeprefix("dir ")

@@ -40,6 +40,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_cloud_visibility.py`: Tests for cloud visibility account and topology foundation.
 - `test_cve_enrichment.py`: Tests for the NVD and CISA KEV enrichment of software advisories.
 - `test_data_source_update_body.py`: ``PUT /api/data-sources/{ds_id}`` refuses a body that is not a JSON object with a client error, before it looks the data source up.
+- `test_device_state_junos.py`: The switching areas of a Junos state capture: what is sent, how the answers are read and what counts as a loss.
 - `test_federation.py`: Tests for multi-instance federation feature.
 - `test_federation_outbound.py`: Federation peers: the SSRF guard runs on every request (not only when the URL is saved), and the stored peer token is not reused for a new…
 - `test_fmc_topology.py` **[large: ~2k lines]**: Tests for the Cisco FMC topology integration.
@@ -120,4 +121,3 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_remote_pollers.py`: Tests for remote polling agents (``netcontrol.remote_pollers``, ``netcontrol.routes.remote_pollers``, ``netcontrol.remote_poller``, ``netco…
 - `test_server_agents.py`: Fleet agent parsers use sample outputs; enrollment and alerts use test PostgreSQL.
 - `test_siem_forwarder.py`: Tests for the SIEM audit-event forwarder (netcontrol.routes.siem_forwarder).
-- `test_software.py` **[large: ~1k lines]**: Tests for the software version tracker and vulnerability alerts.

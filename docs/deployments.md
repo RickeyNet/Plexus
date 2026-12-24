@@ -146,6 +146,8 @@ On HPE Aruba AOS-CX the capture reads the same areas but for err-disabled ports,
 
 On Netgear managed switches the capture reads most of the same areas with their own commands; see [the Netgear guide](netgear.md#state-captures).
 
+Juniper Junos devices are read the same way for every area but err-disabled ports, which Junos has no table for; their first-hop redundancy is VRRP only, their neighbors LLDP only, and trunks are the ports with a tagged VLAN.
+
 ### The limits
 
 The verification fails when a device loses more than its deployment allows.
