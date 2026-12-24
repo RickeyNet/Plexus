@@ -220,6 +220,6 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 - `CampaignViewerModal.secondPeer.test.tsx`: @vitest-environment jsdom The second switch of a vPC pair, confirmed as a person would: the button in its row, the dialog, the reason, and…
 - `NewImageModal.test.tsx`
-- `PhaseConfirmModal.test.tsx`
+- `PhaseConfirmModal.test.tsx`: @vitest-environment jsdom
 - `UpgradeStateSection.test.tsx`
 - `helpers.test.ts`

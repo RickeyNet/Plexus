@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -22,7 +23,7 @@ const DEVICES = [
 ];
 
 function text(selected: number[], phase: UpgradePhase = 'activate', schedule = false, explicit?: number[]) {
-  return renderToStaticMarkup(
+  const html = renderToStaticMarkup(
     <PhaseConfirmModal
       campaignId={1}
       phase={phase}
@@ -32,7 +33,8 @@ function text(selected: number[], phase: UpgradePhase = 'activate', schedule = f
       devices={DEVICES}
       onClose={() => {}}
     />,
-  ).replace(/<[^>]*>/g, '');
+  );
+  return new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
 }
 
 describe('PhaseConfirmModal', () => {
