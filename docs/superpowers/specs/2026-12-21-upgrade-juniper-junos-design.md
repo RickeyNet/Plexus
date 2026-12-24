@@ -36,7 +36,7 @@ of `issu=True`.
 
 | Platform | Package name starts with | First slice |
 |---|---|---|
-| EX switches, standalone or Virtual Chassis | `jinstall-ex`, `junos-install` (EX4100, EX9200) | Supported |
+| EX switches, standalone or Virtual Chassis | `jinstall-ex`, `junos-install` (EX4100, EX9200), `junos-arm-32` (EX2300 and EX3400 only) | Supported |
 | QFX switches, standalone or Virtual Chassis | `jinstall`, `junos-install` (exact QFX prefixes **unconfirmed**) | Supported |
 | MX and other routers with one routing engine | `jinstall`, `junos-install` | Supported |
 | SRX firewalls, not clustered | `junos-srxsme` (23.4R1 and earlier), `junos-install-srsxme` (24.4R1 and later, spelled so on the vendor page), `junos-install` | Supported; SRX300 series to 24.4R1 has its own rule |
@@ -445,6 +445,7 @@ unless a full path is given.
   `virtual-chassis-qfx/topics/concept/nssu-qfx-series.html`,
   `chassis-cluster-security-devices/topics/task/chassis-cluster-separate-device-upgrading.html`
 - Older releases, under `/documentation/en_US/`:
+  `junos/topics/concept/understanding-junos-freebsd-package-naming-ex2300-ex3400.html`,
   `junos12.2/.../request-system-snapshot.html`,
   `junos12.3/.../file-checksum-sha-256.html`,
   `junos12.3/.../show-system-snapshot.html`

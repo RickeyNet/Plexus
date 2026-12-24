@@ -51,6 +51,8 @@ def test_release_is_read_whole_or_not_at_all(text, release):
         ("junos-install-ex-x86-64-23.4R2.13.tgz", "23.4R2.13"),
         ("jinstall-ex-4300-21.4R3-S5.4-signed.tgz", "21.4R3-S5.4"),
         ("junos-srxsme-15.1X49-D100.6-domestic.tgz", "15.1X49-D100.6"),
+        ("junos-arm-32-23.4R2-S4.11.tgz", "23.4R2-S4.11"),
+        ("junos-arm-32-15.1X53-D50.2-limited.tgz", "15.1X53-D50.2"),
         ("junos-install-mx-x86-64.tgz", None),
         ("jinstall-21.2R1.10-to-21.4R3.15.tgz", None),
         ("jinstall-ex-4300-23.4R2.13.tgz; request system reboot", None),
@@ -92,6 +94,9 @@ BAD_NAMES = [
     "cat9k_iosxe.17.15.05.SPA.bin",
     "jinstall-ex-4300.tgz",
     "holiday-photos-23.4R2.13.tgz",
+    "junos-arm-64-23.4R2.13.tgz",
+    "junos-arm-320-23.4R2.13.tgz",
+    "junos-arm-32.tgz",
     "junos-vmhost-install-mx-x86-64-23.4R2.13.tgz",
     "junos-evo-install-ptx-x86-64-23.4R2.13-EVO.tgz",
 ]
@@ -142,6 +147,14 @@ def test_default_folder_is_accepted():
         ("junos-srxsme-23.4R1.10.tgz", "srx345", True),
         ("junos-srxsme-23.4R1.10.tgz", "EX4300-48T", False),
         ("junos-install-srsxme-mips-64-24.4R1.9.tgz", "SRX345", True),
+        ("junos-arm-32-23.4R2.13.tgz", "EX2300-C-12P", True),
+        ("junos-arm-32-23.4R2.13.tgz", "ex3400-48t", True),
+        ("junos-arm-32-23.4R2.13.tgz", None, True),
+        ("junos-arm-32-23.4R2.13.tgz", "EX4300-48T", False),
+        ("junos-arm-32-23.4R2.13.tgz", "EX4100-48P", False),
+        ("junos-arm-32-23.4R2.13.tgz", "QFX5120-48Y", False),
+        ("junos-arm-32-23.4R2.13.tgz", "SRX345", False),
+        ("junos-arm-32-23.4R2.13.tgz", "MX480", False),
     ],
 )
 def test_package_must_fit_the_model(name, model, fits):
@@ -218,7 +231,11 @@ def test_activate_is_one_command_and_validates_by_default():
 
 @pytest.mark.parametrize(
     ("package", "model"),
-    [(EX_PACKAGE, "EX4300-48T"), ("jinstall-host-qfx-5e-x86-64-23.4R2.13.tgz", "QFX5120-48Y")],
+    [
+        (EX_PACKAGE, "EX4300-48T"),
+        ("jinstall-host-qfx-5e-x86-64-23.4R2.13.tgz", "QFX5120-48Y"),
+        ("junos-arm-32-23.4R2.13.tgz", "EX2300-24T"),
+    ],
 )
 def test_crossing_21_2_skips_validation_with_a_warning(package, model):
     path = f"/var/tmp/{package}"
@@ -241,6 +258,7 @@ def test_srx300_series_gets_the_vendors_command():
         (EX_PATH, "24.2R1.13", "EX4300-48T"),
         (EX_PATH, None, "EX4300-48T"),
         (EX_PATH, "21.4R3.15", "SRX1500"),
+        ("/var/tmp/junos-arm-32-23.4R2.13.tgz", "21.4R3.15", "EX4300-48T"),
     ],
 )
 def test_a_refused_move_has_no_command(path, running, model):

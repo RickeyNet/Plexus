@@ -158,13 +158,15 @@ def _is_srx300_move(running: _Release, target: _Release, model: str | None) -> b
 PACKAGE_DIR = "/var/tmp/"  # nosec B108 - a directory on the device, not on this server
 _ROLLBACK_DIR = "/var/sw/pkg"
 _PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.tgz")
-_PACKAGE_PREFIX = re.compile(r"(?:junos-install|junos-srxsme|jinstall)(?=[-_.\d])", re.IGNORECASE)
+_PACKAGE_PREFIX = re.compile(r"(?:junos-install|junos-srxsme|junos-arm-32(?!\d)|jinstall)(?=[-_.\d])", re.IGNORECASE)
 _VMHOST = re.compile(r"vmhost", re.IGNORECASE)
 _EVOLVED = re.compile(r"junos-evo|-EVO\b", re.IGNORECASE)
 # The product family a package name carries. The vendor page spells the
 # SRX300-series package of 24.4R1 ``srsxme``.
 _PACKAGE_FAMILY = re.compile(r"[-_](srxsme|srsxme|v?srx|qfx|ex|v?mx|acx|ptx)(?=[-_.\d])", re.IGNORECASE)
 _MODEL_FAMILY = re.compile(r"V?(EX|QFX|SRX|MX|[A-Z]+)(?=\d|$)", re.IGNORECASE)
+# The models whose packages are named ``junos-arm-32``, with no family in the name.
+_ARM_32_MODELS = re.compile(r"EX(?:2300|3400)(?!\d)", re.IGNORECASE)
 # EX models built on QFX hardware.
 _EX_ON_QFX = re.compile(r"EX46\d\d", re.IGNORECASE)
 # Models that always run Junos as a guest of a VM host.
@@ -430,14 +432,16 @@ class JuniperJunosDriver(Driver):
             return "Junos OS Evolved packages are not supported"
         prefix = _PACKAGE_PREFIX.match(filename)
         if not prefix:
-            return f"{filename} is not a Junos install package (junos-install, junos-srxsme or jinstall)"
+            return f"{filename} is not a Junos install package (junos-install, junos-srxsme, junos-arm-32 or jinstall)"
         if not self.parse_image_version(filename):
             return f"No single Junos release can be read from the image name {filename}: pick the right image"
         family = _model_family(model)
         if not family:
             return ""
         carried = _PACKAGE_FAMILY.search(filename)
-        if carried or prefix.group(0).lower() == "junos-srxsme":
+        if prefix.group(0).lower() == "junos-arm-32":
+            fits = bool(_ARM_32_MODELS.match((model or "").strip()))
+        elif carried or prefix.group(0).lower() == "junos-srxsme":
             word = carried.group(1).lower() if carried else "srxsme"
             package = "SRX" if word.startswith("sr") else word.removeprefix("v").upper()
             fits = package == family or (package == "QFX" and bool(_EX_ON_QFX.match(model or "")))
