@@ -7,7 +7,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | Guide | KB | Map |
 |-------|----|-----|
 | `agent-index/README.md` | 15.5 | [agent-index-readme](agent-index-readme.md) |
-| `agent-index/agent-workflow.md` | 7.8 | [agent-workflow](agent-workflow.md) |
+| `agent-index/agent-workflow.md` | 7.5 | [agent-workflow](agent-workflow.md) |
 | `agent-index/backend/app-and-auth.md` | 12.9 | [backend-app-and-auth](backend-app-and-auth.md) |
 | `agent-index/backend/database.md` | 10.4 | [backend-database](backend-database.md) |
 | `agent-index/backend/integrations.md` | 14.3 | [backend-integrations](backend-integrations.md) |
